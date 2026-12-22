@@ -27,7 +27,7 @@ ASKS = {
 def _fields(item: ScanItem) -> Dict[str, Any]:
     desk, question = scanning.review_desk, item.question or "card"
     return dict(item_out(item).model_dump(), status=status_of(item), asks=m.ReviewQuestion(field=question, text=ASKS[question]), note=item.note,
-                read_code=item.read_code, from_import=item.from_import, confidence=desk.confidence(item), can_accept=desk.can_accept(item))
+                read_code=item.read_code, looks_first=item.looks_first, from_import=item.from_import, confidence=desk.confidence(item), can_accept=desk.can_accept(item))
 
 
 def _details(item_id: str) -> m.ReviewDetails:

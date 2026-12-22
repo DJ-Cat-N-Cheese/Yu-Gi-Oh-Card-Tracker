@@ -28,6 +28,7 @@ class ReviewItem(ScanItemOut):
     asks: ReviewQuestion
     note: str = Field(..., description="More about the doubt, for people")
     read_code: Optional[str] = Field(..., description="Clearly printed, but not in the catalog")
+    looks_first: bool = Field(..., description="Only a part of \"1st Edition\" could be read: to be shown, never chosen beforehand")
     from_import: bool
     confidence: Optional[float] = Field(..., description="0 to 1, only for questions of the older queue")
     can_accept: bool = Field(..., description="Nothing about it is open: may be accepted together with others")

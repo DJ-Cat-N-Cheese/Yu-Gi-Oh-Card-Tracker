@@ -8173,6 +8173,11 @@ export interface components {
              * @description Clearly printed, but not in the catalog
              */
             read_code: string | null;
+            /**
+             * Looks First
+             * @description Only a part of "1st Edition" could be read: to be shown, never chosen beforehand
+             */
+            looks_first: boolean;
             /** From Import */
             from_import: boolean;
             /**
@@ -8364,6 +8369,11 @@ export interface components {
              * @description Clearly printed, but not in the catalog
              */
             read_code: string | null;
+            /**
+             * Looks First
+             * @description Only a part of "1st Edition" could be read: to be shown, never chosen beforehand
+             */
+            looks_first: boolean;
             /** From Import */
             from_import: boolean;
             /**
@@ -8837,6 +8847,11 @@ export interface components {
              */
             unread_pictures: number;
             /**
+             * Asks Edition
+             * @description Waiting cards whose edition was not read, while nothing is said for all: one question for the whole session. `same_for_all.first_edition` answers it
+             */
+            asks_edition: number;
+            /**
              * Pictures Due
              * @description Saved cards whose picture is still to be stored; happens by itself
              */
@@ -9305,6 +9320,11 @@ export interface components {
              * @description Something about the stored session a person should know
              */
             notice?: string | null;
+            /**
+             * Undo Id
+             * @description Only after a change of settings that answered waiting cards: its undo step
+             */
+            undo_id?: string | null;
         };
         /** ScanSettings */
         ScanSettings: {

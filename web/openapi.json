@@ -31011,6 +31011,11 @@
             "title": "Read Code",
             "description": "Clearly printed, but not in the catalog"
           },
+          "looks_first": {
+            "type": "boolean",
+            "title": "Looks First",
+            "description": "Only a part of \"1st Edition\" could be read: to be shown, never chosen beforehand"
+          },
           "from_import": {
             "type": "boolean",
             "title": "From Import"
@@ -31093,6 +31098,7 @@
           "asks",
           "note",
           "read_code",
+          "looks_first",
           "from_import",
           "confidence",
           "can_accept",
@@ -31575,6 +31581,11 @@
             "title": "Read Code",
             "description": "Clearly printed, but not in the catalog"
           },
+          "looks_first": {
+            "type": "boolean",
+            "title": "Looks First",
+            "description": "Only a part of \"1st Edition\" could be read: to be shown, never chosen beforehand"
+          },
           "from_import": {
             "type": "boolean",
             "title": "From Import"
@@ -31636,6 +31647,7 @@
           "asks",
           "note",
           "read_code",
+          "looks_first",
           "from_import",
           "confidence",
           "can_accept"
@@ -33025,6 +33037,11 @@
             "title": "Unread Pictures",
             "description": "Could not be read; a person decides"
           },
+          "asks_edition": {
+            "type": "integer",
+            "title": "Asks Edition",
+            "description": "Waiting cards whose edition was not read, while nothing is said for all: one question for the whole session. `same_for_all.first_edition` answers it"
+          },
           "pictures_due": {
             "type": "integer",
             "title": "Pictures Due",
@@ -33050,6 +33067,7 @@
           "saved",
           "waiting_pictures",
           "unread_pictures",
+          "asks_edition",
           "pictures_due",
           "pictures_missing",
           "pictures_unlinked"
@@ -34385,6 +34403,18 @@
             ],
             "title": "Notice",
             "description": "Something about the stored session a person should know"
+          },
+          "undo_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Undo Id",
+            "description": "Only after a change of settings that answered waiting cards: its undo step"
           }
         },
         "type": "object",

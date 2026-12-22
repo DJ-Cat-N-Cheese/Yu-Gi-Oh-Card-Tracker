@@ -138,6 +138,19 @@ def test_a_saved_card_corrected_to_another_card_keeps_its_scan(app, monkeypatch)
     assert app.client.get(f"{API}/scan/session").json()["counts"]["pictures_missing"] == 0
 
 
+def test_the_edition_is_one_question_for_the_session(app):
+    url = f"{API}/scan/session"
+    app.scanner.scan(shows(seen(card_id=2, reason="edition", first_edition=value(None, options=(True,)))))
+    assert app.client.get(url).json()["counts"]["asks_edition"] == 1
+    assert app.client.get(f"{API}/review/items").json()["items"][0]["looks_first"] is True
+    assert app.client.patch(url, json={"sound": False}).json()["undo_id"] is None
+    said = app.client.patch(url, json={"same_for_all": {"first_edition": True}}).json()
+    assert (said["counts"]["asks_edition"], said["counts"]["ready"], said["undo"][0]["id"]) == (0, 1, said["undo_id"])
+    assert app.client.get(url).json()["undo_id"] is None
+    assert app.client.post(f"{API}/scan/session/undo", json={"id": said["undo_id"]}).status_code == 200
+    assert app.client.get(url).json()["counts"]["asks_edition"] == 1
+
+
 def test_correcting_and_removing(app):
     for name in "ab":
         app.scanner.scan(shows(seen(name)))

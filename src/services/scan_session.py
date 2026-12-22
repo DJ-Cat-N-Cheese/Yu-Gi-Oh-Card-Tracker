@@ -101,6 +101,7 @@ class ScanItem(BaseModel):
     codes: Tuple[str, ...] = ()
     rarities: Tuple[str, ...] = ()
     read_code: Optional[str] = None
+    looks_first: bool = False  # only a part of "1st Edition" could be read: shown, but not chosen
     evidence: Tuple[str, ...] = ()
     copy_of: Optional[str] = None
     asked: bool = False  # it was on the Review page
@@ -330,6 +331,10 @@ def _never(*_values: Any) -> Optional[str]:
     return None
 
 
+def _next_question(certain: Iterable[str]) -> Optional[str]:
+    return next((part for part in ("card", "printing", "rarity", "language", "artwork", "edition") if part not in certain), None)
+
+
 def fields_of(card: CardSeen, same: Optional[SameForAll] = None, one_artwork: bool = False,
               contradiction: Callable[[Optional[int], Optional[str], Optional[str]], Optional[str]] = _never) -> Dict[str, Any]:
     """What the scanner saw as fields of an item. "Ready" is believed only if every part is there and certain.
@@ -342,11 +347,11 @@ def fields_of(card: CardSeen, same: Optional[SameForAll] = None, one_artwork: bo
         card_id=card.card_id, name=card.name, set_code=card.set_code.value, rarity=card.rarity.value, image_id=card.image_id,
         variant_id=card.variant_id, language=card.language.value, first_edition=card.first_edition.value, read_code=card.read_code,
         copy_of=card.repeats, codes=tuple(code for code in card.set_code.options if code), rarities=tuple(r for r in card.rarity.options if r),
-        evidence=card.evidence, note="")
+        evidence=card.evidence, note="", looks_first=card.first_edition.value is None and True in card.first_edition.options)
     said, against = set(), []
     for part, name in (("edition", "first_edition"), ("language", "language")):
         wanted = getattr(same, name, None)
-        if wanted is not None and fields[name] in (None, wanted):
+        if wanted is not None and fields[name] in (None, wanted) and not (part == "edition" and not wanted and fields["looks_first"]):
             fields[name] = wanted
             said.add(part)
         elif wanted is not None:
@@ -384,8 +389,10 @@ def fields_of(card: CardSeen, same: Optional[SameForAll] = None, one_artwork: bo
             part in ("card", "printing", "rarity", "edition") or part in said
             or (part == "language" and (card.language.state == "certain" or nothing_else))
             or (part == "artwork" and (one_artwork or nothing_else)))]
-    if question in said:  # answered for all cards; what else is unclear?
-        question = next((part for part in ("card", "printing", "rarity", "language", "artwork", "edition") if part not in sure), None)
+    # Said for all cards, so it is not asked again for a card about which more is open.
+    sure += [part for part in PARTS if part in said and part not in sure]
+    if question in said:
+        question = _next_question(sure)
     return {**fields, "state": "needs_review" if question else "ready", "question": question, "certain": tuple(sure)}
 
 
@@ -431,7 +438,8 @@ class _Draft:
         changed = self.change(item, **fields)
         for place, entry in enumerate(self.state.undo):
             before = entry.before.get(item.id)
-            if before is not None:
+            # What was read since then was filled up with what was said for all. If that is undone, the old question is back.
+            if before is not None and not (entry.same and entry.same[0] != entry.same[1]):
                 entry = entry.model_copy(update={"before": {**entry.before, item.id: before.model_copy(update=fields)}})
             self.state.undo[place] = _expects(entry, item.id, item.revision, changed.revision)
         return changed
@@ -723,7 +731,10 @@ class ScanSession:
                 counts[name] += item.quantity
         waiting = sum(capture.state == "waiting" for capture in state.captures.values())
         due = sum(item.pictures_due and item.state == "saved" for item in state.items.values())
-        return {**counts, "waiting_pictures": waiting, "unread_pictures": len(state.captures) - waiting, "pictures_due": due,
+        asks_edition = 0
+        if state.settings.same_for_all.first_edition is None:
+            asks_edition = sum(item.quantity for item in state.items.values() if item.state == "needs_review" and self._edition_open(item))
+        return {**counts, "asks_edition": asks_edition, "waiting_pictures": waiting, "unread_pictures": len(state.captures) - waiting, "pictures_due": due,
                 "pictures_unlinked": sum(item.state == "saved" and item.picture_note is not None for item in state.items.values()),
                 "pictures_missing": sum(item.state == "saved" and item.picture_problem is not None for item in state.items.values())}
 
@@ -1134,8 +1145,43 @@ class ScanSession:
                 raise SessionError(f"already_{item.state}", f"{summary_name(item)} is already {item.state}.", current={"id": item.id})
         return items
 
+    @staticmethod
+    def _edition_open(item: ScanItem) -> bool:
+        """The one question about the edition of all cards here is also about this one."""
+        return (item.state in ("needs_review", "reading") and not item.skipped and not item.from_import and item.review_entry is None
+                and "edition" not in item.certain)
+
+    def _edition_said(self, first: bool) -> Dict[str, Dict[str, Any]]:
+        """The edition was said for all cards: what that answers of the cards that wait already. A card that looks different
+        keeps its question, and so does one that was skipped: somebody wanted to look at it again."""
+        answered: Dict[str, Dict[str, Any]] = {}
+        for item in self.state.items.values():
+            if not self._edition_open(item) or item.first_edition not in (None, first) or (item.looks_first and not first):
+                continue
+            certain = tuple(part for part in PARTS if part in item.certain or part == "edition")
+            fields: Dict[str, Any] = {"first_edition": first, "certain": certain}
+            following = _next_question(certain) if item.question == "edition" else item.question
+            if following is None and item.state == "needs_review":
+                fields.update(state="ready", edited=True)
+            else:
+                fields["question"] = following
+            answered[item.id] = fields
+        return answered
+
     def update_settings(self, changes: Dict[str, Any]) -> SessionSettings:
-        with self.change() as draft:
+        """Settings for all cards. An edition said for all is a step that can be undone if it answered cards that waited."""
+        first = (changes.get("same_for_all") or {}).get("first_edition")
+        with self.lock:
+            answered = self._edition_said(first) if first is not None else {}
+            words = f"{'1st Edition' if first else 'Unlimited'} for {len(answered)} {'card' if len(answered) == 1 else 'cards'}" if answered else ""
+            settings = self._update_settings(changes, answered, words)
+            self.done_with(item_id for item_id, fields in answered.items() if fields.get("state") == "ready")
+            return settings
+
+    def _update_settings(self, changes: Dict[str, Any], answered: Dict[str, Dict[str, Any]], words: str) -> SessionSettings:
+        with self.change(words, undo="scan" if answered else None) as draft:
+            for item_id, fields in answered.items():
+                draft.change(draft.state.items[item_id], **fields)
             now = draft.state.settings.model_dump()
             for name, value in changes.items():
                 now[name] = {**now[name], **value} if isinstance(value, dict) else value

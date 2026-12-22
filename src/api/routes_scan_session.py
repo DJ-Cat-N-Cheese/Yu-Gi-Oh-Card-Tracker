@@ -107,9 +107,9 @@ async def change_session(change: m.ScanSessionChange, device_id: Optional[str] =
     def work() -> m.ScanSessionOut:
         if changes:
             scanning.scan_session.update_settings(changes)
-        return session_out(device_id)
+        return session_out(device_id).model_copy(update={"undo_id": scanning.scan_session.made_now()})
 
-    return await _io_bound(work)
+    return await one_step(work)
 
 
 @router.delete("/scan/session", response_model=m.ScanCleared)

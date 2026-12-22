@@ -32,6 +32,8 @@ class ScanCounts(BaseModel):
     saved: int
     waiting_pictures: int = Field(..., description="Taken in, still to be read")
     unread_pictures: int = Field(..., description="Could not be read; a person decides")
+    asks_edition: int = Field(..., description="Waiting cards whose edition was not read, while nothing is said for all: one question "
+                                               "for the whole session. `same_for_all.first_edition` answers it")
     pictures_due: int = Field(..., description="Saved cards whose picture is still to be stored; happens by itself")
     pictures_missing: int = Field(..., description="Saved cards whose picture is lost or not stored yet; those still in pictures_due are tried again")
     pictures_unlinked: int = Field(..., description="Saved cards whose picture is kept, but not linked to a copy: moved or sold before it was stored")
@@ -112,6 +114,7 @@ class ScanSessionOut(BaseModel):
     undo: List[ScanUndoStep] = Field(..., description="Latest first")
     asks_about_older: bool = Field(..., description="The session was damaged. A person has to say whether cards of the older scan page are taken over")
     notice: Optional[str] = Field(None, description="Something about the stored session a person should know")
+    undo_id: Optional[str] = Field(None, description="Only after a change of settings that answered waiting cards: its undo step")
 
 
 class ScanDefaultsChange(Strict):
