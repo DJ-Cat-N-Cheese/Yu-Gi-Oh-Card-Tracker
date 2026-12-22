@@ -10,7 +10,6 @@ the per-file locks and record the history.
 
 from __future__ import annotations
 
-import os
 from typing import Any, Dict, List, Literal, Optional, Tuple
 from urllib.parse import quote
 
@@ -48,21 +47,21 @@ router = make_router("decks")
 FOLDER_QUERY = Query("main", description="Folder path; `main` is the root, nested as `Tournament/2026`")
 
 
-def _ydk_name(name: str) -> str:
-    raw = str(name or "").strip()
-    return raw if raw.lower().endswith(".ydk") else f"{raw}.ydk"
-
-
 def _deck_path(filename: str, folder: str) -> Tuple[str, str]:
-    """Validated ``(folder, filename.ydk)``; 400 on traversal or invalid names."""
-    pm = common.persistence_manager()
+    """``(folder, filename.ydk)`` as they are on the disk; 400 on traversal or invalid names."""
     try:
-        clean_folder = pm.normalize_deck_group(folder)
-        clean_name = pm._sanitize_deck_filename(_ydk_name(filename))
-        pm._resolve_safe_deck_file(clean_folder, clean_name, create_dir=False)
+        clean_folder, clean_name, _ = common.persistence_manager().resolve_deck(filename, folder)
     except ValueError as exc:
         raise bad_request(str(exc)) from exc
     return clean_folder, clean_name
+
+
+def _new_name(name: str) -> str:
+    """The file name for a new deck name, as it was typed."""
+    try:
+        return common.persistence_manager().new_deck_filename(name)
+    except ValueError as exc:
+        raise bad_request(str(exc)) from exc
 
 
 def _folder(path: str) -> str:
@@ -73,11 +72,7 @@ def _folder(path: str) -> str:
 
 
 def _deck_exists(folder: str, filename: str) -> bool:
-    pm = common.persistence_manager()
-    _, _, filepath = pm._resolve_safe_deck_file(folder, filename, create_dir=False)
-    if not os.path.isdir(os.path.dirname(filepath)):
-        return False
-    return any(f.lower() == filename.lower() for f in os.listdir(os.path.dirname(filepath)))
+    return common.persistence_manager().resolve_deck(filename, folder)[2]
 
 
 def _map_errors(exc: Exception) -> HTTPException:
@@ -115,7 +110,7 @@ async def _cards() -> Tuple[Dict[int, ApiCard], Dict[int, int]]:
 async def _detail(folder: str, filename: str, deck: Deck) -> DeckDetail:
     cards_by_id, alt_art = await _cards()
     entries = await _io_bound(common.deck_library().list_deck_entries, folder=folder, include_subfolders=False)
-    meta = next((e for e in entries if e.filename.lower() == filename.lower()), None)
+    meta = next((e for e in entries if e.filename == filename), None)
     ids = deck.main + deck.extra + deck.side
     unknown = sorted({cid for cid in ids if cid not in cards_by_id and cid not in alt_art})
     return DeckDetail(
@@ -275,7 +270,7 @@ async def update_deck_metadata(filename: str, request: DeckMetadataRequest, fold
 
     def apply() -> None:
         entries = library.list_deck_entries(folder=folder, include_subfolders=False)
-        current = next((e for e in entries if e.filename.lower() == filename.lower()), None)
+        current = next((e for e in entries if e.filename == filename), None)
         if "favorite" in fields and request.favorite is not None and current and current.favorite != request.favorite:
             library.toggle_favorite(filename, folder)
         if "tags" in fields and request.tags is not None:
@@ -289,13 +284,13 @@ async def update_deck_metadata(filename: str, request: DeckMetadataRequest, fold
 
     await _call(apply)
     entries = await _io_bound(library.list_deck_entries, folder=folder, include_subfolders=False)
-    return _summary(next(e for e in entries if e.filename.lower() == filename.lower()))
+    return _summary(next(e for e in entries if e.filename == filename))
 
 
 @router.post("/decks/{filename}/rename", response_model=DeckDetail)
 async def rename_deck(filename: str, request: DeckRenameRequest, folder: str = FOLDER_QUERY) -> DeckDetail:
     folder, filename = _deck_path(filename, folder)
-    _, new_filename = _deck_path(request.new_name, folder)
+    new_filename = _new_name(request.new_name)
     renamed = await _call(common.deck_library().rename_deck, filename, new_filename, folder)
     return await _detail(folder, renamed, await _load(folder, renamed))
 
@@ -312,7 +307,7 @@ async def move_deck(filename: str, request: DeckMoveRequest, folder: str = FOLDE
 async def duplicate_deck(filename: str, request: DeckDuplicateRequest, folder: str = FOLDER_QUERY) -> DeckDetail:
     folder, filename = _deck_path(filename, folder)
     target = _folder(request.target_folder) if request.target_folder is not None else folder
-    new_filename = _deck_path(request.new_name, target)[1] if request.new_name else None
+    new_filename = _new_name(request.new_name) if request.new_name else None
     created = await _call(common.deck_library().duplicate_deck, filename, new_filename, folder, target)
     return await _detail(target, created, await _load(target, created))
 
@@ -415,9 +410,8 @@ async def update_deck_folder_style(request: FolderStyleRequest) -> FolderNodeMod
 async def rename_deck_folder(request: FolderRenameRequest) -> FolderNodeModel:
     """Rename or move a folder with its decks and subfolders (``new_path`` may change the parent)."""
     old = _folder(request.path)
-    new = _folder(request.new_path)
     library = common.deck_library()
-    renamed = await _call(library.rename_folder, old, new)
+    renamed = await _call(library.rename_folder, old, request.new_path)
     return _find_node(await _io_bound(library.get_folder_tree), renamed)
 
 
