@@ -31,6 +31,9 @@ export function keepDiary(diary: Diary): boolean {
   }
 }
 
+/** Somebody called it: it does not come by itself on the same day any more. */
+export const called = (diary: Diary | undefined, day: string): Diary => ({ ...(diary ?? { since: day, marks: {} }), decided: day });
+
 /** A quiet moment on Home: what happens, and what is remembered of it. `chance` is from 0 to 1. */
 export function decide(diary: Diary | undefined, day: string, chance: number, collection: string | undefined, copies: number): { diary: Diary; does: "walk" | "run" | "nothing" } {
   const mark = highestMark(copies);

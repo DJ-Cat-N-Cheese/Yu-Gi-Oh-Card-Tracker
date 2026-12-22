@@ -1,6 +1,6 @@
 import { expect, test } from "vitest";
 
-import { decide, type Diary, highestMark, shortKey } from "./calendar";
+import { called, decide, type Diary, highestMark, shortKey } from "./calendar";
 
 const DIARY: Diary = { since: "2026-01-01", marks: { a: 100 } };
 
@@ -34,4 +34,11 @@ test("marks and keys", () => {
   expect([99, 100, 4999, 5000].map(highestMark)).toEqual([0, 100, 1000, 5000]);
   expect(shortKey("Demo.json")).not.toContain("Demo");
   expect(shortKey("Demo.json")).not.toBe(shortKey("Dem0.json"));
+});
+
+test("called by hand, it stays away for the rest of the day; a mark is celebrated the next day", () => {
+  const diary = called(DIARY, "2026-03-01");
+  expect(decide(diary, "2026-03-01", 0, "a", 600)).toEqual({ diary, does: "nothing" });
+  expect(decide(diary, "2026-03-02", 0.9, "a", 600).does).toBe("run");
+  expect(called(undefined, "2026-03-01")).toEqual({ since: "2026-03-01", decided: "2026-03-01", marks: {} });
 });

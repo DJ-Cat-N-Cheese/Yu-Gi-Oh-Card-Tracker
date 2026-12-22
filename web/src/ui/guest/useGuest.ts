@@ -4,7 +4,7 @@ import { useLocation } from "react-router";
 import { today } from "../../data/money";
 import { usePreferences } from "../../data/preferences";
 import { isSomethingOpen } from "../back";
-import { decide, keepDiary, readDiary, shortKey } from "./calendar";
+import { called, decide, keepDiary, readDiary, shortKey } from "./calendar";
 
 /* The Cardmadillo of the logo comes by now and then. It says nothing and nothing depends on it: hidden from screen
    readers, out of the tab order, never over text. `guest: false` in the preferences keeps it away. */
@@ -26,7 +26,13 @@ function way(): { bottom?: number; over?: { x: number; h: number } } {
   return { bottom: Math.round(window.innerHeight - bar.top), over: { x: camera.left + camera.width / 2, h: Math.max(0, bar.top - camera.top) } };
 }
 
-/** Five quick taps on the logo. The taps do what they always do. Used once, by the frame. */
+/** The one that walks over the bar of Home now: there is never a second. */
+let walking: { stop: () => void } | undefined;
+
+/**
+ * On Home one press on the logo calls it, because the logo leads nowhere else there. On every other page the logo leads
+ * to Home, and five quick taps call it. Used once, by the frame.
+ */
 export function useGuestAtLogo(): void {
   const { pathname } = useLocation();
   const wanted = usePreferences()?.guest !== false;
@@ -35,10 +41,31 @@ export function useGuestAtLogo(): void {
     let ended = false;
     let running: { stop: () => void } | false = false;
     const leave: (() => void)[] = [];
-    void load().then(({ hide, run }) => {
+    const guest = load();
+    const logos = document.querySelectorAll<HTMLElement>(".brand, .top-logo");
+    const call = () => void guest.then(({ run }) => {
       if (ended) return;
-      for (const logo of document.querySelectorAll(".brand, .top-logo")) leave.push(hide(logo, () => { running = run(way()); }));
+      const now = run(way()); // false while one is running
+      if (!now) return;
+      running = now;
+      walking?.stop();
+      keepDiary(called(readDiary(), today()));
     }, () => undefined);
+    if (pathname === "/") {
+      const press = (event: MouseEvent) => {
+        if (event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return; // a new tab or window
+        event.preventDefault(); // Home is open already
+        call();
+      };
+      for (const logo of logos) {
+        logo.addEventListener("click", press);
+        leave.push(() => logo.removeEventListener("click", press));
+      }
+    } else {
+      void guest.then(({ hide }) => {
+        if (!ended) for (const logo of logos) leave.push(hide(logo, call));
+      }, () => undefined);
+    }
     return () => {
       ended = true;
       leave.forEach((stop) => stop());
@@ -61,7 +88,11 @@ export function useGuestVisit(bar: RefObject<HTMLElement | null>, heading: RefOb
     }
     const walk = guest.mount(bar.current, heading.current);
     walk.visit();
-    return walk.destroy;
+    walking = walk;
+    return () => {
+      walking = undefined;
+      walk.destroy();
+    };
   });
   useEffect(() => {
     if (!wanted || matchMedia("(prefers-reduced-motion: reduce)").matches) return;
