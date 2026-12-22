@@ -78,7 +78,8 @@ gives it the new data; "dismiss" makes two cards.
 | `renumbered` | a known card under a new number | same card, or dismiss for two cards |
 | `unlisted` | the only source of a printing dropped it, or the other one says something else | take it out (not if a collection has copies), or dismiss |
 
-A question is asked once for all languages. An accepted answer is a local edit. A dismissed one does not come back.
+The page shows for each question every value that would change, as it is now and as it would be after the answer
+(`Set code DS12-E002 → DS12-EN002`), and what happens to your copies. A question is asked once for all languages. An accepted answer is a local edit. A dismissed one does not come back.
 
 **Texts that are no rarity.** Some old printings have "New", "Reprint" or a number where the rarity belongs. When a source
 knows the real one, it takes their place ([repair](#repair-of-existing-entries)). Until then the row stays, without a

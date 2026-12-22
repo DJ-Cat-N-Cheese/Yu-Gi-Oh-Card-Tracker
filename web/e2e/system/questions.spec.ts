@@ -248,11 +248,12 @@ test("a card that could not be corrected says why, opens, and can be left as it 
   expect(sent).toMatchObject({ answers: [{ topic: "left", decision: "keep", ids: ["left"] }] });
 });
 
+const printing = (set_code: string, rarity: string) => ({ set_code, rarity });
+const entry = (id: number, card: string, current: unknown, options: object[], more = {}) => ({ id: `r${id}`, card_id: 1002 + id, name: card, copies: 2, reason: "the list of this set has another rarity", language: null, field: null, current, proposed: null, options, ...more });
+const topic = (id: string, title: string, ...entries: object[]) => ({ topic: id, title, copies: 2, entries });
+
 test("every kind of question says what is there now and what is there after", async ({ page }) => {
   const name = await ask(page, "printing,artwork,field,unlisted,renumbered,many_changes");
-  const printing = (set_code: string, rarity: string) => ({ set_code, rarity });
-  const entry = (id: number, card: string, current: object, options: object[], more = {}) => ({ id: `r${id}`, card_id: 1002 + id, name: card, copies: 2, reason: "the list of this set has another rarity", language: null, field: null, current, proposed: null, options, ...more });
-  const topic = (id: string, title: string, ...entries: object[]) => ({ topic: id, title, copies: 2, entries });
   await page.route("**/api/v1/updates/catalog/repair", (route) => route.fulfill({ json: { last: null, groups: [
     topic("code", "Set code is not on the list of this set", entry(0, "Lantern Oracle", printing("DS12-E002", "Rare"), [printing("DS12-EN002", "Rare")]), entry(1, "Iron Golem", printing("DS12-E003", "Rare"), [printing("DS12-EN003", "Rare")])),
     topic("stock", "Common or Short Print", entry(2, "Paper Dragon", printing("DS12-EN004", "Common"), [printing("DS12-EN004", "Short Print"), printing("DS12-EN004", "Super Short Print")])),
