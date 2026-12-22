@@ -3,6 +3,7 @@ import { type FormEvent, useEffect, useId, useState } from "react";
 
 import { api, take } from "../../api/client";
 import { useChange } from "../../data/change";
+import { collectionName, useFormCollection } from "../../data/openCollection";
 import { today } from "../../data/money";
 import { Button } from "../../ui/Button";
 import { Dialog } from "../../ui/Dialog";
@@ -33,11 +34,13 @@ export function OpeningAmount({ open, totals, collection, onClose }: { open: boo
   );
 }
 
-function Form({ id, totals, collection, onBusy, onDone }: { id: string; totals: ResultLine; collection: string | null; onBusy: (busy: boolean) => void; onDone: () => void }) {
+function Form({ id, totals: now, collection: opened, onBusy, onDone }: { id: string; totals: ResultLine; collection: string | null; onBusy: (busy: boolean) => void; onDone: () => void }) {
   const client = useQueryClient();
+  const [totals] = useState(now); // of the collection the window was opened for
   const paid = useAmount({ strict: true });
   const since = useDay({ past: true, start: today() });
   const [missing, setMissing] = useState(false);
+  const { file: collection = null, isGone } = useFormCollection(opened); // if it is deleted, the amount is not shared over all of them
   const collections = collection === null ? null : [collection];
   const wanted = paid.value !== null && since.value !== null ? `${textOf(paid.value)} ${since.value}` : null;
   const [asked, setAsked] = useState<string | null>(null);
@@ -70,7 +73,7 @@ function Form({ id, totals, collection, onBusy, onDone }: { id: string; totals: 
     event.preventDefault();
     if (!fieldsReady(event.currentTarget, [paid, since])) return;
     setMissing(!preview);
-    if (preview) change.run({ token: preview.token, value: textOf(paid.value)!, date: since.value! });
+    if (preview && !isGone) change.run({ token: preview.token, value: textOf(paid.value)!, date: since.value! });
   };
   const value = totals.held_value_unknown_cost;
   return (
@@ -78,8 +81,9 @@ function Form({ id, totals, collection, onBusy, onDone }: { id: string; totals: 
       <p><b>{copies(totals.unknown.copies_held)}{value !== null && `, ${amount(value)} today,`}</b> have no cost. You can give them one amount together, or leave it.</p>
       <AmountField label="Paid for all of them, about" {...paid.props} />
       <DateField label="Owned since" hint="Earlier sales cannot use these copies" {...since.props} />
-      {error && <Note kind="bad" action={<Button small onClick={() => void refetch()}>Try again</Button>}>The shares could not be worked out. {reasonOf(error)}</Note>}
-      {preview && (
+      {isGone && <Note kind="warn">&apos;{collectionName(collection!)}&apos; was deleted or renamed, so nothing can be shared over its cards.</Note>}
+      {error && !isGone && <Note kind="bad" action={<Button small onClick={() => void refetch()}>Try again</Button>}>The shares could not be worked out. {reasonOf(error)}</Note>}
+      {preview && !isGone && (
         <>
           <Fold title={`What each copy gets (${preview.copies})`}>
             <ul className="money-bullets">
@@ -96,7 +100,7 @@ function Form({ id, totals, collection, onBusy, onDone }: { id: string; totals: 
         </>
       )}
       <p className="small">Shared by what each copy is worth today, and marked as estimated in Profit and loss. Change or remove it at any time.</p>
-      {missing && !preview && !error && <Note>The shares are still being worked out. Press Save again in a moment.</Note>}
+      {missing && !preview && !error && !isGone && <Note>The shares are still being worked out. Press Save again in a moment.</Note>}
       <NotSavedNote change={change} />
     </form>
   );

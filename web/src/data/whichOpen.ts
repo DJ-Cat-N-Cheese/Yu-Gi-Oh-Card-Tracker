@@ -29,6 +29,19 @@ export function openFile(chosen: Chosen | undefined, files: readonly string[] | 
   return files.toSorted(byName)[0] ?? null;
 }
 
+/** What this page shows, and what was chosen on it but is not in its list yet. */
+export const page: { shown?: string | null; chosen?: string } = {};
+
+/**
+ * Which one is open on this page. It stays with its collection until somebody chooses another one here, or it is gone: a
+ * choice made on another device must not put another collection under what is being done here. A page that is loaded
+ * opens the last choice of all devices.
+ */
+export function openHere(chosen: Chosen | undefined, files: readonly string[] | undefined, last?: string): string | null | undefined {
+  if (!files) return page.chosen ?? page.shown ?? openFile(chosen, files, last);
+  return find(page.chosen, files) ?? find(page.shown, files) ?? openFile(chosen, files, last);
+}
+
 /** The one that is gone, as long as another one is open instead of it without anybody having chosen that. */
 export function replacedBy(chosen: Chosen | undefined, files: readonly string[] | undefined): string | undefined {
   if (files && chosen?.collection && !find(chosen.collection, files)) return chosen.collection;

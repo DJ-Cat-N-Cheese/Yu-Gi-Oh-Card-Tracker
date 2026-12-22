@@ -2,6 +2,7 @@ import { type FormEvent, type ReactNode, useId, useRef, useState } from "react";
 
 import { ApiError } from "../../api/errors";
 import { signOf } from "../../data/currency";
+import { collectionName, useFormCollection } from "../../data/openCollection";
 import { useOpenLibrary } from "../../data/openLibrary";
 import { money, today } from "../../data/money";
 import { Button, ButtonLink } from "../../ui/Button";
@@ -61,7 +62,11 @@ const cents = (text: string | undefined) => (text === undefined ? undefined : ce
 /** `now` follows what other devices do. The fields, and what they are compared with, belong to the moment the form was opened. */
 function Fields({ id, type, now, platforms, onBusy, onClose, onAgain }: { id: string; type: EntryType; now: EntryDetail | undefined; onAgain: () => void; platforms: readonly string[]; onBusy: (busy: boolean) => void; onClose: () => void }) {
   const [entry] = useState(now);
-  const { library, open: { file } } = useOpenLibrary();
+  const { library } = useOpenLibrary();
+  const { file, isGone } = useFormCollection();
+  const from = isGone ? null : (file ?? null);
+  const [without, setWithout] = useState(false); // it is gone, and the sale is recorded without taking cards out
+  const [stopped, setStopped] = useState(0);
   const [lines, setLines] = useState<FormLine[]>(() => (entry ? linesOf(entry) : [newLine()]));
   const [editing, setEditing] = useState<string | null>(entry && entry.line_list.length > 0 ? null : (lines[0]?.key ?? null));
   const [typing, setTyping] = useState<number | null>(null);
@@ -104,6 +109,7 @@ function Fields({ id, type, now, platforms, onBusy, onClose, onAgain }: { id: st
 
   const isBuy = type === "buy";
   const isSale = type === "sell";
+  const isLost = isSale && !entry && isGone && !without;
   const costs = { postage: postage.value ?? 0, received: got.value ?? 0, fees: fees.value ?? 0, other: more.value ?? 0, discount: discount.value ?? 0 };
   const items = totalOf(lines);
   const extra = isSale ? costs.received - costs.postage - costs.fees - costs.other - costs.discount : costs.postage + costs.fees + costs.other - costs.discount;
@@ -147,8 +153,12 @@ function Fields({ id, type, now, platforms, onBusy, onClose, onAgain }: { id: st
       correct.run({ body: input, revision: (over ?? entry).revision, again });
       return;
     }
+    if (isLost && kept.some(({ item }) => item?.kind === "card")) {
+      setStopped(stopped + 1);
+      return;
+    }
     const takes = kept.flatMap((line, at) => line.takes.map(({ quantity, condition, language, first_edition, storage, position }) => ({ line: at, quantity, condition, language, first_edition, storage, position })));
-    record.run({ body: { ...body, ...(file && takes.length > 0 && { apply_to: { collection: file, entries: takes } }) }, again });
+    record.run({ body: { ...body, ...(from && takes.length > 0 && { apply_to: { collection: from, entries: takes } }) }, again });
   };
   const submit = (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault();
@@ -179,7 +189,7 @@ function Fields({ id, type, now, platforms, onBusy, onClose, onAgain }: { id: st
       <div className="money-items">
         {shown.map((line) => (line.key === editing ? (
           <div key={line.key} className="money-editing">
-            <LineEditor ref={editor} line={line} type={type} library={library} about={about} collection={entry ? null : (file ?? null)} onCents={setTyping} />
+            <LineEditor ref={editor} line={line} type={type} library={library} about={about} collection={entry ? null : from} onCents={setTyping} />
             {(lines.length > 1 || hadNone) && (
               <div className="money-buttons">
                 <Button look="danger" small onClick={() => { setLines(lines.filter((one) => one !== line)); setEditing(null); }}>Remove</Button>
@@ -224,6 +234,14 @@ function Fields({ id, type, now, platforms, onBusy, onClose, onAgain }: { id: st
       {editing === null && lines.length > 1 && total !== null && <p className="money-total"><span>{isSale ? "You keep" : "Together"}</span><b>{money(total / 100, currency)}</b></p>}
       {isBuy && entry && <p className="small">A new price or fee changes the cost of these cards in Profit and loss. Your copies stay.</p>}
       {entry?.taken_from.map((text) => <p key={text} className="small">{text}</p>)}
+      {isLost && (
+        <Decision
+          reason={stopped || undefined}
+          action={<Button small onClick={() => { setLines(lines.map((line) => ({ ...line, takes: [] }))); setWithout(true); }}>Take none out</Button>}
+        >
+          &apos;{collectionName(file!)}&apos; was deleted or renamed, so the cards cannot be taken out of it. The sale itself can still be saved.
+        </Decision>
+      )}
       {duplicate !== undefined ? (
         <Decision reason={change.problem} action={<><ButtonLink small to={`/money/purchases/${duplicate}`}>Show it</ButtonLink><Button small busy={busy} onClick={() => save(form.current!, true)}>Save anyway</Button></>}>
           This order number is already recorded.

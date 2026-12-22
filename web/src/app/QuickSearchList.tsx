@@ -3,7 +3,7 @@ import { useNavigate } from "react-router";
 
 import { messageOf } from "../api/errors";
 import { useLibrary, useServerHits } from "../data/catalog";
-import { usePreferences } from "../data/preferences";
+import { useOpenCollection } from "../data/openCollection";
 import { quickResults } from "../data/query/quick";
 import { forgetRecent, recent, rememberSearch } from "../data/recent";
 import { cardAddress, cardPicture, setAddress } from "../data/addresses";
@@ -15,7 +15,7 @@ const CLEAR = "clear";
 /** The results of the quick search. Loaded ahead when the browser is idle, together with the menus. */
 export function QuickSearchList({ label, text, onText, onDone }: { label: string; text: string; onText: (text: string) => void; onDone: () => void }) {
   const navigate = useNavigate();
-  const { library, error } = useLibrary(usePreferences()?.collection ?? undefined);
+  const { library, error } = useLibrary(useOpenCollection().file ?? undefined);
   const serverHits = useServerHits(text);
   const [last, setLast] = useState(recent);
   const found = useMemo((): SearchGroup[] => {

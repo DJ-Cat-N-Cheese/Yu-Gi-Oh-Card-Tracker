@@ -175,3 +175,24 @@ test("older orders show what moving them does before anything happens", async ({
   await expect(message(page).getByText("Older orders taken over")).toBeVisible();
   expect(sent).toEqual({ token: "seen" });
 });
+
+test("an opening amount for one collection is never shared over all of them when that one is deleted", async ({ page }) => {
+  const [file, other] = [await makeCollection(page, "Own"), await makeCollection(page, "Other")];
+  const number = 151 + Math.floor(Math.random() * 145);
+  for (const [one, id] of [[file, number], [other, number + 1]] as const) {
+    const set = `DS${10 + (id % 16)}-EN${`${id % 1000}`.padStart(3, "0")}`;
+    await send(page, "POST", `/collections/${encodeURIComponent(one)}/batch`, { operations: [{ op: "add", card_id: 1000 + id, variant_id: `v${id}-0`, set_code: set, rarity: "Rare", quantity: 2 }] });
+  }
+  await openSignedIn(page, `/money?collection=${encodeURIComponent(file)}`);
+  await button(page, "Add opening amount").click();
+  const window = page.getByRole("dialog", { name: "Opening amount" });
+  await window.getByLabel("Paid for all of them, about").fill("10");
+  await expect(window.getByText("What each copy gets (2)")).toBeVisible();
+  await send(page, "DELETE", `/collections/${encodeURIComponent(file)}`);
+  await expect(window.getByText(`'${file.replace(".json", "")}' was deleted`)).toBeVisible();
+  let saved = 0;
+  page.on("request", (request) => (saved += request.url().endsWith("/ledger/opening-amount") && (request.postDataJSON() as { preview: boolean }).preview === false ? 1 : 0));
+  await window.getByRole("button", { name: "Save" }).click();
+  await expect(window.getByLabel("Paid for all of them, about")).toHaveValue("10");
+  expect(saved).toBe(0);
+});
