@@ -640,7 +640,7 @@ def build_book(transactions: Mapping[str, Transaction], pulls: Mapping[str, Pull
                 if lot is None:
                     problems.append(f"{label}: {USES.get(tx.type, 'an entry')} of {tx.date} needs copies whose purchase or opened product is not there (any more)")
                     continue
-                if line.item and not line.item.same_item(lot.item):
+                if line.item and not line.item.can_be(lot.item):
                     problems.append(f"{label}: {source.lot} is a different item ({lot.item.label or lot.item.key})")
                 if source.quantity == 0:
                     if lot.origin == "open" and lot.id in pulls and (lot.item.kind == "card" or pulls[lot.id].whole_unit):

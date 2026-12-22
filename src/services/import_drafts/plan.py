@@ -362,7 +362,7 @@ class _Planner:
         found = [key for key in self.alike[self.key(row, None)[:5]] if row.storage in (None, key[5]) and self.before.get(key)]
         out.storage, out.before = row.storage, sum(self.before[key] for key in found)
         out.after = out.before
-        twice = self.known(row, out.item.key) if bought and out.item is not None else None
+        twice = self.known(row, out.item.identity[2]) if bought and out.item is not None else None
         if twice:
             out.status, out.reason = "needs_decision", twice
         elif not found:

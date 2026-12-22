@@ -6,7 +6,7 @@ Amounts are integers in minor units (cents); ``None`` always means "unknown", ne
 from __future__ import annotations
 
 from datetime import date as date_type
-from typing import Any, Dict, List, Literal, Optional
+from typing import Any, Callable, Dict, List, Literal, Optional, Tuple
 
 from pydantic import BaseModel, ConfigDict, Field, SerializerFunctionWrapHandler, field_validator, model_serializer
 
@@ -28,8 +28,19 @@ class _Record(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
 
+# By game: what stands for an item when two are compared. The same item can have been recorded under several keys.
+_printing_of: Dict[str, Callable[["ItemRef"], str]] = {}
+
+
+def compare_by(game: str, printing: Callable[["ItemRef"], str]) -> None:
+    """How a game tells that two keys mean the same item. Without it only equal keys do. The part of the key before "/"
+    must be the same for all of them."""
+    _printing_of[game] = printing
+
+
 class ItemRef(_Record):
     """What a line is about. ``kind``, ``game`` and ``key`` identify it; the ledger never looks inside.
+    Whether two are the same is asked of the game, see :func:`compare_by`.
 
     ``facets`` narrow it (condition, language, ...): two refs are compatible unless both
     name a facet with different values. ``label`` and ``info`` are for people only.
@@ -48,7 +59,17 @@ class ItemRef(_Record):
         return value or DEFAULT_GAME  # entries saved without a game mean the only one there was
 
     def same_item(self, other: "ItemRef") -> bool:
-        return (self.kind, self.game, self.key) == (other.kind, other.game, other.key)
+        return (self.kind, self.game, self.key) == (other.kind, other.game, other.key) or self.identity == other.identity
+
+    @property
+    def identity(self) -> Tuple[str, str, str]:
+        """Equal for equal items; to compare and to group with, never to store."""
+        printing = _printing_of.get(self.game)
+        return self.kind, self.game, printing(self) if printing else self.key
+
+    def can_be(self, other: "ItemRef") -> bool:
+        """What was the same item when it was recorded, also if the game's catalog has changed since."""
+        return (self.kind, self.game, self.key.partition("/")[0]) == (other.kind, other.game, other.key.partition("/")[0])
 
     def accepts(self, other: "ItemRef") -> bool:
         """Whether ``other`` is this item and contradicts none of its facets."""

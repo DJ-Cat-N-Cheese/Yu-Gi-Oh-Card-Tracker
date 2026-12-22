@@ -10,7 +10,7 @@ import logging
 import os
 from collections import defaultdict
 from dataclasses import dataclass, field
-from datetime import date as date_type
+from datetime import date as date_type, datetime
 from functools import cached_property
 from itertools import combinations
 from typing import Any, Callable, Dict, List, NamedTuple, Optional, Sequence, Set, Tuple
@@ -28,10 +28,10 @@ from src.services.ledger.service import (
 )
 from src.services.purchase_orders import KIND as ORDER, OrderRecord
 from src.services.sealed import prices
-from src.services.sealed.items import shown_label
+from src.services.sealed.items import held_as, shown_label
 from src.services.sealed.openings import OpeningService
 from src.services.sealed.products import SealedProduct, closed_quote
-from src.services.sealed.yugioh import GAME, CardInput, set_prefix
+from src.services.sealed.yugioh import GAME, set_prefix
 
 from src.services.stack_history import Departures, moment_of
 
@@ -65,6 +65,7 @@ class Owned:
     collections: List[str]
     overlaps: List[Overlap]
     counts: Optional[Dict[Key, Dict[str, Tuple[int, int]]]]  # of all files; None: every file counts
+    everywhere: Dict[Key, Tuple[ItemRef, int]]  # copies of each card in all files
 
 
 @dataclass
@@ -81,16 +82,37 @@ class State:
     collections: List[str] = field(default_factory=list)
     overlaps: List[Overlap] = field(default_factory=list)
     chosen: Optional[Chosen] = None  # None: every file counts
+    counts: Dict[Key, Tuple[ItemRef, int]] = field(default_factory=dict)  # copies of each card in all files, as the files name it
     rules: set = field(default_factory=set)
     _quotes: Dict[Key, Valuation] = field(default_factory=dict)
     _packs: List[Valuation] = field(default_factory=list)
+    _first: Dict[Key, ItemRef] = field(default_factory=dict)
 
     @cached_property
     def held(self) -> Optional[Held]:
         return held_in(self.book, self.chosen) if self.chosen else None
 
     def notes_about(self, mine: Callable[[Key], bool] = lambda key: True) -> List[str]:
-        return [*self.notes, *(self.held.notes(mine) if self.held else [])]
+        return [*self.notes, *(self.held.notes(mine) if self.held else []), *self._other_artwork(mine)]
+
+    def _other_artwork(self, mine: Callable[[Key], bool]) -> List[str]:
+        """Copies held and copies bought that differ in the artwork alone: one of the two may be named wrongly, and then they
+        count twice. Nobody but the owner can say."""
+        bought: Dict[Key, int] = defaultdict(int)
+        for lot in self.book.lots.values():
+            if lot.item.kind == "card" and "/" in lot.item.key and lot.on_hand > 0:
+                bought[identity(lot.item)] += lot.on_hand
+        more, less, one_of = defaultdict(int), defaultdict(int), {}  # type: Dict[str, int], Dict[str, int], Dict[str, Key]
+        for key in {*bought, *self.counts}:
+            alike, line, _ = key[2].rpartition("|")
+            if line and mine(key):
+                difference = (self.counts[key][1] if key in self.counts else 0) - bought.get(key, 0)
+                (more if difference > 0 else less)[alike] += abs(difference)
+                one_of[alike] = key
+        found = {alike: min(count, less[alike]) for alike, count in more.items() if less.get(alike)}
+        count = sum(found.values())
+        return [f"{count} {'card is' if count == 1 else 'cards are'} in your collection with another artwork than in the purchase, or without one, "
+                "so nobody can say whether they are the same, and they may be counted twice here. Choose the artwork on the card or in the purchase."] if count else []
 
     def quote(self, item: ItemRef) -> Valuation:
         found = self._quotes.get(identity(item))
@@ -122,7 +144,15 @@ class State:
         return (codes[0], codes[0]) if codes else ("none", "No set")
 
     def facts(self) -> List[Fact]:
-        return collect(self.transactions, self.book, quote=self.quote, pack_value=self.pack_value, holdings=self.holdings, held=self.held)
+        found = collect(self.transactions, self.book, quote=self.quote, pack_value=self.pack_value, holdings=self.holdings, held=self.held)
+        for fact in found:
+            fact.item = fact.item and self.shown(fact.item)
+        return found
+
+    def shown(self, item: ItemRef) -> ItemRef:
+        """One item for all that are the same printing: the one in a collection, else the first in the ledger."""
+        key = identity(item)
+        return self.counts[key][0] if key in self.counts else self._first.setdefault(key, item)
 
 
 @dataclass
@@ -245,18 +275,20 @@ class ResultsService:
             first, second = one.collections
             notes.append(f"{first} and {second} have {one.stacks} of the same stacks ({one.copies} {'copy' if one.copies == 1 else 'copies'}). If one is a copy of the other, "
                          "these cards and their value are counted twice here; choose only one of them.")
+        held: Dict[Key, Tuple[ItemRef, int]] = {}
+        for one in [*files.values(), *(one for name, one in everything.items() if name not in files)]:
+            for item, quantity in one.holdings:
+                first, before = held.get(identity(item), (item, 0))
+                held[identity(item)] = first, before + quantity
         return Owned([h for f in files.values() for h in f.holdings], list(files), overlaps,
-                     None if names == there else _counts(everything, set(files)))
+                     None if names == there else _counts(everything, set(files)), held)
 
     def _read(self, name: str, mark: Tuple[int, int, int]) -> _File:
         found = _File(mark, [], {})
         for card in self.store.load_collection(name).cards:
             for variant in card.variants:
                 if variant.total_quantity > 0:
-                    item = CardInput.model_construct(
-                        card_id=card.card_id, variant_id=variant.variant_id, name=card.name, language=None, condition=None,
-                        set_code=variant.set_code, rarity=variant.rarity, image_id=variant.image_id, first_edition=None).item()
-                    found.holdings.append(Holding(item, variant.total_quantity))
+                    found.holdings.append(Holding(held_as(card, variant), variant.total_quantity))
                 for entry in variant.entries:
                     if entry.quantity > 0:
                         stack = (card.card_id, variant.variant_id, entry.condition, entry.language, entry.first_edition,
@@ -289,12 +321,14 @@ class ResultsService:
         rows = combined.list(limit=1_000_000) if combined.ledger is self.ledger else []
         files, moved = set(self.store.list_collections()), self._departures
         moved.read()
-        left = moved.by_hand(rows)
+        left: Dict[Tuple[str, Key], datetime] = {}
+        for (file, printing), moment in moved.by_hand(rows).items():
+            key = file, identity(ItemRef(kind="card", game=GAME, key="/".join(map(str, printing))))
+            left[key] = max(moment, left.get(key, moment))
         elsewhere: Dict[str, Optional[str]] = {}
 
         def put(lot: str, item: ItemRef, file: str, at: str, copies: int) -> None:
-            card_id, _, variant_id = item.key.partition("/")
-            gone = left.get((file, (int(card_id), variant_id))) if item.kind == "card" and variant_id else None
+            gone = left.get((file, identity(item)))
             if gone is None or gone < moment_of(at):
                 places[lot].append((file, copies))
 
@@ -363,7 +397,7 @@ class ResultsService:
             return State(self.ledger.records("tx", Transaction), self.ledger.records("pull", Pull),
                          self.ledger.records("product", SealedProduct), book, owned.holdings,
                          day or date_type.today().isoformat(), notes, owned.collections, owned.overlaps,
-                         None if owned.counts is None else Chosen(frozenset(owned.collections), owned.counts, places))
+                         None if owned.counts is None else Chosen(frozenset(owned.collections), owned.counts, places), owned.everywhere)
 
     # ------------------------------------------------------------------ answers
     def results(self, by: GroupBy = "total", *, since: Optional[str] = None, until: Optional[str] = None, query: str = "",
@@ -379,9 +413,13 @@ class ResultsService:
         """One printing, one sealed product, or (``key`` without a printing) all printings of a card."""
         state = self.state(collections=collections)
 
+        wanted = identity(ItemRef(kind=kind, game=GAME, key=key))
+
+        def is_mine(one: Key) -> bool:
+            return one == wanted or (kind == one[0] == "card" and "/" not in key and one[2].startswith(f"{key}/"))
+
         def mine(item: Optional[ItemRef]) -> bool:
-            return item is not None and item.kind == kind and (
-                item.key == key or (kind == "card" and "/" not in key and item.key.startswith(f"{key}/")))
+            return item is not None and is_mine(identity(item))
 
         facts = [f for f in state.facts() if mine(f.item)]
         totals, lines = group(facts, "item", transactions=state.transactions, name_of=shown_label)
@@ -402,7 +440,7 @@ class ResultsService:
         acquired.sort(key=lambda a: (a.lot.date, a.lot.seq, a.lot.order), reverse=True)
         left.sort(key=lambda one: (one.transaction.date, one.transaction.seq), reverse=True)
         return ItemResults(state.day, _rule(state), totals, sorted(lines, key=lambda l: l.label.lower()), acquired, left,
-                           state.notes_about(lambda one: mine(ItemRef(kind=one[0], game=one[1], key=one[2]))),
+                           state.notes_about(is_mine),
                            state.collections, state.overlaps)
 
     @staticmethod
@@ -515,10 +553,13 @@ def _counts(files: Dict[str, _File], names: Set[str]) -> Dict[Key, Dict[str, Tup
     counts: Dict[Key, Dict[str, List[int]]] = {}
     seen: Dict[Stack, int] = {}
     for name in sorted(files, key=lambda n: (n not in names, n)):  # what two files have in common belongs to the chosen one
-        for stack, quantity in files[name].stacks.items():
+        alike: Dict[Stack, int] = defaultdict(int)
+        for (card_id, variant_id, *rest), copies in files[name].stacks.items():
+            alike[(identity(ItemRef(kind="card", game=GAME, key=f"{card_id}/{variant_id}")), *rest)] += copies
+        for stack, quantity in alike.items():
             new = quantity if name in names else max(0, quantity - seen.get(stack, 0))
             seen[stack] = max(quantity, seen.get(stack, 0))
-            both = counts.setdefault(("card", GAME, f"{stack[0]}/{stack[1]}"), {}).setdefault(name, [0, 0])
+            both = counts.setdefault(stack[0], {}).setdefault(name, [0, 0])
             both[0] += quantity
             both[1] += new
     return {key: {name: (both[0], both[1]) for name, both in by_file.items()} for key, by_file in counts.items()}

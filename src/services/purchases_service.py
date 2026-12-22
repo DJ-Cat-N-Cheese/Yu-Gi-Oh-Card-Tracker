@@ -25,7 +25,7 @@ from src.services.ledger.service import ConflictError, Draft, LedgerService, Out
 from src.services.purchase_models import (  # noqa: F401 - names used by callers of this module
     CONDITIONS, PLATFORMS, DuplicateOrderError, PurchaseItem, PurchaseOrder, PurchaseOrderInput, order_fingerprint,
 )
-from src.services.purchase_orders import KIND, MovePlan, OrderRecord, Orders, Shown, move_old, read, release, shown_lines, stated, write
+from src.services.purchase_orders import KIND, MovePlan, OrderRecord, Orders, Shown, card_ref, move_old, read, release, shown_lines, stated, write
 from src.services.sealed.products import ProductService, product_service
 
 PURCHASES_DIR = os.path.join("data", "purchases")
@@ -180,12 +180,12 @@ class PurchasesService:
 
     def purchases_for_variant(self, card_id: int, variant_id: Optional[str] = None) -> List[Dict[str, Any]]:
         """Every purchase of a card (or one printing), newest first, with its order context."""
-        rows = []
+        rows, wanted = [], ItemRef(kind="card", key=f"{card_id}/{variant_id}") if variant_id else None
         for order in self.list_orders(card_id=card_id):
             if order.status == "undone":
                 continue
             for item in order.items:
-                if item.card_id != card_id or (variant_id and item.variant_id != variant_id):
+                if item.card_id != card_id or (wanted and not card_ref(item).same_item(wanted)):
                     continue
                 rows.append({
                     "order_id": order.id, "platform": order.platform, "seller": order.seller,

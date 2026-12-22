@@ -10,19 +10,28 @@ import logging
 import re
 from typing import Any, Dict, Iterator, Optional
 
+from src.core.models import CollectionCard, CollectionVariant
 from src.services.import_drafts.plan import normal
-from src.services.ledger.model import ItemRef, Pull, Transaction
+from src.services.ledger.model import ItemRef, Pull, Transaction, compare_by
 from src.services.ledger.service import Draft, TransactionInput
+from src.services.printing_ids import printing_ids
 from src.services.purchases_service import CONDITIONS
 from src.services.sealed.products import SealedProduct
 from src.services.sealed.yugioh import GAME, CardInput, check_language
 
 logger = logging.getLogger(__name__)
+compare_by(GAME, printing_ids.printing_key)
 FACETS = {"card": {"language", "condition", "edition"}, "sealed": {"language"}, "accessory": set()}
 
 
 class UnknownItem(ValueError):
     pass
+
+
+def held_as(card: CollectionCard, variant: CollectionVariant) -> ItemRef:
+    """A printing as a collection file has it. Language and condition are of its stacks, not of the printing."""
+    return CardInput.model_construct(card_id=card.card_id, variant_id=variant.variant_id, name=card.name, language=None, condition=None,
+                                     set_code=variant.set_code, rarity=variant.rarity, image_id=variant.image_id, first_edition=None).item()
 
 
 def only_number(label: str, item: ItemRef) -> bool:

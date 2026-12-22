@@ -767,6 +767,11 @@ class LedgerService:
                 continue
             before = previous.get(line.id)
             if given.sources is not None:
+                kept = {source.lot for source in before.sources} if before else set()
+                for source in line.sources:
+                    lot = None if source.lot in kept else draft.book().lots.get(source.lot)
+                    if lot is not None and not line.item.same_item(lot.item):
+                        raise LedgerError([f"{line.item.label or line.item.key}: {lot.id} is a different item ({lot.item.label or lot.item.key})"])
                 if sells and given.unknown_quantity is None:
                     line.unknown_quantity = max(0, line.quantity - sum(s.quantity for s in line.sources))
             elif before and before.item and given.unknown_quantity is None and before.quantity == line.quantity \
@@ -855,9 +860,10 @@ class LedgerService:
         return sorted(out, key=lambda t: (t.date, t.seq), reverse=True)
 
     def lots(self, *, kind: Optional[str] = None, key: Optional[str] = None, only_open: bool = False) -> List[Lot]:
-        """Lots, oldest first."""
+        """Lots, oldest first. ``key``: of this item, also under another key; see :meth:`ItemRef.same_item`."""
+        wanted = ItemRef(kind=kind or "card", key=key) if key is not None else None
         return sorted((lot for lot in self.book().lots.values()
-                       if (kind is None or lot.item.kind == kind) and (key is None or lot.item.key == key)
+                       if (kind is None or lot.item.kind == kind) and (wanted is None or lot.item.key == key or lot.item.same_item(wanted))
                        and (not only_open or lot.remaining > 0)), key=lambda l: (l.date, l.seq, l.order))
 
 

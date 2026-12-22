@@ -471,7 +471,7 @@ def _lines_of(tx: Transaction, order: PurchaseOrder) -> Tuple[Dict[str, LineNote
         ref = card_ref(item) if item.kind == "card" else None
         line = next((l for l in free if l.quantity == item.quantity and (
             l.item.kind != "card" and _name(l.item.label or l.item.key) == _name(item.product_name) if ref is None else
-            l.item.kind == "card" and l.item.key == ref.key and all(ref.facets.get(n, value) == value for n, value in l.item.facets.items()))), None)
+            l.item.same_item(ref) and all(ref.facets.get(n, value) == value for n, value in l.item.facets.items()))), None)
         if line is None:
             continue
         free.remove(line)
@@ -485,7 +485,7 @@ def _sold_without_cost(draft: Draft) -> Dict[str, List[Tuple[str, int]]]:
     out: Dict[str, List[Tuple[str, int]]] = defaultdict(list)
     for move in draft.book().movements:
         if move.type == "sell" and move.lot is None:
-            out[move.item.key].append((move.date, move.quantity))
+            out[move.item.identity[2]].append((move.date, move.quantity))
     return out
 
 
@@ -515,7 +515,7 @@ def _move_one(draft: Draft, products: ProductService, order: PurchaseOrder, row:
     nameless = sum(line.quantity for line in tx.lines if line.item.kind == "card" and "/" not in line.item.key)
     if nameless:
         row.reasons.append(f"The printing of {nameless} {'copy' if nameless == 1 else 'copies'} is not known.")
-    sold = sum(copies for key in {line.item.key for line in tx.lines} for day, copies in without_cost.get(key, ()) if day >= tx.date)
+    sold = sum(copies for key in {line.item.identity[2] for line in tx.lines} for day, copies in without_cost.get(key, ()) if day >= tx.date)
     if sold:
         row.reasons.append(f"{sold} sold {'copy' if sold == 1 else 'copies'} of these cards had no known purchase when the sale was recorded. The sale stays "
                            "without a cost until you save it again, and the copies of this order count as still there.")
@@ -533,12 +533,13 @@ def _not_owned(draft: Draft, before: Mapping[str, Transaction], owned: Iterable[
     entered twice. Only said; the ledger does not guess what became of them."""
     there: Dict[str, int] = defaultdict(int)
     for item, quantity in owned:
-        there[item.key] += quantity
+        there[item.identity[2]] += quantity
     known: Dict[str, int] = defaultdict(int)
     moved: Dict[str, Tuple[ItemRef, int]] = {}
     for lot in draft.book().lots.values():
         if lot.item.kind == "card" and "/" in lot.item.key:
-            known[lot.item.key] += lot.on_hand
+            printing = lot.item.identity[2]
+            known[printing] += lot.on_hand
             if lot.transaction_id not in before:
-                moved[lot.item.key] = (lot.item, moved.get(lot.item.key, (lot.item, 0))[1] + lot.on_hand)
+                moved[printing] = (lot.item, moved.get(printing, (lot.item, 0))[1] + lot.on_hand)
     return [NotOwned(item, min(copies, known[key] - there[key])) for key, (item, copies) in sorted(moved.items()) if known[key] > there[key]]
