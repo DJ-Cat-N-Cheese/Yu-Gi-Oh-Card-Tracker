@@ -594,6 +594,12 @@ def test_pictures_are_private_and_unneeded_ones_go(scanner):
     assert sorted(os.listdir(scanner.session.frames)) == ["a.card.jpg", "a.jpg"]
 
 
+def test_a_mirrored_lamp_is_not_told_where_another_line_was_seen(scanner):
+    light = SimpleNamespace(sharpness=90.0, brightness=20.0, glare=0.1, advice="move_lamp")
+    scanner.scan(shows(seen(reason="edition", first_edition=value(None, options=(False,)), open=("edition",)), light=light))
+    assert [result.lamp for result in scanner.session.state.results.values()] == [False]
+
+
 @pytest.mark.parametrize("advice, reason, said, lamp", [
     ("move_lamp", "edition", None, True), ("more_light", "edition", None, False), (None, "edition", None, False),
     ("move_lamp", None, None, False),       # the edition was read all the same

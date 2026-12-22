@@ -76,10 +76,10 @@ export interface CaptureState {
   full: boolean;
   /** Rises with every card that is put down. */
   placement: number;
-  /** The mirrored lamp hides the edition, as long as it is seen on the card. */
-  lamp: boolean;
+  /** The card whose edition a mirrored lamp hides, as long as the lamp is seen on it. */
+  lamp: string | undefined;
 }
-export const NOTHING_YET: CaptureState = { reading: false, stuck: undefined, waiting: 0, full: false, placement: 0, lamp: false };
+export const NOTHING_YET: CaptureState = { reading: false, stuck: undefined, waiting: 0, full: false, placement: 0, lamp: undefined };
 
 const ASK_AFTER = 8; // seconds without news about a picture
 const BETWEEN = 0.5; // seconds the button waits for a card that is just being laid down
@@ -207,8 +207,10 @@ export class Capturer {
     // Nothing that lies there is no lost card, and a picture that could not be read waits for a person.
     if (card && (state === "unread" || accepted || itemId || reason === "no_card")) card.good = true;
     if (card && card !== this.laid) this.settle(card);
-    // A picture of no use says nothing about the light.
-    if (this.isOfThis(id) && accepted) this.change({ lamp: lamp && this.white >= LAMP_GONE });
+    // A picture of no use says nothing about the light, but where no card lies nothing is hidden.
+    if (this.isOfThis(id) && state === "done" && (accepted || reason === "no_card")) {
+      this.change({ lamp: accepted && lamp && this.white >= LAMP_GONE ? itemId ?? undefined : undefined });
+    }
     if (this.asked !== id) return;
     this.asked = undefined;
     this.wanted = state === "done" && more;
@@ -240,7 +242,7 @@ export class Capturer {
     this.pressed = undefined;
     this.asked = undefined;
     this.lampGoneSince = undefined;
-    this.change({ reading: false, placement: 0, lamp: false });
+    this.change({ reading: false, placement: 0, lamp: undefined });
   }
 
   /** The card is gone or covered. If another picture of it was wanted, the best one there is goes now; there is no later. */
@@ -294,7 +296,7 @@ export class Capturer {
       this.wanted = true;
       this.notBefore = now;
     }
-    this.change({ lamp: false, ...(again && { reading: true }) });
+    this.change({ lamp: undefined, ...(again && { reading: true }) });
   }
 
   private next(now: number): void {

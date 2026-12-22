@@ -67,5 +67,8 @@ export function cameraLine({ camera, capture, session, problem, latest }: Situat
   return { tone: "good", text: capture.placement > 0 ? "Place the next card" : "Ready, place a card" };
 }
 
-/** One sentence, only as long as the lamp is seen on the card. */
-export const lampHint = ({ lamp }: CaptureState): string | undefined => (lamp ? "Move the lamp to the side: the edition cannot be read" : undefined);
+/** One sentence, only as long as the lamp is seen on the card and nobody has answered its edition. */
+export function lampHint({ lamp }: CaptureState, items: readonly Item[] | undefined): string | undefined {
+  const item = items?.find(({ id }) => id === lamp);
+  return lamp === undefined || (item && !item.open.includes("edition")) ? undefined : "Move the lamp to the side: the edition cannot be read";
+}

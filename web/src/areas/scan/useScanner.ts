@@ -243,7 +243,7 @@ export function useScanner(video: RefObject<HTMLVideoElement | null>, onOneMore:
 
   const line = cameraLine({ camera: camera.status, capture, session, problem: problem?.placement === capture.placement ? problem.reason : undefined, latest });
   return {
-    recording, sharing, camera, line, latest, hint: looking && settings?.same_for_all.first_edition !== false ? lampHint(capture) : undefined, unknown: unknown && looking, flash, plane, start, pause, sendFiles, sendingFiles,
+    recording, sharing, camera, line, latest, hint: looking ? lampHint(capture, items) : undefined, unknown: unknown && looking, flash, plane, start, pause, sendFiles, sendingFiles,
     takePicture: () => capturer.press(),
     onOutline: useCallback((listener) => {
       outlines.current.add(listener);

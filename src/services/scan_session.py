@@ -1232,9 +1232,9 @@ class ScanSession:
             busy = set(self.being_saved())
             with self.change(by_person=False) as draft:
                 shown = [card.id for card in reading.cards if self._put_card(draft, card, reading.more, busy, capture)]
-                # Said only where it hides the edition, and that is not settled by what was said for all cards.
+                # Said only while the edition is open and no other line, such as "Limited Edition", was seen there.
                 item = draft.state.items.get(reading.item_id or "")
-                reading = replace(reading, lamp=reading.lamp and item is not None and self._edition_open(item))
+                reading = replace(reading, lamp=reading.lamp and item is not None and self._edition_open(item) and not item.looks_other)
                 # Not read, but the scanner knows which card it was: that card asks for itself, the picture need not.
                 tries = capture.tries + 1
                 again = reading.unread and tries < MAX_TRIES

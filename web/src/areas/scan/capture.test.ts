@@ -293,18 +293,18 @@ async function showWithLamp(card: number, pictures = 6): Promise<void> {
 
 test("the hint about the lamp stays while it mirrors, and then the card gets another picture", async () => {
   await showWithLamp(0);
-  capturer.heard({ capture_id: "c1", state: "done", lamp: true }, now);
+  capturer.heard({ capture_id: "c1", state: "done", lamp: true, item_id: "i" }, now);
   await showWithLamp(0, 30);
-  expect(states.at(-1)!.lamp).toBe(true);
+  expect(states.at(-1)!.lamp).toBe("i");
   expect(sent).toHaveLength(1);
   await show(0, 40);
-  expect(states.at(-1)!.lamp).toBe(false);
+  expect(states.at(-1)!.lamp).toBeUndefined();
   expect(sent.map(({ placement }) => placement)).toEqual(["1.1", "1.1"]);
 });
 
 test("a lamp that is not seen on the card is no hint, and never leads to picture after picture", async () => {
   await show(0);
-  capturer.heard({ capture_id: "c1", state: "done", lamp: true }, now);
+  capturer.heard({ capture_id: "c1", state: "done", lamp: true, item_id: "i" }, now);
   await show(0, 30);
   expect(states.some(({ lamp }) => lamp)).toBe(false);
   expect(sent).toHaveLength(1);
@@ -313,15 +313,15 @@ test("a lamp that is not seen on the card is no hint, and never leads to picture
 test("a lamp that comes and goes does not lead to picture after picture of one card", async () => {
   await showWithLamp(0);
   for (let round = 0; round < 6; round++) {
-    capturer.heard({ capture_id: `c${sent.length}`, state: "done", lamp: true }, now);
+    capturer.heard({ capture_id: `c${sent.length}`, state: "done", lamp: true, item_id: "i" }, now);
     await showWithLamp(0, 3);
     if (round === 0) {
       await show(0, 2); // a hand in front of the lamp for a moment
       await showWithLamp(0, 3);
-      expect(states.at(-1)!.lamp).toBe(true);
+      expect(states.at(-1)!.lamp).toBe("i");
     }
     await show(0, 30);
-    expect(states.at(-1)!.lamp).toBe(false);
+    expect(states.at(-1)!.lamp).toBeUndefined();
     await showWithLamp(0, 8);
   }
   expect(sent.map(({ placement }) => placement)).toEqual(["1.1", "1.1", "1.1", "1.1"]);
@@ -329,11 +329,25 @@ test("a lamp that comes and goes does not lead to picture after picture of one c
 
 test("the hint goes with a later picture that shows the edition, not with a blurred one", async () => {
   await showWithLamp(0);
-  capturer.heard({ capture_id: "c1", state: "done", more: true, lamp: true }, now);
+  capturer.heard({ capture_id: "c1", state: "done", more: true, lamp: true, item_id: "i" }, now);
   await showWithLamp(0, 40);
   capturer.heard({ capture_id: "c2", state: "done", accepted: false, reason: "blurry", more: true }, now);
-  expect(states.at(-1)!.lamp).toBe(true);
+  expect(states.at(-1)!.lamp).toBe("i");
   await showWithLamp(0, 40);
   capturer.heard({ capture_id: "c3", state: "done" }, now);
-  expect(states.at(-1)!.lamp).toBe(false);
+  expect(states.at(-1)!.lamp).toBeUndefined();
+});
+
+test("the hint goes when no card lies there, however white the table is, but not with a picture nobody could read", async () => {
+  await showWithLamp(0);
+  capturer.heard({ capture_id: "c1", state: "done", more: true, lamp: true, item_id: "i" }, now);
+  await showWithLamp(0, 40);
+  capturer.heard({ capture_id: "c2", state: "unread" }, now);
+  expect(states.at(-1)!.lamp).toBe("i");
+  await showWithLamp(0, 40);
+  capturer.press();
+  await showWithLamp(0, 2);
+  capturer.heard({ capture_id: "c3", state: "done", accepted: false, reason: "no_card" }, now);
+  expect(sent).toHaveLength(3);
+  expect(states.at(-1)!.lamp).toBeUndefined();
 });
