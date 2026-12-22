@@ -1,4 +1,5 @@
 import importlib
+import importlib.util
 import os
 import pkgutil
 import shutil
@@ -19,7 +20,8 @@ def pytest_configure(config):
     config._openyugi_isolated_cwd = tempfile.mkdtemp(prefix="openyugi-pytest-")
     os.chdir(config._openyugi_isolated_cwd)
     os.environ["OPENYUGI_AUTO_UPDATES"] = "off"  # a test that starts the app must not fetch anything
-    _stay_at_home()
+    if os.environ.get("OPENYUGI_READ_WITH_DOCTR") != "1":       # that test alone downloads docTR's models
+        _stay_at_home()
     _load_old_pages()
 
 
@@ -40,6 +42,8 @@ def _load_old_pages():
     """Several tests of the old pages replace NiceGUI while they are collected. The pages loaded
     before that hold the real one, in any order of the tests, as when main.py still loaded them.
     Goes away together with the old pages."""
+    if importlib.util.find_spec("nicegui") is None:     # the app itself does not need it any more
+        return
     import src.ui
 
     for module in pkgutil.walk_packages(src.ui.__path__, "src.ui."):
