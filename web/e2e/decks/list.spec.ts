@@ -1,7 +1,7 @@
 import { expect, type Page, test } from "@playwright/test";
 
 import { change, expectAccessible, expectNoSidewaysScroll, isPhone, openSignedIn, ownPreferences } from "../app/helpers";
-import { ownDecks, shot } from "./decks";
+import { choose, ownDecks, shot } from "./decks";
 
 
 declare const Buffer: { from: (text: string) => never };
@@ -19,7 +19,7 @@ test("says what is in a deck, and passes the checks", async ({ page }) => {
   await expectAccessible(page);
   await expect(row(page, "Lantern")).toContainText("Try a third Oracle.");
   await shot(page, "decks");
-  await page.getByRole("radio", { name: "Tiles" }).click({ force: true });
+  await choose(page.getByRole("radio", { name: "Tiles" }));
   await expect(row(page, "Lantern")).not.toContainText("Try a third Oracle.");
   await expectNoSidewaysScroll(page);
   await shot(page, "decks-tiles");

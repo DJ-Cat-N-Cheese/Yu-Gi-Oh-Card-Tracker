@@ -1,4 +1,4 @@
-import { type Page, test } from "@playwright/test";
+import { expect, type Locator, type Page, test } from "@playwright/test";
 
 import { change, openSignedIn, ownCollection, type TestCopy } from "../app/helpers";
 
@@ -28,6 +28,14 @@ export async function savedDeck(page: Page, folder: string, name: string): Promi
   const answer = await page.request.get(`/api/v1/decks/${encodeURIComponent(name)}.ydk?folder=${encodeURIComponent(folder)}`);
   const { main, extra, side } = (await answer.json()) as { main: number[]; extra: number[]; side: number[] };
   return { main, extra, side };
+}
+
+/** The label lies over the radio button, so the click is forced; then it does not wait until the page stands still. */
+export async function choose(radio: Locator): Promise<void> {
+  await expect(async () => {
+    await radio.click({ force: true });
+    await expect(radio).toBeChecked({ timeout: 500 });
+  }).toPass();
 }
 
 /** For looking at the pages: SHOTS=folder npm run e2e */

@@ -1,7 +1,7 @@
 import { expect, type Page, test } from "@playwright/test";
 
 import { change, expectAccessible, expectNoSidewaysScroll, isPhone } from "../app/helpers";
-import { openDeck, savedDeck, shot } from "./decks";
+import { choose, openDeck, savedDeck, shot } from "./decks";
 
 const area = (page: Page, name: "Main Deck" | "Extra Deck" | "Side Deck") => page.getByRole("list", { name, exact: true });
 const card = (page: Page, number: number, where: Parameters<typeof area>[1] = "Main Deck") => area(page, where).getByRole("button", { name: new RegExp(` ${number}, \\d+ cop`) });
@@ -82,7 +82,7 @@ test("Move: tap the card, then the place", async ({ page }) => {
 
 test("as a list: plus and minus, a swipe to the left takes the card out, Undo brings it back", async ({ page }) => {
   const folder = await openDeck(page, "Lantern", [1002, 1002, 1003, 1003, 1003]);
-  await page.getByRole("radio", { name: "List" }).click({ force: true });
+  await choose(page.getByRole("radio", { name: "List" }));
   await expect(area(page, "Main Deck").getByRole("button", { name: /^One .* 2 less$/ })).toBeVisible();
   await area(page, "Main Deck").getByRole("button", { name: /^One .* 2 less$/ }).click();
   await expect(card(page, 2)).toHaveAccessibleName(/1 copy/);
