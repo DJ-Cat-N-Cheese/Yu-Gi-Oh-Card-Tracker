@@ -28,7 +28,7 @@ from .light import BLUR, Light, measure
 from . import portrait
 from .portrait import CardPicture
 from .rarity import by_likelihood
-from .readers import Line, TextReader
+from .readers import Line, TextReader, choose_reader, read_with_each
 from .small_print import GlyphNet, PrintEvidence, PrintLook, code_area, lower_card
 
 logger = logging.getLogger(__name__)
@@ -201,9 +201,9 @@ class ScanSession:
     ARRIVING = 1.                       # seconds
 
     def __init__(self, catalog: CoreCatalog, reader: TextReader, images_dir: str,
-                 net: Optional[GlyphNet] = None, new_id: Callable[[], str] = lambda: uuid.uuid4().hex):
+                 net: Optional[GlyphNet] = None, new_id: Callable[[], str] = lambda: uuid.uuid4().hex, reader_folder: str = ""):
         self.catalog, self.reader, self.images_dir, self.net = catalog, reader, images_dir, net
-        self._new_id = new_id
+        self._new_id, self._reader_folder = new_id, reader_folder
         # Pictures of several devices may arrive in turns: each has a table of its own.
         self._device: Optional[str] = None      # the one whose picture is looked at now
         self._tables: "OrderedDict[Optional[str], _Placed]" = OrderedDict()     # what lies there
@@ -333,6 +333,17 @@ class ScanSession:
     def prepare(self) -> None:
         """Get the text reader ready before the first card."""
         getattr(self.reader, "prepare", lambda: None)()
+
+    def use_reader(self, name: Optional[str]) -> str:
+        """Read with this one from the next picture on, see ``choose_reader``. What was read before stays."""
+        old, self.reader = self.reader, choose_reader(name, self._reader_folder)
+        old.close()
+        return self.reader.name
+
+    def read_with_each(self, image: np.ndarray) -> List[Dict[str, Any]]:
+        """What each text reader sees in this picture. Nothing in the session changes."""
+        image = self._upright(image, 0)
+        return read_with_each(image if image.ndim == 2 else cv2.cvtColor(image, cv2.COLOR_BGR2GRAY), self.reader, self._reader_folder)
 
     def use_network(self, folder: str) -> bool:
         """Load the small print network that was prepared meanwhile. Counts from the next picture on."""
