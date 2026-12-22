@@ -5,3 +5,4 @@ export { AddToDeckDialog } from "./AddToDeckDialog";
 export { CorrectCardDialog } from "./CorrectCardDialog";
 export { EditCopyDialog } from "./EditCopyDialog";
 export { EnterPriceDialog } from "./EnterPriceDialog";
+export { DeletedScans } from "./ScanViewer";

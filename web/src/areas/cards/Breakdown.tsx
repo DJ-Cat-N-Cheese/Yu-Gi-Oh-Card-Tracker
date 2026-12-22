@@ -5,7 +5,6 @@ import type { Result } from "../../data/query/evaluate";
 import { clearFilter, type Filter, FILTER_LABELS, filterOptions } from "../../data/query/filter";
 import { Dialog } from "../../ui/Dialog";
 import { Flag } from "../../ui/Flag";
-import { counted } from "../../ui/Figures";
 import { RarityStamp } from "../../ui/Rarity";
 
 type Part = "rarities" | "languages" | "conditions" | "kinds";
@@ -68,7 +67,6 @@ export function Breakdown({ open, onClose, library, stacks, filter, onFilter }: 
                       <li key={value}>
                         <button
                           type="button"
-                          aria-label={`${label}: ${counted(copies, "copy")}. Show only these`}
                           onClick={() => {
                             onFilter({ ...clearFilter(filter, part), [part]: [value] });
                             onClose();
@@ -76,7 +74,7 @@ export function Breakdown({ open, onClose, library, stacks, filter, onFilter }: 
                         >
                           <span>{rarity?.known && <RarityStamp rarity={rarity} />}{part === "languages" && <Flag language={value} />}{rarity ? value : label}</span>
                           <span className="breakdown-bar"><i style={{ width: `${(copies / most) * 100}%` }} /></span>
-                          <b>{copies.toLocaleString("en-US")}</b>
+                          <b>{copies.toLocaleString("en-US")}<span className="sr">{copies === 1 ? " copy" : " copies"}, show only these</span></b>
                         </button>
                       </li>
                     );

@@ -48,6 +48,7 @@ export function WhatYouPaid({ library, card }: { library: Library; card: number 
 }
 
 const SOURCES: Record<string, string> = {
+  "legacy-daily": "Earlier daily list,",
   "cardmarket-priceguide": "Cardmarket", cardmarket: "Cardmarket", ygoprodeck: "YGOPRODeck", tcgplayer: "TCGplayer", coolstuffinc: "CoolStuffInc", ebay: "eBay", manual: "Your own price",
 };
 const TYPES: Record<string, string> = { trend: "trend", avg: "average", avg1: "average of 1 day", avg7: "average of 7 days", avg30: "average of 30 days", market: "market price", low: "cheapest offer", offer: "offer", mid: "middle price", high: "highest offer", sold: "sold for" };

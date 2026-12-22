@@ -224,7 +224,7 @@ export function Component() {
       {picked && (
         <>
           {picked.size === 0 && <p className="cards-picking" role="status">Tap the cards you want to move or remove. <Button small onClick={pickAll}>Select all</Button> <Button small look="quiet" onClick={() => setPicked(undefined)}>Done</Button></p>}
-          <SelectionBar count={chosen.length === 0 ? 0 : copiesIn(library, chosen)} onClear={() => setPicked(new Set())}>
+          <SelectionBar count={chosen.length === 0 ? 0 : copiesIn(library, chosen)} unit="copy" onClear={() => setPicked(new Set())}>
             <Button small look="quiet" onClick={pickAll}>Select all</Button>
             <Button small look="main" onClick={() => setWindow("move")}>Move</Button>
             <Button

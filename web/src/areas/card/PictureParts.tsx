@@ -57,17 +57,18 @@ interface StripProps {
 export function Strip({ library, card, pictures, scans, active, named, onPick }: StripProps) {
   const name = library.cards.name[card]!;
   return (
-    <div className="gallery-strip" role="group" aria-label={named ? "Pictures of this card" : "Pictures of this printing"}>
+    <div className={named ? "gallery-strip gallery-strip--named" : "gallery-strip"} role="group" aria-label={named ? "Pictures of this card" : "Pictures of this printing"}>
       {pictures.map((picture) => {
         const id = pictureId(picture);
         const scan = picture.kind === "scan" ? scans.find(({ scan_id: one }) => one === picture.scan) : undefined;
         return (
-          <button key={id} type="button" aria-pressed={id === active} aria-label={labelOf(library, picture, scan)} onClick={() => onPick(picture)}>
+          <button key={id} type="button" aria-pressed={id === active} aria-label={picture.kind === "catalog" ? "Catalog picture" : undefined} onClick={() => onPick(picture)}>
             <span className="gallery-small">
               <img src={sourceOf(picture, "small")} alt="" loading="lazy" />
               {scan?.quality === "poor" && <span className="gallery-sign"><Icon name="warning" /></span>}
             </span>
             <StripWords library={library} picture={picture} scan={scan} named={named} />
+            {picture.kind !== "catalog" && <span className="sr">{spokenOf(library, picture.printing, scan, named)}</span>}
           </button>
         );
       })}
@@ -94,11 +95,11 @@ function StripWords({ library, picture, scan, named }: { library: Library; pictu
   );
 }
 
-function labelOf(library: Library, picture: Picture, scan: CardScan | undefined): string {
-  if (picture.kind === "catalog") return "Catalog picture";
-  const { set_code: code, rarity, language, first_edition: first } = picture.printing;
-  const words = library.vocabulary.languages.find(({ id }) => id === language)?.label;
-  const what = [code, rarity, words, first && "1st edition"].filter(Boolean).join(", ");
-  if (!scan) return `Real picture, ${what}`;
-  return [`Your card, ${what}, ${scan.date_from === "file" ? "" : "scanned "}${scanDate(scan)}`, scan.quality === "poor" && (POOR[scan.quality_reason ?? ""] ?? "Hard to read")].filter(Boolean).join(", ");
+/** What the small picture does not say in letters. */
+function spokenOf(library: Library, { set_code: code, rarity, language, first_edition: first }: ExactPrinting, scan: CardScan | undefined, named: boolean): string {
+  const spoken = library.vocabulary.languages.find(({ id }) => id === language)?.label;
+  return [
+    scan && "your card", !named && code, !named && rarity, spoken, first && "1st edition", scan && scanDate(scan),
+    scan?.quality === "poor" && (POOR[scan.quality_reason ?? ""] ?? "Hard to read"),
+  ].filter(Boolean).join(", ");
 }

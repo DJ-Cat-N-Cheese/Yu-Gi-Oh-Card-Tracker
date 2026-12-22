@@ -4,8 +4,9 @@ import { api, take } from "../../api/client";
 import { useChange } from "../../data/change";
 import { keyOf } from "../../data/collectionChange";
 import { stacksOfCard } from "../../data/copies";
+import { printingOfStack } from "../../data/exactPrinting";
 import type { Library } from "../../data/library";
-import { type CardScan, type Picture } from "../../data/query/pictures";
+import { type CardScan, type Picture, samePrinting } from "../../data/query/pictures";
 import { say } from "../../ui/say";
 
 /** Every picture of a card: artworks, real pictures and own scans. Loaded again when a scan or a copy changes. */
@@ -97,6 +98,16 @@ export function useScanAction(onDone?: (action: ScanAction) => void) {
     void client.invalidateQueries({ queryKey: ["images"] });
   };
   return change;
+}
+
+/** The scans of these copies: those linked to them, and those of exactly their printing that belong to no copy. */
+export function scansOfStack(library: Library, file: string, scans: readonly CardScan[], stack: number): { count: number; poor: boolean } {
+  const main = library.cards.images[library.printings.card[library.stacks.printing[stack]!]!]![0] ?? 0;
+  const own = printingOfStack(library, stack);
+  const mine = scans.filter((scan) => (scan.link
+    ? stackOfScan(library, file, scan, [stack]) !== undefined
+    : scan.printing !== null && scan.printing !== undefined && samePrinting(scan.printing, own, main)));
+  return { count: mine.length, poor: mine.some(({ quality }) => quality === "poor") };
 }
 
 /** Where a copy is in this library, by `keyOf`. */

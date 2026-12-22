@@ -14,7 +14,9 @@ button.gallery-big { cursor: zoom-in; }
 .gallery-poor .icon, .gallery figcaption .icon { width: 16px; height: 16px; }
 .gallery-failed { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
 .gallery-strip { display: flex; gap: 10px; margin: 0 -4px; padding: 4px; overflow-x: auto; scrollbar-width: thin; }
-.gallery-strip > * { flex: none; display: grid; gap: 4px; align-content: start; width: 66px; padding: 0; border: 0; background: none; color: var(--mute); text-decoration: none; text-align: left; cursor: pointer; }
+.gallery-strip > * { position: relative; flex: none; display: grid; gap: 4px; align-content: start; width: 66px; padding: 0; border: 0; background: none; color: var(--mute); text-decoration: none; text-align: left; cursor: pointer; }
+.gallery-strip--named { gap: 14px; }
+.gallery-strip--named > * { width: 80px; }
 .gallery-strip small { display: flex; align-items: center; gap: 4px; color: inherit; font-size: var(--t-micro); white-space: nowrap; }
 .gallery-strip [aria-pressed="true"] { color: var(--ink); }
 .gallery-small { position: relative; display: grid; place-items: center; aspect-ratio: 59/86; border-radius: 5px; background: var(--up2); }

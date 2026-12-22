@@ -33,7 +33,7 @@ export async function addScan(page: Page, { card_id: card, colour, set_code, rar
   const fields = {
     card_id: `${card}`,
     printing: JSON.stringify({ set_code, rarity, language, first_edition: false }),
-    captured_at: more.captured_at ?? "2026-12-20T10:15:00Z",
+    captured_at: more.captured_at ?? new Date().toISOString(),
     quality: more.quality ?? "ok",
     ...(more.quality_reason && { quality_reason: more.quality_reason }),
   };

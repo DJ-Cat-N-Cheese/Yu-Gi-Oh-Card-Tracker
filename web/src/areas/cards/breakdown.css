@@ -2,7 +2,7 @@
 .breakdown h3 { margin: 0 0 var(--s2); font-size: var(--t-ui); }
 .breakdown ul { margin: 0; padding: 0; list-style: none; }
 .breakdown button {
-  display: grid; grid-template-columns: minmax(0, 1fr) 34% auto; align-items: center; gap: 12px; width: calc(100% + 16px); min-height: 40px; margin: 0 -8px; padding: 4px 8px;
+  position: relative; display: grid; grid-template-columns: minmax(0, 1fr) 34% auto; align-items: center; gap: 12px; width: calc(100% + 16px); min-height: 40px; margin: 0 -8px; padding: 4px 8px;
   border: 0; border-radius: 8px; background: none; color: var(--ink); font: inherit; font-size: var(--t-small); text-align: left; cursor: pointer;
 }
 .breakdown button > span:first-child { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 7px; }

@@ -5,11 +5,12 @@ import { type ReactNode, useState } from "react";
 import { useParams, useSearchParams } from "react-router";
 
 import { messageOf } from "../../api/errors";
-import { printingId } from "../../data/addresses";
+import { printingId, setAddress } from "../../data/addresses";
 import { keyOf } from "../../data/collectionChange";
 import { openPrinting, stacksOfCard } from "../../data/copies";
 import { useUndoEntry } from "../../data/lastUndo";
 import { entryOf, groupOf, idOfPrinting, type Library, printingName, printingPrice, printingWithId } from "../../data/library";
+import type { CardScan } from "../../data/query/pictures";
 import { useOpenLibrary } from "../../data/openLibrary";
 import { Button, ButtonLink } from "../../ui/Button";
 import { Icon } from "../../ui/Icon";
@@ -27,7 +28,7 @@ import { CardTextTab } from "./CardTextTab";
 import { CopyRow } from "./CopyRow";
 import { priceChartQuery } from "./data";
 import { Gallery } from "./Gallery";
-import { stackWithKey } from "./pictures";
+import { cardPicturesQuery, scansOfStack, stackWithKey } from "./pictures";
 import { PricesToday, WhatYouPaid } from "./PaidAndPrices";
 import { PrintingsTab } from "./PrintingsTab";
 
@@ -73,7 +74,7 @@ export function Component() {
 
 const TABS = ["copies", "printings", "text"] as const;
 /** Which window is open. The printing or copy it is about stays the same while it is open, so it is kept by name. */
-type Window = { is: "add"; printing: string | undefined } | { is: "edit"; copy: string } | { is: "deck" | "correct" } | { is: "price" | "artwork"; printing: string };
+type Window = { is: "add"; printing: string | undefined } | { is: "edit"; copy: string } | { is: "deck" | "correct" | "deleted" } | { is: "price" | "artwork"; printing: string };
 
 function CardView({ library, card, file, problem }: { library: Library; card: number; file: string | undefined; problem: ReactNode }) {
   const { cards, printings, rarities } = library;
@@ -86,6 +87,7 @@ function CardView({ library, card, file, problem }: { library: Library; card: nu
   const id = printing < 0 ? "" : idOfPrinting(library, printing);
   // A list of cards names a printing for the price only (`by=card`): nobody chose it.
   const chosen = wanted !== undefined && params.get("by") !== "card" && id === printingId(wanted) ? printing : undefined;
+  const pictures = useQuery(cardPicturesQuery(cards.id[card]!)).data;
   const undo = useUndoEntry();
   const [copy, setCopy] = useState<string>();
   const go = (to: string, byCard = false) =>
@@ -118,6 +120,10 @@ function CardView({ library, card, file, problem }: { library: Library; card: nu
     ...ofPrinting({ label: "Enter a price", icon: "tag", onSelect: () => setOpen({ is: "price", printing: id }) }),
     ...ofPrinting({ label: "Add artwork", icon: "plus", onSelect: () => setOpen({ is: "artwork", printing: id }) }),
     { label: "Correct card", icon: "edit", onSelect: () => setOpen({ is: "correct" }) },
+    "line",
+    ...ofPrinting({ label: "Open its set", icon: "sets", to: setAddress(library.sets[printings.set[printing]!]?.id ?? "") }),
+    { label: "History of this card", icon: "history", to: `/history?card=${cards.id[card]}` },
+    ...(pictures && pictures.deleted_scans.length > 0 ? [{ label: "Deleted scans", hint: `${pictures.deleted_scans.length}`, icon: "trash" as const, onSelect: () => setOpen({ is: "deleted" }) }] : []),
     "line",
     undo,
   ];
@@ -159,6 +165,7 @@ function CardView({ library, card, file, problem }: { library: Library; card: nu
                       library={library}
                       stack={one}
                       file={file}
+                      scans={pictures && scansOfStack(library, file, pictures.scans, one)}
                       onOpen={() => show(library.stacks.printing[one]!, one)}
                       onEdit={() => library.collection && setOpen({ is: "edit", copy: keyOf(library.collection, one) })}
                     />
@@ -178,7 +185,7 @@ function CardView({ library, card, file, problem }: { library: Library; card: nu
       {printing >= 0 && <Prices key={id} library={library} card={card} printing={printing} />}
       {printing >= 0 && <PricesToday library={library} card={card} printing={printing} />}
       <WhatYouPaid library={library} card={card} />
-      <Windows library={library} card={card} file={file} printing={printing} image={library.printings.image[printing] ?? cards.images[card]![0] ?? cards.id[card]!} open={open} onClose={() => setOpen(undefined)} />
+      <Windows library={library} card={card} file={file} printing={printing} deleted={pictures?.deleted_scans ?? []} image={library.printings.image[printing] ?? cards.images[card]![0] ?? cards.id[card]!} open={open} onClose={() => setOpen(undefined)} />
     </Page>
   );
 }
@@ -189,11 +196,12 @@ interface WindowsProps {
   file: string | undefined;
   printing: number;
   image: number;
+  deleted: readonly CardScan[];
   open: Window | undefined;
   onClose: () => void;
 }
 
-function Windows({ library, card, file, printing, image, open, onClose }: WindowsProps) {
+function Windows({ library, card, file, printing, image, deleted, open, onClose }: WindowsProps) {
   const { module: windows, failed } = later.useLater(open !== undefined);
   if (!windows) {
     return failed && open ? (
@@ -208,6 +216,7 @@ function Windows({ library, card, file, printing, image, open, onClose }: Window
       {file && printing >= 0 && <windows.AddCopyDialog {...about} file={file} printing={open?.is === "add" ? open.printing : undefined} open={open?.is === "add"} />}
       {file && <windows.EditCopyDialog {...about} file={file} copy={open?.is === "edit" ? open.copy : undefined} />}
       <windows.AddToDeckDialog {...about} image={image} open={open?.is === "deck"} />
+      <windows.DeletedScans library={library} scans={deleted} open={open?.is === "deleted"} onClose={onClose} />
       <windows.CorrectCardDialog {...about} open={open?.is === "correct"} />
       {of >= 0 && <windows.EnterPriceDialog {...about} printing={of} open={open?.is === "price"} />}
       {of >= 0 && <windows.AddArtworkDialog {...about} printing={of} open={open?.is === "artwork"} />}

@@ -197,7 +197,7 @@ function Zoom({ children }: { children: ReactNode }) {
   );
 }
 
-/** What was deleted in the last 30 days. Opens from the menu of the card's page. */
+/** What was deleted and is still there. Opens from the menu of the card's page. */
 export function DeletedScans({ open, onClose, library, scans }: { open: boolean; onClose: () => void; library: Library; scans: readonly CardScan[] }) {
   const action = useScanAction();
   return (
@@ -209,7 +209,7 @@ export function DeletedScans({ open, onClose, library, scans }: { open: boolean;
               key={scan.scan_id}
               before={<Thumb picture={scanPicture(scan.scan_id, "small")} />}
               title={scan.printing ? <PrintingWords library={library} printing={scan.printing} /> : "Printing not known"}
-              detail={scan.source_file ? `Hidden ${dayText(scan.deleted_at!)}` : `Deleted ${dayText(scan.deleted_at!)}, gone for good on ${goneOn(scan)}`}
+              detail={scan.source_file ? `Hidden ${dayText(scan.deleted_at!)}` : `Deleted ${dayText(scan.deleted_at!)}, kept until ${goneOn(scan)} or longer`}
               actions={<Button small busy={action.busy} onClick={() => action.run({ do: "bring-back", scan })}>Bring back</Button>}
             />
           ))}

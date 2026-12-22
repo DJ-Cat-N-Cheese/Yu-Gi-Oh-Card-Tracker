@@ -3,7 +3,7 @@ import { copyWords } from "../../data/copies";
 import { entryOf, type Library, printingPrice, traitsOf } from "../../data/library";
 import { useQuantity } from "../../data/quantity";
 import { IconButton } from "../../ui/Button";
-import { CopyMarks, StoragePlace } from "../../ui/CopyMarks";
+import { CopyMarks, type OwnScans, StoragePlace } from "../../ui/CopyMarks";
 import { NotSavedNote } from "../../ui/NotSavedNote";
 import { Price } from "../../ui/Price";
 import { RarityStamp } from "../../ui/Rarity";
@@ -14,12 +14,13 @@ interface CopyRowProps {
   library: Library;
   stack: number;
   file: string;
+  scans: OwnScans | undefined;
   onOpen: () => void;
   onEdit: () => void;
 }
 
 /** Equal copies: what they are, where they are and how many. The number is saved a moment after the last press. */
-export function CopyRow({ library, stack, file, onOpen, onEdit }: CopyRowProps) {
+export function CopyRow({ library, stack, file, scans, onOpen, onEdit }: CopyRowProps) {
   const { printings, rarities, stacks, cards } = library;
   const printing = stacks.printing[stack]!;
   const code = stacks.code[stack]!;
@@ -31,7 +32,7 @@ export function CopyRow({ library, stack, file, onOpen, onEdit }: CopyRowProps) 
     <>
       <Row
         title={<>{code} <RarityStamp rarity={rarities[printings.rarity[printing]!]!} /></>}
-        detail={<span className="card-copy-lines"><CopyMarks traits={traits} /><StoragePlace traits={traits} /></span>}
+        detail={<span className="card-copy-lines"><CopyMarks traits={traits} scans={scans} /><StoragePlace traits={traits} /></span>}
         tip={words}
         before={<Thumb picture={image === undefined ? undefined : cardPicture(image)} />}
         onOpen={onOpen}
