@@ -72,11 +72,11 @@ test("before saving: German, another card, not available, a gift and a tip", asy
 
   await button(page, "Add an item").click();
   const add = dialog(page, "Add an item");
-  await choose(page, add, "Golden Dragon 7");
+  await choose(page, add, "Gilded Dragon 7");
   await add.getByLabel("Price per copy").fill("0");
   await add.getByLabel("Note").fill("A gift");
   await button(add, "Add").click();
-  await expect(rows(page).filter({ hasText: "Golden Dragon 7" })).toContainText("Added. A gift");
+  await expect(rows(page).filter({ hasText: "Gilded Dragon 7" })).toContainText("Added. A gift");
 
   await button(page, "Tip or refund").click();
   const tip = dialog(page, "Tip or refund");
@@ -91,9 +91,9 @@ test("before saving: German, another card, not available, a gift and a tip", asy
   expect((await draftOf(page, id)).saves).toMatchObject({ cards: 4 });
 
   // Everything can be taken back again.
-  await button(rows(page), "Golden Dragon 7").click();
-  await button(dialog(page, "Golden Dragon 7"), "Take it out").click();
-  await expect(rows(page).filter({ hasText: "Golden Dragon 7" })).toHaveCount(0);
+  await button(rows(page), "Gilded Dragon 7").click();
+  await button(dialog(page, "Gilded Dragon 7"), "Take it out").click();
+  await expect(rows(page).filter({ hasText: "Gilded Dragon 7" })).toHaveCount(0);
 
   await button(page, "Import 3 copies").click();
   await expect(page.getByText(/^Imported: /)).toBeVisible();
