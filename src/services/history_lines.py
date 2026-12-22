@@ -44,7 +44,12 @@ _SAME: Tuple[_Way, ...] = (
     ("changed", _printing),
 )
 # In a correction the same copies get another printing. Anywhere else those are other copies.
-_CORRECTED: _Way = ("changed", lambda row: (_traits(row), _place(row)))
+_CORRECTED: Tuple[_Way, ...] = (
+    *_SAME,
+    ("changed", lambda row: (_traits(row), _place(row))),
+    ("changed", _place),  # the language changed with the code
+    ("changed", lambda row: ()),
+)
 
 
 def lines_between(before: Mapping[str, Row], after: Mapping[str, Row], corrected: bool = False) -> List[Line]:
@@ -59,7 +64,7 @@ def lines_between(before: Mapping[str, Row], after: Mapping[str, Row], corrected
     for key, row in before.items():
         if key not in after and number(row.get("quantity")):
             lost.append([number(row.get("quantity")), row])
-    same = list(_same_copies(gained, lost, (*_SAME, _CORRECTED) if corrected else _SAME)) if gained and lost else []
+    same = list(_same_copies(gained, lost, _CORRECTED if corrected else _SAME)) if gained and lost else []
     return [*(Line("added", copies, row) for copies, row in gained if copies), *(Line("removed", copies, row) for copies, row in lost if copies), *same]
 
 

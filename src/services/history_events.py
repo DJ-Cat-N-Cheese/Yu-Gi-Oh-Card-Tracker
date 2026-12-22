@@ -35,7 +35,8 @@ _UPDATES = {"catalog", "catalog_set", "catalog_sets", "catalog_overlay", "card",
 _SETTINGS = {"settings", "api_key", "backup"}
 _OPENINGS = {"start opening", "finish opening", "close pack", "reopen pack", "assign cards", "tick contents", "take packs",
              "return packs", "unpack case", "change opening", "release cards", "move cards", "correct card"}
-_CORRECTIONS = {"correct printing", "Catalog repair"}  # NAME of printing_correction.py and catalog_repair.py
+# As printing_correction.py, catalog_repair.py and scan_into_opening.py name them.
+_CORRECTIONS = {"correct printing", "Catalog repair", "correct scan"}
 _BESIDE = {"keep a place", "free a place"}  # what the ledger notes about a scanned card until it is decided
 _Card = Tuple[int, Optional[int]]
 _DeckCards = Tuple[array, array]  # Main and Extra Deck
@@ -327,6 +328,7 @@ class HistoryEvents:
         event.names.add(name)
         if name in _OPENINGS:
             event.kinds.add("opened")
+        corrects = entry.get("operation") in _CORRECTIONS  # then its purchase or sale is only written again
         for key, record in (entry.get("after") or {}).items():
             if not isinstance(record, Mapping):
                 continue
@@ -334,7 +336,7 @@ class HistoryEvents:
                 self._products[key.partition("/")[2]] = next(
                     (str(line["item"].get("label") or "") for line in record.get("lines") or [] if line.get("item")), "")
             event.product = event.product or self._products.get(key.partition("/")[2]) or self._products.get(str(record.get("opening_id"))) or ""
-            if key.startswith("tx/"):
+            if key.startswith("tx/") and not corrects:
                 if record.get("type") in ("buy", "sell") and len(event.deals) < 3:
                     event.deals.append(_deal(record))
                 event.kinds.update({"buy": {"bought"}, "sell": {"sold"}, "open": {"opened"}}.get(str(record.get("type")), ()))
