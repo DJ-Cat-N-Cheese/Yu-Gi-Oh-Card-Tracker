@@ -24,6 +24,7 @@ from dataclasses import dataclass
 from itertools import combinations
 from types import MappingProxyType
 from typing import Any, Dict, Iterable, List, Mapping, Optional, Sequence, Set, Tuple
+from urllib.parse import urlencode, urlsplit
 
 from src.core import rarities
 from src.services.catalog_sets import name_key as set_key
@@ -43,6 +44,25 @@ FOREIGN = re.compile(r"\((?:[^)]*\b)?(korean|japanese|ocg|asian|chinese)\b[^)]*\
 EXACT, ORDERED, RECORDED, OPEN = "exact", "price order", "recorded", "unconfirmed"
 
 Printing = Tuple[int, str, str]  # card id, set code, rarity
+
+SHOP = "https://www.cardmarket.com/en/YuGiOh/Products"  # only given to people as a link, the app never opens it
+
+
+def product_page(product: int) -> str:
+    return f"{SHOP}?{urlencode({'idProduct': product})}"
+
+
+def search_page(*wanted: str) -> str:
+    return f"{SHOP}/Search?{urlencode({'searchString': ' '.join(wanted)})}"
+
+
+def is_shop_page(url: Optional[str]) -> bool:
+    """Whether an address that somebody typed in leads to Cardmarket, and nowhere else."""
+    try:
+        parts = urlsplit(url or "")
+        return parts.scheme == "https" and parts.netloc.lower() in ("cardmarket.com", "www.cardmarket.com")
+    except ValueError:
+        return False
 
 
 def name_key(name: str) -> str:

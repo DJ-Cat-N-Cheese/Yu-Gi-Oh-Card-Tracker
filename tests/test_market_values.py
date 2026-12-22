@@ -166,6 +166,39 @@ def test_a_stated_link_wins_is_audited_and_can_be_taken_back(world):
     assert [a[2] for a, _ in entries] == ["create", "delete"] and entries[1][1]["before"]["cardmarket"] == 3003
 
 
+def test_the_link_to_cardmarket_is_exact_or_says_what_is_possible(world):
+    run(world)
+
+    def link(item):
+        return world.api.get("/api/v1/prices/links", params={"item": item}).json()
+
+    page = "https://www.cardmarket.com/en/YuGiOh/Products"
+    assert link("card:3/plain3")["cardmarket_url"] == f"{page}?idProduct=1003"
+    several = link("card:3/secret3")
+    assert several["cardmarket_url"] is None and [c["url"] for c in several["candidates"]] == [f"{page}?idProduct=2003", f"{page}?idProduct=3003"]
+    assert several["cardmarket_search"] == f"{page}/Search?searchString=Test+Card+D+MIX-EN003"
+    sealed = link("sealed:cm-9001")
+    assert (sealed["cardmarket_url"], sealed["cardmarket_search"]) == (f"{page}?idProduct=9001", None)
+    # A German copy that only the collection knows; and a page typed in by hand comes first, but only one of Cardmarket.
+    world.files.save_collection(collection((3, "MIX-DE003", "Secret Rare", 1), (4, "NEW-DE004", "Common", 1)), "mine.json")
+    assert len(link("card:3/own3")["candidates"]) == 2
+    unknown = link("card:4/own4")
+    assert (unknown["cardmarket_url"], unknown["candidates"]) == (None, []) and "NEW-DE004" in unknown["cardmarket_search"]
+    secret = common.ygo_service.get_card(3).card_sets[2]
+    for typed in ("javascript:alert(1)", "https://www.cardmarket.com.shop.example/x", "https://www.cardmarket.com@shop.example/x",
+                  "http://www.cardmarket.com/x", "https://[", ""):
+        secret.cardmarket_url = typed
+        assert link("card:3/secret3")["cardmarket_url"] is None, typed
+    secret.cardmarket_url = by_hand = f"{page}/Singles/Mixed-Set/Test-Card-D-V2"
+    assert link("card:3/secret3")["cardmarket_url"] == link("card:3/own3")["cardmarket_url"] == by_hand
+    assert link("card:3/super3")["cardmarket_url"] is None
+    secret.image_id = 99  # another artwork than the copy has
+    assert link("card:3/own3")["cardmarket_url"] is None
+    secret.cardmarket_url = None
+    body = {"item": "card:3/secret3", "cardmarket_product": 3003, "source": "manual"}
+    assert world.api.put("/api/v1/prices/links", json=body).json()["cardmarket_url"] == f"{page}?idProduct=3003"
+
+
 def point(price, day="2026-12-20", source="manual", price_type="market", currency="EUR"):
     return {"subject": {"kind": "variant", "card_id": "3", "variant_id": "secret3"}, "source": source, "currency": currency,
             "price": price, "observed_at": day, "price_type": price_type}
