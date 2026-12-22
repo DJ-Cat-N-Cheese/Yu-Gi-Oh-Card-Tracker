@@ -1,10 +1,10 @@
 import { queryOptions } from "@tanstack/react-query";
 
-import { api, take } from "../../api/client";
-import { cardPicture } from "../../data/addresses";
-import { printingOfCatalog, printingOfStack } from "../../data/exactPrinting";
-import type { Library } from "../../data/library";
-import { type PictureOverview, samePrinting, scansOf, tilePicture } from "../../data/query/pictures";
+import { api, take } from "../api/client";
+import { cardPicture } from "./addresses";
+import { printingOfCatalog, printingOfStack } from "./exactPrinting";
+import type { Library } from "./library";
+import { type PictureOverview, samePrinting, scansOf, tilePicture } from "./query/pictures";
 
 /** Which printings have a picture of their own or scans. Loaded again when a scan changes; without it the list shows the catalog. */
 export const overviewQuery = queryOptions({

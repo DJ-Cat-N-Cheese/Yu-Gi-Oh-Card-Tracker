@@ -2,9 +2,6 @@
 .cards-bar { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; min-width: 0; }
 .cards-bar > .input { flex: 0 1 230px; min-width: 0; width: 230px; }
 .cards-bar > .chips { flex: 1 1 300px; }
-.cards-options { display: grid; grid-template-columns: minmax(0, 1fr); gap: var(--s3); }
-.cards-options fieldset { min-width: 0; margin: 0; padding: 0; border: 0; }
-.cards-options small { font-weight: var(--w-text); }
 .cards-top-bone { width: 435px; max-width: 100%; height: calc(var(--h-s) + 6px); border-radius: 23px; }
 .cards-bar-bone { height: var(--h-field); border-radius: 23px; }
 /* The figures get a line of their own there, however long they are. */
@@ -23,18 +20,3 @@
   .cards-top .seg label { flex: 1; }
   .cards-top .seg label > span { flex: 1; justify-content: center; }
 }
-
-/* The list: one line per card or kind of copy, in columns where there is room */
-.cards-cells { display: flex; flex-wrap: wrap; align-items: center; gap: 3px 10px; margin-top: 3px; white-space: normal; }
-.cards-end { display: flex; align-items: center; gap: 16px; }
-.cards-count { min-width: 28px; color: var(--soft); font-variant-numeric: tabular-nums; }
-.cards-end .price { min-width: 74px; text-align: right; }
-@media (min-width: 1100px) {
-  .cards-list .txt:has(.cards-cells) { display: grid; grid-template-columns: minmax(0, 1.1fr) minmax(0, 2fr); align-items: center; gap: 18px; }
-  .cards-cells { display: grid; grid-template-columns: 170px minmax(110px, 1fr) minmax(0, 1.5fr); margin: 0; }
-}
-@media (max-width: 699px) { .cards-end { flex-direction: column-reverse; align-items: flex-end; gap: 2px; } }
-/* Windows */
-.cards-panel, .cards-panel-group { display: grid; grid-template-columns: minmax(0, 1fr); gap: var(--s4); }
-.cards-panel h3 { margin: 0 0 var(--s2); font-size: var(--t-ui); }
-.cards-panel summary small { margin-left: 6px; color: var(--mute); font-weight: var(--w-text); }

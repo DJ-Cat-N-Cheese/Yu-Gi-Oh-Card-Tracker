@@ -1,11 +1,13 @@
+import "./filters.css";
+
 import { useMemo, useState } from "react";
 
 import type { Library } from "../../data/library";
 import { type Filter, FILTER_LABELS, filterOptions } from "../../data/query/filter";
 import { fold } from "../../data/text";
-import { Button } from "../../ui/Button";
-import { Dialog } from "../../ui/Dialog";
-import { CheckBox, SearchInput } from "../../ui/Field";
+import { Button } from "../Button";
+import { Dialog } from "../Dialog";
+import { CheckBox, SearchInput } from "../Field";
 
 export type ListFilter = keyof ReturnType<typeof filterOptions>;
 const SEARCH_FROM = 12;
@@ -47,7 +49,7 @@ export function Options({ name, library, chosen, onChange }: { name: ListFilter;
     return words.every((word) => place.includes(word));
   });
   return (
-    <div className="cards-options">
+    <div className="filter-options">
       {all.length > SEARCH_FROM && <SearchInput label={`Search ${FILTER_LABELS[name].toLowerCase()}`} value={text} onChange={setText} />}
       <fieldset>
         <legend className="sr">{FILTER_LABELS[name]}</legend>

@@ -1,5 +1,5 @@
-import type { Library } from "../../data/library";
-import { type Filter, filterOptions, type ResettableFilter } from "../../data/query/filter";
+import type { Library } from "../library";
+import { type Filter, filterOptions, type ResettableFilter } from "./filter";
 
 /** What a set filter says: `Ultra Rare +2`, `from €2`, `1 to 4`. */
 export function filterWords(library: Library, filter: Filter, name: ResettableFilter): string {

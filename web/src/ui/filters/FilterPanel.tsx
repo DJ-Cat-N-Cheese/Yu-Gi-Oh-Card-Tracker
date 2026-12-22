@@ -2,13 +2,13 @@ import { useMemo, useState } from "react";
 
 import type { Library } from "../../data/library";
 import { activeFilters, clearFilter, type Filter, FILTER_LABELS, filterOptions, resetFilters } from "../../data/query/filter";
-import { Button } from "../../ui/Button";
-import { Chip, Chips } from "../../ui/Chip";
-import { Dialog } from "../../ui/Dialog";
-import { CheckBox } from "../../ui/Field";
-import { Fold } from "../../ui/Fold";
-import { RangeField } from "../../ui/RangeField";
-import { filterWords } from "./filterWords";
+import { Button } from "../Button";
+import { Chip, Chips } from "../Chip";
+import { Dialog } from "../Dialog";
+import { CheckBox } from "../Field";
+import { Fold } from "../Fold";
+import { RangeField } from "../RangeField";
+import { filterWords } from "../../data/query/filterWords";
 import { type ListFilter, Options } from "./FilterDialog";
 
 type RangeFilter = "attack" | "defense" | "level" | "link" | "scale" | "price" | "copies";
@@ -58,7 +58,7 @@ export function FilterPanel({ open, onClose, library, filter, rows, onChange }: 
         </>
       }
     >
-      <div className="cards-panel">
+      <div className="filter-panel">
         {active.length > 0 && (
           <Chips label="Active filters">
             {active.map((name) => (
@@ -70,7 +70,7 @@ export function FilterPanel({ open, onClose, library, filter, rows, onChange }: 
           const set = parts.filter((part) => active.includes(part)).length;
           return (
             <Fold key={title} open={index === 0 || set > 0} title={<>{title} {set > 0 && <small>{set} active</small>}</>}>
-              <div className="cards-panel-group">
+              <div className="filter-panel-group">
                 {parts.map((part) => <PartOf key={part} part={part} library={library} options={options} filter={filter} onChange={onChange} />)}
               </div>
             </Fold>
@@ -88,7 +88,7 @@ function PartOf({ part, library, options, filter, onChange }: { part: Part; libr
   if (part === "firstEdition") {
     const { firstEdition } = filter;
     return (
-      <div className="cards-panel-part">
+      <div className="filter-panel-part">
         <h3>{FILTER_LABELS[part]}</h3>
         <Chips label={FILTER_LABELS[part]}>
           {([[true, "1st edition"], [false, "Not 1st edition"]] as const).map(([value, label]) => (
@@ -101,7 +101,7 @@ function PartOf({ part, library, options, filter, onChange }: { part: Part; libr
   if (isRange(part)) {
     const { min, max } = filter[part];
     return (
-      <div className="cards-panel-part">
+      <div className="filter-panel-part">
         <RangeField
           label={part === "price" ? "Price today, in euro" : FILTER_LABELS[part]}
           {...ENDS[part]}
@@ -120,7 +120,7 @@ function PartOf({ part, library, options, filter, onChange }: { part: Part; libr
   if (choices.length === 0) return null;
   if (choices.length <= SIDE_BY_SIDE) {
     return (
-      <div className="cards-panel-part">
+      <div className="filter-panel-part">
         <h3>{FILTER_LABELS[part]}</h3>
         <Chips label={FILTER_LABELS[part]}>
           {choices.map(({ value, label }) => (

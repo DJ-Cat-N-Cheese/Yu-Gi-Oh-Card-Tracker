@@ -32343,6 +32343,21 @@
             ],
             "title": "Dividers"
           },
+          "renamed_dividers": {
+            "additionalProperties": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "type": "object",
+            "title": "Renamed Dividers",
+            "description": "Old to new names of dividers whose cards go along; null takes the cards out of the divider"
+          },
           "image_path": {
             "anyOf": [
               {

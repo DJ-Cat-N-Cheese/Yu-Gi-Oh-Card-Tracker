@@ -1,22 +1,37 @@
+import "./CardLines.css";
+
 import type { CSSProperties } from "react";
 
-import { summarise } from "../../data/copies";
-import { type Library, traitsOf } from "../../data/library";
-import { type Result, rowPrice } from "../../data/query/evaluate";
-import { CopyMarks, LanguageFlags, ScansMark, StoragePlace } from "../../ui/CopyMarks";
-import { counted } from "../../ui/Figures";
-import { Price } from "../../ui/Price";
-import { RarityStamp } from "../../ui/Rarity";
-import { Row, Thumb } from "../../ui/Row";
-import { VirtualList } from "../../ui/Virtual";
-import type { RowParts } from "./CollectionPage";
+import { summarise } from "../data/copies";
+import { type Library, traitsOf } from "../data/library";
+import { type Result, rowPrice } from "../data/query/evaluate";
+import type { RowPicture } from "../data/rowPicture";
+import { CopyMarks, LanguageFlags, ScansMark, StoragePlace } from "./CopyMarks";
+import { counted } from "./Figures";
+import { Price } from "./Price";
+import { RarityStamp } from "./Rarity";
+import { Row, Thumb } from "./Row";
+import { VirtualList } from "./Virtual";
+
+/** What one row shows, as a picture or as a line. */
+export interface RowParts {
+  key: string;
+  name: string;
+  to: string;
+  picture: RowPicture;
+  /** The copies behind it. */
+  stacks: readonly number[];
+  select: { checked: boolean; onChange: (checked: boolean) => void } | undefined;
+  nearMint: boolean;
+  showPrices: boolean;
+}
 
 /** The same as the pictures, a line each. With "printings" every kind of copy has its own line, with its place. */
-export function CardsList({ library, result, parts }: { library: Library; result: Result; parts: (row: number) => RowParts }) {
+export function CardLines({ id = "collection", library, result, parts }: { id?: string; library: Library; result: Result; parts: (row: number) => RowParts }) {
   return (
-    <div className="cards-list">
+    <div className="lines-list">
       <VirtualList
-        id={`collection-list-${result.view}`}
+        id={`${id}-list-${result.view}`}
         label={result.view === "cards" ? "Cards" : "Copies"}
         count={result.totals.rows}
         rowHeight={64}
@@ -45,19 +60,19 @@ function Line({ library, result, row, name, to, picture, stacks, select, nearMin
       {...(select ? { select: { name, ...select } } : { to })}
       before={<Thumb picture={picture.address} />}
       detail={
-        <span className="cards-cells">
-          {code && <span className="cards-code">{code} <RarityStamp rarity={rarities[printings.rarity[printing]!]!} /></span>}
-          <span className="cards-marks">
+        <span className="lines-cells">
+          {code && <span className="lines-code">{code} <RarityStamp rarity={rarities[printings.rarity[printing]!]!} /></span>}
+          <span className="lines-marks">
             {traits ? <CopyMarks traits={traits} always={nearMint} scans={picture.scans} /> : (
               <>{isCard && <LanguageFlags languages={summarise(library, stacks).languages} />}{picture.scans && <ScansMark scans={picture.scans} />}</>
             )}
           </span>
-          {traits?.storage && <span className="cards-place"><StoragePlace traits={traits} /></span>}
+          {traits?.storage && <span className="lines-place"><StoragePlace traits={traits} /></span>}
         </span>
       }
       figure={
-        <span className="cards-end">
-          <span style={copies > 0 ? undefined : hidden} className="cards-count"><span aria-hidden="true">{copies.toLocaleString("en-US")}×</span><span className="sr">{counted(copies, "copy")}</span></span>
+        <span className="lines-end">
+          <span style={copies > 0 ? undefined : hidden} className="lines-count"><span aria-hidden="true">{copies.toLocaleString("en-US")}×</span><span className="sr">{counted(copies, "copy")}</span></span>
           {showPrices && <Price price={rowPrice(library, result, row)} />}
         </span>
       }

@@ -8,8 +8,8 @@ import type { PictureOverview } from "../../data/query/pictures";
 import { copiesIn, moveOperations, toMove } from "../../data/move";
 import { testLibrary } from "../../data/testLibrary";
 import { asCsv, exportLines } from "./exportList";
-import { filterWords } from "./filterWords";
-import { rowPicture } from "./pictures";
+import { filterWords } from "../../data/query/filterWords";
+import { rowPicture } from "../../data/rowPicture";
 import { chosenStacks, rowKey } from "./selection";
 import { sharesOf } from "./shares";
 
@@ -38,7 +38,7 @@ describe("what is ticked", () => {
     const all = chosenStacks(library, "cards", ask("stacks"), keys("cards", 1));
     const left = toMove(library, all, "Blue");
     expect(copiesIn(library, left)).toBe(1);
-    expect(moveOperations(library, left, "Blue")).toEqual([expect.objectContaining({ op: "move", to_storage: "Blue", quantity: 1, entry: expect.objectContaining({ language: "DE", expected_quantity: 1 }) })]);
+    expect(moveOperations(library, left.map((stack) => ({ stack, to: "Blue" })))).toEqual([expect.objectContaining({ op: "move", to_storage: "Blue", quantity: 1, entry: expect.objectContaining({ language: "DE", expected_quantity: 1 }) })]);
     expect(copiesIn(library, toMove(library, all, null))).toBe(2);
   });
 });

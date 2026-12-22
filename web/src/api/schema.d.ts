@@ -8702,6 +8702,13 @@ export interface components {
             /** Dividers */
             dividers?: string[] | null;
             /**
+             * Renamed Dividers
+             * @description Old to new names of dividers whose cards go along; null takes the cards out of the divider
+             */
+            renamed_dividers?: {
+                [key: string]: string | null;
+            };
+            /**
              * Image Path
              * @description File name of an uploaded image; null removes it
              */

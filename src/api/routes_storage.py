@@ -117,6 +117,7 @@ async def update_storage(filename: str, name: str, request: StorageUpdateRequest
     if not fields:
         raise bad_request("No changes given")
     new_name = check_storage_name(request.name) if "name" in fields and request.name is not None else name
+    renamed = {old: (new or "").strip() or None for old, new in request.renamed_dividers.items()}
     image_path = request.image_path
     if "image_path" in fields and image_path is not None:
         image_path = _check_image_name(image_path)
@@ -139,11 +140,13 @@ async def update_storage(filename: str, name: str, request: StorageUpdateRequest
             cols=request.cols if "cols" in fields else (current.cols if layout else None),
             dividers=request.dividers if "dividers" in fields else (current.dividers if layout else None),
         )
-        records: List[Dict[str, Any]] = []
-        if new_name != name:
-            _, records = record_change(collection, _cards_in(collection, name),
-                                       lambda: CollectionEditor.rename_storage_location(collection, name, new_name))
-        return ops.OperationResult(changed=_find(collection, new_name).model_dump() != before, records=records)
+
+        def carry_cards() -> None:
+            CollectionEditor.rename_sections(collection, name, renamed)
+            CollectionEditor.rename_storage_location(collection, name, new_name)
+
+        _, records = record_change(collection, _cards_in(collection, name), carry_cards)
+        return ops.OperationResult(changed=bool(records) or _find(collection, new_name).model_dump() != before, records=records)
 
     old_image = (await _result(filename, name)).image_path if "image_path" in fields else None
     await _io_bound(_locked_apply, filename, mutate, f"Edit storage {name}")

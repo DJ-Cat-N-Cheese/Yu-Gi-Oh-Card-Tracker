@@ -309,6 +309,8 @@ class StorageUpdateRequest(BaseModel):
     rows: Optional[int] = Field(None, ge=1, le=20)
     cols: Optional[int] = Field(None, ge=1, le=20)
     dividers: Optional[List[str]] = None
+    renamed_dividers: Dict[str, Optional[str]] = Field(
+        default_factory=dict, description="Old to new names of dividers whose cards go along; null takes the cards out of the divider")
     image_path: Optional[str] = Field(None, description="File name of an uploaded image; null removes it")
 
 

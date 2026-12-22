@@ -332,6 +332,24 @@ def test_changing_or_removing_a_storage_can_be_undone(app, log, method, params, 
     assert _state(app) == before
 
 
+def test_renaming_a_section_takes_its_cards_along_and_undo_brings_both_back(app, log):
+    _change(app, "PATCH", "/storage/Box", {"layout_type": "box", "dividers": ["A", "B"]})
+    for position in ("Div: A", "b", "P1-S1"):
+        copies = {**ENTRY, "language": {"b": "FR", "P1-S1": "IT"}.get(position, "DE")}
+        _change(app, "POST", "/cards", {**copies, "quantity": 1})
+        _change(app, "POST", "/entries/move", {"entry": copies, "to_storage": "Box", "to_position": position})
+    before = _state(app)
+
+    def places():
+        return {row["language"]: row.get("storage_position") for row in _state(app)[1].values() if row.get("storage_location") == "Box"}
+
+    renamed = _change(app, "PATCH", "/storage/Box", {"dividers": ["B"], "renamed_dividers": {"A": "B", "b": None}})
+    assert places() == {"DE": "Div: B", "FR": None, "IT": "P1-S1"}
+    assert renamed["storages"][0]["name"] == "Box"
+    _undo(app, renamed)
+    assert _state(app) == before
+
+
 def test_an_edited_storage_is_not_put_back_over_a_later_edit(app, log):
     change = _change(app, "PATCH", "/storage/Box", {"description": "one"})
     _change(app, "PATCH", "/storage/Box", {"description": "two"})

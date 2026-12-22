@@ -1,6 +1,6 @@
 import "./CardTile.css";
 
-import { type ReactNode, useState } from "react";
+import { type HTMLAttributes, type ReactNode, type RefCallback, useState } from "react";
 import { Link } from "./Link";
 
 import type { CopySummary } from "../data/copies";
@@ -36,12 +36,14 @@ export interface CardTileProps {
   /** In select mode a press ticks the card instead of opening it. */
   select?: { checked: boolean; onChange: (checked: boolean) => void } | undefined;
   onHold?: ((element: HTMLElement) => void) | undefined;
+  /** From `useDrag`, where the tile can be put somewhere else. */
+  drag?: HTMLAttributes<HTMLElement> & { ref?: RefCallback<HTMLElement> };
   /** The first tiles of a page load at once, the others when they come near. */
   first?: boolean;
 }
 
 /** A card. The card itself is the tile; there is no box around it. */
-export function CardTile({ name, to, picture, count, rarity, price, showPrice = true, code, copies, scans, select, onHold, first = false }: CardTileProps) {
+export function CardTile({ name, to, picture, count, rarity, price, showPrice = true, code, copies, scans, select, onHold, drag, first = false }: CardTileProps) {
   const [failed, setFailed] = useState<string>();
   const shown = picture !== undefined && picture !== failed;
   const hold = useHold(onHold);
@@ -61,7 +63,7 @@ export function CardTile({ name, to, picture, count, rarity, price, showPrice = 
   );
   return (
     // oxlint-disable-next-line jsx-a11y/no-redundant-roles -- in a long list the row stands in a part without a role
-    <li role="listitem" className={count === 0 ? "tile tile--missing" : "tile"} data-tip={tip || undefined} {...hold}>
+    <li role="listitem" className={count === 0 ? "tile tile--missing" : "tile"} data-tip={tip || undefined} {...hold} {...drag}>
       {select ? (
         <label className="tile-open">
           <Tick name={name} {...select} bare />

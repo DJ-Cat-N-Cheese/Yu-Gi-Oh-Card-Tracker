@@ -15,13 +15,17 @@ import { copiesIn, MOST_AT_ONCE, useMove } from "../../data/move";
 import { useOpenLibrary } from "../../data/openLibrary";
 import { usePreferences, useRememberChoice } from "../../data/preferences";
 import { evaluate, type Result, rowPrice, SORT_LABELS, sortBy, type SortKey, type View } from "../../data/query/evaluate";
-import { activeFilters, clearFilter, type Filter, FILTER_LABELS, resetFilters, type ResettableFilter } from "../../data/query/filter";
+import { activeFilters, type Filter, resetFilters } from "../../data/query/filter";
+import { overviewQuery, rowPicture } from "../../data/rowPicture";
 import { sayDone } from "../../data/undo";
 import { Button, ButtonLink } from "../../ui/Button";
+import { CardLines, type RowParts } from "../../ui/CardLines";
 import { CardTile } from "../../ui/CardTile";
-import { Chip, Chips, FilterChip, MenuChip } from "../../ui/Chip";
+import { Chips, MenuChip } from "../../ui/Chip";
 import { SearchInput } from "../../ui/Field";
 import { CountLabel, counted, Figures } from "../../ui/Figures";
+import type { ListFilter } from "../../ui/filters/FilterDialog";
+import { useFilters } from "../../ui/filters/useFilters";
 import { Icon } from "../../ui/Icon";
 import { Bone, LoadingWall } from "../../ui/Loading";
 import { loadLater } from "../../ui/loadLater";
@@ -34,10 +38,6 @@ import { say } from "../../ui/say";
 import { Segmented } from "../../ui/Segmented";
 import { SelectionBar } from "../../ui/SelectionBar";
 import { VirtualWall } from "../../ui/Virtual";
-import { CardsList } from "./CardsList";
-import type { ListFilter } from "./FilterDialog";
-import { filterWords } from "./filterWords";
-import { overviewQuery, type RowPicture, rowPicture } from "./pictures";
 import { type CardsQuestion, type CardsView, useCardsQuestion } from "./question";
 import { chosenStacks, removeOperations, rowKey } from "./selection";
 
@@ -48,33 +48,19 @@ const OWNED: Record<Filter["owned"], string> = { owned: "Owned", all: "All cards
 /** Windows and the export are loaded when they are used. */
 const windows = loadLater(() => import("./windows"));
 
-/** What one row shows, as a picture or as a line. */
-export interface RowParts {
-  key: string;
-  name: string;
-  to: string;
-  picture: RowPicture;
-  /** The copies behind it. */
-  stacks: readonly number[];
-  select: { checked: boolean; onChange: (checked: boolean) => void } | undefined;
-  nearMint: boolean;
-  showPrices: boolean;
-}
-
 /** The collection as pictures or lines. The pattern for a page with cards: see docs/Architecture.md, "A page with data". */
 export function Component() {
   const { library, error, pricesError, retry, open } = useOpenLibrary();
   const { question, search, setFilter, setView, setSort } = useCardsQuestion();
   const { filter, view, sort, serverHits, typed } = question;
-  const [choosing, setChoosing] = useState<ListFilter>();
-  const [window_, setWindow] = useState<"filters" | "breakdown" | "move">();
+  const [window_, setWindow] = useState<"breakdown" | "move">();
   const [picked, setPicked] = useState<ReadonlySet<string>>(); // undefined: not selecting
   const undo = useUndoEntry();
   const client = useQueryClient();
   const choices = usePreferences()?.cards;
   const remember = useRememberChoice();
   const overview = useQuery(overviewQuery).data;
-  const { module: more, failed } = windows.useLater(choosing !== undefined || window_ !== undefined);
+  const { module: more, failed } = windows.useLater(window_ !== undefined);
   const asList = choices?.look === "list";
   const rowView: View = asList && view === "printings" ? "stacks" : view;
   const changes = useQuery({ ...lastChangesQuery(open.file ?? ""), enabled: Boolean(open.file) && sort.key === "changed" });
@@ -85,6 +71,8 @@ export function Component() {
   const inStacks = useMemo(() => (needsStacks && library ? evaluate(library, { filter, sort, view: "stacks", serverHits }) : undefined), [needsStacks, library, filter, sort, serverHits]);
   const chosen = useMemo(() => (library && picked && inStacks ? chosenStacks(library, rowView, inStacks, picked) : []), [library, picked, inStacks, rowView]);
   const file = open.file;
+  const byCard = view === "cards";
+  const filters = useFilters({ library, filter, onChange: setFilter, own: CHIPS, rows: result ? counted(byCard ? result.totals.cards : result.totals.printings, byCard ? "card" : "printing") : "" });
   const move = useMove(file ?? undefined);
   const remove = useCollectionChange<{ library: Library; stacks: number[] }>({
     send: ({ library: seen, stacks }, once) =>
@@ -189,8 +177,7 @@ export function Component() {
           >
             {OWNED[filter.owned]}
           </MenuChip>
-          <FilterChips library={library} filter={filter} onOpen={(name) => (name === "all" ? setWindow("filters") : setChoosing(name))} onChange={setFilter} />
-          <Chip on={false} icon="filter" onChange={() => setWindow("filters")}>More filters</Chip>
+          {filters.chips}
         </Chips>
         <MenuButton
           label={`Sort: ${SORT_LABELS[sort.key]}`}
@@ -229,7 +216,7 @@ export function Component() {
         />
       </div>
       {totals.rows > 0
-        ? <LargePicture>{asList ? <CardsList library={library} result={result} parts={parts} /> : <CardsWall library={library} result={result} parts={parts} />}</LargePicture>
+        ? <LargePicture>{asList ? <CardLines library={library} result={result} parts={parts} /> : <CardsWall library={library} result={result} parts={parts} />}</LargePicture>
         : <NothingThere question={question} hasCollection={open.file !== null} hasCopies={library.stacks.printing.length > 0} onFilter={setFilter} onSearch={search} />}
       <NotSavedNote change={remove} />
       <NotSavedNote change={move} />
@@ -256,11 +243,10 @@ export function Component() {
           </SelectionBar>
         </>
       )}
-      {failed && (choosing || window_) && <Note kind="bad" action={<Button small onClick={() => window.location.reload()}>Reload the page</Button>}>This window could not be loaded.</Note>}
+      {filters.dialogs}
+      {failed && window_ && <Note kind="bad" action={<Button small onClick={() => window.location.reload()}>Reload the page</Button>}>This window could not be loaded.</Note>}
       {more && (
         <>
-          <more.FilterDialog name={choosing} library={library} filter={filter} onChange={setFilter} onClose={() => setChoosing(undefined)} />
-          <more.FilterPanel open={window_ === "filters"} library={library} filter={filter} rows={counted(view === "cards" ? totals.cards : totals.printings, view === "cards" ? "card" : "printing")} onChange={setFilter} onClose={() => setWindow(undefined)} />
           <more.Breakdown open={window_ === "breakdown"} library={library} stacks={inStacks} filter={filter} onFilter={setFilter} onClose={() => setWindow(undefined)} />
           {file && (
             <more.MoveDialog
@@ -278,25 +264,6 @@ export function Component() {
         </>
       )}
     </Page>
-  );
-}
-
-function FilterChips({ library, filter, onOpen, onChange }: { library: Library; filter: Filter; onOpen: (name: ListFilter | "all") => void; onChange: (filter: Filter) => void }) {
-  const active = activeFilters(filter);
-  const isList = (name: ResettableFilter): name is ListFilter => Array.isArray(filter[name]);
-  return (
-    <>
-      {[...CHIPS, ...active.filter((name) => !(CHIPS as string[]).includes(name))].map((name) => (
-        <FilterChip
-          key={name}
-          label={FILTER_LABELS[name]}
-          value={active.includes(name) ? filterWords(library, filter, name) : undefined}
-          onOpen={() => onOpen(isList(name) ? name : "all")}
-          onClear={() => onChange(clearFilter(filter, name))}
-        />
-      ))}
-      {active.length > 1 && <Button look="quiet" small onClick={() => onChange(resetFilters(filter))}>Clear filters</Button>}
-    </>
   );
 }
 

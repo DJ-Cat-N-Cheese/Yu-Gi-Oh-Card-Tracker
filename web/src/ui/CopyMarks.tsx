@@ -2,6 +2,7 @@ import "./CopyMarks.css";
 
 import { BEST_KNOWN, type CopySummary, editionOf } from "../data/copies";
 import type { CopyTraits, Vocabulary } from "../data/library";
+import { positionWords } from "../data/positions";
 import { Flag } from "./Flag";
 import { Icon } from "./Icon";
 
@@ -43,7 +44,7 @@ export function StoragePlace({ traits: { storage, position } }: { traits: CopyTr
     <span className="place-of">
       <Icon name="storage" />
       <span className="sr">Storage: </span>
-      <span>{storage ? <b>{storage}</b> : "No storage"}{position && ` ${position}`}</span>
+      <span>{storage ? <b>{storage}</b> : "No storage"}{position && <> {positionWords(position)}</>}</span>
     </span>
   );
 }
