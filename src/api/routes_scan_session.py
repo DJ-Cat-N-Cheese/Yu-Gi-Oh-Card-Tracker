@@ -8,10 +8,11 @@ from __future__ import annotations
 import json
 from datetime import datetime, timezone
 from functools import wraps
-from typing import Any, Awaitable, Callable, List, Literal, Optional, TypeVar
+from typing import Any, Awaitable, Callable, List, Literal, Optional, Tuple, TypeVar
 
-from fastapi import APIRouter, File, Form, Path, Query, Response, UploadFile, status
+from fastapi import APIRouter, Path, Query, Request, Response, status
 from pydantic import ValidationError
+from starlette.exceptions import HTTPException
 
 from src.api import common
 from src.api import models_scan as m
@@ -24,6 +25,7 @@ from src.services.scan_session import ScanItem, SessionError
 
 router = APIRouter()
 T = TypeVar("T")
+MAX_CAPTURE_BODY = MAX_IMAGE_BYTES + 64 * 1024  # with the other part and the form around both
 PICTURE = {200: {"content": {"image/jpeg": {"schema": {"type": "string", "format": "binary"}}}, "description": "JPEG"}}
 CAPTURE_ID = Path(..., pattern=r"^[A-Za-z0-9_.:-]{1,128}$")
 
@@ -196,12 +198,46 @@ async def export_session() -> Any:
 
 
 # --------------------------------------------------------------------------- pictures
-@router.post("/scan/captures", response_model=m.CaptureAnswer, status_code=status.HTTP_202_ACCEPTED)
+def _too_large() -> ApiError:
+    return ApiError(413, "The picture is larger than 10 MB.", "too_large", field="frame")
+
+
+async def _picture_form(request: Request) -> Tuple[bytes, str]:
+    """``frame`` and ``meta``. Counted while it arrives: a larger upload is refused before it is kept anywhere."""
+    length = request.headers.get("content-length", "")
+    if length.isdigit() and int(length) > MAX_CAPTURE_BODY:
+        raise _too_large()
+    body = bytearray()
+    async for chunk in request.stream():
+        body += chunk
+        if len(body) > MAX_CAPTURE_BODY:
+            raise _too_large()
+    parts: List[Any] = [{"type": "http.request", "body": bytes(body), "more_body": False}]
+
+    async def replay() -> Any:
+        return parts.pop() if parts else {"type": "http.disconnect"}
+
+    try:
+        async with Request(request.scope, replay).form(max_files=1, max_fields=1) as form:
+            frame, meta = form.get("frame"), form.get("meta")
+            if isinstance(meta, str) and frame is not None and not isinstance(frame, str):
+                return await frame.read(), meta
+    except HTTPException as error:
+        raise ApiError(422, f"This form cannot be read: {error.detail}", "validation_failed") from None
+    missing = "frame" if isinstance(meta, str) else "meta"
+    raise ApiError(422, f"Send the form parts frame (the picture) and meta. Missing: {missing}.", "validation_failed", field=missing)
+
+
+@router.post("/scan/captures", response_model=m.CaptureAnswer, status_code=status.HTTP_202_ACCEPTED,
+             openapi_extra={"requestBody": {"required": True, "content": {"multipart/form-data": {"schema": {
+                 "type": "object", "required": ["frame", "meta"], "properties": {
+                     "frame": {"type": "string", "format": "binary", "description": "JPEG, PNG or WebP, at most 10 MB"},
+                     "meta": {"type": "string", "description": "JSON: `CaptureMeta`"}}}}}}})
 @answers
-async def send_capture(frame: UploadFile = File(..., description="JPEG, PNG or WebP, at most 10 MB"),
-                       meta: str = Form(..., description="JSON: `CaptureMeta`")) -> m.CaptureAnswer:
+async def send_capture(request: Request) -> m.CaptureAnswer:
     """Take in one camera picture. `accepted` means it is stored and will be read; what it showed follows as the events
     `item.changed` and `capture.done`. Sending the same `capture_id` again changes nothing."""
+    data, meta = await _picture_form(request)
     try:
         about = m.CaptureMeta.model_validate(json.loads(meta))
     except ValidationError as error:
@@ -209,9 +245,8 @@ async def send_capture(frame: UploadFile = File(..., description="JPEG, PNG or W
         raise ApiError(422, f"meta: {first['msg']}", "validation_failed", field=".".join(map(str, ("meta", *first["loc"])))) from None
     except ValueError:
         raise ApiError(422, "meta is not valid JSON.", "validation_failed", field="meta") from None
-    data = await frame.read(MAX_IMAGE_BYTES + 1)
     if len(data) > MAX_IMAGE_BYTES:
-        raise ApiError(413, "The picture is larger than 10 MB.", "too_large", field="frame")
+        raise _too_large()
     if _sniff(data) not in ("jpg", "png", "webp"):
         raise ApiError(415, "Send a JPEG, PNG or WebP picture.", "unsupported_media_type", field="frame")
     try:

@@ -1,10 +1,14 @@
 """The routes of the scan session and of Review: shapes, refusals, who may do what."""
 
+import asyncio
 import json
 
 import pytest
+from starlette.requests import Request
 
 from src.api import common
+from src.api.errors import ApiError
+from src.api.routes_scan_session import send_capture
 from src.core.models import Collection
 from src.core.persistence import PersistenceManager
 from src.services import scanning
@@ -140,6 +144,25 @@ def test_review_steps(app):
     assert app.client.get(f"{review}/items?state=all").json()["by_question"] == {"rarity": 3}
     assert app.client.delete(f"{review}/frames?completed=true").json() == {"deleted": 0}
     assert app.client.delete(f"{review}/frames").status_code == 422
+
+
+def test_a_too_large_upload_is_refused_before_it_has_arrived(app):
+    arrived = []
+
+    async def receive():
+        arrived.append(1 << 20)
+        return {"type": "http.request", "body": b"x" * (1 << 20), "more_body": True}  # it never ends
+
+    with pytest.raises(ApiError) as refused:
+        asyncio.run(send_capture(Request({"type": "http", "method": "POST", "headers": []}, receive)))
+    assert refused.value.status_code == 413 and len(arrived) == 11
+
+    form = {"Content-Type": "multipart/form-data; boundary=b"}
+    answer = app.client.post(f"{API}/scan/captures", content=b"x" * (11 << 20), headers=form)
+    assert (answer.status_code, answer.json()["code"]) == (413, "too_large")
+    assert app.client.post(f"{API}/scan/captures", content=b"--b\r\nbroken", headers=form).status_code == 422
+    assert app.client.post(f"{API}/scan/captures", files={"frame": ("a.jpg", jpeg())}).json()["field"] == "meta"
+    assert app.client.post(f"{API}/scan/captures", data={"meta": "{}"}).status_code == 422
 
 
 def test_undo_in_an_answer_is_this_change_or_nothing(app):
