@@ -40,6 +40,7 @@ export function useQuantity(file: string, entry: Schemas["EntryRefModel"], name:
   const [wanted, setWanted] = useState<Wanted>();
   const latest = useRef<Wanted>(undefined); // the same, also between two drawings and after the page is left
   const sent = useRef<Wanted>(undefined);
+  const sending = useRef(false);
   const left = useRef(false);
   const [refused, setRefused] = useState(0);
   /** Everything pressed while Undo shows is one step. */
@@ -63,10 +64,21 @@ export function useQuantity(file: string, entry: Schemas["EntryRefModel"], name:
   };
 
   const change = useCollectionChange<Schemas["EntryEditRequest"]>({
-    send: (body, once) =>
-      takeChange(take(api.PATCH("/api/v1/collections/{filename}/entries", { params: { path: { filename: file }, query: { response: "summary" } }, body, headers: once, keepalive: true }))),
+    send: (body, once) => {
+      sending.current = true; // also with "Try again"
+      return takeChange(take(api.PATCH("/api/v1/collections/{filename}/entries", { params: { path: { filename: file }, query: { response: "summary" } }, body, headers: once, keepalive: true })));
+    },
     onSaved: (saved, { changes }) => {
+      sending.current = false;
       remember(saved?.undo_id);
+      const wish = latest.current;
+      if (changes.quantity === 0 && lastUndo.current && wish && wish.to > 0 && (wish.back || wish.to === latestStep.current?.before)) {
+        // The stack is gone, so its number cannot be set any more: what was done is taken back.
+        show(undefined);
+        want(undefined);
+        lastUndo.current();
+        return;
+      }
       if (changes.quantity === 0) sayDone(client, `${name} removed`, saved, { kind: "removed", count: 1, all: (count) => `${count} removed` });
       savedStep.current = latestStep.current && { ...latestStep.current, now: changes.quantity! };
       const now = latest.current;
@@ -75,6 +87,7 @@ export function useQuantity(file: string, entry: Schemas["EntryRefModel"], name:
       if (left.current && next) setTimeout(() => save(next));
     },
     onNotSaved: ({ saved }) => {
+      sending.current = false;
       if (saved !== "no") return;
       const before = savedStep.current; // what was saved before can still be undone
       show(before && (before.left !== undefined || before.until > Date.now()) ? { ...before, closed: true } : undefined);
@@ -92,6 +105,8 @@ export function useQuantity(file: string, entry: Schemas["EntryRefModel"], name:
   }
 
   function save(next: Wanted): void {
+    if (sending.current) return; // `onSaved` goes on with it, also when the page was left
+    sending.current = true;
     sent.current = next;
     change.run({ entry: { ...entry, expected_quantity: next.from }, changes: { quantity: next.to } });
   }
