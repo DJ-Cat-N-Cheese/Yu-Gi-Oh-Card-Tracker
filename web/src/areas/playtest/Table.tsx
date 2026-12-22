@@ -1,4 +1,4 @@
-import { useEffect, useEffectEvent, useState, useSyncExternalStore } from "react";
+import { useEffect, useEffectEvent, useRef, useState, useSyncExternalStore } from "react";
 
 import type { Library } from "../../data/library";
 import { useClosesOnBack } from "../../ui/back";
@@ -47,9 +47,12 @@ export function Table({ duel: loaded, library, onSetup }: { duel: Duel; library:
   const [searched, setSearched] = useState<Side>();
   const [more, setMore] = useState(false);
   const [life, setLife] = useState<Side>();
+  const [shownHand, setOtherHand] = useState<boolean>();
 
   const bottom = bottomOf(duel);
   const top = otherOf(bottom);
+  /** On a phone the own hand needs the room; in the turn of the other side its hand is there by itself. */
+  const otherHand = shownHand ?? (!phone || duel.active === top);
   const alone = duel.p2.deck_name === null;
   const onTable = (id: string | undefined) => {
     const card = id === undefined ? undefined : findCard(duel, id);
@@ -139,6 +142,8 @@ export function Table({ duel: loaded, library, onSetup }: { duel: Duel; library:
   };
   const startOver = () => act({ action: "reset_duel" }, () => say("Started over", { undo: () => act({ action: "undo" }) }));
 
+  /** How the focus came to where it is. `:focus-visible` does not tell: it is also true once a key is pressed. */
+  const byKeys = useRef(false);
   const onKey = useEffectEvent((event: KeyboardEvent) => {
     if (event.ctrlKey || event.metaKey || event.altKey || event.defaultPrevented) return;
     if (event.key === "Escape" && choosing) {
@@ -150,7 +155,7 @@ export function Table({ duel: loaded, library, onSetup }: { duel: Duel; library:
     const key = event.key.toLowerCase();
     if (key === " ") {
       // Whoever goes from button to button with the keyboard presses them with Space.
-      if (focus?.matches("button:focus-visible, a:focus-visible, summary:focus-visible, input")) return;
+      if (byKeys.current && focus?.matches("button, a, summary, input")) return;
       act({ action: "next_phase" });
     } else if (key === "d") act({ action: "draw", player: bottom, count: 1 });
     else if (key === "z" && duel.can_undo) act({ action: "undo" });
@@ -161,9 +166,19 @@ export function Table({ duel: loaded, library, onSetup }: { duel: Duel; library:
     event.preventDefault();
   });
   useEffect(() => {
-    const listener = (event: KeyboardEvent) => onKey(event);
+    const listener = (event: KeyboardEvent) => {
+      if (event.key === "Tab" || event.key.startsWith("Arrow")) byKeys.current = true;
+      onKey(event);
+    };
+    const pointer = () => {
+      byKeys.current = false;
+    };
     window.addEventListener("keydown", listener);
-    return () => window.removeEventListener("keydown", listener);
+    window.addEventListener("pointerdown", pointer, true);
+    return () => {
+      window.removeEventListener("keydown", listener);
+      window.removeEventListener("pointerdown", pointer, true);
+    };
   }, []);
 
   const phase = PHASES.find(({ value }) => value === duel.phase)!.name;
@@ -174,7 +189,9 @@ export function Table({ duel: loaded, library, onSetup }: { duel: Duel; library:
     <div className="play-player">
       <div>
         <h2>{duel[side].deck_name ?? "Empty side"}{duel.active === side && <span>, {side === bottom ? "your" : "their"} turn {duel.turn}</span>}</h2>
-        <p className="small">{duel.active === side ? phase : cardsInHand(duel[side].hand.length)}</p>
+        {side === top && phone && duel[side].hand.length > 0
+          ? <button type="button" className="play-show" aria-expanded={otherHand} onClick={() => setOtherHand(!otherHand)}>{cardsInHand(duel[side].hand.length)}<Icon name={otherHand ? "up" : "down"} /></button>
+          : <p className="small">{duel.active === side ? phase : cardsInHand(duel[side].hand.length)}</p>}
       </div>
       <button type="button" className="play-points" aria-label={`Life points ${duel[side].lp}, change`} onClick={() => setLife(side)}>{duel[side].lp}</button>
     </div>
@@ -194,7 +211,7 @@ export function Table({ duel: loaded, library, onSetup }: { duel: Duel; library:
         <div className="play-board" tabIndex={-1}>
           <Board keyboard={false} onDrop={onDrop} areaName={(area) => areaName(area, bottom)}>
             {player(top)}
-            {duel[top].hand.length > 0 && <Hand {...mat} player={top} small label="Hand of the other side" />}
+            {otherHand && duel[top].hand.length > 0 && <Hand {...mat} player={top} small label="Hand of the other side" />}
             <Mat {...mat} onPile={openPile} />
             {player(bottom)}
             <Hand {...mat} player={bottom} label="Your hand" />

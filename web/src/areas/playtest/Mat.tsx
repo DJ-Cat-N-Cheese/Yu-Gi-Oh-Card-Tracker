@@ -47,7 +47,7 @@ export function Mat({ onPile, ...props }: MatProps) {
   };
   const field = (player: Side) => <Slot {...props} place={{ zone: "FIELD_ZONE", slot: null, player }} whose={player === bottom ? "Your" : "Other"} />;
   const extra = (slot: number) => <Slot {...props} place={{ zone: "EMZ", slot, player: null }} whose="" />;
-  const pile = (player: Side, zone: PileZone) => <PileSlot duel={duel} player={player} zone={zone} whose={player === bottom ? "Your" : "Other"} onPile={onPile} />;
+  const pile = (player: Side, zone: PileZone) => <PileSlot duel={duel} player={player} zone={zone} whose={player === bottom ? "your" : "the other"} onPile={onPile} />;
   const left = bottom === "p1" ? 0 : 1;
   return (
     <div className="play-mat" role="group" aria-label="Board">
@@ -80,7 +80,7 @@ function PileSlot({ duel, player, zone, whose, onPile }: { duel: Duel; player: S
   const open = zone === "GY" || zone === "BANISHED";
   return (
     <BoardArea as="div" area={areaId(zone, null, player)} className="play-slot">
-      <button type="button" className="play-pile" aria-label={`${whose} ${name}, ${cards.length} ${cards.length === 1 ? "card" : "cards"}`} onClick={(event) => onPile(player, zone, event.currentTarget)}>
+      <button type="button" className="play-pile" aria-label={`${label} ${cards.length}, ${whose} ${name}`} onClick={(event) => onPile(player, zone, event.currentTarget)}>
         {first && (open ? <CardFace card={first} /> : <CardBack />)}
         <span className="play-pile-name">{label} {cards.length}</span>
       </button>
