@@ -1,4 +1,8 @@
+import { useState } from "react";
+
+import { type CollectionTask, collectionWindows as windows } from "../areas/cards";
 import { collectionName, type OwnedFrom, useOpenCollection } from "../data/openCollection";
+import { Waiting } from "../ui/Dialog";
 import { MenuButton, type MenuEntry } from "../ui/Menu";
 
 /** The pages that only count or show copies, and what they can count from besides the open collection. */
@@ -10,12 +14,15 @@ const WORDS = { all: "All collections", none: "No collection" };
 /** Which collection is open, for every page. */
 export function CollectionChooser({ path }: { path: string }) {
   const { file, files, from, choose, countFrom } = useOpenCollection();
-  if (!file || !files) return null;
+  const [task, setTask] = useState<CollectionTask>();
+  const { module: parts, failed } = windows.useLater(task !== undefined);
+  if (file === undefined || !files) return null;
+  const close = () => setTask(undefined);
   // The page of one set counts like the list of sets.
   const others = (COUNTS_FROM[`/${path.split("/")[1]}`] ?? []).filter((one) => one !== "all" || files.length > 1);
   const isCard = path.startsWith("/cards/"); // its copies can be changed, so it is about one collection
   const now = !isCard && from !== "open" && others.includes(from) ? from : "open";
-  const name = now === "open" ? collectionName(file) : WORDS[now];
+  const name = now === "open" ? (file ? collectionName(file) : "No collection yet") : WORDS[now];
   const entries: MenuEntry[] = files.map((other) => ({
     label: collectionName(other),
     checked: now === "open" && other === file,
@@ -31,12 +38,22 @@ export function CollectionChooser({ path }: { path: string }) {
       onSelect: () => countFrom(one),
     })));
   }
+  if (files.length > 0) entries.push("line");
+  entries.push({ label: "New collection", icon: "plus", onSelect: () => setTask("new") });
+  if (file && now === "open") {
+    entries.push(
+      { label: "Rename", icon: "edit", onSelect: () => setTask("rename") },
+      { label: "Export", icon: "download", onSelect: () => setTask("export") },
+      { label: "Delete", icon: "trash", danger: true, onSelect: () => setTask("delete") },
+    );
+  }
   if (files.length > 1) entries.push("line", { label: "Merge collections", icon: "copies", to: "/collections/merge" });
   return (
-    <div className={files.length > 1 && ON_PHONE.has(path) ? "chooser chooser--phone" : "chooser"}>
+    <div className={path === "/cards" || (files.length > 1 && ON_PHONE.has(path)) ? "chooser chooser--phone" : "chooser"}>
       <MenuButton label={`Collection: ${name}`} entries={entries}>
         <span className="chooser-name">{name}</span>
       </MenuButton>
+      {task && (parts ? <parts.CollectionWindow task={task} file={file} onClose={close} /> : <Waiting title="Collection" failed={failed} onClose={close} />)}
     </div>
   );
 }

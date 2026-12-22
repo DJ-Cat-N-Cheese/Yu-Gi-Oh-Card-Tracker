@@ -439,3 +439,78 @@ test("another printing and a price, saved but the answer was lost: trying again 
   const answer = (await (await page.request.get(`/api/v1/collections/${encodeURIComponent(file)}`)).json()) as { cards: { variants: { set_code: string; entries: object[] }[] }[] };
   expect(answer.cards[0]!.variants).toMatchObject([{ set_code: second.set_code, entries: [{ quantity: 3, purchase_price: 5 }] }]);
 });
+
+test("a scan of a sold copy says so with the day, never opens, and the undo of the sale takes it back", async ({ page }) => {
+  await openSignedIn(page, "/");
+  const [first] = (await printingsOf(page, CARD)) as [TestPrinting];
+  const file = await ownCollection(page, "Sold", [{ card_id: CARD, ...first, language: "EN" }]);
+  const scan = await addScan(page, { card_id: CARD, ...first, colour: RED! });
+  const { entries } = (await (await page.request.get(`/api/v1/collections/${encodeURIComponent(file)}/compact`)).json()) as { entries: { variant_id: string[] } };
+  await change(page, "PUT", `/card-scans/${scan}/link`, { file, key: `${CARD}|${entries.variant_id[0]}|Near Mint|EN|unl||` });
+  const sold = await page.request.post("/api/v1/ledger/transactions", {
+    headers: { "X-OpenYuGi-Client": "web" },
+    data: {
+      type: "sell", date: "2026-12-05", lines: [{ item: { kind: "card", key: `${CARD}/${entries.variant_id[0]}`, label: "Card" }, quantity: 1, amount: "9.00" }],
+      apply_to: { collection: file },
+    },
+  });
+  expect(sold.ok(), await sold.text()).toBe(true);
+  const small = page.locator(`.card-gallery-strip button:has(img[src*="${scan}"])`);
+  for (const address of [`/cards/${CARD}`, at(first)]) {
+    await page.goto(address);
+    await expect(small).toContainText("Sold");
+    await expect(big(page)).toHaveAttribute("src", /\/media\/cards\//);
+  }
+  await small.click();
+  await expect(page.getByRole("figure").first()).toContainText("Sold on 5 Dec 2026");
+  await expectNoSidewaysScroll(page);
+  await expectAccessible(page);
+  await page.getByRole("button", { name: "Enlarge" }).last().click();
+  await expect(page.getByRole("dialog")).toContainText("Sold on 5 Dec 2026");
+  const { operation_id: operation } = (await sold.json()) as { operation_id: string };
+  await change(page, "POST", "/undo", { operation_id: operation });
+  await page.goto(at(first));
+  await expect(small).toBeVisible();
+  await expect(small).not.toContainText("Sold");
+  // Only taken out of the collection: nobody says that it was sold.
+  await change(page, "POST", `/collections/${encodeURIComponent(file)}/batch`, { operations: [{ op: "remove", quantity: 1, entry: { card_id: CARD, variant_id: entries.variant_id[0], language: "EN", condition: "Near Mint", first_edition: false } }] });
+  await page.goto(at(first));
+  await expect(small).toContainText("Removed");
+});
+
+test("an added artwork can be taken back", async ({ page }) => {
+  await start(page);
+  const before = await printingsOf(page, CARD);
+  await page.goto(`/cards/${CARD}`);
+  await more(page, "Add artwork");
+  const form = page.getByRole("dialog", { name: "Add artwork" });
+  await form.getByLabel("Choose a picture or drop it here").first().setInputFiles({ name: "Own.png", mimeType: "image/png", buffer: await (await page.request.get("/media/cards/1001")).body() });
+  await form.getByRole("button", { name: "Add artwork" }).click();
+  await done(page, "Artwork added");
+  expect(await printingsOf(page, CARD)).toHaveLength(before.length + 1);
+  await page.locator(".toast", { hasText: "Artwork added" }).getByRole("button", { name: "Undo" }).click();
+  await done(page, "Undone: Artwork added");
+  expect(await printingsOf(page, CARD)).toEqual(before);
+});
+
+test("prices of today name their source and age, and what was paid leads to its order", async ({ page }) => {
+  const { first } = await start(page);
+  await page.route(`**/api/v1/purchases/cards/${CARD}`, (route) => route.fulfill({ json: {
+    purchases: [{ kind: "card", card_id: CARD, card_name: "Card", set_code: first.set_code, rarity: first.rarity, language: "EN", quantity: 2, unit_price: 3.5, currency: "USD", order_id: "o1", order_date: "2026-11-03", seller: "Fictional Shop" }],
+    cost_basis: { USD: { quantity: 2, cost: 7, average: 3.5 } },
+  } }));
+  await page.route("**/api/v1/prices/latest*", (route) => route.fulfill({ json: [
+    { key: "a", subject: { kind: "card", card_id: CARD }, source: "cardmarket", currency: "EUR", price_type: "trend", point: { t: "2020-01-02", p: 4.25 } },
+  ] }));
+  await page.goto(at(first));
+  const paid = page.getByRole("region", { name: "What you paid" });
+  await expect(paid.getByRole("listitem").filter({ hasText: "3 November 2026, Fictional Shop" }).getByRole("link")).toHaveAttribute("href", /\/money\/purchases\/o1$/);
+  await expect(paid).toContainText("$7.00");
+  await expect(paid).toContainText("$3.50 each");
+  const prices = page.getByRole("region", { name: "Prices today" });
+  await expect(prices).toContainText("Combined");
+  await prices.getByText("For the card, any printing").click();
+  await expect(prices).toContainText("Cardmarket trend, 2 January 2020");
+  await expect(prices).toContainText("€4.25");
+  await expectNoSidewaysScroll(page);
+});

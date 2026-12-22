@@ -1,4 +1,4 @@
-"""Models of ``POST /api/v1/collections/merge``."""
+"""Models of merging and deleting whole collections."""
 
 from typing import List, Literal
 
@@ -25,3 +25,9 @@ class MergedCollection(BaseModel):
 
 class MergeStep(BaseModel):
     files: List[str] = Field(description="Collections that were deleted or brought back")
+
+
+class CollectionDeleted(BaseModel):
+    message: str
+    deleted_id: str = Field(description="For ``POST /collections/deleted/{deleted_id}/restore``; the latest 20 can come back")
+    copies: int

@@ -21,6 +21,7 @@ import { CardLines, type RowParts } from "../../ui/CardLines";
 import { CardTile } from "../../ui/CardTile";
 import { Chips, MenuChip } from "../../ui/Chip";
 import { SearchInput } from "../../ui/Field";
+import { Waiting } from "../../ui/Dialog";
 import { CountLabel, counted, Figures } from "../../ui/Figures";
 import type { ListFilter } from "../../ui/filters/FilterDialog";
 import { useFilters } from "../../ui/filters/useFilters";
@@ -38,6 +39,7 @@ import { say } from "../../ui/say";
 import { Segmented } from "../../ui/Segmented";
 import { SelectionBar } from "../../ui/SelectionBar";
 import { VirtualWall } from "../../ui/Virtual";
+import { collectionWindows } from "./collectionTasks";
 import { type CardsQuestion, type CardsView, useCardsQuestion } from "./question";
 import { chosenStacks, removeOperations, rowKey } from "./selection";
 
@@ -56,6 +58,8 @@ export function Component() {
   const [window_, setWindow] = useState<"breakdown" | "move">();
   const [ticked, setPicked] = useState<ReadonlySet<string>>();
   const picked = open.file ? ticked : undefined; // undefined: not selecting. All collections together are only for looking
+  const [isCreating, setIsCreating] = useState(false);
+  const creating = collectionWindows.useLater(isCreating);
   const undo = useUndoEntry();
   const choices = usePreferences()?.cards;
   const remember = useRememberChoice();
@@ -215,7 +219,8 @@ export function Component() {
       </div>
       {totals.rows > 0
         ? <LargePicture>{asList ? <CardLines library={library} result={result} parts={parts} /> : <CardsWall library={library} result={result} parts={parts} />}</LargePicture>
-        : <NothingThere question={question} hasCollection={open.file !== null || open.from === "all"} hasCopies={library.stacks.printing.length > 0} onFilter={setFilter} onSearch={search} />}
+        : <NothingThere question={question} hasCollection={open.file !== null || open.from === "all"} hasCopies={library.stacks.printing.length > 0} onCreate={() => setIsCreating(true)} onFilter={setFilter} onSearch={search} />}
+      {isCreating && (creating.module ? <creating.module.CollectionWindow task="new" file={null} onClose={() => setIsCreating(false)} /> : <Waiting title="New collection" failed={creating.failed} onClose={() => setIsCreating(false)} />)}
       <NotSavedNote change={remove} />
       <NotSavedNote change={move} />
       <PartsSaved progress={remove.progress ?? move.progress} />
@@ -296,13 +301,13 @@ function CardsWall({ library, result, parts }: { library: Library; result: Resul
 }
 
 /** Says why the list is empty, and leads out of it. */
-function NothingThere({ question, hasCollection, hasCopies, onFilter, onSearch }: { question: CardsQuestion; hasCollection: boolean; hasCopies: boolean; onFilter: (filter: Filter) => void; onSearch: (text: string) => void }) {
+function NothingThere({ question, hasCollection, hasCopies, onCreate, onFilter, onSearch }: { question: CardsQuestion; onCreate: () => void; hasCollection: boolean; hasCopies: boolean; onFilter: (filter: Filter) => void; onSearch: (text: string) => void }) {
   const { filter } = question;
   const searches = filter.text.trim() !== "";
   const filters = activeFilters(filter).length > 0;
   if (!searches && !filters && filter.owned === "owned" && !hasCopies) {
     return (
-      <Empty icon="cards" title={hasCollection ? "No cards yet" : "No collection yet"} action={<ButtonLink look="main" to={hasCollection ? "/scan" : "/settings"}>{hasCollection ? "Add cards" : "Create one"}</ButtonLink>}>
+      <Empty icon="cards" title={hasCollection ? "No cards yet" : "No collection yet"} action={hasCollection ? <ButtonLink look="main" to="/scan">Add cards</ButtonLink> : <Button look="main" onClick={onCreate}>Create one</Button>}>
         {hasCollection ? "Scan them, add them by hand or import a list." : "Cards you own are kept in a collection."}
       </Empty>
     );

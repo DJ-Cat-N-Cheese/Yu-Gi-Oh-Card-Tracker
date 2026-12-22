@@ -75,6 +75,25 @@ test("every filter is in one window, says what it does and goes away one by one"
   await expect(tiles(page)).toHaveCount(3);
 });
 
+test("every filter on the card itself has a field, and they work together", async ({ page }) => {
+  await start(page, "Card filters", [WIZARD, RARE, KNIGHT]);
+  await button(page, "More filters").click();
+  const panel = page.getByRole("dialog", { name: "Filters" });
+  await panel.getByText("The card itself").click();
+  for (const name of ["Card kind", "Attribute", "Monster category", "Type", "Level or rank", "Attack (ATK)", "Defense (DEF)", "Link rating", "Pendulum scale"]) {
+    await expect(panel.getByText(name, { exact: true }).first()).toBeVisible();
+  }
+  const attack = panel.getByRole("group", { name: "Attack (ATK)" }).getByRole("textbox");
+  await attack.first().fill("9000");
+  await attack.first().press("Tab");
+  await expect(panel.getByRole("button", { name: "Show 0 printings" })).toBeVisible();
+  await attack.first().fill("0");
+  await attack.first().press("Tab");
+  await expect(panel.getByRole("button", { name: "Show 0 printings" })).toHaveCount(0);
+  await expectAccessible(page, "[role=dialog]");
+  await expectNoSidewaysScroll(page);
+});
+
 test("the figures open into what they consist of, and a line leads to its cards", async ({ page }) => {
   await start(page, "Parts", [{ ...WIZARD, quantity: 3 }, RARE, KNIGHT]);
   await button(page, "What this consists of").click();

@@ -6,15 +6,35 @@ Nothing may be lost. A line is done when its last column names a test of the **s
 - **open**: nothing built for it yet
 - **by eye**: built and looked at, no test of the screen
 
+## Still open
+
+Found by comparing the old pages with this app once more. The lines below may say "done" for the rest of the same function.
+
+| Id | What is missing | Page |
+|---|---|---|
+| C-02 | Share in percent of each rarity, condition, language | Home |
+| C-04, C-05 | Search by the name of a storage, by a part of a rarity | Cards |
+| C-06 | From a tile or line straight to its place in Storage | Cards |
+| C-07 | Level, card type and race in the list, by choice | Cards |
+| C-09 | Any set code and rarity for a copy in "Edit copy" | Card page |
+| C-10 | What was paid for each printing, with condition and edition | Card page |
+| C-11 | Right click takes a copy out or puts one in | Storage |
+| C-12, C-13 | The order of the storages and of the cards in one is remembered | Storage |
+| C-14 | Condition, edition, set code, rarity and language on the slot | Storage |
+| C-16, C-17, C-18 | Dragging in and out, right click adds one or takes one out | Add by hand |
+| C-20, C-21, C-22 | "1st edition", the ticked values of "Change all" and both orders are remembered | Add by hand |
+| C-23, C-24 | Import of a set by link reachable from Sets; a set without a picture shows its rarest cards | Sets |
+| - | After 60 minutes without input the scan page has to lead to Home (builder of G2) | Home |
+
 ## Hand-back 1: collection (`/cards`)
 
 | Old function | New place | Status |
 |---|---|---|
 | By card (Consolidated), by printing (Collectors) | Switch with both numbers | `e2e/app/cards.spec.ts`, `e2e/cards/collection.spec.ts` "own scans are on the tiles" |
-| Choose, create, rename, delete, export, merge a collection | Header and Settings (foundation) | base: routes in `test_api_storage_settings_coverage.py`; merge: next line |
+| Choose, create, rename, delete, export a collection | Menu of the collection in the bar at the top, also with only one or none. Everything as JSON (Import reads it again), a table as CSV. New: Undo for renaming and deleting; scans, purchases, value history, undo log and the last choice go along | done, `e2e/cards/whole.spec.ts`, `test_deleted_collections.py`, `test_card_scans.py` |
 | Merge two collections: storages with the same name, two prices | `/collections/merge`, from the menu of the collection and beside "Import"; new: Undo, "Delete the two old ones" (scans and purchases follow the copies) | done, `e2e/cards/merge.spec.ts`, `tests/test_api_merge.py` |
 | View across all collections, view of no collection | Chooser at the top; all together is only for looking | done, `e2e/app/wishes.spec.ts` "all collections", `e2e/cards/collection.spec.ts` "with all collections". "No collection" on Sets and Decks only; here "All cards" does the same |
-| Search by name, set, passcode, rarity, storage | Search field | `e2e/app/cards.spec.ts`, `query.test.ts` |
+| Search by name, set, passcode, rarity, storage | Search field | Name, set, passcode: `e2e/app/cards.spec.ts`, `query.test.ts`. **open**: storage (C-04), a part of a rarity (C-05) |
 | Sort by name, ATK, DEF, level, newest, price, copies, set code; both directions | Sort menu, "Reversed" | `e2e/app/cards.spec.ts`, `query.test.ts` |
 | Owned / all cards; new: not owned | First chip | `e2e/app/cards.spec.ts`, `query.test.ts` |
 | Tiles, list | "What is shown" | `e2e/cards/collection.spec.ts` "as a list" |
@@ -24,7 +44,7 @@ Nothing may be lost. A line is done when its last column names a test of the **s
 | Rarities, languages and conditions as a breakdown | Arrow beside the figures | `e2e/cards/collection.spec.ts` "the figures open", `src/areas/cards/cards.test.ts` |
 | Filter: set, rarity, price | Chips, "More filters" | `e2e/cards/collection.spec.ts` "every filter", `query.test.ts` |
 | Filter: copies owned, storage, language, condition, edition | Same, group "My copies" | `e2e/cards/collection.spec.ts` "every filter", `query.test.ts` |
-| Filter: card type, attribute, monster type, spell and trap type, archetype, group, ability, level, link number, scale, ATK, DEF | Same, groups for the card | `query.test.ts` (each rule); the fields by eye |
+| Filter: card type, attribute, monster type, spell and trap type, archetype, group, ability, level, link number, scale, ATK, DEF | Same, groups for the card | `query.test.ts` (each rule), `e2e/cards/collection.spec.ts` "every filter on the card itself" |
 | New: link arrows, cards without a price | "More filters" | `query.test.ts`, `test_app_data_api.py` |
 | Reset the filters | Cross on each chip, "Clear filters" | `e2e/cards/collection.spec.ts` "every filter", `e2e/app/cards.spec.ts` |
 | Tile: picture, copies, flag, name, storage and position, condition, edition, set code, rarity, price | Tile, words on hover or hold, list | `e2e/cards/collection.spec.ts` "as a list", `e2e/app/cards.spec.ts`. Level and type: card page |
@@ -43,8 +63,8 @@ Nothing may be lost. A line is done when its last column names a test of the **s
 | Type, attribute, monster type, archetype, level, rank, link number and arrows, ATK, DEF, scale, type line, text | "Card text", in every language of the server, starts in the one of the settings | `e2e/card/card.spec.ts` "the printings can be searched", `e2e/app/cards.spec.ts` |
 | Copies: all, per printing, per storage | "My copies" | `e2e/card/card.spec.ts` "copies are edited", `e2e/app/cards.spec.ts` |
 | Facts of the printing: owned, set, code, rarity, language, condition, edition | Below the title, "My copies" | `e2e/app/cards.spec.ts`, `e2e/card/card.spec.ts` "the view of a printing" |
-| Market prices with source and day | "Prices today" | `e2e/app/cards.spec.ts`; the table by eye |
-| What was paid: purchases, sum, average cost | "What you paid" | by eye; a test comes with the money pages |
+| Market prices with source and day | "Prices today" | `e2e/app/cards.spec.ts`, `e2e/card/card.spec.ts` "prices of today" |
+| What was paid: purchases, sum, average cost | "What you paid" | `e2e/card/card.spec.ts` "prices of today" |
 | New: price history per printing | Below | `e2e/app/cards.spec.ts` |
 | All printings with code, name, rarity, price | "Printings" | `e2e/card/card.spec.ts` "the printings can be searched" |
 | Add, take out, remove copies; language, set, rarity, condition, storage, position, edition, artwork, number | Plus and minus, "Add copy", "Edit copy" | `e2e/card/card.spec.ts` "copies are edited", `e2e/app/cards.spec.ts` |
@@ -55,6 +75,9 @@ Nothing may be lost. A line is done when its last column names a test of the **s
 | New: enter a price of one's own | "More" | `e2e/card/card.spec.ts` "an own price" |
 | New: own scans, compare, move to a copy, delete, bring back | Gallery, "Deleted scans" | `e2e/card/card.spec.ts` "a scan can be compared" |
 | New: scans of exactly the printing or copy that is open | Gallery | `e2e/card/card.spec.ts` "the view of a printing" |
+| New: a scan of a copy that is gone says "Sold on 5 Dec 2026", "Lost", "Given away", "Damaged" or only "Removed", and stays; the Undo of the sale takes it back | Gallery, strip, large view | `e2e/card/card.spec.ts` "a scan of a sold copy", `test_scan_departures.py` |
+| New: Undo for "Add artwork" | Note after adding. The picture file stays in the images folder | `e2e/card/card.spec.ts` "an added artwork", `test_artwork_undo.py` |
+| An own picture as a new artwork while reviewing a scan (`review_artwork.py`): file, another artwork, new printing or instead of the present one, used for recognition | "Add artwork"; nothing missing. "Use as my picture" is gone by the owner's decision | done, the lines on "Add artwork" |
 
 ### The owner's 21 concepts on both pages
 
@@ -93,7 +116,7 @@ Compared line by line with `src/ui/storage.py`. Tests: `e2e/storage/storage.spec
 | List with picture, name, type, number of cards, description; sort by name or number, both directions | Storages | done, "the storages are found" |
 | Picture: own photo, else the set of a sealed product | Same; without both the three most valuable cards inside | done |
 | New, edit: name, type, description, layout, pages, rows, columns, sections, photo | Window "New storage", "Edit" | done, "a storage is made" |
-| Type "Sealed Product" with its set | Sealed products have pages of their own (another builder); a storage of this type keeps its type and set | not mine |
+| Type "Sealed Product" with its set | Sealed products have pages of their own; a storage of this type keeps its type and set | page: `/sealed`, `PARITY-g2.md`, builder of G2 |
 | Delete, with the choice what happens to the cards | Window; Undo brings it back | done, "a storage is made" |
 | Sections with their numbers, "No Divider" | Tabs of the box | done, "a box" |
 | Search, also by position; all filters | Search and filters of the storage | done, "a binder opens", `query.test.ts` |
@@ -140,8 +163,8 @@ Compared line by line with `src/ui/bulk_add.py` and `structure_deck_dialog.py`. 
 | Set: name, code, number, day, how complete, owned of all; which cards count as owned | Set page | done, "a set shows what is there", "without a collection", "all collections count together" |
 | Sort, owned only, by card or printing, filters | Set page | done, "a set shows what is there", "by card" |
 | Add a card, with the choice of the collection | The plus opens "Add copy"; "Add cards" opens Add by hand with this set | done, "the plus on a missing card", "all cards of a set" |
-| Resting the mouse shows the card large | Same | by eye |
-| Import a set by link with a preview | Updates (another builder) | not mine |
+| Resting the mouse shows the card large | Same | done, `e2e/sets/sets.spec.ts` "the mouse resting" |
+| Import a set by link with a preview | Card catalog, "Add by link" | builder of prices and catalog, `PARITY-g4.md` |
 
 ## Hand-back 3: home (`/`)
 
@@ -150,10 +173,10 @@ Compared line by line with `src/ui/bulk_add.py` and `structure_deck_dialog.py`. 
 | Collection | Header; on a phone it is chosen on Cards, Storage, Sets, and Home names it. New: all collections together | done, `e2e/home/home.spec.ts` "without cards" |
 | Cards and printings owned, of how many, in percent; copies; value | Figures | done, "value, what came in" |
 | Purchases: spent, orders, this month, per currency | Money | done, "what waits and what was spent", `tests/test_home_api.py` |
-| Ways to all pages, documentation, GitHub | Menu, System | not mine |
+| Ways to all pages, documentation, GitHub | Menu, System | foundation, `e2e/app/shell.spec.ts` |
 | Rarity, condition, language as charts, small parts folded | "What you own": the first five, the others under "N more", nothing is lumped into "Other" | done, "value, what came in" |
 | New: what came in this week, what waits, value | Home | done, "copies from another device", "on a slow line" |
-| After 60 minutes without input the scan page goes home | Short note on Home, at `/?scan=closed` | Home: done, "what waits"; the scan page has to lead there (G2) |
+| After 60 minutes without input the scan page goes home | Short note on Home, at `/?scan=closed` | Home: done, "what waits". **open**: the scan page has to lead there; G2 is adding it (`e2e/scan/scan.spec.ts` "after an hour without input") |
 
 ## Faults of the old pages that must not come back
 

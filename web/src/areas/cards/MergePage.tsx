@@ -9,8 +9,8 @@ import { ApiError, messageOf } from "../../api/errors";
 import type { components } from "../../api/schema";
 import { collectionQuery } from "../../data/catalog";
 import { type Once, useChange } from "../../data/change";
+import { nameProblem } from "../../data/collectionNames";
 import { collectionName, useOpenCollection } from "../../data/openCollection";
-import { fold } from "../../data/text";
 import { refresh } from "../../data/refresh";
 import { newKey } from "../../data/tries";
 import { sayIfSlow, sayWithUndo } from "../../data/undo";
@@ -82,7 +82,7 @@ function MergeForm({ files, start }: { files: string[]; start: string }) {
   const second = files.includes(wantedSecond) ? wantedSecond : "";
   const [sameStorage, setSameStorage] = useState<Request["same_storage"]>("rename");
   const [sameCopies, setSameCopies] = useState<Request["same_copies"]>("average");
-  const name = useField("", (text) => (text.trim() === "" ? "Enter a name" : files.some((one) => fold(collectionName(one)) === fold(text)) ? "There is a collection with this name" : undefined));
+  const name = useField("", (text) => nameProblem(text, files));
   const [shown, setShown] = useState(false);
   const wrong = first === "" ? "Choose a collection" : undefined;
   const wrongSecond = second === "" ? "Choose a collection" : second === first ? "Choose another one than the first" : undefined;

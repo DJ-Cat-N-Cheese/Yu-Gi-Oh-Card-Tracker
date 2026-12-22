@@ -978,6 +978,26 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/collections/deleted/{deleted_id}/restore": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Restore Collection
+         * @description Take back ``DELETE /collections/{filename}``: the file as it was, with its undo log; scans and purchases find it again.
+         */
+        post: operations["restore_collection_api_v1_collections_deleted__deleted_id__restore_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/collections/{filename}/cards": {
         parameters: {
             query?: never;
@@ -4726,6 +4746,11 @@ export interface components {
         };
         /** ArtworkAdded */
         ArtworkAdded: {
+            /**
+             * Undo Id
+             * @description For `POST /db/edits/{edit_id}/undo`
+             */
+            undo_id?: string | null;
             /** Picture Id */
             picture_id: number;
             /**
@@ -5588,6 +5613,8 @@ export interface components {
             /** @description null: not known */
             printing?: components["schemas"]["ScanPrinting"] | null;
             link?: components["schemas"]["ScanLink"] | null;
+            /** @description Set if the copies are gone, where scans are listed */
+            departure?: components["schemas"]["ScanDeparture"] | null;
             /**
              * Link Unclear
              * @description true: it was linked, but nobody can say any more to which copy it belongs. Offer to choose one
@@ -6475,6 +6502,18 @@ export interface components {
             usd_per_eur: number | null;
             /** Rule Version */
             rule_version: string;
+        };
+        /** CollectionDeleted */
+        CollectionDeleted: {
+            /** Message */
+            message: string;
+            /**
+             * Deleted Id
+             * @description For ``POST /collections/deleted/{deleted_id}/restore``; the latest 20 can come back
+             */
+            deleted_id: string;
+            /** Copies */
+            copies: number;
         };
         /** CollectionEntry */
         CollectionEntry: {
@@ -9229,11 +9268,6 @@ export interface components {
              * @description For deleting the two old ones, and for undoing the merge
              */
             merge_id: string;
-        };
-        /** MessageResponse */
-        MessageResponse: {
-            /** Message */
-            message: string;
         };
         /**
          * MigrationReview
@@ -12268,6 +12302,23 @@ export interface components {
              * @description The one to show: the newest that is easy to read, else the newest
              */
             scan_id: string;
+        };
+        /**
+         * ScanDeparture
+         * @description What became of the copies.
+         */
+        ScanDeparture: {
+            /**
+             * How
+             * @description removed: no sale or loss is known for it
+             * @enum {string}
+             */
+            how: "sold" | "lost" | "damaged" | "given_away" | "removed";
+            /**
+             * Date
+             * @description The day of the ledger entry; for `removed` the moment
+             */
+            date: string;
         };
         /** ScanLeft */
         ScanLeft: {
@@ -16401,7 +16452,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["MessageResponse"];
+                    "application/json": components["schemas"]["CollectionDeleted"];
                 };
             };
             /** @description The request was refused */
@@ -16614,6 +16665,49 @@ export interface operations {
             };
             path: {
                 merge_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["MergeStep"];
+                };
+            };
+            /** @description The request was refused */
+            "4XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description The server failed */
+            "5XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
+    restore_collection_api_v1_collections_deleted__deleted_id__restore_post: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description `ETag` of the collection you last saw. A change is refused with 412 if the collection was changed since. */
+                "if-match"?: string | null;
+            };
+            path: {
+                deleted_id: string;
             };
             cookie?: never;
         };

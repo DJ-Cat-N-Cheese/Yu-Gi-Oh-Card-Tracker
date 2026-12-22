@@ -3876,7 +3876,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/MessageResponse"
+                  "$ref": "#/components/schemas/CollectionDeleted"
                 }
               }
             }
@@ -4265,6 +4265,82 @@
             "schema": {
               "type": "string",
               "title": "Merge Id"
+            }
+          },
+          {
+            "name": "if-match",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "`ETag` of the collection you last saw. A change is refused with 412 if the collection was changed since.",
+              "title": "If-Match"
+            },
+            "description": "`ETag` of the collection you last saw. A change is refused with 412 if the collection was changed since."
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/MergeStep"
+                }
+              }
+            }
+          },
+          "4XX": {
+            "description": "The request was refused",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "5XX": {
+            "description": "The server failed",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/collections/deleted/{deleted_id}/restore": {
+      "post": {
+        "tags": [
+          "collections"
+        ],
+        "summary": "Restore Collection",
+        "description": "Take back ``DELETE /collections/{filename}``: the file as it was, with its undo log; scans and purchases find it again.",
+        "operationId": "restore_collection_api_v1_collections_deleted__deleted_id__restore_post",
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "deleted_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Deleted Id"
             }
           },
           {
@@ -22408,6 +22484,18 @@
       },
       "ArtworkAdded": {
         "properties": {
+          "undo_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Undo Id",
+            "description": "For `POST /db/edits/{edit_id}/undo`"
+          },
           "picture_id": {
             "type": "integer",
             "title": "Picture Id"
@@ -24936,6 +25024,17 @@
               }
             ]
           },
+          "departure": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/ScanDeparture"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Set if the copies are gone, where scans are listed"
+          },
           "link_unclear": {
             "type": "boolean",
             "title": "Link Unclear",
@@ -27381,6 +27480,30 @@
         ],
         "title": "CollectionDay",
         "description": "What was known on that day; never calculated again."
+      },
+      "CollectionDeleted": {
+        "properties": {
+          "message": {
+            "type": "string",
+            "title": "Message"
+          },
+          "deleted_id": {
+            "type": "string",
+            "title": "Deleted Id",
+            "description": "For ``POST /collections/deleted/{deleted_id}/restore``; the latest 20 can come back"
+          },
+          "copies": {
+            "type": "integer",
+            "title": "Copies"
+          }
+        },
+        "type": "object",
+        "required": [
+          "message",
+          "deleted_id",
+          "copies"
+        ],
+        "title": "CollectionDeleted"
       },
       "CollectionEntry": {
         "properties": {
@@ -34621,19 +34744,6 @@
           "merge_id"
         ],
         "title": "MergedCollection"
-      },
-      "MessageResponse": {
-        "properties": {
-          "message": {
-            "type": "string",
-            "title": "Message"
-          }
-        },
-        "type": "object",
-        "required": [
-          "message"
-        ],
-        "title": "MessageResponse"
       },
       "MigrationReview": {
         "properties": {
@@ -43441,6 +43551,34 @@
           "scan_id"
         ],
         "title": "ScanCount"
+      },
+      "ScanDeparture": {
+        "properties": {
+          "how": {
+            "type": "string",
+            "enum": [
+              "sold",
+              "lost",
+              "damaged",
+              "given_away",
+              "removed"
+            ],
+            "title": "How",
+            "description": "removed: no sale or loss is known for it"
+          },
+          "date": {
+            "type": "string",
+            "title": "Date",
+            "description": "The day of the ledger entry; for `removed` the moment"
+          }
+        },
+        "type": "object",
+        "required": [
+          "how",
+          "date"
+        ],
+        "title": "ScanDeparture",
+        "description": "What became of the copies."
       },
       "ScanLeft": {
         "properties": {

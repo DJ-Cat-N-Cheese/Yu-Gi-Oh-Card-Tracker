@@ -40,11 +40,10 @@ from src.api.models import (
     EntryMoveRequest,
     EntryRefModel,
     LastChanges,
-    MessageResponse,
     MutationResponse,
     StorageCreateRequest,
 )
-from src.api.models_merge import MergedCollection, MergeRequest, MergeStep
+from src.api.models_merge import CollectionDeleted, MergedCollection, MergeRequest, MergeStep
 from src.core.audit import audit
 from src.core.changelog_manager import changelog_manager
 from src.core.models import ApiCard, Collection, CollectionCard
@@ -54,6 +53,7 @@ from src.services import collection_operations as ops
 from src.services import preferences
 from src.services import storage as storage_module
 from src.services.collection_merges import CollectionMerges
+from src.services.deleted_collections import DeletedCollections
 from src.services.importers.merger import CollectionMerger
 from src.services.importers.models import MergeStorageConflictPolicy as Storages, PurchasePriceMergePolicy as Prices
 from src.services.ledger.service import ConflictError, NotFoundError
@@ -173,17 +173,30 @@ async def undo_merge(merge_id: str) -> MergeStep:
     return await _merge_step(lambda merges: [merges.undo(merge_id)])
 
 
-@router.delete("/collections/{filename}", response_model=MessageResponse, dependencies=ADMIN)
-async def delete_collection(filename: str) -> MessageResponse:
+@router.delete("/collections/{filename}", response_model=CollectionDeleted, dependencies=ADMIN)
+async def delete_collection(filename: str) -> CollectionDeleted:
     safe_name = _safe_filename(filename)
     try:
-        await _io_bound(common.persistence_manager().delete_collection, safe_name,
-                        common.expected_revision())
+        deleted = await _io_bound(DeletedCollections(common.persistence_manager()).delete, safe_name, common.expected_revision())
     except RevisionError as exc:
         raise common.revision_changed(exc) from exc
     except FileNotFoundError:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Collection not found") from None
-    return MessageResponse(message="Collection deleted")
+    return CollectionDeleted(message="Collection deleted", deleted_id=deleted.id, copies=deleted.copies)
+
+
+@router.post("/collections/deleted/{deleted_id}/restore", response_model=MergeStep, dependencies=ADMIN)
+async def restore_collection(deleted_id: str) -> MergeStep:
+    """Take back ``DELETE /collections/{filename}``: the file as it was, with its undo log; scans and purchases find it again."""
+    def restore() -> MergeStep:
+        return MergeStep(files=[DeletedCollections(common.persistence_manager()).restore(deleted_id)])
+
+    try:
+        return await _io_bound(restore)
+    except NotFoundError as exc:
+        raise ApiError(404, str(exc), "not_found") from None
+    except ConflictError as exc:
+        raise ApiError(409, str(exc), "conflict") from None
 
 
 @router.get("/collections/{filename}/cards", response_model=CardsListResponse)
