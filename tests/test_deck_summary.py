@@ -1,0 +1,361 @@
+"""What the deck pages say about a deck: rules, counting, owning and prices."""
+
+import json
+from types import SimpleNamespace
+
+import pytest
+
+from src.api import routes_decks
+from src.core.models import (ApiCard, ApiCardImage, ApiCardSet, Collection, CollectionCard, CollectionEntry,
+                             CollectionVariant, Deck)
+from src.services import banlist_service, deck_rules, deck_summary
+from tests.api_coverage_helpers import client, env, history  # noqa: F401
+
+
+def card(card_id, name, type="Effect Monster", *, race="Dragon", archetype=None, level=4, link=None, alt=(), variants=("v",)):
+    images = [ApiCardImage(id=image, image_url="u", image_url_small="s") for image in (card_id, *alt)]
+    sets = [ApiCardSet(variant_id=f"{variant}{card_id}", set_name="Set", set_code=f"SET-EN{card_id:03}", set_rarity="Common")
+            for variant in variants]
+    return ApiCard(id=card_id, name=name, type=type, frameType="x", desc="", race=race, archetype=archetype,
+                   level=level, linkval=link, card_images=images, card_sets=sets)
+
+
+CARDS = [
+    card(1, "Blue-Eyes White Dragon", "Normal Monster", archetype="Blue-Eyes", level=8, alt=(1001, 1002), variants=("a", "b")),
+    card(2, "Trade-In", "Spell Card", race="Normal", level=None),
+    card(3, "Infinite Impermanence", "Trap Card", race="Normal", level=None),
+    card(4, "Blue-Eyes Spirit Dragon", "Synchro Effect Monster", archetype="Blue-Eyes", level=9),
+    card(5, "Decode Talker", "Link Monster", race="Cyberse", archetype="Code Talker", level=None, link=3),
+    card(6, "Utopia", "XYZ Monster", race="Warrior", level=4),
+    card(7, "Filler", "Effect Monster", race="Fiend", level=1),
+    card(8, "Swinger", "Pendulum Effect Monster", race="Fiend", level=1),
+]
+CATALOG = deck_summary.catalog_of(CARDS)
+FULL = [1, 1, 1001] + [2] * 3 + [3] * 3 + [7] * 31  # 40 cards
+
+
+class Pricing:
+    """``{(card, variant): price}``; a variant of ``None`` is the price of the card."""
+
+    def __init__(self, prices):
+        self.prices = prices
+
+    def market_price_info(self, card_id, variant):
+        if (card_id, variant) in self.prices:
+            return {"price": self.prices[card_id, variant]}
+        if (card_id, None) in self.prices:
+            return {"price": self.prices[card_id, None], "card_level": True}
+        return None
+
+
+def limits(**cards):
+    return deck_rules.BanList("TCG_2026-10-19", "TCG", "limits", "2026-10-19",
+                              limits={int(name[1:]): value for name, value in cards.items()})
+
+
+def points(maximum, **cards):
+    return deck_rules.BanList("Genesys_2026-12-01", "Genesys", "points", "2026-12-01", max_points=maximum,
+                              points={int(name[1:]): value for name, value in cards.items()})
+
+
+def legality(deck, ban_list=None):
+    return deck_rules.check(deck, ban_list, CATALOG.cards, CATALOG.alt_art)
+
+
+def codes(result):
+    return {(problem.code, problem.card_id) for problem in result.problems}
+
+
+# --------------------------------------------------------------------------- rules
+
+
+def legal_deck(**sections):
+    """39 different cards the rules know, and one more."""
+    cards = {**CATALOG.cards, **{100 + n: card(100 + n, f"Card {n}") for n in range(40)}}
+    deck = Deck(main=[100 + n for n in range(40)], **sections)
+    return deck, cards
+
+
+def test_three_states():
+    deck, cards = legal_deck()
+    assert deck_rules.check(deck, None, cards, {}).state == "not_checked"
+    assert deck_rules.check(deck, limits(), cards, {}).state == "legal"
+    assert deck_rules.check(deck, limits(_100=0), cards, {}).state == "not_legal"
+
+
+def test_a_deck_with_a_card_nobody_knows_is_never_called_legal():
+    deck, cards = legal_deck()
+    deck.side = [999999]
+    result = deck_rules.check(deck, limits(), cards, {})
+    assert result.state == "not_checked" and codes(result) == {("unknown_card", 999999)}
+    deck.main[0] = 1
+    assert deck_rules.check(deck, limits(_1=0), cards, {}).state == "not_legal"
+
+
+def test_alternate_artworks_share_the_limit_in_every_section():
+    deck = Deck(main=[1, 1001], side=[1002])
+    assert ("too_many", 1) in codes(legality(deck, limits(_1=2)))
+    assert ("too_many", 1) in codes(legality(deck, limits(_1002=2)))  # the list may name the artwork
+    assert ("too_many", 1) not in codes(legality(deck, limits()))
+    assert ("too_many", 1) in codes(legality(Deck(main=[1, 1001, 1002], side=[1])))  # three copies, list or not
+
+
+def test_points_count_alternate_artworks_and_links_are_not_allowed():
+    result = legality(Deck(main=[1, 1001, 2], side=[2]), points(100, _1=30, _2=10))
+    assert result.points == 80 and ("too_many_points", None) not in codes(result)
+    assert ("too_many_points", None) in codes(legality(Deck(main=[1, 1001], side=[1002, 2]), points(99, _1=30, _2=10)))
+    result = legality(Deck(main=[8], extra=[5, 6]), points(100))
+    assert {("not_allowed", 5), ("not_allowed", 8)} <= codes(result) and ("not_allowed", 6) not in codes(result)
+
+
+def test_wrong_sections_and_sizes_without_a_list():
+    result = legality(Deck(main=[4], extra=[1001, *[6] * 15], side=[4, 1]))
+    assert {("wrong_section", 4), ("wrong_section", 1)} <= codes(result)  # the Side Deck takes everything
+    assert {problem.section for problem in result.problems if problem.code == "too_many_cards"} == {"extra"}
+    assert {problem.section for problem in result.problems if problem.code == "too_few_cards"} == {"main"}
+    assert result.state == "not_checked"
+
+
+# --------------------------------------------------------------------------- lists on disk
+
+
+@pytest.fixture
+def lists(tmp_path, monkeypatch):
+    folder = tmp_path / "banlists"
+    folder.mkdir()
+    monkeypatch.setattr(banlist_service, "BANLIST_DIR", str(folder))
+
+    def save(name, cards, **more):
+        (folder / f"{name}.json").write_text(json.dumps({"name": name, "type": "classical", "cards": cards, **more}))
+
+    save("TCG_2026-07-01", {"1": "Limited"})
+    save("TCG_2026-10-19", {"1": "Forbidden", "2": "Semi-Limited", "3": "Unlimited"})
+    save("Genesys_2026-12-01", {"1": "30", "2": "x"}, type="genesys", max_points=100)
+    save("Goat, our house rules", {"1": "Banned"})
+    (folder / "broken.json").write_text("{")
+    (folder / "wrong.json").write_text("[]")
+    return SimpleNamespace(folder=folder, save=save)
+
+
+def test_lists_newest_first_and_broken_ones_left_out(lists):
+    found = deck_rules.BanLists().all()
+    assert [(entry.name, entry.newest, entry.own) for entry in found] == [
+        ("Genesys_2026-12-01", True, False), ("Goat, our house rules", True, True),
+        ("TCG_2026-10-19", True, False), ("TCG_2026-07-01", False, False)]
+    assert dict(found[2].limits) == {1: 0, 2: 2} and dict(found[0].points) == {1: 30}
+    assert deck_rules.find("TCG", found).name == "TCG_2026-10-19"
+    assert deck_rules.find("TCG_2026-07-01", found).name == "TCG_2026-07-01"
+    assert deck_rules.find("OCG", found) is None
+
+
+def test_a_changed_list_is_read_again(lists):
+    reader = deck_rules.BanLists()
+    assert reader.all()
+    lists.save("Goat, our house rules", {"1": "Limited", "2": "Limited"})
+    assert next(entry for entry in reader.all() if entry.own).cards == 2
+
+
+# --------------------------------------------------------------------------- summary
+
+
+def summarize(deck, **options):
+    return deck_summary.summarize(deck, CATALOG, **options)
+
+
+def test_counts_archetypes_and_curve():
+    result = summarize(Deck(main=FULL, extra=[4, 4, 5, 6], side=[1, 999]))
+    assert result["counts"] == {"main": 40, "extra": 4, "side": 2, "monsters": 34, "spells": 3, "traps": 3, "unknown": 1}
+    # both artworks are one card; the Side Deck does not make an archetype
+    assert result["archetypes"][0] == {"name": "Blue-Eyes", "cards": 2, "main": 3, "extra": 2, "copies": 5}
+    assert result["main_archetype"] == "Blue-Eyes"
+    assert result["curve"] == [
+        {"kind": "level", "value": 1, "main": 31, "extra": 0}, {"kind": "level", "value": 8, "main": 3, "extra": 0},
+        {"kind": "level", "value": 9, "main": 0, "extra": 2}, {"kind": "rank", "value": 4, "main": 0, "extra": 1},
+        {"kind": "link", "value": 3, "main": 0, "extra": 1}]
+    assert result["hand_traps"]["copies"] == 3 and result["hand_traps"]["cards"][0]["card_id"] == 3
+    assert result["opening_hand"]["hand_trap"] == pytest.approx(0.3376, abs=1e-3)
+    assert result["owned"] is result["missing_cost"] is None and result["missing"] == []
+
+
+def test_key_cards_keep_the_artwork_of_the_deck():
+    deck = Deck(main=[1001, 1, 2, 2, 2, 7], extra=[4, 4, 6])
+    names = [(entry["card_id"], entry["image_id"], entry["copies"]) for entry in summarize(deck)["key_cards"]]
+    assert names == [(4, 4, 2), (1, 1001, 2), (6, 6, 1), (2, 2, 3), (7, 7, 1)]
+    first = summarize(deck, cover=1002)["key_cards"][0]
+    assert (first["card_id"], first["image_id"]) == (1, 1002)
+    not_in_deck = summarize(deck, cover=3)["key_cards"][0]
+    assert not_in_deck["card_id"] == 3 and not_in_deck["copies"] == 0
+
+
+def test_owned_and_missing_with_prices():
+    prices = deck_summary.Prices(Pricing({(1, "a1"): 12.5, (1, "b1"): 3.999, (2, None): "0.10", (4, "v4"): "nan"}), CATALOG)
+    deck = Deck(main=[1, 1001, 2, 2], extra=[4], side=[1])
+    result = summarize(deck, owned_map={1: 1, 2: 5}, prices=prices, with_cards=True)
+    assert result["owned"] == {"needed": 6, "owned": 3, "missing": 3, "share": 0.5}
+    assert {entry["card_id"]: entry["quantity"] for entry in result["missing"]} == {1: 2, 4: 1}
+    assert result["missing_cost"] == {"amount": "8.00", "currency": "EUR", "unpriced": 1}  # the cheaper printing, twice
+    lines = {entry["card_id"]: entry for entry in result["cards"]}
+    assert lines[2]["owned"] == 5 and lines[2]["missing"] == 0
+    assert lines[2]["price"] == {"amount": "0.10", "currency": "EUR", "exact": False}
+    assert lines[4]["price"] is None and lines[1]["main"] == 2 and lines[1]["side"] == 1
+
+
+def test_an_unknown_price_is_unknown_and_nothing_missing_costs_nothing():
+    prices = deck_summary.Prices(Pricing({}), CATALOG)
+    assert summarize(Deck(main=[1]), owned_map={}, prices=prices)["missing_cost"]["amount"] is None
+    assert summarize(Deck(main=[1]), owned_map={1: 1}, prices=prices)["missing_cost"] == {
+        "amount": "0.00", "currency": "EUR", "unpriced": 0}
+
+
+@pytest.mark.parametrize("deck, text", [
+    (Deck(), ""),
+    (Deck(main=[7] * 6 + [1], extra=[6], side=[1]), "Mostly Fiend monsters, 6 of 7."),
+    (Deck(main=[2, 2, 7]), "More spells than monsters, 2 to 1. No Extra Deck and no Side Deck."),
+    (Deck(main=[7, 1, 3], extra=[5, 5, 5, 6, 6]), "No archetype has more than 3 cards. 3 of 5 Extra Deck cards are Link monsters."),
+])
+def test_the_automatic_text_only_counts(deck, text):
+    assert summarize(deck)["automatic_text"] == text
+
+
+def test_an_empty_deck_has_no_chances_and_no_share():
+    result = summarize(Deck(), owned_map={}, with_cards=True)
+    assert result["opening_hand"]["monster"] is None and result["owned"]["share"] is None and result["cards"] == []
+
+
+# --------------------------------------------------------------------------- routes
+
+
+@pytest.fixture
+def decks(client, env, lists, monkeypatch):
+    monkeypatch.setattr(deck_rules, "ban_lists", deck_rules.BanLists())
+    monkeypatch.setattr(routes_decks, "pricing_service", Pricing({(1, None): 2}))
+    stack = CollectionEntry(quantity=1, storage_location="Binder", storage_position="P1-S1")
+    collection = Collection(name="Mine", cards=[CollectionCard(card_id=1, name="Blue-Eyes White Dragon", variants=[
+        CollectionVariant(variant_id="v", set_code="LOB-001", rarity="Ultra Rare", entries=[stack])])])
+    env.pm.save_collection(collection, "mine.json")
+    for name, folder, main in (("Dragons", "main", [1, 1001, 2]), ("Magic", "Casual", [2, 2])):
+        assert client.post("/api/v1/decks", json={"name": name, "folder": folder, "main": main}).status_code == 201
+    return client
+
+
+def test_the_list_with_and_without_summary(decks):
+    plain = decks.get("/api/v1/decks").json()
+    assert all("summary" not in deck for deck in plain)
+    listed = decks.get("/api/v1/decks", params={"summary": True, "collection": "mine.json", "banlist": "TCG", "sort": "name"}).json()
+    dragons = listed[0]["summary"]
+    assert listed[0]["owned_count"] == dragons["owned"]["owned"] == 1  # both ways count alike
+    assert dragons["missing_cost"] == {"amount": "2.00", "currency": "EUR", "unpriced": 1}
+    assert dragons["legality"]["banlist"] == "TCG_2026-10-19" and dragons["legality"]["state"] == "not_legal"
+    assert dragons["cards"] is None and dragons["card_ids"] == [1, 2]
+
+
+def test_the_list_of_the_deck_wins_and_follows_its_family(decks, lists):
+    def used(**query):
+        by_name = {deck["display_name"]: deck["summary"]["legality"]
+                   for deck in decks.get("/api/v1/decks", params={"summary": True, **query}).json()}
+        return by_name["Dragons"]["banlist"], by_name["Magic"]["banlist"]
+
+    def choose(value):
+        answer = decks.patch("/api/v1/decks/Dragons/metadata", json={"banlist": value})
+        assert answer.status_code == 200 and answer.json()["banlist"] == value
+
+    assert used() == (None, None)
+    choose("TCG")
+    assert used(banlist="Genesys") == ("TCG_2026-10-19", "Genesys_2026-12-01")
+    lists.save("TCG_2027-01-01", {})
+    assert used()[0] == "TCG_2027-01-01"
+    choose("")
+    assert used(banlist="Genesys")[0] is None
+    choose(None)
+    assert used(banlist="Genesys")[0] == "Genesys_2026-12-01"
+    assert decks.patch("/api/v1/decks/Dragons/metadata", json={"banlist": "Nope"}).status_code == 404
+    choose("Goat, our house rules")
+    (lists.folder / "Goat, our house rules.json").unlink()
+    gone = decks.get("/api/v1/decks/Dragons/summary").json()["legality"]
+    assert gone["state"] == "not_checked" and gone["unavailable"] == "Goat, our house rules"
+
+
+def test_the_summary_of_a_deck_saved_and_unsaved(decks):
+    query = {"collection": "mine.json", "banlist": "Genesys"}
+    saved = decks.get("/api/v1/decks/Dragons/summary", params=query).json()
+    assert saved["legality"]["genesys"] == {"points": 60, "limit": 100} and saved["cards"][0]["points"] == 30
+    assert saved["value"] == {"amount": "4.00", "currency": "EUR", "unpriced": 1}
+    before = len(history())
+    unsaved = decks.post("/api/v1/decks/summary", json={"main": [1, 1001, 2], **query}).json()
+    assert unsaved == saved and len(history()) == before
+    assert decks.get("/api/v1/decks/Dragons/summary", params={"banlist": "Nope"}).status_code == 404
+    assert decks.get("/api/v1/decks/Nope/summary").status_code == 404
+    assert decks.get("/api/v1/decks/Dragons/summary", params={"collection": "../x.json"}).status_code == 400
+    in_other_storage = decks.get("/api/v1/decks/Dragons/summary", params={**query, "storage": "Box"}).json()
+    assert in_other_storage["owned"]["owned"] == 0
+
+
+def test_the_pull_list_says_where_the_copies_are(decks):
+    result = decks.get("/api/v1/decks/Dragons/pull-list", params={"collection": "mine.json"}).json()
+    assert result["groups"][0]["storage_location"] == "Binder"
+    assert result["groups"][0]["entries"][0]["storage_position"] == "P1-S1"
+    assert {entry["card_id"]: entry["missing"] for entry in result["missing_cards"]} == {1: 1, 2: 1}
+    assert decks.get("/api/v1/decks/Dragons/pull-list", params={"collection": "none.json"}).status_code == 404
+
+
+def test_details_are_one_entry_in_the_history(decks):
+    before = len(history("deck", "main/Dragons.ydk"))
+    answer = decks.patch("/api/v1/decks/Dragons/metadata", json={
+        "favorite": True, "tags": ["A", "a"], "notes": "Mine", "format_label": " Edison ", "cover_card_id": 1001})
+    assert answer.json()["format_label"] == "Edison" and answer.json()["chosen_cover_id"] == 1001
+    assert answer.json()["tags"] == ["A"] and len(history("deck", "main/Dragons.ydk")) == before + 1
+    answer = decks.patch("/api/v1/decks/Dragons/metadata", json={"notes": None, "cover_card_id": None})
+    assert answer.json()["notes"] == "Mine" and answer.json()["chosen_cover_id"] is None
+
+
+def test_a_preview_saves_nothing_and_both_decks_can_be_kept(decks):
+    body = {"ydk": "#main\n2\n999\n", "name": "Dragons"}
+    before = len(history())
+    preview = decks.post("/api/v1/decks/import", params={"preview": True}, json=body)
+    assert preview.status_code == 200 and len(history()) == before
+    found = preview.json()
+    assert (found["exists"], found["free_name"], found["total"], found["known"]) == (True, "Dragons (2)", 2, 1)
+    assert found["unknown_card_ids"] == [999] and found["main"] == [2, 999]
+    assert decks.post("/api/v1/decks/import", json=body).status_code == 409
+    kept = decks.post("/api/v1/decks/import", json={**body, "keep_both": True})
+    assert kept.status_code == 201 and kept.json()["filename"] == "Dragons (2).ydk"
+    assert decks.get("/api/v1/decks/Dragons").json()["main"] == [1, 1001, 2]
+
+
+def test_several_decks_at_once(decks):
+    both = [{"filename": "Dragons"}, {"folder": "Casual", "filename": "Magic.ydk"}, {"filename": "Dragons.ydk"}]
+    moved = decks.post("/api/v1/decks/bulk-move", json={"decks": both, "destination_folder": "Casual"}).json()
+    assert moved["done"] == [{"folder": "Casual", "filename": "Dragons.ydk"}]
+    assert [error["filename"] for error in moved["errors"]] == ["Magic.ydk"]  # it is there already
+    now = [{"folder": "Casual", "filename": "Dragons"}, {"folder": "Casual", "filename": "Magic"}, {"filename": "Gone"}]
+    deleted = decks.post("/api/v1/decks/bulk-delete", json={"decks": now}).json()
+    assert len(deleted["done"]) == 2 and deleted["errors"][0]["error"] == "Deck not found"
+    entries = [entry for entry in history("deck") if entry["action"] == "delete"]
+    assert len({entry["correlation_id"] for entry in entries}) == 1 and entries[0]["before"]["main"]
+    assert decks.post("/api/v1/decks/bulk-delete", json={"decks": [{"filename": "../x"}]}).status_code == 400
+
+
+def test_ban_lists_with_details_and_a_name_with_a_comma(decks):
+    assert "TCG_2026-10-19" in decks.get("/api/v1/banlists").json()  # agents still get the names
+    details = decks.get("/api/v1/banlists", params={"details": True}).json()
+    assert {entry["name"]: entry["own"] for entry in details}["Goat, our house rules"] is True
+    copy = decks.put("/api/v1/banlists/Goat, for friends", json={"cards": {"1": "Limited"}, "type": "classical"})
+    assert copy.status_code == 200
+    assert copy.json() == {"name": "Goat, for friends", "type": "classical", "cards": {"1": "Limited"}}
+    for name in ("..", ".hidden", "a..b", "a:b", "a|b", "ends."):
+        assert decks.put(f"/api/v1/banlists/{name}", json={"cards": {}}).status_code in (400, 404, 405), name
+
+
+from tests.web_helpers import server  # noqa: E402,F401
+
+
+def test_scopes(server):
+    visitor = server.browser(signed_in=False)
+    reader, writer = server.bearer("read"), server.bearer("write")
+    body = {"decks": [{"filename": "x"}]}
+    assert visitor.get("/api/v1/decks", params={"summary": True}).status_code == 401
+    assert visitor.post("/api/v1/decks/summary", json={}).status_code == 401
+    assert visitor.post("/api/v1/decks/bulk-move", json={**body, "destination_folder": "a"}, headers=reader).status_code == 403
+    assert visitor.post("/api/v1/decks/bulk-delete", json=body, headers=writer).status_code == 403
+    assert visitor.put("/api/v1/banlists/x", json={"cards": {}}, headers=writer).status_code == 403
+    assert visitor.get("/api/v1/decks/x/pull-list", params={"collection": "a.json"}).status_code == 401

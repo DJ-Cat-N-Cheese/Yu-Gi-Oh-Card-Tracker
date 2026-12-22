@@ -9,22 +9,24 @@ scope; reads need ``read``. See docs/Catalog.md.
 from __future__ import annotations
 
 import re
-from typing import Any, Dict, List, Literal, Optional
+from typing import Any, Dict, List, Literal, Optional, Union
 
 from fastapi import Body, Depends, HTTPException, Query, status
 from pydantic import BaseModel, ConfigDict, Field, field_validator
 
 from src.api.common import ADMIN, _io_bound, make_router
+from src.api.models_decks import BanListContent, BanListInfo
 from src.core.models import ApiCard, ApiCardImage, ApiCardSet
 from src.services.catalog_duplicates import DuplicatePasscodeError
-from src.services import catalog_overlay
+from src.services import catalog_overlay, deck_rules
 from src.services.banlist_service import banlist_service
 from src.services.ygo_api import CatalogMigrationDeferred, VariantConflict, ygo_service
 
 router = make_router("catalog")
 
 LANGUAGE_PATTERN = r"^[a-z]{2}$"
-_BANLIST_NAME = re.compile(r"^[A-Za-z0-9][A-Za-z0-9 _.\-]{0,99}$")
+# Any name a file can have on every system: a list is called "Goat, our house rules" if somebody wants that.
+_BANLIST_NAME = re.compile(r"^\w(?:[^/\\:*?\"<>|\x00-\x1f\x7f]{0,98}[^/\\:*?\"<>|\x00-\x20\x7f.])?$")
 
 
 def _language(language: str = Query("en", pattern=LANGUAGE_PATTERN, description="Card database language")) -> str:
@@ -594,27 +596,37 @@ async def delete_set(prefix: str, language: str = Depends(_language)) -> CountRe
 # --------------------------------------------------------------------------- banlists
 
 
-@router.get("/banlists", response_model=List[str])
-async def list_banlists() -> List[str]:
-    return await _io(banlist_service.get_banlists)
+@router.get("/banlists", response_model=Union[List[str], List[BanListInfo]])
+async def list_banlists(
+    details: bool = Query(False, description="With date, kind and size instead of the names only"),
+) -> Union[List[str], List[BanListInfo]]:
+    if not details:
+        return await _io(banlist_service.get_banlists)
+    lists = await _io(deck_rules.ban_lists.all)
+    return [BanListInfo(**{name: getattr(entry, name) for name in BanListInfo.model_fields}) for entry in lists]
 
 
-@router.get("/banlists/{name}", response_model=Dict[str, Any])
-async def get_banlist(name: str) -> Dict[str, Any]:
+async def _banlist(name: str) -> BanListContent:
+    content = await banlist_service.load_banlist(name)
+    cards = {str(card): str(value) for card, value in content["cards"].items()}
+    return BanListContent(**{key: content[key] for key in BanListContent.model_fields if key in content} | {"cards": cards})
+
+
+@router.get("/banlists/{name}", response_model=BanListContent, response_model_exclude_unset=True)
+async def get_banlist(name: str) -> BanListContent:
     name = _banlist_name(name)
     if name not in await _io(banlist_service.get_banlists):
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Banlist not found")
-    return await banlist_service.load_banlist(name)
+    return await _banlist(name)
 
 
-@router.put("/banlists/{name}", response_model=Dict[str, Any], dependencies=ADMIN)
-async def save_banlist(name: str, request: BanlistSave) -> Dict[str, Any]:
+@router.put("/banlists/{name}", response_model=BanListContent, response_model_exclude_unset=True, dependencies=ADMIN)
+async def save_banlist(name: str, request: BanlistSave) -> BanListContent:
     """Create or replace a banlist (file name ``<name>`` or ``<name>_<date>``)."""
     name = _banlist_name(name)
     await banlist_service.save_banlist(name, request.cards, date=request.date,
                                        banlist_type=request.type, max_points=request.max_points)
-    saved = f"{name}_{request.date}" if request.date else name
-    return await banlist_service.load_banlist(saved)
+    return await _banlist(f"{name}_{request.date}" if request.date else name)
 
 
 @router.post("/banlists/refresh", response_model=List[str], dependencies=ADMIN)

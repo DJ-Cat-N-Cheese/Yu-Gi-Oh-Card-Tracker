@@ -15,7 +15,7 @@ import logging
 import os
 import threading
 from dataclasses import dataclass, field
-from typing import Any, Dict, List, Optional, Sequence, Tuple
+from typing import Any, Dict, List, Mapping, Optional, Sequence, Tuple
 
 from src.core import audit_snapshots
 from src.core.file_locks import lock_for
@@ -54,6 +54,8 @@ class DeckSummary:
     notes: str = ""
     format_label: str = ""
     updated_at: float = 0.0
+    chosen_cover_id: Optional[int] = None  # None: ``cover_card_id`` is only the default
+    banlist: Optional[str] = None  # None: never chosen for this deck, "": no list
 
 
 @dataclass
@@ -173,6 +175,7 @@ def _default_deck_meta() -> Dict[str, Any]:
         "tags": [],
         "notes": "",
         "format_label": "",
+        "banlist": None,
     }
 
 
@@ -494,6 +497,8 @@ class DeckLibraryService:
                         notes=notes,
                         format_label=fmt,
                         updated_at=mtime_ns / 1_000_000_000.0,
+                        chosen_cover_id=int(user_cover) if user_cover is not None else None,
+                        banlist=entry.get("banlist"),
                     )
                 )
 
@@ -916,6 +921,20 @@ class DeckLibraryService:
             os.makedirs(self.persistence.decks_dir, exist_ok=True)
             self._save_metadata(meta)
             return cleaned_notes
+
+    def update_details(self, filename: str, folder: str, changes: Mapping[str, Any]) -> None:
+        """Change several details of a deck with one save, so the history has one entry for them."""
+        unknown = set(changes) - set(_AUDITED_DECK_FIELDS)
+        if unknown:
+            raise ValueError(f"Unknown deck details: {', '.join(sorted(unknown))}")
+        with self._lock:
+            meta = copy.deepcopy(self._load_metadata())
+            _, entry = self._ensure_deck_meta_entry(meta, folder, filename)
+            entry.update(changes)
+            if "tags" in changes:
+                entry["tags"] = _normalize_tags(changes["tags"])
+            os.makedirs(self.persistence.decks_dir, exist_ok=True)
+            self._save_metadata(meta)
 
 
 deck_library_service = DeckLibraryService(default_persistence)

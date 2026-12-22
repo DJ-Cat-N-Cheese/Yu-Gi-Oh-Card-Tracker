@@ -22,7 +22,6 @@ UNTYPED = {
     "GET /api/v1/db/update", "GET /api/v1/db/update/items", "POST /api/v1/db/update/check",
     "POST /api/v1/db/update/apply", "POST /api/v1/db/update/undo",
     "GET /api/v1/db/duplicates", "POST /api/v1/db/duplicates/merge", "POST /api/v1/db/duplicates/undo",
-    "GET /api/v1/banlists/{name}", "PUT /api/v1/banlists/{name}",
     "GET /api/v1/history", "GET /api/v1/history/{entry_id}", "GET /api/v1/history/{entry_id}/full",
     "POST /api/v1/history/legacy-import",
     "GET /api/v1/images/sync", "POST /api/v1/images/sync", "POST /api/v1/images/sync/cancel",
