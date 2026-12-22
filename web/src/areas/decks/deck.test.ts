@@ -50,6 +50,11 @@ test("moving keeps the number of copies", () => {
   expect(move(deck([1]), "main", 1, "side", look)).toBeUndefined();
 });
 
+test("a card lands at its place in another area", () => {
+  expect(move(deck([1, 2], [], [3, 3]), "main", 0, "side", look, 1)?.deck).toEqual(deck([2], [], [3, 1, 3]));
+  expect(move(deck([3, 3], [], [1, 2]), "side", 1, "main", look, 0)?.deck).toEqual(deck([2, 3, 3], [], [1]));
+});
+
 test("the copy that was taken is the one that moves, with its own artwork", () => {
   expect(move(deck([1, 2, 1]), "main", 0, "main", look)?.deck.main).toEqual([2, 1, 1]);
   expect(move(deck([1, 2, 1]), "main", 2, "main", look, 0)?.deck.main).toEqual([1, 1, 2]);
