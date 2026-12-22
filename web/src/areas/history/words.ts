@@ -6,6 +6,7 @@ import type { IconName } from "../../ui/icons";
 import { deckWords, isFields } from "./changes";
 
 export type HistoryEvent = components["schemas"]["HistoryEvent"];
+export type EventLine = components["schemas"]["EventLine"];
 export type LogEntry = components["schemas"]["HistoryEntry"];
 
 /** Things of the same kind that were done one after the other: 26 cards of one scan, ten saves of one deck. Newest first. */
@@ -58,8 +59,14 @@ export function folded(events: readonly HistoryEvent[]): Entry[] {
   return out.map((entry) => entry.events);
 }
 
-const sum = (entry: Entry, figure: "added" | "removed" | "moved") => entry.reduce((total, event) => total + event[figure], 0);
-export const figuresOf = (entry: Entry) => ({ added: sum(entry, "added"), removed: sum(entry, "removed"), moved: sum(entry, "moved") });
+/** What can happen to copies, in the order in which it is told. */
+export const CHANGES = ["added", "removed", "moved", "changed"] as const;
+export type Change = (typeof CHANGES)[number];
+
+const sum = (entry: Entry, figure: Change) => entry.reduce((total, event) => total + event[figure], 0);
+const figuresOf = (entry: Entry) => ({ added: sum(entry, "added"), removed: sum(entry, "removed"), moved: sum(entry, "moved"), changed: sum(entry, "changed") });
+/** `+12`, `−3`, and only the number of what neither came nor went. */
+export const signed = (change: Change, copies: number): string => `${{ added: "+", removed: "−", moved: "", changed: "" }[change]}${copies.toLocaleString("en-US")}`;
 
 /** The cards of all of them; one card stands there once. */
 export function cardsOf(entry: Entry): HistoryEvent["cards"] {
@@ -68,7 +75,10 @@ export function cardsOf(entry: Entry): HistoryEvent["cards"] {
     for (const card of event.cards) {
       const key = `${card.card_id} ${card.image_id}`;
       const known = cards.get(key);
-      cards.set(key, known ? { ...known, change: known.change + card.change, copies: known.copies + card.copies } : card);
+      cards.set(key, known ? {
+        ...known, change: known.change + card.change, copies: known.copies + card.copies,
+        added: known.added + card.added, removed: known.removed + card.removed, moved: known.moved + card.moved, changed: known.changed + card.changed,
+      } : card);
     }
   return [...cards.values()];
 }
@@ -87,13 +97,14 @@ const VERBS: Partial<Record<string, string>> = { scan: "Scanned", import: "Impor
 
 export function titleOf(entry: Entry): string {
   const [event] = entry;
-  const { added, removed, moved } = figuresOf(entry);
+  const { added, removed, moved, changed } = figuresOf(entry);
   const { kind, summary, product, deal, storages } = event;
   switch (kind) {
     case "undo":
       if (added > 0 && removed === 0) return `Undone, ${what(entry, added)} back again`;
       if (removed > 0 && added === 0) return `Undone, ${what(entry, removed)} taken out again`;
-      return moved > 0 ? `Undone, ${what(entry, moved)} moved back` : undoneWords(summary);
+      if (moved > 0) return `Undone, ${what(entry, moved)} moved back`;
+      return changed > 0 && added + removed === 0 ? `Undone, ${what(entry, changed)} changed back` : undoneWords(summary);
     case "opened":
       if (added > 0) return `${VERBS[event.source] ?? "Added"} ${what(entry, added)}${product && ` while opening ${product}`}`;
       return product ? (/^(Opened a|Finished an)\b/.test(summary) ? `${summary.split(" ")[0]} ${product}` : `${summary}: ${product}`) : summary;
@@ -109,6 +120,7 @@ export function titleOf(entry: Entry): string {
       if (event.storage_gone && entry.length === 1) return `Deleted the storage ${event.storage_gone}, ${what(entry, moved)} moved`;
       return `Moved ${what(entry, moved)}${entry.every((one) => same(one.storages, storages)) && storages.length === 1 ? ` to ${storages[0]}` : ""}`;
     case "edited":
+      if (changed > 0) return `Changed ${what(entry, changed)}`;
       return `Changed ${cardsOf(entry).length === 1 ? cardsOf(entry)[0]!.name : counted(entry.reduce((total, one) => total + one.card_count, 0), "card")}`;
     case "deck":
       return deckTitle(entry);
@@ -118,6 +130,8 @@ export function titleOf(entry: Entry): string {
       const where = kind === "storage" && event.collections.length === 1 ? ` in ${collectionName(event.collections[0]!)}` : "";
       return entry.length > 1 ? `${verb} ${entry.length} ${things}${where}` : summary;
     }
+    case "banlist":
+      return banListTitle(summary);
     case "update":
       return event.operation ?? summary;
     case "settings":
@@ -125,6 +139,15 @@ export function titleOf(entry: Entry): string {
     default:
       return summary || event.operation || "A change";
   }
+}
+
+/** `Ban list TCG 2026-12 changed`. The names stand only in the summary, `Saved banlist TCG_2026-12`. */
+function banListTitle(summary: string): string {
+  const lists = [...summary.matchAll(/(Undone: |Saved |Created )banlist ([^;]+)/g)];
+  const [, verb, name = ""] = lists[0] ?? [];
+  if (lists.length !== 1) return "Ban lists changed";
+  const list = `ban list ${name.replaceAll("_", " ")}`;
+  return verb === "Created " ? `New ${list}` : verb === "Undone: " ? `Undone: ${list}` : `Ban list${list.slice(8)} changed`;
 }
 
 /** `Undone: deleted the deck Tide`, and `Done again: ...` where that was undone. */
@@ -163,10 +186,40 @@ function deckTitle(entry: Entry): string {
   return `${verb} the deck ${deckName(decks[0]!)}${times(entry.length)}`;
 }
 
+interface Part {
+  change: Change;
+  copies: number;
+  pictures: { key: string; picture: number; name: string }[];
+  /** Copies whose card is not among the pictures. */
+  more: number;
+}
+const pictureOf = ({ card_id, image_id, name }: HistoryEvent["cards"][number]) => ({ key: `${card_id} ${image_id}`, picture: image_id ?? card_id, name });
+
+/** What was added, removed, moved and changed in an entry, each with its own cards. */
+export function partsOf(entry: Entry, most: number): Part[] {
+  const cards = cardsOf(entry);
+  return CHANGES.flatMap((change) => {
+    const copies = sum(entry, change);
+    const shown = cards.filter((card) => card[change] > 0).slice(0, most);
+    return copies > 0 ? [{ change, copies, pictures: shown.map(pictureOf), more: copies - shown.reduce((total, card) => total + card[change], 0) }] : [];
+  });
+}
+
+const some = (number: number, one: string) => number > 0 && `${number.toLocaleString("en-US")} ${one}${number === 1 ? "" : "s"}`;
+
+type Hidden = components["schemas"]["EventsHidden"];
+/** `5 more under “Show everything”: 3 updates, 2 deck changes`. Empty if nothing is hidden. */
+export function hiddenWords(pages: readonly Hidden[]): string {
+  const total = (name: keyof Hidden) => pages.reduce((all, page) => all + page[name], 0);
+  const [updates, decks, settings, other] = [total("updates"), total("decks"), total("settings"), total("other")];
+  const parts = [some(updates, "update"), some(decks, "deck change"), some(settings, "setting"), other > 0 && `${other.toLocaleString("en-US")} other`].filter(Boolean);
+  return parts.length > 0 ? `${(updates + decks + settings + other).toLocaleString("en-US")} more under “Show everything”: ${parts.join(", ")}` : "";
+}
+
 /** The pictures of an entry: its cards, or what stands for its decks. Several decks show one card each. */
 export function picturesOf(entry: Entry): { key: string; picture: number; name: string }[] {
   const cards = cardsOf(entry);
-  if (cards.length > 0) return cards.map(({ card_id, image_id, name }) => ({ key: `${card_id} ${image_id}`, picture: image_id ?? card_id, name }));
+  if (cards.length > 0) return cards.map(pictureOf);
   const decks = new Map<string, number[]>();
   for (const { deck, pictures } of entry.flatMap((event) => event.deck_pictures)) if (!decks.has(deck)) decks.set(deck, pictures);
   if (decks.size === 1) return [...decks].flatMap(([deck, pictures]) => pictures.map((picture) => ({ key: `${picture}`, picture, name: deckName(deck) })));
@@ -203,6 +256,7 @@ export function detailOf(entry: Entry, open?: string | null): string {
     event.undone && (event.kind === "undo" ? "Done again" : "Undone"),
     deal,
     from === until ? from : `${from} to ${until}`,
+    event.kind === "banlist" && event.ban_cards > 0 && counted(event.ban_cards, "card"),
     storages.length > 0 && event.kind !== "undo" && !title.endsWith(` to ${storages[0]}`) && `into ${list(storages)}`,
     elsewhere.length > 0 && !["collection", "storage"].includes(event.kind) && `in ${list(elsewhere)}`,
     event.by_key && `by ${event.actor}`,

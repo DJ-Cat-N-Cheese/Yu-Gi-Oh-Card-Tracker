@@ -42,6 +42,79 @@ test("shows what happened, and undoes it", async ({ page }) => {
   await expect(days(page).getByRole("listitem").filter({ has: page.getByRole("button", { name: /^Moved 2/ }) })).toContainText("Undone, ");
 });
 
+test("the window says what came, went, moved and changed, copy by copy", async ({ page }) => {
+  const file = await ownCollection(page, "Copies", [], ["Box", "Binder"]);
+  const { quantity: _, ...first } = copy(1, 3, "Box");
+  await add(page, file, copy(1, 3, "Box"), copy(2, 2, "Box"));
+  const second = { ...first, card_id: 1002, set_code: "LAN-EN002" };
+  await change(page, "POST", `${path(file)}/batch`, { operations: [
+    { op: "add", ...copy(3, 2), condition: "Good", language: "DE", first_edition: true, storage_location: "Binder" }, { op: "remove", entry: second, quantity: 1 },
+    { op: "move", entry: first, to_storage: "Binder", quantity: 1 }, { op: "edit", entry: first, copies: 1, changes: { condition: "Played" } },
+  ] });
+  await openSignedIn(page, "/history");
+  const entry = days(page).getByRole("listitem").filter({ has: page.getByRole("button", { name: "Added 2 cards, removed 1" }) });
+  await expect(entry).toContainText(/\+2 added.*−1 removed.*1 moved.*1 changed/);
+  await shot(page, "history-parts", true);
+  await entry.getByRole("button").click();
+  const window = page.getByRole("dialog");
+  const rows = (name: string) => window.getByRole("region", { name: new RegExp(`^${name} `) }).getByRole("listitem");
+  await expect(window.getByRole("heading", { name: "Added +2 cards" })).toBeVisible();
+  await expect(window.getByRole("heading", { name: "Removed −1 card" })).toBeAttached();
+  await expect(rows("Added")).toContainText(/^\+2.*LAN-EN003.*Common.*Good.*1st edition.*Storage: Binder$/);
+  await expect(rows("Added")).toContainText("German");
+  await expect(rows("Removed")).toContainText(/^−1.*LAN-EN002.*Near Mint.*Storage: Box$/);
+  await expect(rows("Moved")).toContainText(/^1×.*LAN-EN001.*from Storage: Box.*to Storage: Binder/);
+  await expect(rows("Changed")).toContainText(/^1×.*LAN-EN001.*from .*Near Mint.*to .*Played.*Storage: Box$/);
+  await expectNoSidewaysScroll(page);
+  await expectAccessible(page);
+  await shot(page, "history-copies");
+  await rows("Changed").scrollIntoViewIfNeeded();
+  await shot(page, "history-copies-below");
+});
+
+test("what is not about cards comes with the switch, which is remembered", async ({ page }) => {
+  await ownCollection(page, "Switch");
+  const name = `Hidden ${test.info().project.name} ${Date.now() % 100_000}`;
+  await change(page, "POST", "/decks", { name, main: [1001], extra: [], side: [] });
+  await openSignedIn(page, "/history");
+  const everything = page.getByRole("switch", { name: "Show everything" });
+  const deck = page.getByRole("button", { name: `Created the deck ${name}` });
+  await expect(everything).not.toBeChecked();
+  await expect(page.getByText(/^[\d,]+ more under “Show everything”: .*deck change/)).toBeVisible();
+  await expect(deck).toHaveCount(0);
+  await expect(page.getByRole("button", { name: "Updates", exact: true })).toHaveCount(0);
+  await page.getByRole("button", { name: "Decks", exact: true }).click();
+  await expect(page.getByRole("button", { name: /^Created (the deck|\d+ decks)/ }).first()).toBeVisible(); // a filter shows what it names
+  await page.getByRole("button", { name: "All", exact: true }).click();
+  await everything.click();
+  await expect(page.getByRole("button", { name: /^Created (the deck|\d+ decks)/ }).first()).toBeVisible();
+  await expect(page.getByText(/more under “Show everything”/)).toHaveCount(0);
+  await expect(page.getByRole("button", { name: "Updates", exact: true })).toBeVisible();
+  await shot(page, "history-everything", true);
+  await page.reload();
+  await expect(everything).toBeChecked();
+  await everything.click(); // other tests share the account
+  await expect(everything).not.toBeChecked();
+});
+
+test("an import of 500 cards opens at once", async ({ page }) => {
+  const file = await ownCollection(page, "Large", [], ["Box"]);
+  const conditions = ["Near Mint", "Good", "Played", "Excellent", "Poor"];
+  const operations = Array.from({ length: 500 }, (_, at) => ({ op: "add", ...copy(1 + (at % 20), 1, "Box"), condition: conditions[at % 5], storage_position: `Row ${at}` }));
+  await change(page, "POST", `${path(file)}/batch`, { operations });
+  await openSignedIn(page, "/history");
+  await page.getByRole("button", { name: "Added 500 cards" }).click();
+  const window = page.getByRole("dialog", { name: "Added 500 cards" });
+  await expect(window.getByRole("listitem")).toHaveCount(500);
+  const took = await window.evaluate(async (box) => {
+    const started = performance.now();
+    box.closest("[class*=dialog], .sheet")!.scrollTop = 20_000;
+    await new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(done)));
+    return performance.now() - started;
+  });
+  expect(took).toBeLessThan(500);
+});
+
 test("filters stand in the address, and what follows each other is one entry", async ({ page }) => {
   const file = await ownCollection(page, "Fold");
   await add(page, file, copy(1));
@@ -53,7 +126,7 @@ test("filters stand in the address, and what follows each other is one entry", a
   await expect(page).toHaveURL(/show=moved/);
   await expect(page.getByText("Nothing under Moved yet")).toBeVisible();
   await page.reload();
-  await page.getByRole("button", { name: "Show everything" }).click();
+  await page.getByRole("button", { name: "Show all" }).click();
   await expect(page).not.toHaveURL(/show=/);
   // Decks belong to every collection too: the one between the three parts them, but not under Added.
   await page.getByRole("button", { name: "Added", exact: true }).click();

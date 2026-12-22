@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 
-import { asLines, byDay, changeWords, dayWords, detailOf, entryWords, folded, type HistoryEvent, iconOf, type LogEntry, picturesOf, titleOf, weekStarts, whereOf } from "./words";
+import { asLines, byDay, changeWords, dayWords, detailOf, entryWords, folded, hiddenWords, type HistoryEvent, iconOf, type LogEntry, partsOf, picturesOf, titleOf, weekStarts, whereOf } from "./words";
 
 const card = (card_id: number, change = 1, copies = Math.abs(change)) => ({
   card_id, image_id: null, name: `Card ${card_id}`, change, copies, added: Math.max(change, 0), removed: Math.max(-change, 0), moved: change === 0 ? copies : 0, changed: 0,
@@ -11,7 +11,7 @@ function event(more: Partial<HistoryEvent>): HistoryEvent {
   const at = more.at ?? new Date(2026, 11, 22, 18, 4).toISOString();
   return {
     id: `e${number++}`, at, until: at, kind: "added", source: "ui", via: "ui", actor: "admin", by_key: false, collections: ["Main.json"], storages: [], storage_gone: "", decks: [], deck_pictures: [], folders: [],
-    product: "", deal: null, added: 0, removed: 0, moved: 0, changed: 0, cards, card_count: cards.length, summary: "", operation: null, entries: 1, undone: false, ...more,
+    product: "", deal: null, added: 0, removed: 0, moved: 0, changed: 0, ban_cards: 0, cards, card_count: cards.length, summary: "", operation: null, entries: 1, undone: false, ...more,
   };
 }
 const title = (more: Partial<HistoryEvent>) => titleOf([event(more)]);
@@ -56,6 +56,10 @@ describe("what a person reads", () => {
     expect(detailOf([event({ kind: "update", collections: [], operation: "Card database refresh", summary: "Catalog (en): 3 changed" })])).toBe("18:04, Catalog (en): 3 changed");
     expect(title({ kind: "undo", removed: 3, cards: [card(1, -2), card(2, -1)] })).toBe("Undone, 3 cards taken out again");
     expect(title({ kind: "undo", added: 1, cards: [card(1)] })).toBe("Undone, Card 1 back again");
+    expect(title({ kind: "banlist", operation: "Update", summary: "Saved banlist TCG_2026-12" })).toBe("Ban list TCG 2026-12 changed");
+    expect(title({ kind: "banlist", summary: "Created banlist OCG" })).toBe("New ban list OCG");
+    expect(title({ kind: "banlist", summary: "Created banlist OCG; Saved banlist TCG" })).toBe("Ban lists changed");
+    expect(detailOf([event({ kind: "banlist", collections: [], ban_cards: 4, summary: "Saved banlist TCG" })])).toBe("18:04, 4 cards");
     expect(iconOf([event({ source: "scan" })])).toBe("camera");
   });
 
@@ -63,6 +67,30 @@ describe("what a person reads", () => {
     const one = event({ at: time(4), until: time(9), added: 2, storages: ["Box", "Binder"], by_key: true, actor: "Helper", undone: true });
     expect(detailOf([one], "Main.json")).toBe("Undone, 18:04 to 18:09, into Box and Binder, by Helper");
     expect(detailOf([event({ added: 1 })], "Other.json")).toBe("18:04, in Main");
+  });
+});
+
+describe("at first glance", () => {
+  const both = { ...card(3, 2), removed: 1, change: 1, copies: 3 };
+  const altered = { ...card(1, 0), moved: 0, changed: 3 };
+
+  it("tells apart what was added, removed, moved and changed", () => {
+    const entry = [event({ added: 14, removed: 2, cards: [card(1), card(2), both, card(4, -1)] })] as const;
+    expect(partsOf(entry, 2).map(({ change, copies, pictures, more }) => [change, copies, pictures.map(({ name }) => name), more])).toEqual([
+      ["added", 14, ["Card 1", "Card 2"], 12], ["removed", 2, ["Card 3", "Card 4"], 0],
+    ]);
+    expect(partsOf([event({ kind: "edited", cards: [{ ...card(1), added: 0, change: 0, copies: 0 }] })], 8)).toEqual([]);
+  });
+
+  it("counts changed copies", () => {
+    expect(title({ kind: "edited", changed: 3, cards: [altered] })).toBe("Changed 3 Card 1");
+    expect(title({ kind: "undo", changed: 3, cards: [altered] })).toBe("Undone, 3 Card 1 changed back");
+  });
+
+  it("says what is hidden", () => {
+    const none = { updates: 0, decks: 0, settings: 0, other: 0 };
+    expect(hiddenWords([none])).toBe("");
+    expect(hiddenWords([{ ...none, updates: 1200, decks: 1 }, { ...none, updates: 1, settings: 1, other: 2 }])).toBe("1,205 more under “Show everything”: 1,201 updates, 1 deck change, 1 setting, 2 other");
   });
 });
 

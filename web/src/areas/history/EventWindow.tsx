@@ -13,8 +13,10 @@ import { NotSavedNote } from "../../ui/NotSavedNote";
 import { Note } from "../../ui/Note";
 import { List, Row, Thumb } from "../../ui/Row";
 import { say } from "../../ui/say";
+import { CopyLines } from "./CopyLines";
 import { type EventDetail, eventQuery } from "./data";
-import { deckName, detailOf, type Entry, type HistoryEvent, titleOf } from "./words";
+import { Sum } from "./Sum";
+import { CHANGES, deckName, detailOf, type Entry, type HistoryEvent, titleOf } from "./words";
 
 /** What belongs to an entry of the history: its steps, and for each its cards and Undo. */
 export function EventWindow({ entry, file, onClose }: { entry: Entry | undefined; file: string | null | undefined; onClose: () => void }) {
@@ -66,20 +68,22 @@ function Details({ event, file, onClose }: { event: HistoryEvent; file: string |
   });
   const cards = data?.cards ?? event.cards;
   const left = event.card_count - cards.length;
+  const counts = CHANGES.filter((change) => event[change] > 0);
   return (
     <>
       <p className="small">{detailOf([event], file)}{event.entries > 1 && `, ${event.entries} log entries`}</p>
+      {counts.length > 1 && <p className="history-sums">{counts.map((change) => <Sum key={change} change={change} copies={event[change]} />)}</p>}
       <NotSavedNote change={undo} />
-      {cards.length > 0 && (
+      {counts.length > 0 && data && <CopyLines lines={data.lines} sums={event} />}
+      {counts.length === 0 && cards.length > 0 && (
         <LargePicture>
           <List label="Cards">
-            {cards.map(({ card_id, image_id, name, change, copies }) => (
+            {cards.map(({ card_id, image_id, name }) => (
               <Row
                 key={`${card_id} ${image_id}`}
                 to={cardAddress(card_id)}
                 before={<Thumb picture={cardPicture(image_id ?? card_id)} />}
                 title={name}
-                figure={change === 0 ? `${copies}×` : change > 0 ? `+${change}` : `−${-change}`}
               />
             ))}
           </List>
@@ -90,9 +94,9 @@ function Details({ event, file, onClose }: { event: HistoryEvent; file: string |
           {event.deck_pictures.map(({ deck, pictures }) => <Row key={deck} before={<Thumb picture={cardPicture(pictures[0]!)} />} title={deckName(deck)} detail={deck.includes("/") && !deck.startsWith("main/") ? deck.split("/").slice(0, -1).join(", ") : undefined} />)}
         </List>
       )}
-      {data && left > 0 && <p className="small">{left.toLocaleString("en-US")} more cards stand in the full log.</p>}
+      {data && counts.length === 0 && left > 0 && <p className="small">{left.toLocaleString("en-US")} more cards stand in the full log.</p>}
       {error && !data && <Note kind="warn" action={<Button small onClick={() => void refetch()}>Try again</Button>}>{messageOf(error)}</Note>}
-      {!data && !error && cards.length === 0 && <LoadingRows label="Loading the entry" count={2} />}
+      {!data && !error && (counts.length > 0 || cards.length === 0) && <LoadingRows label="Loading the entry" count={Math.min(6, Math.max(2, event.card_count))} />}
       {data?.undo.reason && <p className="small">{data.undo.reason}</p>}
       <div className="actions">
         <ButtonLink look="quiet" to={`/history/log?${new URLSearchParams(event.id === data?.id && event.entries > 1 ? { correlation_id: event.id } : { q: event.id })}`}>Show in the full log</ButtonLink>
