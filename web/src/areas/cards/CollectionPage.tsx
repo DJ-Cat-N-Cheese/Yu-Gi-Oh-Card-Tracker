@@ -23,6 +23,7 @@ import { CountLabel, counted, Figures } from "../../ui/Figures";
 import { Icon } from "../../ui/Icon";
 import { Bone, LoadingWall } from "../../ui/Loading";
 import { loadLater } from "../../ui/loadLater";
+import { LargePicture } from "../../ui/LargePicture";
 import { MenuButton } from "../../ui/Menu";
 import { NotSavedNote } from "../../ui/NotSavedNote";
 import { Note } from "../../ui/Note";
@@ -55,6 +56,7 @@ export interface RowParts {
   stacks: readonly number[];
   select: { checked: boolean; onChange: (checked: boolean) => void } | undefined;
   nearMint: boolean;
+  showPrices: boolean;
 }
 
 /** The collection as pictures or lines. The pattern for a page with cards: see docs/Architecture.md, "A page with data". */
@@ -111,6 +113,7 @@ export function Component() {
   const { totals } = result;
   const { cards } = library;
   const nearMint = choices?.near_mint ?? false;
+  const showPrices = choices?.prices ?? true;
   const parts = (row: number): RowParts => {
     const [card, printing, stack] = [result.card[row]!, result.printing[row]!, result.stack[row]!];
     const isCard = rowView === "cards";
@@ -123,6 +126,7 @@ export function Component() {
       picture: rowPicture(library, overview, card, printing, stacks, { asCard: isCard, ownScans: choices?.scans ?? false }),
       stacks,
       nearMint,
+      showPrices,
       select: picked && result.copies[row]! > 0 ? {
         checked: picked.has(key),
         onChange: (checked) => setPicked((before) => {
@@ -163,7 +167,7 @@ export function Component() {
       title="Collection"
       actions={
         <div className="cards-top">
-          <Figures totals={totals} onOpen={() => setWindow("breakdown")} />
+          <Figures totals={totals} showValue={showPrices} onOpen={() => setWindow("breakdown")} />
           <Segmented label="Show" value={view} onChange={changeView} options={views} />
         </div>
       }
@@ -203,6 +207,7 @@ export function Component() {
             { label: "List", icon: "list", checked: asList, onSelect: () => setLook("list") },
             "line",
             { label: "My scans", hint: view === "cards" ? "With printings only" : "Instead of catalog pictures", icon: "camera", checked: choices?.scans ?? false, onSelect: () => remember({ cards: { scans: !choices?.scans } }) },
+            { label: "Prices and value", icon: "value", checked: showPrices, onSelect: () => remember({ cards: { prices: !showPrices } }) },
             { label: "Mark Near Mint too", icon: "check", checked: nearMint, onSelect: () => remember({ cards: { near_mint: !nearMint } }) },
           ]}
         />
@@ -218,7 +223,7 @@ export function Component() {
         />
       </div>
       {totals.rows > 0
-        ? asList ? <CardsList library={library} result={result} parts={parts} /> : <CardsWall library={library} result={result} parts={parts} />
+        ? <LargePicture>{asList ? <CardsList library={library} result={result} parts={parts} /> : <CardsWall library={library} result={result} parts={parts} />}</LargePicture>
         : <NothingThere question={question} hasCollection={open.file !== null} hasCopies={library.stacks.printing.length > 0} onFilter={setFilter} onSearch={search} />}
       <NotSavedNote change={remove} />
       {picked && (
@@ -292,7 +297,7 @@ function CardsWall({ library, result, parts }: { library: Library; result: Resul
       count={result.totals.rows}
       render={(row) => {
         const printing = result.printing[row]!;
-        const { key, name, to, picture, stacks, select, nearMint } = parts(row);
+        const { key, name, to, picture, stacks, select, nearMint, showPrices } = parts(row);
         return (
           <CardTile
             key={key}
@@ -303,6 +308,7 @@ function CardsWall({ library, result, parts }: { library: Library; result: Resul
             select={select}
             count={result.copies[row]!}
             price={rowPrice(library, result, row)}
+            showPrice={showPrices}
             copies={summarise(library, stacks, nearMint)}
             first={row < 14}
             {...(result.view !== "cards" && { code: printings.code[printing]!, rarity: rarities[printings.rarity[printing]!]! })}

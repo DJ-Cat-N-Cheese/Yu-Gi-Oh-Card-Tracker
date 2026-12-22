@@ -15,6 +15,8 @@
 .card-actions { display: flex; flex-wrap: wrap; gap: 10px; }
 .card-text { max-width: 68ch; white-space: pre-line; }
 .card-copy-lines { display: grid; justify-items: start; gap: 4px; margin-top: 4px; }
+/* As high as a mark, also while the scans of a copy are not known yet. */
+.card-copy-lines .marks { min-height: 19px; }
 .card-copy-end { display: flex; align-items: center; justify-content: flex-end; gap: 4px 14px; position: relative; z-index: 1; font-weight: 600; }
 .card-copy-problem { padding-bottom: 12px; list-style: none; }
 .card-add { display: grid; grid-template-columns: minmax(0, 1fr); gap: 14px; }

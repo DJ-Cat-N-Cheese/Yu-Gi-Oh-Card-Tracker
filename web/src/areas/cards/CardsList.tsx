@@ -31,7 +31,7 @@ export function CardsList({ library, result, parts }: { library: Library; result
 
 const hidden = { visibility: "hidden" } satisfies CSSProperties;
 
-function Line({ library, result, row, name, to, picture, stacks, select, nearMint }: Omit<RowParts, "key"> & { library: Library; result: Result; row: number }) {
+function Line({ library, result, row, name, to, picture, stacks, select, nearMint, showPrices }: Omit<RowParts, "key"> & { library: Library; result: Result; row: number }) {
   const { printings, rarities } = library;
   const printing = result.printing[row]!;
   const stack = result.stack[row]!;
@@ -58,7 +58,7 @@ function Line({ library, result, row, name, to, picture, stacks, select, nearMin
       figure={
         <span className="cards-end">
           <span style={copies > 0 ? undefined : hidden} className="cards-count"><span aria-hidden="true">{copies.toLocaleString("en-US")}×</span><span className="sr">{counted(copies, "copy")}</span></span>
-          <Price price={rowPrice(library, result, row)} />
+          {showPrices && <Price price={rowPrice(library, result, row)} />}
         </span>
       }
     />

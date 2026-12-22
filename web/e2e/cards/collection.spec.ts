@@ -1,6 +1,6 @@
 import { expect, type Page, test } from "@playwright/test";
 
-import { expectAccessible, expectNoSidewaysScroll, openSignedIn, ownCollection, type TestCopy } from "../app/helpers";
+import { expectAccessible, expectNoSidewaysScroll, isPhone, openSignedIn, ownCollection, type TestCopy } from "../app/helpers";
 import { addScan } from "../card/helpers";
 
 // Card 1024 is "Azure Wizard 24": DS18-EN024 Common, DS23-EN024 Rare, DS12-EN024 Super Rare.
@@ -29,8 +29,13 @@ test("as a list every kind of copy has a line with its place, and the choice sta
   await expect(lines(page).filter({ hasText: "PL" })).toContainText("DS18-EN024");
   await expectNoSidewaysScroll(page);
   await expectAccessible(page);
+  await expect(page.locator("main .price-amount").first()).toBeVisible();
+  await choose(page, "What is shown", "Prices and value");
+  await expect(page.locator("main .price-amount")).toHaveCount(0);
+  await expect(page.getByRole("list", { name: "Figures" })).toHaveText(/^4 copies/);
   await page.reload();
   await expect(lines(page)).toHaveCount(3);
+  await expect(page.locator("main .price-amount")).toHaveCount(0);
   await lines(page).filter({ hasText: "Azure Knight 12" }).getByRole("link").first().click();
   await expect(page.getByRole("heading", { level: 1 })).toHaveText("Azure Knight 12");
 });
@@ -128,4 +133,17 @@ test("what is shown can be saved as CSV and JSON", async ({ page }) => {
   expect(csv!.trim().split("\r\n")).toHaveLength(2);
   expect(csv).toContain("Azure Wizard 24,1024,DS18-EN024,Common,EN,Near Mint,false,2,'=Blue,");
   expect(JSON.parse(json!)).toEqual([expect.objectContaining({ name: "Azure Wizard 24", quantity: 2, storage: "=Blue" })]);
+});
+
+test("the mouse resting on a small picture shows it large beside it", async ({ page }) => {
+  test.skip(isPhone(page), "a mouse");
+  await start(page, "Large", [WIZARD, KNIGHT]);
+  await choose(page, "What is shown", "List");
+  const large = page.locator(".large-picture");
+  await lines(page).filter({ hasText: "Azure Wizard 24" }).hover();
+  await expect(large).toHaveAttribute("src", "/media/cards/1024?size=large");
+  const box = (await large.boundingBox())!;
+  expect(box.x >= 0 && box.y >= 0 && box.y + box.height <= page.viewportSize()!.height).toBe(true);
+  await page.mouse.move(2, 2);
+  await expect(large).toHaveCount(0);
 });
