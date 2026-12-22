@@ -118,7 +118,7 @@ npm run build
 ### Updating from a version before December 2026
 
 1. Stop OpenYuGi and **copy `data/` and `config.json`** to another disk. That is your way back.
-2. Get the new version, run `python -m pip install -r requirements.txt` again with Python 3.11, and build the pages as above. The ready-made builds have everything in them.
+2. Get the new version, run `python -m pip install -r requirements.txt` again with Python 3.11, and build the pages as above. The ready-made builds for Windows and Linux have everything in them; on a Mac, run it from the source.
 3. Start it. Before anything is changed, OpenYuGi makes a backup in `data/backups/` by itself. With a few GB this takes minutes, and the pages open only afterwards; the console says so. Please do not stop it.
 
 - Everybody signs in once more. Collections, decks and API keys stay as they are. Your last choices are taken over, once; [Settings](docs/Settings.md#coming-from-a-version-before-the-web-app) lists which.
