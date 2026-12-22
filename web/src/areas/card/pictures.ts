@@ -1,4 +1,4 @@
-import { queryOptions, useQueryClient } from "@tanstack/react-query";
+import { queryOptions, useQuery, useQueryClient } from "@tanstack/react-query";
 
 import { api, take } from "../../api/client";
 import { useChange } from "../../data/change";
@@ -8,6 +8,7 @@ import { printingOfStack } from "../../data/exactPrinting";
 import type { Library } from "../../data/library";
 import { type CardScan, type Picture, samePrinting } from "../../data/query/pictures";
 import { say } from "../../ui/say";
+import { useArrived } from "../../ui/useArrived";
 
 /** Every picture of a card: artworks, real pictures and own scans. Loaded again when a scan or a copy changes. */
 export const cardPicturesQuery = (cardId: number) =>
@@ -15,6 +16,15 @@ export const cardPicturesQuery = (cardId: number) =>
     queryKey: ["images", "card", cardId],
     queryFn: ({ signal }) => take(api.GET("/api/v1/card-pictures/{card_id}", { params: { path: { card_id: cardId } }, signal })),
   });
+
+/**
+ * The same with the word whether it is known what there is: small pictures that come later push away what stands below
+ * them. After a failed try, or without a connection, nobody waits any longer.
+ */
+export function useCardPictures(cardId: number) {
+  const { data, isError, isLoading, failureCount, refetch } = useQuery(cardPicturesQuery(cardId));
+  return { data, isError, refetch, arrived: useArrived(isLoading && failureCount === 0) };
+}
 
 export const scanPicture = (id: string, size: "small" | "full" = "full"): string => `/api/v1/card-scans/${id}/picture?size=${size}`;
 export const scanDownload = (id: string): string => `/api/v1/card-scans/${id}/picture?download=true`;
