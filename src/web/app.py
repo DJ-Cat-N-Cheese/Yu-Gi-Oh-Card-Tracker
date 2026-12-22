@@ -27,6 +27,7 @@ from src.core.persistence import persistence
 from src.services import automatic_backup, background, collection_autosave
 from src.services.app_shutdown import save_then_stop
 from src.services.auth_middleware import AuthenticationMiddleware
+from src.services.history_events import history_events
 from src.services.operations import operations
 from src.services.scan_timestamp_migration import migrate_all
 from src.services.updates import update_scheduler
@@ -73,6 +74,7 @@ async def lifespan(_app: FastAPI) -> AsyncIterator[None]:
     await background.run("interrupted operations", operations.start)
     await background.run("scanner timestamps", _migrate_scanner_timestamps)
     await background.run("history retry worker", audit.start_retry_worker)
+    await background.run("history events", history_events.warm)
     # Move catalog edits made before the overlay existed into it (retries while offline).
     await background.run("catalog overlay migration", ygo_service.start_overlay_migration)
     await background.run("automatic updates", update_scheduler.start)
