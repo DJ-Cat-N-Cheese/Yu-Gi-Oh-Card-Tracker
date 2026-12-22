@@ -8,7 +8,7 @@ from pathlib import Path
 
 import PyInstaller.__main__
 
-from tools.check_licenses import main as check_licenses, needed_packages
+from tools.check_licenses import main as check_licenses, needed_packages, without_text
 
 logging.basicConfig(level=logging.INFO, format='%(levelname)s: %(message)s')
 logger = logging.getLogger(__name__)
@@ -19,7 +19,8 @@ if not (web_app / 'index.html').is_file():
     sys.exit('The web app is not built. Run "npm ci --ignore-scripts" and "npm run build" in web/ first.')
 
 # Nearly every license wants its text beside the part (THIRD-PARTY.txt). PyInstaller leaves these files out by itself.
-licenses = [f'--copy-metadata={name}' for name in needed_packages()]
+packages = needed_packages()
+licenses = [f'--copy-metadata={name}' for name in packages]
 
 native = []
 if sys.platform == "darwin":
@@ -73,5 +74,7 @@ def give_python_its_own_openssl(folder: Path) -> None:
 if sys.platform == "darwin":
     give_python_its_own_openssl(Path("dist/OpenYuGi/_internal"))
 logger.info('PyInstaller build completed successfully')
+for name in without_text(packages):
+    logger.warning('%s comes without a license text. Put its text into THIRD-PARTY.txt before you give the build to anybody.', name)
 if check_licenses():
     sys.exit('THIRD-PARTY.txt does not name every part under the GPL or LGPL in this build. Complete it before you give the build to anybody.')

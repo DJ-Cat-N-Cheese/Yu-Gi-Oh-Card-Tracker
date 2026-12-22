@@ -55,7 +55,21 @@ def test_the_list_names_what_the_scanner_brings_on_each_system():
                          (check.ROOT / "THIRD-PARTY.txt").read_text(encoding="utf-8")) == {}
 
 
-def test_every_package_that_comes_along_is_found(tmp_path):
+def test_a_package_without_its_license_text_is_named(tmp_path, monkeypatch):
+    site = tmp_path / "site"
+    _package(site, "whole", "License: MIT", text="Permission is granted")
+    _package(site, "empty", "License: MIT")
+    _package(site, "inside", "License: MIT", files=("inside/LICENSE",))  # its code folder is not where the build looks
+    (site / "inside" / "LICENSE").write_text("Permission is granted")
+    _package(site, "bare", "License: MIT", text="gone")
+    (site / "bare-1.0.dist-info" / "LICENSE").unlink()
+    _package(site, "folder", "License: MIT", files=("folder-1.0.dist-info/licenses/TEXTS/MIT.txt",))
+    (site / "folder-1.0.dist-info/licenses/TEXTS/MIT.txt").write_text("Permission is granted")
+    monkeypatch.setattr(sys, "path", [str(site)])
+    assert check.without_text(["bare", "empty", "folder", "inside", "whole"]) == ["bare", "empty", "inside"]
+
+
+def test_every_package_that_comes_along_is_found(tmp_path, capsys):
     pytest.importorskip("packaging")
     wanted = tmp_path / "requirements.txt"
     wanted.write_text("# A server\nfastapi==1  # with its parts\n--extra-index-url https://example.com/\nnot-installed-here>=2\n", encoding="utf-8")
@@ -63,4 +77,5 @@ def test_every_package_that_comes_along_is_found(tmp_path):
     found = check.needed_packages(wanted)
 
     assert {"fastapi", "starlette", "pydantic"} <= {name.lower() for name in found}
+    assert "Not installed, so not in the build: not-installed-here" in capsys.readouterr().err
     assert "not-installed-here" not in found and "pytest" not in found
