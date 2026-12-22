@@ -10,7 +10,7 @@ from pydantic import BaseModel, ConfigDict, Field
 
 from src.core.models import StorageDefinition
 
-PriceState = Literal["normal", "medium", "low", "none", "offer_only", "converted"]
+PriceState = Literal["normal", "medium", "low", "none", "offer_only", "converted", "card"]
 
 
 class CatalogVersion(BaseModel):

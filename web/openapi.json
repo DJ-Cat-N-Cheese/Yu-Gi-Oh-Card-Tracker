@@ -21983,7 +21983,8 @@
               "low",
               "none",
               "offer_only",
-              "converted"
+              "converted",
+              "card"
             ],
             "title": "State",
             "description": "How sure the price is, as in every list"
@@ -22672,7 +22673,8 @@
                 "low",
                 "none",
                 "offer_only",
-                "converted"
+                "converted",
+                "card"
               ]
             },
             "type": "array",

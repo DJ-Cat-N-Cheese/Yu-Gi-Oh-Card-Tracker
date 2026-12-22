@@ -130,6 +130,16 @@ test("the value says which copies are uncertain and which have no price", () => 
   expect(ask(library, {}).totals).toMatchObject({ value: { amount: 6, currency: "EUR", uncertain: 6, copiesWithoutPrice: 4 } });
 });
 
+test("the price of the card is shown, but is no part of the value", () => {
+  const library = testLibrary(
+    [{ id: 1, name: "A", printings: [{ code: "A-1", rarity: "Rare", cents: 300 }, { code: "A-2", rarity: "Rare", cents: 20, state: "card" }] }],
+    [own(1, "A-1", "Rare"), own(1, "A-2", "Rare", { quantity: 4 })],
+  );
+  const cards = ask(library, {});
+  expect(cards.totals).toMatchObject({ value: { amount: 3, uncertain: 0, copiesWithoutPrice: 4 } });
+  expect(cards.prices[0]).toMatchObject({ amount: 3, state: "normal" });
+});
+
 describe("the price of a card", () => {
   const cards: TestCard[] = [
     { id: 1, name: "Owned", printings: [{ code: "OLD-1", rarity: "Rare", cents: 20_000 }, { code: "OLD-2", rarity: "Rare", cents: 30_000 }, { code: "NEW-1", rarity: "Common", cents: 5 }] },

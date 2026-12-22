@@ -23,7 +23,7 @@ from src.services import ygo_api
 from src.services.async_utils import io_bound
 from src.services.market_values import CardRef, references
 from src.services.price_rule import cents
-from src.services.shown_price import STATES, ShownPrices
+from src.services.shown_price import STATES, ShownPrices, card_prices
 
 logger = logging.getLogger(__name__)
 
@@ -60,6 +60,7 @@ class CatalogData:
     printings: bytes
     card_ids: Tuple[int, ...]
     printing_refs: Tuple[CardRef, ...]  # every printing, in order
+    card_prices: Dict[int, int]  # whole cents, in euros
 
 
 @dataclass(frozen=True)
@@ -145,12 +146,12 @@ def build_catalog(cards: List[ApiCard], set_list: List[Dict[str, Any]]) -> Catal
     return CatalogData(
         version=version, cards=to_json({"version": version, **columns}),
         printings=to_json({"version": version, **printings}), card_ids=tuple(card.id for card in cards),
-        printing_refs=tuple(references(cards)))
+        printing_refs=tuple(references(cards)), card_prices=card_prices(cards))
 
 
 def build_prices(catalog: CatalogData, prices: ShownPrices) -> PriceData:
     """One price per printing, in the order of the catalog."""
-    dates, table = Words[str](), prices.table()
+    dates, table = Words[str](), prices.table(catalog.card_prices)
     columns: Dict[str, List[Any]] = {name: [] for name in ("cents", "state", "low", "high", "date")}
     for ref in catalog.printing_refs:
         shown = table.of(ref)
@@ -234,7 +235,7 @@ class AppData:
     async def prices(self) -> PriceData:
         catalog = await self.catalog()
         async with self._prices.lock:
-            stamp = (catalog.version, *self._shown.stamp())
+            stamp = (catalog.version, catalog.card_prices, *self._shown.stamp())
             if self._prices.value is None or self._prices.stamp != stamp:
                 self._prices.value = await io_bound(build_prices, catalog, self._shown)
                 self._prices.stamp = stamp

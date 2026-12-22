@@ -17,7 +17,7 @@ from src.services import deck_export, deck_rules
 from src.services.deck_analytics import is_hand_trap_card, opening_hand_probability
 from src.services.deck_rules import SECTIONS, BanList
 from src.services.market_values import references
-from src.services.shown_price import ShownPrices
+from src.services.shown_price import ShownPrices, card_prices
 
 KEY_CARDS = 6
 HAND = 5
@@ -58,7 +58,7 @@ class Prices:
     """The cheapest printing of each card, in EUR. Keep it for one request only."""
 
     def __init__(self, prices: ShownPrices, catalog: Catalog) -> None:
-        self._table, self._catalog = prices.table(), catalog
+        self._table, self._catalog = prices.table(card_prices(catalog.cards.values())), catalog
         self._known: Dict[int, Optional[Price]] = {}
 
     def of(self, card_id: int) -> Optional[Price]:

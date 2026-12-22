@@ -243,7 +243,7 @@ def test_owned_and_missing_with_prices():
     assert result["missing_cost"] == {"amount": "8.00", "currency": "EUR", "unpriced": 1}  # the cheaper printing, twice
     lines = {entry["card_id"]: entry for entry in result["cards"]}
     assert lines[2]["owned"] == 5 and lines[2]["missing"] == 0
-    assert lines[2]["price"] == {"amount": "0.10", "currency": "EUR", "exact": False, "state": "low"}
+    assert lines[2]["price"] == {"amount": "0.10", "currency": "EUR", "exact": False, "state": "card"}
     assert lines[4]["price"] is None and lines[1]["main"] == 2 and lines[1]["side"] == 1
 
 

@@ -61,7 +61,7 @@ const picture = (number: number) => `/media/cards/${1000 + number}`;
 const RARITIES = [["Common", "C"], ["Rare", "R"], ["Super Rare", "SR"], ["Ultra Rare", "UR"], ["Quarter Century Secret Rare", "QCScR"]].map(([label, short]) => ({ label: label!, short: short!, known: true }));
 const eur = (amount: number, state: PriceValue["state"] = "normal", date?: string): PriceValue => ({ amount, currency: "EUR", state, date: date ?? null });
 const PRICES: [string, PriceValue | undefined][] = [
-  ["Normal", eur(12.4)], ["Sources differ", eur(12.4, "medium")], ["Uncertain", eur(12.4, "low")], ["Cheapest offer", eur(12.4, "offer_only")],
+  ["Normal", eur(12.4)], ["Sources differ", eur(12.4, "medium")], ["Uncertain", eur(12.4, "low")], ["Cheapest offer", eur(12.4, "offer_only")], ["Of the card", eur(12.4, "card")],
   ["Converted", eur(12.4, "converted")], ["Several prices", { ...eur(12.4), from: true }], ["None", eur(0, "none")], ["Old", eur(12.4, "normal", dayOf(dayNumber(today()) - 9))], ["Loading", undefined],
 ];
 

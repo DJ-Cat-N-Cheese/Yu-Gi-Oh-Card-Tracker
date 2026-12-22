@@ -171,7 +171,7 @@ def test_prices_are_cents_and_a_missing_price_is_never_zero(app):
     body = _get(app, f"/app/prices/{_get(app, '/app/manifest').json()['prices']['version']}").json()
     assert body["cents"] == [1234, None, None, 50]
     states = [body["states"][number] for number in body["state"]]
-    assert states == ["normal", "none", "none", "low"]  # a price of the card alone is uncertain for its printing
+    assert states == ["normal", "none", "none", "card"]  # a price of the card alone is marked
     assert body["dates"][body["date"][0]] == "2026-01-02" and body["date"][1] is None
 
 

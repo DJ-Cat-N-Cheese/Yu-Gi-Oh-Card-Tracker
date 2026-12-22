@@ -4774,7 +4774,7 @@ export interface components {
              * @description How sure the price is, as in every list
              * @enum {string}
              */
-            state: "normal" | "medium" | "low" | "none" | "offer_only" | "converted";
+            state: "normal" | "medium" | "low" | "none" | "offer_only" | "converted" | "card";
         };
         /** CardSearchHit */
         CardSearchHit: {
@@ -5000,7 +5000,7 @@ export interface components {
              */
             currency: "EUR";
             /** States */
-            states: ("normal" | "medium" | "low" | "none" | "offer_only" | "converted")[];
+            states: ("normal" | "medium" | "low" | "none" | "offer_only" | "converted" | "card")[];
             /** Dates */
             dates: string[];
             /**
