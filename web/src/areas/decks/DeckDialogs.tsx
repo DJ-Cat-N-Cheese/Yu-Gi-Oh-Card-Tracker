@@ -115,7 +115,10 @@ function NewDeck({ from, folder: first, onFrom, onClose }: { from: From; folder:
     send: ({ source, folder: into }: { source: Source; folder: string }, once) =>
       take(api.POST("/api/v1/decks/import", { params: { query: { preview: true } }, body: { ...source, folder: into, keep_both: false, overwrite: false }, headers: once })) as Promise<Preview>,
     refreshes: [],
-    onSaved: (preview, { source }) => preview && setFound({ source, preview }),
+    onSaved: (preview, { source }) => {
+      setError(undefined); // "Choose a file first", pressed while the file was being read
+      if (preview) setFound({ source, preview });
+    },
   });
   const bring = useChange({
     send: (body: Source & { folder: string; keep_both: boolean; overwrite: boolean }, once) => take(api.POST("/api/v1/decks/import", { body, headers: once })) as Promise<Deck>,
