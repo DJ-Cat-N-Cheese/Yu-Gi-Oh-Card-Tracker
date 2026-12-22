@@ -5,6 +5,8 @@ export type CameraStatus = "off" | "starting" | "on" | "blocked" | "none" | "gon
 
 const CHOSEN = "openyugi.camera"; // of this device, so it is kept in this browser
 
+const ASLEEP_MS = 90_000; // no timer ran for so long: a hidden page still gets one every minute
+
 export interface Camera {
   status: CameraStatus;
   devices: { id: string; name: string }[];
@@ -39,6 +41,12 @@ export function useCamera(video: RefObject<HTMLVideoElement | null>): Camera {
     setState((old) => ({ ...old, status: "off", details: undefined }));
   }, [release]);
 
+  /** Unplugged, taken by another program, or the device slept. Only a press switches it on again. */
+  const lost = useCallback(() => {
+    release();
+    setState((old) => ({ ...old, status: "gone", details: undefined }));
+  }, [release]);
+
   const start = useCallback(async (wanted?: string) => {
     release();
     const mine = turn.current;
@@ -56,9 +64,7 @@ export function useCamera(video: RefObject<HTMLVideoElement | null>): Camera {
       video.current.srcObject = found;
       await video.current.play();
       const [track] = found.getVideoTracks();
-      track!.addEventListener("ended", () => {
-        if (stream.current === found) setState((old) => ({ ...old, status: "gone", details: undefined }));
-      });
+      for (const over of ["ended", "mute"]) track!.addEventListener(over, () => stream.current === found && lost());
       const cameras = (await navigator.mediaDevices.enumerateDevices()).filter(({ kind }) => kind === "videoinput");
       if (mine !== turn.current) return;
       const details = track!.getSettings();
@@ -69,15 +75,18 @@ export function useCamera(video: RefObject<HTMLVideoElement | null>): Camera {
     } catch (error) {
       if (mine === turn.current) setState((old) => ({ ...old, status: PROBLEMS[(error as DOMException).name] ?? "gone", details: undefined }));
     }
-  }, [release, video]);
+  }, [lost, release, video]);
 
   const { status } = state;
   useEffect(() => {
-    if (status !== "gone" && status !== "none") return;
-    const back = () => void start(); // plugged in again
-    navigator.mediaDevices.addEventListener("devicechange", back);
-    return () => navigator.mediaDevices.removeEventListener("devicechange", back);
-  }, [start, status]);
+    if (status !== "on") return;
+    let last = Date.now();
+    const timer = setInterval(() => {
+      if (Date.now() - last > ASLEEP_MS) lost();
+      last = Date.now();
+    }, 5000);
+    return () => clearInterval(timer);
+  }, [lost, status]);
   useEffect(() => release, [release]);
 
   return { ...state, start, stop };

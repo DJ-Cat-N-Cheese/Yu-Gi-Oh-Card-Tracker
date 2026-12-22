@@ -47,7 +47,7 @@ function Pictures() {
       <h3 id="by-hand-pictures">Card pictures</h3>
       <NotSavedNote change={start} />
       <div className="updates-by-hand-line">
-        <Button small busy={isBusy || start.busy} onClick={() => start.run({ dry_run: false, high_res: large })}><Icon name="download" />Download missing</Button>
+        <Button small busy={isBusy || start.busy} onClick={() => start.run({ dry_run: false, high_res: large })}><Icon name="download" />Download missing<span className="sr"> card pictures</span></Button>
         <Button small look="quiet" disabled={isBusy} onClick={() => start.run({ dry_run: true, high_res: large })}><Icon name="search" />Only look</Button>
         <CheckBox label="Large ones too" checked={large} onChange={({ target }) => setLarge(target.checked)} />
       </div>

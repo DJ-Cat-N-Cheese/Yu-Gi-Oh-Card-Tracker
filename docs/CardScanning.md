@@ -46,6 +46,8 @@ only). Open the camera there; browsers allow it only with https or on the comput
   with it.
 * **Share picture** keeps the present picture in `latest.json`, about twice a second, for up to 60 minutes. It is
   removed when you stop, when the page is closed, and when no new one arrives for 15 seconds.
+  It also ends with the camera. The camera and the sharing start only when somebody presses for it: not after
+  switching off and on, plugging in, sleep or a lost connection.
 * **Record** saves the video of the camera, without sound. Aim for 1080p at 15 to 30 pictures a second and keep private
   things out of view. In the background a browser can slow the video down.
 * **Stop recording** sends what still waits, and then says **Saved**. Leaving the page does the same; closing the tab,

@@ -59,7 +59,7 @@ def _jpeg_size(data):
     if len(data) > MAX_PICTURE or not data.endswith(b'\xff\xd9'):
         raise ValueError("Invalid attempt")
     with Image.open(io.BytesIO(data), formats=["JPEG"]) as image:
-        if max(image.size) > 1920 or image.width * image.height > 1920 * 1080:
+        if max(image.size) > 1920:  # also 4:3
             raise ValueError("Attempt too large")
         image.load()
         return image.size
@@ -246,7 +246,11 @@ class Recording:
             attempt.pop("previous_ms", None)
         for label, data in (("primary", content), ("previous", previous)):
             if data:
-                attempt[label + "_size"] = _jpeg_size(data)
+                try:
+                    attempt[label + "_size"] = _jpeg_size(data)
+                except ValueError as error:  # the recording goes on without this picture
+                    attempt["left_out"] = str(error)
+                    continue
                 attempt[label] = f'{key}-{label}.jpg'
                 _write(self.directory, attempt[label], data)
         attempt["timestamp"] = attempt["gate_started"]

@@ -92,8 +92,15 @@ jobs:
       - name: Install the browser
         run: npx playwright install --with-deps ${{ matrix.browser }}
 
-      - name: Browser tests on a phone and a desktop
-        run: npm run e2e -- --project=${{ matrix.browser }}-390 --project=${{ matrix.browser }}-1440
+      # Each with a new server: some pages show everything there is, also what the other run left behind.
+      - name: Browser tests on a phone
+        run: npm run e2e -- --project=${{ matrix.browser }}-390
+        env:
+          PYTHON: python
+
+      - name: Browser tests on a desktop
+        if: ${{ !cancelled() }}
+        run: npm run e2e -- --project=${{ matrix.browser }}-1440 --output=test-results/desktop
         env:
           PYTHON: python
 

@@ -23,7 +23,7 @@ const counted = (cards: readonly number[]) => [...cards.reduce((all, card) => al
 
 const making = (id: string, folder: string, headers = {}) => take(api.POST("/api/v1/deck-proposals/{proposal_id}/apply", { params: { path: { proposal_id: id } }, body: { folder }, headers }));
 const dismissing = (id: string, headers = {}) => take(api.POST("/api/v1/deck-proposals/{proposal_id}/dismiss", { params: { path: { proposal_id: id } }, headers }));
-const bringBack = (id: string) => take(api.POST("/api/v1/deck-proposals/{proposal_id}/undo", { params: { path: { proposal_id: id } } }));
+const bringBack = (id: string, headers = {}) => take(api.POST("/api/v1/deck-proposals/{proposal_id}/undo", { params: { path: { proposal_id: id } }, headers }));
 
 /** Whole decks that an assistant proposed, and how to get one. None is a deck before somebody says so. */
 export function Proposals({ library, folder }: { library: Library | undefined; folder: string }) {
@@ -37,7 +37,7 @@ export function Proposals({ library, folder }: { library: Library | undefined; f
     refreshes: ["decks"],
     onSaved: (done, { id }) => {
       close();
-      if (done !== null) sayDecided(client, done ? `${deckName(done.deck.filename)} created` : "Deck created", () => bringBack(id), () => making(id, folder));
+      if (done !== null) sayDecided(client, done ? `${deckName(done.deck.filename)} created` : "Deck created", (once) => bringBack(id, once), (once) => making(id, folder, once));
     },
   });
   const dismiss = useChange({
@@ -45,7 +45,7 @@ export function Proposals({ library, folder }: { library: Library | undefined; f
     refreshes: ["decks"],
     onSaved: (done, { id, name }) => {
       close();
-      if (done !== null) sayDecided(client, `${name} dismissed`, () => bringBack(id), () => dismissing(id));
+      if (done !== null) sayDecided(client, `${name} dismissed`, (once) => bringBack(id, once), (once) => dismissing(id, once));
     },
   });
   const nameOf = (passcode: number) => {

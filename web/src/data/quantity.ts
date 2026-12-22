@@ -4,7 +4,7 @@ import { useEffect, useEffectEvent, useRef, useState } from "react";
 import { api, take } from "../api/client";
 import type { components } from "../api/schema";
 import { takeChange, useCollectionChange } from "./collectionChange";
-import { forgetUndo } from "./lastUndo";
+import { forgetUndo, savingEnded, savingStarted } from "./lastUndo";
 import { rememberDone, sayDone } from "./undo";
 
 type Schemas = components["schemas"];
@@ -60,6 +60,18 @@ export function useQuantity(file: string, entry: Schemas["EntryRefModel"], name:
   const want = (next: Wanted | undefined) => {
     latest.current = next;
     setWanted(next);
+    if (next) begin();
+    else over(false); // taken back before it was sent
+  };
+  // "Undo last" waits from the press on, not only from the sending: it means this press and not an older change.
+  const awaited = useRef(false);
+  const begin = () => {
+    if (!awaited.current) savingStarted();
+    awaited.current = true;
+  };
+  const over = (isSent: boolean) => {
+    if (awaited.current) savingEnded(isSent);
+    awaited.current = false;
   };
 
   const change = useCollectionChange<Schemas["EntryEditRequest"]>({
@@ -70,6 +82,7 @@ export function useQuantity(file: string, entry: Schemas["EntryRefModel"], name:
       if (changes.quantity === 0) sayDone(client, `${name} removed`, saved, { kind: "removed", count: 1, all: (count) => `${count} removed` });
       savedStep.current = latestStep.current && { ...latestStep.current, now: changes.quantity! };
       const now = latest.current;
+      over(true); // what is wanted next begins anew
       const next = now && now.to !== changes.quantity ? { from: changes.quantity!, to: now.to } : undefined; // pressed again meanwhile
       want(next);
       if (left.current && next) setTimeout(() => save(next));
@@ -94,6 +107,9 @@ export function useQuantity(file: string, entry: Schemas["EntryRefModel"], name:
   function save(next: Wanted): void {
     sent.current = next;
     change.run({ entry: { ...entry, expected_quantity: next.from }, changes: { quantity: next.to } });
+    // From then on the change itself says it.
+    if (awaited.current) setTimeout(() => savingEnded(true));
+    awaited.current = false;
   }
 
   const unknown = change.problem?.saved === "unknown";

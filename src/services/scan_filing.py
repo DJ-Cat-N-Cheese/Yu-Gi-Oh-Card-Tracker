@@ -126,7 +126,7 @@ class OpeningFiler:
 
     def still_closed(self) -> List[StillClosed]:
         declined, found = set(self.session.state.settings.not_from), {}
-        for item_id, products in self._closed.items():
+        for item_id, products in list(self._closed.items()):  # the worker adds to it meanwhile
             item = self.session.state.items.get(item_id)
             if item is None or item.state != "ready" or item.product:
                 continue

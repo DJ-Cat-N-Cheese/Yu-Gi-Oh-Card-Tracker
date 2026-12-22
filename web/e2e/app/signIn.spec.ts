@@ -199,6 +199,16 @@ test("the sign-in form is there after a restart, also if later files were never 
   await expect(page.getByLabel("Notes")).toHaveValue("Two pictures wait");
 });
 
+test("without the file of the sign-in page it says so, and one press tries again", async ({ page, browserName }) => {
+  let gone = true;
+  await page.route("**/assets/SignInPage*", (route) => (gone ? route.abort() : route.continue()));
+  await page.goto("/cards");
+  await expect(page.getByRole("alert").filter({ hasText: "The sign-in page could not be loaded." })).toBeVisible();
+  gone = false;
+  await page.getByRole("button", { name: "Load again" }).click();
+  await expect(page.getByLabel("Password", { exact: true })).toBeVisible({ timeout: browserName === "webkit" ? 15_000 : 5000 });
+});
+
 test("the old sign-in address never leads to another site", async ({ page }) => {
   await openSignedIn(page, "/login?next=//evil.example/x");
   expect(new URL(page.url()).pathname).toBe("/");

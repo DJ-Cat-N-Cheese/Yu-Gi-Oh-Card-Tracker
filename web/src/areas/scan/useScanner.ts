@@ -63,7 +63,7 @@ export function useScanner(video: RefObject<HTMLVideoElement | null>, onOneMore:
   const change = useSettings();
   const [capture, setCapture] = useState<CaptureState>(NOTHING_YET);
   const recording = useRecording(video, session?.settings.rotation ?? 0);
-  const sharing = useSharing(video, session?.settings.rotation ?? 0);
+  const sharing = useSharing(video, session?.settings.rotation ?? 0, camera.status === "on");
   const { mark } = recording;
   const [capturer] = useState(() => new Capturer({
     mark,

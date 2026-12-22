@@ -290,6 +290,20 @@ def test_a_recording_has_the_form_of_the_old_lab(camera):
     assert camera.client.post(f"{url}/chunks", json=piece(2)).status_code == 404
 
 
+@pytest.mark.parametrize("size, left_out", [((1920, 1440), None), ((2400, 1800), "Attempt too large")])
+def test_a_large_picture_never_ends_the_recording(camera, size, left_out):
+    url, recording = record(camera.client)
+    camera.client.post(f"{url}/chunks", json=piece(0))
+    content = io.BytesIO()
+    Image.new("RGB", size, "navy").save(content, "JPEG")
+    camera.client.post(f"{URL}/analyse?recording={recording}&browser_ms=1500", files={"file": ("a.jpg", content.getvalue())})
+    assert camera.client.post(f"{url}/chunks", json=piece(1)).status_code == 200
+    ended = camera.client.post(f"{url}/end", json={"reason": "stop"}).json()
+    assert (ended["complete"], ended["attempts"]) == (True, 1)
+    [attempt] = [one for one in events(camera, recording) if one["event"] == "attempt"]
+    assert attempt.get("left_out") == left_out and ("primary" in attempt) is (left_out is None)
+
+
 def test_a_recording_ends_when_nobody_sends_any_more_or_there_is_no_room(camera):
     url, recording = record(camera.client)
     camera.client.post(f"{url}/chunks", json=piece(0))

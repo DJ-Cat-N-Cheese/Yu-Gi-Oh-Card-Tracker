@@ -32,7 +32,7 @@ export function SetPictures() {
       <h3 id={title}>Set pictures</h3>
       <NotSavedNote change={load} />
       <div className="updates-sets-line">
-        <Button small busy={load.busy || runs("set_pictures")} onClick={() => load.run("ygoprodeck")}><Icon name="download" />Download missing</Button>
+        <Button small busy={load.busy || runs("set_pictures")} onClick={() => load.run("ygoprodeck")}><Icon name="download" />Download missing<span className="sr"> set pictures</span></Button>
         <Button small busy={load.busy || runs("set_pictures_yugipedia")} onClick={() => load.run("yugipedia")}><Icon name="sets" />Use Yugipedia's</Button>
       </div>
       {jobs.map((job) => <JobStatus key={job.kind} job={job} results={results} />)}

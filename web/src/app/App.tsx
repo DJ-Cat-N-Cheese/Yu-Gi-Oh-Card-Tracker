@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useState } from "react";
 import { RouterProvider } from "react-router/dom";
 
 import { ConnectionError, messageOf } from "../api/errors";
@@ -7,7 +7,6 @@ import { Button } from "../ui/Button";
 import { Logo } from "../ui/Logo";
 import { Messages } from "../ui/Messages";
 import { reloadPage } from "../ui/reloadPage";
-import { say } from "../ui/say";
 import { Empty } from "../ui/Page";
 import { ConnectionLine } from "./ConnectionLine";
 import { appRouter } from "./router";
@@ -55,10 +54,16 @@ function Gate() {
   );
 }
 
-/** Its file did not arrive. A message, so that what was typed on a page below can still be copied. */
+async function loadSignIn(): Promise<void> {
+  if (!(await signInPage.again())) await reloadPage();
+}
+
+/** Its file did not arrive. Not a window: what was typed on the page below can still be copied. */
 function NoSignIn() {
-  useEffect(() => {
-    say("The sign-in page could not be loaded.", { bad: true, stays: true, action: { label: "Load again", run: () => void reloadPage() } });
-  }, []);
-  return null;
+  return (
+    <div className="no-sign-in" role="alert">
+      <p>The sign-in page could not be loaded.</p>
+      <Button onClick={() => void loadSignIn()}>Load again</Button>
+    </div>
+  );
 }

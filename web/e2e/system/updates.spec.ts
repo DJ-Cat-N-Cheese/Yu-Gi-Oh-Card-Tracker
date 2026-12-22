@@ -55,7 +55,7 @@ test("says what runs, what failed and what changed, and passes the checks", asyn
   await page.keyboard.press("Escape");
   for (const fold of ["Do it by hand", "Switches", "Price history"]) await page.getByText(fold, { exact: true }).click();
   await expect(page.getByRole("switch", { name: "Yugipedia" })).toBeChecked();
-  await expect(page.getByRole("button", { name: "Download missing" })).toBeVisible();
+  await expect(page.getByRole("button", { name: "Download missing card pictures" })).toBeVisible();
   await expectNoSidewaysScroll(page);
   await expectAccessible(page);
   await shot(page, "updates-open");
@@ -91,7 +91,7 @@ test("an update shows what it did, and Undo says what stayed", async ({ page }) 
   await expect(window.getByText("Not undone. The catalog is being checked at the moment", { exact: false })).toBeVisible();
   await page.route("**/repairs/p1/undo", (route) => route.fulfill({ json: { id: "p1", kept: [] } }));
   await window.getByRole("button", { name: "Undo" }).click();
-  await expect(page.getByText("Undone", { exact: true })).toBeVisible();
+  await expect(page.locator(".toast").getByText("Undone", { exact: true })).toBeVisible();
 });
 
 test("a switch counts at once, and one that was not saved goes back", async ({ page }) => {

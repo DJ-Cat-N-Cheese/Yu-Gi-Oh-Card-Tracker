@@ -194,6 +194,7 @@ export async function takePicture(video: HTMLVideoElement): Promise<File> {
 }
 
 const SHARE_MS = 500;
+const SHARE_QUIET_MS = 15_000;
 const LONGEST_URL = 940_000;
 
 /** Keeps the present picture on the computer the scanner runs on, until `stop`. An upright picture stays within 1080 lines, as the readers expect. */
@@ -202,6 +203,7 @@ export async function sharePicture(video: HTMLVideoElement, rotation: () => numb
   const params = { path: { shared: id } };
   const over = new AbortController();
   let last = -1;
+  let answered = Date.now();
   const image = (): string | null => {
     if (video.readyState < 2 || video.paused || video.currentTime === last) return null;
     last = video.currentTime;
@@ -232,10 +234,13 @@ export async function sharePicture(video: HTMLVideoElement, rotation: () => numb
     while (!over.signal.aborted) {
       try {
         await take(api.PUT("/api/v1/scan/lab/picture/{shared}", { params, body: { image: image(), rotation: rotation() } }));
+        answered = Date.now();
       } catch (error) {
         if (error instanceof ApiError && error.status < 500 && ![401, 429].includes(error.status)) return end();
       }
       await later(SHARE_MS);
+      // After sleep or without a connection it does not go on by itself; the server has removed the picture by then.
+      if (Date.now() - answered > SHARE_QUIET_MS) stop();
     }
   })();
   return stop;

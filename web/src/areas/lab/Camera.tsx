@@ -31,7 +31,7 @@ export function Camera({ canKeep, rotation, onPicture }: CameraProps) {
   const recorder = useRecording(video, rotation);
   const recording = recorder.state;
   const [isStarting, setStarting] = useState(false);
-  const sharing = useSharing(video, rotation);
+  const sharing = useSharing(video, rotation, isOn);
   const [problem, setProblem] = useState<string>();
 
   const run = async (begin: (element: HTMLVideoElement) => Promise<void>) => {
@@ -51,7 +51,6 @@ export function Camera({ canKeep, rotation, onPicture }: CameraProps) {
     });
   const close = () => {
     recorder.stop();
-    sharing.stop();
     camera.stop();
   };
 

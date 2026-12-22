@@ -69,6 +69,20 @@ test("a suggestion for an older deck says so before it is applied", async ({ pag
   expect((await savedDeck(page, folder, "Lantern")).main).toHaveLength(40);
 });
 
+test("an undo whose answer was lost is known to be done when tried again", async ({ page }) => {
+  const folder = await openDeck(page, "Lantern", MAIN);
+  await suggest(page, folder, "More room", [{ card_id: 1002, copies: 1, from_section: "main" }]);
+  await page.goto(`${page.url()}?tab=suggestions`);
+  await page.getByRole("button", { name: "Dismiss" }).click();
+  await page.route("**/suggestions/*/undo?**", async (route) => {
+    await route.fetch();
+    await route.abort();
+  }, { times: 1 });
+  await page.locator(".toast").filter({ hasText: "Suggestion dismissed" }).getByRole("button", { name: "Undo", exact: true }).click();
+  await page.locator(".toast").getByRole("button", { name: "Try again" }).click();
+  await expect(page.locator(".toast").filter({ hasText: "Undone: Suggestion dismissed" })).toBeVisible();
+});
+
 test("a proposed deck is looked at, created, and undone", async ({ page }) => {
   const folder = await ownDecks(page, ["Harbour"]);
   const name = `Tide ${folder}`;

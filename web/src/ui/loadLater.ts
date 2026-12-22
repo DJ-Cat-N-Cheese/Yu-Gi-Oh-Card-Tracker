@@ -40,6 +40,13 @@ export function loadLater<Module>(load: () => Promise<Module>) {
     return loading;
   }
 
+  /** One more try after a failure. Whether it is there now. */
+  async function again(): Promise<boolean> {
+    if (state.failed) loading = undefined;
+    await start();
+    return state.module !== undefined;
+  }
+
   /** `wanted` fetches it now, instead of whenever somebody calls `start`. */
   function useLater(wanted: boolean): Later<Module> {
     useEffect(() => {
@@ -47,5 +54,5 @@ export function loadLater<Module>(load: () => Promise<Module>) {
     }, [wanted]);
     return useSyncExternalStore(subscribe, get);
   }
-  return { start, useLater };
+  return { start, again, useLater };
 }

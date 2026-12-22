@@ -1,9 +1,10 @@
 import type { QueryClient } from "@tanstack/react-query";
 
 import { ApiError } from "../../api/errors";
+import { type Once, sendAttempt } from "../../data/change";
 import { forgetUndo, setLastUndo } from "../../data/lastUndo";
 import { refresh } from "../../data/refresh";
-import { failedText } from "../../data/tries";
+import { failedText, newKey } from "../../data/tries";
 import { ButtonLink } from "../../ui/Button";
 import { Dialog } from "../../ui/Dialog";
 import { say } from "../../ui/say";
@@ -31,11 +32,14 @@ export const unlessDecided = <Output,>(answer: Promise<Output>): Promise<Output 
     return null;
   });
 
+type Send = (once: Once) => Promise<unknown>;
+
 /** Says what was decided about something of an assistant; Undo opens it again, Redo decides the same again, also after the page was left. */
-export function sayDecided(client: QueryClient, text: string, bringBack: () => Promise<unknown>, decide: () => Promise<unknown>): void {
-  const attempt = (send: () => Promise<unknown>, done: () => void, not: string) => {
+export function sayDecided(client: QueryClient, text: string, bringBack: Send, decide: Send): void {
+  const attempt = (send: Send, done: () => void, not: string) => {
+    const first = { key: newKey(), input: undefined, send: (_: undefined, once: Once) => send(once) }; // the same for every try
     const run = () => {
-      send()
+      sendAttempt(first)
         .then(done, (error: unknown) => say(failedText(error, not), { bad: true, action: { label: "Try again", run } }))
         .finally(() => void refresh(client, ["decks"]));
     };

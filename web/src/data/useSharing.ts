@@ -11,8 +11,11 @@ export interface Sharing {
   stop: () => void;
 }
 
-/** Keeps the present picture of the camera shown in `video` in the private folder, until the page is left. */
-export function useSharing(video: RefObject<HTMLVideoElement | null>, rotation: number): Sharing {
+/**
+ * Keeps the present picture of the camera shown in `video` in the private folder, until the page is left or the camera
+ * is off or another one. It starts only when somebody presses for it, never by itself.
+ */
+export function useSharing(video: RefObject<HTMLVideoElement | null>, rotation: number, isCameraOn: boolean): Sharing {
   const turned = useRef(rotation);
   useEffect(() => {
     turned.current = rotation;
@@ -29,6 +32,11 @@ export function useSharing(video: RefObject<HTMLVideoElement | null>, rotation: 
       end.current?.();
     };
   }, []);
+  const canShare = useRef(isCameraOn);
+  useEffect(() => {
+    canShare.current = isCameraOn;
+    if (!isCameraOn) end.current?.();
+  }, [isCameraOn]);
   const start = async () => {
     setStarting(true);
     setProblem(undefined);
@@ -39,7 +47,7 @@ export function useSharing(video: RefObject<HTMLVideoElement | null>, rotation: 
       });
       end.current = stop;
       setOn(true);
-      if (!isHere.current) stop();
+      if (!isHere.current || !canShare.current) stop();
     } catch (error) {
       setProblem(messageOf(error));
     }

@@ -28,7 +28,7 @@ interface CameraViewProps {
 
 /** The camera picture with one line that says what to do, the frame around the card, and the card that was just read. */
 export function CameraView({ scanner, video, library, rotation, sound, onSound, onSettings }: CameraViewProps) {
-  const { camera, line, latest, plane, recording } = scanner;
+  const { camera, line, latest, plane, recording, sharing } = scanner;
   const on = camera.status !== "off";
   return (
     <section className="scan-view" aria-label="Camera">
@@ -43,6 +43,7 @@ export function CameraView({ scanner, video, library, rotation, sound, onSound, 
                 <span>{line.text}</span>
               </p>
               {recording.state && <p className="scan-line"><i className="scan-dot scan-dot--bad" aria-hidden="true" /><span>{recording.state.isEnding ? "Saving" : "Recording"} {recordingWords(recording.state)}</span></p>}
+              {sharing.isOn && <p className="scan-line"><i className="scan-dot scan-dot--bad" aria-hidden="true" /><span>Sharing the picture</span><Button small onClick={sharing.stop}>Stop sharing</Button></p>}
               {line.action && <Button small onClick={() => scanner.act(line.action!.does)}>{line.action.label}</Button>}
             </div>
           </div>

@@ -150,4 +150,5 @@
   .connection { border: 1px solid ButtonText; }
 }
 .shell-note { padding: 16px var(--page-x) 0; }
+.no-sign-in { position: fixed; z-index: var(--z-toast); inset: auto var(--s3) calc(var(--s3) + env(safe-area-inset-bottom)); display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: var(--s3); padding: var(--s3); border-radius: var(--r); background: var(--bar); color: var(--ink); }
 .alone-mark { width: 64px; justify-self: start; }

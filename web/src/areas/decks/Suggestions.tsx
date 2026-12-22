@@ -47,7 +47,7 @@ export function SuggestionsTab({ place, revision, settled, owned, session }: Pro
   const [connecting, setConnecting] = useState(false);
   const at = (id: string) => ({ path: { filename: place.filename, suggestion_id: id }, query: { folder: place.folder } });
   const dismissing = (id: string, headers = {}) => take(api.POST("/api/v1/decks/{filename}/suggestions/{suggestion_id}/dismiss", { params: at(id), headers }));
-  const bringBack = (id: string) => take(api.POST("/api/v1/decks/{filename}/suggestions/{suggestion_id}/undo", { params: at(id) }));
+  const bringBack = (id: string, headers = {}) => take(api.POST("/api/v1/decks/{filename}/suggestions/{suggestion_id}/undo", { params: at(id), headers }));
 
   const apply = useChange({
     send: ({ id, deck_changed: changed }: Suggestion, once) => {
@@ -61,7 +61,7 @@ export function SuggestionsTab({ place, revision, settled, owned, session }: Pro
   const dismiss = useChange({
     send: ({ id }: Suggestion, once) => unlessDecided(dismissing(id, once)),
     refreshes: ["decks"],
-    onSaved: (done, { id }) => done !== null && sayDecided(client, "Suggestion dismissed", () => bringBack(id), () => dismissing(id)),
+    onSaved: (done, { id }) => done !== null && sayDecided(client, "Suggestion dismissed", (once) => bringBack(id, once), (once) => dismissing(id, once)),
   });
   const reopen = useChange({
     send: ({ id }: Suggestion, once) => {

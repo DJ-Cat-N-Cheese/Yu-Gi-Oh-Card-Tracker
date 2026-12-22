@@ -86,6 +86,27 @@ test("all collections count together, and nothing can be changed there", async (
   await expect(tile.locator(".count")).toContainText("3");
 });
 
+test("Ctrl+Z right after a press takes back this press, not an older change", async ({ page }) => {
+  const other = { ...DRAGON, card_id: 1002, set_code: "DS12-EN002", rarity: "Super Rare", quantity: 5 };
+  const file = await ownCollection(page, "Fast", [DRAGON, other]);
+  const numbers = async () => {
+    const answer = (await (await page.request.get(`/api/v1/collections/${encodeURIComponent(file)}`)).json()) as { cards: { variants: { entries: { quantity: number }[] }[] }[] };
+    return answer.cards.flatMap(({ variants }) => variants.flatMap(({ entries }) => entries.map(({ quantity }) => quantity))).toSorted();
+  };
+  const more = page.getByRole("list", { name: "My copies" }).getByRole("button", { name: "One more" });
+  await openSignedIn(page, "/cards/1024");
+  await more.click();
+  await expect.poll(numbers).toEqual([3, 5]);
+  await page.getByRole("link", { name: "Cards", exact: true }).first().click();
+  await page.locator('main a[href^="/cards/1002"]').first().click();
+  await more.click();
+  await page.keyboard.press("ControlOrMeta+z");
+  await expect(page.locator(".toast").filter({ hasText: "Undone" })).toBeVisible();
+  expect(await numbers()).toEqual([3, 5]);
+  await page.keyboard.press("ControlOrMeta+z"); // now the older one
+  await expect.poll(numbers).toEqual([2, 5]);
+});
+
 test("without a connection a change says so at once and nothing is sent", async ({ page, context }) => {
   await ownCollection(page, "Wishes", [DRAGON]);
   await openSignedIn(page, "/cards/1024");
