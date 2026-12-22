@@ -245,6 +245,7 @@ ROUTES = [  # (method, path, minimum scope)
     ("POST", "/api/v1/decks/import", "write"),
     ("POST", "/api/v1/decks/summary", "write"),
     ("POST", "/api/v1/decks/bulk-move", "write"),
+    ("POST", "/api/v1/decks/restore", "write"),
     ("PUT", "/api/v1/decks/X", "write"),
     ("PATCH", "/api/v1/decks/X/metadata", "write"),
     ("POST", "/api/v1/decks/X/rename", "write"),

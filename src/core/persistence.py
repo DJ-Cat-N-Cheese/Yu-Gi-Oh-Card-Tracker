@@ -911,8 +911,12 @@ class PersistenceManager:
                 audit_snapshots.deck_entity_id(clean_group, filename), before, after, action="import"
             )
 
-    def delete_deck(self, filename: str, group: str = 'main'):
-        """Deletes a deck file in a specific group."""
+    def delete_deck(self, filename: str, group: str = 'main',
+                    details: Optional[Dict[str, Any]] = None) -> Optional[Dict[str, Any]]:
+        """Deletes a deck file in a specific group and returns the history entry.
+
+        ``details`` (tags, notes, ...) go into that entry, so the deck can be brought back whole.
+        """
         clean_group, filename, filepath = self._resolve_safe_deck_file(group, filename, create_dir=False)
         logger.info(f"Deleting deck: {filename} from group {clean_group}")
         if os.path.exists(filepath):
@@ -924,10 +928,11 @@ class PersistenceManager:
                     logger.error(f"Error deleting deck {filename}: {e}")
                     raise
                 deck_id = audit_snapshots.deck_entity_id(clean_group, filename)
-                audit.record("deck", deck_id, "delete", before=before, after=None,
-                             summary=f"Deleted deck {deck_id}")
-        else:
-            logger.warning(f"Deck file {filename} not found for deletion.")
+                return audit.record("deck", deck_id, "delete", before=before, after=None,
+                                    summary=f"Deleted deck {deck_id}",
+                                    metadata={"folder": clean_group, "filename": filename, "details": details or {}})
+        logger.warning(f"Deck file {filename} not found for deletion.")
+        return None
 
     def rename_deck(self, old_filename: str, new_filename: str, group: str = 'main') -> str:
         """Atomically rename a deck inside a group with case-insensitive collision checks."""

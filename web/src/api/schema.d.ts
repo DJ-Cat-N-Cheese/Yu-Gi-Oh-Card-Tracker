@@ -1087,9 +1087,31 @@ export interface paths {
         put?: never;
         /**
          * Delete Decks
-         * @description Delete several decks (admin). The history keeps their cards.
+         * @description Delete several decks (admin). ``undo`` brings them back.
          */
         post: operations["delete_decks_api_v1_decks_bulk_delete_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/decks/restore": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Restore Decks
+         * @description Bring deleted decks back, with folder, tags, notes, cover, favorite and ban list.
+         *
+         *     A deck whose name is taken by now is not brought back and is named in ``errors``.
+         */
+        post: operations["restore_decks_api_v1_decks_restore_post"];
         delete?: never;
         options?: never;
         head?: never;
@@ -1113,7 +1135,7 @@ export interface paths {
         post?: never;
         /**
          * Delete Deck
-         * @description Delete a deck (admin). The history keeps its cards.
+         * @description Delete a deck (admin). ``undo`` brings it back.
          */
         delete: operations["delete_deck_api_v1_decks__filename__delete"];
         options?: never;
@@ -3320,6 +3342,12 @@ export interface components {
              * @description These decks are unchanged
              */
             errors: components["schemas"]["DeckBulkError"][];
+            /**
+             * Undo
+             * @description After deleting: what `POST /decks/restore` takes to bring the decks back
+             * @default []
+             */
+            undo: string[];
         };
         /**
          * DeckCard
@@ -3406,6 +3434,16 @@ export interface components {
              * @default main
              */
             folder: string;
+        };
+        /** DeckDeleted */
+        DeckDeleted: {
+            /** Message */
+            message: string;
+            /**
+             * Undo
+             * @description What `POST /decks/restore` takes to bring the deck back; empty: the history could not be written, so it cannot
+             */
+            undo: string[];
         };
         /** DeckDetailsRequest */
         DeckDetailsRequest: {
@@ -3749,6 +3787,14 @@ export interface components {
         DeckRenameRequest: {
             /** New Name */
             new_name: string;
+        };
+        /** DeckRestoreRequest */
+        DeckRestoreRequest: {
+            /**
+             * Undo
+             * @description `undo` of the answer to the deletion
+             */
+            undo: string[];
         };
         /**
          * DeckSummary
@@ -8412,6 +8458,48 @@ export interface operations {
             };
         };
     };
+    restore_decks_api_v1_decks_restore_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["DeckRestoreRequest"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["DeckBulkResult"];
+                };
+            };
+            /** @description The request was refused */
+            "4XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description The server failed */
+            "5XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
     get_deck_api_v1_decks__filename__get: {
         parameters: {
             query?: {
@@ -8525,7 +8613,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["MessageResponse"];
+                    "application/json": components["schemas"]["DeckDeleted"];
                 };
             };
             /** @description The request was refused */

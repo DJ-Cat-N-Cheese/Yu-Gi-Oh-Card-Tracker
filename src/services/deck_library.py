@@ -18,8 +18,11 @@ from dataclasses import dataclass, field
 from typing import Any, Dict, List, Mapping, Optional, Sequence, Tuple
 
 from src.core import audit_snapshots
+from src.core.audit import audit
 from src.core.file_locks import lock_for
+from src.core.models import Deck
 from src.core.persistence import (
+    RevisionError,
     MAX_DECK_FOLDER_DEPTH,
     PersistenceManager,
     persistence as default_persistence,
@@ -821,10 +824,14 @@ class DeckLibraryService:
         self,
         items: Sequence[Tuple[str, str]],
     ) -> Dict[str, Any]:
-        """Delete multiple ``(folder, filename)`` decks and clean up their metadata."""
+        """Delete multiple ``(folder, filename)`` decks and clean up their metadata.
+
+        ``undo`` names the history entries :meth:`restore_decks` brings the decks back from.
+        """
         with self._lock:
             meta = self._load_metadata()
             deleted: List[Tuple[str, str]] = []
+            undo: List[str] = []
             errors: List[Dict[str, str]] = []
             dirty = False
 
@@ -832,8 +839,13 @@ class DeckLibraryService:
                 try:
                     clean_folder = self.persistence.normalize_deck_group(folder)
                     ydk = _ensure_ydk(fname)
-                    self.persistence.delete_deck(ydk, group=clean_folder)
                     key = _deck_key(clean_folder, ydk)
+                    known = meta["decks"].get(key) or {}
+                    entry = self.persistence.delete_deck(
+                        ydk, group=clean_folder,
+                        details={field: known[field] for field in _AUDITED_DECK_FIELDS if field in known})
+                    if entry and not entry.get("pending"):
+                        undo.append(entry["id"])
                     if key in meta["decks"]:
                         meta["decks"].pop(key, None)
                         dirty = True
@@ -843,7 +855,40 @@ class DeckLibraryService:
 
             if dirty and os.path.isdir(self.persistence.decks_dir):
                 self._save_metadata(meta)
-            return {"deleted": deleted, "errors": errors}
+            return {"deleted": deleted, "errors": errors, "undo": undo}
+
+    def restore_decks(self, entry_ids: Sequence[str]) -> Dict[str, Any]:
+        """Bring deleted decks back from their history entries: cards, folder and details.
+
+        A deck whose name is taken by now is left out and named in ``errors``.
+        """
+        with self._lock:
+            meta = copy.deepcopy(self._load_metadata())
+            restored: List[Tuple[str, str]] = []
+            errors: List[Dict[str, str]] = []
+            for entry_id in dict.fromkeys(entry_ids):
+                entry = audit.get(entry_id) or {}
+                saved = entry.get("metadata") or {}
+                cards = entry.get("before")
+                if (entry.get("entity_type"), entry.get("action")) != ("deck", "delete") or not cards or "filename" not in saved:
+                    errors.append({"folder": "", "filename": entry_id, "error": "Not a deck that can be brought back"})
+                    continue
+                folder, filename = saved["folder"], saved["filename"]
+                try:
+                    # only where no file is: a new deck of that name must not be overwritten
+                    self.persistence.save_deck(Deck(name=filename[:-4], **cards), filename, folder, expected=[None])
+                except RevisionError:
+                    errors.append({"folder": folder, "filename": filename, "error": "A deck with that name exists by now"})
+                    continue
+                except (OSError, ValueError) as exc:
+                    errors.append({"folder": folder, "filename": filename, "error": str(exc)})
+                    continue
+                if saved.get("details"):
+                    meta["decks"][_deck_key(folder, filename)] = {**_default_deck_meta(), **saved["details"]}
+                restored.append((folder, filename))
+            if restored:
+                self._save_metadata(meta)
+            return {"restored": restored, "errors": errors}
 
     # ------------------------------------------------------------------
     # Per-Deck Metadata Mutators

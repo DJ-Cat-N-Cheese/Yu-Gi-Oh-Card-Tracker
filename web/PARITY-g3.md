@@ -25,7 +25,7 @@ Tests: S = `tests/test_deck_summary.py`, C = `tests/test_api_decks_coverage.py`,
 | Edit, playtest | Tap the deck, Play | screen |
 | Duplicate, rename, move | Deck menu | C |
 | Export as .ydk | Export dialog | C |
-| Delete a deck | Deck dialog | C |
+| Delete a deck | Deck dialog, no question, Undo | C, `test_a_deleted_deck_comes_back_whole` |
 | Select, select all shown, clear; move several, delete several, say which failed | Selection bar | `POST /decks/bulk-move`, `/decks/bulk-delete` S |
 | New deck, import file, import link, into the open folder | New deck dialog | `POST /decks`, `POST /decks/import` C, S; new: preview, keep both |
 
@@ -71,14 +71,14 @@ What applies on the deck screens. Shared behaviour (undo note, placeholders, sav
 | 2 | Progressive disclosure | Deck first; test hand, pull list and stats in tabs; ban list, folders and export in menus | this list |
 | 3 | Microcopy | "Move 2 decks", "Delete folder and 4 decks" | all texts read |
 | 4 | Signifier | Plus and minus visible on touch; drag handle | phone, no hover |
-| 5 | Optimistic UI | Adding, taking out, moving, sorting, favourite, tags: at once, back to the true deck if saving fails. Not for deleting and importing | ready: `deck.ts`; connection cut |
+| 5 | Optimistic UI | Adding, taking out, moving, sorting, favourite, tags: at once, back to the true deck if saving fails. Not for importing | ready: `deck.ts`; connection cut |
 | 6 | Skeleton screen | Deck rows, deck areas | layout shift |
 | 7 | Perceived performance | Counts change in the browser; rules, price and chances follow from the server, the old ones stay until then | ready: `POST /decks/summary` |
 | 8 | Smart defaults | Last collection, storage, ban list, sort and view; the open folder for a new deck | second visit; ban list and storage need a place in `Preferences` |
 | 9 | Inline validation | Deck and folder names: taken, or a character that is not allowed | screen |
 | 10 | Forgiving format | Deck link with or without `https://` and `www`; deck text pasted with empty lines and comments | text ready: `parse_ydk`; link open |
-| 11 | Reversibility | Undo for every deck change; moving, renaming and folders can be turned back. Deleting asks as long as the server cannot bring back a deck with its notes and tags | ready for card changes: `undo` |
-| 12 | Direct manipulation | Drag from the search, between and inside the areas, out of the deck; the same with buttons and by keyboard | ready: `add`, `move`, `takeOut` |
+| 11 | Reversibility | Undo for every deck change. Deleting a deck asks nothing: "Blue-Eyes deleted" with Undo for 8 s, which brings it back with folder, tags, notes, cover, favourite and ban list. A question only for a folder with decks in it (keep or delete them) | server ready: `test_a_deleted_deck_comes_back_whole`; cards: `undo`; message: screen |
+| 12 | Direct manipulation | Drag from the search, between and inside the areas, out of the deck; the same with buttons and by keyboard. By finger: hold a card 250 ms to lift it, tap for its words; "Move" always as a button | ready: `add`, `move`, `takeOut` |
 | 13 | Spatial continuity | Back from a deck: same place, search and filters | back button |
 | 14 | Haptic feedback | Dropping a card | real phone |
 | 15 | Empty state | No deck yet, nothing found, empty deck, no collection, loading failed | each one |

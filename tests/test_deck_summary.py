@@ -335,6 +335,34 @@ def test_several_decks_at_once(decks):
     assert decks.post("/api/v1/decks/bulk-delete", json={"decks": [{"filename": "../x"}]}).status_code == 400
 
 
+def test_a_deleted_deck_comes_back_whole(decks):
+    details = {"tags": ["Control"], "notes": "Side in against Spells", "favorite": True, "cover_card_id": 2, "banlist": ""}
+    assert decks.patch("/api/v1/decks/Magic/metadata", params={"folder": "Casual"}, json=details).status_code == 200
+    before = decks.get("/api/v1/decks/Magic", params={"folder": "Casual"}).json()
+    undo = decks.delete("/api/v1/decks/Magic", params={"folder": "Casual"}).json()["undo"]
+    assert decks.get("/api/v1/decks/Magic", params={"folder": "Casual"}).status_code == 404
+    assert decks.post("/api/v1/decks/restore", json={"undo": undo}).json() == {
+        "done": [{"folder": "Casual", "filename": "Magic.ydk"}], "errors": [], "undo": []}
+    after = decks.get("/api/v1/decks/Magic", params={"folder": "Casual"}).json()
+    for page in (before, after):
+        page["metadata"].pop("updated_at")  # the file is written again
+    assert after == before
+
+
+def test_bringing_back_never_overwrites_and_takes_only_deleted_decks(decks):
+    undo = decks.post("/api/v1/decks/bulk-delete", json={"decks": [
+        {"filename": "Dragons"}, {"folder": "Casual", "filename": "Magic"}]}).json()["undo"]
+    assert len(undo) == 2
+    assert decks.post("/api/v1/decks", json={"name": "Dragons", "main": [2]}).status_code == 201
+    result = decks.post("/api/v1/decks/restore", json={"undo": undo}).json()
+    assert result["done"] == [{"folder": "Casual", "filename": "Magic.ydk"}]
+    assert result["errors"][0]["filename"] == "Dragons.ydk"
+    assert decks.get("/api/v1/decks/Dragons").json()["main"] == [2]
+    created = next(entry["id"] for entry in history("deck") if entry["action"] == "create")
+    refused = decks.post("/api/v1/decks/restore", json={"undo": [created, "nothing"]}).json()
+    assert refused["done"] == [] and len(refused["errors"]) == 2
+
+
 def test_ban_lists_with_details_and_a_name_with_a_comma(decks, lists):
     assert "TCG_2026-10-19" in decks.get("/api/v1/banlists").json()  # agents still get the names
     details = decks.get("/api/v1/banlists", params={"details": True}).json()
@@ -361,5 +389,6 @@ def test_scopes(server):
     assert visitor.post("/api/v1/decks/summary", json={}).status_code == 401
     assert visitor.post("/api/v1/decks/bulk-move", json={**body, "destination_folder": "a"}, headers=reader).status_code == 403
     assert visitor.post("/api/v1/decks/bulk-delete", json=body, headers=writer).status_code == 403
+    assert visitor.post("/api/v1/decks/restore", json={"undo": ["x"]}, headers=reader).status_code == 403
     assert visitor.put("/api/v1/banlists/x", json={"cards": {}}, headers=writer).status_code == 403
     assert visitor.get("/api/v1/decks/x/pull-list", params={"collection": "a.json"}).status_code == 401

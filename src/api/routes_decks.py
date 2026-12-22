@@ -39,12 +39,14 @@ from src.api.models_decks import (
     DeckBulkMoveRequest,
     DeckBulkRequest,
     DeckBulkResult,
+    DeckDeleted,
     DeckDetailsRequest,
     DeckImportOptions,
     DeckImportPreview,
     DeckInfo,
     DeckListItem,
     DeckPage,
+    DeckRestoreRequest,
     DeckSummary,
     DeckSummaryRequest,
     PullList,
@@ -405,7 +407,7 @@ async def move_decks(request: DeckBulkMoveRequest) -> DeckBulkResult:
 
 @router.post("/decks/bulk-delete", response_model=DeckBulkResult, dependencies=ADMIN)
 async def delete_decks(request: DeckBulkRequest) -> DeckBulkResult:
-    """Delete several decks (admin). The history keeps their cards."""
+    """Delete several decks (admin). ``undo`` brings them back."""
     items = _bulk_items(request)
     present = await _io_bound(lambda: [item for item in items if _deck_exists(*item)])
 
@@ -416,7 +418,23 @@ async def delete_decks(request: DeckBulkRequest) -> DeckBulkResult:
     result = await _call(delete)
     gone = [{"folder": folder, "filename": name, "error": "Deck not found"} for folder, name in items
             if (folder, name) not in present]
-    return _bulk_result(result["deleted"], result["errors"] + gone)
+    answer = _bulk_result(result["deleted"], result["errors"] + gone)
+    answer.undo = result["undo"]
+    return answer
+
+
+@router.post("/decks/restore", response_model=DeckBulkResult)
+async def restore_decks(request: DeckRestoreRequest) -> DeckBulkResult:
+    """Bring deleted decks back, with folder, tags, notes, cover, favorite and ban list.
+
+    A deck whose name is taken by now is not brought back and is named in ``errors``.
+    """
+    def restore() -> Dict[str, Any]:
+        with audit.batch("deck.restore"):
+            return common.deck_library().restore_decks(request.undo)
+
+    result = await _call(restore)
+    return _bulk_result(result["restored"], result["errors"])
 
 
 def _clean_deck_name(name: str) -> str:
@@ -457,16 +475,16 @@ async def save_deck(
     return await _detail(folder, filename, deck, response)
 
 
-@router.delete("/decks/{filename}", response_model=MessageResponse, dependencies=ADMIN)
-async def delete_deck(filename: str, folder: str = FOLDER_QUERY) -> MessageResponse:
-    """Delete a deck (admin). The history keeps its cards."""
+@router.delete("/decks/{filename}", response_model=DeckDeleted, dependencies=ADMIN)
+async def delete_deck(filename: str, folder: str = FOLDER_QUERY) -> DeckDeleted:
+    """Delete a deck (admin). ``undo`` brings it back."""
     folder, filename = _deck_path(filename, folder)
     if not await _io_bound(_deck_exists, folder, filename):
         raise not_found("Deck not found")
     result = await _call(common.deck_library().bulk_delete_decks, [(folder, filename)])
     if result["errors"]:
         raise bad_request(result["errors"][0]["error"])
-    return MessageResponse(message="Deck deleted")
+    return DeckDeleted(message="Deck deleted", undo=result["undo"])
 
 
 @router.patch("/decks/{filename}/metadata", response_model=DeckInfo)

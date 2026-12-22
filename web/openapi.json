@@ -5514,13 +5514,70 @@
           "decks"
         ],
         "summary": "Delete Decks",
-        "description": "Delete several decks (admin). The history keeps their cards.",
+        "description": "Delete several decks (admin). ``undo`` brings them back.",
         "operationId": "delete_decks_api_v1_decks_bulk_delete_post",
         "requestBody": {
           "content": {
             "application/json": {
               "schema": {
                 "$ref": "#/components/schemas/DeckBulkRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DeckBulkResult"
+                }
+              }
+            }
+          },
+          "4XX": {
+            "description": "The request was refused",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "5XX": {
+            "description": "The server failed",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ]
+      }
+    },
+    "/api/v1/decks/restore": {
+      "post": {
+        "tags": [
+          "decks"
+        ],
+        "summary": "Restore Decks",
+        "description": "Bring deleted decks back, with folder, tags, notes, cover, favorite and ban list.\n\nA deck whose name is taken by now is not brought back and is named in ``errors``.",
+        "operationId": "restore_decks_api_v1_decks_restore_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/DeckRestoreRequest"
               }
             }
           },
@@ -5734,7 +5791,7 @@
           "decks"
         ],
         "summary": "Delete Deck",
-        "description": "Delete a deck (admin). The history keeps its cards.",
+        "description": "Delete a deck (admin). ``undo`` brings it back.",
         "operationId": "delete_deck_api_v1_decks__filename__delete",
         "security": [
           {
@@ -5770,7 +5827,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/MessageResponse"
+                  "$ref": "#/components/schemas/DeckDeleted"
                 }
               }
             }
@@ -14280,6 +14337,15 @@
             "type": "array",
             "title": "Errors",
             "description": "These decks are unchanged"
+          },
+          "undo": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Undo",
+            "description": "After deleting: what `POST /decks/restore` takes to bring the decks back",
+            "default": []
           }
         },
         "type": "object",
@@ -14505,6 +14571,28 @@
           "name"
         ],
         "title": "DeckCreateRequest"
+      },
+      "DeckDeleted": {
+        "properties": {
+          "message": {
+            "type": "string",
+            "title": "Message"
+          },
+          "undo": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Undo",
+            "description": "What `POST /decks/restore` takes to bring the deck back; empty: the history could not be written, so it cannot"
+          }
+        },
+        "type": "object",
+        "required": [
+          "message",
+          "undo"
+        ],
+        "title": "DeckDeleted"
       },
       "DeckDetailsRequest": {
         "properties": {
@@ -15351,6 +15439,26 @@
           "new_name"
         ],
         "title": "DeckRenameRequest"
+      },
+      "DeckRestoreRequest": {
+        "properties": {
+          "undo": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "maxItems": 1000,
+            "minItems": 1,
+            "title": "Undo",
+            "description": "`undo` of the answer to the deletion"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "undo"
+        ],
+        "title": "DeckRestoreRequest"
       },
       "DeckSummary": {
         "properties": {

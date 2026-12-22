@@ -218,6 +218,19 @@ class DeckBulkError(DeckRef):
 class DeckBulkResult(BaseModel):
     done: List[DeckRef] = Field(..., description="Where the decks are now, or were")
     errors: List[DeckBulkError] = Field(..., description="These decks are unchanged")
+    undo: List[str] = Field([], description="After deleting: what `POST /decks/restore` takes to bring the decks back")
+
+
+class DeckDeleted(BaseModel):
+    message: str
+    undo: List[str] = Field(..., description="What `POST /decks/restore` takes to bring the deck back; "
+                                             "empty: the history could not be written, so it cannot")
+
+
+class DeckRestoreRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    undo: List[str] = Field(..., min_length=1, max_length=1000, description="`undo` of the answer to the deletion")
 
 
 class PullEntry(BaseModel):
