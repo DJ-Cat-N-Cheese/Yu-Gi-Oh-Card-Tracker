@@ -295,7 +295,7 @@ async def change_item(change: m.ScanItemChange, item_id: str = Path(..., max_len
 
     def work() -> m.ScanItemOut:
         if change.printing_id:
-            changes.update(scanning.review_desk.corrected(item_id, change.printing_id, change.card_id, change.image_id))
+            changes.update(scanning.review_desk.corrected(item_id, change.printing_id, change.card_id, change.image_id, change.language))
         return item_out(scanning.scan_session.edit([item_id], changes, seen={item_id: change.revision})[0])
 
     return await _io_bound(work)

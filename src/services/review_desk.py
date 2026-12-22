@@ -61,6 +61,13 @@ def status_of(item: ScanItem) -> Optional[str]:
     return {"ready": "resolved", "saved": "resolved", "removed": "discarded"}.get(item.state)
 
 
+def still_fits(item: ScanItem, new_code: str) -> bool:
+    """Whether the language read may be kept with another set code. It often comes from the region in the code that turned
+    out to be wrong, so only a region that says the same confirms it."""
+    region = language_of_code(code_of(new_code))
+    return region == item.language if region or item.set_code else True
+
+
 class ReviewDesk:
     def __init__(self, session: ScanSession, cards: Callable[[], Dict[str, List[Any]]],
                  old_queue: Callable[[], Optional[ReviewQueueService]] = lambda: None) -> None:
@@ -221,6 +228,9 @@ class ReviewDesk:
             if against:
                 raise SessionError("answers_differ", f"{item.name or 'One card'} was read differently ({', '.join(against)}). Answer it on its own.",
                                    status=422, field=against[0], current={"item_id": item.id})
+        other_code = said["printing"] is not None and code_of(said["printing"]) != code_of(item.set_code)
+        if said["language"] is None and other_code and not still_fits(item, said["printing"]):
+            raise self._needed(item, "language")
         full: Dict[str, Any] = {}
         for part in ("card", "printing", "rarity", "language", "edition"):
             # What was read belongs to the card that was read; another card needs its own printing.
@@ -292,12 +302,15 @@ class ReviewDesk:
         except ValueError as error:
             raise SessionError("printing_unknown", str(error), status=422, field="printing", current={"item_id": item.id}) from None
 
-    def corrected(self, item_id: str, printing_id: str, card_id: Optional[int] = None, image_id: Optional[int] = None) -> Dict[str, Any]:
+    def corrected(self, item_id: str, printing_id: str, card_id: Optional[int] = None, image_id: Optional[int] = None,
+                  language: Optional[str] = None) -> Dict[str, Any]:
         """Another printing for a card without a question, as fields of the item."""
         item = self.session.item(item_id)
         found = next((p for p in self.printings.choices(card_id or item.card_id) if p.id == printing_id), None)
         if found is None:
             raise SessionError("printing_unknown", "The catalog does not have this printing any more.", status=422, field="printing_id")
+        if language is None and code_of(found.set_code) != code_of(item.set_code) and not still_fits(item, found.set_code):
+            raise self._needed(item, "language")
         artwork = found.image_id if found.image_id is not None else self._artwork(item, found.card_id, image_id)
         return dict(card_id=found.card_id, name=found.name, set_code=found.set_code, rarity=found.rarity, image_id=artwork,
                     variant_id=found.variant_id)

@@ -88,6 +88,38 @@ def test_an_open_rarity_or_edition_is_never_preselected(scanner):
     assert len(choices) == 1 and best is None and scanner.desk.offered(item, best)["first_edition"] is None
 
 
+UNREAD_EDITION = dict(reason="edition", first_edition=value(None))
+
+
+@pytest.mark.parametrize("code, language", [("AAA-DE001", "DE"), ("AAA-001", "DE")])
+def test_another_set_code_makes_the_language_open_again(scanner, code, language):
+    """EN was only known from the code that the person says is wrong."""
+    ask(scanner, **UNREAD_EDITION)
+    answer = dict(set_code=code, rarity="Ultra Rare", image_id=1, first_edition=False)
+    refused(lambda: scanner.desk.resolve(["a"], Answer(**answer)), "language_needed")
+    (answered,) = scanner.desk.resolve(["a"], Answer(**answer, language=language))
+    assert (answered.set_code, answered.language, answered.state) == (code, language, "ready")
+
+
+def test_a_set_code_of_the_same_region_keeps_the_language(scanner):
+    ask(scanner, **UNREAD_EDITION)
+    assert scanner.desk.resolve(["a"], Answer(set_code="BBB-EN007", rarity="Rare", image_id=1, first_edition=False))[0].language == "EN"
+
+
+def test_the_language_read_from_the_text_counts_with_the_first_code(scanner):
+    ask(scanner, reason="set_code", set_code=value(None), language=value("DE"))
+    answer = dict(rarity="Ultra Rare", image_id=1, first_edition=False)
+    refused(lambda: scanner.desk.resolve(["a"], Answer(**answer, set_code="AAA-EN001")), "language_needed")
+    assert scanner.desk.resolve(["a"], Answer(**answer, set_code="AAA-DE001"))[0].language == "DE"
+
+
+def test_correcting_a_ready_card_to_another_region_asks_for_the_language(scanner):
+    scanner.scan(shows(seen(set_code=value("AAA-DE001"), language=value("DE"))))
+    english = next(p for p in scanner.desk.printings.of(1) if p.set_code == "AAA-EN001")
+    refused(lambda: scanner.desk.corrected("a", english.id), "language_needed")
+    assert scanner.desk.corrected("a", english.id, language="EN")["set_code"] == "AAA-EN001"
+
+
 def test_a_choice_that_is_gone_is_refused(scanner):
     ask(scanner)
     refused(lambda: scanner.desk.resolve(["a"], Answer(choice_id="0" * 16)), "choices_changed")
