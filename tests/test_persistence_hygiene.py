@@ -122,3 +122,14 @@ def test_changelog_skips_malformed_line_and_atomic_undo_cleans_temp_on_failure(t
     # The undone entry stays in the file, followed by an undo marker
     raw_lines = [line for line in log_path.read_text(encoding="utf-8").splitlines() if line.startswith('{"')]
     assert [json.loads(line)["action"] for line in raw_lines] == ["ADD", "REMOVE", "UNDO"]
+
+
+def test_a_collection_file_looks_like_json_dump_wrote_it(tmp_path):
+    from src.core.models import Collection, CollectionCard, CollectionEntry, CollectionVariant
+
+    entries = [CollectionEntry(condition="Near Mint", language="DE", first_edition=True, quantity=2, purchase_price=price, storage_location="Büchse \"☃\"\n")
+               for price in (None, 0.1, 12.0, 1234.56)]
+    collection = Collection(name="Müller", cards=[CollectionCard(card_id=1, name="Rächer", variants=[
+        CollectionVariant(variant_id="a", set_code="LOB-DE001", rarity="Ultra Rare", image_id=None, entries=entries)])])
+    PersistenceManager(data_dir=str(tmp_path), decks_dir=str(tmp_path / "decks")).save_collection(collection, "main.json")
+    assert (tmp_path / "main.json").read_bytes() == json.dumps(collection.model_dump(mode="json"), indent=2).encode("ascii")
