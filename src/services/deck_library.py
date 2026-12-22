@@ -686,11 +686,13 @@ class DeckLibraryService:
             meta = self._load_metadata()
             prefix = clean_path + "/"
 
-            # Remove folder & descendant folder styles
+            # Remove the styles of the folders that are gone, and the details of the decks that are
+            folders, files = self._scan_filesystem()
+            still_there = {_deck_key(folder, name) for folder, name, *_ in files}
             meta["folders"] = {
                 k: v
                 for k, v in meta["folders"].items()
-                if k != clean_path and not k.startswith(prefix)
+                if (k != clean_path and not k.startswith(prefix)) or k in folders
             }
 
             if mode == "move_to_main":
@@ -700,14 +702,20 @@ class DeckLibraryService:
                     if old_key in meta["decks"]:
                         meta["decks"][new_key] = meta["decks"].pop(old_key)
 
-            # Remove any remaining deck keys under the deleted subtree
             meta["decks"] = {
-                k: v for k, v in meta["decks"].items() if not k.startswith(prefix)
+                k: v for k, v in meta["decks"].items() if not k.startswith(prefix) or k in still_there
             }
 
             if os.path.isdir(self.persistence.decks_dir):
                 self._save_metadata(meta)
             return moved
+
+    def files_left(self, path: str) -> Optional[List[str]]:
+        """What is still in a folder after :meth:`delete_folder`; ``None``: the folder is gone."""
+        clean_path = self.persistence.normalize_deck_group(path)
+        if not os.path.isdir(self.persistence._get_group_dir(clean_path, create=False)):
+            return None
+        return self.persistence.files_in_deck_group(clean_path)
 
     def rename_deck(
         self,

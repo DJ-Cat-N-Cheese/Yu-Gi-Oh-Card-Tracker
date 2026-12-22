@@ -2,7 +2,6 @@ import hashlib
 import json
 import yaml
 import os
-import shutil
 import tempfile
 import time
 import logging
@@ -700,8 +699,10 @@ class PersistenceManager:
 
         Modes:
           - ``move_to_main``: moves all ``.ydk`` files in the subtree to ``main`` (with collision suffixing)
-            and removes the folder subtree. Returns ``[(old_group, old_filename, new_filename), ...]``.
-          - ``delete_contents``: deletes the folder subtree safely inside ``self.decks_dir``.
+            and removes the folders. Returns ``[(old_group, old_filename, new_filename), ...]``.
+          - ``delete_contents``: deletes the decks and the folders.
+
+        Other files are never moved or deleted: their folder stays, see :meth:`files_in_deck_group`.
         """
         clean_group = self.normalize_deck_group(group)
         if clean_group == 'main':
@@ -727,62 +728,85 @@ class PersistenceManager:
             affected += [os.path.join(self.decks_dir, f) for f in os.listdir(self.decks_dir)
                          if f.lower().endswith('.ydk')]
         with locks_for(affected):
-            return self._delete_deck_group_locked(clean_group, mode, group_dir, target_real)
+            return self._delete_deck_group_locked(clean_group, mode, group_dir)
 
-    def _delete_deck_group_locked(self, clean_group: str, mode: str, group_dir: str,
-                                  target_real: str) -> List[Tuple[str, str, str]]:
-        deleted_decks: dict = {}
-        if mode == "delete_contents":
-            for dirpath, dirnames, filenames in os.walk(group_dir):
-                dirnames[:] = sorted(d for d in dirnames if not d.startswith('.'))
-                rel_dir = os.path.relpath(dirpath, self.decks_dir).replace(os.sep, '/')
-                for fname in sorted(filenames):
-                    if fname.lower().endswith('.ydk') and not fname.startswith('.'):
-                        deleted_decks[f"{rel_dir}/{fname}"] = audit_snapshots.read_ydk_sections(
-                            os.path.join(dirpath, fname)
-                        )
+    def _delete_deck_group_locked(self, clean_group: str, mode: str, group_dir: str) -> List[Tuple[str, str, str]]:
+        """Move or delete the decks one by one, then remove the folders that are empty.
 
+        Only decks the app lists are touched. A folder with anything else in it stays.
+        """
         moved: List[Tuple[str, str, str]] = []
-        if mode == "move_to_main":
-            os.makedirs(self.decks_dir, exist_ok=True)
-            existing_main_lower = {
-                f.lower() for f in os.listdir(self.decks_dir)
-                if f.lower().endswith('.ydk')
-            }
-            for dirpath, dirnames, filenames in os.walk(group_dir):
-                dirnames[:] = sorted(d for d in dirnames if not d.startswith('.'))
-                rel_dir = os.path.relpath(dirpath, self.decks_dir).replace(os.sep, '/')
-                for fname in sorted(filenames):
-                    if not fname.lower().endswith('.ydk') or fname.startswith('.'):
-                        continue
-                    src_file = os.path.join(dirpath, fname)
-                    if os.path.islink(src_file):
-                        continue
-                    dest_fname = fname
-                    if dest_fname.lower() in existing_main_lower:
-                        stem = fname[:-4]
-                        suffix = 2
-                        while f"{stem} ({suffix}).ydk".lower() in existing_main_lower:
-                            suffix += 1
-                        dest_fname = f"{stem} ({suffix}).ydk"
-                    dest_file = self._resolve_safe_deck_path(dest_fname)
-                    os.replace(src_file, dest_file)
-                    existing_main_lower.add(dest_fname.lower())
-                    moved.append((rel_dir, fname, dest_fname))
-
-        shutil.rmtree(target_real)
+        deleted = 0
+        taken = {f.lower() for f in os.listdir(self.decks_dir) if f.lower().endswith('.ydk')}
         with audit.batch():
-            for old_dir, old_name, new_name in moved:
-                audit.record("deck", f"{old_dir}/{old_name}", "move", before={"deck": f"{old_dir}/{old_name}"},
-                             after={"deck": f"main/{new_name}"},
-                             summary=f"Moved deck {old_name} from {old_dir} to main (folder deleted)")
-            for deck_id, sections in deleted_decks.items():
-                audit.record("deck", deck_id, "delete", before=sections, after=None,
-                             summary=f"Deleted deck {deck_id} with its folder")
-            audit.record("deck_folder", clean_group, "delete", before={"folder": clean_group, "mode": mode},
-                         after=None, summary=f"Deleted deck folder {clean_group} ({mode})",
-                         metadata={"moved": len(moved), "deleted_decks": len(deleted_decks)})
+            for old_dir, name, path in self._decks_below(group_dir):
+                deck_id = f"{old_dir}/{name}"
+                try:
+                    if mode == "delete_contents":
+                        before = audit_snapshots.read_ydk_sections(path)
+                        os.remove(path)
+                        audit.record("deck", deck_id, "delete", before=before, after=None,
+                                     summary=f"Deleted deck {deck_id} with its folder")
+                        deleted += 1
+                        continue
+                    new_name, suffix = name, 2
+                    while new_name.lower() in taken:
+                        new_name = f"{name[:-4]} ({suffix}).ydk"
+                        suffix += 1
+                    os.replace(path, self._resolve_safe_deck_path(new_name))
+                except OSError as exc:
+                    logger.error(f"Deck {deck_id} stays in its folder: {exc}")
+                    continue
+                taken.add(new_name.lower())
+                moved.append((old_dir, name, new_name))
+                audit.record("deck", deck_id, "move", before={"deck": deck_id}, after={"deck": f"main/{new_name}"},
+                             summary=f"Moved deck {name} from {old_dir} to main (folder deleted)")
+
+            self._remove_empty_folders(group_dir)
+            left = self.files_in_deck_group(clean_group)
+            stays = os.path.isdir(group_dir)
+            audit.record("deck_folder", clean_group, "update" if stays else "delete",
+                         before={"folder": clean_group, "mode": mode},
+                         after={"folder": clean_group, "other_files": len(left)} if stays else None,
+                         summary=(f"Took the decks out of folder {clean_group} ({mode}); it stays, it has other files"
+                                  if stays else f"Deleted deck folder {clean_group} ({mode})"),
+                         metadata={"moved": len(moved), "deleted_decks": deleted})
         return moved
+
+    def _decks_below(self, group_dir: str) -> List[Tuple[str, str, str]]:
+        """``(folder, filename, path)`` of the decks the app lists in a folder and its subfolders."""
+        found: List[Tuple[str, str, str]] = []
+        for dirpath, dirnames, filenames in os.walk(group_dir):
+            folder = os.path.relpath(dirpath, self.decks_dir).replace(os.sep, '/')
+            too_deep = folder.count('/') + 1 >= MAX_DECK_FOLDER_DEPTH
+            dirnames[:] = [] if too_deep else sorted(d for d in dirnames if not d.startswith('.'))
+            for name in sorted(filenames):
+                path = os.path.join(dirpath, name)
+                if name.lower().endswith('.ydk') and not name.startswith('.') and not os.path.islink(path):
+                    found.append((folder, name, path))
+        return found
+
+    @staticmethod
+    def _remove_empty_folders(group_dir: str) -> None:
+        """Remove folders without content, deepest first. Never removes a file, except the
+        ``.DS_Store`` macOS puts into every opened folder, and only where nothing else is."""
+        for dirpath, _dirnames, _filenames in os.walk(group_dir, topdown=False):
+            try:
+                if os.listdir(dirpath) == [".DS_Store"]:
+                    os.remove(os.path.join(dirpath, ".DS_Store"))
+                os.rmdir(dirpath)
+            except OSError:  # something is in it: it stays
+                continue
+
+    def files_in_deck_group(self, group: str) -> List[str]:
+        """Everything that is in a folder and its subfolders, as paths inside it."""
+        group_dir = self._get_group_dir(group, create=False)
+        found: List[str] = []
+        for dirpath, dirnames, filenames in os.walk(group_dir):
+            links = [d for d in dirnames if os.path.islink(os.path.join(dirpath, d))]
+            found += [os.path.relpath(os.path.join(dirpath, name), group_dir).replace(os.sep, '/')
+                      for name in filenames + links if name != ".DS_Store"]
+        return sorted(found)
 
     def list_decks(self, group: str = 'main') -> List[str]:
         """Returns a list of available deck filenames in a specific group."""
