@@ -412,6 +412,19 @@ def test_each_row_of_a_table_has_the_rate_of_its_own_day(imports, rates, api, mo
     assert {name: paid[name] for name in ("Box", "Shelf", None, "Desk")} == {"Box": pytest.approx(2.6549), "Shelf": 2.4, None: 1.5, "Desk": 3.0}
 
 
+def test_a_changed_rate_is_noticed_also_among_rows_of_several_days(imports, rates):  # noqa: F811
+    head = "name,set_code,quantity,edition,storage,price,purchase date\n"
+    view = read(imports, head + f"Test Dragon,TDE-EN001,1,1st,Box,$3.00,{FRIDAY}\nTest Dragon,TDE-EN001,1,1st,Shelf,$3.00,{MONDAY}\n")
+    assert [(use.eur, use.day) for use in view.plan.saves.rates] == [(None, None)]  # the summary cannot name one
+    rates.set_by_hand("USD", MONDAY, "1.5")
+    with pytest.raises(ConflictError):
+        imports.commit(view.draft.id, revision=view.draft.revision, base=view.plan.base)
+    now = imports.get(view.draft.id)
+    imports.commit(now.draft.id, revision=now.draft.revision, base=now.plan.base)
+    paid = {e.storage_location: e.purchase_price for card in imports.store.load_collection("main.json").cards for v in card.variants for e in v.entries}
+    assert (paid["Box"], paid["Shelf"]) == (2.4, 2.0)
+
+
 def test_sealed_products_of_an_import_have_the_day_of_their_row(imports, rates):  # noqa: F811
     view = read(imports, "Order #9200009\nSeller: Fictional Cards\nPaid on: 05.10.2026\nYugioh Boosters:\n1 Test Defenders Booster Box EN TDE sealed 50,00 EUR\n"
                          "1 Test Knights Booster Box EN TLK sealed 40,00 EUR\nTotal: 90,00 EUR\n")
