@@ -1,8 +1,6 @@
 """The prices of one printing over time, ready to draw.
 
-Follows the rules of the prices in the lists (:meth:`PriceHistoryStore.market_view` and
-:meth:`~src.services.pricing_service.PricingService.market_price_info`), so the end of the line is the
-price every other screen shows.
+The end of the line is the price every other screen shows (:mod:`src.services.shown_price`).
 """
 
 import hashlib
@@ -11,20 +9,24 @@ from typing import Any, Dict, Iterable, List, Optional, Tuple
 
 from src.core.models import ApiCard
 from src.core.utils import generate_variant_id
+from src.services import price_rule
+from src.services.market_values import CardRef
 from src.services.price_history import PURCHASE_SOURCES, PriceHistoryStore
+from src.services.shown_price import ShownPrices
 
-RULE_VERSION = "1"
 _ALL = 1_000_000
 
 
-def printing_variant(card: Optional[ApiCard], card_id: int, set_code: str, rarity: str,
-                     image_id: Optional[int] = None) -> str:
-    """The id prices of a printing are stored under: that of the catalog, or for an unknown one what it would be."""
+def printing_ref(card: Optional[ApiCard], card_id: int, set_code: str, rarity: str, image_id: Optional[int] = None) -> CardRef:
+    """The printing as the catalog names it. The id of an unknown one is what it would be."""
     wanted = (set_code.strip().upper(), rarity.strip().lower())
     same = [printing for printing in (card.card_sets if card else [])
             if (printing.set_code.strip().upper(), printing.set_rarity.strip().lower()) == wanted]
     chosen = next((printing for printing in same if printing.image_id == image_id), same[0] if same else None)
-    return (chosen and chosen.variant_id) or generate_variant_id(card_id, set_code, rarity, image_id)
+    if chosen:
+        set_code, rarity = chosen.set_code, chosen.set_rarity
+    return CardRef(card_id, set_code, rarity, chosen.image_id if chosen else image_id,
+                   (chosen and chosen.variant_id) or generate_variant_id(card_id, set_code, rarity, image_id))
 
 
 def _rank(series: Dict[str, Any]) -> Optional[int]:
@@ -95,17 +97,28 @@ def _purchases(found: Iterable[Dict[str, Any]]) -> List[Dict[str, Any]]:
     return sorted(events, key=lambda event: event["date"])
 
 
-def price_chart(history: PriceHistoryStore, card_id: int, variant_id: str, start: Optional[str] = None,
-                end: Optional[str] = None, max_points: int = 400) -> Dict[str, Any]:
-    """Euro and dollar prices and the purchases of one printing.
+def price_chart(prices: ShownPrices, ref: CardRef, start: Optional[str] = None, end: Optional[str] = None,
+                max_points: int = 400) -> Dict[str, Any]:
+    """The prices and the purchases of one printing: the market prices, or the recorded ones if no product is known."""
+    item = f"card:{ref.card_id}/{ref.variant_id}"
+    found = prices.pricing.history.query(card_id=str(ref.card_id), limit=_ALL)
+    own = [series for series in found if series["subject"].get("variant_id") == ref.variant_id]
+    series = prices.book.chart(ref, item, start, end, max_points) if prices.book else []
+    if all(one["kind"] == "archived" for one in series):
+        series = _recorded(found, own, item, start, end, max_points)
+    content = {"series": series, "events": _purchases(own), "rule_version": price_rule.RULE}
+    revision = hashlib.sha256(json.dumps(content, sort_keys=True).encode()).hexdigest()[:20]
+    return {**content, "revision": revision}
+
+
+def _recorded(found: List[Dict[str, Any]], own: List[Dict[str, Any]], item: str, start: Optional[str], end: Optional[str],
+              max_points: int) -> List[Dict[str, Any]]:
+    """Euro and dollar prices from the price history.
 
     A currency without prices for this printing shows those that are only known for the card, with low
     confidence, like the lists do.
     """
-    found = history.query(card_id=str(card_id), limit=_ALL)
-    own = [series for series in found if series["subject"].get("variant_id") == variant_id]
     of_card = [series for series in found if series["subject"]["kind"] == "card"]
-    item = f"card:{card_id}:{variant_id}"
     result = []
     for currency, source, kind in (("EUR", "Cardmarket", "combined"), ("USD", "TCGplayer", "trend")):
         for group, for_printing in ((own, True), (of_card, False)):
@@ -114,6 +127,4 @@ def price_chart(history: PriceHistoryStore, card_id: int, variant_id: str, start
             if line:
                 result.append(line)
                 break
-    content = {"series": result, "events": _purchases(own), "rule_version": RULE_VERSION}
-    revision = hashlib.sha256(json.dumps(content, sort_keys=True).encode()).hexdigest()[:20]
-    return {**content, "revision": revision}
+    return result

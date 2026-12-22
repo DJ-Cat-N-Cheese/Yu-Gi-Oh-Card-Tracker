@@ -77,6 +77,16 @@ class ImportUrlRequest(BaseModel):
     url: str = Field(..., min_length=1)
 
 
+class PrintingChoice(BaseModel):
+    set_code: str
+    set_rarity: str
+
+
+class ImportCardRequest(ImportUrlRequest):
+    language: str = Field("en", pattern="^[a-z]{2}$")
+    printings: Optional[List[PrintingChoice]] = Field(None, description="Only these of the page; default: all")
+
+
 class MessageResponse(BaseModel):
     message: str
 
@@ -102,6 +112,7 @@ class SetDetailResponse(BaseModel):
 class ImportResponse(BaseModel):
     success: bool
     message: str
+    undo_id: Optional[str] = Field(None, description="For ``POST /db/edits/{edit_id}/undo``")
 
 
 ChangeAction = Literal["ADD", "REMOVE", "SET"]

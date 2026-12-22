@@ -1,0 +1,138 @@
+import "./updates.css";
+
+import { useQuery } from "@tanstack/react-query";
+import { type MouseEvent, useMemo, useState } from "react";
+
+import { messageOf } from "../../api/errors";
+import { cardAddress, cardPicture } from "../../data/addresses";
+import { useUndoEntry } from "../../data/lastUndo";
+import { Button } from "../../ui/Button";
+import { Dialog } from "../../ui/Dialog";
+import { counted } from "../../ui/Figures";
+import { LargePicture } from "../../ui/LargePicture";
+import { LoadingRows } from "../../ui/Loading";
+import { MenuButton } from "../../ui/Menu";
+import { Note } from "../../ui/Note";
+import { NotSavedNote } from "../../ui/NotSavedNote";
+import { Empty, Page } from "../../ui/Page";
+import { List, Row, Thumb } from "../../ui/Row";
+import { questionsQuery, repairQuery } from "./data";
+import { type Answers, type Choice, type Group, groupQuestions, type Question, withImages } from "./questions";
+import { useAnswers } from "./useAnswers";
+
+const FIRST = 8;
+const MORE = 30;
+
+type OnAnswer = (answers: Answers, label: string, name?: string) => void;
+
+/** What the sources do not agree on. Nothing is changed before somebody has answered. */
+export function Component() {
+  const updates = useQuery(questionsQuery);
+  const repairs = useQuery(repairQuery);
+  const { change, answer, hidden } = useAnswers();
+  const undo = useUndoEntry();
+  const groups = useMemo(() => {
+    if (!updates.data || !repairs.data) return undefined;
+    const open = updates.data.filter(({ id }) => !hidden.has(id));
+    const faults = repairs.data.groups.map((group) => ({ ...group, entries: group.entries.filter(({ id }) => !hidden.has(id)) })).filter(({ entries }) => entries.length > 0);
+    return groupQuestions(open, faults);
+  }, [updates.data, repairs.data, hidden]);
+  const failed = [updates, repairs].find(({ data, error }) => error && !data);
+
+  return (
+    <Page title="Questions" actions={<MenuButton label="More" entries={[undo]} />}>
+      <NotSavedNote change={change} />
+      {failed ? <Note kind="bad" action={<Button small onClick={() => void failed.refetch()}>Try again</Button>}>{messageOf(failed.error)}</Note>
+        : !groups ? <LoadingRows label="Loading the questions" />
+          : groups.length === 0 ? <Empty icon="check" title="No open questions" />
+            : <LargePicture>{groups.map((group) => <GroupOf key={group.id} group={group} onAnswer={answer} />)}</LargePicture>}
+    </Page>
+  );
+}
+
+function GroupOf({ group, onAnswer }: { group: Group; onAnswer: OnAnswer }) {
+  const [count, setCount] = useState(FIRST);
+  const { id, title, reason, questions, all, none } = group;
+  const heading = `questions-${id}`;
+  const press = ({ label, send }: Choice) => {
+    onAnswer(send, label);
+    document.querySelector<HTMLElement>("h1")?.focus();
+  };
+  return (
+    <section className="updates-questions" aria-labelledby={heading}>
+      <div className="updates-questions-head">
+        <div>
+          <h2 id={heading}>{title} <small>{questions.length.toLocaleString("en-US")}</small></h2>
+          {reason && <p className="small">{capital(reason)}</p>}
+        </div>
+        {questions.length > 1 && (
+          <div className="updates-questions-all">
+            {all && <Button small onClick={() => press(all)}>{all.label}</Button>}
+            <Button small look="quiet" onClick={() => press(none)}>{none.label}</Button>
+          </div>
+        )}
+      </div>
+      <List label={title}>
+        {questions.slice(0, count).map((question) => <QuestionRow key={question.id} question={question} onAnswer={onAnswer} />)}
+      </List>
+      {questions.length > count && <Button small wide look="quiet" onClick={() => setCount(count + MORE)}>Show {Math.min(MORE, questions.length - count)} more</Button>}
+    </section>
+  );
+}
+
+/** The next question takes the place of the answered one, so the focus goes there. */
+function nextFocus(button: HTMLElement): void {
+  const row = button.closest("li");
+  const next = row?.nextElementSibling ?? row?.previousElementSibling;
+  setTimeout(() => (next?.isConnected ? next.querySelector<HTMLElement>(".updates-question-do button") : document.querySelector<HTMLElement>("h1"))?.focus({ preventScroll: true }));
+}
+
+function QuestionRow({ question, onAnswer }: { question: Question; onAnswer: OnAnswer }) {
+  const { card, name, detail, texts, copies, reason, images, yes, no } = question;
+  const [chosen, setChosen] = useState<readonly number[]>(images.length === 1 ? images : []);
+  const [comparing, setComparing] = useState(false);
+  const answer = ({ label, send }: Choice) => (event: MouseEvent<HTMLElement>) => {
+    nextFocus(event.currentTarget);
+    onAnswer(images.length > 0 ? withImages(send, chosen) : send, label, name);
+  };
+  const buttons = (
+    <>
+      {yes.map((choice) => <Button key={choice.label} small disabled={images.length > 0 && chosen.length === 0} onClick={answer(choice)}>{choice.label}<span className="sr">, {name}</span></Button>)}
+      <Button small look="quiet" onClick={answer(no)}>{no.label}<span className="sr">, {name}</span></Button>
+    </>
+  );
+  return (
+    <Row
+      before={<Thumb picture={card === undefined ? undefined : cardPicture(card)} />}
+      title={name}
+      {...(card !== undefined && { to: cardAddress(card) })}
+      detail={<span className="updates-question-detail">{detail}{copies > 0 && ` · ${counted(copies, "copy")}`}{reason && <span>{capital(reason)}</span>}</span>}
+      actions={
+        <span className="updates-question-do">
+          {images.length > 1 && (
+            <span className="updates-question-images" role="group" aria-label={`Artworks of ${name}`}>
+              {images.map((image, at) => (
+                <button key={image} type="button" aria-pressed={chosen.includes(image)} aria-label={`Artwork ${at + 1}`} onClick={() => setChosen(chosen.includes(image) ? chosen.filter((one) => one !== image) : [...chosen, image])}>
+                  <img src={cardPicture(image)} alt="" loading="lazy" />
+                </button>
+              ))}
+            </span>
+          )}
+          {images.length === 1 && <span className="updates-question-images"><img src={cardPicture(images[0]!)} alt="The new artwork" loading="lazy" /></span>}
+          {texts && <Button small look="quiet" onClick={() => setComparing(true)}>Compare<span className="sr">, {name}</span></Button>}
+          {buttons}
+          {texts && (
+            <Dialog open={comparing} onClose={() => setComparing(false)} title={name} wide>
+              <div className="updates-question-texts">
+                <section><h3>Mine</h3><p>{texts.mine}</p></section>
+                <section><h3>New</h3><p>{texts.theirs}</p></section>
+              </div>
+            </Dialog>
+          )}
+        </span>
+      }
+    />
+  );
+}
+
+const capital = (text: string): string => text.charAt(0).toUpperCase() + text.slice(1);

@@ -16,7 +16,7 @@ export function Toasts({ messages }: { messages: readonly Message[] }) {
   );
 }
 
-const timeOf = ({ bad, brief, action }: Message): number => (bad ? 0 : action ? WITH_UNDO_MS : brief ? BRIEF_MS : SHOWN_MS);
+const timeOf = ({ bad, brief, stays, action }: Message): number => (bad || stays ? 0 : action ? WITH_UNDO_MS : brief ? BRIEF_MS : SHOWN_MS);
 
 function List({ messages }: { messages: readonly Message[] }) {
   const { toasts, add, update, close } = Toast.useToastManager<Message>();
@@ -55,7 +55,7 @@ function List({ messages }: { messages: readonly Message[] }) {
           stack until it is opened; here all messages are always open. */}
       <Toast.Viewport ref={viewport} className="msgs" aria-live="off" aria-label="Messages">
         {toasts.map((toast) => (
-          <Toast.Root key={toast.id} toast={toast} className={toast.data?.bad ? "toast toast--bad" : "toast"} swipeDirection={["down", "right"]}>
+          <Toast.Root key={toast.id} toast={toast} className={toast.data?.bad ? "toast toast--bad" : toast.data?.also ? "toast toast--two" : "toast"} swipeDirection={["down", "right"]}>
             {toast.data?.bad && <Icon name="warning" />}
             <Toast.Title className="toast-text" render={<span />} />
             {toast.data?.action && (
@@ -68,6 +68,18 @@ function List({ messages }: { messages: readonly Message[] }) {
               >
                 {toast.data.action.label}
               </Toast.Action>
+            )}
+            {toast.data?.also && (
+              <button
+                type="button"
+                className="toast-action"
+                onClick={() => {
+                  toast.data?.also?.run();
+                  close(toast.id);
+                }}
+              >
+                {toast.data.also.label}
+              </button>
             )}
             <Toast.Close className="toast-action toast-close" aria-label="Close message" aria-hidden={false}>
               <Icon name="close" />

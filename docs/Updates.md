@@ -37,7 +37,7 @@ that was missed cannot be fetched again: the files only exist for one day.
   answering altogether, the app can hang when it is closed and has to be ended by force.
 - **One name and one spacing.** The first download of a card database, the set list and the pages of precon decks go through the same
   place as the daily jobs (`src/services/sources.py`), so they share the name, the pauses and a refusal.
-- **Pages fetched on request** (a deck from YGOPRODeck, ban lists, a price page) use the same honest name. A site that
+- **Pages fetched on request** (a deck from YGOPRODeck, a price page, ban lists between their weekly updates) use the same honest name. A site that
   refuses it is not asked again for a day, and the app says so.
 - **Currencies are never mixed.** Every file has one currency. Rates are kept by day; for a weekend the last rate
   before it is used, but none older than 7 days.
@@ -74,7 +74,9 @@ their answers), `GET /updates/catalog/announced`, `GET /updates/catalog/doubts` 
 incomplete), `GET /updates/catalog/runs`, `GET /updates/catalog/runs/{id}` (what
 changed) and `POST /updates/catalog/runs/{id}/undo`. Corrections of existing entries: `GET /updates/catalog/repair`
 (last result and grouped questions), `POST /updates/catalog/repair/answers`, `GET /updates/catalog/repairs[/{id}]` and
-`POST /updates/catalog/repairs/{id}/undo`. Answers and undo need `admin`. See `/api/docs`.
+`POST /updates/catalog/repairs/{id}/undo`. Every answer has an
+`undo_id`; `POST /updates/catalog/answers/{undo_id}/undo` opens its questions again and takes back what the answer
+changed. Cards that were changed since stay and are counted (`kept`). Answers and undo need `admin`. See `/api/docs`.
 
 ## Files
 

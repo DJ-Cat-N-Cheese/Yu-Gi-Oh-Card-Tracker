@@ -57,6 +57,8 @@
 .toast[data-ending-style] { opacity: 0; transition-duration: 120ms; }
 .toast[data-limited] { display: none; }
 .toast--bad { background: var(--bad); color: var(--on-status); }
+.toast--two { flex-wrap: wrap; justify-content: flex-end; }
+.toast--two .toast-text { flex-basis: 100%; padding: 6px 10px 0 0; }
 .toast-text { flex: 1; min-width: 0; overflow-wrap: anywhere; }
 .toast-action {
   flex: none; min-width: var(--h); min-height: var(--h); padding: 0 10px; border: 0; border-radius: 8px; background: none;

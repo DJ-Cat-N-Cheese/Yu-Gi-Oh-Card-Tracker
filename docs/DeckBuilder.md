@@ -28,5 +28,5 @@ The Deck Builder allows you to construct decks using cards from your collection 
 - **Ban list**: a deck can have its own, either one file (`TCG_2026-10-19`) or a family (`TCG`), which always means its newest list. A points list (Genesys) allows no Link and no Pendulum monsters.
 - **Archetypes** come from the catalog, one per card, counted in the Main and Extra Deck. The main archetype has at least 4 copies.
 - **Key cards**: the chosen cover, the main archetype, the Extra Deck, then the rest, each by copies.
-- **Prices**: the cheapest printing of each card in EUR. Copies without a known price are counted as `unpriced`, never as 0.
+- **Prices**: the cheapest printing of each card in EUR. Copies without a known price are counted as `unpriced`, never as 0. `general` says that the sum contains prices known only for a card, not for a printing; it is then shown as "from".
 - **Automatic text**: at most two sentences built from the numbers. Your own notes are never changed by it.

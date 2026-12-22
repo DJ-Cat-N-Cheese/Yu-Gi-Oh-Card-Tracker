@@ -7,6 +7,7 @@ from pathlib import Path
 from types import SimpleNamespace
 
 import pytest
+import requests
 
 from src.services import banlist_service as bans
 from src.services import deck_import_service as decks
@@ -158,9 +159,9 @@ def test_every_request_to_a_source_has_one_name_and_one_spacing(monkeypatch, rea
 def test_a_source_that_refuses_is_left_alone_by_every_part_of_the_app(monkeypatch):
     seen = _answers(monkeypatch, 403)
     assert sources.fetch("https://yugipedia.com/api.php").status_code == 403
-    with pytest.raises(sources.SourceError, match="waiting until"):
+    with pytest.raises(sources.SourceError, match="waiting after"):
         sources.fetch("https://yugipedia.com/api.php")
-    with pytest.raises(sources.SourceError, match="waiting until"):
+    with pytest.raises(sources.SourceError, match="waiting after"):
         asyncio.run(sources.SourceClient().get("https://yugipedia.com/api.php"))
     assert len(seen) == 1
 
@@ -176,3 +177,32 @@ def test_no_other_module_asks_a_source_directly():
     for path in (REPO / "src" / "services").glob("*.py"):
         if path.name not in allowed:
             assert not re.search(r"requests\.(get|post|head|Session)\b", re.sub(r"#.*", "", path.read_text())), path.name
+
+
+def test_ban_lists_are_a_weekly_job_that_says_what_was_not_read(monkeypatch, tmp_path):
+    offline = []
+
+    def get(url, headers=None, timeout=None):
+        if offline:
+            raise requests.ConnectionError(f"HTTPSConnectionPool(host='{url}')")
+        if "yugioh-card.com" in url:
+            return SimpleNamespace(status_code=200, headers={}, text="list_2026-11-01")
+        key = "ban_" + url.split("=")[-1]
+        return SimpleNamespace(status_code=200, headers={}, json=lambda: {"data": [{"id": 1, "banlist_info": {key: "Banned"}}]})
+
+    monkeypatch.setattr(bans, "requests", SimpleNamespace(get=get, head=get))
+    monkeypatch.setattr(bans, "BANLIST_DIR", str(tmp_path / "bans"))
+    service = bans.BanlistService()
+    job, = service.jobs()
+    assert asyncio.run(job.run(lambda _: None))["TCG"] == "2026-11-01" and job.every.days == 7
+    offline.append(1)
+    with pytest.raises(sources.SourceError) as failed:
+        asyncio.run(job.run(lambda _: None))
+    assert str(failed.value) == "Ban lists: TCG: No answer; OCG: No answer; Goat: No answer; Genesys: No answer"
+
+
+@pytest.mark.parametrize("error,said", [
+    (requests.ConnectionError("HTTPSConnectionPool(host='a')"), "No answer"), (TimeoutError(), "No answer"),
+    (OSError(28, "No space left on device"), "No space left on device"), (KeyError(), "KeyError"), (ValueError("only 3 entries"), "only 3 entries")])
+def test_a_failure_is_said_without_the_words_of_the_program(error, said):
+    assert sources.reason(error) == said

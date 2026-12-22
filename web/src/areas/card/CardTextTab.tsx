@@ -12,7 +12,7 @@ import type { IconShape } from "../../ui/icons";
 import { Loading } from "../../ui/Loading";
 import { Note } from "../../ui/Note";
 import { Segmented } from "../../ui/Segmented";
-import { fullCardQuery } from "./queries";
+import { fullCardQuery, textLanguageQuery } from "./queries";
 
 const isNumber = (value: number | null | undefined): value is number => typeof value === "number";
 /** -1 is a question mark on the card. */
@@ -25,8 +25,10 @@ export function CardTextTab({ library, card }: { library: Library; card: number 
   const { cards } = library;
   const catalog = useQuery(manifestQuery).data?.catalog;
   const languages = catalog?.languages ?? ["en"];
-  const [language, setLanguage] = useState("en");
-  const { data, error, refetch } = useQuery({ ...textsQuery(catalog?.version ?? "", language), enabled: catalog !== undefined });
+  const settings = useQuery(textLanguageQuery);
+  const [chosen, setLanguage] = useState<string>();
+  const language = chosen ?? (settings.data && languages.includes(settings.data) ? settings.data : "en");
+  const { data, error, refetch } = useQuery({ ...textsQuery(catalog?.version ?? "", language), enabled: catalog !== undefined && (chosen !== undefined || !settings.isPending) });
   const full = useQuery(fullCardQuery(cards.id[card]!)).data;
   const text = data?.text[card];
   const translated = data?.name[card];

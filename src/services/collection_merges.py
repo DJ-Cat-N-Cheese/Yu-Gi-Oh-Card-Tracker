@@ -1,0 +1,198 @@
+"""What became of the collections that were merged into a new one: ``data/collection_merges/<id>.json``.
+
+A merge leaves both old collections in place, so for a while every copy is there twice. When one of the old ones is
+deleted, its copies are not gone but in the merged collection. The record says in which stack, so that the scans
+(``src/services/card_scans.py``) and the purchases (:class:`src.services.stack_history.Departures`) follow them. It
+also keeps the old files if they were deleted from here, for undoing that.
+"""
+
+from __future__ import annotations
+
+import json
+import logging
+import os
+import re
+import uuid
+from datetime import datetime, timezone
+from typing import TYPE_CHECKING, Any, Dict, List, Mapping, NamedTuple, Optional
+
+from src.core.audit import audit
+from src.core.audit_snapshots import entry_rows
+from src.core.file_locks import lock_for
+from src.services.ledger.service import ConflictError, NotFoundError
+
+if TYPE_CHECKING:
+    from src.core.persistence import PersistenceManager
+
+logger = logging.getLogger(__name__)
+Record = Dict[str, Any]
+_ID = re.compile(r"[0-9a-f]{32}")
+_SAME = ("card_id", "variant_id", "condition", "language", "first_edition")
+
+
+class Into(NamedTuple):
+    """Where the copies of a collection that is being deleted are now."""
+
+    file: str
+    revision: Optional[str]
+    moved: Dict[str, str]  # stack: the equal one in ``file``
+    unclear: List[str]  # their printing is there, but nobody can say in which stack
+
+
+def shown(filename: str) -> str:
+    return os.path.splitext(filename)[0]
+
+
+class CollectionMerges:
+    def __init__(self, store: "PersistenceManager") -> None:
+        self.store = store
+        self.folder = os.path.join(os.path.dirname(os.path.abspath(store.data_dir)), "collection_merges")
+
+    # ----------------------------------------------------------------------- records
+    def _path(self, merge_id: str) -> str:
+        return os.path.join(self.folder, f"{merge_id}.json")
+
+    def _write(self, record: Record) -> None:
+        with lock_for(self._path(record["id"])):
+            self.store._atomic_write_text(self._path(record["id"]), lambda file: json.dump(record, file, ensure_ascii=False))
+
+    def _all(self) -> List[Record]:
+        """Oldest first."""
+        records = []
+        for name in os.listdir(self.folder) if os.path.isdir(self.folder) else ():
+            if _ID.fullmatch(name.removesuffix(".json")):
+                try:
+                    with open(os.path.join(self.folder, name), encoding="utf-8") as file:
+                        records.append(json.load(file))
+                except (OSError, ValueError) as error:
+                    logger.error("The record %s of a merge cannot be read: %s", name, error)
+        return sorted(records, key=lambda record: record["at"])
+
+    def _get(self, merge_id: str) -> Record:
+        record = next((one for one in self._all() if one["id"] == merge_id), None)
+        if record is None:
+            raise NotFoundError("This merge is not known any more")
+        return record
+
+    def add(self, filename: str, sources: Mapping[str, Mapping[str, str]]) -> str:
+        """``sources``: for each old file where its stacks are in ``filename``. Call it under the locks of all of them."""
+        revision = self.store.collection_revision
+        record = {"id": uuid.uuid4().hex, "at": datetime.now(timezone.utc).isoformat(), "file": filename, "revision": revision(filename),
+                  "sources": [{"file": name, "revision": revision(name), "moved": dict(moved), "gone": None, "content": None}
+                              for name, moved in sources.items()]}
+        self._write(record)
+        return record["id"]
+
+    # ----------------------------------------------------------------------- whatever happens to the files
+    def into(self, filename: str) -> Optional[Into]:
+        """Ask before ``filename`` is deleted."""
+        for record in reversed(self._all()):
+            source = next((one for one in record["sources"] if one["file"] == filename and not one["gone"]), None)
+            if source is None or record["file"] is None or record["file"] not in self.store.list_collections():
+                continue
+            collection, revision = self.store.load_with_revision(record["file"])
+            there = entry_rows(collection.cards)
+            alike: Dict[Any, List[str]] = {}
+            for key, row in there.items():
+                alike.setdefault(tuple(row[name] for name in _SAME), []).append(key)
+            printings = {(row["card_id"], row["variant_id"]) for row in there.values()}
+            moved, unclear = {}, []
+            for key, row in entry_rows(self.store.load_collection(filename).cards).items():
+                wanted, others = source["moved"].get(key), alike.get(tuple(row[name] for name in _SAME), [])
+                if wanted in there:
+                    moved[key] = wanted
+                elif len(others) == 1:
+                    moved[key] = others[0]
+                elif (row["card_id"], row["variant_id"]) in printings:
+                    unclear.append(key)
+            return Into(record["file"], revision, moved, unclear)
+        return None
+
+    def deleted(self, filename: str, into: Optional[Into], change: Optional[str]) -> None:
+        for record in self._all():
+            changed = False
+            for source in record["sources"]:
+                if source["file"] == filename and not source["gone"]:
+                    source["gone"] = change or "deleted"
+                    changed = True
+            if record["file"] == filename:  # it may have been merged again itself
+                record["file"], changed = into and into.file, True
+                for source in record["sources"] if into else ():
+                    source["moved"] = {old: into.moved[new] for old, new in source["moved"].items() if new in into.moved}
+            if changed:
+                self._write(record)
+
+    def renamed(self, old: str, new: str) -> None:
+        for record in self._all():
+            places = [record, *(source for source in record["sources"] if not source["gone"])]
+            if any(place["file"] == old for place in places):
+                for place in places:
+                    place["file"] = new if place["file"] == old else place["file"]
+                self._write(record)
+
+    # ----------------------------------------------------------------------- the owner's three steps
+    def _locked(self, record: Record) -> Any:
+        from src.core.persistence import exclusive_files
+
+        return exclusive_files(*(os.path.join(self.store.data_dir, place["file"]) for place in (record, *record["sources"]) if place["file"]))
+
+    def delete_sources(self, merge_id: str) -> List[str]:
+        """Delete the old collections, both or none. Refuses if one of them holds something that was not merged."""
+        with self._locked(self._get(merge_id)):
+            record = self._get(merge_id)
+            if record["file"] is None or record["file"] not in self.store.list_collections():
+                raise ConflictError("the merged collection does not exist any more")
+            left = [source for source in record["sources"] if not source["gone"]]
+            for source in left:
+                if self.store.collection_revision(source["file"]) != source["revision"]:
+                    raise ConflictError(f"{shown(source['file'])} was changed since the merge. Look at it before you delete it.")
+            for source in left:
+                with open(os.path.join(self.store.data_dir, source["file"]), encoding="utf-8") as file:
+                    source["content"] = file.read()
+            self._write(record)  # before the first one is gone
+            names = [source["file"] for source in left]
+            done: List[str] = []
+            try:
+                with audit.batch(f"Delete {' and '.join(map(shown, names))}, merged into {shown(record['file'])}"):
+                    for name in names:
+                        self.store.delete_collection(name)
+                        done.append(name)
+            except BaseException:
+                if done:
+                    self.restore_sources(merge_id)
+                raise
+            return names
+
+    def restore_sources(self, merge_id: str) -> List[str]:
+        """Bring back what :meth:`delete_sources` deleted, byte for byte."""
+        with self._locked(self._get(merge_id)):
+            record = self._get(merge_id)
+            back = [source for source in record["sources"] if source["gone"] and source["content"] is not None]
+            if not back:
+                raise ConflictError("the old collections are there already")
+            there = {name.lower() for name in self.store.list_collections()}
+            for source in back:
+                if source["file"].lower() in there:
+                    raise ConflictError(f"there is another collection called {shown(source['file'])} now")
+            with audit.batch(f"Bring back {' and '.join(shown(source['file']) for source in back)}"):
+                for source in back:
+                    self.store.bring_back_collection(source["file"], source["content"], source["gone"])
+                    source.update(gone=None, content=None)
+                    self._write(record)
+            return [source["file"] for source in back]
+
+    def undo(self, merge_id: str) -> str:
+        """Delete the merged collection, while both old ones are there and nothing else would be lost."""
+        with self._locked(self._get(merge_id)):
+            record = self._get(merge_id)
+            there = self.store.list_collections()
+            if record["file"] is None or record["file"] not in there:
+                raise ConflictError("the merged collection does not exist any more")
+            if any(source["gone"] or source["file"] not in there for source in record["sources"]):
+                raise ConflictError("one of the old collections was deleted, so its cards are only in the new one")
+            if self.store.collection_revision(record["file"]) != record["revision"]:
+                raise ConflictError("the cards were changed since")
+            with audit.batch(f"Undo: merge into {shown(record['file'])}"):
+                self.store.delete_collection(record["file"])
+            os.remove(self._path(merge_id))
+            return record["file"]

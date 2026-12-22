@@ -28,7 +28,7 @@ export interface TestPrinting {
   set?: string;
   image?: number;
   cents?: number;
-  state?: "normal" | "low" | "offer_only";
+  state?: "normal" | "low" | "offer_only" | "card";
 }
 export interface TestStack {
   id: number;
@@ -112,7 +112,7 @@ export function testSources(
     const at = sets.findIndex((entry) => entry.code === prefix && entry.name === name);
     return at >= 0 ? at : sets.push({ code: prefix, name, released: days[prefix] ?? null, code_released: days[prefix] ?? null }) - 1;
   };
-  const states = ["none", "normal", "low", "offer_only"] as const;
+  const states = ["none", "normal", "low", "offer_only", "card"] as const;
   const [conditions, languages, stored, own] = [new Words("Near Mint", "Played"), new Words(), new Words(...storages), new Words()];
   return {
     vocabulary: VOCABULARY,

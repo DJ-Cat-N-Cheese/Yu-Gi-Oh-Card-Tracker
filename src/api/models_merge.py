@@ -1,6 +1,6 @@
 """Models of ``POST /api/v1/collections/merge``."""
 
-from typing import Literal
+from typing import List, Literal
 
 from pydantic import BaseModel, ConfigDict, Field
 
@@ -20,3 +20,8 @@ class MergeRequest(BaseModel):
 class MergedCollection(BaseModel):
     file: str
     copies: int
+    merge_id: str = Field(description="For deleting the two old ones, and for undoing the merge")
+
+
+class MergeStep(BaseModel):
+    files: List[str] = Field(description="Collections that were deleted or brought back")

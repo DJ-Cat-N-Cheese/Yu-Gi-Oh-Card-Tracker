@@ -807,7 +807,7 @@ class CardScans:
                     gaps.add(filename)
                 if not renamed:
                     continue
-            elif seen is not None:
+            elif seen is not None or event["from"] is None and filename in linked:  # or it was brought back
                 files[filename] = event["to"]
             if renamed and renamed != filename:
                 if filename in files:
@@ -818,6 +818,7 @@ class CardScans:
             before = undone if undone and undone["line"] == event.get("reverts") else None
             undone = {"line": event["id"], "file": filename, "scans": {}} if event["undoes"] is not None else \
                 undone if undone and undone["file"] != filename else None
+            arrived: List[str] = []
             for scan_id in linked.get(filename, ()):
                 if number <= place.get(records[scan_id]["followed"], -1):
                     if undone and undone["line"] == event["id"]:
@@ -828,8 +829,13 @@ class CardScans:
                     else _moved(old, event)
                 if record != old:
                     now[scan_id] = record, event
+                    if event.get("into"):  # from here on it follows the merged collection
+                        files.setdefault(event["into"]["file"], event["into"]["revision"])
+                        arrived.append(scan_id)
                     if undone and undone["line"] == event["id"]:
                         undone["scans"][scan_id] = {"to": record["link"], "was": {name: old.get(name) for name in _LINKED}}
+            if arrived:
+                linked.setdefault(event["into"]["file"], set()).update(arrived)
             if renamed and renamed != filename and filename in linked:
                 linked.setdefault(renamed, set()).update(linked.pop(filename))
         for scan_id, (record, event) in now.items():
@@ -1049,7 +1055,7 @@ def _renamed(record: Record, old_name: str, new_name: str) -> Record:
 def _moved(old: Record, event: Mapping[str, Any]) -> Record:
     """The record after one save of a collection."""
     step = _undone_step(old, event) if event["undoes"] else None
-    now, gone = _now(), event["to"] is None
+    now, gone, into = _now(), event["to"] is None, event.get("into")
 
     def where(link: Link) -> Link:
         if step and link == step["to"]:
@@ -1059,6 +1065,8 @@ def _moved(old: Record, event: Mapping[str, Any]) -> Record:
         key = link["key"]
         if key in event["unclear"]:
             return None
+        if into and key in event["moved"]:
+            return {**link, "file": into["file"], "key": event["moved"][key]}
         new = None if gone else event["moved"].get(key, key)
         if new is None and event["undoes"] is not None:
             return None  # an undo sells nothing: nobody knows where the copy is

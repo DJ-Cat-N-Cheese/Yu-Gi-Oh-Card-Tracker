@@ -31,6 +31,7 @@ export function CollectionChooser({ path }: { path: string }) {
       onSelect: () => countFrom(one),
     })));
   }
+  if (files.length > 1) entries.push("line", { label: "Merge collections", icon: "copies", to: "/collections/merge" });
   return (
     <div className={files.length > 1 && ON_PHONE.has(path) ? "chooser chooser--phone" : "chooser"}>
       <MenuButton label={`Collection: ${name}`} entries={entries}>

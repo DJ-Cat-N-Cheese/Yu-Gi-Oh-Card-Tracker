@@ -216,6 +216,7 @@ PRE_571_ROUTES = {  # covered by tests/test_api_keys.py since #581
     ("DELETE", "/api/v1/collections/{filename}/cards/{card_id}"),
     ("GET", "/api/v1/db/cards"), ("GET", "/api/v1/db/cards/{card_id}"), ("GET", "/api/v1/db/sets"),
     ("GET", "/api/v1/db/sets/{set_code}"), ("POST", "/api/v1/db/import/set"), ("POST", "/api/v1/db/import/card"),
+    ("POST", "/api/v1/db/import/card/preview"), ("POST", "/api/v1/db/import/set/preview"),
     ("GET", "/api/v1/collections/{filename}/changelog"), ("GET", "/api/v1/history"),
     ("GET", "/api/v1/history/status"), ("GET", "/api/v1/history/{entry_id}/full"),
     ("GET", "/api/v1/history/{entry_id}"),
@@ -232,6 +233,9 @@ ROUTES = [  # (method, path, minimum scope)
     ("PATCH", "/api/v1/collections/main.json", "write"),
     ("POST", "/api/v1/collections/main.json/rename", "write"),
     ("POST", "/api/v1/collections/merge", "write"),
+    ("POST", "/api/v1/collections/merges/x/delete-sources", "admin"),
+    ("POST", "/api/v1/collections/merges/x/restore-sources", "admin"),
+    ("POST", "/api/v1/collections/merges/x/undo", "write"),
     ("PATCH", "/api/v1/collections/main.json/entries", "write"),
     ("POST", "/api/v1/collections/main.json/entries/move", "write"),
     ("POST", "/api/v1/collections/main.json/batch", "write"),
@@ -330,6 +334,7 @@ ROUTES = [  # (method, path, minimum scope)
     ("POST", "/api/v1/updates/catalog/runs/{update_id}/undo", "admin"),
     ("GET", "/api/v1/updates/catalog/repair", "read"),
     ("POST", "/api/v1/updates/catalog/repair/answers", "admin"),
+    ("POST", "/api/v1/updates/catalog/answers/{answer_id}/undo", "admin"),
     ("GET", "/api/v1/updates/catalog/repairs", "read"),
     ("GET", "/api/v1/updates/catalog/repairs/{repair_id}", "read"),
     ("POST", "/api/v1/updates/catalog/repairs/{repair_id}/undo", "admin"),
@@ -373,6 +378,7 @@ def test_all_new_routes_are_listed_in_the_scope_table():
         path = path.replace("/db/cards/1/", "/db/cards/{card_id}/")
         path = path.replace("/scan/X/", "/scan/{scan_id}/").replace("/images/89631139.jpg", "/images/{filename}")
         path = path.replace("/catalog/V/", "/catalog/{version}/").replace("/prices/V", "/prices/{version}")
+        path = path.replace("/merges/x/", "/merges/{merge_id}/")
         path = path.replace("/jobs/J", "/jobs/{job_id}").replace("/recovery/K.unsaved", "/recovery/{name}")
         return re.sub(r"/decks/X(?=/|$)", "/decks/{filename}", path)
 

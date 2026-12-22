@@ -96,6 +96,16 @@ class CollectionTotals:
             if _close(document, name):
                 write_json(self.path, document)
 
+    def reopen(self, name: str) -> None:
+        """A deleted collection was brought back, and its history with it."""
+        with lock_for(self.path):
+            document = self._document()
+            closed = next((one for one in reversed(document["closed"]) if one["name"] == name), None)
+            if closed and name not in document["collections"]:
+                document["closed"].remove(closed)
+                document["collections"][name] = closed["days"]
+                write_json(self.path, document)
+
     def rename(self, old: str, new: str) -> None:
         """The history follows a renamed collection. What is left under the new name belonged to another one."""
         with lock_for(self.path):
@@ -116,7 +126,7 @@ class CollectionTotals:
     def stamps(self) -> Dict[str, str]:
         """Changes with every change of a collection, so that the day's total can be brought up to date."""
         manager = self.persistence()
-        return {name: str(self.book._stamp(os.path.join(manager.data_dir, name))) for name in manager.list_collections()}
+        return {name: str(self.book.changed_at(os.path.join(manager.data_dir, name))) for name in manager.list_collections()}
 
     def record(self, check: Check = never) -> Dict[str, Any]:
         """Write today's totals (again, if they are there: the last run of a day counts)."""

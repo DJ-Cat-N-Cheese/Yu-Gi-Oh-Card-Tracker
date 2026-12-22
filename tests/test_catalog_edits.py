@@ -1,0 +1,285 @@
+"""Every change of the card database by hand can be taken back: completely, or not at all."""
+
+import copy
+import io
+from types import SimpleNamespace
+
+import pytest
+from fastapi import FastAPI
+from fastapi.testclient import TestClient
+from PIL import Image
+
+from src.api import routes_catalog, routes_db
+from src.api.auth import Principal, get_principal
+from src.api.errors import ApiError
+from src.services import card_pictures, catalog_edits
+from src.services.catalog_edits import AlreadyUndone, EditRefused
+from tests.test_catalog_auto import _restore_rows, env  # noqa: F401 (fixtures)
+from tests.test_catalog_base import _base, _normal, _reloaded, _view, run
+
+
+@pytest.fixture
+def hand(env):  # noqa: F811
+    service, edits = env.service, env.updates.edits
+
+    def printing(card_id, code):
+        return next(s["variant_id"] for s in _view(service)[card_id]["card_sets"] if s["set_code"] == code)
+
+    async def imported():
+        ok, _ = await service.import_from_yugipedia({"name": "New Oracle", "type": "Spell Card", "desc": "Text"},
+                                                    [{"set_code": "ALP-EN099", "set_rarity": "Common", "set_name": "Alpha"}])
+        assert ok
+
+    changes = {
+        "fields": lambda: service.update_card_fields(1, {"desc": "Mine", "atk": 5}),
+        "own card": lambda: service.create_custom_card({"name": "Own Card", "type": "Trap Card"}),
+        "import": imported,
+        "delete card": lambda: service.delete_card(2),
+        "add printing": lambda: service.add_card_variant(1, "Alpha", "ALP-EN050", "Common", image_id=1),
+        "edit printing": lambda: service.update_card_variant(1, printing(1, "BET-001"), "BET-002", "Rare", 1),
+        "delete printing": lambda: service.delete_card_variant(1, printing(1, "BET-001")),
+        "delete the last printing": lambda: service.delete_card_variant(3, printing(3, "DEL-EN071")),
+        "artwork": lambda: service.set_artwork(1, [printing(1, "BET-001"), printing(1, "ALP-EN001")], 77),
+        "artwork as new": lambda: service.set_artwork(1, [printing(1, "BET-001"), printing(1, "ALP-EN001")], 77, True),
+        "rename set": lambda: service.bulk_update_set_prefix("ALP", "ALX"),
+        "rarity": lambda: service.bulk_add_rarity_to_set("ALP", "Common"),
+        "delete set": lambda: service.bulk_delete_set("ALP"),
+    }
+    def do(name):
+        work = changes[name]()  # looks up printings, which needs a loop of its own
+        return run(edits.change("en", name, lambda: work))[1]
+
+    return SimpleNamespace(env=env, service=service, edits=edits, changes=changes, printing=printing, do=do)
+
+
+NAMES = ["fields", "own card", "import", "delete card", "add printing", "edit printing", "delete printing", "delete the last printing",
+         "artwork", "artwork as new", "rename set", "rarity", "delete set"]
+
+
+@pytest.mark.parametrize("name", NAMES)
+def test_every_change_can_be_taken_back(hand, name):
+    base, view, overlay = _base(hand.service), _view(hand.service), hand.service.overlay.language("en")
+    edit = hand.do(name)
+    assert _view(hand.service) != view
+    assert run(hand.edits.undo(edit)) == {"id": edit, "summary": name}
+    assert _view(hand.service) == view and _base(hand.service) == base
+    assert _normal(_reloaded(hand.service)) == _normal(view)
+    now = hand.service.overlay.language("en")
+    assert (now.get("cards"), now.get("set_rules")) == (overlay.get("cards"), overlay.get("set_rules"))
+    with pytest.raises(AlreadyUndone):
+        run(hand.edits.undo(edit))
+
+
+@pytest.mark.parametrize("name", NAMES)
+def test_on_top_of_earlier_changes_only_the_last_one_goes(hand, name):
+    for earlier in ("rarity", "fields", "edit printing"):
+        if earlier != name:
+            hand.do(earlier)
+    if name == "edit printing":
+        hand.do("artwork")
+    if name in ("delete printing", "artwork", "artwork as new"):  # its code was changed above
+        hand.changes[name] = {"delete printing": lambda: hand.service.delete_card_variant(1, hand.printing(1, "BET-002")),
+                              "artwork": lambda: hand.service.set_artwork(1, [hand.printing(1, "BET-002")], 77),
+                              "artwork as new": lambda: hand.service.set_artwork(1, [hand.printing(1, "BET-002")], 77, True)}[name]
+    view = _view(hand.service)
+    edit = hand.do(name)
+    run(hand.edits.undo(edit))
+    assert _normal(_view(hand.service)) == _normal(view) == _normal(_reloaded(hand.service))
+
+
+def test_a_card_that_was_changed_again_is_not_half_undone(hand):
+    first, later = hand.do("rarity"), hand.do("fields")
+    view = _view(hand.service)
+    with pytest.raises(EditRefused, match="First Dragon was changed since"):
+        run(hand.edits.undo(first))
+    assert _view(hand.service) == view
+    run(hand.edits.undo(later))
+    run(hand.edits.undo(first))
+
+
+def test_a_set_whose_cards_were_changed_since_keeps_its_name(hand):
+    renamed = hand.do("rename set")
+    hand.changes["later"] = lambda: hand.service.update_card_variant(2, hand.printing(2, "ALX-EN005"), "ALX-EN006", "Rare", 2)
+    later = hand.do("later")
+    with pytest.raises(EditRefused, match="Second Mage"):
+        run(hand.edits.undo(renamed))
+    hand.changes["other set"] = lambda: hand.service.bulk_delete_set("BET")
+    other = hand.do("other set")
+    with pytest.raises(EditRefused, match="a set was changed since"):
+        run(hand.edits.undo(renamed))
+    for edit in (other, later, renamed):
+        run(hand.edits.undo(edit))
+    assert {s["set_code"] for s in _view(hand.service)[2]["card_sets"]} == {"ALP-EN005", "GAM-001"}
+
+
+def test_a_printing_that_a_collection_has_stays(hand):
+    edit = hand.do("add printing")
+    hand.env.owned.printings.add(hand.printing(1, "ALP-EN050"))
+    with pytest.raises(EditRefused, match="a collection has copies"):
+        run(hand.edits.undo(edit))
+
+
+def test_nothing_changed_is_nothing_to_undo(hand):
+    assert run(hand.edits.change("en", "same", lambda: hand.service.update_card_fields(1, {"name": "First Dragon"})))[1] is None
+
+
+@pytest.mark.parametrize("step", ["_reload_view", "_mark"])
+def test_an_undo_that_was_interrupted_can_be_repeated(hand, monkeypatch, step):
+    view, edit = _view(hand.service), hand.do("rename set")
+
+    def stop(*_):
+        raise KeyboardInterrupt
+
+    with monkeypatch.context() as broken:
+        broken.setattr(hand.service if step == "_reload_view" else hand.edits, step, stop)
+        with pytest.raises(KeyboardInterrupt):
+            run(hand.edits.undo(edit))
+    run(hand.edits.undo(edit))
+    assert _reloaded(hand.service) == view
+
+
+def test_a_change_counts_even_if_its_undo_cannot_be_noted(hand, monkeypatch):
+    def full(*_):
+        raise OSError(28, "No space left on device")
+
+    monkeypatch.setattr(catalog_edits, "write_json", full)
+    assert hand.do("fields") is None and _view(hand.service)[1]["desc"] == "Mine"
+
+
+def test_artwork_that_would_make_two_equal_printings_is_named(hand):
+    run(hand.service.add_card_variant(1, "Beta", "BET-001", "Ultra Rare", image_id=77))
+    done = run(hand.service.set_artwork(1, [hand.printing(1, "BET-001"), hand.printing(1, "ALP-EN001")], 77))
+    assert done["changed"] == 1 and [s.set_code for s in done["skipped"]] == ["BET-001"]
+
+
+def test_the_own_changes_are_listed(hand):
+    for name in ("fields", "add printing", "own card", "delete card", "rename set"):
+        hand.do(name)
+    own = run(hand.edits.own("en"))
+    lines = {line["name"]: line for line in own["cards"]}
+    assert (lines["First Dragon"]["fields"], lines["First Dragon"]["added"]) == (["atk", "desc"], 1)
+    assert lines["Own Card"]["is_own"] and lines["Card 2"]["deleted"] and own["sets"][0]["renamed_to"] == "ALX"
+
+
+def test_the_edits_file_stays_small(hand, monkeypatch):
+    monkeypatch.setattr(catalog_edits, "KEEP", 2)
+    first = hand.do("fields")
+    hand.do("add printing"), hand.do("rarity")
+    with pytest.raises(LookupError):
+        run(hand.edits.undo(first))
+
+
+# --------------------------------------------------------------------------- over the API
+
+
+@pytest.fixture
+def api(hand, monkeypatch):
+    app = FastAPI()
+    for module in (routes_catalog, routes_db):
+        monkeypatch.setattr(module, "ygo_service", hand.service)
+        app.include_router(module.router)
+    monkeypatch.setattr(routes_db.updates, "catalog_updates", hand.env.updates)
+    app.dependency_overrides[get_principal] = lambda: Principal(kind="session", name="tester", scope="admin")
+    return TestClient(app)
+
+
+def _ok(answer):
+    assert answer.status_code < 300, answer.text
+    return answer.json()
+
+
+def test_every_route_that_changes_something_says_how_to_undo_it(api, hand):
+    view, vid = _view(hand.service), hand.printing(1, "BET-001")
+    card = "/api/v1/db/cards/1"
+    calls = [
+        ("POST", "/api/v1/db/cards", {"name": "Own", "type": "Spell Card"}), ("PATCH", card, {"atk": 1}), ("DELETE", card, None),
+        ("POST", f"{card}/variants", {"set_code": "ALP-EN009", "set_rarity": "Common"}),
+        ("PATCH", f"{card}/variants/{vid}", {"set_rarity": "Common"}), ("DELETE", f"{card}/variants/{vid}", None),
+        ("POST", f"{card}/artwork", {"variant_ids": [vid], "image_id": 77}),
+        ("POST", "/api/v1/db/sets/ALP/rename", {"new_prefix": "NEW"}), ("POST", "/api/v1/db/sets/ALP/rarities", {"rarity": "Common"}),
+        ("DELETE", "/api/v1/db/sets/ALP", None),
+    ]
+    for method, path, body in calls:
+        undo_id = _ok(api.request(method, path, json=body))["undo_id"]
+        assert _view(hand.service) != view, path
+        _ok(api.post(f"/api/v1/db/edits/{undo_id}/undo"))
+        assert _normal(_view(hand.service)) == _normal(view), path
+    again = api.post(f"/api/v1/db/edits/{undo_id}/undo")
+    assert again.status_code == 409 and api.post("/api/v1/db/edits/ce-0/undo").status_code == 404
+    with_code = pytest.raises(ApiError, run, routes_catalog.undo_edit(undo_id)).value
+    assert with_code.code == "already_undone"
+
+
+def test_the_form_of_a_card_knows_what_was_changed(api, hand):
+    vid = hand.printing(1, "BET-001")
+    _ok(api.patch("/api/v1/db/cards/1", json={"desc": "Mine"}))
+    _ok(api.delete(f"/api/v1/db/cards/1/variants/{vid}"))
+    entry = _ok(api.get("/api/v1/db/cards/1/entry"))
+    assert entry["fields"] == ["desc"] and entry["removed"] == [{"variant_id": vid, "set_code": "BET-001", "set_rarity": "Ultra Rare"}]
+    hand.env.owned.printings.add(hand.printing(1, "ALP-EN001"))
+    assert _ok(api.get("/api/v1/db/cards/1/entry"))["in_collections"] == [hand.printing(1, "ALP-EN001")]
+    _ok(api.delete("/api/v1/db/cards/2"))
+    assert _ok(api.get("/api/v1/db/cards/2/entry"))["card"] is None  # deleted by hand, but not unknown
+    assert api.get("/api/v1/db/cards/99/entry").status_code == 404
+    assert [line["card_id"] for line in _ok(api.get("/api/v1/db/edits"))["cards"]] == [2, 1]
+
+
+def test_removing_the_own_changes_of_a_card_can_be_undone_too(api, hand):
+    _ok(api.patch("/api/v1/db/cards/1", json={"desc": "Mine"}))
+    undo_id = _ok(api.delete("/api/v1/db/cards/1/edits"))["undo_id"]
+    assert _view(hand.service)[1]["desc"] == "Original text."
+    _ok(api.post(f"/api/v1/db/edits/{undo_id}/undo"))
+    assert _view(hand.service)[1]["desc"] == "Mine"
+
+
+def test_a_card_comes_by_link_with_the_chosen_printings(api, hand, monkeypatch):
+    page = {"name": "First Dragon", "type": "Normal Monster", "desc": "Text", "atk": 1, "def": 2, "image_url": None, "image_url_small": None,
+            "sets": [{"set_code": code, "set_name": "Alpha", "set_rarity": "Ultra Rare"} for code in ("ALP-EN001", "ALP-EN101", "ALP-EN102")]}
+
+    async def details(url):
+        return copy.deepcopy(page) if url.endswith("First_Dragon") else {"name": "Main Page", "type": "Normal Monster", "desc": "", "sets": []}
+
+    monkeypatch.setattr(routes_db.yugipedia_service, "get_card_details", details)
+    url, view = "https://yugipedia.com/wiki/First_Dragon", _view(hand.service)
+    preview = _ok(api.post("/api/v1/db/import/card/preview", json={"url": url}))
+    assert preview["card_id"] == 1 and [s["is_known"] for s in preview["printings"]] == [True, False, False]
+    chosen = {"url": url, "printings": [{"set_code": "ALP-EN101", "set_rarity": "Ultra Rare"}]}
+    undo_id = _ok(api.post("/api/v1/db/import/card", json=chosen))["undo_id"]
+    codes = {s["set_code"] for s in _view(hand.service)[1]["card_sets"]}
+    assert "ALP-EN101" in codes and "ALP-EN102" not in codes
+    _ok(api.post(f"/api/v1/db/edits/{undo_id}/undo"))
+    assert _normal(_view(hand.service)) == _normal(view)
+    page["sets"].pop(1)
+    assert api.post("/api/v1/db/import/card", json=chosen).status_code == 409
+    for path in ("", "/preview"):  # any other page would become a "Normal Monster" without text
+        assert api.post(f"/api/v1/db/import/card{path}", json={"url": "https://yugipedia.com/wiki/Main_Page"}).status_code == 400
+    assert _normal(_view(hand.service)) == _normal(view)
+
+
+def test_a_set_comes_by_link(api, hand, monkeypatch):
+    async def details(_):
+        return {"name": "Alpha", "code": "ALP", "date": None, "image_url": None,
+                "cards": [{"name": "First Dragon", "set_code": "ALP-EN001", "set_rarity": "Ultra Rare"},
+                          {"name": "Second Mage", "set_code": "ALP-EN060", "set_rarity": "Common"}]}
+
+    monkeypatch.setattr(routes_db.yugipedia_service, "get_set_details", details)
+    body, view = {"url": "https://yugipedia.com/wiki/Alpha"}, _view(hand.service)
+    assert [c["is_known"] for c in _ok(api.post("/api/v1/db/import/set/preview", json=body))["cards"]] == [True, False]
+    undo_id = _ok(api.post("/api/v1/db/import/set", json=body))["undo_id"]
+    assert "ALP-EN060" in {s["set_code"] for s in _view(hand.service)[2]["card_sets"]}
+    _ok(api.post(f"/api/v1/db/edits/{undo_id}/undo"))
+    assert _normal(_view(hand.service)) == _normal(view)
+
+
+def test_a_new_picture_is_kept_and_then_given_to_a_printing(api, hand, tmp_path, monkeypatch):
+    monkeypatch.setattr(card_pictures.image_manager, "images_dir", str(tmp_path / "pictures"))
+    (tmp_path / "pictures").mkdir()
+    data = io.BytesIO()
+    Image.new("RGB", (400, 580), "red").save(data, "PNG")
+    view = _view(hand.service)
+    image_id = _ok(api.post("/api/v1/db/cards/1/pictures", files={"file": ("a.png", data.getvalue(), "image/png")}))["image_id"]
+    assert len(list((tmp_path / "pictures").iterdir())) == 2 and _view(hand.service) == view
+    _ok(api.patch(f"/api/v1/db/cards/1/variants/{hand.printing(1, 'BET-001')}", json={"image_id": image_id}))
+    assert image_id in {s.get("card_image_id") for s in _view(hand.service)[1]["card_sets"]}
+    assert api.post("/api/v1/db/cards/1/pictures", files={"file": ("a.png", b"no picture", "image/png")}).status_code == 422
+    assert api.post("/api/v1/db/cards/99/pictures", files={"file": ("a.png", data.getvalue(), "image/png")}).status_code == 404
