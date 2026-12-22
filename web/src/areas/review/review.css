@@ -23,7 +23,11 @@
 .review-none { display: grid; place-items: center; aspect-ratio: 59/86; border-radius: var(--r-card); background: var(--up); color: var(--mute); }
 .review-own .btn { color: var(--act); }
 .review-choices { flex: 1 1 340px; display: grid; grid-template-columns: repeat(auto-fill, minmax(140px, 1fr)); gap: 20px; min-width: 0; margin: 0; padding: 0; list-style: none; }
-.review-choices li { display: grid; align-content: start; gap: 5px; min-width: 0; font-size: var(--t-small); }
+/* The whole choice is the button: a press on the picture counts too. */
+.review-choices .btn::after { content: ""; position: absolute; inset: 0; }
+/* A pressed button that moves would let go of the picture. */
+.review-choices .btn:active { transform: none; }
+.review-choices li { position: relative; display: grid; align-content: start; gap: 5px; min-width: 0; font-size: var(--t-small); }
 .review-choices :is(img, .review-none) { width: 100%; aspect-ratio: 59/86; border-radius: var(--r-card); object-fit: cover; box-shadow: var(--shadow-card); }
 .review-choices b { color: var(--ink); font-size: var(--t-ui); overflow-wrap: anywhere; }
 .review-choices .btn { margin-top: auto; }
@@ -57,13 +61,13 @@
   .review-top kbd, .review-one kbd { display: none; }
   /* The question first; the list of the others comes after it, or before it while cards are selected. */
   .review { grid-template-columns: minmax(0, 1fr); }
-  .review-one { order: -1; }
+  .review-one { order: -1; scroll-margin-top: 120px; }
   .review--selecting .review-one { display: none; }
   .review-bar > .chips { flex: 1 0 100%; flex-wrap: nowrap; overflow-x: auto; scrollbar-width: none; margin: 0 calc(-1 * var(--page-x)); padding: 3px var(--page-x); }
   .review-bar > .chips > * { flex: none; }
   .review-bar > .input { flex: 1 1 100%; }
   .review-compare { flex-direction: column; align-items: stretch; }
-  .review-own { justify-self: center; width: min(200px, 60vw); margin: auto; }
+  .review-own { justify-self: center; width: min(136px, 40vw); margin: auto; }
   .review-choices { flex: none; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 16px 10px; }
   .review-choices .btn { padding-inline: 4px; }
   .review-words { flex: none; justify-content: center; }

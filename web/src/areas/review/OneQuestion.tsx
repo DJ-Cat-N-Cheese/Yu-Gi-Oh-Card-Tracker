@@ -162,7 +162,7 @@ export function OneQuestion({ details, edition, after, onDone, onDiscard, discar
             {words.map(({ label, run }, index) => <Button key={label} busy={answer.busy} onClick={run}>{label} {index < 9 && <kbd>{index + 1}</kbd>}</Button>)}
             {part === "edition" && forAll && (
               <p className="small">
-                Asked once, for all cards here on which it cannot be read. One that looks different is still asked. <Button look="quiet" small onClick={() => edition.setMixed(true)}>Ask for each card</Button>
+                Asked once, for all cards here. One that looks different is still asked. <Button look="quiet" small onClick={() => edition.setMixed(true)}>Ask for each card</Button>
               </p>
             )}
             {part === "edition" && edition.open && edition.mixed && <p className="small"><Button look="quiet" small onClick={() => edition.setMixed(false)}>The same for all cards</Button></p>}

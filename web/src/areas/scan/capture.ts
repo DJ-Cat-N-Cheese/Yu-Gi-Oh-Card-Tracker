@@ -50,7 +50,7 @@ export interface CaptureState {
   /** A card was put down and its first picture is on the way or being read. */
   reading: boolean;
   /** Pictures cannot be sent now; the one that waits is sent again by itself. */
-  stuck: "connection" | Refusal | undefined;
+  stuck: "connection" | "refused" | Refusal | undefined;
   /** Rises with every card that is put down. */
   placement: number;
 }
@@ -212,7 +212,7 @@ export class Capturer {
       if (!accepted) this.refuse();
     } catch (error) {
       if (this.tools.mayPass(error)) return this.later(first, now, "connection");
-      this.sent(first.meta.capture_id, undefined); // refused for good, for example too large: another picture may do
+      this.sent(first.meta.capture_id, "refused"); // for good, for example too large: another picture may do
       this.heard({ capture_id: first.meta.capture_id, state: "done", more: true, after: 0.5 }, now);
     } finally {
       this.sending = false;
@@ -220,7 +220,7 @@ export class Capturer {
     if (this.outbox.length > 0) void this.sendNext(now);
   }
 
-  private sent(id: string, stuck: Refusal | undefined): void {
+  private sent(id: string, stuck: CaptureState["stuck"]): void {
     this.outbox = this.outbox.filter(({ meta }) => meta.capture_id !== id);
     this.change({ stuck });
   }

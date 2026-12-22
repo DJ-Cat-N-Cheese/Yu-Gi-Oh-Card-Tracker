@@ -16,10 +16,12 @@ test("an answer makes the card ready and shows the next question; undo brings it
   await expect(choices(page).first()).toContainText("DS14-EN004");
   await expectNoSidewaysScroll(page);
   await expectAccessible(page);
-  if (isPhone(page)) await choices(page).first().getByRole("button").click();
+  if (isPhone(page)) await choices(page).first().click({ position: { x: 40, y: 40 } }); // the picture counts as well
   else await page.keyboard.press("1");
-  await expect(page.getByRole("heading", { name: "Is it a 1st Edition?" })).toBeVisible();
+  await expect(page.getByRole("heading", { name: "Is it a 1st Edition?" })).toBeInViewport();
   await expect(waiting(page)).toHaveCount(1);
+  await expect(undo(page)).toHaveCSS("opacity", "1");
+  await page.waitForTimeout(400); // the message has faded in
   await expectAccessible(page);
   expect((await items(page)).map(({ state }) => state)).toEqual(["ready", "needs_review"]);
   await undo(page).click();

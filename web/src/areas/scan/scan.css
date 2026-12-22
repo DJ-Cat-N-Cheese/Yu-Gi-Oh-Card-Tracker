@@ -2,6 +2,7 @@
 .scan-page { display: grid; grid-template-columns: minmax(0, 1.75fr) minmax(0, 1fr); align-items: start; gap: 24px 28px; }
 .scan-left, .scan-session, .scan-notes { display: grid; grid-template-columns: minmax(0, 1fr); align-content: start; gap: 14px; min-width: 0; }
 .scan-notes { gap: 10px; }
+.scan-choice { display: flex; flex-wrap: wrap; gap: 8px; }
 .scan-notes > div[role="alert"]:empty, .scan-session > div[role="alert"]:empty, .scan-notes:not(:has(.note)) { display: none; }
 
 /* The camera. Its colours stay the same whatever it shows, so text on it stands on a dark ground. */

@@ -1,7 +1,7 @@
 import "./review.css";
 
 import { keepPreviousData, useQuery, useQueryClient } from "@tanstack/react-query";
-import { useDeferredValue, useEffect, useState } from "react";
+import { useDeferredValue, useEffect, useRef, useState } from "react";
 import { useSearchParams } from "react-router";
 
 import { messageOf } from "../../api/errors";
@@ -116,7 +116,7 @@ export function Component() {
   const ready = session.data?.counts.ready ?? 0;
   return (
     <Page
-      title="Review"
+      title="Review" bare
       intro={question.state === "skipped" ? `${cardsOf(skipped)} skipped. They are not saved until you answer.` : pending > 0 && `${cardsOf(pending)} ${pending === 1 ? "needs" : "need"} a decision.`}
       actions={
         <div className="review-top">
@@ -230,8 +230,13 @@ interface PlaceProps {
 /** The question itself, with what the list knows about it until its choices are there. */
 function QuestionPlace({ id, question, ...rest }: PlaceProps) {
   const details = useQuery(detailsQuery(id));
+  const place = useRef<HTMLElement>(null);
+  useEffect(() => {
+    // On a phone the button that answered the last one stands further down than the next question.
+    if (place.current && place.current.getBoundingClientRect().top < 0) place.current.scrollIntoView({ block: "start" });
+  }, []);
   return (
-    <section className="review-one" aria-label={question.asks.text}>
+    <section ref={place} className="review-one" aria-label={question.asks.text}>
       {details.data ? <OneQuestion details={details.data} {...rest} /> : (
         <>
           <h2 className="review-asks">{question.asks.text}</h2>

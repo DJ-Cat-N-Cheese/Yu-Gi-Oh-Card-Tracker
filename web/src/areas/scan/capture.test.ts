@@ -134,3 +134,13 @@ test("a pause is no reason to count the card that lies there again", async () =>
   await show(0, 20);
   expect(sent).toHaveLength(1);
 });
+
+test("a picture that is refused for good is said, until one is taken", async () => {
+  answers = [new Error("too large")];
+  await show(0);
+  expect(states.at(-1)?.stuck).toBe("refused");
+  now += 1;
+  await show(0);
+  expect(sent.length).toBeGreaterThan(1);
+  expect(states.at(-1)?.stuck).toBeUndefined();
+});

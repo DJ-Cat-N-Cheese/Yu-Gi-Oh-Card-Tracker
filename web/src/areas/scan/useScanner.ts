@@ -21,7 +21,7 @@ async function send(picture: Blob, meta: CaptureMeta) {
   const form = new FormData();
   form.append("frame", picture, "frame.jpg");
   form.append("meta", JSON.stringify(meta));
-  return take(api.POST("/api/v1/scan/captures", { body: { frame: "", meta: "" }, bodySerializer: () => form }));
+  return take(api.POST("/api/v1/scan/captures", { body: form as unknown as { frame: string; meta: string } })); // the client sends a form as it is
 }
 const ask = (id: string): Promise<Heard> => take(api.GET("/api/v1/scan/captures/{capture_id}", { params: { path: { capture_id: id } } }));
 /** Refused for good are only pictures the server cannot use; everything else passes. */

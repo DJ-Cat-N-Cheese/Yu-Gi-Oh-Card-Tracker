@@ -42,6 +42,7 @@ export function cameraLine({ camera, capture, session, problem, latest }: Situat
     return { tone: "warn", text: `${session.camera.name} is scanning`, action: { label: "Scan here", does: "takeOver" } };
   }
   if (capture.stuck === "connection") return { tone: "bad", text: "Connection lost, trying again" };
+  if (capture.stuck === "refused") return { tone: "bad", text: "The pictures are refused. Load this page again." };
   if (session.settings.paused) return { tone: "warn", text: "Paused", action: { label: "Go on", does: "resume" } };
   const waiting = session.counts.waiting_pictures;
   if (session.engine.status === "unavailable" || capture.stuck === "scanner_unavailable") {
