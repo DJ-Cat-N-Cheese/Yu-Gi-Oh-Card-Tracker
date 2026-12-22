@@ -20,6 +20,7 @@ import numpy as np
 from .align import Picture, Placement, outline_shift
 from .catalog import Card, CoreCatalog, NameMatch, Printing, code_language
 from .light import BLUR, Light, measure
+from .rarity import by_likelihood
 from .readers import Line, TextReader
 from .small_print import GlyphNet, PrintEvidence
 
@@ -155,6 +156,20 @@ class ScanSession:
             self._placed = None
         for key in [k for k, placed in self._earlier.items() if placed.id == item_id]:
             self._earlier[key] = None
+
+    def state(self) -> Dict[str, Any]:
+        """The memory of this session, to go on with in another process."""
+        return dict(placed=self._placed, earlier=self._earlier, answered=self._answered)
+
+    def restore(self, state: Dict[str, Any]) -> None:
+        """Go on after ``state``. The catalogue may be newer: cards are looked up again."""
+        self._placed, self._earlier, self._answered = state["placed"], state["earlier"], state["answered"]
+        for placed in [self._placed, *self._earlier.values()]:
+            if placed is None or placed.card is None:
+                continue
+            card = next((self.catalog.by_id[i] for i in placed.card.ids if i in self.catalog.by_id), None)
+            placed.evidence.connect(self.net, card.spellings() if card else {})
+            placed.card = card or placed.card
 
     @staticmethod
     def _upright(image, rotation):
@@ -352,7 +367,7 @@ class ScanSession:
             set_code = Value(options[0] if readable and not unknown else None,
                              "suggested" if readable and not unknown else "unknown", options)
             printings = self._printings(placed, set_code.value) if set_code.value else []
-        rarities = tuple(sorted({p.rarity for p in printings}))
+        rarities = by_likelihood(p.rarity for p in printings)
         if code and len(rarities) == 1:
             rarity = Value(rarities[0], "certain")
         else:

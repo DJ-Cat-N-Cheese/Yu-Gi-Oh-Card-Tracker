@@ -209,6 +209,15 @@ class PrintEvidence:
         self._edition_read = False
         self._absent = 0
 
+    def __getstate__(self):
+        return {**self.__dict__, "_net": None}      # the network is loaded, never sent
+
+    def connect(self, net: Optional[GlyphNet], spellings: Dict[str, str]) -> None:
+        """Go on with this evidence after a restart. Codes new in the catalogue start without any."""
+        self._net, self.spellings = net, spellings
+        lowest = min(self.scores.values(), default=0.)
+        self.scores = {code: self.scores.get(code, lowest) for code in spellings}
+
     def add_whole_read(self, lines: Sequence[Line]) -> None:
         """A code readable in the unstraightened picture counts as one more reading."""
         by_fold: Dict[str, List[str]] = {}

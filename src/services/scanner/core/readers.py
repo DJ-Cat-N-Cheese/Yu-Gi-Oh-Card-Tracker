@@ -168,11 +168,16 @@ class DoctrReader:
 
 
 def create_reader(prefer: Optional[str] = None) -> TextReader:
-    """The best reader of this machine. Raises ReaderUnavailable with a message for the user."""
+    """The reader of this machine. Raises ReaderUnavailable with a message for the user.
+
+    docTR only runs when asked for by name: it downloads model weights whose
+    licence its project does not state.
+    """
     if prefer in (None, "apple_vision") and AppleVisionReader.command():
         return AppleVisionReader()
-    if prefer in (None, "doctr") and DoctrReader.installed():
+    if prefer == "doctr" and DoctrReader.installed():
         return DoctrReader()
     raise ReaderUnavailable(
         "reader_missing",
-        "No text reader is installed. On macOS it is built in; elsewhere install python-doctr to scan cards.")
+        "Scanning needs a text reader, and there is none for this computer yet. On a Mac it is built in. "
+        "Cards can still be added by search, list or import.")

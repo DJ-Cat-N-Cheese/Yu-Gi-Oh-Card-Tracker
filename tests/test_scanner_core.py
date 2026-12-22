@@ -11,6 +11,7 @@ from src.services.scanner.core import readers
 from src.services.scanner.core.align import CARD_H, CARD_W, Picture, outline_shift
 from src.services.scanner.core.catalog import CoreCatalog, code_language, fold
 from src.services.scanner.core.light import measure
+from src.services.scanner.core.rarity import by_likelihood
 from src.services.scanner.core.readers import Line, ReaderUnavailable
 from src.services.scanner.core.session import FrameMeta, ScanSession
 from src.services.scanner.core.small_print import GlyphNet, PrintEvidence, ctc_score
@@ -118,7 +119,7 @@ def test_unclear_rarity_goes_to_review_with_everything_else_filled_in(table):
         events = session.add_frame(photo(cards[10000002]), FrameMeta(name, placement="1"))
     item = items(events)[-1]
     assert (item.state, item.reason, item.rarity.value) == ("needs_review", "rarity", None)
-    assert item.rarity.options == ("Secret Rare", "Ultra Rare")
+    assert item.rarity.options == ("Ultra Rare", "Secret Rare")
     assert (item.set_code.state, item.language.state, item.first_edition.state) == ("certain",) * 3
     assert item.variant_id is None and not events[0].more
 
@@ -467,12 +468,26 @@ def test_a_damaged_network_file_is_not_used(tmp_path):
     assert GlyphNet.load(str(tmp_path)) is None
 
 
+def test_doctr_is_never_started_unasked(monkeypatch):
+    monkeypatch.setattr(readers.AppleVisionReader, "command", staticmethod(lambda: None))
+    monkeypatch.setattr(readers.DoctrReader, "installed", staticmethod(lambda: True))
+    with pytest.raises(ReaderUnavailable):
+        readers.create_reader()
+    assert readers.create_reader("doctr").name == "doctr"
+
+
+def test_likely_rarities_come_first_and_two_spellings_are_one():
+    assert by_likelihood(["Starlight Rare", "Secret Rare", "Unheard-of Rare", "Ultra Rare"]) == (
+        "Ultra Rare", "Secret Rare", "Unheard-of Rare", "Starlight Rare")
+    assert by_likelihood(["PLatinum Secret Rare", "Platinum Secret Rare"]) == ("PLatinum Secret Rare",)
+
+
 def test_a_missing_reader_is_a_clear_message(monkeypatch):
     monkeypatch.setattr(readers.AppleVisionReader, "command", staticmethod(lambda: None))
     monkeypatch.setattr(readers.DoctrReader, "installed", staticmethod(lambda: False))
     with pytest.raises(ReaderUnavailable) as error:
         readers.create_reader()
-    assert error.value.code == "reader_missing" and "install" in str(error.value)
+    assert error.value.code == "reader_missing" and "Mac" in str(error.value)
 
 
 def test_reader_process_that_dies_is_restarted(tmp_path, monkeypatch):
