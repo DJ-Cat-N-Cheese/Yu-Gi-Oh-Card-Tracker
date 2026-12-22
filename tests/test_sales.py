@@ -56,11 +56,11 @@ def test_the_stack_is_only_chosen_by_itself_if_there_is_one_choice(world, owned,
 
 
 @pytest.mark.parametrize("given, status, says", [
-    (sale(4, stack(4, "Box A")), 409, "only 3 of 4"), (sale(1, stack(1, "Box C")), 409, "only 0 of 1"),
+    (sale(4, stack(4, "Box A")), 409, "only 3 of 4 copies are in 'main', Box A, now"), (sale(1, stack(1, "Box C")), 409, "only 0 of 1"),
     (sale(1, stack(2, "Box A")), 422, "more copies chosen"), (sale(1, stack(1, "Box A", 7)), 422, "Line 7"),
     (sale(1, stack(1, "Box A"), item=card(1, region="DE").item()), 409, "only 0 of 1"),
     ({**sale(1, stack(1, "Box A")), "type": "buy"}, 422, "No card"),
-    ({**sale(1, stack(1, "Box A")), "apply_to": {"collection": "gone.json", "entries": []}}, 409, "does not exist")])
+    ({**sale(1, stack(1, "Box A")), "apply_to": {"collection": "gone.json", "entries": []}}, 409, "collection 'gone' does not exist any more. Nothing was saved")])
 def test_what_does_not_fit_changes_nothing(world, owned, api, given, status, says):  # noqa: F811
     answer = api("POST", "/ledger/transactions", given)
     assert answer.status_code == status and says in answer.text

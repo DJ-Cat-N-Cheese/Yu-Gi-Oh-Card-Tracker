@@ -64,7 +64,10 @@ jobs:
       matrix:
         browser: [chromium, webkit]
         width: [390, 1440]
-        part: [1, 2, 3, 4]
+        part: [1, 2, 3, 4, 5]
+        exclude:  # WebKit is slower and gets one part more
+          - browser: chromium
+            part: 5
 
     steps:
       - name: Checkout repository
@@ -118,7 +121,7 @@ jobs:
           key: playwright-${{ matrix.browser }}-${{ runner.os }}-${{ hashFiles('web/package-lock.json') }}
 
       - name: Browser tests
-        run: npm run e2e -- --project=${{ matrix.browser }}-${{ matrix.width }} --shard=${{ matrix.part }}/4 --workers=3
+        run: npm run e2e -- --project=${{ matrix.browser }}-${{ matrix.width }} --shard=${{ matrix.part }}/${{ matrix.browser == 'webkit' && 5 || 4 }} --workers=3
         env:
           PYTHON: python
 

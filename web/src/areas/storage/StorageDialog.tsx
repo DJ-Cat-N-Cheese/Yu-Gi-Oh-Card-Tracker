@@ -5,6 +5,7 @@ import { api, take } from "../../api/client";
 import { storagePhoto } from "../../data/addresses";
 import { ApiError } from "../../api/errors";
 import { type CollectionChange, takeChange, useCollectionChange } from "../../data/collectionChange";
+import { useFormCollection } from "../../data/openCollection";
 import type { Storage } from "../../data/storages";
 import { fold } from "../../data/text";
 import { sayDone } from "../../data/undo";
@@ -51,8 +52,9 @@ export function StorageDialog({ open, onClose, storage, ...rest }: StorageDialog
 }
 
 const whole = (most: number) => (text: string) => (/^\d+$/.test(text.trim()) && Number(text) >= 1 && Number(text) <= most ? undefined : `Enter a number from 1 to ${most}`);
-function StorageForm({ storage: now, start = "", file, names, sections: used = [], onClose, onSaved }: Omit<StorageDialogProps, "open">) {
+function StorageForm({ storage: now, start = "", file: opened, names, sections: used = [], onClose, onSaved }: Omit<StorageDialogProps, "open">) {
   const client = useQueryClient();
+  const file = useFormCollection(opened).file!;
   const [storage, setStorage] = useState(now); // what the form started with
   const [revisions] = useState(() => new Map<string, string>());
   const name = useField(storage?.name ?? start, (text) => {
