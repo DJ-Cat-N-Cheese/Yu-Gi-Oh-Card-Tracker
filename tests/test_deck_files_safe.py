@@ -35,7 +35,8 @@ def test_deleting_a_folder_touches_only_decks(client, env, mode):  # noqa: F811
     (folder / "scans").mkdir()
     (folder / "scans" / "photo.jpg").write_bytes(b"picture")
     (folder / "rules.txt").write_text("house rules")
-    assert client.request("DELETE", f"{API}/deck-folders", params={"path": "Casual", "mode": mode}).status_code == 200
+    answer = client.request("DELETE", f"{API}/deck-folders", params={"path": "Casual", "mode": mode}).json()
+    assert answer["left"] == ["rules.txt", "scans/photo.jpg"]
     assert (folder / "scans" / "photo.jpg").read_bytes() == b"picture"
     assert (folder / "rules.txt").read_text() == "house rules"
     assert not (folder / "Empty after").exists()
