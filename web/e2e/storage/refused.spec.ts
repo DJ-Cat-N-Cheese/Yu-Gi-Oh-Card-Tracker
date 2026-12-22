@@ -26,4 +26,5 @@ test("a refused move goes back, also when another one waits and another device h
   release();
   await expect.poll(async () => (await places(page, file)).map((one) => one.split(" ").at(-2)).toSorted()).toEqual(["-", "P1-S1", "P1-S8"]);
   await expect.poll(() => seen(page)).toEqual(["P1-S1", "P1-S8"]);
+  await expect(page.getByText(/^.+: Not saved\. Somebody else has this card/).first()).toBeVisible(); // which of the two
 });
