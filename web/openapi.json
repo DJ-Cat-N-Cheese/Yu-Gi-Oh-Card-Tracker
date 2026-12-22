@@ -9799,9 +9799,11 @@
                     "added",
                     "removed",
                     "moved",
+                    "changed",
                     "bought",
                     "sold",
                     "opened",
+                    "banlists",
                     "decks",
                     "updates"
                   ],
@@ -9861,6 +9863,22 @@
               "default": 40,
               "title": "Limit"
             }
+          },
+          {
+            "name": "view",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "enum": [
+                "everything",
+                "cards"
+              ],
+              "type": "string",
+              "description": "cards: only what is about cards and ban lists, if no ``kind`` is given; ``hidden`` counts the rest",
+              "default": "everything",
+              "title": "View"
+            },
+            "description": "cards: only what is about cards and ban lists, if no ``kind`` is given; ``hidden`` counts the rest"
           }
         ],
         "responses": {
@@ -9903,7 +9921,7 @@
           "history"
         ],
         "summary": "Get Event",
-        "description": "One event with up to 500 of its cards, and whether it can be undone.",
+        "description": "One event with its cards, what happened to each of their copies, and whether it can be undone.",
         "operationId": "get_event_api_v1_history_events__event_id__get",
         "security": [
           {
@@ -46003,6 +46021,22 @@
             "type": "integer",
             "title": "Copies",
             "description": "Copies that were touched"
+          },
+          "added": {
+            "type": "integer",
+            "title": "Added"
+          },
+          "removed": {
+            "type": "integer",
+            "title": "Removed"
+          },
+          "moved": {
+            "type": "integer",
+            "title": "Moved"
+          },
+          "changed": {
+            "type": "integer",
+            "title": "Changed"
           }
         },
         "type": "object",
@@ -46010,9 +46044,108 @@
           "card_id",
           "name",
           "change",
-          "copies"
+          "copies",
+          "added",
+          "removed",
+          "moved",
+          "changed"
         ],
         "title": "EventCard"
+      },
+      "EventCopy": {
+        "properties": {
+          "set_code": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Set Code"
+          },
+          "rarity": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Rarity"
+          },
+          "image_id": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Image Id"
+          },
+          "condition": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Condition"
+          },
+          "language": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Language"
+          },
+          "first_edition": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "First Edition"
+          },
+          "storage": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Storage"
+          },
+          "position": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Position"
+          }
+        },
+        "type": "object",
+        "title": "EventCopy",
+        "description": "How copies are. null: not known, or for a storage none."
       },
       "EventDeal": {
         "properties": {
@@ -46072,6 +46205,146 @@
           "pictures"
         ],
         "title": "EventDeck"
+      },
+      "EventLine": {
+        "properties": {
+          "set_code": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Set Code"
+          },
+          "rarity": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Rarity"
+          },
+          "image_id": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Image Id"
+          },
+          "condition": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Condition"
+          },
+          "language": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Language"
+          },
+          "first_edition": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "First Edition"
+          },
+          "storage": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Storage"
+          },
+          "position": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Position"
+          },
+          "kind": {
+            "type": "string",
+            "enum": [
+              "added",
+              "removed",
+              "moved",
+              "changed"
+            ],
+            "title": "Kind"
+          },
+          "copies": {
+            "type": "integer",
+            "title": "Copies"
+          },
+          "card_id": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Card Id"
+          },
+          "name": {
+            "type": "string",
+            "title": "Name"
+          },
+          "before": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/EventCopy"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "How moved and changed copies were; null: not known"
+          }
+        },
+        "type": "object",
+        "required": [
+          "kind",
+          "copies",
+          "name"
+        ],
+        "title": "EventLine",
+        "description": "What happened to copies of one stack."
       },
       "EventOperation": {
         "properties": {
@@ -46191,6 +46464,33 @@
           "possible"
         ],
         "title": "EventUndo"
+      },
+      "EventsHidden": {
+        "properties": {
+          "updates": {
+            "type": "integer",
+            "title": "Updates",
+            "default": 0
+          },
+          "decks": {
+            "type": "integer",
+            "title": "Decks",
+            "default": 0
+          },
+          "settings": {
+            "type": "integer",
+            "title": "Settings",
+            "default": 0
+          },
+          "other": {
+            "type": "integer",
+            "title": "Other",
+            "default": 0
+          }
+        },
+        "type": "object",
+        "title": "EventsHidden",
+        "description": "Events that ``view=cards`` left out of this page."
       },
       "ExactPrinting": {
         "properties": {
@@ -47190,6 +47490,7 @@
               "storage",
               "deck",
               "money",
+              "banlist",
               "update",
               "settings",
               "other"
@@ -47283,13 +47584,23 @@
             "type": "integer",
             "title": "Moved"
           },
+          "changed": {
+            "type": "integer",
+            "title": "Changed",
+            "description": "Copies with another condition, edition, language or printing"
+          },
+          "ban_cards": {
+            "type": "integer",
+            "title": "Ban Cards",
+            "description": "Cards that changed on ban lists"
+          },
           "cards": {
             "items": {
               "$ref": "#/components/schemas/EventCard"
             },
             "type": "array",
             "title": "Cards",
-            "description": "The first ones; all in GET /history/events/{id}"
+            "description": "The first ones of each kind; all in GET /history/events/{id}"
           },
           "card_count": {
             "type": "integer",
@@ -47342,6 +47653,8 @@
           "added",
           "removed",
           "moved",
+          "changed",
+          "ban_cards",
           "cards",
           "card_count",
           "summary",
@@ -47382,6 +47695,7 @@
               "storage",
               "deck",
               "money",
+              "banlist",
               "update",
               "settings",
               "other"
@@ -47475,13 +47789,23 @@
             "type": "integer",
             "title": "Moved"
           },
+          "changed": {
+            "type": "integer",
+            "title": "Changed",
+            "description": "Copies with another condition, edition, language or printing"
+          },
+          "ban_cards": {
+            "type": "integer",
+            "title": "Ban Cards",
+            "description": "Cards that changed on ban lists"
+          },
           "cards": {
             "items": {
               "$ref": "#/components/schemas/EventCard"
             },
             "type": "array",
             "title": "Cards",
-            "description": "The first ones; all in GET /history/events/{id}"
+            "description": "The first ones of each kind; all in GET /history/events/{id}"
           },
           "card_count": {
             "type": "integer",
@@ -47512,6 +47836,14 @@
             "type": "boolean",
             "title": "Undone"
           },
+          "lines": {
+            "items": {
+              "$ref": "#/components/schemas/EventLine"
+            },
+            "type": "array",
+            "title": "Lines",
+            "description": "Added, removed, moved and changed copies in this order, up to 500 lines of each"
+          },
           "undo": {
             "$ref": "#/components/schemas/EventUndo"
           }
@@ -47537,12 +47869,15 @@
           "added",
           "removed",
           "moved",
+          "changed",
+          "ban_cards",
           "cards",
           "card_count",
           "summary",
           "operation",
           "entries",
           "undone",
+          "lines",
           "undo"
         ],
         "title": "HistoryEventDetail"
@@ -47555,6 +47890,9 @@
             },
             "type": "array",
             "title": "Events"
+          },
+          "hidden": {
+            "$ref": "#/components/schemas/EventsHidden"
           },
           "next": {
             "anyOf": [
@@ -47572,6 +47910,7 @@
         "type": "object",
         "required": [
           "events",
+          "hidden",
           "next"
         ],
         "title": "HistoryEvents"

@@ -2066,7 +2066,7 @@ export interface paths {
         };
         /**
          * Get Event
-         * @description One event with up to 500 of its cards, and whether it can be undone.
+         * @description One event with its cards, what happened to each of their copies, and whether it can be undone.
          */
         get: operations["get_event_api_v1_history_events__event_id__get"];
         put?: never;
@@ -12039,6 +12039,36 @@ export interface components {
              * @description Copies that were touched
              */
             copies: number;
+            /** Added */
+            added: number;
+            /** Removed */
+            removed: number;
+            /** Moved */
+            moved: number;
+            /** Changed */
+            changed: number;
+        };
+        /**
+         * EventCopy
+         * @description How copies are. null: not known, or for a storage none.
+         */
+        EventCopy: {
+            /** Set Code */
+            set_code?: string | null;
+            /** Rarity */
+            rarity?: string | null;
+            /** Image Id */
+            image_id?: number | null;
+            /** Condition */
+            condition?: string | null;
+            /** Language */
+            language?: string | null;
+            /** First Edition */
+            first_edition?: boolean | null;
+            /** Storage */
+            storage?: string | null;
+            /** Position */
+            position?: string | null;
         };
         /**
          * EventDeal
@@ -12066,6 +12096,41 @@ export interface components {
              * @description The cards that stand for it as it was then, its cover first
              */
             pictures: number[];
+        };
+        /**
+         * EventLine
+         * @description What happened to copies of one stack.
+         */
+        EventLine: {
+            /** Set Code */
+            set_code?: string | null;
+            /** Rarity */
+            rarity?: string | null;
+            /** Image Id */
+            image_id?: number | null;
+            /** Condition */
+            condition?: string | null;
+            /** Language */
+            language?: string | null;
+            /** First Edition */
+            first_edition?: boolean | null;
+            /** Storage */
+            storage?: string | null;
+            /** Position */
+            position?: string | null;
+            /**
+             * Kind
+             * @enum {string}
+             */
+            kind: "added" | "removed" | "moved" | "changed";
+            /** Copies */
+            copies: number;
+            /** Card Id */
+            card_id?: number | null;
+            /** Name */
+            name: string;
+            /** @description How moved and changed copies were; null: not known */
+            before?: components["schemas"]["EventCopy"] | null;
         };
         /** EventOperation */
         EventOperation: {
@@ -12116,6 +12181,32 @@ export interface components {
             decks?: string[];
             /** @description For POST /decks/{filename}/suggestions/{id}/undo */
             suggestion?: components["schemas"]["EventSuggestion"] | null;
+        };
+        /**
+         * EventsHidden
+         * @description Events that ``view=cards`` left out of this page.
+         */
+        EventsHidden: {
+            /**
+             * Updates
+             * @default 0
+             */
+            updates: number;
+            /**
+             * Decks
+             * @default 0
+             */
+            decks: number;
+            /**
+             * Settings
+             * @default 0
+             */
+            settings: number;
+            /**
+             * Other
+             * @default 0
+             */
+            other: number;
         };
         /**
          * ExactPrinting
@@ -12551,7 +12642,7 @@ export interface components {
              * Kind
              * @enum {string}
              */
-            kind: "undo" | "opened" | "bought" | "sold" | "collection" | "added" | "removed" | "moved" | "edited" | "storage" | "deck" | "money" | "update" | "settings" | "other";
+            kind: "undo" | "opened" | "bought" | "sold" | "collection" | "added" | "removed" | "moved" | "edited" | "storage" | "deck" | "money" | "banlist" | "update" | "settings" | "other";
             /** Source */
             source: string;
             /** Via */
@@ -12600,8 +12691,18 @@ export interface components {
             /** Moved */
             moved: number;
             /**
+             * Changed
+             * @description Copies with another condition, edition, language or printing
+             */
+            changed: number;
+            /**
+             * Ban Cards
+             * @description Cards that changed on ban lists
+             */
+            ban_cards: number;
+            /**
              * Cards
-             * @description The first ones; all in GET /history/events/{id}
+             * @description The first ones of each kind; all in GET /history/events/{id}
              */
             cards: components["schemas"]["EventCard"][];
             /**
@@ -12636,7 +12737,7 @@ export interface components {
              * Kind
              * @enum {string}
              */
-            kind: "undo" | "opened" | "bought" | "sold" | "collection" | "added" | "removed" | "moved" | "edited" | "storage" | "deck" | "money" | "update" | "settings" | "other";
+            kind: "undo" | "opened" | "bought" | "sold" | "collection" | "added" | "removed" | "moved" | "edited" | "storage" | "deck" | "money" | "banlist" | "update" | "settings" | "other";
             /** Source */
             source: string;
             /** Via */
@@ -12685,8 +12786,18 @@ export interface components {
             /** Moved */
             moved: number;
             /**
+             * Changed
+             * @description Copies with another condition, edition, language or printing
+             */
+            changed: number;
+            /**
+             * Ban Cards
+             * @description Cards that changed on ban lists
+             */
+            ban_cards: number;
+            /**
              * Cards
-             * @description The first ones; all in GET /history/events/{id}
+             * @description The first ones of each kind; all in GET /history/events/{id}
              */
             cards: components["schemas"]["EventCard"][];
             /**
@@ -12705,12 +12816,18 @@ export interface components {
             entries: number;
             /** Undone */
             undone: boolean;
+            /**
+             * Lines
+             * @description Added, removed, moved and changed copies in this order, up to 500 lines of each
+             */
+            lines: components["schemas"]["EventLine"][];
             undo: components["schemas"]["EventUndo"];
         };
         /** HistoryEvents */
         HistoryEvents: {
             /** Events */
             events: components["schemas"]["HistoryEvent"][];
+            hidden: components["schemas"]["EventsHidden"];
             /**
              * Next
              * @description ``before`` for the next page; null: that was all
@@ -28353,12 +28470,14 @@ export interface operations {
     list_events_api_v1_history_events_get: {
         parameters: {
             query?: {
-                kind?: ("added" | "removed" | "moved" | "bought" | "sold" | "opened" | "decks" | "updates") | null;
+                kind?: ("added" | "removed" | "moved" | "changed" | "bought" | "sold" | "opened" | "banlists" | "decks" | "updates") | null;
                 /** @description Leaves out what only concerns other collections */
                 collection?: string | null;
                 /** @description ``next`` of the page before */
                 before?: string | null;
                 limit?: number;
+                /** @description cards: only what is about cards and ban lists, if no ``kind`` is given; ``hidden`` counts the rest */
+                view?: "everything" | "cards";
             };
             header?: never;
             path?: never;
