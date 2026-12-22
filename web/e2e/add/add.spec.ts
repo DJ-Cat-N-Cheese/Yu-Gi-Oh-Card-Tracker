@@ -449,6 +449,33 @@ test("quick presses on the minus after the last copy do not add one", async ({ p
   await expect.poll(async () => (await places(page, file)).length).toBe(1);
 });
 
+test("with a finger no hint lies over the cards, and the list opens without a keyboard", async ({ page }) => {
+  test.skip(page.viewportSize()!.width >= 700, "a phone");
+  const [copy, other] = await demoCopies(page, 2);
+  const file = await stored(page, "Finger", [], [{ copy: { ...copy!, quantity: 3 }, storage: null }, { copy: other!, storage: null }]);
+  await openSignedIn(page, "/add?owned=owned");
+  const tile = tileOf(page, copy!.set_code);
+  const hint = page.locator(".tip");
+  await tile.getByRole("button", { name: /^Remove one / }).tap();
+  await expect.poll(async () => (await places(page, file)).filter((one) => one.endsWith("x2")).length).toBe(1);
+  await page.waitForTimeout(700); // longer than a hint waits
+  await expect(hint).toHaveCount(0);
+  await tile.locator(".tile-open").tap();
+  await expect.poll(async () => (await places(page, file)).filter((one) => one.endsWith("x3")).length).toBe(1);
+  await page.waitForTimeout(700);
+  await expect(hint).toHaveCount(0);
+  await tile.getByRole("button", { name: /^Remove one / }).tap();
+  await button(page, /^Changed /).tap();
+  await expect(dialog(page, "Changed now")).toBeVisible();
+  await page.waitForTimeout(700);
+  expect(await page.evaluate(() => document.activeElement?.matches("input, select, textarea"))).toBe(false);
+  await expect(hint).toHaveCount(0);
+  await dialog(page, "Changed now").getByRole("button", { name: "Done" }).tap();
+  await expect(dialog(page, "Changed now")).toBeHidden();
+  await page.waitForTimeout(700);
+  await expect(hint).toHaveCount(0);
+});
+
 test("several kinds of a card, none like the new copies: the app asks which one goes, once", async ({ page }) => {
   const [copy] = await demoCopies(page, 1);
   const file = await stored(page, "Which", [{ name: "Blue" }], [
