@@ -5,10 +5,13 @@ import { useDeferredValue, useMemo, useState } from "react";
 import { useSearchParams } from "react-router";
 
 import { messageOf } from "../../api/errors";
+import { cardAddress, cardPicture } from "../../data/addresses";
 import { textsQuery } from "../../data/catalog";
+import { useChoice } from "../../data/choice";
 import { FILTER_LABELS } from "../../data/query/filter";
-import { cardsOf, type Item, itemsQuery, type ScanSession, sessionQuery, useScanNews } from "../../data/scan";
+import { cardsOf, type Item, itemsQuery, rarityOf, type ScanSession, sessionQuery, useScanNews } from "../../data/scan";
 import { Button, ButtonLink } from "../../ui/Button";
+import { CardTile } from "../../ui/CardTile";
 import { Chip, Chips, FilterChip } from "../../ui/Chip";
 import { Dialog } from "../../ui/Dialog";
 import { SearchInput, Select } from "../../ui/Field";
@@ -19,20 +22,28 @@ import { MenuButton, type MenuEntry } from "../../ui/Menu";
 import { NotSavedNote } from "../../ui/NotSavedNote";
 import { Empty, Page } from "../../ui/Page";
 import { Price } from "../../ui/Price";
+import { RangeField } from "../../ui/RangeField";
 import { Row } from "../../ui/Row";
+import { Segmented } from "../../ui/Segmented";
 import { SelectionBar } from "../../ui/SelectionBar";
-import { VirtualList } from "../../ui/Virtual";
+import { VirtualList, VirtualWall } from "../../ui/Virtual";
 import { priceOf, seen, useClear, useSave, useItemsChange, useOneMore, useTakeOut } from "./data";
 import { exportSession } from "./export";
 import { FromDialog } from "./FromDialog";
 import { ChangeDialog } from "./ItemDialog";
 import { ItemDoubt, ItemMarks, ItemPrinting, ItemProduct, ItemThumb, itemWords } from "./ItemRow";
-import { canSayFrom, doubtOf, type Facet, type FacetOption, FACETS, type Group, isUncertain, type ListQuestion, listed, type Order, orderIn, ORDERS, optionsOf, rememberOrder, valueOf } from "./list";
+import { byPack, canSayFrom, doubtOf, type Facet, type FacetOption, FACETS, type Group, isUncertain, type ListQuestion, listed, type Order, orderIn, ORDERS, optionsOf, packName, type RangeName, RANGES, rangesIn, rangeText, rangeWords, rememberOrder, valueOf } from "./list";
+import { rightClick } from "./rightClick";
 import { SaveCards } from "./SaveCards";
 import { type Target, useTarget } from "./useTarget";
 
 /** Always there; every other filter gets a chip once it is set. */
 const CHIPS: readonly Facet[] = ["rarities", "sets"];
+const LOOKS = ["tiles", "list"] as const;
+/** Where the sliders end; more can be typed. */
+const ENDS: Record<RangeName, { min: number; max: number; step?: number }> = {
+  level: { min: 0, max: 13 }, attack: { min: 0, max: 5000, step: 100 }, defense: { min: 0, max: 5000, step: 100 }, price: { min: 0, max: 200 }, copies: { min: 1, max: 20 },
+};
 
 export function Component() {
   useScanNews();
@@ -64,6 +75,7 @@ function useListQuestion() {
       order: orderIn(params.get("sort")),
       uncertain: params.has("uncertain"),
       facets: Object.fromEntries(FACETS.flatMap((name) => (params.get(name) ? [[name, params.get(name)!]] : []))),
+      ranges: rangesIn(params),
     };
   }, [params, wanted]);
   const put = (changes: Record<string, string | undefined>) =>
@@ -83,7 +95,7 @@ function useListQuestion() {
     },
     clear: () => {
       setText("");
-      put(Object.fromEntries([...FACETS, "q", "uncertain"].map((name) => [name, undefined])));
+      put(Object.fromEntries([...FACETS, ...RANGES, "q", "uncertain"].map((name) => [name, undefined])));
     },
   };
 }
@@ -95,30 +107,44 @@ function All({ save, session, items, target }: { save: ReturnType<typeof useSave
   const [changing, setChanging] = useState<readonly Item[]>();
   const [asking, setAsking] = useState<readonly Item[]>();
   const takeOut = useTakeOut();
+  const [look, setLook] = useChoice("scan.look", "tiles", LOOKS);
+  const [inPacks, setInPacks] = useChoice("scan.packs", true);
+  const [selecting, setSelecting] = useState(false);
   const [ticked, setTicked] = useState<ReadonlySet<string>>(new Set());
   // Only once somebody searches: they are the largest part of the catalog.
   const { data: texts } = useQuery({ ...textsQuery(library?.version ?? ""), enabled: library !== undefined && question.text.trim() !== "" });
-  const groups = useMemo(() => listed(items, question, library, texts?.text), [items, library, question, texts]);
+  const groups = useMemo(() => listed(items, question, library, texts?.text, (item) => priceOf(library, item)), [items, library, question, texts]);
   const options = useMemo(() => optionsOf(items, library), [items, library]);
   const ready = useMemo(() => items.filter(({ state }) => state === "ready"), [items]);
   const value = useMemo(() => valueOf(ready, (item) => priceOf(library, item)), [ready, library]);
+  const stopSelecting = () => {
+    setTicked(new Set());
+    setSelecting(false);
+  };
   const clear = useClear();
-  const change = useItemsChange(() => setTicked(new Set()));
+  const change = useItemsChange(() => stopSelecting());
   const copy = useOneMore();
   const byId = useMemo(() => new Map(items.map((item) => [item.id, item])), [items]);
   const chosen = [...ticked].flatMap((id) => byId.get(id) ?? []);
   const shown = groups.reduce((sum, group) => sum + group.items.length, 0);
   const uncertain = items.filter(isUncertain).length;
-  const isFiltered = question.text.trim() !== "" || question.uncertain || Object.keys(question.facets).length > 0;
+  const { ranges = {} } = question;
+  const packs = useMemo(() => byPack(groups), [groups]);
+  const isFiltered = Object.keys(ranges).length > 0 || question.text.trim() !== "" || question.uncertain || Object.keys(question.facets).length > 0;
   const saved = items.filter(({ filed }) => filed).length;
   const remove = (gone: readonly Item[]) => (gone[0]?.filed ? takeOut.run(gone[0]) : change.run({ action: "remove", items: seen(gone) }));
+  const remove1 = ({ items: [first] }: Group) => () => remove([first!]);
+  const select = (next: ReadonlySet<string>) => {
+    setTicked(next);
+    if (next.size > 0) setSelecting(true);
+  };
   const tick = (group: Group, on: boolean) => {
     const next = new Set(ticked);
     for (const { id } of group.items) {
       if (on) next.add(id);
       else next.delete(id);
     }
-    setTicked(next);
+    select(next);
   };
   const entriesOf = ({ items: [first, ...rest] }: Group): MenuEntry[] => {
     const all = [first!, ...rest];
@@ -134,6 +160,44 @@ function All({ save, session, items, target }: { save: ReturnType<typeof useSave
       ...(many ? [{ label: `Remove all ${all.length}`, icon: "trash" as const, danger: true, onSelect: () => remove(all) }] : []),
     ];
   };
+
+  const row = (group: Group, inPack: boolean) => {
+    const item = group.items[0]!;
+    const name = item.name ?? "Not recognized";
+    const count = group.items.length;
+    return (
+      <Row
+        key={group.key} before={<ItemThumb item={item} />} tip={itemWords(item)} mouse={rightClick(remove1(group))}
+        title={<>{name}{count > 1 && <span className="scan-times"> ×{count}</span>}</>}
+        onOpen={() => setChanging([item])}
+        detail={<><ItemPrinting item={item} library={library} /> <ItemMarks item={item} library={library} place={!item.filed} /> <ItemProduct item={item} inPack={inPack} onChange={() => setAsking(group.items)} /></>}
+        select={{ name, checked: group.items.every(({ id }) => ticked.has(id)), onChange: (on) => tick(group, on) }}
+        figure={doubtOf(item) ? <ItemDoubt item={item} /> : <Price price={priceOf(library, item)} narrow />}
+        actions={<MenuButton label={`More for ${name}`} entries={entriesOf(group)} />}
+      />
+    );
+  };
+  const tile = (group: Group, index: number) => {
+    const item = group.items[0]!;
+    const name = item.name ?? "Not recognized";
+    const doubt = doubtOf(item);
+    const rarity = doubt ? undefined : rarityOf(library, item.rarity);
+    const code = doubt?.[0] ?? item.set_code;
+    return (
+      <CardTile
+        key={group.key} name={name} count={group.items.length} first={index < 14} showPrice={!doubt} price={priceOf(library, item)}
+        to={item.card_id === null ? `/review?card=${item.id}` : cardAddress(item.card_id)}
+        picture={item.image_id === null ? (item.card_url ?? undefined) : cardPicture(item.image_id)}
+        {...(rarity && { rarity })} {...(code && { code })}
+        press={{ label: `Look at ${name}${doubt ? `, ${doubt[0]}` : ""}`, run: () => setChanging([item]) }}
+        select={selecting ? { checked: group.items.every(({ id }) => ticked.has(id)), onChange: (on) => tick(group, on) } : undefined}
+        onHold={() => tick(group, true)} drag={rightClick(remove1(group))}
+      />
+    );
+  };
+  const list = (id: string, label: string, some: readonly Group[], inPack: boolean) => (look === "tiles"
+    ? <VirtualWall id={id} label={label} count={some.length} render={(index) => tile(some[index]!, index)} />
+    : <VirtualList id={id} label={label} count={some.length} render={(index) => row(some[index]!, inPack)} />);
 
   return (
     <Page
@@ -162,11 +226,16 @@ function All({ save, session, items, target }: { save: ReturnType<typeof useSave
               onOpen={() => setFiltering(true)} onClear={() => put({ [name]: undefined })}
             />
           ))}
+          {RANGES.flatMap((name) => (ranges[name] ? <FilterChip key={name} label={FILTER_LABELS[name]} value={`${FILTER_LABELS[name]} ${rangeWords(ranges[name])}`} onOpen={() => setFiltering(true)} onClear={() => put({ [name]: undefined })} /> : []))}
           <Button look="quiet" small aria-haspopup="dialog" onClick={() => setFiltering(true)}><Icon name="filter" />All filters</Button>
         </Chips>
-        <MenuButton label={`Sort: ${ORDERS[question.order]}`} entries={(Object.keys(ORDERS) as Order[]).map((name) => ({ label: ORDERS[name], checked: name === question.order, onSelect: () => { rememberOrder(name); put({ sort: name }); } }))}>
+        <MenuButton label={`Sort: ${ORDERS[question.order]}`} entries={[
+          ...(Object.keys(ORDERS) as Order[]).map((name) => ({ label: ORDERS[name], checked: name === question.order, onSelect: () => { rememberOrder(name); put({ sort: name }); } })),
+          ...(packs ? ["line" as const, { label: "Pack by pack", checked: inPacks, onSelect: () => setInPacks(!inPacks) }] : []),
+        ]}>
           <Icon name="sort" /><span className="scan-wide">{ORDERS[question.order]}</span>
         </MenuButton>
+        <Segmented label="Look" value={look} onChange={setLook} options={[{ value: "tiles", label: <><Icon name="cards" /><span className="sr">Pictures</span></> }, { value: "list", label: <><Icon name="list" /><span className="sr">List</span></> }]} />
       </div>
       <div className="scan-notes">
         <NotSavedNote change={change} />
@@ -177,46 +246,43 @@ function All({ save, session, items, target }: { save: ReturnType<typeof useSave
       {groups.length === 0 ? <Empty icon="search" title="No card matches" action={<Button onClick={clearFilters}>Clear filters</Button>} /> : (
         <>
           <div className="scan-select">
-            <Button look="quiet" small onClick={() => setTicked(new Set(groups.flatMap((group) => group.items.map(({ id }) => id))))}>Select all {shown}</Button>
+            {look === "tiles" && <Button look="quiet" small aria-pressed={selecting} onClick={() => (selecting ? stopSelecting() : setSelecting(true))}>{selecting ? "Done" : "Select"}</Button>}
+            <Button look="quiet" small onClick={() => select(new Set(groups.flatMap((group) => group.items.map(({ id }) => id))))}>Select all {shown}</Button>
             {isFiltered && <span className="small" role="status">{shown} of {cardsOf(items.length)}</span>}
           </div>
-          <div className="scan-all"><VirtualList
-            id="scan-session" label="Scanned cards" count={groups.length}
-            render={(index) => {
-              const group = groups[index]!;
-              const item = group.items[0]!;
-              const name = item.name ?? "Not recognized";
-              const count = group.items.length;
-              return (
-                <Row
-                  key={group.key} before={<ItemThumb item={item} />} tip={itemWords(item)}
-                  title={<>{name}{count > 1 && <span className="scan-times"> ×{count}</span>}</>}
-                  onOpen={() => setChanging([item])}
-                  detail={<><ItemPrinting item={item} library={library} /> <ItemMarks item={item} library={library} place={!item.filed} /> <ItemProduct item={item} /></>}
-                  select={{ name, checked: group.items.every(({ id }) => ticked.has(id)), onChange: (on) => tick(group, on) }}
-                  figure={doubtOf(item) ? <ItemDoubt item={item} /> : <Price price={priceOf(library, item)} narrow />}
-                  actions={<MenuButton label={`More for ${name}`} entries={entriesOf(group)} />}
-                />
-              );
-            }}
-          /></div>
+          <div className="scan-all">
+            {packs && inPacks ? (
+              <div className="scan-packs">
+                {packs.map((pack) => {
+                  const cards = pack.groups.reduce((sum, group) => sum + group.items.length, 0);
+                  const label = [packName(pack), pack.name].filter(Boolean).join(", ");
+                  return (
+                    <section key={pack.key} className="scan-pack" aria-label={label}>
+                      <h3>{packName(pack)} <small>{[pack.name, cardsOf(cards)].filter(Boolean).join(" · ")}</small></h3>
+                      {list(`scan-session ${pack.key}`, label, pack.groups, true)}
+                    </section>
+                  );
+                })}
+              </div>
+            ) : list("scan-session", "Scanned cards", groups, false)}
+          </div>
         </>
       )}
-      <SelectionBar count={chosen.length} onClear={() => setTicked(new Set())}>
+      <SelectionBar count={chosen.length} onClear={stopSelecting}>
         {chosen.every(canSayFrom) && <Button onClick={() => setAsking(chosen)}>From product</Button>}
         {!chosen.some(({ filed }) => filed) && <><Button onClick={() => setChanging(chosen)}>Change</Button><Button look="danger" busy={change.busy} onClick={() => remove(chosen)}>Remove</Button></>}
       </SelectionBar>
       {chosen.length === 0 && <div className="scan-all-save"><SaveCards save={save} session={session} ready={ready} target={target} /></div>}
-      <ChangeDialog items={changing} library={library} onClose={() => setChanging(undefined)} onDone={() => setTicked(new Set())} />
-      <FromDialog items={asking} onClose={() => setAsking(undefined)} onDone={() => setTicked(new Set())} />
+      <ChangeDialog items={changing} library={library} onClose={() => setChanging(undefined)} onDone={stopSelecting} />
+      <FromDialog items={asking} onClose={() => setAsking(undefined)} onDone={stopSelecting} />
       <Dialog open={filtering} onClose={() => setFiltering(false)} title="Filters" actions={<><Button onClick={clearFilters}>Clear filters</Button><Button look="main" onClick={() => setFiltering(false)}>Show {cardsOf(shown)}</Button></>}>
-        <Filters options={options} chosen={question.facets} onChange={(name, next) => put({ [name]: next })} />
+        <Filters options={options} question={question} onChange={(name, next) => put({ [name]: next })} />
       </Dialog>
     </Page>
   );
 }
 
-function Filters({ options, chosen, onChange }: { options: Record<Facet, FacetOption[]>; chosen: ListQuestion["facets"]; onChange: (name: Facet, value: string | undefined) => void }) {
+function Filters({ options, question: { facets: chosen, ranges = {} }, onChange }: { options: Record<Facet, FacetOption[]>; question: ListQuestion; onChange: (name: Facet | RangeName, value: string | undefined) => void }) {
   return (
     <div className="scan-form">
       {FACETS.filter((name) => options[name].length > 0 || chosen[name]).map((name) => (
@@ -224,6 +290,12 @@ function Filters({ options, chosen, onChange }: { options: Record<Facet, FacetOp
           <option value="">Any</option>
           {options[name].map(({ value, label, count }) => <option key={value} value={value}>{`${label} · ${count}`}</option>)}
         </Select>
+      ))}
+      {RANGES.map((name) => (
+        <RangeField
+          key={name} label={name === "price" ? "Price today, in euro" : FILTER_LABELS[name]} {...ENDS[name]} value={{ from: ranges[name]?.min ?? null, to: ranges[name]?.max ?? null }}
+          onChange={({ from, to }) => onChange(name, rangeText({ min: from ?? undefined, max: to ?? undefined }))}
+        />
       ))}
     </div>
   );

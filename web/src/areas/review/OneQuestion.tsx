@@ -1,5 +1,5 @@
 import { useQuery } from "@tanstack/react-query";
-import { useEffect, useRef, useState } from "react";
+import { type ReactNode, useEffect, useRef, useState } from "react";
 
 import { cardPicture } from "../../data/addresses";
 import type { Library } from "../../data/library";
@@ -13,12 +13,16 @@ import { Icon } from "../../ui/Icon";
 import { NotSavedNote } from "../../ui/NotSavedNote";
 import { RarityStamp } from "../../ui/Rarity";
 import { useKeys } from "../../ui/useKeys";
+import { Link } from "../../ui/Link";
 import { type Answer, asksEdition, type Details, type Field, isOnly, isPrintingClear, nameOf, neededBy, type Printing, printingAnswer, type Question, type Said } from "./answer";
 import { ByHand } from "./ByHand";
-import { type Given, groupsQuery, useAnswer, useSkip } from "./data";
+import { CloseUps } from "./CloseUp";
+import { type Given, groupsQuery, printingsQuery, useAnswer, useOneMoreCopy, useSkip } from "./data";
+import { MissingArtwork } from "./MissingArtwork";
 import { Traits } from "./Traits";
 
 const FIRST = 6;
+const UNREAD_FIRST = 12; // no code was read, so the order says little
 const FOLLOW: Record<Details["open"][number], string> = {
   card: "Which card is this?", printing: "Which set code is printed on it?", rarity: "Which rarity is it?", language: "In which language is it printed?", edition: "Is it a 1st Edition?", artwork: "Which artwork does it show?",
 };
@@ -40,14 +44,17 @@ export interface EditionForAll {
 
 interface OneQuestionProps {
   details: Details;
+  /** The cards with the same question, if they are answered as a group. */
+  members?: readonly Question[] | undefined;
   edition: EditionForAll;
   onDone: (ids: string[], given?: Given) => void;
-  onDiscard: (items: readonly Question[]) => void;
+  /** `again`: to be scanned once more. */
+  onDiscard: (items: readonly Question[], again?: boolean) => void;
   discarding: boolean;
 }
 
 /** One card, its own picture beside what it could be. One press answers it; what else is open is asked, never guessed. */
-export function OneQuestion({ details, edition, onDone, onDiscard, discarding }: OneQuestionProps) {
+export function OneQuestion({ details, members, edition, onDone, onDiscard, discarding }: OneQuestionProps) {
   const { library } = useOpenLibrary();
   const { data: session } = useQuery(sessionQuery);
   const { data: groups } = useQuery(groupsQuery);
@@ -55,27 +62,33 @@ export function OneQuestion({ details, edition, onDone, onDiscard, discarding }:
   const [chosen, setChosen] = useState<{ what: Answer; printing?: Printing | undefined }>();
   const [follow, setFollow] = useState<Follow>();
   const [all, setAll] = useState(false);
-  const [together, setTogether] = useState(false);
+  const [ticked, setTogether] = useState(false);
+  const together = ticked || members !== undefined;
   const [byHand, setByHand] = useState(false);
-  const [isCopy, setIsCopy] = useState(false);
   const heading = useRef<HTMLHeadingElement>(null);
   const answer = useAnswer(onDone, (error) => setFollow((now) => neededBy(error) ?? now));
+  const oneMore = useOneMoreCopy(onDone);
   const skip = useSkip(onDone);
-  const { choices, suggested, pictured } = details;
-  const equal = groups?.find(({ items }) => items.length > 1 && items.some(({ id }) => id === details.id));
+  const { suggested, pictured } = details;
+  const every = useQuery({ ...printingsQuery(details.card_id ?? 0), enabled: details.card_id !== null });
+  const more = (every.data ?? []).filter(({ id }) => !details.choices.some((one) => one.id === id));
+  const choices = all ? [...details.choices, ...more] : details.choices;
+  const equal = members ? { items: members } : groups?.find(({ items }) => items.length > 1 && items.some(({ id }) => id === details.id));
 
   useEffect(() => {
     if (follow) heading.current?.focus({ preventScroll: true }); // the button that was pressed is gone
   }, [follow]);
 
-  // Stands on the page to be checked; the press on the printing confirms it too. Equal cards may differ in it.
+  // Stands on the page to be checked; the press on the printing confirms it too. Equal cards may differ in it. It is
+  // there only if it was said for all cards, or if the scanner has a whole answer: then only with that answer.
   const likely = details.open.includes("edition") && !together ? (suggested.first_edition ?? undefined) : undefined;
   const send = (what: Answer, printing?: Printing, next: Said = said, forAll = false) => {
-    const now = asksEdition(details, next) && likely !== undefined ? { ...next, first_edition: likely } : next;
+    const isWhole = suggested.complete && printing?.id === suggested.choice_id;
+    const now = asksEdition(details, next) && likely !== undefined && (!suggested.complete || isWhole) ? { ...next, first_edition: likely } : next;
     setSaid(next);
     setChosen({ what, printing });
     if (asksEdition(details, now)) return setFollow({ part: "edition" });
-    const { quantity, ...rest } = now;
+    const { quantity, ...rest } = { ...(isWhole && !together && suggested.language && { language: suggested.language }), ...now };
     const items = together && equal ? equal.items.map((item) => ({ ...item, name: details.name })) : [details];
     answer.run({ items, answer: { ...what, ...rest, ...(quantity && quantity > 1 && !together && { quantity }) }, forAll });
   };
@@ -83,13 +96,13 @@ export function OneQuestion({ details, edition, onDone, onDiscard, discarding }:
 
   const skipped = details.status === "skipped";
   // Whether it counts at all comes first: an answer about the printing must not add a card by the way.
-  const asksCopy = details.question === "possible_copy" && !isCopy && !follow;
+  const asksCopy = details.question === "possible_copy" && !follow;
   const part = asksCopy ? undefined : follow?.part ?? (isOnly(details, "edition") ? "edition" : isOnly(details, "language") ? "language" : undefined);
-  const forAll = edition.open && !edition.mixed && !details.from_import && !skipped;
-  const sayMore = (more: Said, all_ = false) => send(chosen?.what ?? {}, chosen?.printing, { ...said, ...more }, all_);
+  const forAll = edition.open && !edition.mixed && !together && !details.from_import && !skipped;
+  const sayMore = (word: Said, all_ = false) => send(chosen?.what ?? {}, chosen?.printing, { ...said, ...word }, all_);
   // A word is enough: these answers have buttons of their own instead of pictures.
   const words: { label: string; best?: boolean; run: () => void }[] = asksCopy
-    ? [{ label: "Yes, one more copy", run: () => (isPrintingClear(details) ? send({}) : setIsCopy(true)) }, { label: "No, the same card", run: () => onDiscard([details]) }]
+    ? [{ label: members ? `Yes, ${members.length} more copies` : "Yes, one more copy", run: () => (isPrintingClear(details) && (details.open.length === 0 || likely !== undefined) ? send({}) : oneMore.run(members ?? [details])) }, { label: "No, the same card", run: () => onDiscard(members ?? [details]) }]
     : part === "edition" ? (likely === false ? [false, true] : [true, false]).map((first) => ({ label: first ? "1st Edition" : "Unlimited", best: first === likely, run: () => sayMore({ first_edition: first }, forAll) }))
     : part === "language" ? languagesFirst(library, [follow?.first, suggested.language, session?.settings.defaults.language]).map(({ id, label }) => ({ label, run: () => sayMore({ language: id }) }))
     : [];
@@ -98,7 +111,9 @@ export function OneQuestion({ details, edition, onDone, onDiscard, discarding }:
   const inPlace = pictures && !follow && choices.length === 0; // nothing to choose from: searching is the answer
   // What is most likely comes first, whatever the order of the catalog.
   const ordered = [...choices.filter(({ id }) => id === suggested.choice_id), ...choices.filter(({ id }) => id !== suggested.choice_id)];
-  const shown = all ? ordered : ordered.slice(0, FIRST);
+  const count = details.question === "rarity" ? ordered.length : details.likely.length > 0 && details.question === "printing" ? details.likely.length : details.question === "printing" ? UNREAD_FIRST : FIRST;
+  const shown = all ? ordered : ordered.slice(0, count);
+  const hidden = ordered.length - shown.length + (all ? 0 : more.length);
   // The catalog often names no artwork for a printing; then it is the one the scanner saw, unless that is the question.
   const seenImage = details.open.includes("artwork") ? null : details.image_id;
   const hand = <ByHand details={details} library={library} busy={answer.busy} onChoose={choose} onSend={(what, printing) => send(what, printing)} />;
@@ -113,18 +128,21 @@ export function OneQuestion({ details, edition, onDone, onDiscard, discarding }:
     : artworks.length > 0 ? artworks.map((image) => () => choose(chosen!.printing!, image))
       : shown.map((printing) => () => choose(printing));
   useKeys({
-    s: skipped ? undefined : () => skip.run(details),
+    s: skipped || members ? undefined : () => skip.run(details),
     Escape: back,
-    Enter: inPlace || answer.busy ? undefined : accept,
-    Delete: discarding ? undefined : () => onDiscard([details]),
+    Enter: inPlace || answer.busy || oneMore.busy ? undefined : accept,
+    Delete: discarding ? undefined : () => onDiscard(members ?? [details]),
     ...Object.fromEntries(actions.slice(0, 9).map((run, index) => [`${index + 1}`, run])),
   });
   const printing = chosen?.printing;
+  // The scanner could not read it, so a better picture helps more than any search. The question goes: the card comes once.
+  const canRescan = !follow && !members && details.source === "camera" && (details.card_id === null || details.read_code !== null);
+  const asksArtwork = details.card_id !== null && !members && (part === "artwork" || (!follow && details.question === "artwork"));
 
   return (
     <>
       <div>
-        <h2 className="review-asks" ref={heading} tabIndex={-1}>{follow ? FOLLOW[follow.part] : isCopy && details.open[0] ? FOLLOW[details.open[0]] : details.asks.text}</h2>
+        <h2 className="review-asks" ref={heading} tabIndex={-1}>{follow ? FOLLOW[follow.part] : details.asks.text}</h2>
         <p className="small">
           {details.name ? `${details.name}${follow && printing ? `, ${printing.set_code}, ${printing.rarity}` : ""}.` : follow && printing?.name ? `${printing.name}, ${printing.set_code}, ${printing.rarity}.` : ""}
           {!follow && details.read_code && ` It reads ${details.read_code}, which the catalog does not have.`}
@@ -132,12 +150,19 @@ export function OneQuestion({ details, edition, onDone, onDiscard, discarding }:
         </p>
       </div>
       {follow?.why && <p className="field-error" role="status"><Icon name="warning" />{follow.why}</p>}
-      {!follow && <Traits details={details} said={said} likely={part === "edition" ? undefined : likely} together={together} library={library} onSay={(next) => setSaid({ ...said, ...next })} />}
-      {equal && !follow && (pictures || together) && details.question !== "possible_copy" && (
+      {!follow && <Traits details={details} said={said} likely={part === "edition" ? undefined : likely} likelyLanguage={suggested.complete && !together ? suggested.language : null} together={together} library={library} onSay={(next) => setSaid({ ...said, ...next })} />}
+      {members && !follow && (
+        <ul className="review-members" aria-label={`${members.length} cards`}>
+          {members.map((one) => <li key={one.id}><Link to={`/review?card=${one.id}`} aria-label={`Only this one: ${one.name ?? "Card"}`} data-tip="Only this one">{(one.card_url ?? one.frame_url) ? <img src={(one.card_url ?? one.frame_url)!} alt="" loading="lazy" /> : <Icon name="camera" />}</Link></li>)}
+        </ul>
+      )}
+      {equal && !members && !follow && (pictures || together) && details.question !== "possible_copy" && (
         <CheckBox label={`The same answer for all ${equal.items.length} of this card`} checked={together} onChange={({ target }) => setTogether(target.checked)} />
       )}
       <div className="review-compare">
-        <OwnPicture details={details} />
+        <OwnPicture details={details}>
+          {(part === "edition" || (!part && details.question === "printing")) && <CloseUps details={details} part={part === "edition" ? "edition" : "printing"} library={library} />}
+        </OwnPicture>
         {pictured && <Picture address={pictured.card_url ?? pictured.frame_url} name="Scanned before" />}
         {inPlace ? <div className="review-words">{hand}</div> : pictures ? (
           <ul className="review-choices" aria-label="What it could be">
@@ -157,14 +182,14 @@ export function OneQuestion({ details, edition, onDone, onDiscard, discarding }:
                   <b>{name}</b>
                   <span className="review-printing">{one.set_code} {rarity && <RarityStamp rarity={rarity} />}</span>
                   {one.source === "region" && <small>Known from another language</small>}
-                  <Button {...(best && { look: "main" as const })} small busy={answer.busy && one.id === printing?.id} onClick={() => choose(one)}>This one <span className="sr">{name}, {one.set_code}</span>{index < 9 && <kbd>{best ? "Enter" : index + 1}</kbd>}</Button>
+                  <Button {...(best && { look: "main" as const })} small busy={answer.busy && one.id === printing?.id} onClick={() => choose(one)}>{together && equal ? `All ${equal.items.length}` : "This one"} <span className="sr">{name}, {one.set_code}</span>{index < 9 && <kbd>{best ? "Enter" : index + 1}</kbd>}</Button>
                 </li>
               );
             })}
           </ul>
         ) : (
           <div className="review-words">
-            {words.map(({ label, best, run }, index) => <Button key={label} {...(best && { look: "main" as const })} busy={answer.busy} onClick={run}>{label} {index < 9 && <kbd>{best ? "Enter" : index + 1}</kbd>}</Button>)}
+            {words.map(({ label, best, run }, index) => <Button key={label} {...(best && { look: "main" as const })} busy={answer.busy || oneMore.busy} onClick={run}>{label} {index < 9 && <kbd>{best ? "Enter" : index + 1}</kbd>}</Button>)}
             {part === "edition" && forAll && (
               <p className="small">
                 For the other cards too. <Button small onClick={() => edition.setMixed(true)}>Only this card</Button>
@@ -175,12 +200,15 @@ export function OneQuestion({ details, edition, onDone, onDiscard, discarding }:
         )}
       </div>
       {!(follow && neededBy(answer.problem?.error)) && <NotSavedNote change={answer} />}
+      <NotSavedNote change={oneMore} />
       <NotSavedNote change={skip} />
       <div className="review-actions">
         {follow && <Button disabled={!back} onClick={back}>Back <kbd>Esc</kbd></Button>}
-        {!skipped && <Button busy={skip.busy} onClick={() => skip.run(details)}>Skip <kbd>S</kbd></Button>}
-        <Button look="danger" busy={discarding} onClick={() => onDiscard([details])}>Discard <kbd>Del</kbd></Button>
-        {!follow && pictures && choices.length > shown.length && <Button look="quiet" onClick={() => setAll(true)}>Show all {choices.length}</Button>}
+        {!skipped && !members && <Button busy={skip.busy} onClick={() => skip.run(details)}>Skip <kbd>S</kbd></Button>}
+        <Button look="danger" busy={discarding} onClick={() => onDiscard(members ?? [details])}>{members ? `Discard all ${members.length}` : "Discard"} <kbd>Del</kbd></Button>
+        {canRescan && <Button busy={discarding} onClick={() => onDiscard([details], true)}><Icon name="camera" />Scan it again</Button>}
+        {asksArtwork && <MissingArtwork card={details.card_id!} printings={follow ? choices.filter(({ set_code: code, rarity }) => code === printing?.set_code && rarity === printing.rarity) : choices} busy={answer.busy} onAdded={(added) => choose(added)} />}
+        {!follow && pictures && hidden > 0 && <Button look="quiet" onClick={() => setAll(true)}>All printings <small>{hidden + shown.length}</small></Button>}
         {!follow && !byHand && !inPlace && pictures && <Button look="quiet" onClick={() => setByHand(true)}>None of these</Button>}
       </div>
       {!follow && (
@@ -209,7 +237,7 @@ function languagesFirst(library: Library | undefined, first: (string | null | un
   return [...new Set([...first.flatMap((wanted) => all.find(({ id }) => id === wanted) ?? []), ...all])];
 }
 
-export function OwnPicture({ details }: { details: Details }) {
+export function OwnPicture({ details, children }: { details: Details; children?: ReactNode }) {
   const [large, setLarge] = useState(false);
   const address = details.card_url ?? details.frame_url;
   if (!address) return <div className="review-own"><span className="review-none"><Icon name="camera" /></span><span>No picture of this card</span></div>;
@@ -217,6 +245,7 @@ export function OwnPicture({ details }: { details: Details }) {
     <div className="review-own">
       <img src={address} alt="Your card, as it was scanned" />
       <span>Your card <Button look="quiet" small aria-haspopup="dialog" onClick={() => setLarge(true)}>Zoom</Button></span>
+      {children}
       <Dialog open={large} onClose={() => setLarge(false)} title={details.name ?? "Your card"} wide><Zoom address={address} /></Dialog>
     </div>
   );

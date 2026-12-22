@@ -25,7 +25,7 @@ import { FromDialog } from "./FromDialog";
 import { ChangeDialog } from "./ItemDialog";
 import { ItemDoubt, ItemMarks, ItemPrinting, ItemProduct, ItemThumb, itemWords } from "./ItemRow";
 import { isSameAgain } from "./line";
-import { ago, canSayFrom, doubtOf, valueOf } from "./list";
+import { ago, byPack, canSayFrom, doubtOf, packName, valueOf } from "./list";
 import { NewCards } from "./NewCards";
 import { Pictures } from "./Pictures";
 import { useIdleHome } from "./useIdleHome";
@@ -34,6 +34,7 @@ import { SaveCards } from "./SaveCards";
 import { ScanSettings } from "./ScanSettings";
 import { useNow } from "./useNow";
 import { usePauseKey } from "./usePauseKey";
+import { rightClick } from "./rightClick";
 import { useScanner } from "./useScanner";
 import { type Target, useTarget } from "./useTarget";
 
@@ -179,13 +180,13 @@ function SessionPanel({ session, items, target, onSettings }: PanelProps) {
 
 function Recent({ items, library, onChange, onRemove, onFrom }: { items: Item[]; library: Library | undefined; onChange: (item: Item) => void; onRemove: (item: Item) => void; onFrom: (item: Item) => void }) {
   const now = useNow(1000);
-  return (
-    <div className="scan-recent">
-      <List label="Scanned last">
-        {items.map((item) => (
+  const packs = useMemo(() => byPack(items.map((item) => ({ key: item.id, items: [item] }))), [items]);
+  const list = (label: string, some: readonly Item[], inPack: boolean) => (
+      <List label={label}>
+        {some.map((item) => (
           <Row
-            key={item.id} before={<ItemThumb item={item} />} title={item.name ?? "Not recognized"} tip={itemWords(item)} onOpen={() => onChange(item)}
-            detail={<><ItemPrinting item={item} library={library} /> <ItemMarks item={item} library={library} place={item.position !== null} /> <ItemProduct item={item} /></>}
+            key={item.id} before={<ItemThumb item={item} />} title={item.name ?? "Not recognized"} tip={itemWords(item)} onOpen={() => onChange(item)} mouse={rightClick(() => onRemove(item))}
+            detail={<><ItemPrinting item={item} library={library} /> <ItemMarks item={item} library={library} place={item.position !== null} /> <ItemProduct item={item} inPack={inPack} onChange={() => onFrom(item)} /></>}
             figure={<ItemState item={item} now={now} />}
             actions={
               <MenuButton
@@ -200,6 +201,17 @@ function Recent({ items, library, onChange, onRemove, onFrom }: { items: Item[];
           />
         ))}
       </List>
+  );
+  return (
+    <div className="scan-recent">
+      {packs ? (
+        <div className="scan-packs">
+          {packs.map((pack) => {
+            const label = [packName(pack), pack.name].filter(Boolean).join(", ");
+            return <section key={pack.key} className="scan-pack" aria-label={label}><h3>{packName(pack)} <small>{pack.name}</small></h3>{list(label, pack.groups.flatMap((group) => group.items), true)}</section>;
+          })}
+        </div>
+      ) : list("Scanned last", items, false)}
     </div>
   );
 }

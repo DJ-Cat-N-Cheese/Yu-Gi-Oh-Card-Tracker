@@ -2,7 +2,7 @@ import "./review.css";
 
 import { keepPreviousData, useQuery, useQueryClient } from "@tanstack/react-query";
 import { type RefObject, useDeferredValue, useEffect, useRef, useState } from "react";
-import { useSearchParams } from "react-router";
+import { useNavigate, useSearchParams } from "react-router";
 
 import { messageOf } from "../../api/errors";
 import { cardPicture } from "../../data/addresses";
@@ -21,9 +21,9 @@ import { Row, Thumb } from "../../ui/Row";
 import { SelectionBar } from "../../ui/SelectionBar";
 import { useKeys } from "../../ui/useKeys";
 import { VirtualList } from "../../ui/Virtual";
-import { type Asked, ASKS, KINDS, nextOf, type Question } from "./answer";
+import { type Asked, ASKS, type Group, KINDS, nextOf, type Question } from "./answer";
 import { AnswerSeveral } from "./AnswerSeveral";
-import { detailsQuery, isClear, type ListQuestion, questionsQuery, useAcceptClear, useDeletePictures, useDiscard } from "./data";
+import { detailsQuery, groupsQuery, isClear, type ListQuestion, questionsQuery, useAcceptClear, useDeletePictures, useDiscard } from "./data";
 import { FromProduct } from "./FromProduct";
 import { type EditionForAll, OneQuestion } from "./OneQuestion";
 
@@ -50,6 +50,8 @@ export function Component() {
   };
   const list = useQuery({ ...questionsQuery(question), placeholderData: keepPreviousData });
   const session = useQuery(sessionQuery);
+  const { data: groups } = useQuery(groupsQuery);
+  const navigate = useNavigate();
   const put = (changes: Record<string, string | undefined>, flushSync = false) => setParams((before) => {
     const next = new URLSearchParams(before);
     for (const [name, value] of Object.entries(changes)) {
@@ -60,7 +62,10 @@ export function Component() {
   }, { replace: true, preventScrollReset: true, flushSync });
 
   // An answered card leaves the list at once; the list from the server follows.
-  const items = (list.data?.items ?? []).filter(({ id, revision }) => !answered.has(`${id} ${revision}`));
+  const every = (list.data?.items ?? []).filter(({ id, revision }) => !answered.has(`${id} ${revision}`));
+  const equal = groupsOf(every, groups);
+  const inGroups = params.has("groups") && question.state === "pending" && equal.size > 0;
+  const items = inGroups ? [...equal.values()].map((group) => group[0]!) : every;
   const ids = items.map(({ id }) => id);
   const wanted = params.get("card");
   const current = items.find(({ id }) => id === wanted) ?? items[0];
@@ -71,15 +76,17 @@ export function Component() {
 
   const leave = (gone: readonly string[]) => {
     const left = new Set(gone);
-    setAnswered((old) => new Set([...old, ...items.filter(({ id }) => left.has(id)).map(({ id, revision }) => `${id} ${revision}`)]));
+    setAnswered((old) => new Set([...old, ...every.filter(({ id }) => left.has(id)).map(({ id, revision }) => `${id} ${revision}`)]));
     if (current && left.has(current.id)) {
       const at = ids.indexOf(current.id);
       put({ card: ids.slice(at + 1).find((id) => !left.has(id)) ?? ids.slice(0, at).findLast((id) => !left.has(id)) });
     }
   };
+  const scanAgain = useRef(false);
   const discard = useDiscard((gone) => {
     leave(gone);
     setTicked((old) => old && new Set());
+    if (scanAgain.current) void navigate("/scan");
   });
   const editionForAll = useEditionForAll();
   const accept = useAcceptClear();
@@ -115,8 +122,8 @@ export function Component() {
 
   const { by_question: kinds, by_source: sources, pending, skipped } = list.data;
   const total = Object.values(kinds).reduce((sum, count) => sum + count, 0);
-  const clear = items.filter(isClear);
-  const chosen = items.filter(({ id }) => ticked?.has(id));
+  const clear = every.filter(isClear);
+  const chosen = every.filter(({ id }) => ticked?.has(id));
   const isFiltered = question.reason !== undefined || question.source !== undefined || question.text !== "";
   const showAll = () => {
     setText("");
@@ -131,7 +138,7 @@ export function Component() {
       actions={
         <div className="review-top">
           <Button look="quiet" disabled={!undo} onClick={undo} data-tip={tip}><Icon name="undo" />Undo <kbd>Z</kbd></Button>
-          {items.length > 1 && <Button aria-pressed={ticked !== undefined} onClick={() => setTicked(ticked ? undefined : new Set())}>{ticked ? "Done" : "Select several"}</Button>}
+          {items.length > 1 && !inGroups && <Button aria-pressed={ticked !== undefined} onClick={() => setTicked(ticked ? undefined : new Set())}>{ticked ? "Done" : "Select several"}</Button>}
           <MenuButton
             label="Review" entries={[
               { label: "Latest scan", icon: "camera", onSelect: () => void lookAtLatest() },
@@ -155,6 +162,7 @@ export function Component() {
             {(Object.keys(KINDS) as Asked[]).filter((kind) => kinds[kind] || question.reason === kind).map((kind) => (
               <Chip key={kind} on={question.reason === kind} onChange={(on) => put({ show: on ? kind : undefined })}>{`${KINDS[kind]} ${kinds[kind] ?? 0}`}</Chip>
             ))}
+            {(equal.size > 0 || inGroups) && question.state === "pending" && <Chip on={inGroups} icon="copies" onChange={(on) => { setTicked(undefined); put({ groups: on ? "1" : undefined, card: undefined }); }}>{`Equal cards ${equal.size}`}</Chip>}
             {(sources["import"] || question.source) && <Chip on={question.source === "import"} onChange={(on) => put({ from: on ? "import" : undefined })}>{`From an import ${sources["import"] ?? 0}`}</Chip>}
             {(skipped > 0 || question.state === "skipped") && <Chip on={question.state === "skipped"} onChange={(on) => put({ skipped: on ? "1" : undefined })}>{`Skipped ${skipped}`}</Chip>}
           </Chips>
@@ -178,10 +186,11 @@ export function Component() {
               render={(index) => {
                 const item = items[index]!;
                 const name = item.name ?? "Unknown card";
+                const count = inGroups ? equal.get(item.id)!.length : 1;
                 return (
                   <Row
                     key={item.id} before={<Thumb picture={item.image_id === null ? undefined : cardPicture(item.image_id)} />}
-                    title={<span className={item.id === current.id ? "review-here" : ""} aria-current={item.id === current.id || undefined}>{name}</span>}
+                    title={<span className={item.id === current.id ? "review-here" : ""} aria-current={item.id === current.id || undefined}>{name}{count > 1 && ` ×${count}`}</span>}
                     detail={ASKS[item.asks.field]}
                     onOpen={() => {
                       put({ card: item.id });
@@ -197,10 +206,14 @@ export function Component() {
             />
           </section>
           <QuestionPlace
-            key={current.id} id={current.id} question={current}
+            key={`${current.id} ${inGroups}`} id={current.id} question={current} members={inGroups ? equal.get(current.id) : undefined}
             edition={{ open: same?.first_edition === null, mixed, setMixed }}
             onDone={leave}
-            onDiscard={(gone) => discard.run(gone)} discarding={discard.busy}
+            onDiscard={(gone, again) => {
+              scanAgain.current = again === true;
+              discard.run(gone);
+            }}
+            discarding={discard.busy}
           />
         </div>
       )}
@@ -225,12 +238,20 @@ export function Component() {
   );
 }
 
+/** Cards with the same question, by the id of the first. A single one is no group, and from which product a card is, is asked for each. */
+function groupsOf(items: readonly Question[], groups: readonly Group[] | undefined): Map<string, Question[]> {
+  const byId = new Map(items.map((item) => [item.id, item]));
+  const equal = (groups ?? []).filter(({ question }) => question !== "product").map((group) => group.items.flatMap(({ id }) => byId.get(id) ?? [])).filter(({ length }) => length > 1);
+  return new Map(equal.map((group) => [group[0]!.id, group]));
+}
+
 interface PlaceProps {
   id: string;
   question: Question;
+  members: readonly Question[] | undefined;
   edition: EditionForAll;
   onDone: (ids: string[]) => void;
-  onDiscard: (items: readonly Question[]) => void;
+  onDiscard: (items: readonly Question[], again?: boolean) => void;
   discarding: boolean;
 }
 
@@ -249,7 +270,7 @@ function QuestionPlace({ id, question, ...rest }: PlaceProps) {
   const place = useRef<HTMLElement>(null);
   const shown = details.data;
   // To discard a card nobody has to wait for its choices.
-  useKeys({ Delete: shown || rest.discarding ? undefined : () => rest.onDiscard([question]) });
+  useKeys({ Delete: shown || rest.discarding ? undefined : () => rest.onDiscard(rest.members ?? [question]) });
   // From before the card changed, e.g. was skipped: an answer to that would be refused. The new ones are on their way.
   // The question stays where it is, with what was entered and with the word that an answer was not saved.
   const isOld = shown !== undefined && shown.revision < question.revision && details.isFetching;

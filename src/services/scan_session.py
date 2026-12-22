@@ -394,13 +394,13 @@ _REGION_LANGUAGE = {"SP": "ES"}  # the core names Spanish as set codes do
 
 
 def _likely_of(card: CardSeen) -> Tuple[LikelyPrinting, ...]:
-    return tuple(LikelyPrinting(set_code=one.set_code, rarity=one.rarity, image_id=one.image_id, variant_id=one.variant_id, read=bool(getattr(one, "read", False)))
-                 for one in getattr(card, "likely", None) or () if concrete_rarity(one.rarity))
+    return tuple(LikelyPrinting(set_code=one.set_code, rarity=one.rarity, image_id=one.image_id, variant_id=one.variant_id, read=one.read)
+                 for one in card.likely if concrete_rarity(one.rarity))
 
 
 def _proposal_of(card: CardSeen) -> Optional[Proposal]:
     """Only a complete one, of a printing that exists. Half of one would have to be asked about anyway."""
-    one = getattr(card, "proposal", None)
+    one = card.proposal
     if one is None or not one.complete or not one.exists or one.card_id != card.card_id or not concrete_rarity(one.rarity):
         return None
     if not (one.set_code and one.language) or one.first_edition is None:
@@ -630,7 +630,7 @@ class ScanSession:
         self.core.on_status = self._tell_engine
         self.core.known = self.known_cards
         self.core.wanted_reader = lambda: self.state.settings.reader
-        self.core.on_item = self._item_followed  # type: ignore[attr-defined]
+        self.core.on_item = self._item_followed
         self._old_queue, self._old_settings, self._start_worker = old_queue, old_settings, start_worker
         self._takes_over = take_over
         self._mine = threading.local()
@@ -1255,8 +1255,7 @@ class ScanSession:
 
     def _tell_copy(self, item_id: str) -> None:
         """Runs on the worker. ``True``: the scanner is busy, and the card comes through ``_item_followed`` or with the next picture."""
-        tell = getattr(self.core, "confirm_copy", None)
-        card = tell(item_id) if tell else None
+        card = self.core.confirm_copy(item_id)
         if isinstance(card, CardSeen):
             self._take_in(card)
 

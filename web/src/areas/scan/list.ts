@@ -1,6 +1,6 @@
 import type { Library } from "../../data/library";
 import { type PriceValue, type TotalValue, ValueSum } from "../../data/money";
-import { filterOptions } from "../../data/query/filter";
+import { filterFromParams, filterOptions, isOpen, type Range } from "../../data/query/filter";
 import type { Item } from "../../data/scan";
 import { fold } from "../../data/text";
 
@@ -53,11 +53,25 @@ export const FACETS = ["rarities", "sets", "kinds", "categories", "races", "attr
 export type Facet = (typeof FACETS)[number];
 type Values = Record<Facet, readonly string[]>;
 
+/** From and to, in the address as `3..7`. */
+export const RANGES = ["level", "attack", "defense", "price", "copies"] as const;
+export type RangeName = (typeof RANGES)[number];
+export type Ranges = Partial<Record<RangeName, Range>>;
+export function rangesIn(params: URLSearchParams): Ranges {
+  const filter = filterFromParams(params);
+  return Object.fromEntries(RANGES.filter((name) => !isOpen(filter[name])).map((name) => [name, filter[name]]));
+}
+export const rangeText = ({ min, max }: Range): string | undefined => (min === undefined && max === undefined ? undefined : `${min ?? ""}..${max ?? ""}`);
+export const rangeWords = ({ min, max }: Range): string => (min !== undefined && max !== undefined ? (min === max ? `${min}` : `${min} to ${max}`) : min !== undefined ? `from ${min}` : `up to ${max}`);
+/** What is not known is in no range. */
+const within = (value: number | null | undefined, { min, max }: Range): boolean => value !== null && value !== undefined && value >= (min ?? -Infinity) && value <= (max ?? Infinity);
+
 export interface ListQuestion {
   text: string;
   order: Order;
   uncertain: boolean;
   facets: Partial<Record<Facet, string>>;
+  ranges?: Ranges;
 }
 
 export const setOf = (code: string | null): string | undefined => code?.split("-", 1)[0]?.toUpperCase() || undefined;
@@ -100,7 +114,7 @@ export function optionsOf(items: readonly Item[], library: Library | undefined):
 const collator = new Intl.Collator("en", { sensitivity: "base", numeric: true });
 const last = "\uffff";
 
-export function chosenItems(items: readonly Item[], { text, order, uncertain, facets }: ListQuestion, library?: Library, texts?: readonly (string | null)[]): Item[] {
+export function chosenItems(items: readonly Item[], { text, order, uncertain, facets, ranges = {} }: ListQuestion, library?: Library, texts?: readonly (string | null)[], price?: (item: Item) => PriceValue | undefined): Item[] {
   const words = fold(text).split(" ").filter(Boolean);
   const wanted = Object.entries(facets);
   const found = items.filter((item) => {
@@ -109,6 +123,8 @@ export function chosenItems(items: readonly Item[], { text, order, uncertain, fa
     const joined = all.replaceAll(" ", "");
     const printed = words.length > 0 && at !== undefined ? fold(texts?.[at] ?? "") : "";
     if (!words.every((word) => all.includes(word) || joined.includes(word) || printed.includes(word)) || (uncertain && !isUncertain(item))) return false;
+    if (!(["level", "attack", "defense"] as const).every((name) => !ranges[name] || within(at === undefined ? null : library?.cards[name][at], ranges[name]))) return false;
+    if (ranges.price && !within(price?.(item)?.amount, ranges.price)) return false;
     if (wanted.length === 0) return true;
     const own = facetsOf(item, library);
     return wanted.every(([name, value]) => own[name as Facet].includes(value));
@@ -129,12 +145,36 @@ export function chosenItems(items: readonly Item[], { text, order, uncertain, fa
 }
 
 /** What the page lists: equal cards together, in the chosen order. */
-export function listed(items: readonly Item[], question: ListQuestion, library?: Library, texts?: readonly (string | null)[]): Group[] {
-  const groups = grouped(chosenItems(items, question, library, texts));
+export function listed(items: readonly Item[], question: ListQuestion, library?: Library, texts?: readonly (string | null)[], price?: (item: Item) => PriceValue | undefined): Group[] {
+  const copies = question.ranges?.copies;
+  const groups = grouped(chosenItems(items, question, library, texts, price)).filter((group) => !copies || within(group.items.length, copies));
   if (question.order !== "quantity" && question.order !== "quantity_down") return groups;
   const way = question.order === "quantity" ? -1 : 1;
   return groups.toSorted((a, b) => way * (a.items.length - b.items.length));
 }
+
+/** The cards of one pack. `name` is undefined for those of no opened product. */
+export interface Pack {
+  key: string;
+  name: string | undefined;
+  /** 0: in every copy of the product. */
+  pack: number;
+  groups: Group[];
+}
+/** Pack by pack, in the order of the list; what is from no product comes last. Undefined if there is no product. */
+export function byPack(groups: readonly Group[]): Pack[] | undefined {
+  const packs = new Map<string, Pack>();
+  for (const group of groups) {
+    const product = group.items[0]?.product;
+    const key = product ? `${product.opening_id} ${product.pack}` : "";
+    const pack = packs.get(key);
+    if (pack) pack.groups.push(group);
+    else packs.set(key, { key, name: product?.name, pack: product?.pack ?? 0, groups: [group] });
+  }
+  if (![...packs.values()].some(({ name }) => name !== undefined)) return undefined;
+  return [...packs.values()].toSorted((a, b) => Number(a.name === undefined) - Number(b.name === undefined));
+}
+export const packName = ({ name, pack }: Pick<Pack, "name" | "pack">): string => (name === undefined ? "From no product" : pack === 0 ? "In every copy" : `Pack ${pack}`);
 
 /** The cards that will be saved and what they are worth. Undefined while prices load. */
 export function valueOf(items: readonly Item[], price: (item: Item) => PriceValue | undefined): TotalValue | undefined {
