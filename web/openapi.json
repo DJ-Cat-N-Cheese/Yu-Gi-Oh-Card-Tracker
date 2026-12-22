@@ -7923,6 +7923,1895 @@
         }
       }
     },
+    "/api/v1/review/items": {
+      "get": {
+        "tags": [
+          "review"
+        ],
+        "summary": "List Review Items",
+        "description": "Oldest first, with the number of cards per question and source.",
+        "operationId": "list_review_items_api_v1_review_items_get",
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "state",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "enum": [
+                "pending",
+                "skipped",
+                "resolved",
+                "discarded",
+                "all"
+              ],
+              "type": "string",
+              "default": "pending",
+              "title": "State"
+            }
+          },
+          {
+            "name": "reason",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "enum": [
+                    "card",
+                    "printing",
+                    "rarity",
+                    "artwork",
+                    "language",
+                    "edition",
+                    "possible_copy"
+                  ],
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "What is asked",
+              "title": "Reason"
+            },
+            "description": "What is asked"
+          },
+          {
+            "name": "source",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "enum": [
+                    "scan",
+                    "import"
+                  ],
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Source"
+            }
+          },
+          {
+            "name": "q",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "maxLength": 200,
+              "default": "",
+              "title": "Q"
+            }
+          },
+          {
+            "name": "limit",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "maximum": 1000,
+              "minimum": 1,
+              "default": 100,
+              "title": "Limit"
+            }
+          },
+          {
+            "name": "offset",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "minimum": 0,
+              "default": 0,
+              "title": "Offset"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ReviewList"
+                }
+              }
+            }
+          },
+          "4XX": {
+            "description": "The request was refused",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "5XX": {
+            "description": "The server failed",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/review/groups": {
+      "get": {
+        "tags": [
+          "review"
+        ],
+        "summary": "List Review Groups",
+        "description": "Waiting cards with the same question, to answer them together. The largest group first.",
+        "operationId": "list_review_groups_api_v1_review_groups_get",
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ReviewGroups"
+                }
+              }
+            }
+          },
+          "4XX": {
+            "description": "The request was refused",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "5XX": {
+            "description": "The server failed",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ]
+      }
+    },
+    "/api/v1/review/items/{item_id}": {
+      "get": {
+        "tags": [
+          "review"
+        ],
+        "summary": "Get Review Item",
+        "description": "One question with the printings to choose from.",
+        "operationId": "get_review_item_api_v1_review_items__item_id__get",
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "item_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "maxLength": 120,
+              "title": "Item Id"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ReviewDetails"
+                }
+              }
+            }
+          },
+          "4XX": {
+            "description": "The request was refused",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "5XX": {
+            "description": "The server failed",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/review/items/{item_id}/frame": {
+      "get": {
+        "tags": [
+          "review"
+        ],
+        "summary": "Get Review Frame",
+        "description": "The camera picture. Private: browsers must not store it.",
+        "operationId": "get_review_frame_api_v1_review_items__item_id__frame_get",
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "item_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "maxLength": 120,
+              "title": "Item Id"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "JPEG",
+            "content": {
+              "image/jpeg": {
+                "schema": {
+                  "type": "string",
+                  "format": "binary"
+                }
+              }
+            }
+          },
+          "4XX": {
+            "description": "The request was refused",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "5XX": {
+            "description": "The server failed",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/review/items/{item_id}/resolve": {
+      "post": {
+        "tags": [
+          "review"
+        ],
+        "summary": "Resolve Review Item",
+        "description": "Answer a question. `422 <part>_needed` names what still has to be said; nothing unclear is accepted silently.",
+        "operationId": "resolve_review_item_api_v1_review_items__item_id__resolve_post",
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "item_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "maxLength": 120,
+              "title": "Item Id"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ResolveRequest"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ReviewAnswered"
+                }
+              }
+            }
+          },
+          "4XX": {
+            "description": "The request was refused",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "5XX": {
+            "description": "The server failed",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/review/items/{item_id}/skip": {
+      "post": {
+        "tags": [
+          "review"
+        ],
+        "summary": "Skip Review Item",
+        "description": "Later. The card is not saved until it is answered.",
+        "operationId": "skip_review_item_api_v1_review_items__item_id__skip_post",
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "item_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "maxLength": 120,
+              "title": "Item Id"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ReviewItem"
+                }
+              }
+            }
+          },
+          "4XX": {
+            "description": "The request was refused",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "5XX": {
+            "description": "The server failed",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/review/items/{item_id}/discard": {
+      "post": {
+        "tags": [
+          "review"
+        ],
+        "summary": "Discard Review Item",
+        "description": "No card, or the same one again. Can be opened again.",
+        "operationId": "discard_review_item_api_v1_review_items__item_id__discard_post",
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "item_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "maxLength": 120,
+              "title": "Item Id"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ReviewItem"
+                }
+              }
+            }
+          },
+          "4XX": {
+            "description": "The request was refused",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "5XX": {
+            "description": "The server failed",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/review/items/{item_id}/reopen": {
+      "post": {
+        "tags": [
+          "review"
+        ],
+        "summary": "Reopen Review Item",
+        "description": "Ask about a skipped or discarded card again.",
+        "operationId": "reopen_review_item_api_v1_review_items__item_id__reopen_post",
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "item_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "maxLength": 120,
+              "title": "Item Id"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ReviewItem"
+                }
+              }
+            }
+          },
+          "4XX": {
+            "description": "The request was refused",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "5XX": {
+            "description": "The server failed",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/review/batch": {
+      "post": {
+        "tags": [
+          "review"
+        ],
+        "summary": "Change Review Items",
+        "description": "Answer, accept or discard several cards: all or none, one undo step.",
+        "operationId": "change_review_items_api_v1_review_batch_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ReviewBatch"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ReviewBatchDone"
+                }
+              }
+            }
+          },
+          "4XX": {
+            "description": "The request was refused",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "5XX": {
+            "description": "The server failed",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ]
+      }
+    },
+    "/api/v1/review/frames": {
+      "delete": {
+        "tags": [
+          "review"
+        ],
+        "summary": "Delete Review Frames",
+        "description": "Delete the camera pictures of answered questions for good. The cards stay.",
+        "operationId": "delete_review_frames_api_v1_review_frames_delete",
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "completed",
+            "in": "query",
+            "required": true,
+            "schema": {
+              "type": "boolean",
+              "description": "Has to be true: only those of answered questions can be deleted",
+              "title": "Completed"
+            },
+            "description": "Has to be true: only those of answered questions can be deleted"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ReviewPicturesDeleted"
+                }
+              }
+            }
+          },
+          "4XX": {
+            "description": "The request was refused",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "5XX": {
+            "description": "The server failed",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/review/undo": {
+      "post": {
+        "tags": [
+          "review"
+        ],
+        "summary": "Undo Review",
+        "description": "Take back an answer, a skip or a discard.",
+        "operationId": "undo_review_api_v1_review_undo_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ScanUndoRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ScanUndone"
+                }
+              }
+            }
+          },
+          "4XX": {
+            "description": "The request was refused",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "5XX": {
+            "description": "The server failed",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ]
+      }
+    },
+    "/api/v1/scan/session": {
+      "get": {
+        "tags": [
+          "scan"
+        ],
+        "summary": "Get Session",
+        "description": "Settings, counts, engine, camera and undo of the one session of this installation.",
+        "operationId": "get_session_api_v1_scan_session_get",
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "device_id",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string",
+                  "maxLength": 64
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "The page's own `device_id`, to know whether it holds the camera",
+              "title": "Device Id"
+            },
+            "description": "The page's own `device_id`, to know whether it holds the camera"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ScanSessionOut"
+                }
+              }
+            }
+          },
+          "4XX": {
+            "description": "The request was refused",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "5XX": {
+            "description": "The server failed",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          }
+        }
+      },
+      "patch": {
+        "tags": [
+          "scan"
+        ],
+        "summary": "Change Session",
+        "description": "Change settings. Pausing turns the card that is still being read into a question.",
+        "operationId": "change_session_api_v1_scan_session_patch",
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "device_id",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string",
+                  "maxLength": 64
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "The page's own `device_id`, to know whether it holds the camera",
+              "title": "Device Id"
+            },
+            "description": "The page's own `device_id`, to know whether it holds the camera"
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ScanSessionChange"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ScanSessionOut"
+                }
+              }
+            }
+          },
+          "4XX": {
+            "description": "The request was refused",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "5XX": {
+            "description": "The server failed",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          }
+        }
+      },
+      "delete": {
+        "tags": [
+          "scan"
+        ],
+        "summary": "Clear Session",
+        "description": "Empty the list. Open questions and unread pictures stay. Can be undone.",
+        "operationId": "clear_session_api_v1_scan_session_delete",
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ScanCleared"
+                }
+              }
+            }
+          },
+          "4XX": {
+            "description": "The request was refused",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "5XX": {
+            "description": "The server failed",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/scan/session/camera": {
+      "post": {
+        "tags": [
+          "scan"
+        ],
+        "summary": "Take Camera",
+        "description": "Become the device that sends pictures. `409 camera_in_use` if another one is, unless `take_over`.",
+        "operationId": "take_camera_api_v1_scan_session_camera_post",
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CameraRequest"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ScanCameraState"
+                }
+              }
+            }
+          },
+          "4XX": {
+            "description": "The request was refused",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "5XX": {
+            "description": "The server failed",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          }
+        }
+      },
+      "delete": {
+        "tags": [
+          "scan"
+        ],
+        "summary": "Release Camera",
+        "description": "The page is closed. Nothing happens if another device has the camera.",
+        "operationId": "release_camera_api_v1_scan_session_camera_delete",
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "device_id",
+            "in": "query",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Device Id"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "Successful Response"
+          },
+          "4XX": {
+            "description": "The request was refused",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "5XX": {
+            "description": "The server failed",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/scan/session/commit": {
+      "post": {
+        "tags": [
+          "scan"
+        ],
+        "summary": "Save Session",
+        "description": "Save every ready card to a collection and take it off the list, as one step that can be undone as one.\n\nOpen questions stay. `503 operation_pending`: the save is certain or being checked and finishes by itself; the\ncards are locked until then, so nothing is counted twice.",
+        "operationId": "save_session_api_v1_scan_session_commit_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ScanSaveRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ScanSaved"
+                }
+              }
+            }
+          },
+          "4XX": {
+            "description": "The request was refused",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "5XX": {
+            "description": "The server failed",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ]
+      }
+    },
+    "/api/v1/scan/session/undo": {
+      "post": {
+        "tags": [
+          "scan"
+        ],
+        "summary": "Undo Session",
+        "description": "Take back one step in the scan list. A save is undone with its `operation_id` instead.",
+        "operationId": "undo_session_api_v1_scan_session_undo_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ScanUndoRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ScanUndone"
+                }
+              }
+            }
+          },
+          "4XX": {
+            "description": "The request was refused",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "5XX": {
+            "description": "The server failed",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ]
+      }
+    },
+    "/api/v1/scan/session/export": {
+      "get": {
+        "tags": [
+          "scan"
+        ],
+        "summary": "Export Session",
+        "description": "The unsaved cards as a JSON file.",
+        "operationId": "export_session_api_v1_scan_session_export_get",
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ScanSessionExport"
+                }
+              }
+            }
+          },
+          "4XX": {
+            "description": "The request was refused",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "5XX": {
+            "description": "The server failed",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ]
+      }
+    },
+    "/api/v1/scan/captures": {
+      "post": {
+        "tags": [
+          "scan"
+        ],
+        "summary": "Send Capture",
+        "description": "Take in one camera picture. `accepted` means it is stored and will be read; what it showed follows as the events\n`item.changed` and `capture.done`. Sending the same `capture_id` again changes nothing.",
+        "operationId": "send_capture_api_v1_scan_captures_post",
+        "requestBody": {
+          "content": {
+            "multipart/form-data": {
+              "schema": {
+                "$ref": "#/components/schemas/Body_send_capture_api_v1_scan_captures_post"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "202": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CaptureAnswer"
+                }
+              }
+            }
+          },
+          "4XX": {
+            "description": "The request was refused",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "5XX": {
+            "description": "The server failed",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ]
+      }
+    },
+    "/api/v1/scan/captures/{capture_id}": {
+      "get": {
+        "tags": [
+          "scan"
+        ],
+        "summary": "Get Capture",
+        "description": "What became of a picture, for a page that missed the event.",
+        "operationId": "get_capture_api_v1_scan_captures__capture_id__get",
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "capture_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "pattern": "^[A-Za-z0-9_.:-]{1,128}$",
+              "title": "Capture Id"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CaptureStatus"
+                }
+              }
+            }
+          },
+          "4XX": {
+            "description": "The request was refused",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "5XX": {
+            "description": "The server failed",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          }
+        }
+      },
+      "post": {
+        "tags": [
+          "scan"
+        ],
+        "summary": "Decide Capture",
+        "description": "What to do with an unread picture: try again, ask in Review, or discard.",
+        "operationId": "decide_capture_api_v1_scan_captures__capture_id__post",
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "capture_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "pattern": "^[A-Za-z0-9_.:-]{1,128}$",
+              "title": "Capture Id"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CaptureAction"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CaptureStatus"
+                }
+              }
+            }
+          },
+          "4XX": {
+            "description": "The request was refused",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "5XX": {
+            "description": "The server failed",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/scan/captures/{capture_id}/picture": {
+      "get": {
+        "tags": [
+          "scan"
+        ],
+        "summary": "Get Capture Picture",
+        "description": "A picture that could not be read.",
+        "operationId": "get_capture_picture_api_v1_scan_captures__capture_id__picture_get",
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "capture_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "pattern": "^[A-Za-z0-9_.:-]{1,128}$",
+              "title": "Capture Id"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "JPEG",
+            "content": {
+              "image/jpeg": {
+                "schema": {
+                  "type": "string",
+                  "format": "binary"
+                }
+              }
+            }
+          },
+          "4XX": {
+            "description": "The request was refused",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "5XX": {
+            "description": "The server failed",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/scan/items": {
+      "get": {
+        "tags": [
+          "scan"
+        ],
+        "summary": "List Items",
+        "description": "The cards of the session, one per physical card.",
+        "operationId": "list_items_api_v1_scan_items_get",
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "state",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "array",
+                  "items": {
+                    "enum": [
+                      "reading",
+                      "needs_review",
+                      "ready",
+                      "saved",
+                      "removed"
+                    ],
+                    "type": "string"
+                  }
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Default: reading, needs_review and ready",
+              "title": "State"
+            },
+            "description": "Default: reading, needs_review and ready"
+          },
+          {
+            "name": "q",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "maxLength": 200,
+              "description": "Words in name, set code, rarity or storage",
+              "default": "",
+              "title": "Q"
+            },
+            "description": "Words in name, set code, rarity or storage"
+          },
+          {
+            "name": "sort",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "enum": [
+                "order",
+                "name",
+                "set_code",
+                "rarity"
+              ],
+              "type": "string",
+              "default": "order",
+              "title": "Sort"
+            }
+          },
+          {
+            "name": "descending",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "boolean",
+              "default": false,
+              "title": "Descending"
+            }
+          },
+          {
+            "name": "limit",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "maximum": 5000,
+              "minimum": 1,
+              "default": 500,
+              "title": "Limit"
+            }
+          },
+          {
+            "name": "offset",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "minimum": 0,
+              "default": 0,
+              "title": "Offset"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ScanItemList"
+                }
+              }
+            }
+          },
+          "4XX": {
+            "description": "The request was refused",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "5XX": {
+            "description": "The server failed",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/scan/printings": {
+      "get": {
+        "tags": [
+          "scan"
+        ],
+        "summary": "List Printings",
+        "description": "Every printing of a card, to correct a scanned one.",
+        "operationId": "list_printings_api_v1_scan_printings_get",
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "card_id",
+            "in": "query",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "exclusiveMinimum": 0,
+              "title": "Card Id"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ScanPrintings"
+                }
+              }
+            }
+          },
+          "4XX": {
+            "description": "The request was refused",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "5XX": {
+            "description": "The server failed",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/scan/items/{item_id}": {
+      "patch": {
+        "tags": [
+          "scan"
+        ],
+        "summary": "Change Item",
+        "description": "Correct a card. `409 needs_review`: it has an open question, so only condition and place can be changed here.",
+        "operationId": "change_item_api_v1_scan_items__item_id__patch",
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "item_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "maxLength": 120,
+              "title": "Item Id"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ScanItemChange"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ScanItemOut"
+                }
+              }
+            }
+          },
+          "4XX": {
+            "description": "The request was refused",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "5XX": {
+            "description": "The server failed",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/scan/items/batch": {
+      "post": {
+        "tags": [
+          "scan"
+        ],
+        "summary": "Change Items",
+        "description": "Change or remove several cards: all or none, and one undo step.",
+        "operationId": "change_items_api_v1_scan_items_batch_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ScanItemsBatch"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ScanItemsChanged"
+                }
+              }
+            }
+          },
+          "4XX": {
+            "description": "The request was refused",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "5XX": {
+            "description": "The server failed",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ]
+      }
+    },
+    "/api/v1/scan/items/{item_id}/copy": {
+      "post": {
+        "tags": [
+          "scan"
+        ],
+        "summary": "Copy Item",
+        "description": "One more copy: a card of its own with its own id.",
+        "operationId": "copy_item_api_v1_scan_items__item_id__copy_post",
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "item_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "maxLength": 120,
+              "title": "Item Id"
+            }
+          }
+        ],
+        "responses": {
+          "201": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ScanItemOut"
+                }
+              }
+            }
+          },
+          "4XX": {
+            "description": "The request was refused",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "5XX": {
+            "description": "The server failed",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/scan/items/{item_id}/frame": {
+      "get": {
+        "tags": [
+          "scan"
+        ],
+        "summary": "Get Item Frame",
+        "description": "The camera picture of a card, or the straightened card. Private: browsers must not store it.",
+        "operationId": "get_item_frame_api_v1_scan_items__item_id__frame_get",
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "item_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "maxLength": 120,
+              "title": "Item Id"
+            }
+          },
+          {
+            "name": "view",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "enum": [
+                "camera",
+                "card"
+              ],
+              "type": "string",
+              "default": "camera",
+              "title": "View"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "JPEG",
+            "content": {
+              "image/jpeg": {
+                "schema": {
+                  "type": "string",
+                  "format": "binary"
+                }
+              }
+            }
+          },
+          "4XX": {
+            "description": "The request was refused",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "5XX": {
+            "description": "The server failed",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/v1/scan/status": {
       "get": {
         "tags": [
@@ -11319,6 +13208,185 @@
           "op"
         ],
         "title": "BatchSet"
+      },
+      "Body_send_capture_api_v1_scan_captures_post": {
+        "properties": {
+          "frame": {
+            "type": "string",
+            "format": "binary",
+            "contentMediaType": "application/octet-stream",
+            "title": "Frame",
+            "description": "JPEG, PNG or WebP, at most 10 MB"
+          },
+          "meta": {
+            "type": "string",
+            "title": "Meta",
+            "description": "JSON: `CaptureMeta`"
+          }
+        },
+        "type": "object",
+        "required": [
+          "frame",
+          "meta"
+        ],
+        "title": "Body_send_capture_api_v1_scan_captures_post"
+      },
+      "CameraRequest": {
+        "properties": {
+          "device_id": {
+            "type": "string",
+            "pattern": "^[A-Za-z0-9_.:-]{1,64}$",
+            "title": "Device Id",
+            "description": "Random name the page makes up when it loads"
+          },
+          "name": {
+            "type": "string",
+            "maxLength": 60,
+            "minLength": 1,
+            "title": "Name",
+            "default": "This device"
+          },
+          "take_over": {
+            "type": "boolean",
+            "title": "Take Over",
+            "description": "Also if another device is scanning",
+            "default": false
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "device_id"
+        ],
+        "title": "CameraRequest"
+      },
+      "CaptureAction": {
+        "properties": {
+          "action": {
+            "type": "string",
+            "enum": [
+              "try_again",
+              "ask",
+              "discard"
+            ],
+            "title": "Action",
+            "description": "ask: becomes an open question in Review"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "action"
+        ],
+        "title": "CaptureAction"
+      },
+      "CaptureAnswer": {
+        "properties": {
+          "accepted": {
+            "type": "boolean",
+            "title": "Accepted",
+            "description": "true: stored on the server and will be read"
+          },
+          "reason": {
+            "anyOf": [
+              {
+                "type": "string",
+                "enum": [
+                  "paused",
+                  "other_camera",
+                  "scanner_unavailable",
+                  "queue_full"
+                ]
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Reason"
+          },
+          "queue": {
+            "type": "integer",
+            "title": "Queue",
+            "description": "Pictures waiting to be read"
+          }
+        },
+        "type": "object",
+        "required": [
+          "accepted",
+          "queue"
+        ],
+        "title": "CaptureAnswer"
+      },
+      "CaptureStatus": {
+        "properties": {
+          "capture_id": {
+            "type": "string",
+            "title": "Capture Id"
+          },
+          "state": {
+            "type": "string",
+            "enum": [
+              "waiting",
+              "unread",
+              "done"
+            ],
+            "title": "State"
+          },
+          "accepted": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Accepted",
+            "description": "Whether it was of use; null while it waits"
+          },
+          "reason": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Reason",
+            "description": "Why not, for example blurry, no_card or unsure"
+          },
+          "item_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Item Id"
+          },
+          "more": {
+            "type": "boolean",
+            "title": "More",
+            "description": "Another picture of the same card would help",
+            "default": false
+          },
+          "after": {
+            "type": "number",
+            "title": "After",
+            "description": "Seconds to wait for it",
+            "default": 0.0
+          }
+        },
+        "type": "object",
+        "required": [
+          "capture_id",
+          "state"
+        ],
+        "title": "CaptureStatus",
+        "description": "What became of a picture; also sent as the event ``capture.done``."
       },
       "CardAddRequest": {
         "properties": {
@@ -15669,6 +17737,1443 @@
         ],
         "title": "RefreshResponse"
       },
+      "ResolveRequest": {
+        "properties": {
+          "choice_id": {
+            "anyOf": [
+              {
+                "type": "string",
+                "maxLength": 64
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Choice Id"
+          },
+          "card_id": {
+            "anyOf": [
+              {
+                "type": "integer",
+                "exclusiveMinimum": 0.0
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Card Id"
+          },
+          "set_code": {
+            "anyOf": [
+              {
+                "type": "string",
+                "maxLength": 40,
+                "minLength": 2
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Set Code"
+          },
+          "rarity": {
+            "anyOf": [
+              {
+                "type": "string",
+                "maxLength": 80,
+                "minLength": 1
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Rarity"
+          },
+          "image_id": {
+            "anyOf": [
+              {
+                "type": "integer",
+                "exclusiveMinimum": 0.0
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Image Id"
+          },
+          "variant_id": {
+            "anyOf": [
+              {
+                "type": "string",
+                "maxLength": 80
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Variant Id"
+          },
+          "language": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Language"
+          },
+          "first_edition": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "First Edition"
+          },
+          "condition": {
+            "anyOf": [
+              {
+                "type": "string",
+                "enum": [
+                  "Mint",
+                  "Near Mint",
+                  "Excellent",
+                  "Good",
+                  "Light Played",
+                  "Played",
+                  "Poor",
+                  "Damaged"
+                ]
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Condition"
+          },
+          "storage": {
+            "anyOf": [
+              {
+                "type": "string",
+                "maxLength": 200
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Storage"
+          },
+          "not_in_catalog": {
+            "type": "boolean",
+            "title": "Not In Catalog",
+            "description": "The person says: this printing exists, the catalog lacks it",
+            "default": false
+          },
+          "revision": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Revision",
+            "description": "The one you saw; refused with 409 item_changed if it is older"
+          },
+          "quantity": {
+            "anyOf": [
+              {
+                "type": "integer",
+                "maximum": 100.0,
+                "minimum": 1.0
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Quantity",
+            "description": "More copies become cards of their own"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "title": "ResolveRequest"
+      },
+      "ReviewAnswer": {
+        "properties": {
+          "choice_id": {
+            "anyOf": [
+              {
+                "type": "string",
+                "maxLength": 64
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Choice Id"
+          },
+          "card_id": {
+            "anyOf": [
+              {
+                "type": "integer",
+                "exclusiveMinimum": 0.0
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Card Id"
+          },
+          "set_code": {
+            "anyOf": [
+              {
+                "type": "string",
+                "maxLength": 40,
+                "minLength": 2
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Set Code"
+          },
+          "rarity": {
+            "anyOf": [
+              {
+                "type": "string",
+                "maxLength": 80,
+                "minLength": 1
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Rarity"
+          },
+          "image_id": {
+            "anyOf": [
+              {
+                "type": "integer",
+                "exclusiveMinimum": 0.0
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Image Id"
+          },
+          "variant_id": {
+            "anyOf": [
+              {
+                "type": "string",
+                "maxLength": 80
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Variant Id"
+          },
+          "language": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Language"
+          },
+          "first_edition": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "First Edition"
+          },
+          "condition": {
+            "anyOf": [
+              {
+                "type": "string",
+                "enum": [
+                  "Mint",
+                  "Near Mint",
+                  "Excellent",
+                  "Good",
+                  "Light Played",
+                  "Played",
+                  "Poor",
+                  "Damaged"
+                ]
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Condition"
+          },
+          "storage": {
+            "anyOf": [
+              {
+                "type": "string",
+                "maxLength": 200
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Storage"
+          },
+          "not_in_catalog": {
+            "type": "boolean",
+            "title": "Not In Catalog",
+            "description": "The person says: this printing exists, the catalog lacks it",
+            "default": false
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "title": "ReviewAnswer",
+        "description": "Everything in ``open`` has to be said, by ``choice_id`` or in single parts."
+      },
+      "ReviewAnswered": {
+        "properties": {
+          "where": {
+            "type": "string",
+            "const": "scan_session",
+            "title": "Where",
+            "description": "Where the cards are now. Nothing is in a collection yet",
+            "default": "scan_session"
+          },
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/ScanItemOut"
+            },
+            "type": "array",
+            "title": "Items"
+          }
+        },
+        "type": "object",
+        "required": [
+          "items"
+        ],
+        "title": "ReviewAnswered"
+      },
+      "ReviewBatch": {
+        "properties": {
+          "action": {
+            "type": "string",
+            "enum": [
+              "resolve",
+              "accept_confident",
+              "discard"
+            ],
+            "title": "Action"
+          },
+          "item_ids": {
+            "anyOf": [
+              {
+                "items": {
+                  "type": "string",
+                  "maxLength": 120,
+                  "minLength": 1
+                },
+                "type": "array",
+                "maxItems": 5000,
+                "minItems": 1
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Item Ids",
+            "description": "Only for accept_confident may it be missing: all"
+          },
+          "answer": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/ReviewAnswer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "For resolve: the same answer for every card, for all or none"
+          },
+          "min_confidence": {
+            "type": "number",
+            "maximum": 1.0,
+            "minimum": 0.0,
+            "title": "Min Confidence",
+            "description": "For accept_confident",
+            "default": 0.9
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "action"
+        ],
+        "title": "ReviewBatch"
+      },
+      "ReviewBatchDone": {
+        "properties": {
+          "changed": {
+            "type": "integer",
+            "title": "Changed"
+          },
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/ScanItemOut"
+            },
+            "type": "array",
+            "title": "Items"
+          }
+        },
+        "type": "object",
+        "required": [
+          "changed",
+          "items"
+        ],
+        "title": "ReviewBatchDone"
+      },
+      "ReviewDetails": {
+        "properties": {
+          "id": {
+            "type": "string",
+            "title": "Id"
+          },
+          "revision": {
+            "type": "integer",
+            "title": "Revision"
+          },
+          "order": {
+            "type": "integer",
+            "title": "Order",
+            "description": "Scan order"
+          },
+          "created_at": {
+            "type": "string",
+            "title": "Created At"
+          },
+          "changed_at": {
+            "type": "string",
+            "title": "Changed At"
+          },
+          "state": {
+            "type": "string",
+            "enum": [
+              "reading",
+              "needs_review",
+              "ready",
+              "saved",
+              "removed"
+            ],
+            "title": "State"
+          },
+          "source": {
+            "type": "string",
+            "enum": [
+              "camera",
+              "copy",
+              "review_queue",
+              "older_session"
+            ],
+            "title": "Source"
+          },
+          "card_id": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Card Id"
+          },
+          "name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Name"
+          },
+          "set_code": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Set Code"
+          },
+          "rarity": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Rarity"
+          },
+          "image_id": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Image Id"
+          },
+          "variant_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Variant Id"
+          },
+          "language": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Language"
+          },
+          "first_edition": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "First Edition",
+            "description": "null: not known"
+          },
+          "condition": {
+            "type": "string",
+            "title": "Condition"
+          },
+          "storage": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Storage"
+          },
+          "position": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Position"
+          },
+          "quantity": {
+            "type": "integer",
+            "title": "Quantity",
+            "description": "1, except for a question of the older review queue"
+          },
+          "question": {
+            "anyOf": [
+              {
+                "type": "string",
+                "enum": [
+                  "card",
+                  "printing",
+                  "rarity",
+                  "artwork",
+                  "language",
+                  "edition",
+                  "possible_copy"
+                ]
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Question",
+            "description": "What is or was unclear first"
+          },
+          "open": {
+            "items": {
+              "type": "string",
+              "enum": [
+                "card",
+                "printing",
+                "rarity",
+                "artwork",
+                "language",
+                "edition"
+              ]
+            },
+            "type": "array",
+            "title": "Open",
+            "description": "Everything that is not certain"
+          },
+          "evidence": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Evidence",
+            "description": "What agreed: name, artwork, set_code"
+          },
+          "copy_of": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Copy Of"
+          },
+          "skipped": {
+            "type": "boolean",
+            "title": "Skipped"
+          },
+          "frame_url": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Frame Url",
+            "description": "The camera picture; private, not to be stored by the browser"
+          },
+          "card_url": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Card Url",
+            "description": "The straightened card, if there is one"
+          },
+          "collection": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Collection",
+            "description": "Where it was saved"
+          },
+          "operation_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Operation Id",
+            "description": "With which operation it was saved"
+          },
+          "picture_problem": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Picture Problem",
+            "description": "The card is saved, but its picture could not be stored"
+          },
+          "status": {
+            "type": "string",
+            "enum": [
+              "pending",
+              "skipped",
+              "resolved",
+              "discarded"
+            ],
+            "title": "Status"
+          },
+          "asks": {
+            "$ref": "#/components/schemas/ReviewQuestion"
+          },
+          "note": {
+            "type": "string",
+            "title": "Note",
+            "description": "More about the doubt, for people"
+          },
+          "read_code": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Read Code",
+            "description": "Clearly printed, but not in the catalog"
+          },
+          "from_import": {
+            "type": "boolean",
+            "title": "From Import"
+          },
+          "confidence": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Confidence",
+            "description": "0 to 1, only for questions of the older queue"
+          },
+          "can_accept": {
+            "type": "boolean",
+            "title": "Can Accept",
+            "description": "Nothing about it is open: may be accepted together with others"
+          },
+          "choices": {
+            "items": {
+              "$ref": "#/components/schemas/ScanPrinting"
+            },
+            "type": "array",
+            "title": "Choices"
+          },
+          "suggested": {
+            "$ref": "#/components/schemas/ReviewSuggested"
+          },
+          "pictured": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/ScanItemOut"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "possible_copy: the card it may be a repeat of"
+          }
+        },
+        "type": "object",
+        "required": [
+          "id",
+          "revision",
+          "order",
+          "created_at",
+          "changed_at",
+          "state",
+          "source",
+          "card_id",
+          "name",
+          "set_code",
+          "rarity",
+          "image_id",
+          "variant_id",
+          "language",
+          "first_edition",
+          "condition",
+          "storage",
+          "position",
+          "quantity",
+          "question",
+          "open",
+          "evidence",
+          "copy_of",
+          "skipped",
+          "frame_url",
+          "card_url",
+          "collection",
+          "operation_id",
+          "picture_problem",
+          "status",
+          "asks",
+          "note",
+          "read_code",
+          "from_import",
+          "confidence",
+          "can_accept",
+          "choices",
+          "suggested"
+        ],
+        "title": "ReviewDetails"
+      },
+      "ReviewGroup": {
+        "properties": {
+          "id": {
+            "type": "string",
+            "title": "Id"
+          },
+          "question": {
+            "type": "string",
+            "enum": [
+              "card",
+              "printing",
+              "rarity",
+              "artwork",
+              "language",
+              "edition",
+              "possible_copy"
+            ],
+            "title": "Question"
+          },
+          "card_id": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Card Id"
+          },
+          "name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Name"
+          },
+          "set_code": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Set Code"
+          },
+          "image_id": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Image Id"
+          },
+          "item_ids": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Item Ids"
+          },
+          "quantity": {
+            "type": "integer",
+            "title": "Quantity"
+          },
+          "rarities": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Rarities",
+            "description": "Possible for every card of the group"
+          }
+        },
+        "type": "object",
+        "required": [
+          "id",
+          "question",
+          "card_id",
+          "name",
+          "set_code",
+          "image_id",
+          "item_ids",
+          "quantity",
+          "rarities"
+        ],
+        "title": "ReviewGroup",
+        "description": "Cards with the same question."
+      },
+      "ReviewGroups": {
+        "properties": {
+          "groups": {
+            "items": {
+              "$ref": "#/components/schemas/ReviewGroup"
+            },
+            "type": "array",
+            "title": "Groups"
+          }
+        },
+        "type": "object",
+        "required": [
+          "groups"
+        ],
+        "title": "ReviewGroups"
+      },
+      "ReviewItem": {
+        "properties": {
+          "id": {
+            "type": "string",
+            "title": "Id"
+          },
+          "revision": {
+            "type": "integer",
+            "title": "Revision"
+          },
+          "order": {
+            "type": "integer",
+            "title": "Order",
+            "description": "Scan order"
+          },
+          "created_at": {
+            "type": "string",
+            "title": "Created At"
+          },
+          "changed_at": {
+            "type": "string",
+            "title": "Changed At"
+          },
+          "state": {
+            "type": "string",
+            "enum": [
+              "reading",
+              "needs_review",
+              "ready",
+              "saved",
+              "removed"
+            ],
+            "title": "State"
+          },
+          "source": {
+            "type": "string",
+            "enum": [
+              "camera",
+              "copy",
+              "review_queue",
+              "older_session"
+            ],
+            "title": "Source"
+          },
+          "card_id": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Card Id"
+          },
+          "name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Name"
+          },
+          "set_code": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Set Code"
+          },
+          "rarity": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Rarity"
+          },
+          "image_id": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Image Id"
+          },
+          "variant_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Variant Id"
+          },
+          "language": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Language"
+          },
+          "first_edition": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "First Edition",
+            "description": "null: not known"
+          },
+          "condition": {
+            "type": "string",
+            "title": "Condition"
+          },
+          "storage": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Storage"
+          },
+          "position": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Position"
+          },
+          "quantity": {
+            "type": "integer",
+            "title": "Quantity",
+            "description": "1, except for a question of the older review queue"
+          },
+          "question": {
+            "anyOf": [
+              {
+                "type": "string",
+                "enum": [
+                  "card",
+                  "printing",
+                  "rarity",
+                  "artwork",
+                  "language",
+                  "edition",
+                  "possible_copy"
+                ]
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Question",
+            "description": "What is or was unclear first"
+          },
+          "open": {
+            "items": {
+              "type": "string",
+              "enum": [
+                "card",
+                "printing",
+                "rarity",
+                "artwork",
+                "language",
+                "edition"
+              ]
+            },
+            "type": "array",
+            "title": "Open",
+            "description": "Everything that is not certain"
+          },
+          "evidence": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Evidence",
+            "description": "What agreed: name, artwork, set_code"
+          },
+          "copy_of": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Copy Of"
+          },
+          "skipped": {
+            "type": "boolean",
+            "title": "Skipped"
+          },
+          "frame_url": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Frame Url",
+            "description": "The camera picture; private, not to be stored by the browser"
+          },
+          "card_url": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Card Url",
+            "description": "The straightened card, if there is one"
+          },
+          "collection": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Collection",
+            "description": "Where it was saved"
+          },
+          "operation_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Operation Id",
+            "description": "With which operation it was saved"
+          },
+          "picture_problem": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Picture Problem",
+            "description": "The card is saved, but its picture could not be stored"
+          },
+          "status": {
+            "type": "string",
+            "enum": [
+              "pending",
+              "skipped",
+              "resolved",
+              "discarded"
+            ],
+            "title": "Status"
+          },
+          "asks": {
+            "$ref": "#/components/schemas/ReviewQuestion"
+          },
+          "note": {
+            "type": "string",
+            "title": "Note",
+            "description": "More about the doubt, for people"
+          },
+          "read_code": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Read Code",
+            "description": "Clearly printed, but not in the catalog"
+          },
+          "from_import": {
+            "type": "boolean",
+            "title": "From Import"
+          },
+          "confidence": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Confidence",
+            "description": "0 to 1, only for questions of the older queue"
+          },
+          "can_accept": {
+            "type": "boolean",
+            "title": "Can Accept",
+            "description": "Nothing about it is open: may be accepted together with others"
+          }
+        },
+        "type": "object",
+        "required": [
+          "id",
+          "revision",
+          "order",
+          "created_at",
+          "changed_at",
+          "state",
+          "source",
+          "card_id",
+          "name",
+          "set_code",
+          "rarity",
+          "image_id",
+          "variant_id",
+          "language",
+          "first_edition",
+          "condition",
+          "storage",
+          "position",
+          "quantity",
+          "question",
+          "open",
+          "evidence",
+          "copy_of",
+          "skipped",
+          "frame_url",
+          "card_url",
+          "collection",
+          "operation_id",
+          "picture_problem",
+          "status",
+          "asks",
+          "note",
+          "read_code",
+          "from_import",
+          "confidence",
+          "can_accept"
+        ],
+        "title": "ReviewItem"
+      },
+      "ReviewList": {
+        "properties": {
+          "total": {
+            "type": "integer",
+            "title": "Total",
+            "description": "With all filters"
+          },
+          "pending": {
+            "type": "integer",
+            "title": "Pending",
+            "description": "Cards that wait, without any filter"
+          },
+          "skipped": {
+            "type": "integer",
+            "title": "Skipped"
+          },
+          "by_question": {
+            "additionalProperties": {
+              "type": "integer"
+            },
+            "type": "object",
+            "title": "By Question"
+          },
+          "by_source": {
+            "additionalProperties": {
+              "type": "integer"
+            },
+            "type": "object",
+            "title": "By Source"
+          },
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/ReviewItem"
+            },
+            "type": "array",
+            "title": "Items"
+          }
+        },
+        "type": "object",
+        "required": [
+          "total",
+          "pending",
+          "skipped",
+          "by_question",
+          "by_source",
+          "items"
+        ],
+        "title": "ReviewList"
+      },
+      "ReviewPicturesDeleted": {
+        "properties": {
+          "deleted": {
+            "type": "integer",
+            "title": "Deleted"
+          }
+        },
+        "type": "object",
+        "required": [
+          "deleted"
+        ],
+        "title": "ReviewPicturesDeleted"
+      },
+      "ReviewQuestion": {
+        "properties": {
+          "field": {
+            "type": "string",
+            "enum": [
+              "card",
+              "printing",
+              "rarity",
+              "artwork",
+              "language",
+              "edition",
+              "possible_copy"
+            ],
+            "title": "Field"
+          },
+          "text": {
+            "type": "string",
+            "title": "Text"
+          }
+        },
+        "type": "object",
+        "required": [
+          "field",
+          "text"
+        ],
+        "title": "ReviewQuestion"
+      },
+      "ReviewSuggested": {
+        "properties": {
+          "choice_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Choice Id"
+          },
+          "language": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Language"
+          },
+          "first_edition": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "First Edition"
+          }
+        },
+        "type": "object",
+        "required": [
+          "choice_id",
+          "language",
+          "first_edition"
+        ],
+        "title": "ReviewSuggested",
+        "description": "What to show first. null: nothing was read, so nothing is suggested."
+      },
       "RunUpdatesIn": {
         "properties": {
           "jobs": {
@@ -15705,6 +19210,130 @@
           "queued"
         ],
         "title": "RunUpdatesResult"
+      },
+      "ScanAutoSlot": {
+        "properties": {
+          "enabled": {
+            "type": "boolean",
+            "title": "Enabled"
+          },
+          "page": {
+            "type": "integer",
+            "title": "Page"
+          },
+          "slot": {
+            "type": "integer",
+            "title": "Slot",
+            "description": "The slot the next card gets"
+          },
+          "slots_per_page": {
+            "type": "integer",
+            "title": "Slots Per Page"
+          }
+        },
+        "type": "object",
+        "required": [
+          "enabled",
+          "page",
+          "slot",
+          "slots_per_page"
+        ],
+        "title": "ScanAutoSlot"
+      },
+      "ScanAutoSlotChange": {
+        "properties": {
+          "enabled": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Enabled"
+          },
+          "page": {
+            "anyOf": [
+              {
+                "type": "integer",
+                "maximum": 10000.0,
+                "minimum": 1.0
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Page"
+          },
+          "slot": {
+            "anyOf": [
+              {
+                "type": "integer",
+                "maximum": 100.0,
+                "minimum": 1.0
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Slot"
+          },
+          "slots_per_page": {
+            "anyOf": [
+              {
+                "type": "integer",
+                "maximum": 100.0,
+                "minimum": 1.0
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Slots Per Page"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "title": "ScanAutoSlotChange"
+      },
+      "ScanCameraState": {
+        "properties": {
+          "name": {
+            "type": "string",
+            "title": "Name"
+          },
+          "this_device": {
+            "type": "boolean",
+            "title": "This Device"
+          }
+        },
+        "type": "object",
+        "required": [
+          "name",
+          "this_device"
+        ],
+        "title": "ScanCameraState"
+      },
+      "ScanCleared": {
+        "properties": {
+          "removed": {
+            "type": "integer",
+            "title": "Removed",
+            "description": "Unsaved cards taken off the list"
+          },
+          "in_review": {
+            "type": "integer",
+            "title": "In Review",
+            "description": "Open questions; they stay"
+          }
+        },
+        "type": "object",
+        "required": [
+          "removed",
+          "in_review"
+        ],
+        "title": "ScanCleared"
       },
       "ScanCommitRequest": {
         "properties": {
@@ -15806,6 +19435,1328 @@
           "collection"
         ],
         "title": "ScanCommitResponse"
+      },
+      "ScanCounts": {
+        "properties": {
+          "reading": {
+            "type": "integer",
+            "title": "Reading"
+          },
+          "needs_review": {
+            "type": "integer",
+            "title": "Needs Review",
+            "description": "Open questions, without the skipped ones"
+          },
+          "skipped": {
+            "type": "integer",
+            "title": "Skipped"
+          },
+          "ready": {
+            "type": "integer",
+            "title": "Ready"
+          },
+          "saved": {
+            "type": "integer",
+            "title": "Saved"
+          },
+          "waiting_pictures": {
+            "type": "integer",
+            "title": "Waiting Pictures",
+            "description": "Taken in, still to be read"
+          },
+          "unread_pictures": {
+            "type": "integer",
+            "title": "Unread Pictures",
+            "description": "Could not be read; a person decides"
+          }
+        },
+        "type": "object",
+        "required": [
+          "reading",
+          "needs_review",
+          "skipped",
+          "ready",
+          "saved",
+          "waiting_pictures",
+          "unread_pictures"
+        ],
+        "title": "ScanCounts",
+        "description": "Physical cards by state, and pictures."
+      },
+      "ScanDefaults": {
+        "properties": {
+          "language": {
+            "type": "string",
+            "title": "Language",
+            "description": "Offered first in a question. Never used instead of an answer"
+          },
+          "first_edition": {
+            "type": "boolean",
+            "title": "First Edition",
+            "description": "Offered first in a question. Never used instead of an answer"
+          },
+          "condition": {
+            "type": "string",
+            "enum": [
+              "Mint",
+              "Near Mint",
+              "Excellent",
+              "Good",
+              "Light Played",
+              "Played",
+              "Poor",
+              "Damaged"
+            ],
+            "title": "Condition"
+          },
+          "storage": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Storage"
+          }
+        },
+        "type": "object",
+        "required": [
+          "language",
+          "first_edition",
+          "condition",
+          "storage"
+        ],
+        "title": "ScanDefaults"
+      },
+      "ScanDefaultsChange": {
+        "properties": {
+          "language": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Language"
+          },
+          "first_edition": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "First Edition"
+          },
+          "condition": {
+            "anyOf": [
+              {
+                "type": "string",
+                "enum": [
+                  "Mint",
+                  "Near Mint",
+                  "Excellent",
+                  "Good",
+                  "Light Played",
+                  "Played",
+                  "Poor",
+                  "Damaged"
+                ]
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Condition"
+          },
+          "storage": {
+            "anyOf": [
+              {
+                "type": "string",
+                "maxLength": 200
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Storage"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "title": "ScanDefaultsChange"
+      },
+      "ScanEngineState": {
+        "properties": {
+          "status": {
+            "type": "string",
+            "enum": [
+              "stopped",
+              "starting",
+              "ready",
+              "unavailable"
+            ],
+            "title": "Status"
+          },
+          "message": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Message"
+          },
+          "reader": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Reader",
+            "description": "Which text reader works"
+          }
+        },
+        "type": "object",
+        "required": [
+          "status"
+        ],
+        "title": "ScanEngineState"
+      },
+      "ScanItemChange": {
+        "properties": {
+          "revision": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Revision",
+            "description": "The one you saw; refused with 409 item_changed if it is older"
+          },
+          "condition": {
+            "anyOf": [
+              {
+                "type": "string",
+                "enum": [
+                  "Mint",
+                  "Near Mint",
+                  "Excellent",
+                  "Good",
+                  "Light Played",
+                  "Played",
+                  "Poor",
+                  "Damaged"
+                ]
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Condition"
+          },
+          "storage": {
+            "anyOf": [
+              {
+                "type": "string",
+                "maxLength": 200
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Storage"
+          },
+          "position": {
+            "anyOf": [
+              {
+                "type": "string",
+                "maxLength": 200
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Position"
+          },
+          "language": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Language"
+          },
+          "first_edition": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "First Edition"
+          },
+          "printing_id": {
+            "anyOf": [
+              {
+                "type": "string",
+                "maxLength": 64
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Printing Id",
+            "description": "From GET /scan/printings"
+          },
+          "card_id": {
+            "anyOf": [
+              {
+                "type": "integer",
+                "exclusiveMinimum": 0.0
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Card Id",
+            "description": "With printing_id, if it is another card"
+          },
+          "image_id": {
+            "anyOf": [
+              {
+                "type": "integer",
+                "exclusiveMinimum": 0.0
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Image Id",
+            "description": "With printing_id, if the catalog does not know its artwork"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "title": "ScanItemChange",
+        "description": "Only what is sent changes. A new printing is a whole one: card, set code, rarity and artwork."
+      },
+      "ScanItemList": {
+        "properties": {
+          "total": {
+            "type": "integer",
+            "title": "Total"
+          },
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/ScanItemOut"
+            },
+            "type": "array",
+            "title": "Items"
+          }
+        },
+        "type": "object",
+        "required": [
+          "total",
+          "items"
+        ],
+        "title": "ScanItemList"
+      },
+      "ScanItemOut": {
+        "properties": {
+          "id": {
+            "type": "string",
+            "title": "Id"
+          },
+          "revision": {
+            "type": "integer",
+            "title": "Revision"
+          },
+          "order": {
+            "type": "integer",
+            "title": "Order",
+            "description": "Scan order"
+          },
+          "created_at": {
+            "type": "string",
+            "title": "Created At"
+          },
+          "changed_at": {
+            "type": "string",
+            "title": "Changed At"
+          },
+          "state": {
+            "type": "string",
+            "enum": [
+              "reading",
+              "needs_review",
+              "ready",
+              "saved",
+              "removed"
+            ],
+            "title": "State"
+          },
+          "source": {
+            "type": "string",
+            "enum": [
+              "camera",
+              "copy",
+              "review_queue",
+              "older_session"
+            ],
+            "title": "Source"
+          },
+          "card_id": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Card Id"
+          },
+          "name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Name"
+          },
+          "set_code": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Set Code"
+          },
+          "rarity": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Rarity"
+          },
+          "image_id": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Image Id"
+          },
+          "variant_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Variant Id"
+          },
+          "language": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Language"
+          },
+          "first_edition": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "First Edition",
+            "description": "null: not known"
+          },
+          "condition": {
+            "type": "string",
+            "title": "Condition"
+          },
+          "storage": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Storage"
+          },
+          "position": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Position"
+          },
+          "quantity": {
+            "type": "integer",
+            "title": "Quantity",
+            "description": "1, except for a question of the older review queue"
+          },
+          "question": {
+            "anyOf": [
+              {
+                "type": "string",
+                "enum": [
+                  "card",
+                  "printing",
+                  "rarity",
+                  "artwork",
+                  "language",
+                  "edition",
+                  "possible_copy"
+                ]
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Question",
+            "description": "What is or was unclear first"
+          },
+          "open": {
+            "items": {
+              "type": "string",
+              "enum": [
+                "card",
+                "printing",
+                "rarity",
+                "artwork",
+                "language",
+                "edition"
+              ]
+            },
+            "type": "array",
+            "title": "Open",
+            "description": "Everything that is not certain"
+          },
+          "evidence": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Evidence",
+            "description": "What agreed: name, artwork, set_code"
+          },
+          "copy_of": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Copy Of"
+          },
+          "skipped": {
+            "type": "boolean",
+            "title": "Skipped"
+          },
+          "frame_url": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Frame Url",
+            "description": "The camera picture; private, not to be stored by the browser"
+          },
+          "card_url": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Card Url",
+            "description": "The straightened card, if there is one"
+          },
+          "collection": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Collection",
+            "description": "Where it was saved"
+          },
+          "operation_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Operation Id",
+            "description": "With which operation it was saved"
+          },
+          "picture_problem": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Picture Problem",
+            "description": "The card is saved, but its picture could not be stored"
+          }
+        },
+        "type": "object",
+        "required": [
+          "id",
+          "revision",
+          "order",
+          "created_at",
+          "changed_at",
+          "state",
+          "source",
+          "card_id",
+          "name",
+          "set_code",
+          "rarity",
+          "image_id",
+          "variant_id",
+          "language",
+          "first_edition",
+          "condition",
+          "storage",
+          "position",
+          "quantity",
+          "question",
+          "open",
+          "evidence",
+          "copy_of",
+          "skipped",
+          "frame_url",
+          "card_url",
+          "collection",
+          "operation_id",
+          "picture_problem"
+        ],
+        "title": "ScanItemOut",
+        "description": "One physical card."
+      },
+      "ScanItemsBatch": {
+        "properties": {
+          "action": {
+            "type": "string",
+            "enum": [
+              "change",
+              "remove"
+            ],
+            "title": "Action"
+          },
+          "item_ids": {
+            "items": {
+              "type": "string",
+              "maxLength": 120,
+              "minLength": 1
+            },
+            "type": "array",
+            "maxItems": 5000,
+            "minItems": 1,
+            "title": "Item Ids"
+          },
+          "condition": {
+            "anyOf": [
+              {
+                "type": "string",
+                "enum": [
+                  "Mint",
+                  "Near Mint",
+                  "Excellent",
+                  "Good",
+                  "Light Played",
+                  "Played",
+                  "Poor",
+                  "Damaged"
+                ]
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Condition"
+          },
+          "storage": {
+            "anyOf": [
+              {
+                "type": "string",
+                "maxLength": 200
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Storage"
+          },
+          "language": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Language"
+          },
+          "first_edition": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "First Edition"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "action",
+          "item_ids"
+        ],
+        "title": "ScanItemsBatch"
+      },
+      "ScanItemsChanged": {
+        "properties": {
+          "changed": {
+            "type": "integer",
+            "title": "Changed"
+          },
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/ScanItemOut"
+            },
+            "type": "array",
+            "title": "Items"
+          }
+        },
+        "type": "object",
+        "required": [
+          "changed",
+          "items"
+        ],
+        "title": "ScanItemsChanged"
+      },
+      "ScanPrinting": {
+        "properties": {
+          "id": {
+            "type": "string",
+            "title": "Id",
+            "description": "Made from the content: means the same printing for ever"
+          },
+          "card_id": {
+            "type": "integer",
+            "title": "Card Id"
+          },
+          "name": {
+            "type": "string",
+            "title": "Name"
+          },
+          "set_code": {
+            "type": "string",
+            "title": "Set Code"
+          },
+          "rarity": {
+            "type": "string",
+            "title": "Rarity"
+          },
+          "image_id": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Image Id"
+          },
+          "variant_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Variant Id"
+          },
+          "set_name": {
+            "type": "string",
+            "title": "Set Name"
+          },
+          "source": {
+            "type": "string",
+            "enum": [
+              "catalog",
+              "region",
+              "saved"
+            ],
+            "title": "Source",
+            "description": "region: the rarity is known from another region of this printing"
+          }
+        },
+        "type": "object",
+        "required": [
+          "id",
+          "card_id",
+          "name",
+          "set_code",
+          "rarity",
+          "image_id",
+          "variant_id",
+          "set_name",
+          "source"
+        ],
+        "title": "ScanPrinting"
+      },
+      "ScanPrintings": {
+        "properties": {
+          "printings": {
+            "items": {
+              "$ref": "#/components/schemas/ScanPrinting"
+            },
+            "type": "array",
+            "title": "Printings"
+          }
+        },
+        "type": "object",
+        "required": [
+          "printings"
+        ],
+        "title": "ScanPrintings"
+      },
+      "ScanSaveRequest": {
+        "properties": {
+          "collection": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Collection",
+            "description": "Default: that of the session"
+          },
+          "expected": {
+            "anyOf": [
+              {
+                "type": "integer",
+                "minimum": 0.0
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Expected",
+            "description": "The number of cards on the button. If it changed since, nothing is saved"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "title": "ScanSaveRequest"
+      },
+      "ScanSaved": {
+        "properties": {
+          "cards": {
+            "type": "integer",
+            "title": "Cards"
+          },
+          "collection": {
+            "type": "string",
+            "title": "Collection"
+          },
+          "operation_id": {
+            "type": "string",
+            "title": "Operation Id",
+            "description": "For the undo"
+          },
+          "in_review": {
+            "type": "integer",
+            "title": "In Review",
+            "description": "Open questions; they were not saved"
+          },
+          "pictures_missing": {
+            "type": "integer",
+            "title": "Pictures Missing",
+            "description": "Saved cards whose picture could not be stored"
+          },
+          "warnings": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Warnings"
+          }
+        },
+        "type": "object",
+        "required": [
+          "cards",
+          "collection",
+          "operation_id",
+          "in_review",
+          "pictures_missing",
+          "warnings"
+        ],
+        "title": "ScanSaved"
+      },
+      "ScanSessionChange": {
+        "properties": {
+          "collection": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Collection"
+          },
+          "defaults": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/ScanDefaultsChange"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "auto_slot": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/ScanAutoSlotChange"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "paused": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Paused"
+          },
+          "hands_free": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Hands Free"
+          },
+          "stack_mode": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Stack Mode"
+          },
+          "sound": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Sound"
+          },
+          "rotation": {
+            "anyOf": [
+              {
+                "type": "integer",
+                "enum": [
+                  0,
+                  90,
+                  180,
+                  270
+                ]
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Rotation"
+          },
+          "keep_card_pictures": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Keep Card Pictures"
+          },
+          "keep_camera_pictures": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Keep Camera Pictures"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "title": "ScanSessionChange",
+        "description": "Only what is sent changes."
+      },
+      "ScanSessionExport": {
+        "properties": {
+          "exported_at": {
+            "type": "string",
+            "title": "Exported At"
+          },
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/ScanItemOut"
+            },
+            "type": "array",
+            "title": "Items"
+          }
+        },
+        "type": "object",
+        "required": [
+          "exported_at",
+          "items"
+        ],
+        "title": "ScanSessionExport"
+      },
+      "ScanSessionOut": {
+        "properties": {
+          "revision": {
+            "type": "integer",
+            "title": "Revision",
+            "description": "Rises with every change of the session"
+          },
+          "settings": {
+            "$ref": "#/components/schemas/ScanSettings"
+          },
+          "counts": {
+            "$ref": "#/components/schemas/ScanCounts"
+          },
+          "engine": {
+            "$ref": "#/components/schemas/ScanEngineState"
+          },
+          "camera": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/ScanCameraState"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The device that sends pictures now"
+          },
+          "pictures": {
+            "items": {
+              "$ref": "#/components/schemas/WaitingPicture"
+            },
+            "type": "array",
+            "title": "Pictures"
+          },
+          "can_save": {
+            "type": "boolean",
+            "title": "Can Save",
+            "description": "false: this version cannot save scanned cards yet"
+          },
+          "undo": {
+            "items": {
+              "$ref": "#/components/schemas/ScanUndoStep"
+            },
+            "type": "array",
+            "title": "Undo",
+            "description": "Latest first"
+          },
+          "notice": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Notice",
+            "description": "Something about the stored session a person should know"
+          }
+        },
+        "type": "object",
+        "required": [
+          "revision",
+          "settings",
+          "counts",
+          "engine",
+          "pictures",
+          "can_save",
+          "undo"
+        ],
+        "title": "ScanSessionOut"
+      },
+      "ScanSettings": {
+        "properties": {
+          "collection": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Collection",
+            "description": "Collection file the cards are saved to"
+          },
+          "defaults": {
+            "$ref": "#/components/schemas/ScanDefaults"
+          },
+          "auto_slot": {
+            "$ref": "#/components/schemas/ScanAutoSlot"
+          },
+          "paused": {
+            "type": "boolean",
+            "title": "Paused"
+          },
+          "hands_free": {
+            "type": "boolean",
+            "title": "Hands Free"
+          },
+          "stack_mode": {
+            "type": "boolean",
+            "title": "Stack Mode"
+          },
+          "sound": {
+            "type": "boolean",
+            "title": "Sound"
+          },
+          "rotation": {
+            "type": "integer",
+            "enum": [
+              0,
+              90,
+              180,
+              270
+            ],
+            "title": "Rotation"
+          },
+          "keep_card_pictures": {
+            "type": "boolean",
+            "title": "Keep Card Pictures",
+            "description": "Keep the straightened picture of each saved card"
+          },
+          "keep_camera_pictures": {
+            "type": "boolean",
+            "title": "Keep Camera Pictures",
+            "description": "Keep the whole camera picture of each saved card"
+          }
+        },
+        "type": "object",
+        "required": [
+          "collection",
+          "defaults",
+          "auto_slot",
+          "paused",
+          "hands_free",
+          "stack_mode",
+          "sound",
+          "rotation",
+          "keep_card_pictures",
+          "keep_camera_pictures"
+        ],
+        "title": "ScanSettings"
+      },
+      "ScanUndoRequest": {
+        "properties": {
+          "id": {
+            "anyOf": [
+              {
+                "type": "string",
+                "maxLength": 64
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Id",
+            "description": "Default: the latest step"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "title": "ScanUndoRequest"
+      },
+      "ScanUndoStep": {
+        "properties": {
+          "id": {
+            "type": "string",
+            "title": "Id"
+          },
+          "at": {
+            "type": "string",
+            "title": "At"
+          },
+          "scope": {
+            "type": "string",
+            "enum": [
+              "scan",
+              "review"
+            ],
+            "title": "Scope"
+          },
+          "summary": {
+            "type": "string",
+            "title": "Summary"
+          },
+          "possible": {
+            "type": "boolean",
+            "title": "Possible"
+          },
+          "reason": {
+            "type": "string",
+            "title": "Reason",
+            "description": "Why it is not possible",
+            "default": ""
+          }
+        },
+        "type": "object",
+        "required": [
+          "id",
+          "at",
+          "scope",
+          "summary",
+          "possible"
+        ],
+        "title": "ScanUndoStep"
+      },
+      "ScanUndone": {
+        "properties": {
+          "id": {
+            "type": "string",
+            "title": "Id"
+          },
+          "scope": {
+            "type": "string",
+            "enum": [
+              "scan",
+              "review"
+            ],
+            "title": "Scope"
+          },
+          "summary": {
+            "type": "string",
+            "title": "Summary"
+          },
+          "item_ids": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Item Ids"
+          }
+        },
+        "type": "object",
+        "required": [
+          "id",
+          "scope",
+          "summary",
+          "item_ids"
+        ],
+        "title": "ScanUndone"
       },
       "ScannerSettings": {
         "properties": {
@@ -17312,6 +22263,56 @@
           "regions"
         ],
         "title": "Vocabulary"
+      },
+      "WaitingPicture": {
+        "properties": {
+          "capture_id": {
+            "type": "string",
+            "title": "Capture Id"
+          },
+          "state": {
+            "type": "string",
+            "enum": [
+              "waiting",
+              "unread"
+            ],
+            "title": "State"
+          },
+          "received_at": {
+            "type": "string",
+            "title": "Received At"
+          },
+          "problem": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Problem"
+          },
+          "picture_url": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Picture Url",
+            "description": "Only of an unread one"
+          }
+        },
+        "type": "object",
+        "required": [
+          "capture_id",
+          "state",
+          "received_at"
+        ],
+        "title": "WaitingPicture"
       },
       "WhoAmIResponse": {
         "properties": {

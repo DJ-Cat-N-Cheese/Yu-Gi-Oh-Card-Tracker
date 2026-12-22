@@ -1,0 +1,128 @@
+"""Questions about scanned cards (``/review``)."""
+
+from typing import Annotated, Dict, List, Literal, Optional
+
+from pydantic import BaseModel, Field, StringConstraints, field_validator, model_validator
+
+from src.api.models import Condition, check_language
+from src.api.models_scan import MAX_IDS, ItemId, Place, QuestionField, ScanItemOut, ScanPrinting, Strict
+
+ReviewStatus = Literal["pending", "skipped", "resolved", "discarded"]
+
+
+class ReviewQuestion(BaseModel):
+    field: QuestionField
+    text: str
+
+
+class ReviewSuggested(BaseModel):
+    """What to show first. null: nothing was read, so nothing is suggested."""
+
+    choice_id: Optional[str]
+    language: Optional[str]
+    first_edition: Optional[bool]
+
+
+class ReviewItem(ScanItemOut):
+    status: ReviewStatus
+    asks: ReviewQuestion
+    note: str = Field(..., description="More about the doubt, for people")
+    read_code: Optional[str] = Field(..., description="Clearly printed, but not in the catalog")
+    from_import: bool
+    confidence: Optional[float] = Field(..., description="0 to 1, only for questions of the older queue")
+    can_accept: bool = Field(..., description="Nothing about it is open: may be accepted together with others")
+
+
+class ReviewDetails(ReviewItem):
+    choices: List[ScanPrinting]
+    suggested: ReviewSuggested
+    pictured: Optional[ScanItemOut] = Field(None, description="possible_copy: the card it may be a repeat of")
+
+
+class ReviewList(BaseModel):
+    total: int = Field(..., description="With all filters")
+    pending: int = Field(..., description="Cards that wait, without any filter")
+    skipped: int
+    by_question: Dict[str, int]
+    by_source: Dict[str, int]
+    items: List[ReviewItem]
+
+
+class ReviewAnswer(Strict):
+    """Everything in ``open`` has to be said, by ``choice_id`` or in single parts."""
+
+    choice_id: Optional[str] = Field(None, max_length=64)
+    card_id: Optional[int] = Field(None, gt=0)
+    set_code: Optional[Annotated[str, StringConstraints(strip_whitespace=True, min_length=2, max_length=40)]] = None
+    rarity: Optional[Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=80)]] = None
+    image_id: Optional[int] = Field(None, gt=0)
+    variant_id: Optional[str] = Field(None, max_length=80)
+    language: Optional[str] = None
+    first_edition: Optional[bool] = None
+    condition: Optional[Condition] = None
+    storage: Optional[Place] = None
+    not_in_catalog: bool = Field(False, description="The person says: this printing exists, the catalog lacks it")
+
+    _language = field_validator("language")(classmethod(lambda cls, value: check_language(value)))
+
+    @model_validator(mode="after")
+    def _one_way(self) -> "ReviewAnswer":
+        if self.choice_id and any((self.card_id, self.set_code, self.rarity, self.image_id, self.variant_id, self.not_in_catalog)):
+            raise ValueError("send either choice_id or the parts of a printing")
+        return self
+
+
+class ResolveRequest(ReviewAnswer):
+    revision: Optional[int] = Field(None, description="The one you saw; refused with 409 item_changed if it is older")
+    quantity: Optional[int] = Field(None, ge=1, le=100, description="More copies become cards of their own")
+
+
+class ReviewAnswered(BaseModel):
+    where: Literal["scan_session"] = Field("scan_session", description="Where the cards are now. Nothing is in a collection yet")
+    items: List[ScanItemOut]
+
+
+class RevisionRequest(Strict):
+    revision: Optional[int] = None
+
+
+class ReviewGroup(BaseModel):
+    """Cards with the same question."""
+
+    id: str
+    question: QuestionField
+    card_id: Optional[int]
+    name: Optional[str]
+    set_code: Optional[str]
+    image_id: Optional[int]
+    item_ids: List[str]
+    quantity: int
+    rarities: List[str] = Field(..., description="Possible for every card of the group")
+
+
+class ReviewGroups(BaseModel):
+    groups: List[ReviewGroup]
+
+
+class ReviewBatch(Strict):
+    action: Literal["resolve", "accept_confident", "discard"]
+    item_ids: Optional[List[ItemId]] = Field(None, min_length=1, max_length=MAX_IDS, description="Only for accept_confident may it be missing: all")
+    answer: Optional[ReviewAnswer] = Field(None, description="For resolve: the same answer for every card, for all or none")
+    min_confidence: float = Field(0.9, ge=0, le=1, description="For accept_confident")
+
+    @model_validator(mode="after")
+    def _complete(self) -> "ReviewBatch":
+        if self.action == "resolve" and self.answer is None:
+            raise ValueError("resolve needs an answer")
+        if self.action != "accept_confident" and not self.item_ids:
+            raise ValueError("say which cards")
+        return self
+
+
+class ReviewBatchDone(BaseModel):
+    changed: int
+    items: List[ScanItemOut]
+
+
+class ReviewPicturesDeleted(BaseModel):
+    deleted: int

@@ -1,0 +1,325 @@
+"""The scan session (``/scan/session``, ``/scan/captures``, ``/scan/items``)."""
+
+from typing import Annotated, Dict, List, Literal, Optional
+
+from pydantic import BaseModel, ConfigDict, Field, StringConstraints, field_validator, model_validator
+
+from src.api.models import Condition, check_language
+
+ItemState = Literal["reading", "needs_review", "ready", "saved", "removed"]
+CardPart = Literal["card", "printing", "rarity", "artwork", "language", "edition"]
+QuestionField = Literal["card", "printing", "rarity", "artwork", "language", "edition", "possible_copy"]
+ItemId = Annotated[str, StringConstraints(min_length=1, max_length=120)]
+CaptureId = Annotated[str, StringConstraints(pattern=r"^[A-Za-z0-9_.:-]{1,128}$")]
+DeviceId = Annotated[str, StringConstraints(pattern=r"^[A-Za-z0-9_.:-]{1,64}$")]
+Place = Annotated[str, StringConstraints(strip_whitespace=True, max_length=200)]
+MAX_IDS = 5000
+
+
+class Strict(BaseModel):
+    """A field this version does not know is an error, not something to ignore."""
+
+    model_config = ConfigDict(extra="forbid")
+
+
+class ScanCounts(BaseModel):
+    """Physical cards by state, and pictures."""
+
+    reading: int
+    needs_review: int = Field(..., description="Open questions, without the skipped ones")
+    skipped: int
+    ready: int
+    saved: int
+    waiting_pictures: int = Field(..., description="Taken in, still to be read")
+    unread_pictures: int = Field(..., description="Could not be read; a person decides")
+
+
+class ScanEngineState(BaseModel):
+    status: Literal["stopped", "starting", "ready", "unavailable"]
+    message: Optional[str] = None
+    reader: Optional[str] = Field(None, description="Which text reader works")
+
+
+class ScanCameraState(BaseModel):
+    name: str
+    this_device: bool
+
+
+class ScanDefaults(BaseModel):
+    language: str = Field(..., description="Offered first in a question. Never used instead of an answer")
+    first_edition: bool = Field(..., description="Offered first in a question. Never used instead of an answer")
+    condition: Condition
+    storage: Optional[str]
+
+
+class ScanAutoSlot(BaseModel):
+    enabled: bool
+    page: int
+    slot: int = Field(..., description="The slot the next card gets")
+    slots_per_page: int
+
+
+class ScanSettings(BaseModel):
+    collection: Optional[str] = Field(..., description="Collection file the cards are saved to")
+    defaults: ScanDefaults
+    auto_slot: ScanAutoSlot
+    paused: bool
+    hands_free: bool
+    stack_mode: bool
+    sound: bool
+    rotation: Literal[0, 90, 180, 270]
+    keep_card_pictures: bool = Field(..., description="Keep the straightened picture of each saved card")
+    keep_camera_pictures: bool = Field(..., description="Keep the whole camera picture of each saved card")
+
+
+class WaitingPicture(BaseModel):
+    capture_id: str
+    state: Literal["waiting", "unread"]
+    received_at: str
+    problem: Optional[str] = None
+    picture_url: Optional[str] = Field(None, description="Only of an unread one")
+
+
+class ScanUndoStep(BaseModel):
+    id: str
+    at: str
+    scope: Literal["scan", "review"]
+    summary: str
+    possible: bool
+    reason: str = Field("", description="Why it is not possible")
+
+
+class ScanSessionOut(BaseModel):
+    revision: int = Field(..., description="Rises with every change of the session")
+    settings: ScanSettings
+    counts: ScanCounts
+    engine: ScanEngineState
+    camera: Optional[ScanCameraState] = Field(None, description="The device that sends pictures now")
+    pictures: List[WaitingPicture]
+    can_save: bool = Field(..., description="false: this version cannot save scanned cards yet")
+    undo: List[ScanUndoStep] = Field(..., description="Latest first")
+    notice: Optional[str] = Field(None, description="Something about the stored session a person should know")
+
+
+class ScanDefaultsChange(Strict):
+    language: Optional[str] = None
+    first_edition: Optional[bool] = None
+    condition: Optional[Condition] = None
+    storage: Optional[Place] = None
+
+    _language = field_validator("language")(classmethod(lambda cls, value: check_language(value)))
+
+
+class ScanAutoSlotChange(Strict):
+    enabled: Optional[bool] = None
+    page: Optional[int] = Field(None, ge=1, le=10000)
+    slot: Optional[int] = Field(None, ge=1, le=100)
+    slots_per_page: Optional[int] = Field(None, ge=1, le=100)
+
+
+class ScanSessionChange(Strict):
+    """Only what is sent changes."""
+
+    collection: Optional[str] = None
+    defaults: Optional[ScanDefaultsChange] = None
+    auto_slot: Optional[ScanAutoSlotChange] = None
+    paused: Optional[bool] = None
+    hands_free: Optional[bool] = None
+    stack_mode: Optional[bool] = None
+    sound: Optional[bool] = None
+    rotation: Optional[Literal[0, 90, 180, 270]] = None
+    keep_card_pictures: Optional[bool] = None
+    keep_camera_pictures: Optional[bool] = None
+
+    def changes(self) -> Dict[str, object]:
+        """``null`` empties the collection or the storage; for everything else it means "not sent"."""
+        sent = self.model_dump(exclude_unset=True)
+        for part in ("defaults", "auto_slot"):
+            if sent.get(part):
+                sent[part] = {name: value for name, value in sent[part].items() if value is not None or name == "storage"}
+        return {name: value for name, value in sent.items() if value is not None or name == "collection"}
+
+
+class CameraRequest(Strict):
+    device_id: DeviceId = Field(..., description="Random name the page makes up when it loads")
+    name: Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=60)] = "This device"
+    take_over: bool = Field(False, description="Also if another device is scanning")
+
+
+class CaptureMeta(Strict):
+    """What the browser knows about a picture. Unknown = left out, never 0."""
+
+    capture_id: CaptureId = Field(..., description="Sent again with the same id, it is one picture")
+    device_id: DeviceId
+    sequence: int = Field(0, ge=0)
+    trigger: Optional[Literal["auto", "button", "file"]] = None
+    force: bool = Field(False, description="The user says: this is one more copy")
+    placement: Optional[Annotated[str, StringConstraints(max_length=64)]] = Field(None, description="Changes when a card was put down")
+    covered: Optional[float] = Field(None, ge=0, le=1, description="Largest share of the card area hidden since the last placement")
+    at: Optional[float] = Field(None, ge=0, description="The device's running clock in seconds")
+    rotation: Optional[Literal[0, 90, 180, 270]] = Field(None, description="Default: that of the session")
+
+
+class CaptureAnswer(BaseModel):
+    accepted: bool = Field(..., description="true: stored on the server and will be read")
+    reason: Optional[Literal["paused", "other_camera", "scanner_unavailable", "queue_full"]] = None
+    queue: int = Field(..., description="Pictures waiting to be read")
+
+
+class CaptureStatus(BaseModel):
+    """What became of a picture; also sent as the event ``capture.done``."""
+
+    capture_id: str
+    state: Literal["waiting", "unread", "done"]
+    accepted: Optional[bool] = Field(None, description="Whether it was of use; null while it waits")
+    reason: Optional[str] = Field(None, description="Why not, for example blurry, no_card or unsure")
+    item_id: Optional[str] = None
+    more: bool = Field(False, description="Another picture of the same card would help")
+    after: float = Field(0.0, description="Seconds to wait for it")
+
+
+class CaptureAction(Strict):
+    action: Literal["try_again", "ask", "discard"] = Field(..., description="ask: becomes an open question in Review")
+
+
+class ScanItemOut(BaseModel):
+    """One physical card."""
+
+    id: str
+    revision: int
+    order: int = Field(..., description="Scan order")
+    created_at: str
+    changed_at: str
+    state: ItemState
+    source: Literal["camera", "copy", "review_queue", "older_session"]
+    card_id: Optional[int]
+    name: Optional[str]
+    set_code: Optional[str]
+    rarity: Optional[str]
+    image_id: Optional[int]
+    variant_id: Optional[str]
+    language: Optional[str]
+    first_edition: Optional[bool] = Field(..., description="null: not known")
+    condition: str
+    storage: Optional[str]
+    position: Optional[str]
+    quantity: int = Field(..., description="1, except for a question of the older review queue")
+    question: Optional[QuestionField] = Field(..., description="What is or was unclear first")
+    open: List[CardPart] = Field(..., description="Everything that is not certain")
+    evidence: List[str] = Field(..., description="What agreed: name, artwork, set_code")
+    copy_of: Optional[str]
+    skipped: bool
+    frame_url: Optional[str] = Field(..., description="The camera picture; private, not to be stored by the browser")
+    card_url: Optional[str] = Field(..., description="The straightened card, if there is one")
+    collection: Optional[str] = Field(..., description="Where it was saved")
+    operation_id: Optional[str] = Field(..., description="With which operation it was saved")
+    picture_problem: Optional[str] = Field(..., description="The card is saved, but its picture could not be stored")
+
+
+class ScanItemList(BaseModel):
+    total: int
+    items: List[ScanItemOut]
+
+
+class ScanItemChange(Strict):
+    """Only what is sent changes. A new printing is a whole one: card, set code, rarity and artwork."""
+
+    revision: Optional[int] = Field(None, description="The one you saw; refused with 409 item_changed if it is older")
+    condition: Optional[Condition] = None
+    storage: Optional[Place] = None
+    position: Optional[Place] = None
+    language: Optional[str] = None
+    first_edition: Optional[bool] = None
+    printing_id: Optional[str] = Field(None, max_length=64, description="From GET /scan/printings")
+    card_id: Optional[int] = Field(None, gt=0, description="With printing_id, if it is another card")
+    image_id: Optional[int] = Field(None, gt=0, description="With printing_id, if the catalog does not know its artwork")
+
+    _language = field_validator("language")(classmethod(lambda cls, value: check_language(value)))
+
+    def changes(self) -> Dict[str, object]:
+        sent = self.model_dump(exclude_unset=True, exclude={"revision", "printing_id", "card_id", "image_id"})
+        return {name: value or None if name in ("storage", "position") else value for name, value in sent.items()
+                if value is not None or name in ("storage", "position")}
+
+    @model_validator(mode="after")
+    def _printing(self) -> "ScanItemChange":
+        if self.printing_id is None and (self.card_id or self.image_id):
+            raise ValueError("card_id and image_id need a printing_id")
+        return self
+
+
+class ScanItemsBatch(Strict):
+    action: Literal["change", "remove"]
+    item_ids: List[ItemId] = Field(..., min_length=1, max_length=MAX_IDS)
+    condition: Optional[Condition] = None
+    storage: Optional[Place] = None
+    language: Optional[str] = None
+    first_edition: Optional[bool] = None
+
+    _language = field_validator("language")(classmethod(lambda cls, value: check_language(value)))
+
+    def changes(self) -> Dict[str, object]:
+        sent = self.model_dump(exclude_unset=True, exclude={"action", "item_ids"})
+        return {name: value or None if name == "storage" else value for name, value in sent.items() if value is not None or name == "storage"}
+
+    @model_validator(mode="after")
+    def _something(self) -> "ScanItemsBatch":
+        if self.action == "change" and not self.changes():
+            raise ValueError("say what to change")
+        return self
+
+
+class ScanItemsChanged(BaseModel):
+    changed: int
+    items: List[ScanItemOut]
+
+
+class ScanCleared(BaseModel):
+    removed: int = Field(..., description="Unsaved cards taken off the list")
+    in_review: int = Field(..., description="Open questions; they stay")
+
+
+class ScanPrinting(BaseModel):
+    id: str = Field(..., description="Made from the content: means the same printing for ever")
+    card_id: int
+    name: str
+    set_code: str
+    rarity: str
+    image_id: Optional[int]
+    variant_id: Optional[str]
+    set_name: str
+    source: Literal["catalog", "region", "saved"] = Field(..., description="region: the rarity is known from another region of this printing")
+
+
+class ScanPrintings(BaseModel):
+    printings: List[ScanPrinting]
+
+
+class ScanSaveRequest(Strict):
+    collection: Optional[str] = Field(None, description="Default: that of the session")
+    expected: Optional[int] = Field(None, ge=0, description="The number of cards on the button. If it changed since, nothing is saved")
+
+
+class ScanSaved(BaseModel):
+    cards: int
+    collection: str
+    operation_id: str = Field(..., description="For the undo")
+    in_review: int = Field(..., description="Open questions; they were not saved")
+    pictures_missing: int = Field(..., description="Saved cards whose picture could not be stored")
+    warnings: List[str]
+
+
+class ScanUndoRequest(Strict):
+    id: Optional[str] = Field(None, max_length=64, description="Default: the latest step")
+
+
+class ScanUndone(BaseModel):
+    id: str
+    scope: Literal["scan", "review"]
+    summary: str
+    item_ids: List[str]
+
+
+class ScanSessionExport(BaseModel):
+    exported_at: str
+    items: List[ScanItemOut]

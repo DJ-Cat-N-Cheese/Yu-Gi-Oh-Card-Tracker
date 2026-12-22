@@ -20,7 +20,7 @@ from typing import Any, Dict, Optional
 from fastapi import HTTPException, Query, Request, status
 from pydantic import BaseModel, Field, ValidationError, field_validator
 
-from src.api import common, routes_collections
+from src.api import common, routes_collections, routes_scan_session
 from src.api.common import _io_bound, bad_request, make_router, not_found
 from src.api.models import CardAddRequest, Condition, MutationResponse, check_language
 from src.api.routes_storage import MAX_IMAGE_BYTES, _read_limited, _sniff, _too_large
@@ -28,6 +28,7 @@ from src.core.audit import audit
 from src.services import scan_api
 
 router = make_router("scan")
+router.include_router(routes_scan_session.router)  # first: /scan/session/commit is not a scan called "session"
 SCAN_TIMEOUT_SECONDS = 120.0
 
 

@@ -1,0 +1,315 @@
+"""The scan session: camera pictures in, recognised cards out, saved as one step (docs/ScanSession.md).
+
+Reading needs the scope ``read``, everything else ``write`` (the rule of the ``scan`` router this one is part of).
+"""
+
+from __future__ import annotations
+
+import json
+from datetime import datetime, timezone
+from functools import wraps
+from typing import Any, Awaitable, Callable, List, Literal, Optional
+
+from fastapi import APIRouter, File, Form, Path, Query, Response, UploadFile, status
+from pydantic import ValidationError
+
+from src.api import common
+from src.api import models_scan as m
+from src.api.common import _io_bound
+from src.api.errors import ApiError
+from src.api.routes_storage import MAX_IMAGE_BYTES, _sniff
+from src.services import scan_api, scanning
+from src.services.scan_saving import saving_error
+from src.services.scan_session import ScanItem, SessionError
+
+router = APIRouter()
+PICTURE = {200: {"content": {"image/jpeg": {"schema": {"type": "string", "format": "binary"}}}, "description": "JPEG"}}
+CAPTURE_ID = Path(..., pattern=r"^[A-Za-z0-9_.:-]{1,128}$")
+
+
+def answers(route: Callable[..., Awaitable[Any]]) -> Callable[..., Awaitable[Any]]:
+    """What the services refuse, in the shape of every API error."""
+
+    @wraps(route)
+    async def wrapped(*args: Any, **kwargs: Any) -> Any:
+        try:
+            return await route(*args, **kwargs)
+        except SessionError as error:
+            raise ApiError(error.status, str(error), error.code, field=error.field, current=error.current) from None
+        except OSError as error:
+            raise ApiError(507, f"Nothing was saved: {error.strerror or 'the disk refused it'}.", "not_saved") from error
+
+    return wrapped
+
+
+def picture_response(data: Optional[bytes]) -> Response:
+    if data is None:
+        raise ApiError(404, "There is no picture.", "not_found")
+    kind = {"png": "image/png", "webp": "image/webp"}.get(_sniff(data) or "", "image/jpeg")
+    return Response(data, media_type=kind, headers={"Cache-Control": "private, no-store", "X-Content-Type-Options": "nosniff"})
+
+
+def item_out(item: ScanItem) -> m.ScanItemOut:
+    session, url = scanning.scan_session, f"/api/v1/scan/items/{item.id}/frame"
+    return m.ScanItemOut(
+        **item.model_dump(include=set(m.ScanItemOut.model_fields) - {"open", "evidence"}), open=item.open_parts if item.state != "ready" else [],
+        evidence=list(item.evidence), frame_url=url if session.has_frame(item) else None,
+        card_url=f"{url}?view=card" if session.has_frame(item, card=True) else None)
+
+
+def session_out(device_id: Optional[str]) -> m.ScanSessionOut:
+    session = scanning.scan_session
+    with session.lock:
+        state, camera = session.state, session.camera_now()
+        return m.ScanSessionOut(
+            revision=state.revision, settings=m.ScanSettings(**state.settings.model_dump()), counts=m.ScanCounts(**session.counts()),
+            engine=m.ScanEngineState(**session.core.status()),
+            camera=m.ScanCameraState(name=camera.name, this_device=camera.id == device_id) if camera else None,
+            pictures=[m.WaitingPicture(capture_id=c.id, state=c.state, received_at=c.received_at, problem=c.problem,
+                                       picture_url=f"/api/v1/scan/captures/{c.id}/picture" if c.state == "unread" else None)
+                      for c in state.captures.values()],
+            can_save=scanning.scan_saver.available(), undo=[m.ScanUndoStep(**step) for step in session.undo_list()], notice=session.notice)
+
+
+DEVICE = Query(None, max_length=64, description="The page's own `device_id`, to know whether it holds the camera")
+
+
+@router.get("/scan/session", response_model=m.ScanSessionOut)
+@answers
+async def get_session(device_id: Optional[str] = DEVICE) -> m.ScanSessionOut:
+    """Settings, counts, engine, camera and undo of the one session of this installation."""
+    return await _io_bound(session_out, device_id)
+
+
+@router.patch("/scan/session", response_model=m.ScanSessionOut)
+@answers
+async def change_session(change: m.ScanSessionChange, device_id: Optional[str] = DEVICE) -> m.ScanSessionOut:
+    """Change settings. Pausing turns the card that is still being read into a question."""
+    changes = change.changes()
+    if changes.get("collection"):
+        changes["collection"] = common.safe_collection_filename(str(changes["collection"]))
+
+    def work() -> m.ScanSessionOut:
+        if changes:
+            scanning.scan_session.update_settings(changes)
+        return session_out(device_id)
+
+    return await _io_bound(work)
+
+
+@router.delete("/scan/session", response_model=m.ScanCleared)
+@answers
+async def clear_session() -> m.ScanCleared:
+    """Empty the list. Open questions and unread pictures stay. Can be undone."""
+    def work() -> m.ScanCleared:
+        removed = scanning.scan_session.clear()
+        counts = scanning.scan_session.counts()
+        return m.ScanCleared(removed=removed, in_review=counts["needs_review"] + counts["skipped"])
+
+    return await _io_bound(work)
+
+
+@router.post("/scan/session/camera", response_model=m.ScanCameraState)
+@answers
+async def take_camera(request: m.CameraRequest) -> m.ScanCameraState:
+    """Become the device that sends pictures. `409 camera_in_use` if another one is, unless `take_over`."""
+    camera = await _io_bound(scanning.scan_session.take_camera, request.device_id, request.name, request.take_over)
+    return m.ScanCameraState(name=camera.name, this_device=True)
+
+
+@router.delete("/scan/session/camera", status_code=status.HTTP_204_NO_CONTENT)
+@answers
+async def release_camera(device_id: m.DeviceId = Query(...)) -> Response:
+    """The page is closed. Nothing happens if another device has the camera."""
+    await _io_bound(scanning.scan_session.release_camera, device_id)
+    return Response(status_code=status.HTTP_204_NO_CONTENT)
+
+
+@router.post("/scan/session/commit", response_model=m.ScanSaved)
+@answers
+async def save_session(request: m.ScanSaveRequest) -> m.ScanSaved:
+    """Save every ready card to a collection and take it off the list, as one step that can be undone as one.
+
+    Open questions stay. `503 operation_pending`: the save is certain or being checked and finishes by itself; the
+    cards are locked until then, so nothing is counted twice.
+    """
+    session = scanning.scan_session
+    chosen = request.collection or (await _io_bound(lambda: session.state.settings.collection))
+    if not chosen:
+        raise ApiError(422, "Choose a collection first.", "collection_needed", field="collection")
+    filename = common.safe_collection_filename(chosen)
+
+    def work() -> m.ScanSaved:
+        try:
+            done = scanning.scan_saver.save(filename, expected=request.expected)
+        except Exception as error:
+            raise saving_error(error) from error
+        counts = session.counts()
+        missing = sum(i.operation_id == done.operation_id and i.picture_problem is not None for i in session.state.items.values())
+        return m.ScanSaved(**done.result, operation_id=done.operation_id, in_review=counts["needs_review"] + counts["skipped"],
+                       pictures_missing=missing, warnings=list(done.warnings))
+
+    return await _io_bound(work)
+
+
+@router.post("/scan/session/undo", response_model=m.ScanUndone)
+@answers
+async def undo_session(request: m.ScanUndoRequest) -> m.ScanUndone:
+    """Take back one step in the scan list. A save is undone with its `operation_id` instead."""
+    return m.ScanUndone(**await _io_bound(scanning.scan_session.undo, request.id, "scan"))
+
+
+@router.get("/scan/session/export", response_model=m.ScanSessionExport)
+@answers
+async def export_session() -> Any:
+    """The unsaved cards as a JSON file."""
+    items = await _io_bound(lambda: [item_out(i) for i in scanning.scan_session.state.items.values() if i.state not in ("saved", "removed")])
+    now = datetime.now(timezone.utc)
+    body = m.ScanSessionExport(exported_at=now.isoformat(timespec="seconds").replace("+00:00", "Z"), items=items)
+    return Response(body.model_dump_json(indent=1), media_type="application/json",
+                    headers={"Content-Disposition": f'attachment; filename="scans-{now:%Y-%m-%d}.json"'})
+
+
+# --------------------------------------------------------------------------- pictures
+@router.post("/scan/captures", response_model=m.CaptureAnswer, status_code=status.HTTP_202_ACCEPTED)
+@answers
+async def send_capture(frame: UploadFile = File(..., description="JPEG, PNG or WebP, at most 10 MB"),
+                       meta: str = Form(..., description="JSON: `CaptureMeta`")) -> m.CaptureAnswer:
+    """Take in one camera picture. `accepted` means it is stored and will be read; what it showed follows as the events
+    `item.changed` and `capture.done`. Sending the same `capture_id` again changes nothing."""
+    try:
+        about = m.CaptureMeta.model_validate(json.loads(meta))
+    except ValidationError as error:
+        first = error.errors()[0]
+        raise ApiError(422, f"meta: {first['msg']}", "validation_failed", field=".".join(map(str, ("meta", *first["loc"])))) from None
+    except ValueError:
+        raise ApiError(422, "meta is not valid JSON.", "validation_failed", field="meta") from None
+    data = await frame.read(MAX_IMAGE_BYTES + 1)
+    if len(data) > MAX_IMAGE_BYTES:
+        raise ApiError(413, "The picture is larger than 10 MB.", "too_large", field="frame")
+    if _sniff(data) not in ("jpg", "png", "webp"):
+        raise ApiError(415, "Send a JPEG, PNG or WebP picture.", "unsupported_media_type", field="frame")
+    try:
+        scan_api.check_dimensions(data)
+    except scan_api.ImageTooLarge as error:
+        raise ApiError(413, str(error), "too_large", field="frame") from None
+    except scan_api.InvalidImage as error:
+        raise ApiError(422, str(error), "invalid_picture", field="frame") from None
+    fields = about.model_dump(exclude={"capture_id", "device_id", "trigger"}, exclude_none=True)
+    return m.CaptureAnswer(**await _io_bound(scanning.scan_session.submit, about.capture_id, data, fields, about.device_id))
+
+
+def _capture_status(capture_id: str) -> m.CaptureStatus:
+    state = scanning.scan_session.state
+    capture, result = state.captures.get(capture_id), state.results.get(capture_id)
+    if capture:
+        return m.CaptureStatus(capture_id=capture_id, state=capture.state, reason=capture.problem)
+    if result is None:
+        raise SessionError("not_found", "This picture is not known, or it was read long ago.", status=404)
+    return m.CaptureStatus(capture_id=capture_id, state="done", **result.model_dump(exclude={"digest"}))
+
+
+@router.get("/scan/captures/{capture_id}", response_model=m.CaptureStatus)
+@answers
+async def get_capture(capture_id: str = CAPTURE_ID) -> m.CaptureStatus:
+    """What became of a picture, for a page that missed the event."""
+    return await _io_bound(_capture_status, capture_id)
+
+
+@router.get("/scan/captures/{capture_id}/picture", response_class=Response, responses=PICTURE)
+@answers
+async def get_capture_picture(capture_id: str = CAPTURE_ID) -> Response:
+    """A picture that could not be read."""
+    return picture_response(await _io_bound(scanning.scan_session.capture_picture, capture_id))
+
+
+@router.post("/scan/captures/{capture_id}", response_model=m.CaptureStatus)
+@answers
+async def decide_capture(request: m.CaptureAction, capture_id: str = CAPTURE_ID) -> m.CaptureStatus:
+    """What to do with an unread picture: try again, ask in Review, or discard."""
+    session = scanning.scan_session
+    action = {"try_again": session.try_again, "ask": session.ask_about, "discard": session.discard_capture}[request.action]
+
+    def work() -> m.CaptureStatus:
+        action(capture_id)
+        return _capture_status(capture_id)
+
+    return await _io_bound(work)
+
+
+# --------------------------------------------------------------------------- cards
+SORT = {"order": lambda i: i.order, "name": lambda i: ((i.name or "~").casefold(), i.order), "set_code": lambda i: (i.set_code or "~", i.order),
+        "rarity": lambda i: (i.rarity or "~", i.order)}
+
+
+@router.get("/scan/items", response_model=m.ScanItemList)
+@answers
+async def list_items(
+    state: Optional[List[m.ItemState]] = Query(None, description="Default: reading, needs_review and ready"),
+    q: str = Query("", max_length=200, description="Words in name, set code, rarity or storage"),
+    sort: Literal["order", "name", "set_code", "rarity"] = "order", descending: bool = False,
+    limit: int = Query(500, ge=1, le=5000), offset: int = Query(0, ge=0),
+) -> m.ScanItemList:
+    """The cards of the session, one per physical card."""
+    states, words = set(state or ("reading", "needs_review", "ready")), q.casefold().split()
+
+    def work() -> m.ScanItemList:
+        found = [i for i in scanning.scan_session.state.items.values() if i.state in states
+                 and all(w in " ".join(filter(None, (i.name, i.set_code, i.rarity, i.storage))).casefold() for w in words)]
+        found.sort(key=SORT[sort], reverse=descending)
+        return m.ScanItemList(total=len(found), items=[item_out(i) for i in found[offset:offset + limit]])
+
+    return await _io_bound(work)
+
+
+@router.get("/scan/printings", response_model=m.ScanPrintings)
+@answers
+async def list_printings(card_id: int = Query(..., gt=0)) -> m.ScanPrintings:
+    """Every printing of a card, to correct a scanned one."""
+    await common.card_database()
+    found = await _io_bound(scanning.review_desk.printings.choices, card_id)
+    return m.ScanPrintings(printings=[m.ScanPrinting(**printing.public()) for printing in found])
+
+
+@router.patch("/scan/items/{item_id}", response_model=m.ScanItemOut)
+@answers
+async def change_item(change: m.ScanItemChange, item_id: str = Path(..., max_length=120)) -> m.ScanItemOut:
+    """Correct a card. `409 needs_review`: it has an open question, so only condition and place can be changed here."""
+    changes = change.changes()
+    if change.printing_id:
+        await common.card_database()
+
+    def work() -> m.ScanItemOut:
+        if change.printing_id:
+            changes.update(scanning.review_desk.corrected(item_id, change.printing_id, change.card_id, change.image_id))
+        return item_out(scanning.scan_session.edit([item_id], changes, revision=change.revision)[0])
+
+    return await _io_bound(work)
+
+
+@router.post("/scan/items/batch", response_model=m.ScanItemsChanged)
+@answers
+async def change_items(request: m.ScanItemsBatch) -> m.ScanItemsChanged:
+    """Change or remove several cards: all or none, and one undo step."""
+    def work() -> m.ScanItemsChanged:
+        session = scanning.scan_session
+        if request.action == "remove":
+            return m.ScanItemsChanged(changed=session.remove(request.item_ids), items=[])
+        items = session.edit(request.item_ids, request.changes())
+        return m.ScanItemsChanged(changed=len(items), items=[item_out(i) for i in items])
+
+    return await _io_bound(work)
+
+
+@router.post("/scan/items/{item_id}/copy", response_model=m.ScanItemOut, status_code=status.HTTP_201_CREATED)
+@answers
+async def copy_item(item_id: str = Path(..., max_length=120)) -> m.ScanItemOut:
+    """One more copy: a card of its own with its own id."""
+    return await _io_bound(lambda: item_out(scanning.scan_session.add_copy(item_id)))
+
+
+@router.get("/scan/items/{item_id}/frame", response_class=Response, responses=PICTURE)
+@answers
+async def get_item_frame(item_id: str = Path(..., max_length=120), view: Literal["camera", "card"] = "camera") -> Response:
+    """The camera picture of a card, or the straightened card. Private: browsers must not store it."""
+    return picture_response(await _io_bound(scanning.scan_session.frame, item_id, view == "card"))

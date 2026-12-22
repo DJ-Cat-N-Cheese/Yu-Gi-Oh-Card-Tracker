@@ -1,0 +1,154 @@
+"""The routes of the scan session and of Review: shapes, refusals, who may do what."""
+
+import json
+
+import pytest
+
+from src.api import common
+from src.core.models import Collection
+from src.core.persistence import PersistenceManager
+from src.services import scanning
+from src.services.scan_saving import ScanSaver
+from tests.scan_helpers import EngineError, Scanner, catalog, jpeg, seen, shows, value
+from tests.scan_saving_helpers import operations_for
+from tests.web_helpers import WEB, server  # noqa: F401
+
+API = "/api/v1"
+
+
+@pytest.fixture
+def app(server, tmp_path, monkeypatch):  # noqa: F811
+    async def cards():
+        return catalog()["en"]
+
+    scanner = Scanner(tmp_path)
+    store = PersistenceManager(data_dir=str(tmp_path / "collections"))
+    store.save_collection(Collection(name="Main", cards=[]), "main.json")
+    monkeypatch.setattr(common, "card_database", cards)
+    monkeypatch.setattr(scanning, "scan_session", scanner.session)
+    monkeypatch.setattr(scanning, "review_desk", scanner.desk)
+    monkeypatch.setattr(scanning, "scan_saver", ScanSaver(scanner.session, operations_for(tmp_path, store, monkeypatch), object(), str(tmp_path / "raw")))
+    server.scanner, server.client, server.collections = scanner, server.browser(), store
+    server.client.headers.update(WEB)
+    return server
+
+
+def send(client, picture=None, name="p1", **meta):
+    return client.post(f"{API}/scan/captures", files={"frame": ("f.jpg", picture or jpeg(), "image/jpeg")},
+                       data={"meta": json.dumps({"capture_id": name, "device_id": "phone", **meta})})
+
+
+def test_from_picture_to_collection(app):
+    app.scanner.engine.answers = [shows(seen("a")), shows(seen("b", reason="rarity", rarity=value(None, options=("Common",))))]
+    answer = send(app.client, placement="1", covered=0.4, at=1.5)
+    assert (answer.status_code, answer.json()) == (202, {"accepted": True, "reason": None, "queue": 1})
+    send(app.client, name="p2")
+    app.scanner.work()
+    meta = app.scanner.engine.metas[0]
+    assert (meta.device, meta.placement, meta.covered, meta.at) == ("phone", "1", 0.4, 1.5)
+    assert app.client.get(f"{API}/scan/captures/p1").json()["item_id"] == "a"
+    session = app.client.patch(f"{API}/scan/session?device_id=phone", json={"collection": "main.json"}).json()
+    assert (session["counts"]["ready"], session["counts"]["needs_review"], session["camera"]["this_device"]) == (1, 1, True)
+
+    details = app.client.get(f"{API}/review/items/b").json()
+    assert details["asks"]["field"] == "rarity" and "rarity" in details["open"]
+    refusal = app.client.post(f"{API}/review/items/b/resolve", json={})
+    assert (refusal.status_code, refusal.json()["code"], refusal.json()["field"]) == (422, "rarity_needed", "rarity")
+    choice = next(c["id"] for c in details["choices"] if c["rarity"] == "Common")
+    answered = app.client.post(f"{API}/review/items/b/resolve", json={"choice_id": choice, "revision": details["revision"]}).json()
+    assert answered["where"] == "scan_session" and answered["items"][0]["state"] == "ready"
+
+    saved = app.client.post(f"{API}/scan/session/commit", json={"expected": 2}).json()
+    assert (saved["cards"], saved["in_review"], saved["pictures_missing"]) == (2, 0, 2)
+    assert sum(e.quantity for c in app.collections.load_collection("main.json").cards for v in c.variants for e in v.entries) == 2
+    assert app.client.get(f"{API}/scan/items").json()["total"] == 0
+
+
+def test_pictures_are_private(app):
+    app.scanner.scan(shows(seen("a", reason="rarity")))
+    item = app.client.get(f"{API}/review/items").json()["items"][0]
+    for url in (item["frame_url"], item["card_url"], f"{API}/review/items/a/frame"):
+        answer = app.client.get(url)
+        assert (answer.status_code, answer.headers["cache-control"]) == (200, "private, no-store")
+    assert app.browser(signed_in=False).get(item["frame_url"]).status_code == 401
+
+
+@pytest.mark.parametrize("picture, meta, status, code", [
+    (b"GIF89a....", {}, 415, "unsupported_media_type"), (b"\xff\xd8\xffnothing", {}, 422, "invalid_picture"),
+    (None, {"covered": 2}, 422, "validation_failed"), (None, {"unknown": 1}, 422, "validation_failed"), (None, {"name": "../x"}, 422, "validation_failed")])
+def test_bad_pictures_are_refused(app, picture, meta, status, code):
+    answer = send(app.client, picture, **meta)
+    assert (answer.status_code, answer.json()["code"]) == (status, code)
+    assert not app.scanner.session.state.captures
+
+
+def test_unread_pictures_can_be_decided(app):
+    app.scanner.engine.answers = [EngineError("timeout")] * 3
+    send(app.client)
+    app.scanner.work()
+    (picture,) = app.client.get(f"{API}/scan/session").json()["pictures"]
+    assert picture["state"] == "unread" and app.client.get(picture["picture_url"]).status_code == 200
+    assert app.client.post(f"{API}/scan/captures/p1", json={"action": "ask"}).json()["state"] == "done"
+    assert app.client.get(f"{API}/review/items").json()["pending"] == 1
+
+
+def test_correcting_and_removing(app):
+    for name in "ab":
+        app.scanner.scan(shows(seen(name)))
+    printings = app.client.get(f"{API}/scan/printings?card_id=2").json()["printings"]
+    changed = app.client.patch(f"{API}/scan/items/a", json={"printing_id": printings[0]["id"], "card_id": 2, "language": "de"}).json()
+    assert (changed["name"], changed["set_code"], changed["language"], changed["image_id"]) == ("Test Trap", "AAA-EN002", "DE", 2)
+    stale = app.client.patch(f"{API}/scan/items/a", json={"revision": 1, "condition": "Good"})
+    assert (stale.status_code, stale.json()["code"]) == (409, "item_changed")
+    assert app.client.post(f"{API}/scan/items/b/copy").status_code == 201
+    assert app.client.post(f"{API}/scan/items/batch", json={"action": "remove", "item_ids": ["a", "b"]}).json()["changed"] == 2
+    assert app.client.post(f"{API}/scan/session/undo", json={}).json()["item_ids"] == ["a", "b"]
+    assert app.client.get(f"{API}/scan/session/export").json()["items"][0]["id"] == "a"
+    assert app.client.request("DELETE", f"{API}/scan/session").json() == {"removed": 3, "in_review": 0}
+
+
+def test_review_steps(app):
+    for name in "abc":
+        app.scanner.scan(shows(seen(name, reason="rarity", rarity=value(None))))
+    review = f"{API}/review"
+    assert app.client.post(f"{review}/items/a/skip").json()["status"] == "skipped"
+    assert app.client.post(f"{review}/items/b/discard").json()["status"] == "discarded"
+    assert app.client.post(f"{review}/items/b/reopen").json()["status"] == "pending"
+    assert app.client.get(f"{review}/groups").json()["groups"][0]["quantity"] == 2
+    body = {"action": "resolve", "item_ids": ["b", "c"], "answer": {"rarity": "Common", "image_id": 1}}
+    assert app.client.post(f"{review}/batch", json=body).json()["changed"] == 2
+    assert app.client.post(f"{review}/batch", json={"action": "accept_confident"}).json()["changed"] == 0
+    assert app.client.post(f"{review}/undo", json={}).json()["scope"] == "review"
+    assert app.client.get(f"{review}/items?state=all").json()["by_question"] == {"rarity": 3}
+    assert app.client.delete(f"{review}/frames?completed=true").json() == {"deleted": 0}
+    assert app.client.delete(f"{review}/frames").status_code == 422
+
+
+def test_a_full_disk_says_so(app, monkeypatch):
+    monkeypatch.setattr(app.scanner.session, "take_camera", lambda *_: (_ for _ in ()).throw(OSError(28, "No space left on device")))
+    answer = app.client.post(f"{API}/scan/session/camera", json={"device_id": "phone"})
+    assert (answer.status_code, answer.json()["code"]) == (507, "not_saved")
+
+
+ROUTES = [("PATCH", "/scan/session"), ("DELETE", "/scan/session"), ("POST", "/scan/session/camera"), ("DELETE", "/scan/session/camera?device_id=x"),
+          ("POST", "/scan/session/commit"), ("POST", "/scan/session/undo"), ("POST", "/scan/captures"), ("POST", "/scan/captures/x"),
+          ("PATCH", "/scan/items/a"), ("POST", "/scan/items/batch"), ("POST", "/scan/items/a/copy"), ("POST", "/review/items/a/resolve"),
+          ("POST", "/review/items/a/skip"), ("POST", "/review/items/a/discard"), ("POST", "/review/items/a/reopen"), ("POST", "/review/batch"),
+          ("DELETE", "/review/frames?completed=true"), ("POST", "/review/undo")]
+READS = ["/scan/session", "/scan/session/export", "/scan/items", "/scan/printings?card_id=1", "/scan/items/a/frame", "/scan/captures/x",
+         "/scan/captures/x/picture", "/review/items", "/review/groups", "/review/items/a", "/review/items/a/frame"]
+
+
+@pytest.mark.parametrize("method, path", ROUTES)
+def test_changing_needs_the_write_scope(app, method, path):
+    app.scanner.scan(shows(seen("a", reason="rarity")))
+    client, before = app.browser(signed_in=False), app.scanner.session.state
+    assert client.request(method, API + path, json={}).status_code == 401
+    assert client.request(method, API + path, json={}, headers=app.bearer("read")).status_code == 403
+    assert app.scanner.session.state is before
+
+
+@pytest.mark.parametrize("path", READS)
+def test_looking_needs_the_read_scope(app, path):
+    assert app.browser(signed_in=False).get(API + path).status_code == 401
+    assert app.browser(signed_in=False).get(API + path, headers=app.bearer("read")).status_code in (200, 404)
