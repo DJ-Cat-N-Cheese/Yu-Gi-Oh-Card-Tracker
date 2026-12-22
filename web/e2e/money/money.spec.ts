@@ -31,6 +31,8 @@ const CARDS = {
   again: { number: 153, name: "Velvet Wizard 153", code: "DS19-EN153", rarity: "Ultra Rare" },
   places: { number: 154, name: "Iron Wizard 154", code: "DS20-EN154", rarity: "Secret Rare" },
   deleted: { number: 155, name: "Lunar Wizard 155", code: "DS21-EN155", rarity: "Starlight Rare" },
+  "Try again": { number: 156, name: "Azure Golem 156", code: "DS22-EN156", rarity: "Common" },
+  "Save sale": { number: 157, name: "Amber Golem 157", code: "DS23-EN157", rarity: "Rare" },
 } as const;
 type Card = (typeof CARDS)[keyof typeof CARDS];
 const added = ({ number, code, rarity }: Card, quantity: number, storage?: string) =>
@@ -326,15 +328,15 @@ test("the only copy is sold on another device: the open sale asks before it is s
   expect((await entriesOf(page, buyer)).total).toBe(2);
 });
 
-for (const next of ["Try again", "Save sale"]) {
+for (const next of ["Try again", "Save sale"] as const) {
   test(`a sale whose answer was lost is not taken for one of another device, and ${next} saves it once`, async ({ page }) => {
-    const { file, buyer, window } = await onlyCopy(page);
+    const { file, buyer, window } = await onlyCopy(page, CARDS[next]);
     await loseFirstAnswer(page);
     await button(window, "Save sale").click();
     await expect(button(window, "Try again")).toBeVisible();
     expect(await copiesIn(page, file)).toBe(0);
     await page.waitForTimeout(1000); // what is left is loaded again
-    await expect(window).not.toContainText("on another device");
+    await expect(window).not.toContainText("changed meanwhile");
     await button(window, next).click();
     await expect(window).toBeHidden();
     expect((await entriesOf(page, buyer)).total).toBe(1);
