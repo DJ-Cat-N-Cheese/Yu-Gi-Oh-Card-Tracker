@@ -1,6 +1,6 @@
 from typing import Annotated, Any, Dict, List, Literal, Optional, Union
 
-from pydantic import BaseModel, Field, field_validator
+from pydantic import BaseModel, Field, field_validator, model_validator
 
 from src.core.models import Collection, CollectionCard, StorageDefinition
 from src.core.utils import LANGUAGE_COUNTRY_MAP
@@ -32,7 +32,28 @@ def check_iso_date(value: Optional[str]) -> Optional[str]:
     return text
 
 
-class CollectionCreateRequest(BaseModel):
+def _check_whole(value: Any) -> None:
+    if isinstance(value, str):
+        try:
+            value.encode("utf-8")
+        except UnicodeEncodeError:
+            raise ValueError("a text holds half a character, such as a cut emoji") from None
+    elif isinstance(value, (dict, list)):
+        for item in (*value, *value.values()) if isinstance(value, dict) else value:
+            _check_whole(item)
+
+
+class CollectionInput(BaseModel):
+    """What goes into a collection file. Half a character would be stored, and then no answer could repeat it."""
+
+    @model_validator(mode="before")
+    @classmethod
+    def _whole_texts(cls, data: Any) -> Any:
+        _check_whole(data)
+        return data
+
+
+class CollectionCreateRequest(CollectionInput):
     name: str = Field(..., min_length=1)
 
     @field_validator("name")
@@ -49,7 +70,7 @@ EXPECTED_QUANTITY = Field(None, ge=0, description=(
     "409 with `code: stack_changed` and the stack in `current` (null: it is gone)"))
 
 
-class CardMutationRequest(BaseModel):
+class CardMutationRequest(CollectionInput):
     card_id: int
     set_code: str = Field(..., min_length=1)
     rarity: str = Field(..., min_length=1)
@@ -153,7 +174,7 @@ class WhoAmIResponse(BaseModel):
 Condition = Literal["Mint", "Near Mint", "Excellent", "Good", "Light Played", "Played", "Poor", "Damaged"]
 
 
-class CollectionRenameRequest(BaseModel):
+class CollectionRenameRequest(CollectionInput):
     new_name: str = Field(..., min_length=1, description="New file name (`.json` added if missing)")
     display_name: Optional[str] = Field(None, description="New display name; defaults to the new file name")
 
@@ -166,12 +187,12 @@ class CollectionRenameRequest(BaseModel):
         return name
 
 
-class CollectionUpdateRequest(BaseModel):
+class CollectionUpdateRequest(CollectionInput):
     name: Optional[str] = Field(None, min_length=1, description="Display name (the file name stays)")
     description: Optional[str] = None
 
 
-class EntryRefModel(BaseModel):
+class EntryRefModel(CollectionInput):
     """Identifies one entry (stack): the card, its variant, and the entry's identity fields."""
 
     card_id: int
@@ -187,7 +208,7 @@ class EntryRefModel(BaseModel):
     expected_quantity: Optional[int] = EXPECTED_QUANTITY
 
 
-class EntryChanges(BaseModel):
+class EntryChanges(CollectionInput):
     """Fields to change; omitted fields stay as they are (send null to clear a field)."""
 
     condition: Optional[Condition] = None
@@ -217,7 +238,7 @@ class PrintingModel(BaseModel):
     image_id: Optional[int] = None
 
 
-class EntryEditRequest(BaseModel):
+class EntryEditRequest(CollectionInput):
     entry: EntryRefModel
     changes: EntryChanges
     copies: Optional[int] = Field(None, ge=1, description="Change only so many copies of the stack; omit for all")
@@ -225,7 +246,7 @@ class EntryEditRequest(BaseModel):
                                               "correction, so cost, dates and links of scans stay")
 
 
-class EntryMoveRequest(BaseModel):
+class EntryMoveRequest(CollectionInput):
     entry: EntryRefModel
     to_storage: Optional[str] = Field(..., description="Destination storage name; null = unassigned")
     to_position: Optional[str] = None
@@ -269,7 +290,7 @@ class BatchMove(EntryMoveRequest):
 BatchOperation = Annotated[Union[BatchAdd, BatchSet, BatchRemove, BatchEdit, BatchMove], Field(discriminator="op")]
 
 
-class StorageCreateRequest(BaseModel):
+class StorageCreateRequest(CollectionInput):
     name: str = Field(..., min_length=1, max_length=100)
     type: str = Field("Box", min_length=1, max_length=50, description="Box, Binder, Sealed Product, ...")
     description: str = ""
@@ -281,7 +302,7 @@ class StorageCreateRequest(BaseModel):
     dividers: List[str] = Field(default_factory=list)
 
 
-class BatchRequest(BaseModel):
+class BatchRequest(CollectionInput):
     operations: List[BatchOperation] = Field(..., min_length=1, max_length=10_000)
     description: Optional[str] = Field(None, max_length=200, description="Shown in the undo log")
     new_storage: Optional[StorageCreateRequest] = Field(
@@ -308,7 +329,7 @@ class CollectionExport(BaseModel):
 # --------------------------------------------------------------------------- storage (#571)
 
 
-class StorageUpdateRequest(BaseModel):
+class StorageUpdateRequest(CollectionInput):
     """Fields to change; omitted fields stay. Renaming also updates every card entry stored there."""
 
     name: Optional[str] = Field(None, min_length=1, max_length=100)

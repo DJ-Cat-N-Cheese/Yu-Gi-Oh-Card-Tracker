@@ -224,6 +224,18 @@ def _process_lock(lock_file: str, filename: str, deadline: float) -> Iterator[No
         lock.__exit__(None, None, None)
 
 
+_HALF = re.compile(r"\\u[dD][89a-fA-F]")  # any half; two that belong together are put together by json
+
+
+def _whole(value: Any) -> Any:
+    """Half an emoji becomes the sign for an unreadable character, everything else stays."""
+    if isinstance(value, str):
+        return value.encode("utf-16", "surrogatepass").decode("utf-16", "replace")
+    if isinstance(value, dict):
+        return {_whole(key): _whole(item) for key, item in value.items()}
+    return [_whole(item) for item in value] if isinstance(value, list) else value
+
+
 def _json_text(data: Any) -> str:
     """The layout of ``json.dumps``, but more than ten times faster."""
     try:
@@ -324,7 +336,10 @@ class PersistenceManager:
     def _read_collection_file(filename: str, filepath: str) -> Collection:
         with open(filepath, 'r', encoding='utf-8') as f:
             if filename.endswith('.json'):
-                data = json.load(f)
+                text = f.read()
+                data = json.loads(text)
+                if _HALF.search(text):  # older versions stored half an emoji, which no answer and no fast writer takes
+                    data = _whole(data)
             elif filename.endswith(('.yaml', '.yml')):
                 data = yaml.safe_load(f)
             else:

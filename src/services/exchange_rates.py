@@ -301,6 +301,10 @@ class ExchangeRates:
 
     # reading -------------------------------------------------------------
 
+    def version(self) -> Tuple[Any, Any]:
+        """Another one after every change, also by another process: for what is kept in memory."""
+        return _version(self.path), _version(self.hand_path)
+
     def table(self) -> _Table:
         return _cached(self.path, _read_table)
 

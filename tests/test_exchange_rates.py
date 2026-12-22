@@ -16,10 +16,13 @@ from src.core.audit import audit
 from src.services import backup_service, exchange_rates as rates_module, order_rates
 from src.services.exchange_rates import ExchangeRates, RateChanged, merged, read_all, read_recent
 from src.services.import_drafts import model as drafts
-from src.services.import_drafts.service import ImportDraftService, OrderInput
+from src.services.import_drafts.plan import proposed_product
+from src.services.import_drafts.service import DraftChange, ImportDraftService, OrderInput, RowChange
 from src.services.ledger.model import Transaction
+from src.services.ledger.service import ConflictError
 from src.services.sources import SourceError, Unreadable
 from tests.ledger_helpers import card, line, tx, world  # noqa: F401
+from tests.test_import_drafts import imports, read  # noqa: F401
 from tests.test_ledger_api import api, ok  # noqa: F401
 from tests.test_price_collection import all_rates, make  # noqa: F401
 
@@ -382,6 +385,47 @@ def test_an_import_does_not_take_a_rate_that_is_sent_back_for_a_typed_one(rates)
     assert draft.order.fx_rate == "0.78125"
     send(fx_rate=None)
     assert draft.order.fx_rate is None and draft.order.rate("USD") == "0.78125"
+
+
+def test_each_row_of_a_table_has_the_rate_of_its_own_day(imports, rates, api, monkeypatch):  # noqa: F811
+    today = drafts.date_type.today().isoformat()
+    monkeypatch.setattr(rates_module, "check_day", lambda day: day)
+    rates.set_by_hand("USD", today, "4")
+    head = "name,set_code,quantity,edition,storage,price,purchase date\n"
+    rows = ["Box,$3.00,2020-03-08", f"Shelf,$3.00,{SUNDAY}", ",$3.00,", "Desk,€3.00,2020-03-08"]
+    view = read(imports, head + "".join(f"Test Dragon,TDE-EN001,1,1st,{row}\n" for row in rows))
+    view = imports.change(view.draft.id, DraftChange(order={"currency": "EUR"}))
+    assert [(r.rates["unit"].basis, r.rates["unit"].day) if r.rates else None for r in view.plan.rows] == [("day", "2020-03-06"), ("day", FRIDAY), ("today", today), None]
+    assert [(use.basis, use.prices, use.eur, use.day) for use in view.plan.saves.rates] == [("day", 2, None, None), ("today", 1, "0.25", today)]
+    path = f"/imports/{view.draft.id}"
+    assert ok(api("GET", path))["saves"]["rates"][1] == {"currency": "USD", "basis": "today", "prices": 1, "eur": "0.25", "day": today}
+    assert ok(api("GET", f"{path}/rows"))["rows"][0]["unit_rate"] == {"eur": "0.884955752212", "basis": "day", "day": "2020-03-06"}
+    base = view.plan.base
+    rates.set_by_hand("USD", today, "2")  # what was shown is no longer true
+    with pytest.raises(ConflictError):
+        imports.commit(view.draft.id, revision=view.draft.revision, base=base)
+    typed = imports.change(view.draft.id, DraftChange(order={"rates": {"USD": "0.5"}}))
+    assert [(use.basis, use.prices, use.eur) for use in typed.plan.saves.rates] == [("typed", 3, "0.5")]
+    view = imports.change(view.draft.id, DraftChange(order={"rates": {"USD": None}}))
+    imports.commit(view.draft.id, revision=view.draft.revision, base=view.plan.base)
+    paid = {e.storage_location: e.purchase_price for card in imports.store.load_collection("main.json").cards for v in card.variants for e in v.entries}
+    assert {name: paid[name] for name in ("Box", "Shelf", None, "Desk")} == {"Box": pytest.approx(2.6549), "Shelf": 2.4, None: 1.5, "Desk": 3.0}
+
+
+def test_sealed_products_of_an_import_have_the_day_of_their_row(imports, rates):  # noqa: F811
+    view = read(imports, "Order #9200009\nSeller: Fictional Cards\nPaid on: 05.10.2026\nYugioh Boosters:\n1 Test Defenders Booster Box EN TDE sealed 50,00 EUR\n"
+                         "1 Test Knights Booster Box EN TLK sealed 40,00 EUR\nTotal: 90,00 EUR\n")
+    number = view.draft.id
+    first, second = view.draft.rows
+    for plan in view.plan.rows:
+        imports.change_rows(number, RowChange(new_product=proposed_product(plan.row)), row_ids=[plan.row.id])
+    imports.change_rows(number, RowChange(purchase_date="2020-03-08"), row_ids=[first.id])
+    view = imports.change(number, DraftChange(options={"record_purchase": False}, order={"currency": "USD"}))
+    assert [(use.basis, use.prices) for use in view.plan.saves.rates] == [("day", 2)]
+    imports.ledger.rates = rates.find
+    imports.commit(number, revision=view.draft.revision, base=view.plan.base)
+    made = sorted((tx.date, tx.fx_rate, tx.fx_day) for tx in imports.ledger.records("tx", Transaction).values())
+    assert made == [("2020-03-08", "0.884955752212", "2020-03-06"), (MONDAY, "0.78125", MONDAY)]
 
 
 def test_an_import_uses_the_rate_of_the_order_until_one_is_typed(rates):

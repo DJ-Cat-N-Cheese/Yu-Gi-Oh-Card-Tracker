@@ -481,8 +481,9 @@ def test_an_old_order_without_items_is_corrected_without_any(service, api):  # n
     assert late.status_code == 409 and late.json()["detail"]["code"] == "revision_changed"
     costs = ok(api("PUT", "/money/entries/empty", sent(after, extras=[{"kind": "shipping", "amount": "1.20", "note": ""}], stated_total="8.00", platform="eBay")))
     assert (costs["entry"]["postage"], costs["entry"]["total"], costs["entry"]["platform"]) == ("1.20", "8.00", "other") and "eBay" in costs["warnings"][0]
-    refused = api("PUT", "/money/entries/empty", sent(after, extras=[{"kind": "discount", "amount": "1.00", "note": ""}]))
-    assert refused.status_code == 422 and "Add an item" in str(refused.json()["detail"])
+    for discount in ("1.00", "-1.00"):  # the page sends it as what it saves
+        refused = api("PUT", "/money/entries/empty", sent(after, extras=[{"kind": "discount", "amount": discount, "note": ""}]))
+        assert refused.status_code == 422 and "Add an item" in str(refused.json()["detail"])
     for _ in range(2):
         ok(api("POST", "/ledger/undo", {}))
     assert entry(api, "empty") == seen

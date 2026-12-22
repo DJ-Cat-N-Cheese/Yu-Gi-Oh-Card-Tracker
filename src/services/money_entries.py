@@ -393,7 +393,7 @@ class MoneyEntries:
         """An old order that never had items stays a note. It counts nowhere, and it has no place for everything a purchase has."""
         sums: Counter = Counter()
         for extra in data.extras:
-            sums[extra.kind] += parse_amount(extra.amount, data.currency)
+            sums[extra.kind] += parse_amount(extra.amount, data.currency, allow_negative=True)
         if sums["discount"] or sums["other"] or min(sums.values(), default=0) < 0:
             raise ValueError("An order without items keeps only its postage, fees and total. Add an item, or put the rest into the total")
         if data.reference and data.reference != order.external_order_id and not allow_duplicate:

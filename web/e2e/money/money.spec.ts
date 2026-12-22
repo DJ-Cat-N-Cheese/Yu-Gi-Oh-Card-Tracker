@@ -133,6 +133,39 @@ test("the exchange rate fills itself, follows the day until somebody types, and 
   expect(await entryOf(page, entries[0]!.id)).toMatchObject({ fx_rate: "1.0869565217", total_eur: "38.04" });
 });
 
+test("a typed rate can be taken back although the list of rates cannot be asked", async ({ page }) => {
+  const shop = ownName("Club");
+  await send(page, "PUT", "/exchange-rates/DKK/2026-11-16", { per_eur: "8" });
+  const id = await record(page, { type: "expense", counterparty: shop, currency: "DKK", date: "2026-11-16", fx_rate: "0.2", fx_source: "typed", lines: [{ label: "Entry fee", quantity: 1, amount: "100.00" }] });
+  await page.route("**/api/v1/exchange-rates/DKK?*", (route) => route.fulfill({ status: 500, json: { detail: "broken", code: "internal_error" } }));
+  await page.goto(`/money/purchases/${id}`);
+  await button(page, "Edit").click();
+  const window = dialog(page, "Edit expense");
+  const rate = window.getByLabel("DKK for 1 €");
+  await expect(rate).toHaveValue("5");
+  await rate.fill("");
+  await rate.blur();
+  await expect(window).toContainText("The rate could not be looked up", { timeout: 20_000 });
+  await rate.fill("4");
+  await rate.fill("");
+  await rate.press("Enter");
+  await expect(page.getByRole("main")).toContainText("€12.50");
+  expect(await entryOf(page, id)).toMatchObject({ fx_source: "hand", fx_day: "2026-11-16", total_eur: "12.50" });
+});
+
+test("without a connection the message covers nothing of the window", async ({ page, context }) => {
+  const id = await record(page, { type: "expense", counterparty: ownName("Club"), lines: [{ label: "Entry fee", quantity: 1, amount: "10.00" }] });
+  await page.goto(`/money/purchases/${id}`);
+  await button(page, "Edit").click();
+  const window = dialog(page, "Edit expense");
+  await window.getByLabel("Paid").fill("11");
+  await context.setOffline(true);
+  await button(window, "Save").click();
+  await expect(page.getByText("Connection lost, trying again")).toBeVisible();
+  await expect.poll(() => isFree(window.getByRole("button", { name: "Try again" }))).toBe(true);
+  await context.setOffline(false);
+});
+
 test("a saved entry has the rate of its day, which goes with the day; one that was typed stays", async ({ page }) => {
   const shop = ownName("Club");
   await send(page, "PUT", "/exchange-rates/SEK/2026-11-10", { per_eur: "11.25" });
@@ -157,8 +190,8 @@ test("a saved entry has the rate of its day, which goes with the day; one that w
   await button(page, "Edit").click();
   await window.getByLabel("Date", { exact: true }).fill("10.11.2026");
   await expect(rate).toHaveValue("12");
-  await rate.fill(""); // back to that of the day
-  await button(window, "Save").click();
+  await rate.fill(""); // back to that of the day, with Enter while the field is still empty
+  await rate.press("Enter");
   await expect(page.getByRole("main")).toContainText("€8.89");
   expect(await entryOf(page, id)).toMatchObject({ fx_source: "hand", fx_day: "2026-11-10" });
   await button(page, "Edit").click();

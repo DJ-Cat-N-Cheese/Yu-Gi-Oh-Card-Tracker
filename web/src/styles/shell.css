@@ -134,6 +134,9 @@
 @media (max-width: 559px), (max-width: 699px) and (min-height: 500px) {
   .connection { bottom: calc(var(--tabbar) + 14px + env(safe-area-inset-bottom)); }
 }
+/* Like the messages: over no field or button of a window. */
+body:has(.dialog) .connection { top: calc(16px + env(safe-area-inset-top)); bottom: auto; }
+body:has(.dialog):has(.connection > *) .msgs { top: calc(68px + env(safe-area-inset-top)); }
 
 /* The picture of a tile grows into the page of its card, and back; see ui/grow.ts. The rest fades. */
 .grown { view-transition-name: card; }

@@ -12696,6 +12696,25 @@ export interface components {
             /** Now */
             now: string | null;
         };
+        /**
+         * RateUseOut
+         * @description Prices in another currency that are converted for the same reason.
+         */
+        RateUseOut: {
+            /** Currency */
+            currency: string;
+            /**
+             * Basis
+             * @enum {string}
+             */
+            basis: "typed" | "day" | "today" | "market";
+            /** Prices */
+            prices: number;
+            /** Eur */
+            eur: string | null;
+            /** Day */
+            day: string | null;
+        };
         /** RatesOut */
         RatesOut: {
             /**
@@ -14210,6 +14229,8 @@ export interface components {
             currency: string;
             /** Market Currency */
             market_currency: string;
+            unit_rate: components["schemas"]["RowRateOut"] | null;
+            market_rate: components["schemas"]["RowRateOut"] | null;
             /** Priced Copies */
             priced_copies: number;
             /** Storage Position */
@@ -14226,6 +14247,18 @@ export interface components {
             after_quantity: number | null;
             /** Saved By */
             saved_by: string | null;
+        };
+        /** RowRateOut */
+        RowRateOut: {
+            /** Eur */
+            eur: string;
+            /**
+             * Basis
+             * @enum {string}
+             */
+            basis: "typed" | "day" | "today" | "market";
+            /** Day */
+            day: string | null;
         };
         /** RunUpdatesIn */
         RunUpdatesIn: {
@@ -14406,6 +14439,11 @@ export interface components {
              * @default 0
              */
             kept_storages: number;
+            /**
+             * Rates
+             * @default []
+             */
+            rates: components["schemas"]["RateUseOut"][];
             /** Lost Prices */
             lost_prices: {
                 [key: string]: number;

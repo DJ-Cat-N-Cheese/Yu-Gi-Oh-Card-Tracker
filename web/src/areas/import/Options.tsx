@@ -86,7 +86,7 @@ export function MoneyQuestions({ draft }: { draft: Draft }) {
   return (
     <Note kind="warn">
       {lost.map(([currency, count]) => `${some(count, "price")} in ${currency}`).join(", ")}{options.without_prices ? ": will stay empty." : ". What was it worth?"}
-      <Rates key={lost.map(([currency]) => currency).join()} draft={draft} currencies={lost.map(([currency]) => currency)} />
+      <Rates key={lost.map(([currency]) => currency).join()} canLeave draft={draft} currencies={lost.map(([currency]) => currency)} />
     </Note>
   );
 }
@@ -101,7 +101,7 @@ function CurrencyChoice({ draft, ask = false }: { draft: Draft; ask?: boolean })
   );
 }
 
-function Rates({ draft, currencies }: { draft: Draft; currencies: readonly string[] }) {
+export function Rates({ draft, currencies, canLeave = false }: { draft: Draft; currencies: readonly string[]; canLeave?: boolean }) {
   const change = useDraftChange(draft.id);
   const [texts, setTexts] = useState<Record<string, string>>({});
   const [tried, setTried] = useState(false);
@@ -122,7 +122,7 @@ function Rates({ draft, currencies }: { draft: Draft; currencies: readonly strin
       <NotSavedNote change={change} />
       <div className="import-buttons">
         <Button small type="submit" busy={change.busy}>Use this rate</Button>
-        {!draft.options.without_prices && <Button small look="quiet" disabled={change.busy} onClick={() => change.run({ draft: { options: { without_prices: true } } })}>Leave empty</Button>}
+        {canLeave && !draft.options.without_prices && <Button small look="quiet" disabled={change.busy} onClick={() => change.run({ draft: { options: { without_prices: true } } })}>Leave empty</Button>}
       </div>
     </form>
   );

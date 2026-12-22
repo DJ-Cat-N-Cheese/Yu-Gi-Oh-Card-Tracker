@@ -31,7 +31,7 @@ from src.core.constants import CARD_CONDITIONS
 from src.core.file_locks import lock_for
 from src.core.models import Collection
 from src.core.persistence import PersistenceManager, persistence, sanitize_collection_filename
-from src.services.exchange_rates import is_close
+from src.services.exchange_rates import exchange_rates, is_close
 from src.services.import_drafts import prices_paid
 from src.services.import_drafts.commit import change_collection, included, ledger_change, saved_rows, summary
 from src.services.import_drafts.model import Draft, Mode, Options, Printing, Row, RowKind
@@ -383,7 +383,7 @@ class ImportDraftService:
             book = self.ledger.book()
             products = self.ledger.records("product", SealedProduct)
             key = (draft.revision, draft.updated_at, signature, self.ledger.path, len(self.ledger.journal.operations),
-                   self._duplicate(draft), len(draft.warnings), owned, unread)
+                   self._duplicate(draft), len(draft.warnings), owned, unread, exchange_rates.version(), date_type.today())
             known = self._plans.get(draft.id)
             if known is not None and known[0] == key:
                 return known[1]

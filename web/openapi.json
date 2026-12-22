@@ -45838,6 +45838,60 @@
         "title": "RateStep",
         "description": "What a change did, and what takes it back."
       },
+      "RateUseOut": {
+        "properties": {
+          "currency": {
+            "type": "string",
+            "title": "Currency"
+          },
+          "basis": {
+            "type": "string",
+            "enum": [
+              "typed",
+              "day",
+              "today",
+              "market"
+            ],
+            "title": "Basis"
+          },
+          "prices": {
+            "type": "integer",
+            "title": "Prices"
+          },
+          "eur": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Eur"
+          },
+          "day": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Day"
+          }
+        },
+        "type": "object",
+        "required": [
+          "currency",
+          "basis",
+          "prices",
+          "eur",
+          "day"
+        ],
+        "title": "RateUseOut",
+        "description": "Prices in another currency that are converted for the same reason."
+      },
       "RatesOut": {
         "properties": {
           "today": {
@@ -50247,6 +50301,26 @@
             "type": "string",
             "title": "Market Currency"
           },
+          "unit_rate": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/RowRateOut"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "market_rate": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/RowRateOut"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
           "priced_copies": {
             "type": "integer",
             "title": "Priced Copies"
@@ -50364,6 +50438,8 @@
           "market_amount",
           "currency",
           "market_currency",
+          "unit_rate",
+          "market_rate",
           "priced_copies",
           "storage_position",
           "scanned_at",
@@ -50374,6 +50450,42 @@
           "saved_by"
         ],
         "title": "RowOut"
+      },
+      "RowRateOut": {
+        "properties": {
+          "eur": {
+            "type": "string",
+            "title": "Eur"
+          },
+          "basis": {
+            "type": "string",
+            "enum": [
+              "typed",
+              "day",
+              "today",
+              "market"
+            ],
+            "title": "Basis"
+          },
+          "day": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Day"
+          }
+        },
+        "type": "object",
+        "required": [
+          "eur",
+          "basis",
+          "day"
+        ],
+        "title": "RowRateOut"
       },
       "RunUpdatesIn": {
         "properties": {
@@ -50874,6 +50986,14 @@
             "type": "integer",
             "title": "Kept Storages",
             "default": 0
+          },
+          "rates": {
+            "items": {
+              "$ref": "#/components/schemas/RateUseOut"
+            },
+            "type": "array",
+            "title": "Rates",
+            "default": []
           },
           "lost_prices": {
             "additionalProperties": {

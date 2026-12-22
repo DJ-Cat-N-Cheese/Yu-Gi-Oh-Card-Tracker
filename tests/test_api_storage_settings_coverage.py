@@ -11,6 +11,7 @@ from fastapi.testclient import TestClient
 from tests.api_coverage_helpers import build_env, client, env, history  # noqa: F401
 
 from src.api import routes_settings
+from src.api.errors import install_error_handlers
 from src.core import config as app_config_module
 from src.core import config_manager as scanner_config_module
 from src.core.config import ConfigManager
@@ -72,6 +73,20 @@ def test_storage_crud_rename_moves_cards_and_delete_unassigns(client, env, image
     assert env.pm.load_collection("main.json").cards[0].variants[0].entries[0].storage_location is None
     actions = {(e["entity_id"], e["action"]) for e in history("storage")}
     assert ("main.json/Box 1", "create") in actions and ("main.json/Binder A", "delete") in actions
+
+
+def test_half_an_emoji_is_refused_before_it_is_stored(client, env, images):
+    client.app.middleware_stack = None  # built anew, with the handlers of the real app
+    install_error_handlers(client.app)
+    _seed(env)
+    before = client.get("/api/v1/collections/main.json").json()
+    half = '{"name": "Box 9", "description": "Dragons \\ud83d"}'
+    sent = {"content": half, "headers": {"Content-Type": "application/json"}}
+    assert client.post("/api/v1/collections/main.json/storage", **sent).status_code == 422
+    assert client.patch("/api/v1/collections/main.json", **sent).status_code == 422
+    assert client.get("/api/v1/collections/main.json").json() == before
+    whole = {"name": "Box 9", "description": "Dragons \U0001f600"}
+    assert client.post("/api/v1/collections/main.json/storage", json=whole).status_code < 300
 
 
 def test_storage_image_upload_is_sniffed_and_named_by_server(client, env, images):

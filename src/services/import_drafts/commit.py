@@ -181,13 +181,16 @@ def ledger_change(draft: Draft, plan: Plan, ledger: LedgerService, products: Pro
 
         typed = {"fx_rate": order.fx_rate, "fx_source": "typed"} if order.fx_rate else {}
         if not options.record_purchase:  # sealed products you have, without an order
-            tx = ledger.prepare(book, TransactionInput(
-                type="adjust", date=order.date or date_type.today().isoformat(), currency=order.currency, **typed,
+            days: Dict[str, List[RowPlan]] = {}  # an entry has one day, and with it one exchange rate
+            for p in sealed:
+                days.setdefault(p.row.purchase_date or order.date or date_type.today().isoformat(), []).append(p)
+            made = [book.put_transaction(ledger.prepare(book, TransactionInput(
+                type="adjust", date=day, currency=order.currency, **typed,
                 note=f"Import {draft.filename or draft.id}", lines=[
                     LineInput(item=item(p), quantity=p.row.arrived, reason="opening_balance", amount=amount(
-                        None if p.row.unit_amount is None else p.row.unit_amount * p.row.arrived)) for p in sealed]))
-            book.put_transaction(tx)
-            return {"transaction_id": tx.id, "products": [p.id for p in created.values()]}
+                        None if p.row.unit_amount is None else p.row.unit_amount * p.row.arrived)) for p in rows_of_day])))
+                for day, rows_of_day in sorted(days.items())]
+            return {"transaction_id": made[0].id, "products": [p.id for p in created.values()]}
 
         rows = included(plan)
         head = dict(date=order.date, currency=order.currency, **typed, platform=order.platform,

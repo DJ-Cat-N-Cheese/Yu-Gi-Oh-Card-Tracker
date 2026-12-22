@@ -13,7 +13,9 @@ let made = 0;
 export const ownName = (name: string): string => `${name} ${process.pid}-${made++}-${Date.now() % 100_000}`;
 
 export async function send<T>(page: Page, method: string, path: string, data?: unknown): Promise<T> {
-  await signIn(page);
+  // Signing in again ends the session of an open page, and what it is just asking for is then refused.
+  const { signed_in: isSignedIn } = await (await page.request.get("/api/v1/session")).json() as Schemas["SessionState"];
+  if (!isSignedIn) await signIn(page);
   const answer = await page.request.fetch(`/api/v1${path}`, { method, ...(data !== undefined && { data }), headers: { "X-OpenYuGi-Client": "web" } });
   expect(answer.ok(), `${method} ${path}: ${answer.ok() ? "" : await answer.text()}`).toBe(true);
   return (answer.status() === 204 ? undefined : await answer.json()) as T;
