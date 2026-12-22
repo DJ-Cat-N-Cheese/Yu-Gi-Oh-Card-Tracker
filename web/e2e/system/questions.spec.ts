@@ -253,7 +253,18 @@ const entry = (id: number, card: string, current: unknown, options: object[], mo
 const topic = (id: string, title: string, ...entries: object[]) => ({ topic: id, title, copies: 2, entries });
 
 test("every kind of question says what is there now and what is there after", async ({ page }) => {
-  const name = await ask(page, "printing,artwork,field,unlisted,renumbered,many_changes");
+  // Not from the shared server: other tests count the questions of one kind there.
+  const name = "Q news";
+  const facts = [
+    { kind: "printing", set_code: "DS12-EN901", set_name: "New Set", rarity: "Rare" },
+    { kind: "artwork", set_code: "DS12-EN900", rarities: ["Rare"], artworks: 3, current_images: [1001], image_ids: [1002, 1003] },
+    { kind: "field", field: "desc", current: "Fictional text of a card.", proposed: "A corrected text. ".repeat(12) },
+    { kind: "unlisted", set_code: "DS10-EN902", set_name: "Demo Set", rarity: "Rare", copies: 0 },
+    { kind: "renumbered", field: "id", current: 1204, proposed: 9999 },
+    { kind: "many_changes", card_id: 0, field: "cards", current: 14178, proposed: 13002, examples: [{ card_id: 1002, name: "Example Owl", field: "level", current: 4, proposed: 7 }, { card_id: 1003, name: "Example Bear", field: "card_sets", current: "DS12-EN003, Rare", proposed: null }] },
+  ];
+  const items = facts.map((more, at) => ({ id: `news-${at}`, card_id: 1200 + at, name: `${name} ${at + 1}`, languages: ["en"], reason: "only one source says so", seen: "2026-12-22", examples: [], copies: 0, ...more }));
+  await page.route("**/api/v1/updates/catalog/questions?*", (route) => route.fulfill({ json: { total: items.length, kinds: {}, items } }));
   await page.route("**/api/v1/updates/catalog/repair", (route) => route.fulfill({ json: { last: null, groups: [
     topic("code", "Set code is not on the list of this set", entry(0, "Lantern Oracle", printing("DS12-E002", "Rare"), [printing("DS12-EN002", "Rare")]), entry(1, "Iron Golem", printing("DS12-E003", "Rare"), [printing("DS12-EN003", "Rare")])),
     topic("stock", "Common or Short Print", entry(2, "Paper Dragon", printing("DS12-EN004", "Common"), [printing("DS12-EN004", "Short Print"), printing("DS12-EN004", "Super Short Print")])),
@@ -268,7 +279,7 @@ test("every kind of question says what is there now and what is there after", as
   await expect(row(page, "Paper Dragon").locator(".before-after")).toHaveText([/from Common → to Short Print/, /from Common → to Super Short Print/]);
   await expect(row(page, "Glass Knight")).toContainText("from DS12-E005 and DS12-EN005 → to DS12-EN005");
   await expect(row(page, "Clay Wizard")).toContainText("Would be corrected like this");
-  await expect(row(page, `${name} 1`).locator(".before-after")).toHaveText([/from not there → to NEW-EN/, /to Rare/, /to New Set/]);
+  await expect(row(page, `${name} 1`).locator(".before-after")).toHaveText([/from not there → to DS12-EN901/, /to Rare/, /to New Set/]);
   await expect(row(page, `${name} 4`).locator(".before-after")).toHaveText([/from DS10-EN902 → to removed/, /from Rare/, /from Demo Set/]);
   await expect(row(page, `${name} 5`)).toContainText("Another card");
   await expect(row(page, `${name} 6`)).toContainText("from 14,178 → to 13,002");
