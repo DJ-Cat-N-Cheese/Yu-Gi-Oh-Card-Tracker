@@ -183,10 +183,11 @@ def cardmarket_link(address: Any) -> Optional[str]:
     """The address of a product page at Cardmarket, or nothing: any file could name any other."""
     try:
         parts = urlsplit(str(address or "")[:500])
+        port = parts.port
     except ValueError:
         return None
     host = parts.hostname or ""
-    if parts.scheme != "https" or not (host == "cardmarket.com" or host.endswith(".cardmarket.com")) or parts.port or parts.username:
+    if parts.scheme != "https" or not (host == "cardmarket.com" or host.endswith(".cardmarket.com")) or port or parts.username:
         return None
     return f"https://{host}{parts.path}" + (f"?{parts.query}" if parts.query else "")
 

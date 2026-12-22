@@ -21,7 +21,8 @@ from src.api.errors import NOTHING_SAVED
 from src.services import market_links, offload, price_rule, updates
 from src.services.art_sources import code_key
 from src.services.collection_values import with_offers
-from src.services.market_values import ITEM, CardRef, PriceBook, Value
+from src.services.market_values import ITEM, CardRef, PriceBook, Value, rarity_name
+from src.services.price_import import cardmarket_link
 from src.services.sources import Unreadable
 
 router = make_router("prices")
@@ -330,34 +331,36 @@ async def chart(item: str, since: Optional[str], until: Optional[str], max_point
     return PriceHistory(series=series, events=[], revision=await io_bound(book.revision), rule_version=price_rule.RULE)
 
 
-def _in_catalog(ref: CardRef) -> Tuple[str, Optional[str]]:
-    """Name of the card, and the Cardmarket page that is typed in for this printing. A copy in another language has the
-    page of the printing with the same number, unless that shows another artwork."""
-    service, name, same = common.ygo_service, "", None
+def _in_catalog(ref: CardRef) -> Tuple[str, Optional[str], Optional[str]]:
+    """Name of the card, the Cardmarket page typed in for this printing, and the one typed in for the same number in other
+    languages: only if all of them name the same, and not that of another artwork."""
+    service, name, own, others = common.ygo_service, "", None, set()
     for language in service.database_languages():
         card = service.get_card(ref.card_id, language)
         name = name or (card.name if card else "")
         for one in (card.card_sets or []) if card else []:
-            if not market_links.is_shop_page(one.cardmarket_url):
-                continue
-            if one.variant_id == ref.variant_id:
-                return name, one.cardmarket_url
-            if (code_key(one.set_code), one.set_rarity, one.image_id or ref.card_id) == (
-                    code_key(ref.set_code), ref.rarity, ref.image_id or ref.card_id):
-                same = same or one.cardmarket_url
-    return name, same
+            page = cardmarket_link(one.cardmarket_url)
+            if page and one.variant_id == ref.variant_id:
+                own = own or page
+            elif page and (code_key(one.set_code), rarity_name(one.set_rarity), one.image_id or ref.card_id) == (
+                    code_key(ref.set_code), rarity_name(ref.rarity), ref.image_id or ref.card_id):
+                others.add(page)
+    return name, own, others.pop() if len(others) == 1 else None
 
 
 def _link(book: PriceBook, item: str, found: Any) -> ProductLink:
     products, key = book.products(found), book.link_key(found)
     ids = list(products.link.products) if products else []
     prices = book.product_values(ids, sealed=not isinstance(found, CardRef))
-    sure, page, search = bool(ids) and products.link.confirmed, None, None
+    sure, search = bool(ids) and products.link.confirmed, None
+    product = market_links.product_page(ids[0]) if sure and len(ids) == 1 else None
     if isinstance(found, CardRef):
-        name, page = _in_catalog(found)
+        name, own, other = _in_catalog(found)
+        # What is only known from the printing with the same number yields to the page that somebody typed in for that one.
+        page = own or (other or product if products is None or products.other_language else product or other)
         search = market_links.search_page(name, found.set_code)
-    if page is None and sure and len(ids) == 1:
-        page = market_links.product_page(ids[0])
+    else:
+        page = product
     return ProductLink(item=item, method=products.link.method if ids else None, confirmed=sure, cardmarket_url=page, cardmarket_search=search,
                        tcgplayer_product=products.tcgplayer if products else None, recorded=book.recorded().get(key),
                        candidates=[LinkCandidate(cardmarket_product=i, amount=_euro(prices[i].value),

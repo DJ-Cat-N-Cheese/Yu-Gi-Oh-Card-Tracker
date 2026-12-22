@@ -186,12 +186,30 @@ def test_the_link_to_cardmarket_is_exact_or_says_what_is_possible(world):
     assert (unknown["cardmarket_url"], unknown["candidates"]) == (None, []) and "NEW-DE004" in unknown["cardmarket_search"]
     secret = common.ygo_service.get_card(3).card_sets[2]
     for typed in ("javascript:alert(1)", "https://www.cardmarket.com.shop.example/x", "https://www.cardmarket.com@shop.example/x",
-                  "http://www.cardmarket.com/x", "https://[", ""):
+                  "http://www.cardmarket.com/x", "https://www.cardmarket.com:x/", "https://[", ""):
         secret.cardmarket_url = typed
         assert link("card:3/secret3")["cardmarket_url"] is None, typed
     secret.cardmarket_url = by_hand = f"{page}/Singles/Mixed-Set/Test-Card-D-V2"
     assert link("card:3/secret3")["cardmarket_url"] == link("card:3/own3")["cardmarket_url"] == by_hand
     assert link("card:3/super3")["cardmarket_url"] is None
+    # Its own product, kept by hand, is worth more than the page of the printing in another language ...
+    kept = {"item": "card:3/own3", "cardmarket_product": 2003, "source": "manual"}
+    assert world.api.put("/api/v1/prices/links", json=kept).json()["cardmarket_url"] == f"{page}?idProduct=2003"
+    world.api.delete("/api/v1/prices/links", params={"item": "card:3/own3"})
+    # ... and if two others name different pages, neither answers for it.
+    french = secret.model_copy(update={"variant_id": "french3", "set_code": "MIX-FR003", "set_rarity": "secret rare"})
+    common.ygo_service.get_card(3).card_sets.append(french)
+    assert link("card:3/own3")["cardmarket_url"] == by_hand
+    french.cardmarket_url = f"{page}/Singles/Mixed-Set/Other"
+    assert link("card:3/own3")["cardmarket_url"] is None
+    common.ygo_service.get_card(3).card_sets.pop()
+    # The product of the plain printing is certain, but a German copy only takes it over, as it does a page typed in there.
+    plain = common.ygo_service.get_card(3).card_sets[0]
+    world.files.save_collection(collection((3, "PLN-DE003", "ultra rare", 1)), "mine.json")
+    assert link("card:3/own3")["cardmarket_url"] == f"{page}?idProduct=1003"
+    plain.cardmarket_url = by_hand
+    assert link("card:3/own3")["cardmarket_url"] == by_hand
+    world.files.save_collection(collection((3, "MIX-DE003", "Secret Rare", 1)), "mine.json")
     secret.image_id = 99  # another artwork than the copy has
     assert link("card:3/own3")["cardmarket_url"] is None
     secret.cardmarket_url = None

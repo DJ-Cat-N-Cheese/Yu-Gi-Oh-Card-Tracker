@@ -579,9 +579,9 @@ def add_catalog_tools(tool: Callable[..., Any], call: Call) -> None:
     async def prices_link(
         item: Annotated[str, Field(description="card:<card id>/<variant id> or sealed:cm-<product number>")],
         product: Annotated[Optional[Dict[str, Any]], Field(description=(
-            "cardmarket_product or tcgplayer_product (numbers from prices_value with products=true), source, source_url, note. Without it: back to the estimate"))] = None,
+            "cardmarket_product or tcgplayer_product (numbers from prices_value with products=true), source, source_url, note. Without it: the estimate"))] = None,
     ) -> Dict[str, Any]:
-        """DESTRUCTIVE (replaces the statement before): state which market product a printing is, so that its price is certain.
+        """DESTRUCTIVE (replaces the one before): state which market product a printing is.
         Only what the user or a source confirms."""
         before = (await call("GET", "/prices/links", params={"item": item})).data
         if product is None:
