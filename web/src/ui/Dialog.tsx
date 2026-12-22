@@ -29,12 +29,14 @@ export function Dialog({ open, onClose, children, ...rest }: DialogProps) {
   const [time, setTime] = useState(0);
   if (open !== wasOpen) {
     setWasOpen(open);
-    if (open) setTime(time + 1);
+    if (open) {
+      setTime(time + 1);
+      setOpener(currentOpener());
+    }
   }
   if (open && !shown) {
     // It stays in the page until the closing movement is over.
     setShown(true);
-    setOpener(currentOpener());
   }
   useClosesOnBack(open, onClose);
   const { module: parts, failed } = useOverlays(shown);
