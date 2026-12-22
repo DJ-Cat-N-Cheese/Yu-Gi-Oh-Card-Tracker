@@ -101,4 +101,4 @@ export function whereIs(path: string): Here {
 }
 
 /** Addresses that `oldAddresses.ts` has to look at; the others need not wait for it. */
-export const PERHAPS_OLD = /^\/(\/|(collection|bulk_add|db_editor|login|purchases)\b|(storage|decks)\/*\?)/;
+export const PERHAPS_OLD = /^\/(\/|(collection|bulk_add|db_editor|login|purchases)\b|(storage|decks)\/*\?|playtest\/*\?(.*&)?p1=)/;

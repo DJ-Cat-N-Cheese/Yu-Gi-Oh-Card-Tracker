@@ -1,6 +1,6 @@
 import { expect, test } from "@playwright/test";
 
-import { expectAccessible, expectNoSidewaysScroll, isPhone, openSignedIn } from "./helpers";
+import { expectAccessible, expectNoSidewaysScroll, isPhone, makeCollection, openSignedIn, ownCollection } from "./helpers";
 
 const PLACES = [
   ["/", "Home"], ["/cards", "Collection"], ["/storage", "Storage"], ["/sealed", "Sealed"], ["/sets", "Sets"],
@@ -12,9 +12,9 @@ const PLACES = [
 test("every place opens at its address, without errors or requests to other sites", async ({ page, baseURL }) => {
   const problems: string[] = [];
   // WebKit says this of a request that the next page cut off. Requests to other sites are seen below.
-  const cutOff = /^Fetch API cannot load .* due to access control checks/;
+  const cutOff = /^Fetch API cannot load [^]* due to access control checks/;
   page.on("console", (message) => message.type() === "error" && !cutOff.test(message.text()) && problems.push(message.text()));
-  page.on("pageerror", (error) => problems.push(String(error)));
+  page.on("pageerror", (error) => !cutOff.test(String(error)) && problems.push(String(error)));
   page.on("request", (request) => !/^(data|blob):/.test(request.url()) && !request.url().startsWith(baseURL ?? "?") && problems.push(request.url()));
   await openSignedIn(page, "/");
   for (const [address, title] of PLACES) {
@@ -57,8 +57,8 @@ test("the skip link leads to the content", async ({ page, browserName }) => {
 });
 
 test("addresses from before the move", async ({ page }) => {
-  await openSignedIn(page, "/storage?location=Blue%20Binder&collection=Demo.json");
-  expect(page.url()).toContain("/storage/Blue%20Binder?collection=Demo.json");
+  await openSignedIn(page, "/storage?location=Blue%20Binder");
+  await expect(page).toHaveURL(/\/storage\/Blue%20Binder$/);
   await page.goto("/collection");
   await expect(page).toHaveURL(/\/cards$/);
   await page.goto("/decks?deck=Blue-Eyes.ydk&group=Demo");
@@ -138,4 +138,14 @@ test("on a phone the title stands once, in the bar, and a page below the menu ha
 
   await page.goto("/cards/1001"); // the picture comes first, so its name stands below it too
   await expect.poll(async () => (await heading.boundingBox())?.width).toBeGreaterThan(50);
+});
+
+test("an old bookmark of a storage opens its collection, storage and place", async ({ page }) => {
+  const other = await makeCollection(page, "Bookmarked");
+  const last = await ownCollection(page, "Opened last");
+  await page.route("**/api/v1/collections", (route) => route.fulfill({ json: { collections: [last, other] } }));
+  await openSignedIn(page, `/storage?location=Blue%20Binder&position=P3-S5&collection=${encodeURIComponent(other)}`);
+  await expect(page).toHaveURL(/\/storage\/Blue%20Binder\?at=P3-S5$/);
+  await page.goto("/cards");
+  await expect(page.getByRole("button", { name: `Collection: ${other.replace(".json", "")}` })).toBeVisible();
 });

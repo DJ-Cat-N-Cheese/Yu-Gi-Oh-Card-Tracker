@@ -24,6 +24,8 @@ export function newKey(): string {
 
 /** Nothing was sent, because it is known that nobody would answer. */
 export const NO_CONNECTION: NotSaved = { saved: "no", look: false, text: "No connection. Nothing was changed.", error: undefined };
+/** The same while it is still unknown whether an earlier change was saved. Then that is not certain. */
+export const NOT_SENT: NotSaved = { ...NO_CONNECTION, text: "No connection. This was not sent." };
 
 /** For a stack the server says how many copies there are now. */
 function changedText({ code, current, message }: ApiError): string {

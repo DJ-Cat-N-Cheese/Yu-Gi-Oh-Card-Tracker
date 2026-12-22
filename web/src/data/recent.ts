@@ -1,4 +1,4 @@
-/** What the quick search shows before something is typed. Only in this browser, and gone after signing out. */
+/** What the quick search shows before something is typed. Only in this browser, and gone when the session has ended. */
 
 const KEY = "openyugi-recent";
 const MOST = 5;

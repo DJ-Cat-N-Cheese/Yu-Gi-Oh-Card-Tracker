@@ -1,15 +1,33 @@
+import { useEffect, useEffectEvent } from "react";
+import { useSearchParams } from "react-router";
+
 import { collectionName, type OwnedFrom, useOpenCollection } from "../data/openCollection";
 import { MenuButton, type MenuEntry } from "../ui/Menu";
 
-/** The pages that only count or show copies, and what they can count from besides the open collection. */
-const COUNTS_FROM: Record<string, Exclude<OwnedFrom, "open">[]> = { "/cards": ["all"], "/sets": ["all", "none"], "/decks": ["all", "none"] };
+/** The pages that only count or show copies, and what they can count from besides the open collection. "/sets" and "/decks" follow with their pages. */
+const COUNTS_FROM: Record<string, Exclude<OwnedFrom, "open">[]> = { "/cards": ["all"] };
 /** Where a phone has the chooser too. On other pages the collection makes no difference, or is asked there. */
 const ON_PHONE = new Set(["/cards", "/storage", "/sealed", "/sets"]);
 const WORDS = { all: "All collections", none: "No collection" };
 
+/** `?open=Main.json` in an address opens that collection. Links from outside and old bookmarks have it. */
+function useCollectionInAddress(files: string[] | undefined, choose: (file: string) => void) {
+  const [params, setParams] = useSearchParams();
+  const wanted = params.get("open");
+  const open = useEffectEvent((file: string) => {
+    if (files?.includes(file)) choose(file);
+    setParams((old) => { old.delete("open"); return old; }, { replace: true });
+  });
+  const known = files !== undefined;
+  useEffect(() => {
+    if (wanted !== null && known) open(wanted);
+  }, [wanted, known]);
+}
+
 /** Which collection is open, for every page. */
 export function CollectionChooser({ path }: { path: string }) {
   const { file, files, from, choose, countFrom } = useOpenCollection();
+  useCollectionInAddress(files, choose);
   if (!file || !files) return null;
   // The page of one set counts like the list of sets.
   const others = (COUNTS_FROM[`/${path.split("/")[1]}`] ?? []).filter((one) => one !== "all" || files.length > 1);

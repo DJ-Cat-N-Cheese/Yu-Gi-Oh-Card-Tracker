@@ -16,7 +16,10 @@ const NOBODY: Session = { signed_in: false, default_password: false };
 const KEY = ["session"] as const;
 
 /** Loads the page anew. Nothing of the person before stays: no data, no typed text, no change that is still waiting. */
-const startOver = (): void => location.reload();
+function startOver(): void {
+  forgetRecent();
+  location.reload();
+}
 const isSomebodyElse = (before: Session | undefined, now: Session): boolean => Boolean(before?.username && before.username !== now.username);
 
 export const sessionQuery = queryOptions({
@@ -24,6 +27,7 @@ export const sessionQuery = queryOptions({
   queryFn: async ({ signal, client }): Promise<Session> => {
     const session = await take(api.GET("/api/v1/session", { signal }));
     const before = client.getQueryData<Session>(KEY);
+    if (!session.signed_in) forgetRecent(); // the next one here may be somebody else
     if (!session.signed_in) return before?.signed_in ? { ...before, signed_in: false, expired: true } : (before ?? session);
     // Signed in again in another tab.
     if (before && isSomebodyElse(before, session)) {
@@ -39,19 +43,29 @@ export function useSession() {
   return useQuery(sessionQuery);
 }
 
-const CHECK_AGAIN_MS = 10_000;
-let checked = -Infinity;
+const SHORTEST_PAUSE_MS = 1_000;
+const LONGEST_PAUSE_MS = 60_000;
+let checkedAt = -Infinity;
+let pause = 0;
+let check: ReturnType<typeof setTimeout> | undefined;
 
 /**
  * The server no longer knows this browser. The open page stays as it is, behind the sign-in window. The refusal may
  * be out of date, because another tab has just signed in anew; so the server is asked once more, and then the window
- * goes away again. Not more often than every few seconds, or two answers that disagree would go round in circles.
+ * goes away again. After every refusal it is asked, but with longer and longer pauses, or two answers that disagree
+ * would go round in circles.
  */
 export function sessionExpired(client: QueryClient): void {
   client.setQueryData<Session>(KEY, (session) => (session?.signed_in === false ? session : { ...(session ?? NOBODY), signed_in: false, expired: true }));
-  if (performance.now() - checked < CHECK_AGAIN_MS) return;
-  checked = performance.now();
-  void client.invalidateQueries({ queryKey: KEY });
+  if (check !== undefined) return;
+  const now = performance.now();
+  if (now - checkedAt > LONGEST_PAUSE_MS) pause = 0;
+  check = setTimeout(() => {
+    check = undefined;
+    checkedAt = performance.now();
+    pause = Math.min(Math.max(SHORTEST_PAUSE_MS, pause * 2), LONGEST_PAUSE_MS);
+    void client.invalidateQueries({ queryKey: KEY });
+  }, Math.max(0, checkedAt + pause - now));
 }
 
 export function useSignIn() {

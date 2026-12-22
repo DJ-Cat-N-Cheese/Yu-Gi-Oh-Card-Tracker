@@ -101,6 +101,7 @@ test("a backup that failed is told and can be made at once", async ({ page }) =>
   const note = page.locator(".shell-note", { hasText: "backup" });
   await expect(note).toContainText("There is not enough free space");
   await note.getByRole("button", { name: "Make it now" }).click();
-  await expect(note).toHaveCount(0); // the end of the job is the news
+  // The end of the job is the news. It takes seconds, because the collections of all the other tests are in it.
+  await expect(note).toHaveCount(0, { timeout: 20_000 });
   expect(asked).toBe(true);
 });

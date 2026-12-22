@@ -277,6 +277,35 @@ test.describe("Card", () => {
     await expect(copies(page).getByRole("listitem")).toContainText("Red Box");
   });
 
+  test("without a connection, a copy that may be saved already keeps its note", async ({ page, context }) => {
+    const file = await ownCollection(page, "Open try", [WIZARD]);
+    await open(page);
+    await page.getByRole("button", { name: "Add copy" }).click();
+    const form = page.getByRole("dialog", { name: "Add copy" });
+    const add = form.getByRole("button", { name: "Add", exact: true });
+    await form.getByLabel("Printing").selectOption({ index: 1 });
+    await page.route("**/cards?response=summary", async (route) => {
+      await route.fetch();
+      await route.abort("connectionreset");
+    }, { times: 1 });
+    await add.click();
+    await expect(form.getByText("Trying again is safe")).toBeVisible();
+    await expect(page.getByText("Connection lost, trying again")).toBeHidden(); // that one answer was lost, the server is there
+    await context.setOffline(true);
+    await expect(page.getByText("Connection lost, trying again")).toBeVisible();
+    await form.getByRole("button", { name: "One more" }).click();
+    await add.click();
+    await expect(page.getByText("No connection. This was not sent.").first()).toBeVisible();
+    await expect(form.getByText("Trying again is safe")).toBeVisible();
+    await expect(page.getByText("Nothing was changed")).toHaveCount(0);
+    await context.setOffline(false);
+    await expect(page.getByText("Connection lost, trying again")).toBeHidden({ timeout: 15_000 });
+    await form.getByRole("button", { name: "Try again" }).click();
+    await expect(form).toHaveCount(0);
+    const stored = await (await page.request.get(`/api/v1/collections/${encodeURIComponent(file)}/compact`)).json() as { entries: { quantity: number[] } };
+    expect(stored.entries.quantity.reduce((sum, one) => sum + one)).toBe(2);
+  });
+
   test("Add copy takes over a printing only if somebody chose it", async ({ page }) => {
     await ownCollection(page, "Chosen", [WIZARD]);
     await openSignedIn(page, "/cards?view=cards");
