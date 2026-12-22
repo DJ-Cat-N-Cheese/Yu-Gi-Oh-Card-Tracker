@@ -1,0 +1,137 @@
+import { expect, type Page, test } from "@playwright/test";
+
+import { expectAccessible, expectNoSidewaysScroll, later, openSignedIn, signIn } from "../app/helpers";
+
+declare const process: { pid: number; env: Record<string, string | undefined> }; // no Node types are installed
+
+let made = 0;
+const CARDS: Record<string, number> = { "chromium-390": 1160, "chromium-820": 1180, "chromium-1440": 1200, "webkit-390": 1220, "webkit-1440": 1240 };
+
+/** Questions for this test alone; all tests share one server. Returns the name that stands in front of their numbers. */
+async function ask(page: Page, kinds: string): Promise<string> {
+  await signIn(page);
+  const name = `Q${process.pid} ${test.info().project.name} ${made++}`;
+  const card = CARDS[test.info().project.name]! + made * 2;
+  expect((await page.request.post(`/e2e/ask?${new URLSearchParams({ name, kinds, card: `${card}` })}`)).ok()).toBe(true);
+  return name;
+}
+const row = (page: Page, name: string) => page.getByRole("listitem").filter({ hasText: name });
+const press = (page: Page, button: string, name: string) => row(page, name).getByRole("button", { name: button }).click();
+const undo = (page: Page) => page.getByRole("button", { name: "Undo", exact: true });
+/** All rows are only there after "Show more", because other tests ask too. */
+async function open(page: Page): Promise<void> {
+  await openSignedIn(page, "/updates/questions");
+  await expect(page.getByRole("listitem").first()).toBeVisible();
+  while (await page.getByRole("button", { name: /^Show \d+ more$/ }).count()) await page.getByRole("button", { name: /^Show \d+ more$/ }).first().click();
+}
+const shot = async (page: Page, name: string) => {
+  if (process.env.SHOTS) await page.screenshot({ path: `${process.env.SHOTS}/${name}-${test.info().project.name}.png`, fullPage: true });
+};
+
+test("an answer is saved, and Undo asks the question again", async ({ page }) => {
+  const name = await ask(page, "printing,printing");
+  await open(page);
+  await expectNoSidewaysScroll(page);
+  await expectAccessible(page);
+  await shot(page, "questions");
+  await press(page, "Add", `${name} 1`);
+  await expect(row(page, `${name} 1`)).toHaveCount(0);
+  await expect(page.getByText(`${name} 1: Add`, { exact: true })).toBeVisible();
+  await press(page, "Leave out", `${name} 2`);
+  await expect(page.getByText(`${name} 2: Leave out`, { exact: true })).toBeVisible();
+  await undo(page).first().click();
+  await expect(row(page, `${name} 2`)).toBeVisible();
+  await expect(row(page, `${name} 1`)).toHaveCount(0); // only the last one
+  await expect(page.getByText("Undone", { exact: true })).toBeVisible();
+});
+
+test("artworks are chosen by their pictures, long texts are compared", async ({ page }) => {
+  const name = await ask(page, "artwork,field");
+  await open(page);
+  await expect(row(page, `${name} 1`).getByRole("button", { name: "Add" })).toBeDisabled();
+  await row(page, `${name} 1`).getByRole("button", { name: "Artwork 2" }).click();
+  await press(page, "Add", `${name} 1`);
+  await expect(page.getByText(`${name} 1: Add`, { exact: true })).toBeVisible();
+  await press(page, "Compare", `${name} 2`);
+  const window = page.getByRole("dialog", { name: `${name} 2` });
+  await expect(window).toContainText("Fictional text");
+  await expect(window).toContainText("A corrected text.");
+  await shot(page, "questions-compare");
+  await page.keyboard.press("Escape");
+  await expect(window).toBeHidden();
+});
+
+test("on a slow line the question is gone at once, and the next answers wait for their turn", async ({ page }) => {
+  const name = await ask(page, "printing,printing,printing");
+  await open(page);
+  const gate = later();
+  const sent: string[] = [];
+  await page.route("**/api/v1/updates/catalog/questions", async (route) => {
+    if (route.request().method() === "POST") {
+      sent.push(route.request().postDataJSON().answers[0].id);
+      await gate.promise;
+    }
+    await route.continue();
+  });
+  for (const at of [1, 2, 3]) {
+    await press(page, "Leave out", `${name} ${at}`);
+    await expect(row(page, `${name} ${at}`)).toHaveCount(0);
+  }
+  expect(sent).toEqual([`${name}-0`]);
+  gate.resolve();
+  await expect(page.getByText(`${name} 3: Leave out`, { exact: true })).toBeVisible();
+  expect(sent).toEqual([`${name}-0`, `${name}-1`, `${name}-2`]);
+  await undo(page).first().click();
+  await expect(row(page, `${name} 3`)).toBeVisible();
+  await expect(row(page, `${name} 2`)).toHaveCount(0);
+});
+
+test("without a connection the questions come back, and trying again saves the answer once", async ({ page }) => {
+  const name = await ask(page, "printing");
+  await open(page);
+  let lost = 0;
+  await page.route("**/api/v1/updates/catalog/questions", async (route) => {
+    if (route.request().method() !== "POST" || lost++ > 0) return route.fallback();
+    await route.fetch(); // it arrives, but the answer is lost
+    return route.abort();
+  });
+  await press(page, "Leave out", name);
+  await expect(page.getByRole("alert").getByText(/Trying again is safe/)).toBeVisible();
+  await page.getByRole("button", { name: "Try again" }).click();
+  await expect(page.getByText(/: Leave out$/)).toBeVisible();
+  await expect(row(page, name)).toHaveCount(0);
+  await undo(page).first().click();
+  await expect(row(page, name)).toBeVisible();
+});
+
+test("a second device sees the answer, and one that comes late is told so", async ({ page, browser }) => {
+  const name = await ask(page, "printing,printing");
+  await open(page);
+  const other = await (await browser.newContext()).newPage();
+  await open(other);
+  await press(other, "Leave out", `${name} 1`);
+  await expect(row(page, `${name} 1`)).toHaveCount(0);
+  await expect(row(page, `${name} 2`)).toBeVisible();
+  // The news does not reach this page in time.
+  await page.route("**/api/v1/updates/catalog/questions?*", (route) => route.abort());
+  await press(other, "Leave out", `${name} 2`);
+  await expect(other.getByText(`${name} 2: Leave out`, { exact: true })).toBeVisible();
+  await press(page, "Add", `${name} 2`);
+  await expect(page.getByText("Already answered on another device", { exact: true })).toBeVisible();
+  await other.context().close();
+});
+
+test("one answer for a whole group, and its Undo", async ({ page }) => {
+  // Each project has a kind of its own, so that no other test's questions are answered.
+  const [kind, title, none] = { "chromium-390": ["rarity", "Unknown rarity", "Leave out all"], "chromium-1440": ["unlisted", "Printings in doubt", "Keep all"], "webkit-1440": ["renumbered", "New card number", "All are other cards"] }[test.info().project.name] ?? [];
+  test.skip(!kind, "one kind for each");
+  const name = await ask(page, `${kind},${kind},${kind}`);
+  await open(page);
+  const group = page.getByRole("region", { name: title! });
+  await expect(group.getByRole("listitem")).toHaveCount(3);
+  await group.getByRole("button", { name: none! }).click();
+  await expect(group).toHaveCount(0);
+  await expect(page.getByText(`${none}: 3 questions`, { exact: true })).toBeVisible();
+  await undo(page).first().click();
+  await expect(group.getByRole("listitem").filter({ hasText: name })).toHaveCount(3);
+});

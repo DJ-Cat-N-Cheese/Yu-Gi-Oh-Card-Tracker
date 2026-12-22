@@ -2,7 +2,9 @@ import type { QueryClient } from "@tanstack/react-query";
 
 import { api, take } from "../api/client";
 import { ApiError } from "../api/errors";
+import { counted } from "../ui/Figures";
 import { isOpen, say, sayInstead } from "../ui/say";
+import type { Once } from "./change";
 import { forgetUndo, setLastUndo } from "./lastUndo";
 import { refresh } from "./refresh";
 import { Tries } from "./tries";
@@ -77,6 +79,22 @@ export function nameNow(id: string): string {
   return file + id.slice(end);
 }
 
+/**
+ * What was changed outside the collections, decks and money is taken back at its own address; the name of the change
+ * says where. The answer is how many cards stayed as they are, because they were changed since.
+ */
+async function takeBack(id: string, headers: Once): Promise<number> {
+  const [kind, language, merge] = id.split(":");
+  if (kind === "merge") {
+    const { kept } = (await take(api.POST("/api/v1/db/duplicates/undo", { body: { merge_id: merge!, language: language! }, headers }))) as { kept: unknown[] };
+    return kept.length;
+  }
+  if (id.startsWith("ca-")) return (await take(api.POST("/api/v1/updates/catalog/answers/{answer_id}/undo", { params: { path: { answer_id: id } }, headers }))).kept;
+  await take(api.POST("/api/v1/undo", { body: { operation_id: nameNow(id) }, headers }));
+  return 0;
+}
+const isOfCatalog = (id: string): boolean => id.startsWith("ca-") || id.startsWith("merge:");
+
 const CHANGED_SINCE = "the cards were changed since. See History.";
 
 /** Takes back all of `changes`, the newest first. What is done is not done again after "Try again". */
@@ -84,22 +102,24 @@ function undoOnce(client: QueryClient, changes: readonly string[]): () => void {
   const tries = new Tries<string>();
   const waiting = [...changes];
   let running = false;
+  let kept = 0;
   const run = async () => {
     if (running) return;
     running = true;
     forgetUndo(undo);
     try {
       while (waiting.length > 0) if (!(await undoOne(waiting.at(-1)!))) return;
-      say("Undone", { brief: true });
+      if (kept > 0) say(`Undone, except ${counted(kept, "card")} changed since`);
+      else say("Undone", { brief: true });
     } finally {
       running = false;
-      void refresh(client, ["collections", "decks"]);
+      void refresh(client, changes.some(isOfCatalog) ? ["collections", "decks", "updates", "app"] : ["collections", "decks"]);
     }
   };
   const undoOne = async (id: string): Promise<boolean> => {
     const attempt = tries.attempt(id, undefined);
     try {
-      await take(api.POST("/api/v1/undo", { body: { operation_id: nameNow(id) }, headers: { "Idempotency-Key": attempt.key } }));
+      kept += await takeBack(id, { "Idempotency-Key": attempt.key });
     } catch (error) {
       const code = error instanceof ApiError ? error.code : undefined;
       if (code === "conflict") {
