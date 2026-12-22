@@ -546,6 +546,8 @@ A printable [beginner guide](docs/openyugi_beginner_guide.pdf) is also included.
 
 OpenYuGi is released under the [MIT License](LICENSE).
 
+To read older US prices it uses [py7zr](https://github.com/miurahr/py7zr), unchanged and as a separate package, under the GNU Lesser General Public License 2.1 or later. Without that package everything else works. Those prices come from [TCGCSV](https://tcgcsv.com/), exchange rates from the [European Central Bank](https://www.ecb.europa.eu/).
+
 This is a fan-made, open-source project. It is **not** affiliated with, endorsed, sponsored, or approved by Studio Dice, Shueisha, TV Tokyo, Konami, or their affiliates.
 
 Yu-Gi-Oh! and related names and indicia are trademarks or copyrighted material of their respective owners. Card images and text retrieved from external services remain the property of their respective rights holders. OpenYuGi uses that material to support personal collection management and deck-building workflows; the MIT license applies to this project's software, not to third-party card assets or data.

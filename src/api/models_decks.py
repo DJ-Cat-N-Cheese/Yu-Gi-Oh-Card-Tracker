@@ -449,6 +449,7 @@ class BanListInfo(BaseModel):
     family: str = Field(..., description="Name without the date")
     kind: Literal["limits", "points"]
     date: Optional[str]
+    date_seen: bool = Field(False, description="The date is the day on which the app first saw the list: its source does not say from when it counts")
     own: bool = Field(..., description="Saved by the owner; the automatic update never changes it")
     newest: bool = Field(..., description="The newest list of its family")
     cards: int

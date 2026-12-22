@@ -355,6 +355,9 @@ ADMIN_CALLS = [
     ("POST", "/api/v1/db/overlay/migration/possible-deletions", {"action": "apply"}),
     ("GET", "/api/v1/db/overlay/migration/report", None),
     ("GET", "/api/v1/db/overlay/migration/possible-deletions", None),
+    ("GET", "/api/v1/db/overlay/migration/kept", None),
+    ("POST", "/api/v1/db/overlay/last-good", None),
+    ("POST", "/api/v1/db/overlay/last-good/undo", {"kept": "overlay.damaged-20261222-100000-000000.json", "used_at": "x"}),
     ("DELETE", "/api/v1/db/cards/1/edits", None),
     ("POST", "/api/v1/db/edits/ce-0/undo", None),
     ("POST", "/api/v1/db/cards/1/pictures", None),
@@ -530,6 +533,55 @@ def test_refresh_with_a_damaged_overlay_stops_and_changes_nothing(svc, tmp_path)
     assert failed and "cannot be read" in failed[0]["summary"]
 
 
+def test_the_last_good_copy_takes_the_place_of_a_damaged_file_and_back(api, tmp_path, monkeypatch):
+    checked = []
+    monkeypatch.setattr("src.services.updates.update_scheduler.run_now", lambda jobs, again: checked.append(jobs))
+    h, path = _h(api.keys["admin"]), tmp_path / "db" / "overlay.json"
+    post = lambda url, body=None: api.client.post(f"/api/v1/db/overlay/last-good{url}", headers=h, json=body)  # noqa: E731
+    status = lambda: api.client.get("/api/v1/db/overlay/migration", headers=h).json()  # noqa: E731
+    asyncio.run(api.svc.update_card_fields(1, {"desc": "Kept."}))
+    assert "good_copy" not in status() and post("").status_code == 409  # it can be read
+    good = json.loads(path.read_text())
+    path.write_text('{"schema_version": 1, "languages": {"en"')
+    copy = status()["good_copy"]
+    assert copy == {"at": good["updated_at"], "missing": 0, "cards": 1}
+    used = post("")
+    assert used.status_code == 200, used.text
+    assert (tmp_path / "db" / used.json()["kept"]).read_text() == '{"schema_version": 1, "languages": {"en"'
+    assert json.loads(path.read_text())["languages"] == good["languages"] and not status()["overlay_error"]
+    assert checked == [["catalog"]] and _cards(api.svc)[1].desc == "Kept."
+    with patch.object(ygo_api.requests, "get", return_value=_Response(API_V1)):
+        assert api.client.post("/api/v1/db/refresh", headers=h, json={}).status_code == 200
+    assert _cards(api.svc)[1].desc == "Kept."
+
+    assert post("/undo", used.json()).status_code == 200
+    assert path.read_text() == '{"schema_version": 1, "languages": {"en"' and status()["overlay_error"]
+    assert post("/undo", used.json()).status_code == 409  # not twice
+    again = post("").json()
+    asyncio.run(api.svc.update_card_fields(1, {"desc": "Later."}))
+    refused = post("/undo", again)
+    assert refused.status_code == 409 and "since" in refused.json()["detail"]
+    assert _cards(api.svc)[1].desc == "Later."
+    for name in ("../overlay.json", "card_db.json"):
+        assert post("/undo", {"kept": name, "used_at": again["used_at"]}).status_code == 409
+
+
+def test_a_file_that_came_with_a_backup_has_a_good_copy_as_soon_as_it_is_read(svc, tmp_path):
+    asyncio.run(svc.update_card_fields(1, {"desc": "Kept."}))
+    good, path = tmp_path / "db" / "overlay.last-good.json", tmp_path / "db" / "overlay.json"
+    good.unlink()
+    svc.overlay._kept = None  # as after a restart
+    svc.overlay.load()
+    assert json.loads(good.read_text())["languages"] == json.loads(path.read_text())["languages"]
+    changed = path.read_text().replace("Kept.", "By hand.")
+    path.write_text(changed)
+    svc.overlay.load()
+    path.write_text("damaged")
+    assert svc.overlay.load_with_fallback()[0]["languages"]["en"]["cards"]["1"]["fields"]["desc"] == "By hand."
+    svc.overlay.damage()
+    assert "By hand." in good.read_text()  # a damaged file is never copied
+
+
 def test_refresh_api_reports_a_damaged_overlay(api, tmp_path):
     (tmp_path / "db" / "overlay.json").write_text("not json")
     with patch.object(ygo_api.requests, "get", return_value=_Response(API_V1)):
@@ -651,3 +703,31 @@ def test_a_card_edit_can_be_taken_back(api):
     assert back["desc"] == "One" and local() == {"desc": "One"}  # it was a correction before, the attack was not
     assert c.post("/api/v1/db/cards/1/undo", headers=h, json=first["undo"]).json()["desc"] == "Original text."
     assert local() == {} and _cards(api.svc)[1].desc == "Original text."
+
+
+@pytest.mark.parametrize("method, path, body", [
+    ("PATCH", "/api/v1/db/cards/1", {"level": -5}), ("PATCH", "/api/v1/db/cards/1", {"atk": -2}),
+    ("PATCH", "/api/v1/db/cards/1", {"def": -2}), ("PATCH", "/api/v1/db/cards/1", {"linkval": 9}),
+    ("PATCH", "/api/v1/db/cards/1/variants/v", {"cardmarket_url": "javascript:alert(1)"}),
+    ("PATCH", "/api/v1/db/cards/1/variants/v", {"cardmarket_url": "http://www.example.com/a"}),
+    ("PATCH", "/api/v1/db/cards/1/variants/v", {"cardmarket_url": "https://user@www.example.com/a"}),
+    ("POST", "/api/v1/db/cards", {"name": "X", "type": "Spell Card", "card_images": [{"id": 5, "image_url": "javascript:alert(1)", "image_url_small": ""}]}),
+])
+def test_impossible_values_and_unsafe_addresses_are_refused(method, path, body):
+    from fastapi import FastAPI
+    from fastapi.testclient import TestClient
+
+    from src.api import routes_catalog
+    from src.api.auth import Principal, get_principal
+
+    app = FastAPI()
+    app.include_router(routes_catalog.router)
+    app.dependency_overrides[get_principal] = lambda: Principal(kind="user", name="admin", scope="admin")
+    assert TestClient(app).request(method, path, json=body).status_code == 422
+
+
+@pytest.mark.parametrize("address", [None, "", "https://www.cardmarket.com/en/YuGiOh/Products/Singles/A/B?language=1", "https://example.com"])
+def test_ordinary_addresses_pass(address):
+    from src.api.routes_catalog import VariantUpdate
+
+    assert VariantUpdate(cardmarket_url=address).cardmarket_url == address

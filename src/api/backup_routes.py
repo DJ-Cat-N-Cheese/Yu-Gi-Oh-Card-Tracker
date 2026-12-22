@@ -4,20 +4,25 @@ from __future__ import annotations
 
 import os
 import tempfile
-from typing import Any, Dict, Optional
+from dataclasses import asdict
+from typing import Any, Dict, List, Literal, Optional, Union
 
-from fastapi import HTTPException, Query, Request, status
+from fastapi import HTTPException, Query, Request, Response, status
 from fastapi.responses import FileResponse
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, ConfigDict, Field
 from starlette.background import BackgroundTask
 
 from src.api.common import ADMIN, make_router
+from src.api.errors import ApiError
 from src.api.routes_jobs import JobOut
+from src.core import waiting_restore
+from src.core.actor_context import get_current_actor
 from src.core.audit import audit
 from src.services import automatic_backup, backup_service
 from src.services.async_utils import io_bound
 from src.services.jobs import jobs
 from src.services.legacy_history import convert_legacy_history
+from src.web.data_guard import data_guard
 
 router = make_router("backup")
 
@@ -46,8 +51,93 @@ async def make_automatic_backup() -> JobOut:
     before an update. The answer is the job; see `/jobs`."""
     return JobOut(**(await io_bound(jobs.run_now, "backup")).public())
 
+
+
 DATA_DIR = "data"
 MAX_UPLOAD_BYTES = 64 * 1024 ** 3
+
+
+class LegacyTotals(BaseModel):
+    """Lines of the old change logs."""
+
+    model_config = ConfigDict(extra="allow")
+    files: int
+    lines: int
+    converted: int
+    already_present: int
+    superseded: int = Field(description="The history had them already, recorded by itself")
+    blank: int
+    invalid: int = Field(description="Not readable")
+
+
+class LegacyImport(BaseModel):
+    model_config = ConfigDict(extra="allow")
+    dry_run: bool
+    ok: bool = Field(description="Every line is accounted for")
+    totals: LegacyTotals
+
+
+class LeftOutFile(BaseModel):
+    path: str
+    reason: str
+
+
+class BackupCheck(BaseModel):
+    """What stands in the way of a backup, before it is made."""
+
+    problems: List[str] = Field(description="While there is one, `/backup/export` is refused")
+    photos: int = Field(0, description="Photos of scanned cards that wait for a look; they are in it")
+    photo_bytes: int = 0
+    left_out: List[LeftOutFile] = Field(description="Files whose names a restore would refuse, so they are not in it")
+
+
+class RestorePlan(BaseModel):
+    """What a restore would do. The counts by folder count files."""
+
+    mode: Literal["replace", "merge"]
+    format_version: int
+    bundle_app_version: Optional[str] = None
+    bundle_created_at: Optional[str] = None
+    include_images: bool = True
+    bundle_counts: Dict[str, int]
+    current_counts: Dict[str, int]
+    files: int
+    bytes: int
+    added: Dict[str, int]
+    unchanged: int
+    changed: Dict[str, int] = Field({}, description="`replace`: by folder")
+    removed: Dict[str, int] = Field({}, description="`replace`: by folder")
+    conflicts: List[str] = Field([], description="`merge`: these differ and stay as they are here")
+
+
+class CheckedBackup(RestorePlan):
+    dry_run: Literal[True]
+
+
+class WaitingRestore(BaseModel):
+    """The backup is checked and is restored while OpenYuGi starts again. Until then every request is refused."""
+
+    dry_run: Literal[False]
+    id: str = Field(description="`GET /backup/restored` has the result under this id")
+    mode: Literal["replace", "merge"]
+    restarts: bool = Field(description="False: OpenYuGi cannot start itself again here; somebody has to do it")
+    plan: RestorePlan
+
+
+class RestoreResult(BaseModel):
+    id: str
+    at: str
+    mode: Literal["replace", "merge", "back"] = Field(description="`back`: went back to the data from before a restore")
+    ok: bool = Field(description="Every file of the backup is there with its size")
+    error: Optional[str] = Field(None, description="Why it was not restored, or not completely")
+    files: Optional[int] = Field(None, description="Restored files. Null: nothing was changed")
+    mismatched: List[str] = []
+    kept_in: Optional[str] = Field(None, description="The folder with the data from before, seen from the folder in which `data` is")
+    can_go_back: bool = Field(False, description="`POST /backup/go-back` can use this folder")
+
+
+class LastRestore(BaseModel):
+    last: Optional[RestoreResult] = None
 
 
 def _remove(path: str) -> None:
@@ -75,6 +165,18 @@ def export_to_temp(include_images: bool, data_dir: str | None = None,
                  metadata={"format_version": manifest["format_version"], "bytes": manifest["total_bytes"],
                            "overlay_migration": manifest.get("overlay_migration"), "left_out": manifest["left_out"][:50]})
     return path, manifest
+
+
+@router.get("/backup/check", dependencies=ADMIN, response_model=BackupCheck)
+async def check_backup(images: bool = Query(True, description="With the card image cache")) -> BackupCheck:
+    """Whether a backup can be made, and what it would leave out. Makes none."""
+    def read() -> BackupCheck:
+        photos = backup_service.open_photos(DATA_DIR)
+        return BackupCheck(photos=len(photos), photo_bytes=sum(os.path.getsize(path) for path in photos if os.path.exists(path)),
+                           problems=backup_service.overlay_migration_problems(DATA_DIR),
+                           left_out=[LeftOutFile(**one) for one in backup_service.left_out_files(DATA_DIR, images)])
+
+    return await io_bound(read)
 
 
 @router.get("/backup/export", dependencies=ADMIN, response_class=FileResponse,
@@ -117,31 +219,76 @@ async def _receive_upload(request: Request) -> str:
     return path
 
 
-@router.post("/backup/restore", dependencies=ADMIN,
+@router.post("/backup/restore", dependencies=ADMIN, response_model=Union[CheckedBackup, WaitingRestore], response_model_exclude_unset=True,
              openapi_extra={"requestBody": {"required": True, "content": {"application/zip": {
                  "schema": {"type": "string", "format": "binary"}}}}})
-async def restore_backup(request: Request,
+async def restore_backup(request: Request, response: Response,
                          mode: str = Query("replace", pattern="^(replace|merge)$"),
                          dry_run: bool = Query(True, description="Only verify and report (default)"),
                          legacy: bool = Query(True, description="Convert legacy changelogs after restoring")
-                         ) -> Dict[str, Any]:
+                         ) -> Any:
     """Verify a bundle (request body) and, unless ``dry_run``, restore it.
 
-    A tampered or incomplete bundle is rejected with 422 before anything changes.
-    ``replace`` keeps the previous data as ``data.pre-restore-<time>/``; restart the app afterwards."""
+    A tampered or incomplete bundle is rejected with 422 before anything changes. Otherwise the answer is 202: OpenYuGi
+    finishes the changes that are being made, starts again by itself and restores the backup before it reads any data.
+    Then ``GET /backup/restored`` has the result. ``replace`` keeps the previous data as ``data.pre-restore-<time>/``."""
     path = await _receive_upload(request)
     try:
+        plan = await io_bound(backup_service.plan_restore, path, DATA_DIR, mode)
         if dry_run:
-            return {"dry_run": True, **await io_bound(backup_service.plan_restore, path, DATA_DIR, mode)}
-        return {"dry_run": False, **await io_bound(backup_service.restore_bundle, path, DATA_DIR, mode, legacy)}
+            return {"dry_run": True, **plan}
+        restore = await _wait_for_restart(path, mode, legacy)
+        response.status_code = status.HTTP_202_ACCEPTED
+        return {"dry_run": False, "id": restore, "mode": mode, "restarts": data_guard.close(), "plan": plan}
     except backup_service.BackupError as exc:
         raise HTTPException(status_code=status.HTTP_422_UNPROCESSABLE_ENTITY, detail=str(exc)) from exc
     finally:
         _remove(path)
 
 
-@router.post("/history/legacy-import", dependencies=ADMIN)
-async def import_legacy_history(dry_run: bool = Query(False)) -> Dict[str, Any]:
+@router.get("/backup/restored", dependencies=ADMIN, response_model=LastRestore)
+async def last_restore() -> LastRestore:
+    """How the last restore through the web app or this API ended."""
+    def read() -> LastRestore:
+        last = waiting_restore.result(DATA_DIR)
+        return LastRestore(last=last and RestoreResult(**{**last, "can_go_back": backup_service.kept_folder(DATA_DIR, last.get("kept_in")) is not None}))
+
+    return await io_bound(read)
+
+
+class GoBack(BaseModel):
+    id: str = Field(description="Of the last restore, from `GET /backup/restored`")
+
+
+class WaitingGoBack(BaseModel):
+    """OpenYuGi starts again and goes back to the data from before."""
+
+    id: str = Field(description="`GET /backup/restored` has the result under this id")
+    restarts: bool = Field(description="False: OpenYuGi cannot start itself again here; somebody has to do it")
+
+
+@router.post("/backup/go-back", dependencies=ADMIN, response_model=WaitingGoBack, status_code=status.HTTP_202_ACCEPTED)
+async def go_back(body: GoBack) -> WaitingGoBack:
+    """Uses the data from before the last restore again, in the same way as a restore: OpenYuGi starts again by itself.
+    The data of now is kept in a folder in its turn, so this can be taken back as well."""
+    last = await io_bound(waiting_restore.result, DATA_DIR)
+    if last is None or last["id"] != body.id or await io_bound(backup_service.kept_folder, DATA_DIR, last.get("kept_in")) is None:
+        raise ApiError(409, "The data from before is not there any more", "gone")
+    restore = await _wait_for_restart(last["kept_in"], "back", False)
+    return WaitingGoBack(id=restore, restarts=data_guard.close())
+
+
+async def _wait_for_restart(what: str, mode: str, legacy: bool) -> str:
+    if data_guard.closed:
+        raise ApiError(503, "Another backup is being restored", "restarting")
+    try:
+        return await io_bound(waiting_restore.put, what, DATA_DIR, mode, legacy, asdict(get_current_actor()))
+    except waiting_restore.Busy as exc:
+        raise ApiError(503, str(exc), "restarting") from exc
+
+
+@router.post("/history/legacy-import", dependencies=ADMIN, response_model=LegacyImport)
+async def import_legacy_history(dry_run: bool = Query(False)) -> Any:
     """Convert legacy changelogs (``data/changelogs``) into history entries. Idempotent;
     the report accounts for every line and the original files stay unchanged."""
     return await io_bound(convert_legacy_history, DATA_DIR, None, dry_run)

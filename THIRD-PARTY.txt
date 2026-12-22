@@ -1,0 +1,19 @@
+OpenYuGi is under the MIT License (see LICENSE).
+
+The older US prices are unpacked with these libraries, unchanged, under the
+GNU Lesser General Public License, version 2.1 or later:
+
+  py7zr            https://github.com/miurahr/py7zr
+  pyppmd           https://github.com/miurahr/pyppmd
+  pybcj            https://github.com/miurahr/pybcj
+  inflate64        https://github.com/miurahr/inflate64
+  multivolumefile  https://github.com/miurahr/multivolume
+
+The ready-made builds contain them. The text of the license is in the folder
+"<name>-<version>.dist-info" of each library, inside the folder "_internal".
+Their source, in exactly these versions, is at https://pypi.org/project/<name>/.
+
+To use a changed version of one of them, install it in the place of the one from
+requirements.txt and make the build again: "python build.py" with the source of
+OpenYuGi, https://github.com/DJ-Cat-N-Cheese/Yu-Gi-Oh-Card-Tracker.
+Without them OpenYuGi works as well, only without the older US prices.

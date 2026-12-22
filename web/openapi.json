@@ -1104,6 +1104,68 @@
         }
       }
     },
+    "/api/v1/db/overlay/migration/kept": {
+      "get": {
+        "tags": [
+          "catalog"
+        ],
+        "summary": "List Kept Edits",
+        "description": "What the migration took over from the old card database as own changes, by kind, and what it did not keep.",
+        "operationId": "list_kept_edits_api_v1_db_overlay_migration_kept_get",
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "language",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "pattern": "^[a-z]{2}$",
+              "description": "Card database language",
+              "default": "en",
+              "title": "Language"
+            },
+            "description": "Card database language"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/OldEdits"
+                }
+              }
+            }
+          },
+          "4XX": {
+            "description": "The request was refused",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "5XX": {
+            "description": "The server failed",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/v1/db/overlay/migration/possible-deletions": {
       "get": {
         "tags": [
@@ -1257,6 +1319,110 @@
             }
           }
         }
+      }
+    },
+    "/api/v1/db/overlay/last-good": {
+      "post": {
+        "tags": [
+          "catalog"
+        ],
+        "summary": "Use Last Good Copy",
+        "description": "Uses the last good copy of the own changes instead of a damaged ``overlay.json``. The damaged file stays beside\nit. Cards are updated again then.",
+        "operationId": "use_last_good_copy_api_v1_db_overlay_last_good_post",
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/GoodCopyUsed"
+                }
+              }
+            }
+          },
+          "4XX": {
+            "description": "The request was refused",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "5XX": {
+            "description": "The server failed",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ]
+      }
+    },
+    "/api/v1/db/overlay/last-good/undo": {
+      "post": {
+        "tags": [
+          "catalog"
+        ],
+        "summary": "Undo Last Good Copy",
+        "description": "Puts the damaged file back. 409 if own changes were made since.",
+        "operationId": "undo_last_good_copy_api_v1_db_overlay_last_good_undo_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/GoodCopyUsed"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/GoodCopyUsed"
+                }
+              }
+            }
+          },
+          "4XX": {
+            "description": "The request was refused",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "5XX": {
+            "description": "The server failed",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ]
       }
     },
     "/api/v1/db/update": {
@@ -2987,6 +3153,14 @@
                   "link": {
                     "type": "string",
                     "description": "Address of the picture on the internet"
+                  },
+                  "large_file": {
+                    "type": "string",
+                    "format": "binary",
+                    "description": "Another file for the large view; or `large_link`"
+                  },
+                  "large_link": {
+                    "type": "string"
                   }
                 }
               }
@@ -5962,17 +6136,74 @@
         ],
         "summary": "List Sets",
         "operationId": "list_sets_api_v1_db_sets_get",
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "q",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "maxLength": 100,
+              "description": "Words of the name, or the beginning of the code",
+              "default": "",
+              "title": "Q"
+            },
+            "description": "Words of the name, or the beginning of the code"
+          },
+          {
+            "name": "released",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "enum": [
+                    "yes",
+                    "announced",
+                    "unknown"
+                  ],
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Released"
+            }
+          },
+          {
+            "name": "kind",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string",
+                  "maxLength": 30
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Kind"
+            }
+          }
+        ],
         "responses": {
           "200": {
             "description": "Successful Response",
             "content": {
               "application/json": {
                 "schema": {
-                  "items": {
-                    "additionalProperties": true,
-                    "type": "object"
-                  },
                   "type": "array",
+                  "items": {
+                    "$ref": "#/components/schemas/SetListEntry"
+                  },
                   "title": "Response List Sets Api V1 Db Sets Get"
                 }
               }
@@ -5998,12 +6229,7 @@
               }
             }
           }
-        },
-        "security": [
-          {
-            "HTTPBearer": []
-          }
-        ]
+        }
       }
     },
     "/api/v1/db/sets/{set_code}": {
@@ -22869,6 +23095,149 @@
         }
       }
     },
+    "/api/v1/catalog/products": {
+      "get": {
+        "tags": [
+          "sealed"
+        ],
+        "summary": "Find Products",
+        "description": "Sealed products that Cardmarket or TCGplayer list, also those nobody here owns. The closest names come first.",
+        "operationId": "find_products_api_v1_catalog_products_get",
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "q",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "maxLength": 200,
+              "description": "Words, also only their beginning: name, set or set code",
+              "default": "",
+              "title": "Q"
+            },
+            "description": "Words, also only their beginning: name, set or set code"
+          },
+          {
+            "name": "set",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string",
+                  "maxLength": 24
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Prefix such as AMDE",
+              "title": "Set"
+            },
+            "description": "Prefix such as AMDE"
+          },
+          {
+            "name": "type",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "enum": [
+                    "booster_box",
+                    "booster_pack",
+                    "case",
+                    "structure_deck",
+                    "starter_deck",
+                    "tin",
+                    "special_edition",
+                    "bundle",
+                    "other"
+                  ],
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Type"
+            }
+          },
+          {
+            "name": "offset",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "minimum": 0,
+              "default": 0,
+              "title": "Offset"
+            }
+          },
+          {
+            "name": "limit",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "maximum": 200,
+              "minimum": 1,
+              "default": 50,
+              "title": "Limit"
+            }
+          },
+          {
+            "name": "allow_incomplete",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "boolean",
+              "description": "If the ledger is damaged: answer with what comes before the damaged line. The header X-Ledger-Incomplete then names that line; figures are incomplete.",
+              "default": false,
+              "title": "Allow Incomplete"
+            },
+            "description": "If the ledger is damaged: answer with what comes before the damaged line. The header X-Ledger-Incomplete then names that line; figures are incomplete."
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ShopProductList"
+                }
+              }
+            }
+          },
+          "4XX": {
+            "description": "The request was refused",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "5XX": {
+            "description": "The server failed",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/v1/sealed/products/{product_id}": {
       "get": {
         "tags": [
@@ -25105,6 +25474,100 @@
         ]
       }
     },
+    "/api/v1/updates/catalog/left-out": {
+      "get": {
+        "tags": [
+          "updates"
+        ],
+        "summary": "Catalog Left Out",
+        "description": "What the sources have and the catalog did not take over, with the reason.",
+        "operationId": "catalog_left_out_api_v1_updates_catalog_left_out_get",
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "why",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "enum": [
+                    "announced",
+                    "not_confirmed",
+                    "own_change",
+                    "no_rarity"
+                  ],
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Why"
+            }
+          },
+          {
+            "name": "offset",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "minimum": 0,
+              "default": 0,
+              "title": "Offset"
+            }
+          },
+          {
+            "name": "limit",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "maximum": 5000,
+              "minimum": 1,
+              "default": 100,
+              "title": "Limit"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/LeftOutList"
+                }
+              }
+            }
+          },
+          "4XX": {
+            "description": "The request was refused",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "5XX": {
+            "description": "The server failed",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/v1/updates/catalog/questions": {
       "get": {
         "tags": [
@@ -25914,6 +26377,259 @@
         }
       }
     },
+    "/api/v1/updates/ban-lists": {
+      "get": {
+        "tags": [
+          "updates"
+        ],
+        "summary": "Ban List Updates",
+        "operationId": "ban_list_updates_api_v1_updates_ban_lists_get",
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/BanListUpdates"
+                }
+              }
+            }
+          },
+          "4XX": {
+            "description": "The request was refused",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "5XX": {
+            "description": "The server failed",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ]
+      }
+    },
+    "/api/v1/updates/ban-lists/{list_id}": {
+      "get": {
+        "tags": [
+          "updates"
+        ],
+        "summary": "Ban List Update",
+        "description": "What differs from the list before, for a change and for a list that waits.",
+        "operationId": "ban_list_update_api_v1_updates_ban_lists__list_id__get",
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "list_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "List Id"
+            }
+          },
+          {
+            "name": "offset",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "minimum": 0,
+              "default": 0,
+              "title": "Offset"
+            }
+          },
+          {
+            "name": "limit",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "maximum": 1000,
+              "minimum": 1,
+              "default": 200,
+              "title": "Limit"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/BanListLines"
+                }
+              }
+            }
+          },
+          "4XX": {
+            "description": "The request was refused",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "5XX": {
+            "description": "The server failed",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/updates/ban-lists/{list_id}/take-over": {
+      "post": {
+        "tags": [
+          "updates"
+        ],
+        "summary": "Take Ban List Over",
+        "description": "Uses a list that was refused, after the owner has looked at it, or one that was taken back.",
+        "operationId": "take_ban_list_over_api_v1_updates_ban_lists__list_id__take_over_post",
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "list_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "List Id"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/TakeOverIn"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/BanListTaken"
+                }
+              }
+            }
+          },
+          "4XX": {
+            "description": "The request was refused",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "5XX": {
+            "description": "The server failed",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/updates/ban-lists/{list_id}/undo": {
+      "post": {
+        "tags": [
+          "updates"
+        ],
+        "summary": "Undo Ban List",
+        "description": "Puts the file back as it was. The same list does not return by itself.",
+        "operationId": "undo_ban_list_api_v1_updates_ban_lists__list_id__undo_post",
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "list_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "List Id"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/BanListUndone"
+                }
+              }
+            }
+          },
+          "4XX": {
+            "description": "The request was refused",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "5XX": {
+            "description": "The server failed",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/v1/prices/value": {
       "get": {
         "tags": [
@@ -26629,6 +27345,67 @@
         ]
       }
     },
+    "/api/v1/backup/check": {
+      "get": {
+        "tags": [
+          "backup"
+        ],
+        "summary": "Check Backup",
+        "description": "Whether a backup can be made, and what it would leave out. Makes none.",
+        "operationId": "check_backup_api_v1_backup_check_get",
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "images",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "boolean",
+              "description": "With the card image cache",
+              "default": true,
+              "title": "Images"
+            },
+            "description": "With the card image cache"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/BackupCheck"
+                }
+              }
+            }
+          },
+          "4XX": {
+            "description": "The request was refused",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "5XX": {
+            "description": "The server failed",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/v1/backup/export": {
       "get": {
         "tags": [
@@ -26704,7 +27481,7 @@
           "backup"
         ],
         "summary": "Restore Backup",
-        "description": "Verify a bundle (request body) and, unless ``dry_run``, restore it.\n\nA tampered or incomplete bundle is rejected with 422 before anything changes.\n``replace`` keeps the previous data as ``data.pre-restore-<time>/``; restart the app afterwards.",
+        "description": "Verify a bundle (request body) and, unless ``dry_run``, restore it.\n\nA tampered or incomplete bundle is rejected with 422 before anything changes. Otherwise the answer is 202: OpenYuGi\nfinishes the changes that are being made, starts again by itself and restores the backup before it reads any data.\nThen ``GET /backup/restored`` has the result. ``replace`` keeps the previous data as ``data.pre-restore-<time>/``.",
         "operationId": "restore_backup_api_v1_backup_restore_post",
         "security": [
           {
@@ -26754,8 +27531,14 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "type": "object",
-                  "additionalProperties": true,
+                  "anyOf": [
+                    {
+                      "$ref": "#/components/schemas/CheckedBackup"
+                    },
+                    {
+                      "$ref": "#/components/schemas/WaitingRestore"
+                    }
+                  ],
                   "title": "Response Restore Backup Api V1 Backup Restore Post"
                 }
               }
@@ -26795,6 +27578,110 @@
         }
       }
     },
+    "/api/v1/backup/restored": {
+      "get": {
+        "tags": [
+          "backup"
+        ],
+        "summary": "Last Restore",
+        "description": "How the last restore through the web app or this API ended.",
+        "operationId": "last_restore_api_v1_backup_restored_get",
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/LastRestore"
+                }
+              }
+            }
+          },
+          "4XX": {
+            "description": "The request was refused",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "5XX": {
+            "description": "The server failed",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ]
+      }
+    },
+    "/api/v1/backup/go-back": {
+      "post": {
+        "tags": [
+          "backup"
+        ],
+        "summary": "Go Back",
+        "description": "Uses the data from before the last restore again, in the same way as a restore: OpenYuGi starts again by itself.\nThe data of now is kept in a folder in its turn, so this can be taken back as well.",
+        "operationId": "go_back_api_v1_backup_go_back_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/GoBack"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "202": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/WaitingGoBack"
+                }
+              }
+            }
+          },
+          "4XX": {
+            "description": "The request was refused",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "5XX": {
+            "description": "The server failed",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ]
+      }
+    },
     "/api/v1/history/legacy-import": {
       "post": {
         "tags": [
@@ -26826,9 +27713,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "type": "object",
-                  "additionalProperties": true,
-                  "title": "Response Import Legacy History Api V1 History Legacy Import Post"
+                  "$ref": "#/components/schemas/LegacyImport"
                 }
               }
             }
@@ -29046,6 +29931,44 @@
         "title": "AutomaticBackup",
         "description": "The backup from before the last update of the app (``src/services/automatic_backup.py``)."
       },
+      "BackupCheck": {
+        "properties": {
+          "problems": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Problems",
+            "description": "While there is one, `/backup/export` is refused"
+          },
+          "photos": {
+            "type": "integer",
+            "title": "Photos",
+            "description": "Photos of scanned cards that wait for a look; they are in it",
+            "default": 0
+          },
+          "photo_bytes": {
+            "type": "integer",
+            "title": "Photo Bytes",
+            "default": 0
+          },
+          "left_out": {
+            "items": {
+              "$ref": "#/components/schemas/LeftOutFile"
+            },
+            "type": "array",
+            "title": "Left Out",
+            "description": "Files whose names a restore would refuse, so they are not in it"
+          }
+        },
+        "type": "object",
+        "required": [
+          "problems",
+          "left_out"
+        ],
+        "title": "BackupCheck",
+        "description": "What stands in the way of a backup, before it is made."
+      },
       "BakedEdit": {
         "properties": {
           "card_id": {
@@ -29221,6 +30144,80 @@
         "title": "BalanceOut",
         "description": "Where every known cent of cost is. ``difference`` is ``\"0.00\"`` unless there is a bug."
       },
+      "BanListChange": {
+        "properties": {
+          "added": {
+            "type": "integer",
+            "title": "Added"
+          },
+          "removed": {
+            "type": "integer",
+            "title": "Removed"
+          },
+          "changed": {
+            "type": "integer",
+            "title": "Changed"
+          },
+          "cards": {
+            "type": "integer",
+            "title": "Cards"
+          },
+          "id": {
+            "type": "string",
+            "title": "Id"
+          },
+          "at": {
+            "type": "string",
+            "title": "At"
+          },
+          "family": {
+            "type": "string",
+            "title": "Family"
+          },
+          "date": {
+            "type": "string",
+            "title": "Date"
+          },
+          "is_seen": {
+            "type": "boolean",
+            "title": "Is Seen",
+            "description": "The date is the day it was first seen: its source does not say from when it counts"
+          },
+          "is_first": {
+            "type": "boolean",
+            "title": "Is First",
+            "description": "There was no list of this family before; the numbers count every card"
+          },
+          "undone": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Undone",
+            "description": "When it was taken back"
+          }
+        },
+        "type": "object",
+        "required": [
+          "added",
+          "removed",
+          "changed",
+          "cards",
+          "id",
+          "at",
+          "family",
+          "date",
+          "is_seen",
+          "is_first",
+          "undone"
+        ],
+        "title": "BanListChange",
+        "description": "An official ban list that was downloaded."
+      },
       "BanListContent": {
         "properties": {
           "name": {
@@ -29325,6 +30322,12 @@
             ],
             "title": "Date"
           },
+          "date_seen": {
+            "type": "boolean",
+            "title": "Date Seen",
+            "description": "The date is the day on which the app first saw the list: its source does not say from when it counts",
+            "default": false
+          },
           "own": {
             "type": "boolean",
             "title": "Own",
@@ -29375,6 +30378,122 @@
           "max_points"
         ],
         "title": "BanListInfo"
+      },
+      "BanListLine": {
+        "properties": {
+          "card_id": {
+            "type": "integer",
+            "title": "Card Id"
+          },
+          "name": {
+            "type": "string",
+            "title": "Name"
+          },
+          "before": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Before",
+            "description": "Limit or points; null: not on the list"
+          },
+          "after": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "After"
+          }
+        },
+        "type": "object",
+        "required": [
+          "card_id",
+          "name",
+          "before",
+          "after"
+        ],
+        "title": "BanListLine"
+      },
+      "BanListLines": {
+        "properties": {
+          "total": {
+            "type": "integer",
+            "title": "Total"
+          },
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/BanListLine"
+            },
+            "type": "array",
+            "title": "Items"
+          }
+        },
+        "type": "object",
+        "required": [
+          "total",
+          "items"
+        ],
+        "title": "BanListLines"
+      },
+      "BanListTaken": {
+        "properties": {
+          "undo_id": {
+            "type": "string",
+            "title": "Undo Id",
+            "description": "For POST /updates/ban-lists/{id}/undo"
+          }
+        },
+        "type": "object",
+        "required": [
+          "undo_id"
+        ],
+        "title": "BanListTaken"
+      },
+      "BanListUndone": {
+        "properties": {
+          "id": {
+            "type": "string",
+            "title": "Id"
+          }
+        },
+        "type": "object",
+        "required": [
+          "id"
+        ],
+        "title": "BanListUndone"
+      },
+      "BanListUpdates": {
+        "properties": {
+          "changes": {
+            "items": {
+              "$ref": "#/components/schemas/BanListChange"
+            },
+            "type": "array",
+            "title": "Changes",
+            "description": "Newest first"
+          },
+          "waiting": {
+            "items": {
+              "$ref": "#/components/schemas/WaitingBanList"
+            },
+            "type": "array",
+            "title": "Waiting"
+          }
+        },
+        "type": "object",
+        "required": [
+          "changes",
+          "waiting"
+        ],
+        "title": "BanListUpdates"
       },
       "BanlistSave": {
         "properties": {
@@ -30936,18 +32055,21 @@
           "atk": {
             "anyOf": [
               {
-                "type": "integer"
+                "type": "integer",
+                "minimum": -1.0
               },
               {
                 "type": "null"
               }
             ],
-            "title": "Atk"
+            "title": "Atk",
+            "description": "-1: a question mark on the card"
           },
           "def": {
             "anyOf": [
               {
-                "type": "integer"
+                "type": "integer",
+                "minimum": -1.0
               },
               {
                 "type": "null"
@@ -30958,7 +32080,9 @@
           "level": {
             "anyOf": [
               {
-                "type": "integer"
+                "type": "integer",
+                "maximum": 13.0,
+                "minimum": 0.0
               },
               {
                 "type": "null"
@@ -30969,7 +32093,9 @@
           "scale": {
             "anyOf": [
               {
-                "type": "integer"
+                "type": "integer",
+                "maximum": 13.0,
+                "minimum": 0.0
               },
               {
                 "type": "null"
@@ -30980,7 +32106,9 @@
           "linkval": {
             "anyOf": [
               {
-                "type": "integer"
+                "type": "integer",
+                "maximum": 8.0,
+                "minimum": 0.0
               },
               {
                 "type": "null"
@@ -31117,18 +32245,21 @@
           "atk": {
             "anyOf": [
               {
-                "type": "integer"
+                "type": "integer",
+                "minimum": -1.0
               },
               {
                 "type": "null"
               }
             ],
-            "title": "Atk"
+            "title": "Atk",
+            "description": "-1: a question mark on the card"
           },
           "def": {
             "anyOf": [
               {
-                "type": "integer"
+                "type": "integer",
+                "minimum": -1.0
               },
               {
                 "type": "null"
@@ -31139,7 +32270,9 @@
           "level": {
             "anyOf": [
               {
-                "type": "integer"
+                "type": "integer",
+                "maximum": 13.0,
+                "minimum": 0.0
               },
               {
                 "type": "null"
@@ -31150,7 +32283,9 @@
           "scale": {
             "anyOf": [
               {
-                "type": "integer"
+                "type": "integer",
+                "maximum": 13.0,
+                "minimum": 0.0
               },
               {
                 "type": "null"
@@ -31161,7 +32296,9 @@
           "linkval": {
             "anyOf": [
               {
-                "type": "integer"
+                "type": "integer",
+                "maximum": 8.0,
+                "minimum": 0.0
               },
               {
                 "type": "null"
@@ -33353,12 +34490,9 @@
             "title": "Announced"
           },
           "left_out": {
-            "items": {
-              "$ref": "#/components/schemas/LeftOut"
-            },
-            "type": "array",
+            "type": "integer",
             "title": "Left Out",
-            "description": "Not taken over by themselves, and no questions: nobody can decide them"
+            "description": "Not taken over and not asked about, see `GET /updates/catalog/left-out`"
           },
           "last_update": {
             "anyOf": [
@@ -33921,6 +35055,127 @@
           "points"
         ],
         "title": "ChartSeries"
+      },
+      "CheckedBackup": {
+        "properties": {
+          "mode": {
+            "type": "string",
+            "enum": [
+              "replace",
+              "merge"
+            ],
+            "title": "Mode"
+          },
+          "format_version": {
+            "type": "integer",
+            "title": "Format Version"
+          },
+          "bundle_app_version": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Bundle App Version"
+          },
+          "bundle_created_at": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Bundle Created At"
+          },
+          "include_images": {
+            "type": "boolean",
+            "title": "Include Images",
+            "default": true
+          },
+          "bundle_counts": {
+            "additionalProperties": {
+              "type": "integer"
+            },
+            "type": "object",
+            "title": "Bundle Counts"
+          },
+          "current_counts": {
+            "additionalProperties": {
+              "type": "integer"
+            },
+            "type": "object",
+            "title": "Current Counts"
+          },
+          "files": {
+            "type": "integer",
+            "title": "Files"
+          },
+          "bytes": {
+            "type": "integer",
+            "title": "Bytes"
+          },
+          "added": {
+            "additionalProperties": {
+              "type": "integer"
+            },
+            "type": "object",
+            "title": "Added"
+          },
+          "unchanged": {
+            "type": "integer",
+            "title": "Unchanged"
+          },
+          "changed": {
+            "additionalProperties": {
+              "type": "integer"
+            },
+            "type": "object",
+            "title": "Changed",
+            "description": "`replace`: by folder",
+            "default": {}
+          },
+          "removed": {
+            "additionalProperties": {
+              "type": "integer"
+            },
+            "type": "object",
+            "title": "Removed",
+            "description": "`replace`: by folder",
+            "default": {}
+          },
+          "conflicts": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Conflicts",
+            "description": "`merge`: these differ and stay as they are here",
+            "default": []
+          },
+          "dry_run": {
+            "type": "boolean",
+            "const": true,
+            "title": "Dry Run"
+          }
+        },
+        "type": "object",
+        "required": [
+          "mode",
+          "format_version",
+          "bundle_counts",
+          "current_counts",
+          "files",
+          "bytes",
+          "added",
+          "unchanged",
+          "dry_run"
+        ],
+        "title": "CheckedBackup"
       },
       "ClosedProduct": {
         "properties": {
@@ -35804,18 +37059,21 @@
           "atk": {
             "anyOf": [
               {
-                "type": "integer"
+                "type": "integer",
+                "minimum": -1.0
               },
               {
                 "type": "null"
               }
             ],
-            "title": "Atk"
+            "title": "Atk",
+            "description": "-1: a question mark on the card"
           },
           "def": {
             "anyOf": [
               {
-                "type": "integer"
+                "type": "integer",
+                "minimum": -1.0
               },
               {
                 "type": "null"
@@ -35826,7 +37084,9 @@
           "level": {
             "anyOf": [
               {
-                "type": "integer"
+                "type": "integer",
+                "maximum": 13.0,
+                "minimum": 0.0
               },
               {
                 "type": "null"
@@ -35837,7 +37097,9 @@
           "scale": {
             "anyOf": [
               {
-                "type": "integer"
+                "type": "integer",
+                "maximum": 13.0,
+                "minimum": 0.0
               },
               {
                 "type": "null"
@@ -35848,7 +37110,9 @@
           "linkval": {
             "anyOf": [
               {
-                "type": "integer"
+                "type": "integer",
+                "maximum": 8.0,
+                "minimum": 0.0
               },
               {
                 "type": "null"
@@ -40685,6 +41949,75 @@
         ],
         "title": "GenesysPoints"
       },
+      "GoBack": {
+        "properties": {
+          "id": {
+            "type": "string",
+            "title": "Id",
+            "description": "Of the last restore, from `GET /backup/restored`"
+          }
+        },
+        "type": "object",
+        "required": [
+          "id"
+        ],
+        "title": "GoBack"
+      },
+      "GoodCopy": {
+        "properties": {
+          "at": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "At",
+            "description": "Of the last change in it"
+          },
+          "missing": {
+            "type": "integer",
+            "title": "Missing",
+            "description": "Changes in the history that are not in it, at most 200"
+          },
+          "cards": {
+            "type": "integer",
+            "title": "Cards",
+            "description": "Cards with own changes"
+          }
+        },
+        "additionalProperties": true,
+        "type": "object",
+        "required": [
+          "at",
+          "missing",
+          "cards"
+        ],
+        "title": "GoodCopy",
+        "description": "The last good copy of the own changes, for a damaged ``overlay.json``."
+      },
+      "GoodCopyUsed": {
+        "properties": {
+          "kept": {
+            "type": "string",
+            "title": "Kept",
+            "description": "The damaged file, in data/db/"
+          },
+          "used_at": {
+            "type": "string",
+            "title": "Used At"
+          }
+        },
+        "additionalProperties": true,
+        "type": "object",
+        "required": [
+          "kept",
+          "used_at"
+        ],
+        "title": "GoodCopyUsed"
+      },
       "HandTraps": {
         "properties": {
           "copies": {
@@ -44147,6 +45480,22 @@
         ],
         "title": "LastChanges"
       },
+      "LastRestore": {
+        "properties": {
+          "last": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/RestoreResult"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
+        "type": "object",
+        "title": "LastRestore"
+      },
       "LatestPrice": {
         "properties": {
           "key": {
@@ -44414,8 +45763,26 @@
       },
       "LeftOut": {
         "properties": {
+          "why": {
+            "type": "string",
+            "enum": [
+              "announced",
+              "not_confirmed",
+              "own_change",
+              "no_rarity"
+            ],
+            "title": "Why",
+            "description": "announced: not released yet. not_confirmed: a printing of a new card that the sources do not agree on, see `reason`. own_change: a value that was changed by hand and stays. no_rarity: the source has something else where the rarity belongs, such as a number"
+          },
           "card_id": {
-            "type": "integer",
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
             "title": "Card Id"
           },
           "name": {
@@ -44453,20 +45820,195 @@
                 "type": "null"
               }
             ],
-            "title": "Rarity",
-            "description": "What stands there"
+            "title": "Rarity"
+          },
+          "released": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Released",
+            "description": "Of an announced printing"
+          },
+          "reason": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Reason",
+            "description": "Text for people"
+          },
+          "language": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Language",
+            "description": "Of an own change"
+          },
+          "field": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Field",
+            "description": "Of an own change"
+          },
+          "current": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "integer"
+              },
+              {
+                "type": "number"
+              },
+              {
+                "type": "boolean"
+              },
+              {
+                "items": {
+                  "anyOf": [
+                    {
+                      "type": "string"
+                    },
+                    {
+                      "type": "integer"
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ]
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Current",
+            "description": "The own value"
+          },
+          "proposed": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "integer"
+              },
+              {
+                "type": "number"
+              },
+              {
+                "type": "boolean"
+              },
+              {
+                "items": {
+                  "anyOf": [
+                    {
+                      "type": "string"
+                    },
+                    {
+                      "type": "integer"
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ]
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Proposed",
+            "description": "The value of the source"
           }
         },
         "type": "object",
         "required": [
+          "why",
           "card_id",
-          "name",
-          "set_code",
-          "set_name",
-          "rarity"
+          "name"
         ],
         "title": "LeftOut",
-        "description": "A printing of a source that has something else where the rarity belongs, such as a number."
+        "description": "Something the sources have and the catalog did not take over."
+      },
+      "LeftOutFile": {
+        "properties": {
+          "path": {
+            "type": "string",
+            "title": "Path"
+          },
+          "reason": {
+            "type": "string",
+            "title": "Reason"
+          }
+        },
+        "type": "object",
+        "required": [
+          "path",
+          "reason"
+        ],
+        "title": "LeftOutFile"
+      },
+      "LeftOutList": {
+        "properties": {
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/LeftOut"
+            },
+            "type": "array",
+            "title": "Items"
+          },
+          "total": {
+            "type": "integer",
+            "title": "Total",
+            "description": "With this `why`"
+          },
+          "counts": {
+            "additionalProperties": {
+              "type": "integer"
+            },
+            "propertyNames": {
+              "enum": [
+                "announced",
+                "not_confirmed",
+                "own_change",
+                "no_rarity"
+              ]
+            },
+            "type": "object",
+            "title": "Counts"
+          }
+        },
+        "type": "object",
+        "required": [
+          "items",
+          "total",
+          "counts"
+        ],
+        "title": "LeftOutList"
       },
       "LeftOutOut": {
         "properties": {
@@ -44538,6 +46080,77 @@
           "reason"
         ],
         "title": "LeftOutPrice"
+      },
+      "LegacyImport": {
+        "properties": {
+          "dry_run": {
+            "type": "boolean",
+            "title": "Dry Run"
+          },
+          "ok": {
+            "type": "boolean",
+            "title": "Ok",
+            "description": "Every line is accounted for"
+          },
+          "totals": {
+            "$ref": "#/components/schemas/LegacyTotals"
+          }
+        },
+        "additionalProperties": true,
+        "type": "object",
+        "required": [
+          "dry_run",
+          "ok",
+          "totals"
+        ],
+        "title": "LegacyImport"
+      },
+      "LegacyTotals": {
+        "properties": {
+          "files": {
+            "type": "integer",
+            "title": "Files"
+          },
+          "lines": {
+            "type": "integer",
+            "title": "Lines"
+          },
+          "converted": {
+            "type": "integer",
+            "title": "Converted"
+          },
+          "already_present": {
+            "type": "integer",
+            "title": "Already Present"
+          },
+          "superseded": {
+            "type": "integer",
+            "title": "Superseded",
+            "description": "The history had them already, recorded by itself"
+          },
+          "blank": {
+            "type": "integer",
+            "title": "Blank"
+          },
+          "invalid": {
+            "type": "integer",
+            "title": "Invalid",
+            "description": "Not readable"
+          }
+        },
+        "additionalProperties": true,
+        "type": "object",
+        "required": [
+          "files",
+          "lines",
+          "converted",
+          "already_present",
+          "superseded",
+          "blank",
+          "invalid"
+        ],
+        "title": "LegacyTotals",
+        "description": "Lines of the old change logs."
       },
       "LineInput": {
         "properties": {
@@ -45417,6 +47030,17 @@
             ],
             "title": "Overlay Error"
           },
+          "good_copy": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/GoodCopy"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Only with a damaged file. Null: there is none"
+          },
           "report_available": {
             "type": "boolean",
             "title": "Report Available"
@@ -46018,6 +47642,193 @@
           "player"
         ],
         "title": "OfSide"
+      },
+      "OldEdit": {
+        "properties": {
+          "kind": {
+            "type": "string",
+            "enum": [
+              "field_edits",
+              "custom_cards",
+              "variant_adds",
+              "variant_edits",
+              "missing_locally",
+              "variant_deletes",
+              "card_deletes"
+            ],
+            "title": "Kind",
+            "description": "missing_locally: fields that were empty and follow the source again. The last two only in reports of early versions"
+          },
+          "card_id": {
+            "type": "integer",
+            "title": "Card Id"
+          },
+          "name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Name"
+          },
+          "set_code": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Set Code"
+          },
+          "set_rarity": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Set Rarity"
+          },
+          "fields": {
+            "items": {
+              "$ref": "#/components/schemas/OldEditField"
+            },
+            "type": "array",
+            "title": "Fields",
+            "description": "Of field_edits and missing_locally",
+            "default": []
+          },
+          "is_kept": {
+            "type": "boolean",
+            "title": "Is Kept",
+            "description": "field_edits: these own values are still in use"
+          }
+        },
+        "type": "object",
+        "required": [
+          "kind",
+          "card_id",
+          "name",
+          "is_kept"
+        ],
+        "title": "OldEdit",
+        "description": "One card or printing of the old card database that was not as in the sources."
+      },
+      "OldEditField": {
+        "properties": {
+          "field": {
+            "type": "string",
+            "title": "Field"
+          },
+          "mine": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "integer"
+              },
+              {
+                "type": "number"
+              },
+              {
+                "type": "boolean"
+              },
+              {
+                "items": {
+                  "anyOf": [
+                    {
+                      "type": "string"
+                    },
+                    {
+                      "type": "integer"
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ]
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Mine"
+          },
+          "source": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "integer"
+              },
+              {
+                "type": "number"
+              },
+              {
+                "type": "boolean"
+              },
+              {
+                "items": {
+                  "anyOf": [
+                    {
+                      "type": "string"
+                    },
+                    {
+                      "type": "integer"
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ]
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Source",
+            "description": "Value of the source at that time"
+          }
+        },
+        "type": "object",
+        "required": [
+          "field",
+          "mine",
+          "source"
+        ],
+        "title": "OldEditField"
+      },
+      "OldEdits": {
+        "properties": {
+          "language": {
+            "type": "string",
+            "title": "Language"
+          },
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/OldEdit"
+            },
+            "type": "array",
+            "title": "Items"
+          }
+        },
+        "type": "object",
+        "required": [
+          "language",
+          "items"
+        ],
+        "title": "OldEdits"
       },
       "OldOrderOut": {
         "properties": {
@@ -52337,7 +54148,12 @@
           "waiting": {
             "type": "boolean",
             "title": "Waiting",
-            "description": "The answer is saved; its entries are corrected with the next check, which comes at once if it can"
+            "description": "The answer is saved; its entries are corrected with the next check"
+          },
+          "soon": {
+            "type": "boolean",
+            "title": "Soon",
+            "description": "With waiting: the correction follows as soon as the running check has ended"
           },
           "undo_id": {
             "anyOf": [
@@ -52365,6 +54181,7 @@
           "answered",
           "corrected",
           "waiting",
+          "soon",
           "undo_id",
           "skipped"
         ],
@@ -53381,6 +55198,207 @@
           "revision"
         ],
         "title": "ResolveRequest"
+      },
+      "RestorePlan": {
+        "properties": {
+          "mode": {
+            "type": "string",
+            "enum": [
+              "replace",
+              "merge"
+            ],
+            "title": "Mode"
+          },
+          "format_version": {
+            "type": "integer",
+            "title": "Format Version"
+          },
+          "bundle_app_version": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Bundle App Version"
+          },
+          "bundle_created_at": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Bundle Created At"
+          },
+          "include_images": {
+            "type": "boolean",
+            "title": "Include Images",
+            "default": true
+          },
+          "bundle_counts": {
+            "additionalProperties": {
+              "type": "integer"
+            },
+            "type": "object",
+            "title": "Bundle Counts"
+          },
+          "current_counts": {
+            "additionalProperties": {
+              "type": "integer"
+            },
+            "type": "object",
+            "title": "Current Counts"
+          },
+          "files": {
+            "type": "integer",
+            "title": "Files"
+          },
+          "bytes": {
+            "type": "integer",
+            "title": "Bytes"
+          },
+          "added": {
+            "additionalProperties": {
+              "type": "integer"
+            },
+            "type": "object",
+            "title": "Added"
+          },
+          "unchanged": {
+            "type": "integer",
+            "title": "Unchanged"
+          },
+          "changed": {
+            "additionalProperties": {
+              "type": "integer"
+            },
+            "type": "object",
+            "title": "Changed",
+            "description": "`replace`: by folder",
+            "default": {}
+          },
+          "removed": {
+            "additionalProperties": {
+              "type": "integer"
+            },
+            "type": "object",
+            "title": "Removed",
+            "description": "`replace`: by folder",
+            "default": {}
+          },
+          "conflicts": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Conflicts",
+            "description": "`merge`: these differ and stay as they are here",
+            "default": []
+          }
+        },
+        "type": "object",
+        "required": [
+          "mode",
+          "format_version",
+          "bundle_counts",
+          "current_counts",
+          "files",
+          "bytes",
+          "added",
+          "unchanged"
+        ],
+        "title": "RestorePlan",
+        "description": "What a restore would do. The counts by folder count files."
+      },
+      "RestoreResult": {
+        "properties": {
+          "id": {
+            "type": "string",
+            "title": "Id"
+          },
+          "at": {
+            "type": "string",
+            "title": "At"
+          },
+          "mode": {
+            "type": "string",
+            "enum": [
+              "replace",
+              "merge",
+              "back"
+            ],
+            "title": "Mode",
+            "description": "`back`: went back to the data from before a restore"
+          },
+          "ok": {
+            "type": "boolean",
+            "title": "Ok",
+            "description": "Every file of the backup is there with its size"
+          },
+          "error": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Error",
+            "description": "Why it was not restored, or not completely"
+          },
+          "files": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Files",
+            "description": "Restored files. Null: nothing was changed"
+          },
+          "mismatched": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Mismatched",
+            "default": []
+          },
+          "kept_in": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Kept In",
+            "description": "The folder with the data from before, seen from the folder in which `data` is"
+          },
+          "can_go_back": {
+            "type": "boolean",
+            "title": "Can Go Back",
+            "description": "`POST /backup/go-back` can use this folder",
+            "default": false
+          }
+        },
+        "type": "object",
+        "required": [
+          "id",
+          "at",
+          "mode",
+          "ok"
+        ],
+        "title": "RestoreResult"
       },
       "Restored": {
         "properties": {
@@ -59781,6 +61799,106 @@
         "type": "object",
         "title": "SetListChoices"
       },
+      "SetListEntry": {
+        "properties": {
+          "code": {
+            "type": "string",
+            "title": "Code"
+          },
+          "name": {
+            "type": "string",
+            "title": "Name"
+          },
+          "id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Id",
+            "description": "Tells sets with the same prefix apart; every route that takes a set code takes it too"
+          },
+          "date": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Date",
+            "description": "Release date, as the source has it"
+          },
+          "count": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Count",
+            "description": "Cards, as the source has it"
+          },
+          "released": {
+            "type": "string",
+            "enum": [
+              "yes",
+              "announced",
+              "unknown"
+            ],
+            "title": "Released"
+          },
+          "kind": {
+            "anyOf": [
+              {
+                "type": "string",
+                "enum": [
+                  "booster",
+                  "structure_deck",
+                  "starter_deck",
+                  "tin",
+                  "special_edition",
+                  "tournament",
+                  "promotion"
+                ]
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Kind",
+            "description": "Only what its name says"
+          },
+          "picture": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Picture",
+            "description": "Address on this server; null if no source has one"
+          }
+        },
+        "additionalProperties": true,
+        "type": "object",
+        "required": [
+          "code",
+          "name",
+          "released",
+          "kind",
+          "picture"
+        ],
+        "title": "SetListEntry"
+      },
       "SetPhase": {
         "properties": {
           "action": {
@@ -59971,6 +62089,18 @@
           },
           "scanner": {
             "$ref": "#/components/schemas/ScannerSettings"
+          },
+          "version": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Version",
+            "description": "Of OpenYuGi, if it is known"
           }
         },
         "type": "object",
@@ -60025,6 +62155,147 @@
           "lot_id"
         ],
         "title": "ShareOut"
+      },
+      "ShopProductList": {
+        "properties": {
+          "ready": {
+            "type": "boolean",
+            "title": "Ready",
+            "description": "False: the updates have not stored a product list yet"
+          },
+          "total": {
+            "type": "integer",
+            "title": "Total"
+          },
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/ShopProductOut"
+            },
+            "type": "array",
+            "title": "Items"
+          }
+        },
+        "type": "object",
+        "required": [
+          "ready",
+          "total",
+          "items"
+        ],
+        "title": "ShopProductList"
+      },
+      "ShopProductOut": {
+        "properties": {
+          "id": {
+            "type": "string",
+            "title": "Id"
+          },
+          "name": {
+            "type": "string",
+            "title": "Name"
+          },
+          "type": {
+            "type": "string",
+            "enum": [
+              "booster_box",
+              "booster_pack",
+              "case",
+              "structure_deck",
+              "starter_deck",
+              "tin",
+              "special_edition",
+              "bundle",
+              "other"
+            ],
+            "title": "Type"
+          },
+          "foreign": {
+            "type": "boolean",
+            "title": "Foreign",
+            "description": "A Korean, Japanese or other Asian edition"
+          },
+          "external_ids": {
+            "additionalProperties": {
+              "type": "string"
+            },
+            "type": "object",
+            "title": "External Ids",
+            "description": "`cardmarket` and `tcgplayer`: the numbers of the shops"
+          },
+          "set_code": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Set Code",
+            "description": "Only if the name of the set is in the name of the product"
+          },
+          "set_name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Set Name"
+          },
+          "packs_per_box": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Packs Per Box",
+            "description": "Only if the name says it"
+          },
+          "boxes_per_case": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Boxes Per Case",
+            "description": "Only if the name says it"
+          },
+          "known_as": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Known As",
+            "description": "Id of the own product with the same number of a shop"
+          }
+        },
+        "type": "object",
+        "required": [
+          "id",
+          "name",
+          "type",
+          "foreign",
+          "external_ids",
+          "set_code",
+          "set_name",
+          "packs_per_box",
+          "boxes_per_case",
+          "known_as"
+        ],
+        "title": "ShopProductOut",
+        "description": "A product of the shops' lists. Its fields can be sent on to ``POST /sealed/products``."
       },
       "ShortTerm": {
         "properties": {
@@ -61967,6 +64238,25 @@
         ],
         "title": "TakeOutInput"
       },
+      "TakeOverIn": {
+        "properties": {
+          "date": {
+            "anyOf": [
+              {
+                "type": "string",
+                "pattern": "^\\d{4}-\\d{2}-\\d{2}$"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Date",
+            "description": "From when it counts"
+          }
+        },
+        "type": "object",
+        "title": "TakeOverIn"
+      },
       "TakePacksInput": {
         "properties": {
           "packs": {
@@ -63473,6 +65763,121 @@
         ],
         "title": "Vocabulary"
       },
+      "WaitingBanList": {
+        "properties": {
+          "added": {
+            "type": "integer",
+            "title": "Added"
+          },
+          "removed": {
+            "type": "integer",
+            "title": "Removed"
+          },
+          "changed": {
+            "type": "integer",
+            "title": "Changed"
+          },
+          "cards": {
+            "type": "integer",
+            "title": "Cards"
+          },
+          "id": {
+            "type": "string",
+            "title": "Id"
+          },
+          "family": {
+            "type": "string",
+            "title": "Family"
+          },
+          "seen": {
+            "type": "string",
+            "title": "Seen"
+          },
+          "date": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Date"
+          },
+          "needs_date": {
+            "type": "boolean",
+            "title": "Needs Date",
+            "description": "Taking it over needs the day from which it counts"
+          },
+          "newest": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Newest",
+            "description": "The day of the list that is used now. An earlier one is refused"
+          },
+          "problem": {
+            "type": "string",
+            "title": "Problem",
+            "description": "Text for people"
+          },
+          "cards_before": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Cards Before",
+            "description": "Of the newest list; null: there is none"
+          }
+        },
+        "type": "object",
+        "required": [
+          "added",
+          "removed",
+          "changed",
+          "cards",
+          "id",
+          "family",
+          "seen",
+          "date",
+          "needs_date",
+          "newest",
+          "problem",
+          "cards_before"
+        ],
+        "title": "WaitingBanList",
+        "description": "A download that was refused. Its source is asked again by itself; the owner can also take it over as it is."
+      },
+      "WaitingGoBack": {
+        "properties": {
+          "id": {
+            "type": "string",
+            "title": "Id",
+            "description": "`GET /backup/restored` has the result under this id"
+          },
+          "restarts": {
+            "type": "boolean",
+            "title": "Restarts",
+            "description": "False: OpenYuGi cannot start itself again here; somebody has to do it"
+          }
+        },
+        "type": "object",
+        "required": [
+          "id",
+          "restarts"
+        ],
+        "title": "WaitingGoBack",
+        "description": "OpenYuGi starts again and goes back to the data from before."
+      },
       "WaitingImport": {
         "properties": {
           "id": {
@@ -63549,6 +65954,46 @@
           "picture_url"
         ],
         "title": "WaitingPicture"
+      },
+      "WaitingRestore": {
+        "properties": {
+          "dry_run": {
+            "type": "boolean",
+            "const": false,
+            "title": "Dry Run"
+          },
+          "id": {
+            "type": "string",
+            "title": "Id",
+            "description": "`GET /backup/restored` has the result under this id"
+          },
+          "mode": {
+            "type": "string",
+            "enum": [
+              "replace",
+              "merge"
+            ],
+            "title": "Mode"
+          },
+          "restarts": {
+            "type": "boolean",
+            "title": "Restarts",
+            "description": "False: OpenYuGi cannot start itself again here; somebody has to do it"
+          },
+          "plan": {
+            "$ref": "#/components/schemas/RestorePlan"
+          }
+        },
+        "type": "object",
+        "required": [
+          "dry_run",
+          "id",
+          "mode",
+          "restarts",
+          "plan"
+        ],
+        "title": "WaitingRestore",
+        "description": "The backup is checked and is restored while OpenYuGi starts again. Until then every request is refused."
       },
       "WhoAmIResponse": {
         "properties": {

@@ -39,7 +39,26 @@ def test_review_survives_eviction_reload_and_latest_jump(tmp_path, monkeypatch, 
     queue.enqueue_scan_result(dict(name="Uploaded"), source_detail="upload", thumbnail_bytes=jpeg())
     queue.enqueue(source="import", thumbnail_bytes=jpeg())
     assert len(list(frame.parent.iterdir())) == 67
-    assert [rel for rel, _ in iter_data_files(str(tmp_path), include_images=True)] == [file.name]
+    def in_backup():
+        return sorted(rel for rel, _ in iter_data_files(str(tmp_path), include_images=True))
+
+    def photos(*cards):
+        return sorted([file.name, *(f"{file.name}.frames/{card.id}.jpg" for card in cards)])
+
+    uploaded = next(item for item in queue.list_items() if item.source_detail == "upload")
+    assert in_backup() == photos(*items, uploaded)
+    # A photo shows the surroundings too: once the card is decided, it stays on this computer.
+    queue.discard_item(items[1].id)
+    queue.skip_item(items[2].id)
+    assert in_backup() == photos(items[0], *items[3:], uploaded)
+    assert (frame.parent / f"{items[1].id}.jpg").exists()
+    kept = file.read_bytes()
+    file.write_text("damaged")
+    assert in_backup() == [file.name]
+    file.write_bytes(kept)
+    queue.undo_last()
+    queue.undo_last()
+    assert in_backup() == photos(*items, uploaded)
     queue = ReviewQueueService(file)
     assert queue.in_memory_thumbnail_count() == 0
     assert queue.read_scan_frame(items[0].id) == jpeg(0)

@@ -3,22 +3,23 @@
 Every function of the old pages, where it is now, and its test. "Open": not built yet.
 
 Tests: U = `web/e2e/system/updates.spec.ts`, Q = `web/e2e/system/questions.spec.ts`, A = `tests/test_catalog_answers.py`,
+S = `web/e2e/system/settings.spec.ts`,
 C = `web/e2e/system/catalog.spec.ts` (what is stored: `tests/test_catalog_edits.py`),
 J = `tests/test_catalog_job.py`, R = `tests/test_catalog_repair.py`. "Foundation": a component of the foundation that is placed here.
 
 ## /settings: settings page (`src/ui/settings.py`)
 | Old function | Now | State, test |
 |---|---|---|
-| Display language of the cards | Settings, General | open |
-| Cards per page, deck builder and bulk add | The lists load on while scrolling; the values stay in the API | open: say so in "Differences" |
-| User name, change the password, other sessions end | Settings, Account | open |
-| API keys: list with start of the key, rights, created, last used, expiry, state | Settings, Assistants and API | open |
-| Create a key with name, rights, expiry; shown once, copy | Settings, Assistants and API | open |
-| Revoke a key | Settings, Assistants and API | open |
-| Download a backup, with or without pictures; what is not in it because of its name | Settings, Backup | open |
-| Restore: choose a file, replace or only add, what is in it and what is there now, restore, report | Settings, Backup | open |
-| Import old change logs | Settings, Data | open |
-| Live and preview price settings | Settings, Prices | open |
+| Display language of the cards | Settings, General | done, S |
+| Cards per page, deck builder and bulk add | The lists load on while scrolling; the values stay in the API | done on purpose: see `docs/Settings.md` |
+| User name, change the password, other sessions end | Settings, Account | done, S |
+| API keys: list with start of the key, rights, created, last used, expiry, state | Settings, Assistants and API | done, S |
+| Create a key with name, rights, expiry; shown once, copy | Settings, Assistants and API | done, S |
+| Revoke a key | Settings, Assistants and API | done, S |
+| Download a backup, with or without pictures; what is not in it because of its name | Settings, Backup | done, S |
+| Restore: choose a file, replace or only add, what is in it and what is there now, restore with progress, report, go back to the data from before | Settings, Backup | done, S |
+| Import old change logs | Settings, Data | done, S |
+| Live and preview price settings | Collection, menu More, "Prices and value" | G1: `web/PARITY-g1.md` |
 | Download set list and set pictures; Yugipedia set pictures | Updates, Do it by hand | open: foundation |
 | Generate a sample collection | Settings, Data | open: foundation |
 
@@ -46,11 +47,14 @@ J = `tests/test_catalog_job.py`, R = `tests/test_catalog_repair.py`. "Foundation
 | Printings, cards, sets as three views; tiles or list; search, sort, direction, filters, pages | Card catalog | done, C (tiles and pages: see below) |
 | New card from a Yugipedia address, with preview and choice of printings | Card catalog, Add by link | done, C |
 | Change name, text, type, values; add, change, delete a printing; picture of a printing; Cardmarket address | Card catalog, the chosen card or printing | done, C |
+| Order and tiles or list are remembered (C-26, C-27) | Card catalog, for each list; `useChoice` | done, C |
+| Add artwork from a file, a link or the clipboard, with another file for the large view (C-28, C-29) | Card catalog, Add artwork; as on the card page | done, C, `tests/test_catalog_edits.py` |
+| The file with the own changes is damaged, refreshing waits (C-25) | Note on Card catalog and Updates, "Use the last good copy" with Undo | done, U |
 | One picture for several printings, new printings with another picture | Card catalog, the chosen card or printing | done, C |
 | Rename the start of a set code, add a rarity to a whole set, delete a set | Card catalog, Sets | done, C |
 | Import prices: YGOPRODeck, Cardmarket price file and product list, local files, address of a product | Updates, Do it by hand; Cardmarket and YGOPRODeck prices also come by themselves | open: foundation |
 | Update all prices, with progress | Updates, Check now | done, U |
-| Earlier edits of the catalog: result of the migration, possible deletions, drop an edit | Card catalog, Changed | done, C (drop an edit); migration and possible deletions: no browser test |
+| Earlier edits of the catalog: kept edits by kind, "Use the source", possible deletions, "Open all again" (C-30) | Card catalog, Changed, From the old version | done, C (kept edits); possible deletions: no browser test |
 
 The lists load on while scrolling instead of turning pages. They show the English database; the language is chosen in the form of a card.
 A set can also be added by link, and a printing by its number in Sets.
@@ -62,7 +66,8 @@ A set can also be added by link, and a printing by its number in Sets.
 | Ban lists: date of the TCG list, weekly by themselves, Check now | Updates, Kept current | U, `tests/test_honest_requests.py` |
 | Card pictures: how many are missing, Check now, Download missing | Updates, Kept current | U (shown) |
 | Old scans: how many have no printing | Updates, Kept current | U (shown); the job `scan_match` that matches them is not in this branch: scan builder |
-| Printings left out because they have no rarity | Updates, What changed | U, `tests/test_catalog_auto.py` |
+| What was not taken over, each with the reason: not released, not confirmed, own change, no rarity (C-41) | Updates, What changed | U, `tests/test_catalog_auto.py` |
+| Tick single questions of a group and answer them together (C-40) | Questions | Q; vitest `updates.test.ts` |
 | Switch for everything, for the card database, for each source | Updates, Switches | U |
 | Everything an update changed, with undo | Updates, What changed | J, U |
 | What was corrected, with undo | Updates, What changed | R, U |
@@ -70,4 +75,4 @@ A set can also be added by link, and a printing by its number in Sets.
 | Questions with pictures, "keep mine" for a whole group, undo | Questions | A, Q; vitest `updates.test.ts` |
 | Collected price days, their size, when old files go | Updates, Price history | U (opens), `tests/test_price_thinning.py` |
 
-Questions show the catalog picture. Scans are not linked to printings in this version of the interface yet, so a scan is not shown.
+Questions show the catalog picture and, if there is one, the own scan of the printing.

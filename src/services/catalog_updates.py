@@ -141,6 +141,28 @@ def check_sets(value: Any) -> Checked:
     return Checked(len(good), None if good else "no sets")
 
 
+class Owned:
+    """The printings in the collections. A collection may have another id for a printing than the catalog, so the same
+    set code with the same rarity counts as well."""
+
+    def __init__(self) -> None:
+        self.ids: Set[str] = set()
+        self.names: Set[Tuple[int, str, str]] = set()
+
+    @staticmethod
+    def _name(card_id: int, set_code: str, rarity: str) -> Tuple[int, str, str]:
+        return int(card_id), (set_code or "").strip().upper(), (rarity or "").strip().casefold()
+
+    def add(self, card: Any) -> None:
+        for variant in card.variants:
+            if variant.variant_id:
+                self.ids.add(variant.variant_id)
+            self.names.add(self._name(card.card_id, variant.set_code, variant.rarity))
+
+    def has(self, card_id: int, printing: Mapping[str, Any]) -> bool:
+        return printing.get("variant_id") in self.ids or self._name(card_id, printing.get("set_code") or "", printing.get("set_rarity") or "") in self.names
+
+
 class CatalogUpdates:
     def __init__(self, client: SourceClient, service: Any = None, store: Optional[PrintingStore] = None,
                  today: Optional[Callable[[], str]] = None):
@@ -239,7 +261,8 @@ class CatalogUpdates:
         await self.client.succeeded("ygoprodeck")
         if not dry_run:
             failed = {problem.partition(":")[0] for problem in problems}
-            result["repair"] = await self.repair.run([lang for lang in languages if lang not in failed], progress)
+            waiting = await self.answers.carry_waiting()
+            result["repair"] = await self.repair.run([lang for lang in languages if lang not in failed], progress, waiting)
         if problems:
             raise UpdateRefused("; ".join(problems))
         totals = [r["counts"] for r in result["languages"].values()]
@@ -579,14 +602,14 @@ class CatalogUpdates:
             raise LookupError("No such update")
         return {**listed, "changes": self._record(update_id)["changes"]}
 
-    def _references(self) -> Tuple[Set[int], Set[str]]:
-        """Card (or picture) and printing ids that collections and decks use. Unreadable files stop the undo."""
+    def _references(self) -> Tuple[Set[int], "Owned"]:
+        """Card (or picture) ids and printings that collections and decks use. Unreadable files stop the undo."""
         cards: Set[int] = set()
-        printings: Set[str] = set()
+        printings = Owned()
         for filename in persistence.list_collections():
             for card in persistence.load_collection(filename).cards:
                 cards.add(card.card_id)
-                printings.update(v.variant_id for v in card.variants if v.variant_id)
+                printings.add(card)
                 cards.update(v.image_id for v in card.variants if v.image_id)
         for folder, _, files in os.walk(persistence.decks_dir):
             for name in files:
@@ -595,9 +618,12 @@ class CatalogUpdates:
                         cards.update(int(line) for line in handle.read().split() if line.isdigit())
         return cards, printings
 
-    def printings_in_collections(self) -> Set[str]:
-        return {v.variant_id for filename in persistence.list_collections() for card in persistence.load_collection(filename).cards
-                for v in card.variants if v.variant_id}
+    def printings_in_collections(self) -> "Owned":
+        found = Owned()
+        for filename in persistence.list_collections():
+            for card in persistence.load_collection(filename).cards:
+                found.add(card)
+        return found
 
     async def undo(self, update_id: str) -> Dict[str, Any]:
         """Take an automatic update back, in every language of its run. ``kept`` lists what stays and why; for that the
@@ -657,7 +683,7 @@ class CatalogUpdates:
                 if before is None:
                     ids = {s["variant_id"] for s in card.get("card_sets") or []}
                     pictures = {i["id"] for i in card.get("card_images") or []}
-                    if {card["id"], *pictures} & used_cards or ids & used_printings or str(card["id"]) in edited:
+                    if {card["id"], *pictures} & used_cards or any(used_printings.has(card["id"], s) for s in card.get("card_sets") or []) or str(card["id"]) in edited:
                         keep(card, "in use")
                         result.append(card)
                     else:
@@ -668,7 +694,7 @@ class CatalogUpdates:
                 sets = []
                 for s in card.get("card_sets") or []:
                     if s["variant_id"] not in had:
-                        if s["variant_id"] not in used_printings and s["variant_id"] not in local:
+                        if not used_printings.has(card["id"], s) and s["variant_id"] not in local:
                             removed.append((card["id"], s["variant_id"]))
                             continue
                         keep(card, "in use", variant_id=s["variant_id"])
@@ -740,7 +766,7 @@ class CatalogUpdates:
                 await note(part)
 
         answered: List[Dict[str, Any]] = []
-        used = (await io_bound(self._references))[1] if any(i["kind"] == "unlisted" for i in items) else set()
+        used = (await io_bound(self._references))[1] if any(i["kind"] == "unlisted" for i in items) else Owned()
         for language in sorted({i["language"] for i in items}):
             fields: Dict[int, Dict[str, Any]] = {}
             expected: Dict[int, Dict[str, Any]] = {}
@@ -750,7 +776,7 @@ class CatalogUpdates:
                     answered.append(item)
                     continue
                 if item["kind"] == "unlisted":
-                    if item["variant_id"] in used:
+                    if used.has(item["card_id"], {**item, "set_rarity": item["rarity"]}):
                         result["skipped"].append({"id": item["id"], "reason": "a collection has copies of it"})
                     elif part := await self.service.delete_reviewed_printing(item["card_id"], item["variant_id"], language):
                         await noted(part)

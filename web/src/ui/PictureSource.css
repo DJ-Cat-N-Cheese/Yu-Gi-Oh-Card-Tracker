@@ -1,0 +1,2 @@
+.picture-preview { display: flex; align-items: center; gap: var(--s4); }
+.picture-preview > img { width: 84px; border-radius: 4px; box-shadow: var(--shadow-card); }

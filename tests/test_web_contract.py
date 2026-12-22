@@ -20,13 +20,11 @@ UNTYPED = {
     "GET /api/v1/db/overlay/migration/report",
     "GET /api/v1/db/update", "GET /api/v1/db/update/items", "POST /api/v1/db/update/check",
     "POST /api/v1/db/update/apply", "POST /api/v1/db/update/undo",
-    "POST /api/v1/history/legacy-import",
     "GET /api/v1/purchases", "POST /api/v1/purchases", "GET /api/v1/purchases/summary",
     "GET /api/v1/purchases/{order_id}",
     "PUT /api/v1/purchases/{order_id}", "DELETE /api/v1/purchases/{order_id}",
-    "GET /api/v1/db/sets",
     "GET /api/v1/collections/{filename}/changelog",
-    "GET /api/v1/scan/status", "POST /api/v1/scan", "POST /api/v1/backup/restore",
+    "GET /api/v1/scan/status", "POST /api/v1/scan",
 }
 # These answer with a file, declared with other content types next to FastAPI's empty JSON entry.
 FILES = {"GET /api/v1/decks/{filename}/export", "GET /api/v1/images/{filename}", "GET /api/v1/recovery/{name}/file"}

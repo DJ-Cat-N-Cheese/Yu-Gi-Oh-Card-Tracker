@@ -493,7 +493,7 @@ def test_the_api_shows_answers_and_undoes_a_repair(world, monkeypatch):
     detail = api.get(f"/api/v1/updates/catalog/repairs/{last['id']}").json()
     assert detail["changes"][0]["kind"] == "owned" and detail["total"] == len(detail["changes"])
     done = api.post("/api/v1/updates/catalog/repair/answers", json={"answers": [{"topic": "stock", "decision": "fix"}]}).json()
-    assert done.pop("undo_id") and done == {"answered": 1, "corrected": 1, "waiting": False, "skipped": []} and ("GAM-DE054", "Short Print", 5) in world.owned()
+    assert done.pop("undo_id") and done == {"answered": 1, "corrected": 1, "waiting": False, "soon": False, "skipped": []} and ("GAM-DE054", "Short Print", 5) in world.owned()
     for repair in api.get("/api/v1/updates/catalog/repairs").json():
         assert api.post(f"/api/v1/updates/catalog/repairs/{repair['id']}/undo").json()["kept"] == []
         assert api.post(f"/api/v1/updates/catalog/repairs/{repair['id']}/undo").status_code == 409

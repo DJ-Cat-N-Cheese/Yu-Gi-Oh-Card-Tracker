@@ -16,9 +16,11 @@ from src.services.collection_values import CollectionTotals
 from src.services.market_products import MarketProducts
 from src.services.market_values import PriceBook
 from src.services.jobs import JobRun, jobs
+from src.services.price_archive_import import PriceArchiveImport
 from src.services.price_collection import PriceArchive, PriceCollection
 from src.services.price_thinning import PriceThinning
 from src.services.pricing_service import pricing_service
+from src.services.sealed.shop_products import ShopProducts
 from src.services.shown_price import ShownPrices
 from src.services.sources import SourceClient
 from src.services.update_scheduler import UpdateScheduler
@@ -63,8 +65,10 @@ def _catalog() -> Any:
 
 
 source_client = SourceClient()
+banlist_service.client = source_client
 price_archive = PriceArchive()
 price_book = PriceBook(price_archive, source_client.store, _history)
+shop_products = ShopProducts(lambda: source_client.store)
 shown_prices = ShownPrices(pricing_service, price_book)
 collection_totals = CollectionTotals(price_book, lambda: persistence)
 persistence.rename_listeners.append(collection_totals.rename)
@@ -73,5 +77,7 @@ persistence.back_listeners.append(collection_totals.reopen)
 value_job = ValueJob(price_book, collection_totals, _catalog)
 catalog_updates = CatalogUpdates(source_client)
 price_thinning = PriceThinning(price_book.series)
-update_scheduler = UpdateScheduler([*PriceCollection(source_client, price_archive).jobs(),
-                                    *MarketProducts(source_client).jobs(), *catalog_updates.jobs(), *banlist_service.jobs(), *value_job.jobs(), *price_thinning.jobs()], listener=_tell_jobs)
+price_collection = PriceCollection(source_client, price_archive)
+update_scheduler = UpdateScheduler([*price_collection.jobs(),
+                                    *MarketProducts(source_client).jobs(), *catalog_updates.jobs(), *banlist_service.jobs(), *value_job.jobs(), *price_thinning.jobs(),
+                                    *PriceArchiveImport(source_client, price_collection).jobs()], listener=_tell_jobs)

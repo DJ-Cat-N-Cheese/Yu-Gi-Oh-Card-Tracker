@@ -18,6 +18,7 @@ import { LoadingRows } from "../../ui/Loading";
 import { MenuButton } from "../../ui/Menu";
 import { Note } from "../../ui/Note";
 import { NotSavedNote } from "../../ui/NotSavedNote";
+import { OwnChangesNote } from "../../ui/OwnChangesNote";
 import { Page } from "../../ui/Page";
 import { List, Row } from "../../ui/Row";
 import { say } from "../../ui/say";
@@ -25,6 +26,7 @@ import { ByHand } from "./ByHand";
 import { allChanges, ONLY_PRICES } from "./changes";
 import { LOOK_FOR_PICTURES, picturesQuery, QUESTIONS, questionsQuery, repairQuery, runsQuery, scansQuery, statusQuery, type UpdateJob, type UpdateStatus } from "./data";
 import { PriceSpace } from "./PriceSpace";
+import { RefusedBanLists } from "./RefusedBanLists";
 import { WhatChanged } from "./WhatChanged";
 import { everyWords, sentence, whenShort } from "./words";
 
@@ -64,7 +66,9 @@ function Loaded({ status, onRun }: { status: UpdateStatus; onRun: (key: string) 
   return (
     <>
       <Summary status={status} />
+      <OwnChangesNote />
       <Questions />
+      <RefusedBanLists />
       <div className="updates">
         <section aria-labelledby="kept-current">
           <h2 id="kept-current">Kept current</h2>

@@ -21,13 +21,14 @@ type Kind = "card" | "set";
 type Found = { url: string } & ({ kind: "card"; card: CardPreview } | { kind: "set"; set: SetPreview });
 const PAGE = /^https:\/\/(www\.)?yugipedia\.com\/wiki\/[^/\s]+$/i;
 
-/** A card or a set that the card database does not have yet, from its page on Yugipedia. */
-export function AddByLink({ open, onClose }: { open: boolean; onClose: () => void }) {
-  return <Dialog open={open} onClose={onClose} title="Add by link" wide><LinkForm onClose={onClose} /></Dialog>;
+/** A card or a set that the card database does not have yet, from its page on Yugipedia. `from`: as in the address, `link`,
+ *  or `set` to begin with a set. */
+export function AddByLink({ from, onClose }: { from: string | undefined; onClose: () => void }) {
+  return <Dialog open={from !== undefined} onClose={onClose} title="Add by link" wide><LinkForm start={from === "set" ? "set" : "card"} onClose={onClose} /></Dialog>;
 }
 
-function LinkForm({ onClose }: { onClose: () => void }) {
-  const [kind, setKind] = useState<Kind>("card");
+function LinkForm({ start, onClose }: { start: Kind; onClose: () => void }) {
+  const [kind, setKind] = useState<Kind>(start);
   const [typed, setTyped] = useState("");
   const [checked, setChecked] = useState(false);
   const [found, setFound] = useState<Found>();

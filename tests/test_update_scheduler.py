@@ -342,3 +342,22 @@ def test_the_jobs_page_also_hears_of_a_run_that_took_the_app_down(make):
     s._record("a", unfinished=True)
     s._count_crashes()
     assert [(t["state"], t["error"]) for t in told] == [("failed", state(s, "a")["last_error"])]
+
+
+def test_a_running_job_is_queued_once_more_only_if_asked_and_its_other_sources_are_listed(make):
+    ran = []
+
+    async def run(_):
+        ran.append(1)
+        if len(ran) == 1:
+            s.run_now(["a"])
+            assert s.queue == []
+            s.run_now(["a"], again=True)
+            s.run_now(["a"], again=True)
+            assert s.queue == ["a"]
+
+    s = make([Job("a", "A", "ygoprodeck", timedelta(days=1), run, also=("konami",))])
+    asyncio.run(s.step())
+    asyncio.run(s.step())
+    assert len(ran) == 2 and s.queue == []
+    assert [source["key"] for source in s.status()["sources"]] == ["ygoprodeck", "konami"]

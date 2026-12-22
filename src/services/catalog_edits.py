@@ -157,8 +157,10 @@ class CatalogEdits:
             since |= _of_sets(cards, _prefixes(rules[len(record["rules"][0]):])) - set(after)
         if since:
             raise EditRefused(f"{self._name(min(since, key=int), record['language'])} was changed since; undo that first")
-        gone = {vid for cid, entry in after.items() for vid in _added(entry) - _added(before[cid])}
-        if gone and gone & self.updates.printings_in_collections():
+        gone = [(int(cid), {"variant_id": vid, **(entry["variants"][vid].get("data") or {})})
+                for cid, entry in after.items() for vid in _added(entry) - _added(before[cid])]
+        owned = self.updates.printings_in_collections() if gone else None
+        if owned and any(owned.has(cid, printing) for cid, printing in gone):
             raise EditRefused("a collection has copies of a printing that this change added")
         return True
 

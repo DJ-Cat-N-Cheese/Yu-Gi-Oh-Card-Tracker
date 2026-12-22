@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import asyncio
 import contextlib
+from collections import Counter
 from typing import Any, Dict, List, Literal, Optional, Union
 
 from fastapi import HTTPException, Query, status
@@ -12,6 +13,7 @@ from pydantic import BaseModel, Field
 from src.api.common import ADMIN, bad_request, conflict, make_router, not_found
 from src.api.errors import NOTHING_SAVED, ApiError
 from src.services import updates
+from src.services.banlist_service import AlreadyUndone, BanListRefused, banlist_service
 from src.services.catalog_answers import AlreadyTakenBack
 from src.services.catalog_base import CatalogGuardError
 from src.services.catalog_overlay import OverlayError
@@ -23,6 +25,7 @@ from src.services.price_series import PriceSeries
 from src.services.price_thinning import CHOICE, PriceThinning
 from src.services.sources import KEEP_DAILY_PRICES, Unreadable
 from src.services.update_scheduler import UpdatesOff
+from src.services.ygo_api import ygo_service
 
 router = make_router("updates")
 # One value of a card in the card database, such as its text, its attack or its link arrows.
@@ -273,21 +276,39 @@ class Announced(BaseModel):
     released: Optional[str] = Field(description="null: date unknown")
 
 
-class LeftOut(BaseModel):
-    """A printing of a source that has something else where the rarity belongs, such as a number."""
+LeftOutWhy = Literal["announced", "not_confirmed", "own_change", "no_rarity"]
 
-    card_id: int
+
+class LeftOut(BaseModel):
+    """Something the sources have and the catalog did not take over."""
+
+    why: LeftOutWhy = Field(description="announced: not released yet. not_confirmed: a printing of a new card that the sources do not "
+                                        "agree on, see `reason`. own_change: a value that was changed by hand and stays. no_rarity: "
+                                        "the source has something else where the rarity belongs, such as a number")
+    card_id: Optional[int]
     name: str
-    set_code: Optional[str]
-    set_name: Optional[str]
-    rarity: Optional[str] = Field(description="What stands there")
+    set_code: Optional[str] = None
+    set_name: Optional[str] = None
+    rarity: Optional[str] = None
+    released: Optional[str] = Field(None, description="Of an announced printing")
+    reason: Optional[str] = Field(None, description="Text for people")
+    language: Optional[str] = Field(None, description="Of an own change")
+    field: Optional[str] = Field(None, description="Of an own change")
+    current: FieldValue = Field(None, description="The own value")
+    proposed: FieldValue = Field(None, description="The value of the source")
+
+
+class LeftOutList(BaseModel):
+    items: List[LeftOut]
+    total: int = Field(description="With this `why`")
+    counts: Dict[LeftOutWhy, int]
 
 
 class CatalogStatus(BaseModel):
     on: bool
     questions: int
     announced: int
-    left_out: List[LeftOut] = Field(description="Not taken over by themselves, and no questions: nobody can decide them")
+    left_out: int = Field(description="Not taken over and not asked about, see `GET /updates/catalog/left-out`")
     last_update: Optional[CatalogUpdate] = Field(description="Last one that changed cards")
     languages: List[str]
 
@@ -401,7 +422,8 @@ class RepairAnswersIn(BaseModel):
 class RepairAnswered(BaseModel):
     answered: int
     corrected: int
-    waiting: bool = Field(description="The answer is saved; its entries are corrected with the next check, which comes at once if it can")
+    waiting: bool = Field(description="The answer is saved; its entries are corrected with the next check")
+    soon: bool = Field(description="With waiting: the correction follows as soon as the running check has ended")
     undo_id: Optional[str] = Field(description="For POST /updates/catalog/answers/{id}/undo")
     skipped: List[SkippedAnswer] = Field(description="Still open, with the reason")
 
@@ -421,6 +443,67 @@ class AnswerUndone(BaseModel):
     kept: int = Field(description="Cards that stay as they are, because they were changed since")
 
 
+class BanListCounts(BaseModel):
+    added: int
+    removed: int
+    changed: int
+    cards: int
+
+
+class BanListChange(BanListCounts):
+    """An official ban list that was downloaded."""
+
+    id: str
+    at: str
+    family: str
+    date: str
+    is_seen: bool = Field(description="The date is the day it was first seen: its source does not say from when it counts")
+    is_first: bool = Field(description="There was no list of this family before; the numbers count every card")
+    undone: Optional[str] = Field(description="When it was taken back")
+
+
+class WaitingBanList(BanListCounts):
+    """A download that was refused. Its source is asked again by itself; the owner can also take it over as it is."""
+
+    id: str
+    family: str
+    seen: str
+    date: Optional[str]
+    needs_date: bool = Field(description="Taking it over needs the day from which it counts")
+    newest: Optional[str] = Field(description="The day of the list that is used now. An earlier one is refused")
+    problem: str = Field(description="Text for people")
+    cards_before: Optional[int] = Field(description="Of the newest list; null: there is none")
+
+
+class BanListUpdates(BaseModel):
+    changes: List[BanListChange] = Field(description="Newest first")
+    waiting: List[WaitingBanList]
+
+
+class BanListLine(BaseModel):
+    card_id: int
+    name: str
+    before: Optional[str] = Field(description="Limit or points; null: not on the list")
+    after: Optional[str]
+
+
+class BanListLines(BaseModel):
+    total: int
+    items: List[BanListLine]
+
+
+class TakeOverIn(BaseModel):
+    date: Optional[str] = Field(None, pattern=r"^\d{4}-\d{2}-\d{2}$", description="From when it counts")
+
+
+class BanListTaken(BaseModel):
+    undo_id: str = Field(description="For POST /updates/ban-lists/{id}/undo")
+
+
+class BanListUndone(BaseModel):
+    id: str
+
+
 async def _change(work: Any, *args: Any) -> Any:
     done = await _catalog(work, *args)
     updates.tell_pages()
@@ -435,9 +518,9 @@ async def _catalog(work: Any, *args: Any) -> Any:
         raise HTTPException(status_code=503, detail=str(exc), headers=NOTHING_SAVED) from exc
     except LookupError as exc:
         raise not_found(str(exc.args[0]) if exc.args else "Not found") from exc
-    except AlreadyTakenBack as exc:
+    except (AlreadyTakenBack, AlreadyUndone) as exc:
         raise ApiError(409, str(exc), "already_undone") from exc
-    except (UpdateRefused, RepairRefused, CatalogGuardError, OverlayError) as exc:
+    except (UpdateRefused, RepairRefused, CatalogGuardError, OverlayError, BanListRefused) as exc:
         raise conflict(_sentence(exc)) from exc
 
 
@@ -446,9 +529,11 @@ def _sentence(exc: Exception) -> str:
     return text[:1].upper() + text[1:]
 
 
-def _check_again() -> None:
+def _check_again() -> bool:
+    """Also if the catalog is being checked right now. False: it is switched off."""
     with contextlib.suppress(LookupError, ValueError, UpdatesOff):  # else the next daily run does it
-        updates.update_scheduler.run_now(["catalog"])
+        return bool(updates.update_scheduler.run_now(["catalog"], again=True))
+    return False
 
 
 @router.get("/updates/catalog", response_model=CatalogStatus)
@@ -457,10 +542,19 @@ async def catalog_update_status() -> Any:
 
     def read() -> Dict[str, Any]:
         return {"on": updates.update_scheduler.settings.get()["catalog"], "questions": len(catalog.questions()),
-                "announced": len(catalog.store.announced()), "left_out": catalog.store.left_out(), "last_update": next(reversed(catalog.updates()), None),
+                "announced": len(catalog.store.announced()), "left_out": len(catalog.store.left_out()),
+                "last_update": next(reversed(catalog.updates()), None),
                 "languages": catalog.service.database_languages()}
 
     return await _catalog(read)
+
+
+@router.get("/updates/catalog/left-out", response_model=LeftOutList, response_model_exclude_unset=True)
+async def catalog_left_out(why: Optional[LeftOutWhy] = None, offset: int = Query(0, ge=0), limit: int = Query(100, ge=1, le=5000)) -> Any:
+    """What the sources have and the catalog did not take over, with the reason."""
+    found = await _catalog(updates.catalog_updates.store.left_out)
+    chosen = [item for item in found if why in (None, item["why"])]
+    return {"items": chosen[offset:offset + limit], "total": len(chosen), "counts": Counter(item["why"] for item in found)}
 
 
 @router.get("/updates/catalog/questions", response_model=CatalogQuestions)
@@ -531,9 +625,7 @@ async def catalog_repair_status() -> Any:
 @router.post("/updates/catalog/repair/answers", response_model=RepairAnswered, dependencies=ADMIN)
 async def answer_catalog_repair(body: RepairAnswersIn) -> Any:
     done = await _change(updates.catalog_updates.answers.about_repair, [a.model_dump() for a in body.answers])
-    if done["waiting"]:
-        _check_again()
-    return done
+    return {**done, "soon": done["waiting"] and _check_again()}
 
 
 @router.get("/updates/catalog/repairs", response_model=List[RepairResult])
@@ -552,3 +644,37 @@ async def catalog_repair(repair_id: str, offset: int = Query(0, ge=0), limit: in
 async def undo_catalog_repair(repair_id: str) -> Any:
     """Puts every file back as it was before. What was changed since stays. The same corrections are not made again."""
     return await _change(updates.catalog_updates.repair.undo, repair_id)
+
+
+# --------------------------------------------------------------------------- ban lists
+
+
+@router.get("/updates/ban-lists", response_model=BanListUpdates)
+async def ban_list_updates() -> Any:
+    return await _catalog(lambda: {"changes": banlist_service.changes(), "waiting": banlist_service.waiting()})
+
+
+@router.get("/updates/ban-lists/{list_id}", response_model=BanListLines)
+async def ban_list_update(list_id: str, offset: int = Query(0, ge=0), limit: int = Query(200, ge=1, le=1000)) -> Any:
+    """What differs from the list before, for a change and for a list that waits."""
+    lines = await _catalog(banlist_service.detail, list_id)
+    await ygo_service.load_card_database()
+
+    def named(line: Dict[str, Any]) -> Dict[str, Any]:
+        card = ygo_service.get_card(line["card_id"])
+        return {**line, "name": card.name if card else f"Card {line['card_id']}"}
+
+    return {"total": len(lines), "items": [named(line) for line in lines[offset:offset + limit]]}
+
+
+@router.post("/updates/ban-lists/{list_id}/take-over", response_model=BanListTaken, dependencies=ADMIN)
+async def take_ban_list_over(list_id: str, body: TakeOverIn) -> Any:
+    """Uses a list that was refused, after the owner has looked at it, or one that was taken back."""
+    return {"undo_id": await _change(banlist_service.take_over, list_id, body.date)}
+
+
+@router.post("/updates/ban-lists/{list_id}/undo", response_model=BanListUndone, dependencies=ADMIN)
+async def undo_ban_list(list_id: str) -> Any:
+    """Puts the file back as it was. The same list does not return by itself."""
+    await _change(banlist_service.undo, list_id)
+    return {"id": list_id}

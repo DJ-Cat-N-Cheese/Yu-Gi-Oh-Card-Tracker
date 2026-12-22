@@ -15,18 +15,57 @@ if __name__ == "__main__" and sys.argv[1:2] == ["--read-price-page"]:
     price_page.serve()
     sys.exit()
 
+if __name__ == "__main__" and sys.argv[1:2] == ["--read-price-archive"]:
+    from src.services import price_archive_child
+
+    price_archive_child.run()
+    sys.exit()
+
+if __name__ == "__main__" and sys.argv[1:2] == ["--restore-waiting"]:
+    # Started by the process below, which has not read any data yet.
+    from src.core import waiting_restore
+
+    waiting_restore.main(sys.argv[2:])
+    sys.exit()
+
 import argparse
 import multiprocessing
 import os
+import socket
 import threading
+import time
 import webbrowser
 
 # Ensure src is in the python path
 sys.path.append(os.path.dirname(os.path.abspath(__file__)))
 
+from src.core import waiting_restore  # noqa: E402
+
+DEFAULT_HOST = "0.0.0.0"
+DEFAULT_PORT = 8080
+
+
+def parse_options(arguments: list[str] | None = None) -> argparse.Namespace:
+    parser = argparse.ArgumentParser(description="OpenYuGi server")
+    parser.add_argument("--host", default=os.environ.get("OPENYUGI_HOST") or DEFAULT_HOST,
+                        help="address to listen on (OPENYUGI_HOST; default: %(default)s, the whole network)")
+    parser.add_argument("--port", type=int, default=os.environ.get("OPENYUGI_PORT") or DEFAULT_PORT,
+                        help="port (OPENYUGI_PORT; default: %(default)s)")
+    parser.add_argument("--no-browser", action="store_true", help="do not open a browser window at the start")
+    return parser.parse_args(arguments)
+
+
+if __name__ == "__main__":  # before anything of the app reads the data
+    multiprocessing.freeze_support()
+    _options = parse_options()
+    waiting_restore.before_start(__file__, address=(_options.host, _options.port))
+elif __name__ != "__mp_main__":  # that is a helper process of a running app
+    waiting_restore.before_start(__file__)
+
 try:
     from src.core.logging_setup import setup_logging
     from src.web.app import create_app
+    from src.web.data_guard import data_guard
     from src.web.server import GracefulServer, server_config
 except ModuleNotFoundError as error:
     if (error.name or "").split(".")[0] == "src":
@@ -34,9 +73,6 @@ except ModuleNotFoundError as error:
     # After an update, or the wrong Python environment.
     sys.exit(f"The Python package {error.name} is missing. Run this in the folder of OpenYuGi, then start it again:\n"
              f"  {sys.executable} -m pip install -r requirements.txt")
-
-DEFAULT_HOST = "0.0.0.0"
-DEFAULT_PORT = 8080
 
 app = create_app()
 
@@ -61,30 +97,39 @@ def on_a_desktop() -> bool:
     return True
 
 
-def parse_options(arguments: list[str] | None = None) -> argparse.Namespace:
-    parser = argparse.ArgumentParser(description="OpenYuGi server")
-    parser.add_argument("--host", default=os.environ.get("OPENYUGI_HOST") or DEFAULT_HOST,
-                        help="address to listen on (OPENYUGI_HOST; default: %(default)s, the whole network)")
-    parser.add_argument("--port", type=int, default=os.environ.get("OPENYUGI_PORT") or DEFAULT_PORT,
-                        help="port (OPENYUGI_PORT; default: %(default)s)")
-    parser.add_argument("--no-browser", action="store_true", help="do not open a browser window at the start")
-    return parser.parse_args(arguments)
+def wait_for_address(host: str, port: int, seconds: float = 10.0) -> None:
+    """The one that ran before this may have to let go of the port first. Whoever has it after ``seconds`` keeps it."""
+    until = time.monotonic() + seconds
+    while time.monotonic() < until:
+        with socket.socket(socket.AF_INET6 if ":" in host else socket.AF_INET) as probe:
+            if os.name != "nt":
+                probe.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+            try:
+                probe.bind((host, port))
+                return
+            except OSError:
+                time.sleep(0.2)
 
 
 def main(arguments: list[str] | None = None) -> None:
     options = parse_options(arguments)
     setup_logging()
     server = Server(server_config(app, host=options.host, port=options.port, log_config=None))
-    if not options.no_browser and on_a_desktop():
+    data_guard.can_restart(server.stop_to_start_again)
+    again = waiting_restore.was_started_again()
+    if again:
+        wait_for_address(options.host, options.port)
+    if not again and not options.no_browser and on_a_desktop():
         shown = "localhost" if options.host in {"0.0.0.0", "::"} else options.host
         server.open_url = f"http://{shown}:{options.port}"
     print(f"OpenYuGi listens on http://{options.host}:{options.port}", flush=True)
     try:
         server.run()
     except KeyboardInterrupt:  # Ctrl+C, after a clean stop
-        pass
+        return
+    if server.start_again:
+        waiting_restore.start_again()
 
 
 if __name__ == "__main__":
-    multiprocessing.freeze_support()
     main()

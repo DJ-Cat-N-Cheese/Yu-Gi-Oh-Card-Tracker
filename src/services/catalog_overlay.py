@@ -50,6 +50,8 @@ import copy
 import json
 import logging
 import os
+import re
+import shutil
 import tempfile
 from datetime import datetime, timezone
 from typing import Any, Dict, Iterable, List, Mapping, Optional, Set, Tuple
@@ -63,6 +65,7 @@ logger = logging.getLogger(__name__)
 
 SCHEMA_VERSION = 1
 OVERLAY_FILENAME = "overlay.json"
+KEPT_DAMAGED = re.compile(r"overlay\.damaged-[0-9-]{22}\.json")
 
 # Card fields an overlay may override. Images, sets and prices are not text
 # edits: variants have their own operations and prices come from the sources.
@@ -267,6 +270,7 @@ class OverlayStore:
         # Per language: the overlay the card database file was last saved against. Lets the next save
         # record in the history what the change did to the cards (#643).
         self.unsaved: Dict[str, Dict[str, Any]] = {}
+        self._kept: Optional[Tuple[str, int, int]] = None  # the version of the file that has its copy
 
     @property
     def path(self) -> str:
@@ -279,9 +283,70 @@ class OverlayStore:
         path = self.path
         if not os.path.exists(path):
             return empty_overlay()
+        stat = os.stat(path)
         with open(path, "r", encoding="utf-8") as handle:
-            doc = json.load(handle)
-        return validate_overlay(doc)
+            doc = validate_overlay(json.load(handle))
+        self._keep_good(doc, (path, stat.st_mtime_ns, stat.st_size))
+        return doc
+
+    def _keep_good(self, doc: Dict[str, Any], version: Tuple[str, int, int]) -> None:
+        """A file that came another way, for example with a backup, gets its copy when it is first read."""
+        if version == self._kept:
+            return
+        with self.lock():
+            try:
+                stat = os.stat(self.path)
+                if version != (self.path, stat.st_mtime_ns, stat.st_size):
+                    return  # changed meanwhile; whoever did that has kept a copy
+                if self._read_good() != doc:
+                    _atomic_write_json(self.last_good_path, doc)
+                self._kept = version
+            except OSError as exc:
+                logger.warning("Could not keep a copy of the catalog overlay: %s", exc)
+
+    def _read_good(self) -> Optional[Dict[str, Any]]:
+        try:
+            with open(self.last_good_path, "r", encoding="utf-8") as handle:
+                return validate_overlay(json.load(handle))
+        except Exception:
+            return None
+
+    def damage(self) -> Optional[str]:
+        """What is wrong with the file, or None."""
+        try:
+            self.load()
+            return None
+        except Exception as exc:
+            return f"{type(exc).__name__}: {exc}"
+
+    def good_copy(self) -> Optional[Dict[str, Any]]:
+        """The document that :meth:`put_good_back` would use."""
+        return self._read_good()
+
+    def put_good_back(self) -> Dict[str, str]:
+        """The last good copy takes the place of a damaged file, which is kept beside it. Returns what
+        :meth:`put_damaged_back` needs."""
+        with self.lock():
+            doc = self._read_good()
+            if self.damage() is None or doc is None:
+                raise LookupError("The file with your own changes can be read" if doc else "There is no good copy")
+            base, ext = os.path.splitext(self.path)
+            kept = f"{base}.damaged-{datetime.now(timezone.utc):%Y%m%d-%H%M%S-%f}{ext}"
+            shutil.copy2(self.path, kept)
+            waiting = dict(self.unsaved)
+            self.save(doc, summary="Last good copy of the own card changes used", action="import")
+            self.unsaved = waiting  # the cards show this copy already, so nothing about them changes
+            return {"kept": os.path.basename(kept), "used_at": doc["updated_at"]}
+
+    def put_damaged_back(self, kept: str, used_at: str) -> None:
+        """Undo of :meth:`put_good_back`, only while nothing was changed since."""
+        path = os.path.join(os.path.dirname(self.path), kept)
+        with self.lock():
+            if not KEPT_DAMAGED.fullmatch(kept) or not os.path.isfile(path):
+                raise LookupError("The damaged file is not there any more")
+            if self.damage() is not None or self.load()["updated_at"] != used_at:
+                raise ValueError("own changes were made since")
+            os.replace(path, self.path)
 
     @property
     def last_good_path(self) -> str:

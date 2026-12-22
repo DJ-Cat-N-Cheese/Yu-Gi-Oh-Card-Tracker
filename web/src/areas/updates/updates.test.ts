@@ -1,8 +1,9 @@
 import { expect, test } from "vitest";
 
 import { allChanges, linesOfRepair } from "./changes";
-import type { CatalogQuestion, RepairQuestion } from "./data";
-import { doneText, groupQuestions, idsOf, withImages } from "./questions";
+import type { CatalogQuestion, LeftOut, RepairQuestion } from "./data";
+import { leftOutWhat, leftOutWhy } from "./leftOut";
+import { doneText, groupQuestions, idsOf, scanOf, someText, withImages } from "./questions";
 
 const ask = (id: string, more: Partial<CatalogQuestion>): CatalogQuestion => ({ id, kind: "printing", card_id: 1, name: "Oracle", languages: ["en"], reason: "one source", seen: "2026-12-22", ...more }) as CatalogQuestion;
 const entry = (id: string, more: object) => ({ id, card_id: 2, name: "Golem", copies: 3, reason: "other rarity", language: null, field: null, current: { set_code: "A-E1", rarity: "New" }, proposed: null, options: [], ...more });
@@ -22,6 +23,23 @@ test("where something has to be chosen there is no answer that changes the whole
   expect(group!.questions.map(({ yes }) => yes.map(({ label }) => label))).toEqual([["A-EN1"], ["Rare", "A-EN1 Super Rare"]]);
   expect(group!.questions[1]!.yes[1]!.send).toEqual({ about: "repair", answers: [{ topic: "stock", decision: "fix", ids: ["y"], choice: 1 }] });
   expect(group!.none.send.answers).toHaveLength(2);
+  // The ticked one needs no choice.
+  expect(group!.some(new Set(["x"])).all).toEqual({ label: "Correct all", send: { about: "repair", answers: [{ topic: "stock", decision: "fix", ids: ["x"], choice: 0 }] } });
+  expect(idsOf(group!.some(new Set(["y"])).none.send)).toEqual(["y"]);
+  expect(["Add all", "Keep all mine", "Use all new", "All are other cards"].map((label) => someText(label, 3))).toEqual(["Add 3", "Keep 3", "Use 3 new", "3 are other cards"]);
+});
+
+test("what was not taken over stands there with its reason", () => {
+  const lines = ([
+    { why: "announced", name: "A", card_id: 1, set_code: "A-EN1", rarity: "Rare", released: "2027-02-01", reason: "released 2027-02-01" },
+    { why: "not_confirmed", name: "B", card_id: 2, set_code: "B-EN1", rarity: "Rare", reason: "release date unknown" },
+    { why: "own_change", name: "C", card_id: 3, field: "atk", current: 1200, proposed: 1300 },
+    { why: "no_rarity", name: "D", card_id: 4, set_code: "D-EN1", rarity: "2" },
+  ] as LeftOut[]).map((one) => `${leftOutWhat(one)} | ${leftOutWhy(one)}`);
+  expect(lines).toEqual([
+    "A-EN1 · Rare | Comes out on 1 February 2027", "B-EN1 · Rare | New card, not confirmed: release date unknown",
+    "ATK: 1200, the source has 1300 | Your change stays", "D-EN1 · “2” | YGOPRODeck has no real rarity yet",
+  ]);
 });
 
 test("chosen artworks go with the answer, long texts are for reading side by side", () => {
@@ -48,4 +66,21 @@ test("a message says what was done", () => {
 
 test("a correction says what stood there before", () => {
   expect(linesOfRepair([{ kind: "value", card_id: 1, name: null, before: { atk: 1 }, after: { atk: 2 }, copies: 0 }])[0]).toMatchObject({ name: "Card 1", before: "ATK: 1", after: "ATK: 2" });
+});
+
+test("a ban list says what it changed, and whether its day is the one from which it counts", () => {
+  const list = { id: "b", at: "2026-12-22T06:00:00Z", family: "OCG", date: "2026-12-22", is_seen: true, is_first: false, cards: 180, added: 1, removed: 0, changed: 12, undone: null };
+  const lines = allChanges([], [], [list, { ...list, id: "a", at: "2026-12-21T06:00:00Z", family: "TCG", date: "2026-10-19", is_seen: false, is_first: true }]);
+  expect(lines.map(({ title, since }) => [title, since])).toEqual([["OCG ban list, 1 card added, 12 changed", "Seen on 22 Dec"], ["TCG ban list, 180 cards", "Valid from 19 Oct"]]);
+});
+
+const scan = (scan_id: string, card_id: number, set_code: string, rarity: string) => ({ scan_id, card_id, set_code, rarity, language: "EN", first_edition: false, image_id: 2, scans: 1, poor: 0 });
+
+test("the photo of the printing in question is offered, also if only its rarity is stored differently", () => {
+  const [group] = groupQuestions([ask("a", {})], [{ topic: "stock", title: "x", copies: 3, entries: [entry("x", { options: [{ set_code: "A-EN1", rarity: "New" }] })] } as RepairQuestion]);
+  const question = group!.questions[0]!;
+  expect(scanOf(question, [scan("other card", 3, "A-E1", "New"), scan("other code", 2, "A-E2", "New")])).toBeUndefined();
+  expect(scanOf(question, [scan("rare", 2, "a-e1", "Rare"), scan("new", 2, "A-E1", "New")])?.scan_id).toBe("new");
+  expect(scanOf(question, [scan("rare", 2, "A-E1", "Rare")])?.scan_id).toBe("rare");
+  expect(scanOf(groupQuestions([ask("a", {})], [])[0]!.questions[0]!, [scan("s", 1, "A-E1", "New")])).toBeUndefined();
 });

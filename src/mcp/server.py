@@ -177,10 +177,7 @@ def build_server(api: OpenYuGiApi, *, output_dir: Optional[str] = None) -> MCPSe
         limit: Annotated[int, Field(ge=1, le=1000)] = 50,
     ) -> Dict[str, Any]:
         """Known sets (code, name, release date)."""
-        sets = (await call("GET", "/db/sets")).data
-        if query:
-            q = query.lower()
-            sets = [s for s in sets if q in str(s.get("name", "")).lower() or q in str(s.get("code", "")).lower()]
+        sets = (await call("GET", "/db/sets", params={"q": query} if query else None)).data
         return {"total": len(sets), "sets": sets[:limit]}
 
     @tool(read_only=True)
@@ -966,6 +963,15 @@ def build_server(api: OpenYuGiApi, *, output_dir: Optional[str] = None) -> MCPSe
             row["product"] = {k: v for k, v in row["product"].items() if v not in (None, "", []) and k != "fixed_cards"}
             row["stock"] = {k: v for k, v in row["stock"].items() if k != "lots"}
         return page(rows, "products", limit, offset)
+
+    @tool(read_only=True, needs=("GET", "/catalog/products", SEALED))
+    async def sealed_find(
+        query: Annotated[str, Field(description="Words of the name, or a set code, e.g. 'phantom darkness booster box'")],
+        type: Annotated[Optional[str], Field(description="booster_box, booster_pack, case, structure_deck, starter_deck, tin, special_edition, bundle or other")] = None,
+        limit: Annotated[int, Field(ge=1, le=200)] = 20,
+    ) -> Dict[str, Any]:
+        """Find a sealed product in the lists of Cardmarket and TCGplayer, for sealed_create. `known_as`: it is in the own list already."""
+        return (await call("GET", "/catalog/products", params={"q": query, "limit": limit, **({"type": type} if type else {})})).data
 
     @tool(needs=("POST", "/sealed/products", SEALED))
     async def sealed_create(

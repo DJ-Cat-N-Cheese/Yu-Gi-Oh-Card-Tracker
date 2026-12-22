@@ -23,11 +23,15 @@ Create named keys that let scripts, agents and the MCP server call the `/api/v1`
 
 The table shows each key's prefix, scope, creation, last-used and expiry times. Headless servers can use `python -m src.cli api-key create|list|revoke`. See [REST API](API.md) for details.
 
-## Application
+## General
 
-- **Language**: Change the card database language (English, German, French, Italian, Portuguese).
-  - *Note*: Changing language requires a database update to fetch localized names.
-- **Page Size**: Adjust how many cards appear per page in Deck Builder and Bulk Add.
+- **Language of card texts**: English, German, French, Italian or Portuguese. It takes effect at once. If the card
+  database of that language is not here yet, the page says so and **Download** fetches it. Names in lists stay English.
+- **Cardmadillo visits**: whether the mascot walks across the start page now and then.
+- **Scan lab**: single pictures through the scanner, step by step.
+
+Lists load on while you scroll, so there is no page size to set any more. `deck_builder_page_size` and
+`bulk_add_page_size` stay in the API for programs that use them.
 
 ## Data Management
 
@@ -124,7 +128,7 @@ run (`0`: cached answers only); the rest are reported as pending. API and MCP: `
 - **Download backup**: one zip with `manifest.json` (format version, app version, every file with
   size and sha256, counts per entity) and everything under `data/`: collections and storage
   photos, decks and folders, card databases and `overlay.json`, prices, banlists, sets, flags,
-  scans, history and legacy changelogs. Card images are optional (on by default). Never included:
+  scans, the photos of scanned cards that wait for a look, history and legacy changelogs. Card images are optional (on by default). Never included:
   `config.json`, `data/sessions.json`, `data/api_keys.json` and its lock, `data/.storage_secret` and
   `.nicegui/` of earlier versions,
   `data/backups/` and the local overlay safety copies (`overlay.last-good.json`, `db/pre_overlay/`).
@@ -148,12 +152,26 @@ run (`0`: cached answers only); the rest are reported as pending. API and MCP: `
   second one is made, so download a backup yourself before you go forward. If the disk was completely full at the
   first start, there was no backup folder yet, and OpenYuGi is started again before anybody opened a page, the later
   backup is still called "before".
+- **Old change logs**: takes the change logs of versions before the history into the history. The files stay, and doing it
+  twice adds nothing twice.
 - **Restore**: choose a bundle; it is fully verified (manifest, sizes, checksums, no unsafe or
   secret paths) and a preview compares counts before anything changes. *Replace everything* swaps
   in the bundle and keeps the old data as `data.pre-restore-<time>/` (local secrets, sessions and,
   for a bundle without images, the image cache are kept). *Only add missing files* never overwrites.
-  Restart OpenYuGi afterwards.
-- API (admin key): `GET /api/v1/backup/export?images=true|false&allow_pending_migration=false|true`,
-  `POST /api/v1/backup/restore?mode=replace|merge&dry_run=true|false` with the zip as the body.
+  OpenYuGi then finishes the changes that are being made, refuses all others, starts again by itself and restores the
+  backup before it reads any data. Every open page is loaded again, on every device, and cannot save anything about the
+  old data. While the backup is restored, every page says "Restoring, please wait" and how far it is. If restoring fails,
+  everything stays as it was and this page says why. Only one process restores at a time: a second start waits until
+  the first one is gone. A restore that was stopped at any moment, also by a power cut, is finished by the next start; the
+  data is then all from before or all from the backup, never a mixture (*Only add missing files* adds the rest).
+  **Go back to the data from before**, beside the result, swaps the two again in the same way, as often as you like: the
+  data you leave is kept in a folder each time. Sessions, keys, pictures and prices recorded meanwhile stay.
+  If `data/` is a volume of its own, as with Docker, the old data is kept inside it, in `data/.restore/before-<time>/`.
+  On Windows the restart is not tested.
+- API (admin key): `GET /api/v1/backup/check?images=true|false` (whether one can be made, and what it would leave out),
+  `GET /api/v1/backup/export?images=true|false&allow_pending_migration=false|true`,
+  `POST /api/v1/backup/restore?mode=replace|merge&dry_run=true|false` with the zip as the body
+  (without a dry run: 202, and `GET /api/v1/backup/restored` has the result after the restart).
 - CLI: `python -m src.cli backup export [--output FILE] [--no-images] [--allow-pending-migration]`, `backup verify FILE`,
-  `backup restore FILE [--mode merge] [--yes]` (a dry run without `--yes`; stop the server first).
+  `backup restore FILE [--mode merge] [--yes]` (a dry run without `--yes`; stop the server first. One that runs
+  notices it with the next request and starts again; edits it had not saved are offered on Home).

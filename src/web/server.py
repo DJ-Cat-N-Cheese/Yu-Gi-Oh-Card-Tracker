@@ -37,6 +37,15 @@ class GracefulServer(uvicorn.Server):
             raise ValueError("uvicorn's limit would cancel running changes")
         super().__init__(config)
         self._first_signal: Optional[float] = None
+        self._again = False
+
+    def stop_to_start_again(self) -> None:
+        """Ends as after a signal, with every change finished. Whoever called ``run`` then looks at ``start_again``."""
+        self._again = self.should_exit = True
+
+    @property
+    def start_again(self) -> bool:
+        return self._again and self._first_signal is None  # somebody who stops the server meanwhile wants it to stay so
 
     def handle_exit(self, sig: int, frame: Optional[FrameType]) -> None:
         now = time.monotonic()

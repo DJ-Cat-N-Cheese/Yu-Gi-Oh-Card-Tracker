@@ -14,6 +14,12 @@ const ALL_QUESTIONS = 5000;
 
 export const statusQuery = queryOptions({ queryKey: ["updates", "status"], queryFn: ({ signal }) => take(api.GET("/api/v1/updates", { signal })) });
 export const catalogQuery = queryOptions({ queryKey: ["updates", "catalog"], queryFn: ({ signal }) => take(api.GET("/api/v1/updates/catalog", { signal })) });
+/** What was not taken over and not asked about, for whoever wants to know. */
+export const leftOutQuery = queryOptions({
+  queryKey: ["updates", "left-out"],
+  queryFn: ({ signal }) => take(api.GET("/api/v1/updates/catalog/left-out", { params: { query: { limit: 5000 } }, signal })),
+});
+export type LeftOut = components["schemas"]["LeftOut"];
 /** All of them: an answer for a whole group names every question it is about. */
 export const questionsQuery = queryOptions({
   queryKey: ["updates", "questions"],
@@ -22,6 +28,8 @@ export const questionsQuery = queryOptions({
 export const repairQuery = queryOptions({ queryKey: ["updates", "repair"], queryFn: ({ signal }) => take(api.GET("/api/v1/updates/catalog/repair", { signal })) });
 export const runsQuery = queryOptions({ queryKey: ["updates", "runs"], queryFn: ({ signal }) => take(api.GET("/api/v1/updates/catalog/runs", { signal })) });
 export const repairsQuery = queryOptions({ queryKey: ["updates", "repairs"], queryFn: ({ signal }) => take(api.GET("/api/v1/updates/catalog/repairs", { signal })) });
+/** What the official ban lists changed, and downloads of them that were refused. */
+export const banListsQuery = queryOptions({ queryKey: ["updates", "ban-lists"], queryFn: ({ signal }) => take(api.GET("/api/v1/updates/ban-lists", { signal })) });
 /** The last look for card pictures; `ended` makes it new after each run. */
 export const picturesQuery = (ended: string | null | undefined) =>
   queryOptions({ queryKey: ["images", "sync", ended ?? null], queryFn: ({ signal }) => take(api.GET("/api/v1/images/sync", { signal })) });

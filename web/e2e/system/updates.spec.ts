@@ -22,14 +22,27 @@ const STATUS = {
 };
 const COUNTS = { cards: 3, printings: 12, fields: 1, prices: 0, review: 0, announced: 0 };
 const RUN = { id: "u1", language: "en", at: at(3), summary: "", counts: COUNTS, run: "r1", undone: null, kept: null };
+const BANS = {
+  changes: [
+    { id: "bl-1", at: at(2), family: "TCG", date: "2026-11-01", is_seen: false, is_first: false, cards: 201, added: 1, removed: 0, changed: 1, undone: null },
+    { id: "bl-2", at: at(4), family: "OCG", date: "2026-12-20", is_seen: true, is_first: true, cards: 182, added: 182, removed: 0, changed: 0, undone: null },
+  ],
+  waiting: [{ id: "wait-Genesys", family: "Genesys", seen: at(2), date: null, needs_date: false, newest: "2026-11-02", problem: "the new list has only 310 cards instead of 640", cards: 310, cards_before: 640, added: 0, removed: 330, changed: 0 }],
+};
 const REPAIR = { id: "p1", at: at(50), corrected: 312, copies: 40, kinds: { owned: 312 }, undone: false, kept: 0 };
+
+const LEFT = { total: 2, counts: { no_rarity: 1, own_change: 1 }, items: [
+  { why: "no_rarity", card_id: 1005, name: "Harbor Owl", set_code: "DS15-EN005", set_name: "Demo", rarity: "2" },
+  { why: "own_change", card_id: 1003, name: "Iron Golem", language: "en", field: "atk", current: 1200, proposed: 1300 }] };
 
 /** The updates of the test server are off, so what they did is made up; the routes themselves are tested in Python. */
 async function withUpdates(page: Page, status: object = STATUS): Promise<void> {
   await page.route("**/api/v1/updates", (route) => (route.request().method() === "GET" ? route.fulfill({ json: status }) : route.fallback()));
   await page.route("**/api/v1/updates/catalog/runs", (route) => route.fulfill({ json: [{ ...RUN, id: "u2", language: "de", counts: { ...COUNTS, printings: 1609 } }, RUN] }));
-  await page.route("**/api/v1/updates/catalog", (route) => route.fulfill({ json: { on: true, questions: 0, announced: 0, last_update: RUN, languages: ["en", "de"], left_out: [{ card_id: 1005, name: "Harbor Owl", set_code: "DS15-EN005", set_name: "Demo", rarity: "2" }] } }));
+  await page.route("**/api/v1/updates/catalog", (route) => route.fulfill({ json: { on: true, questions: 0, announced: 0, last_update: RUN, languages: ["en", "de"], left_out: 2 } }));
+  await page.route("**/api/v1/updates/catalog/left-out?*", (route) => route.fulfill({ json: LEFT }));
   await page.route("**/api/v1/updates/catalog/runs/u2?*", (route) => route.fulfill({ json: { ...RUN, id: "u2", language: "de", total: 1, changes: [{ kind: "printing", card_id: 1004, name: "Eisengolem", set_code: "DS12-DE004", rarity: "Rare" }] } }));
+  await page.route("**/api/v1/updates/ban-lists", (route) => route.fulfill({ json: { changes: [], waiting: [] } }));
   await page.route("**/api/v1/updates/catalog/repairs", (route) => route.fulfill({ json: [REPAIR] }));
   await page.route("**/api/v1/updates/catalog/runs/u1?*", (route) => route.fulfill({ json: { ...RUN, total: 2, changes: [
     { kind: "printing", card_id: 1002, name: "Lantern Oracle", set_code: "DS12-EN002", rarity: "Super Rare" }, { kind: "field", card_id: 1003, name: "Iron Golem", field: "atk", current: 1200, proposed: 1300 }] } }));
@@ -50,8 +63,14 @@ test("says what runs, what failed and what changed, and passes the checks", asyn
   await expectNoSidewaysScroll(page);
   await expectAccessible(page);
   await shot(page, "updates");
-  await page.getByRole("button", { name: "1 printing left out, without a rarity" }).click();
-  await expect(page.locator(".dialog")).toContainText("DS15-EN005 · “2”");
+  await page.getByRole("button", { name: "2 not taken over" }).click();
+  const left = page.getByRole("list", { name: "Not taken over" });
+  await expect(left).toContainText("DS15-EN005 · “2”YGOPRODeck has no real rarity yet");
+  await shot(page, "updates-left-out");
+  await page.getByLabel("Why").selectOption({ label: "Your change stays (1)" });
+  await expect(left.getByRole("listitem")).toHaveCount(1);
+  await expect(left).toContainText("ATK: 1200, the source has 1300");
+  await expectAccessible(page, "[role=dialog]");
   await page.keyboard.press("Escape");
   for (const fold of ["Do it by hand", "Switches", "Price history"]) await page.getByText(fold, { exact: true }).click();
   await expect(page.getByRole("switch", { name: "Yugipedia" })).toBeChecked();
@@ -94,6 +113,59 @@ test("an update shows what it did, and Undo says what stayed", async ({ page }) 
   await expect(page.locator(".toast").getByText("Undone", { exact: true })).toBeVisible();
 });
 
+test("a new ban list goes back, and a refused one is taken over after a look", async ({ page }) => {
+  await withUpdates(page);
+  let bans: typeof BANS = BANS;
+  await page.route("**/api/v1/updates/ban-lists", (route) => route.fulfill({ json: bans }));
+  await page.route("**/api/v1/updates/ban-lists/bl-1?*", (route) => route.fulfill({ json: { total: 2, items: [{ card_id: 1002, name: "Lantern Oracle", before: "Limited", after: "Forbidden" }, { card_id: 1003, name: "Iron Golem", before: null, after: "Limited" }] } }));
+  await page.route("**/api/v1/updates/ban-lists/wait-Genesys?*", (route) => route.fulfill({ json: { total: 330, items: [{ card_id: 1002, name: "Lantern Oracle", before: "10", after: null }] } }));
+  await openSignedIn(page, "/updates");
+  const changed = page.getByRole("list", { name: "What changed" }).getByRole("listitem");
+  await expect(changed.filter({ hasText: "TCG ban list, 1 card added, 1 changed" })).toContainText("Valid from 1 Nov");
+  await expect(changed.filter({ hasText: "OCG ban list, 182 cards" })).toContainText("Seen on 20 Dec");
+  await shot(page, "updates-bans");
+  await page.getByRole("button", { name: /TCG ban list/ }).click();
+  const window = page.locator(".dialog");
+  await expect(window).toContainText("Limited → Forbidden");
+  await expect(window).toContainText("not listed → Limited");
+  await page.route("**/ban-lists/bl-1/undo", (route) => {
+    bans = { ...BANS, changes: BANS.changes.map((one) => ({ ...one, undone: one.id === "bl-1" ? at(0) : one.undone })) } as unknown as typeof BANS;
+    return route.fulfill({ json: { id: "bl-1" } });
+  });
+  await window.getByRole("button", { name: "Undo" }).click();
+  await expect(changed.filter({ hasText: "TCG ban list" })).toContainText("Undone");
+  await expect(window).toBeHidden();
+  // It does not return by itself, but by hand.
+  await page.route("**/ban-lists/bl-1/take-over", (route) => {
+    bans = BANS;
+    return route.fulfill({ json: { undo_id: "bl-9" } });
+  });
+  await page.getByRole("button", { name: /TCG ban list/ }).click();
+  await window.getByRole("button", { name: "Use again" }).click();
+  await expect(page.locator(".toast-text").first()).toHaveText("The list is used again");
+  await expect(window).toHaveCount(0);
+  await expect(changed.filter({ hasText: "TCG ban list" })).not.toContainText("Undone");
+
+  await expect(page.getByText("Genesys ban list not taken over:")).toBeVisible();
+  await page.getByRole("button", { name: "Look" }).click();
+  await expect(window).toContainText("330 cards removed");
+  await expect(window).toContainText("10 → not listed");
+  await expectNoSidewaysScroll(page);
+  await expectAccessible(page, "[role=dialog]");
+  await shot(page, "updates-refused");
+  await page.route("**/ban-lists/wait-Genesys/take-over", (route) => {
+    bans = { ...bans, waiting: [] };
+    return route.fulfill({ json: { undo_id: "bl-3" } });
+  });
+  await window.getByRole("button", { name: "Use this list" }).click();
+  await expect(page.locator(".toast-text").first()).toHaveText(/Genesys ban list taken over/);
+  await expect(page.getByText("Genesys ban list not taken over:")).toBeHidden();
+  const back = page.waitForRequest("**/ban-lists/bl-3/undo");
+  await page.route("**/ban-lists/bl-3/undo", (route) => route.fulfill({ json: { id: "bl-3" } }));
+  await page.getByRole("button", { name: "Undo" }).first().click();
+  await back;
+});
+
 test("a switch counts at once, and one that was not saved goes back", async ({ page }) => {
   test.skip(test.info().project.name !== "chromium-1440" && !isPhone(page), "the switches are the same for everybody");
   await withUpdates(page);
@@ -117,4 +189,46 @@ test("with updates switched off it says so, and Check now gives the reason", asy
   await expect(page.getByText("Automatic updates are off.")).toBeVisible();
   await page.getByRole("button", { name: "Check now" }).first().click();
   await expect(page.getByRole("alert").getByText(/switched off/)).toBeVisible();
+});
+
+test("a damaged file with the own changes is named, here and in the card catalog", async ({ page }) => {
+  await withUpdates(page);
+  await page.route("**/api/v1/db/overlay/migration", (route) => route.fulfill({ json: { language: "en", status: "done", migrated_at: null, has_database: true, report_available: false, overlay_error: "Expecting value: line 1 column 1 (char 0)" } }));
+  for (const address of ["/updates", "/catalog"]) {
+    await openSignedIn(page, address);
+    await expect(page.getByText("Cards are not updated until it is repaired.")).toBeVisible();
+    await expectNoSidewaysScroll(page);
+    await expectAccessible(page);
+    await shot(page, `damaged${address.replace("/", "-")}`);
+  }
+  await page.getByRole("link", { name: "Backups" }).click();
+  await expect(page).toHaveURL(/settings\?tab=backup/);
+});
+
+test("the last good copy takes the place of a damaged file, with Undo", async ({ page }) => {
+  await withUpdates(page);
+  let damaged = true;
+  await page.route("**/api/v1/db/overlay/migration", (route) => route.fulfill({ json: { language: "en", status: "done", migrated_at: null, has_database: true, report_available: false, overlay_error: damaged ? "Expecting value: line 1 column 1 (char 0)" : null, ...(damaged && { good_copy: { at: "2026-12-20T10:00:00.000Z", missing: 2, cards: 14 } }) } }));
+  const used = { kept: "overlay.damaged-20261222-100000-000000.json", used_at: "2026-12-22T10:00:00.000Z" };
+  await page.route("**/api/v1/db/overlay/last-good", (route) => {
+    damaged = false;
+    return route.fulfill({ json: used });
+  });
+  let undone: unknown;
+  await page.route("**/api/v1/db/overlay/last-good/undo", (route) => {
+    undone = route.request().postDataJSON();
+    damaged = true;
+    return route.fulfill({ json: used });
+  });
+  await openSignedIn(page, "/updates");
+  await expect(page.getByText(/The last good copy was made on .*2 later changes are not in it\./)).toBeVisible();
+  await expectNoSidewaysScroll(page);
+  await expectAccessible(page);
+  await shot(page, "good-copy");
+  await page.getByRole("button", { name: "Use the last good copy" }).click();
+  await expect(page.locator(".toast-text").first()).toHaveText("Last good copy used. Cards are updated again");
+  await expect(page.getByText("Cards are not updated until it is repaired.")).toBeHidden();
+  await page.getByRole("button", { name: "Undo", exact: true }).first().click();
+  await expect(page.getByText("Cards are not updated until it is repaired.")).toBeVisible();
+  expect(undone).toEqual(used);
 });

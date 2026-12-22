@@ -321,6 +321,26 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/db/overlay/migration/kept": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * List Kept Edits
+         * @description What the migration took over from the old card database as own changes, by kind, and what it did not keep.
+         */
+        get: operations["list_kept_edits_api_v1_db_overlay_migration_kept_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/db/overlay/migration/possible-deletions": {
         parameters: {
             query?: never;
@@ -341,6 +361,47 @@ export interface paths {
          *     puts applied ones back and reopens dismissed ones.
          */
         post: operations["resolve_possible_deletions_api_v1_db_overlay_migration_possible_deletions_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/db/overlay/last-good": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Use Last Good Copy
+         * @description Uses the last good copy of the own changes instead of a damaged ``overlay.json``. The damaged file stays beside
+         *     it. Cards are updated again then.
+         */
+        post: operations["use_last_good_copy_api_v1_db_overlay_last_good_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/db/overlay/last-good/undo": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Undo Last Good Copy
+         * @description Puts the damaged file back. 409 if own changes were made since.
+         */
+        post: operations["undo_last_good_copy_api_v1_db_overlay_last_good_undo_post"];
         delete?: never;
         options?: never;
         head?: never;
@@ -4732,6 +4793,26 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/catalog/products": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Find Products
+         * @description Sealed products that Cardmarket or TCGplayer list, also those nobody here owns. The closest names come first.
+         */
+        get: operations["find_products_api_v1_catalog_products_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/sealed/products/{product_id}": {
         parameters: {
             query?: never;
@@ -5114,6 +5195,26 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/updates/catalog/left-out": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Catalog Left Out
+         * @description What the sources have and the catalog did not take over, with the reason.
+         */
+        get: operations["catalog_left_out_api_v1_updates_catalog_left_out_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/updates/catalog/questions": {
         parameters: {
             query?: never;
@@ -5343,6 +5444,83 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/updates/ban-lists": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Ban List Updates */
+        get: operations["ban_list_updates_api_v1_updates_ban_lists_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/updates/ban-lists/{list_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Ban List Update
+         * @description What differs from the list before, for a change and for a list that waits.
+         */
+        get: operations["ban_list_update_api_v1_updates_ban_lists__list_id__get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/updates/ban-lists/{list_id}/take-over": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Take Ban List Over
+         * @description Uses a list that was refused, after the owner has looked at it, or one that was taken back.
+         */
+        post: operations["take_ban_list_over_api_v1_updates_ban_lists__list_id__take_over_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/updates/ban-lists/{list_id}/undo": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Undo Ban List
+         * @description Puts the file back as it was. The same list does not return by itself.
+         */
+        post: operations["undo_ban_list_api_v1_updates_ban_lists__list_id__undo_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/prices/value": {
         parameters: {
             query?: never;
@@ -5525,6 +5703,26 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/backup/check": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Check Backup
+         * @description Whether a backup can be made, and what it would leave out. Makes none.
+         */
+        get: operations["check_backup_api_v1_backup_check_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/backup/export": {
         parameters: {
             query?: never;
@@ -5563,10 +5761,52 @@ export interface paths {
          * Restore Backup
          * @description Verify a bundle (request body) and, unless ``dry_run``, restore it.
          *
-         *     A tampered or incomplete bundle is rejected with 422 before anything changes.
-         *     ``replace`` keeps the previous data as ``data.pre-restore-<time>/``; restart the app afterwards.
+         *     A tampered or incomplete bundle is rejected with 422 before anything changes. Otherwise the answer is 202: OpenYuGi
+         *     finishes the changes that are being made, starts again by itself and restores the backup before it reads any data.
+         *     Then ``GET /backup/restored`` has the result. ``replace`` keeps the previous data as ``data.pre-restore-<time>/``.
          */
         post: operations["restore_backup_api_v1_backup_restore_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/backup/restored": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Last Restore
+         * @description How the last restore through the web app or this API ended.
+         */
+        get: operations["last_restore_api_v1_backup_restored_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/backup/go-back": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Go Back
+         * @description Uses the data from before the last restore again, in the same way as a restore: OpenYuGi starts again by itself.
+         *     The data of now is kept in a folder in its turn, so this can be taken back as well.
+         */
+        post: operations["go_back_api_v1_backup_go_back_post"];
         delete?: never;
         options?: never;
         head?: never;
@@ -6342,6 +6582,33 @@ export interface components {
              */
             problem?: string | null;
         };
+        /**
+         * BackupCheck
+         * @description What stands in the way of a backup, before it is made.
+         */
+        BackupCheck: {
+            /**
+             * Problems
+             * @description While there is one, `/backup/export` is refused
+             */
+            problems: string[];
+            /**
+             * Photos
+             * @description Photos of scanned cards that wait for a look; they are in it
+             * @default 0
+             */
+            photos: number;
+            /**
+             * Photo Bytes
+             * @default 0
+             */
+            photo_bytes: number;
+            /**
+             * Left Out
+             * @description Files whose names a restore would refuse, so they are not in it
+             */
+            left_out: components["schemas"]["LeftOutFile"][];
+        };
         /** BakedEdit */
         BakedEdit: {
             /** Card Id */
@@ -6411,6 +6678,43 @@ export interface components {
             /** Not Spread Unknown */
             not_spread_unknown: number;
         };
+        /**
+         * BanListChange
+         * @description An official ban list that was downloaded.
+         */
+        BanListChange: {
+            /** Added */
+            added: number;
+            /** Removed */
+            removed: number;
+            /** Changed */
+            changed: number;
+            /** Cards */
+            cards: number;
+            /** Id */
+            id: string;
+            /** At */
+            at: string;
+            /** Family */
+            family: string;
+            /** Date */
+            date: string;
+            /**
+             * Is Seen
+             * @description The date is the day it was first seen: its source does not say from when it counts
+             */
+            is_seen: boolean;
+            /**
+             * Is First
+             * @description There was no list of this family before; the numbers count every card
+             */
+            is_first: boolean;
+            /**
+             * Undone
+             * @description When it was taken back
+             */
+            undone: string | null;
+        };
         /** BanListContent */
         BanListContent: {
             /** Name */
@@ -6454,6 +6758,12 @@ export interface components {
             /** Date */
             date: string | null;
             /**
+             * Date Seen
+             * @description The date is the day on which the app first saw the list: its source does not say from when it counts
+             * @default false
+             */
+            date_seen: boolean;
+            /**
              * Own
              * @description Saved by the owner; the automatic update never changes it
              */
@@ -6472,6 +6782,50 @@ export interface components {
              * @description Why no deck can be called allowed under this list
              */
             unclear?: string | null;
+        };
+        /** BanListLine */
+        BanListLine: {
+            /** Card Id */
+            card_id: number;
+            /** Name */
+            name: string;
+            /**
+             * Before
+             * @description Limit or points; null: not on the list
+             */
+            before: string | null;
+            /** After */
+            after: string | null;
+        };
+        /** BanListLines */
+        BanListLines: {
+            /** Total */
+            total: number;
+            /** Items */
+            items: components["schemas"]["BanListLine"][];
+        };
+        /** BanListTaken */
+        BanListTaken: {
+            /**
+             * Undo Id
+             * @description For POST /updates/ban-lists/{id}/undo
+             */
+            undo_id: string;
+        };
+        /** BanListUndone */
+        BanListUndone: {
+            /** Id */
+            id: string;
+        };
+        /** BanListUpdates */
+        BanListUpdates: {
+            /**
+             * Changes
+             * @description Newest first
+             */
+            changes: components["schemas"]["BanListChange"][];
+            /** Waiting */
+            waiting: components["schemas"]["WaitingBanList"][];
         };
         /** BanlistSave */
         BanlistSave: {
@@ -7038,7 +7392,10 @@ export interface components {
             typeline?: string[] | null;
             /** Race */
             race?: string | null;
-            /** Atk */
+            /**
+             * Atk
+             * @description -1: a question mark on the card
+             */
             atk?: number | null;
             /** Def */
             def?: number | null;
@@ -7074,7 +7431,10 @@ export interface components {
             typeline?: string[] | null;
             /** Race */
             race?: string | null;
-            /** Atk */
+            /**
+             * Atk
+             * @description -1: a question mark on the card
+             */
             atk?: number | null;
             /** Def */
             def?: number | null;
@@ -7804,9 +8164,9 @@ export interface components {
             announced: number;
             /**
              * Left Out
-             * @description Not taken over by themselves, and no questions: nobody can decide them
+             * @description Not taken over and not asked about, see `GET /updates/catalog/left-out`
              */
-            left_out: components["schemas"]["LeftOut"][];
+            left_out: number;
             /** @description Last one that changed cards */
             last_update: components["schemas"]["CatalogUpdate"] | null;
             /** Languages */
@@ -8024,6 +8384,70 @@ export interface components {
              * @description Oldest first
              */
             points: components["schemas"]["ChartPoint"][];
+        };
+        /** CheckedBackup */
+        CheckedBackup: {
+            /**
+             * Mode
+             * @enum {string}
+             */
+            mode: "replace" | "merge";
+            /** Format Version */
+            format_version: number;
+            /** Bundle App Version */
+            bundle_app_version?: string | null;
+            /** Bundle Created At */
+            bundle_created_at?: string | null;
+            /**
+             * Include Images
+             * @default true
+             */
+            include_images: boolean;
+            /** Bundle Counts */
+            bundle_counts: {
+                [key: string]: number;
+            };
+            /** Current Counts */
+            current_counts: {
+                [key: string]: number;
+            };
+            /** Files */
+            files: number;
+            /** Bytes */
+            bytes: number;
+            /** Added */
+            added: {
+                [key: string]: number;
+            };
+            /** Unchanged */
+            unchanged: number;
+            /**
+             * Changed
+             * @description `replace`: by folder
+             * @default {}
+             */
+            changed: {
+                [key: string]: number;
+            };
+            /**
+             * Removed
+             * @description `replace`: by folder
+             * @default {}
+             */
+            removed: {
+                [key: string]: number;
+            };
+            /**
+             * Conflicts
+             * @description `merge`: these differ and stay as they are here
+             * @default []
+             */
+            conflicts: string[];
+            /**
+             * Dry Run
+             * @constant
+             */
+            dry_run: true;
         };
         /**
          * ClosedProduct
@@ -8756,7 +9180,10 @@ export interface components {
             typeline?: string[] | null;
             /** Race */
             race?: string | null;
-            /** Atk */
+            /**
+             * Atk
+             * @description -1: a question mark on the card
+             */
             atk?: number | null;
             /** Def */
             def?: number | null;
@@ -10634,6 +11061,49 @@ export interface components {
             /** Limit */
             limit: number | null;
         };
+        /** GoBack */
+        GoBack: {
+            /**
+             * Id
+             * @description Of the last restore, from `GET /backup/restored`
+             */
+            id: string;
+        };
+        /**
+         * GoodCopy
+         * @description The last good copy of the own changes, for a damaged ``overlay.json``.
+         */
+        GoodCopy: {
+            /**
+             * At
+             * @description Of the last change in it
+             */
+            at: string | null;
+            /**
+             * Missing
+             * @description Changes in the history that are not in it, at most 200
+             */
+            missing: number;
+            /**
+             * Cards
+             * @description Cards with own changes
+             */
+            cards: number;
+        } & {
+            [key: string]: unknown;
+        };
+        /** GoodCopyUsed */
+        GoodCopyUsed: {
+            /**
+             * Kept
+             * @description The damaged file, in data/db/
+             */
+            kept: string;
+            /** Used At */
+            used_at: string;
+        } & {
+            [key: string]: unknown;
+        };
         /** HandTraps */
         HandTraps: {
             /** Copies */
@@ -12010,6 +12480,10 @@ export interface components {
                 [key: string]: number;
             };
         };
+        /** LastRestore */
+        LastRestore: {
+            last?: components["schemas"]["RestoreResult"] | null;
+        };
         /** LatestPrice */
         LatestPrice: {
             /** Key */
@@ -12097,22 +12571,76 @@ export interface components {
         };
         /**
          * LeftOut
-         * @description A printing of a source that has something else where the rarity belongs, such as a number.
+         * @description Something the sources have and the catalog did not take over.
          */
         LeftOut: {
+            /**
+             * Why
+             * @description announced: not released yet. not_confirmed: a printing of a new card that the sources do not agree on, see `reason`. own_change: a value that was changed by hand and stays. no_rarity: the source has something else where the rarity belongs, such as a number
+             * @enum {string}
+             */
+            why: "announced" | "not_confirmed" | "own_change" | "no_rarity";
             /** Card Id */
-            card_id: number;
+            card_id: number | null;
             /** Name */
             name: string;
             /** Set Code */
-            set_code: string | null;
+            set_code?: string | null;
             /** Set Name */
-            set_name: string | null;
+            set_name?: string | null;
+            /** Rarity */
+            rarity?: string | null;
             /**
-             * Rarity
-             * @description What stands there
+             * Released
+             * @description Of an announced printing
              */
-            rarity: string | null;
+            released?: string | null;
+            /**
+             * Reason
+             * @description Text for people
+             */
+            reason?: string | null;
+            /**
+             * Language
+             * @description Of an own change
+             */
+            language?: string | null;
+            /**
+             * Field
+             * @description Of an own change
+             */
+            field?: string | null;
+            /**
+             * Current
+             * @description The own value
+             */
+            current?: string | number | boolean | (string | number | null)[] | null;
+            /**
+             * Proposed
+             * @description The value of the source
+             */
+            proposed?: string | number | boolean | (string | number | null)[] | null;
+        };
+        /** LeftOutFile */
+        LeftOutFile: {
+            /** Path */
+            path: string;
+            /** Reason */
+            reason: string;
+        };
+        /** LeftOutList */
+        LeftOutList: {
+            /** Items */
+            items: components["schemas"]["LeftOut"][];
+            /**
+             * Total
+             * @description With this `why`
+             */
+            total: number;
+            /** Counts */
+            counts: {
+                [key: string]: number;
+            };
         };
         /** LeftOutOut */
         LeftOutOut: {
@@ -12138,6 +12666,47 @@ export interface components {
             rarity: string;
             /** Reason */
             reason: string;
+        };
+        /** LegacyImport */
+        LegacyImport: {
+            /** Dry Run */
+            dry_run: boolean;
+            /**
+             * Ok
+             * @description Every line is accounted for
+             */
+            ok: boolean;
+            totals: components["schemas"]["LegacyTotals"];
+        } & {
+            [key: string]: unknown;
+        };
+        /**
+         * LegacyTotals
+         * @description Lines of the old change logs.
+         */
+        LegacyTotals: {
+            /** Files */
+            files: number;
+            /** Lines */
+            lines: number;
+            /** Converted */
+            converted: number;
+            /** Already Present */
+            already_present: number;
+            /**
+             * Superseded
+             * @description The history had them already, recorded by itself
+             */
+            superseded: number;
+            /** Blank */
+            blank: number;
+            /**
+             * Invalid
+             * @description Not readable
+             */
+            invalid: number;
+        } & {
+            [key: string]: unknown;
         };
         /** LineInput */
         LineInput: {
@@ -12504,6 +13073,8 @@ export interface components {
             has_database: boolean;
             /** Overlay Error */
             overlay_error: string | null;
+            /** @description Only with a damaged file. Null: there is none */
+            good_copy?: components["schemas"]["GoodCopy"] | null;
             /** Report Available */
             report_available: boolean;
             review?: components["schemas"]["ReviewCounts"] | null;
@@ -12724,6 +13295,56 @@ export interface components {
              * @enum {string}
              */
             player: "p1" | "p2";
+        };
+        /**
+         * OldEdit
+         * @description One card or printing of the old card database that was not as in the sources.
+         */
+        OldEdit: {
+            /**
+             * Kind
+             * @description missing_locally: fields that were empty and follow the source again. The last two only in reports of early versions
+             * @enum {string}
+             */
+            kind: "field_edits" | "custom_cards" | "variant_adds" | "variant_edits" | "missing_locally" | "variant_deletes" | "card_deletes";
+            /** Card Id */
+            card_id: number;
+            /** Name */
+            name: string | null;
+            /** Set Code */
+            set_code?: string | null;
+            /** Set Rarity */
+            set_rarity?: string | null;
+            /**
+             * Fields
+             * @description Of field_edits and missing_locally
+             * @default []
+             */
+            fields: components["schemas"]["OldEditField"][];
+            /**
+             * Is Kept
+             * @description field_edits: these own values are still in use
+             */
+            is_kept: boolean;
+        };
+        /** OldEditField */
+        OldEditField: {
+            /** Field */
+            field: string;
+            /** Mine */
+            mine: string | number | boolean | (string | number | null)[] | null;
+            /**
+             * Source
+             * @description Value of the source at that time
+             */
+            source: string | number | boolean | (string | number | null)[] | null;
+        };
+        /** OldEdits */
+        OldEdits: {
+            /** Language */
+            language: string;
+            /** Items */
+            items: components["schemas"]["OldEdit"][];
         };
         /** OldOrderOut */
         OldOrderOut: {
@@ -14986,9 +15607,14 @@ export interface components {
             corrected: number;
             /**
              * Waiting
-             * @description The answer is saved; its entries are corrected with the next check, which comes at once if it can
+             * @description The answer is saved; its entries are corrected with the next check
              */
             waiting: boolean;
+            /**
+             * Soon
+             * @description With waiting: the correction follows as soon as the running check has ended
+             */
+            soon: boolean;
             /**
              * Undo Id
              * @description For POST /updates/catalog/answers/{id}/undo
@@ -15327,6 +15953,112 @@ export interface components {
              * @description More copies become cards of their own
              */
             quantity?: number | null;
+        };
+        /**
+         * RestorePlan
+         * @description What a restore would do. The counts by folder count files.
+         */
+        RestorePlan: {
+            /**
+             * Mode
+             * @enum {string}
+             */
+            mode: "replace" | "merge";
+            /** Format Version */
+            format_version: number;
+            /** Bundle App Version */
+            bundle_app_version?: string | null;
+            /** Bundle Created At */
+            bundle_created_at?: string | null;
+            /**
+             * Include Images
+             * @default true
+             */
+            include_images: boolean;
+            /** Bundle Counts */
+            bundle_counts: {
+                [key: string]: number;
+            };
+            /** Current Counts */
+            current_counts: {
+                [key: string]: number;
+            };
+            /** Files */
+            files: number;
+            /** Bytes */
+            bytes: number;
+            /** Added */
+            added: {
+                [key: string]: number;
+            };
+            /** Unchanged */
+            unchanged: number;
+            /**
+             * Changed
+             * @description `replace`: by folder
+             * @default {}
+             */
+            changed: {
+                [key: string]: number;
+            };
+            /**
+             * Removed
+             * @description `replace`: by folder
+             * @default {}
+             */
+            removed: {
+                [key: string]: number;
+            };
+            /**
+             * Conflicts
+             * @description `merge`: these differ and stay as they are here
+             * @default []
+             */
+            conflicts: string[];
+        };
+        /** RestoreResult */
+        RestoreResult: {
+            /** Id */
+            id: string;
+            /** At */
+            at: string;
+            /**
+             * Mode
+             * @description `back`: went back to the data from before a restore
+             * @enum {string}
+             */
+            mode: "replace" | "merge" | "back";
+            /**
+             * Ok
+             * @description Every file of the backup is there with its size
+             */
+            ok: boolean;
+            /**
+             * Error
+             * @description Why it was not restored, or not completely
+             */
+            error?: string | null;
+            /**
+             * Files
+             * @description Restored files. Null: nothing was changed
+             */
+            files?: number | null;
+            /**
+             * Mismatched
+             * @default []
+             */
+            mismatched: string[];
+            /**
+             * Kept In
+             * @description The folder with the data from before, seen from the folder in which `data` is
+             */
+            kept_in?: string | null;
+            /**
+             * Can Go Back
+             * @description `POST /backup/go-back` can use this folder
+             * @default false
+             */
+            can_go_back: boolean;
         };
         /** Restored */
         Restored: {
@@ -17529,6 +18261,45 @@ export interface components {
              */
             sort?: string | null;
         };
+        /** SetListEntry */
+        SetListEntry: {
+            /** Code */
+            code: string;
+            /** Name */
+            name: string;
+            /**
+             * Id
+             * @description Tells sets with the same prefix apart; every route that takes a set code takes it too
+             */
+            id?: string | null;
+            /**
+             * Date
+             * @description Release date, as the source has it
+             */
+            date?: string | null;
+            /**
+             * Count
+             * @description Cards, as the source has it
+             */
+            count?: number | null;
+            /**
+             * Released
+             * @enum {string}
+             */
+            released: "yes" | "announced" | "unknown";
+            /**
+             * Kind
+             * @description Only what its name says
+             */
+            kind: ("booster" | "structure_deck" | "starter_deck" | "tin" | "special_edition" | "tournament" | "promotion") | null;
+            /**
+             * Picture
+             * @description Address on this server; null if no source has one
+             */
+            picture: string | null;
+        } & {
+            [key: string]: unknown;
+        };
         /** SetPhase */
         SetPhase: {
             /**
@@ -17610,6 +18381,11 @@ export interface components {
         SettingsResponse: {
             app: components["schemas"]["AppSettings"];
             scanner: components["schemas"]["ScannerSettings"];
+            /**
+             * Version
+             * @description Of OpenYuGi, if it is known
+             */
+            version?: string | null;
         };
         /** ShareOut */
         ShareOut: {
@@ -17622,6 +18398,67 @@ export interface components {
             amount: string;
             /** Lot Id */
             lot_id: string | null;
+        };
+        /** ShopProductList */
+        ShopProductList: {
+            /**
+             * Ready
+             * @description False: the updates have not stored a product list yet
+             */
+            ready: boolean;
+            /** Total */
+            total: number;
+            /** Items */
+            items: components["schemas"]["ShopProductOut"][];
+        };
+        /**
+         * ShopProductOut
+         * @description A product of the shops' lists. Its fields can be sent on to ``POST /sealed/products``.
+         */
+        ShopProductOut: {
+            /** Id */
+            id: string;
+            /** Name */
+            name: string;
+            /**
+             * Type
+             * @enum {string}
+             */
+            type: "booster_box" | "booster_pack" | "case" | "structure_deck" | "starter_deck" | "tin" | "special_edition" | "bundle" | "other";
+            /**
+             * Foreign
+             * @description A Korean, Japanese or other Asian edition
+             */
+            foreign: boolean;
+            /**
+             * External Ids
+             * @description `cardmarket` and `tcgplayer`: the numbers of the shops
+             */
+            external_ids: {
+                [key: string]: string;
+            };
+            /**
+             * Set Code
+             * @description Only if the name of the set is in the name of the product
+             */
+            set_code: string | null;
+            /** Set Name */
+            set_name: string | null;
+            /**
+             * Packs Per Box
+             * @description Only if the name says it
+             */
+            packs_per_box: number | null;
+            /**
+             * Boxes Per Case
+             * @description Only if the name says it
+             */
+            boxes_per_case: number | null;
+            /**
+             * Known As
+             * @description Id of the own product with the same number of a shop
+             */
+            known_as: string | null;
         };
         /** ShortTerm */
         ShortTerm: {
@@ -18307,6 +19144,14 @@ export interface components {
              */
             card: string;
         };
+        /** TakeOverIn */
+        TakeOverIn: {
+            /**
+             * Date
+             * @description From when it counts
+             */
+            date?: string | null;
+        };
         /** TakePacksInput */
         TakePacksInput: {
             /** Packs */
@@ -18916,6 +19761,64 @@ export interface components {
                 [key: string]: string;
             };
         };
+        /**
+         * WaitingBanList
+         * @description A download that was refused. Its source is asked again by itself; the owner can also take it over as it is.
+         */
+        WaitingBanList: {
+            /** Added */
+            added: number;
+            /** Removed */
+            removed: number;
+            /** Changed */
+            changed: number;
+            /** Cards */
+            cards: number;
+            /** Id */
+            id: string;
+            /** Family */
+            family: string;
+            /** Seen */
+            seen: string;
+            /** Date */
+            date: string | null;
+            /**
+             * Needs Date
+             * @description Taking it over needs the day from which it counts
+             */
+            needs_date: boolean;
+            /**
+             * Newest
+             * @description The day of the list that is used now. An earlier one is refused
+             */
+            newest: string | null;
+            /**
+             * Problem
+             * @description Text for people
+             */
+            problem: string;
+            /**
+             * Cards Before
+             * @description Of the newest list; null: there is none
+             */
+            cards_before: number | null;
+        };
+        /**
+         * WaitingGoBack
+         * @description OpenYuGi starts again and goes back to the data from before.
+         */
+        WaitingGoBack: {
+            /**
+             * Id
+             * @description `GET /backup/restored` has the result under this id
+             */
+            id: string;
+            /**
+             * Restarts
+             * @description False: OpenYuGi cannot start itself again here; somebody has to do it
+             */
+            restarts: boolean;
+        };
         /** WaitingImport */
         WaitingImport: {
             /** Id */
@@ -18942,6 +19845,33 @@ export interface components {
             problem?: string | null;
             /** Picture Url */
             picture_url: string;
+        };
+        /**
+         * WaitingRestore
+         * @description The backup is checked and is restored while OpenYuGi starts again. Until then every request is refused.
+         */
+        WaitingRestore: {
+            /**
+             * Dry Run
+             * @constant
+             */
+            dry_run: false;
+            /**
+             * Id
+             * @description `GET /backup/restored` has the result under this id
+             */
+            id: string;
+            /**
+             * Mode
+             * @enum {string}
+             */
+            mode: "replace" | "merge";
+            /**
+             * Restarts
+             * @description False: OpenYuGi cannot start itself again here; somebody has to do it
+             */
+            restarts: boolean;
+            plan: components["schemas"]["RestorePlan"];
         };
         /** WhoAmIResponse */
         WhoAmIResponse: {
@@ -19942,6 +20872,47 @@ export interface operations {
             };
         };
     };
+    list_kept_edits_api_v1_db_overlay_migration_kept_get: {
+        parameters: {
+            query?: {
+                /** @description Card database language */
+                language?: string;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["OldEdits"];
+                };
+            };
+            /** @description The request was refused */
+            "4XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description The server failed */
+            "5XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
     list_possible_deletions_api_v1_db_overlay_migration_possible_deletions_get: {
         parameters: {
             query?: {
@@ -20008,6 +20979,86 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["DeletionsChanged"];
+                };
+            };
+            /** @description The request was refused */
+            "4XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description The server failed */
+            "5XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
+    use_last_good_copy_api_v1_db_overlay_last_good_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["GoodCopyUsed"];
+                };
+            };
+            /** @description The request was refused */
+            "4XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description The server failed */
+            "5XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
+    undo_last_good_copy_api_v1_db_overlay_last_good_undo_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["GoodCopyUsed"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["GoodCopyUsed"];
                 };
             };
             /** @description The request was refused */
@@ -20982,6 +22033,12 @@ export interface operations {
                     file?: string;
                     /** @description Address of the picture on the internet */
                     link?: string;
+                    /**
+                     * Format: binary
+                     * @description Another file for the large view; or `large_link`
+                     */
+                    large_file?: string;
+                    large_link?: string;
                 };
             };
         };
@@ -22544,7 +23601,12 @@ export interface operations {
     };
     list_sets_api_v1_db_sets_get: {
         parameters: {
-            query?: never;
+            query?: {
+                /** @description Words of the name, or the beginning of the code */
+                q?: string;
+                released?: ("yes" | "announced" | "unknown") | null;
+                kind?: string | null;
+            };
             header?: never;
             path?: never;
             cookie?: never;
@@ -22557,9 +23619,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": {
-                        [key: string]: unknown;
-                    }[];
+                    "application/json": components["schemas"]["SetListEntry"][];
                 };
             };
             /** @description The request was refused */
@@ -31728,6 +32788,54 @@ export interface operations {
             };
         };
     };
+    find_products_api_v1_catalog_products_get: {
+        parameters: {
+            query?: {
+                /** @description Words, also only their beginning: name, set or set code */
+                q?: string;
+                /** @description Prefix such as AMDE */
+                set?: string | null;
+                type?: ("booster_box" | "booster_pack" | "case" | "structure_deck" | "starter_deck" | "tin" | "special_edition" | "bundle" | "other") | null;
+                offset?: number;
+                limit?: number;
+                /** @description If the ledger is damaged: answer with what comes before the damaged line. The header X-Ledger-Incomplete then names that line; figures are incomplete. */
+                allow_incomplete?: boolean;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ShopProductList"];
+                };
+            };
+            /** @description The request was refused */
+            "4XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description The server failed */
+            "5XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
     get_product_api_v1_sealed_products__product_id__get: {
         parameters: {
             query?: {
@@ -32984,6 +34092,48 @@ export interface operations {
             };
         };
     };
+    catalog_left_out_api_v1_updates_catalog_left_out_get: {
+        parameters: {
+            query?: {
+                why?: ("announced" | "not_confirmed" | "own_change" | "no_rarity") | null;
+                offset?: number;
+                limit?: number;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["LeftOutList"];
+                };
+            };
+            /** @description The request was refused */
+            "4XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description The server failed */
+            "5XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
     catalog_questions_api_v1_updates_catalog_questions_get: {
         parameters: {
             query?: {
@@ -33486,6 +34636,171 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["RepairUndo"];
+                };
+            };
+            /** @description The request was refused */
+            "4XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description The server failed */
+            "5XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
+    ban_list_updates_api_v1_updates_ban_lists_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["BanListUpdates"];
+                };
+            };
+            /** @description The request was refused */
+            "4XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description The server failed */
+            "5XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
+    ban_list_update_api_v1_updates_ban_lists__list_id__get: {
+        parameters: {
+            query?: {
+                offset?: number;
+                limit?: number;
+            };
+            header?: never;
+            path: {
+                list_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["BanListLines"];
+                };
+            };
+            /** @description The request was refused */
+            "4XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description The server failed */
+            "5XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
+    take_ban_list_over_api_v1_updates_ban_lists__list_id__take_over_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                list_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["TakeOverIn"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["BanListTaken"];
+                };
+            };
+            /** @description The request was refused */
+            "4XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description The server failed */
+            "5XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
+    undo_ban_list_api_v1_updates_ban_lists__list_id__undo_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                list_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["BanListUndone"];
                 };
             };
             /** @description The request was refused */
@@ -34034,6 +35349,47 @@ export interface operations {
             };
         };
     };
+    check_backup_api_v1_backup_check_get: {
+        parameters: {
+            query?: {
+                /** @description With the card image cache */
+                images?: boolean;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["BackupCheck"];
+                };
+            };
+            /** @description The request was refused */
+            "4XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description The server failed */
+            "5XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
     export_backup_api_v1_backup_export_get: {
         parameters: {
             query?: {
@@ -34102,9 +35458,87 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": {
-                        [key: string]: unknown;
-                    };
+                    "application/json": components["schemas"]["CheckedBackup"] | components["schemas"]["WaitingRestore"];
+                };
+            };
+            /** @description The request was refused */
+            "4XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description The server failed */
+            "5XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
+    last_restore_api_v1_backup_restored_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["LastRestore"];
+                };
+            };
+            /** @description The request was refused */
+            "4XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description The server failed */
+            "5XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
+    go_back_api_v1_backup_go_back_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["GoBack"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            202: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["WaitingGoBack"];
                 };
             };
             /** @description The request was refused */
@@ -34144,9 +35578,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": {
-                        [key: string]: unknown;
-                    };
+                    "application/json": components["schemas"]["LegacyImport"];
                 };
             };
             /** @description The request was refused */

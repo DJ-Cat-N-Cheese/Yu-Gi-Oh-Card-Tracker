@@ -6,9 +6,11 @@ import { type MouseEvent, useMemo, useState } from "react";
 import { messageOf } from "../../api/errors";
 import { cardAddress, cardPicture } from "../../data/addresses";
 import { useUndoEntry } from "../../data/lastUndo";
+import { overviewQuery } from "../../data/rowPicture";
 import { Button } from "../../ui/Button";
 import { Dialog } from "../../ui/Dialog";
 import { counted } from "../../ui/Figures";
+import { Icon } from "../../ui/Icon";
 import { LargePicture } from "../../ui/LargePicture";
 import { LoadingRows } from "../../ui/Loading";
 import { MenuButton } from "../../ui/Menu";
@@ -17,7 +19,7 @@ import { NotSavedNote } from "../../ui/NotSavedNote";
 import { Empty, Page } from "../../ui/Page";
 import { List, Row, Thumb } from "../../ui/Row";
 import { questionsQuery, repairQuery } from "./data";
-import { type Answers, type Choice, type Group, groupQuestions, type Question, withImages } from "./questions";
+import { type Answers, type Choice, type Group, groupQuestions, type Question, scanOf, someText, withImages } from "./questions";
 import { useAnswers } from "./useAnswers";
 
 const FIRST = 8;
@@ -52,7 +54,11 @@ export function Component() {
 
 function GroupOf({ group, onAnswer }: { group: Group; onAnswer: OnAnswer }) {
   const [count, setCount] = useState(FIRST);
-  const { id, title, reason, questions, all, none } = group;
+  const [ticked, setTicked] = useState<ReadonlySet<string>>(new Set());
+  const { id, title, reason, questions } = group;
+  const picked = new Set(questions.map((question) => question.id).filter((one) => ticked.has(one))); // answered ones are gone
+  const { all, none } = picked.size > 0 ? group.some(picked) : group;
+  const words = (label: string) => (picked.size > 0 ? someText(label, picked.size) : label);
   const heading = `questions-${id}`;
   const press = ({ label, send }: Choice) => {
     onAnswer(send, label);
@@ -67,13 +73,20 @@ function GroupOf({ group, onAnswer }: { group: Group; onAnswer: OnAnswer }) {
         </div>
         {questions.length > 1 && (
           <div className="updates-questions-all">
-            {all && <Button small onClick={() => press(all)}>{all.label}</Button>}
-            <Button small look="quiet" onClick={() => press(none)}>{none.label}</Button>
+            {all && <Button small onClick={() => press(all)}>{words(all.label)}</Button>}
+            <Button small look="quiet" onClick={() => press(none)}>{words(none.label)}</Button>
           </div>
         )}
       </div>
       <List label={title}>
-        {questions.slice(0, count).map((question) => <QuestionRow key={question.id} question={question} onAnswer={onAnswer} />)}
+        {questions.slice(0, count).map((question) => (
+          <QuestionRow
+            key={question.id}
+            question={question}
+            onAnswer={onAnswer}
+            tick={questions.length > 1 ? { checked: picked.has(question.id), onChange: (isOn) => setTicked(new Set(isOn ? [...picked, question.id] : [...picked].filter((one) => one !== question.id))) } : undefined}
+          />
+        ))}
       </List>
       {questions.length > count && <Button small wide look="quiet" onClick={() => setCount(count + MORE)}>Show {Math.min(MORE, questions.length - count)} more</Button>}
     </section>
@@ -87,10 +100,19 @@ function nextFocus(button: HTMLElement): void {
   setTimeout(() => (next?.isConnected ? next.querySelector<HTMLElement>(".updates-question-do button") : document.querySelector<HTMLElement>("h1"))?.focus({ preventScroll: true }));
 }
 
-function QuestionRow({ question, onAnswer }: { question: Question; onAnswer: OnAnswer }) {
+interface QuestionRowProps {
+  question: Question;
+  onAnswer: OnAnswer;
+  /** To answer several of a group together. */
+  tick: { checked: boolean; onChange: (checked: boolean) => void } | undefined;
+}
+
+function QuestionRow({ question, onAnswer, tick }: QuestionRowProps) {
   const { card, name, detail, texts, copies, reason, images, yes, no } = question;
   const [chosen, setChosen] = useState<readonly number[]>(images.length === 1 ? images : []);
   const [comparing, setComparing] = useState(false);
+  const [looking, setLooking] = useState(false);
+  const scan = scanOf(question, useQuery(overviewQuery).data?.scans ?? []);
   const answer = ({ label, send }: Choice) => (event: MouseEvent<HTMLElement>) => {
     nextFocus(event.currentTarget);
     onAnswer(images.length > 0 ? withImages(send, chosen) : send, label, name);
@@ -103,6 +125,7 @@ function QuestionRow({ question, onAnswer }: { question: Question; onAnswer: OnA
   );
   return (
     <Row
+      select={tick && { name: `Select ${name}${detail ? `, ${detail}` : ""}`, ...tick }}
       before={<Thumb picture={card === undefined ? undefined : cardPicture(card)} />}
       title={name}
       {...(card !== undefined && { to: cardAddress(card) })}
@@ -119,8 +142,18 @@ function QuestionRow({ question, onAnswer }: { question: Question; onAnswer: OnA
             </span>
           )}
           {images.length === 1 && <span className="updates-question-images"><img src={cardPicture(images[0]!)} alt="The new artwork" loading="lazy" /></span>}
+          {scan && <Button small look="quiet" onClick={() => setLooking(true)}><Icon name="camera" />Your card<span className="sr">, {name}</span></Button>}
           {texts && <Button small look="quiet" onClick={() => setComparing(true)}>Compare<span className="sr">, {name}</span></Button>}
           {buttons}
+          {scan && (
+            <Dialog open={looking} onClose={() => setLooking(false)} title={name} wide>
+              <p>{detail}</p>
+              <div className="updates-question-scan">
+                <figure><img src={`/api/v1/card-scans/${scan.scan_id}/picture?size=full`} alt={`Your card, ${scan.set_code}`} /><figcaption><Icon name="camera" /> Your card</figcaption></figure>
+                <figure><img src={cardPicture(card!, "large")} alt="From the catalog" /><figcaption>Catalog picture</figcaption></figure>
+              </div>
+            </Dialog>
+          )}
           {texts && (
             <Dialog open={comparing} onClose={() => setComparing(false)} title={name} wide>
               <div className="updates-question-texts">

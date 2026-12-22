@@ -55,6 +55,7 @@ LEDGER_SCOPE_TABLE = {
     ("PATCH", "/api/v1/imports/{import_id}/rows/{row_id}"): "write",
     ("POST", "/api/v1/imports/{import_id}/rows/batch"): "write",
     ("GET", "/api/v1/imports/{import_id}/rows/{row_id}/printings"): "read",
+    ("GET", "/api/v1/catalog/products"): "read",
     ("GET", "/api/v1/sealed/products"): "read",
     ("POST", "/api/v1/sealed/products"): "write",
     ("GET", "/api/v1/sealed/products/{product_id}"): "read",

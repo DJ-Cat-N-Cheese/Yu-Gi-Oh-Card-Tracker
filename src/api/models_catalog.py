@@ -3,7 +3,7 @@
 Further keys pass through (``extra="allow"``): scripts that read more than the web app keep what they had.
 """
 
-from typing import Dict, List, Literal, Optional
+from typing import Dict, List, Literal, Optional, Union
 
 from pydantic import BaseModel, ConfigDict, Field
 
@@ -65,12 +65,26 @@ class ReviewCounts(_Answer):
     total: int
 
 
+class GoodCopy(_Answer):
+    """The last good copy of the own changes, for a damaged ``overlay.json``."""
+
+    at: Optional[str] = Field(description="Of the last change in it")
+    missing: int = Field(description="Changes in the history that are not in it, at most 200")
+    cards: int = Field(description="Cards with own changes")
+
+
+class GoodCopyUsed(_Answer):
+    kept: str = Field(description="The damaged file, in data/db/")
+    used_at: str
+
+
 class MigrationStatus(_Answer):
     language: str
     status: str = Field(description="pending, deferred, failed or done")
     migrated_at: Optional[str]
     has_database: bool
     overlay_error: Optional[str]
+    good_copy: Optional[GoodCopy] = Field(None, description="Only with a damaged file. Null: there is none")
     report_available: bool
     review: Optional[ReviewCounts] = None
     last_error: Optional[str] = None
@@ -90,6 +104,30 @@ class PossibleDeletion(ReportPrinting):
     name: Optional[str]
     state: Literal["pending", "applied", "dismissed"] = "pending"
     printings: Optional[List[ReportPrinting]] = Field(None, description="Of a whole card")
+
+
+class OldEditField(BaseModel):
+    field: str
+    mine: Union[str, int, float, bool, List[Union[str, int, None]], None]
+    source: Union[str, int, float, bool, List[Union[str, int, None]], None] = Field(description="Value of the source at that time")
+
+
+class OldEdit(BaseModel):
+    """One card or printing of the old card database that was not as in the sources."""
+
+    kind: Literal["field_edits", "custom_cards", "variant_adds", "variant_edits", "missing_locally", "variant_deletes", "card_deletes"] = Field(
+        description="missing_locally: fields that were empty and follow the source again. The last two only in reports of early versions")
+    card_id: int
+    name: Optional[str]
+    set_code: Optional[str] = None
+    set_rarity: Optional[str] = None
+    fields: List[OldEditField] = Field([], description="Of field_edits and missing_locally")
+    is_kept: bool = Field(description="field_edits: these own values are still in use")
+
+
+class OldEdits(BaseModel):
+    language: str
+    items: List[OldEdit]
 
 
 class MigrationReview(BaseModel):

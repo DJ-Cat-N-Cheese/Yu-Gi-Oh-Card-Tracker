@@ -114,7 +114,22 @@ def test_a_set_whose_cards_were_changed_since_keeps_its_name(hand):
 
 def test_a_printing_that_a_collection_has_stays(hand):
     edit = hand.do("add printing")
-    hand.env.owned.printings.add(hand.printing(1, "ALP-EN050"))
+    hand.env.owned.printings.ids.add(hand.printing(1, "ALP-EN050"))
+    with pytest.raises(EditRefused, match="a collection has copies"):
+        run(hand.edits.undo(edit))
+
+
+def test_a_printing_stays_although_the_collection_has_another_id_for_it(hand):
+    from src.core.models import CollectionCard, CollectionEntry, CollectionVariant
+
+    edit = hand.do("add printing")
+    added = next(s for s in _view(hand.service)[1]["card_sets"] if s["set_code"] == "ALP-EN050")
+    for code, rarity, stays in (("ALP-EN051", added["set_rarity"], False), ("ALP-EN050", "Another Rare", False),
+                                ("alp-en050", added["set_rarity"].upper(), True)):
+        hand.env.owned.printings.names.clear()
+        hand.env.owned.printings.add(CollectionCard(card_id=1, name="First Dragon", variants=[
+            CollectionVariant(variant_id="made-by-the-page", set_code=code, rarity=rarity, entries=[CollectionEntry(quantity=1)])]))
+        assert hand.env.owned.printings.has(1, added) == stays and not hand.env.owned.printings.has(2, added)
     with pytest.raises(EditRefused, match="a collection has copies"):
         run(hand.edits.undo(edit))
 
@@ -216,7 +231,7 @@ def test_the_form_of_a_card_knows_what_was_changed(api, hand):
     _ok(api.delete(f"/api/v1/db/cards/1/variants/{vid}"))
     entry = _ok(api.get("/api/v1/db/cards/1/entry"))
     assert entry["fields"] == ["desc"] and entry["removed"] == [{"variant_id": vid, "set_code": "BET-001", "set_rarity": "Ultra Rare"}]
-    hand.env.owned.printings.add(hand.printing(1, "ALP-EN001"))
+    hand.env.owned.printings.ids.add(hand.printing(1, "ALP-EN001"))
     assert _ok(api.get("/api/v1/db/cards/1/entry"))["in_collections"] == [hand.printing(1, "ALP-EN001")]
     _ok(api.delete("/api/v1/db/cards/2"))
     assert _ok(api.get("/api/v1/db/cards/2/entry"))["card"] is None  # deleted by hand, but not unknown
@@ -279,6 +294,11 @@ def test_a_new_picture_is_kept_and_then_given_to_a_printing(api, hand, tmp_path,
     view = _view(hand.service)
     image_id = _ok(api.post("/api/v1/db/cards/1/pictures", files={"file": ("a.png", data.getvalue(), "image/png")}))["image_id"]
     assert len(list((tmp_path / "pictures").iterdir())) == 2 and _view(hand.service) == view
+    large = io.BytesIO()
+    Image.new("RGB", (900, 1300), "blue").save(large, "PNG")
+    both = _ok(api.post("/api/v1/db/cards/1/pictures", files={"file": ("a.png", data.getvalue(), "image/png"), "large_file": ("b.png", large.getvalue(), "image/png")}))
+    colours = {name: Image.open(tmp_path / "pictures" / name).convert("RGB").getpixel((5, 5)) for name in (f"{both['image_id']}.jpg", f"{both['image_id']}_high.jpg")}
+    assert [max("rgb", key=lambda c, value=value: value["rgb".index(c)]) for value in colours.values()] == ["r", "b"]
     _ok(api.patch(f"/api/v1/db/cards/1/variants/{hand.printing(1, 'BET-001')}", json={"image_id": image_id}))
     assert image_id in {s.get("card_image_id") for s in _view(hand.service)[1]["card_sets"]}
     assert api.post("/api/v1/db/cards/1/pictures", files={"file": ("a.png", b"no picture", "image/png")}).status_code == 422

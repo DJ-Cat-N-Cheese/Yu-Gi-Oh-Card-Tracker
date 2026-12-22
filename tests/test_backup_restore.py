@@ -7,7 +7,7 @@ from pathlib import Path
 
 import pytest
 
-from src.core import work_done
+from src.core import data_swap, waiting_restore, work_done
 from src.services import backup_service as bs
 
 
@@ -90,7 +90,7 @@ def test_export_then_restore_into_a_fresh_instance_reproduces_every_file(instanc
 
     fresh = tmp_path / "mac" / "data"
     report = bs.restore_bundle(str(bundle), str(fresh))
-    assert report["verified"] and report["restart_required"]
+    assert report["verified"]
     restored = _tree(fresh)
     original = _tree(instance)
     # Every bundled file is identical; the restore adds only history (legacy import, restore entry).
@@ -330,7 +330,9 @@ def api(instance, monkeypatch):
 
     from src.api import backup_routes
     from src.api.auth import Principal, get_principal
+    from src.api.errors import install_error_handlers
     from src.core.audit import AuditLog
+    from src.web.data_guard import DataGuard
 
     monkeypatch.setattr(backup_routes, "DATA_DIR", str(instance))
     monkeypatch.setattr(backup_routes, "audit", AuditLog(str(instance / "audit")))
@@ -338,12 +340,16 @@ def api(instance, monkeypatch):
     monkeypatch.setattr(backup_routes, "convert_legacy_history",
                         lambda data_dir, log, dry_run: __import__("src.services.legacy_history", fromlist=["x"])
                         .convert_legacy_history(data_dir, AuditLog(os.path.join(data_dir, "audit")), dry_run))
+    guard, restarts = DataGuard(), []
+    guard.can_restart(lambda: restarts.append(1))
+    monkeypatch.setattr(backup_routes, "data_guard", guard)
     app = FastAPI()
+    install_error_handlers(app)
     app.include_router(backup_routes.router)
     scope = {"value": "admin"}
     app.dependency_overrides[get_principal] = lambda: Principal(kind="api_key", name="k", scope=scope["value"])
     client = TestClient(app)
-    client.scope = scope
+    client.scope, client.restarts = scope, restarts
     return client
 
 
@@ -359,10 +365,27 @@ def test_api_export_download_and_restore_dry_run_then_restore(api, instance):
     assert plan.status_code == 200 and plan.json()["dry_run"] and plan.json()["removed"] == {"collections": 1}
     assert (instance / "collections" / "Extra.json").exists()
 
-    done = api.post("/api/v1/backup/restore", params={"dry_run": "false"}, content=body)
-    assert done.status_code == 200 and done.json()["verified"]
+    assert api.get("/api/v1/backup/restored").json() == {"last": None}
+    waiting = api.post("/api/v1/backup/restore", params={"dry_run": "false"}, content=body)
+    assert waiting.status_code == 202 and waiting.json()["restarts"] and waiting.json()["plan"]["removed"] == {"collections": 1}
+    assert api.restarts == [1] and (instance / "collections" / "Extra.json").exists()  # nothing changes under a running app
+    again = api.post("/api/v1/backup/restore", params={"dry_run": "false"}, content=body)
+    assert again.status_code == 503 and again.json()["code"] == "restarting"
+
+    waiting_restore.carry_out(str(instance))  # what the new process does first
+    last = api.get("/api/v1/backup/restored").json()["last"]
+    assert last["ok"] and last["id"] == waiting.json()["id"] and last["files"] > 5 and last["error"] is None
+    assert (instance.parent / last["kept_in"] / "collections" / "Extra.json").exists()
     assert not (instance / "collections" / "Extra.json").exists()
     assert (instance / "images" / "1.jpg").exists()  # bundle without images keeps the local cache
+
+
+def test_api_says_before_a_backup_what_it_leaves_out(api, instance, monkeypatch):
+    assert api.get("/api/v1/backup/check").json() == {"problems": [], "left_out": [], "photos": 0, "photo_bytes": 0}
+    _write(str(instance / "decks" / "what\\\\ever.ydk"), "#main")
+    monkeypatch.setattr(bs, "overlay_migration_problems", lambda *a, **k: ["de: not done"])
+    answer = api.get("/api/v1/backup/check", params={"images": "false"}).json()
+    assert answer["problems"] == ["de: not done"] and [one["path"] for one in answer["left_out"]] == ["decks/what\\\\ever.ydk"]
 
 
 def test_api_rejects_a_tampered_bundle_with_422(api, instance, tmp_path):
@@ -377,6 +400,8 @@ def test_api_rejects_a_tampered_bundle_with_422(api, instance, tmp_path):
 def test_api_backup_routes_need_admin(api):
     api.scope["value"] = "write"
     assert api.get("/api/v1/backup/export").status_code == 403
+    assert api.get("/api/v1/backup/check").status_code == 403
+    assert api.get("/api/v1/backup/restored").status_code == 403
     assert api.post("/api/v1/backup/restore", content=b"x").status_code == 403
     assert api.post("/api/v1/history/legacy-import").status_code == 403
 
@@ -612,3 +637,259 @@ def test_prices_and_attachments_are_copied_with_the_purchases(instance):
     assert "prices/daily_card_pricing.json" in together
     assert bs._belongs_together("prices/price_history.json") and bs._belongs_together("purchases/attachments/a.pdf")
     assert not [rel for rel in ("prices/raw/cardmarket/2026-12-20.json.gz", "prices/series/x/00.gz", "prices/current.json.gz") if bs._belongs_together(rel)]
+
+
+# --------------------------------------------------------------- restoring while the server starts again
+def _bundle(instance, tmp_path, name="b.zip"):
+    path = tmp_path / name
+    bs.export_bundle(str(path), str(instance), check_overlay=False)
+    return str(path)
+
+
+ACTOR = {"kind": "user", "name": "admin"}
+
+
+def test_every_restore_gives_the_data_a_new_name(instance, tmp_path):
+    names = [waiting_restore.name_of(str(instance))]
+    for mode in ("replace", "merge", "replace"):
+        bs.restore_bundle(_bundle(instance, tmp_path), str(instance), mode)
+        names.append(waiting_restore.name_of(str(instance)))
+    assert names[0] == "first" and len(set(names)) == 4
+    with zipfile.ZipFile(_bundle(instance, tmp_path)) as bundle:
+        assert "data/restored.json" not in bundle.namelist()
+
+
+def test_a_waiting_restore_that_fails_changes_nothing_and_says_why(instance, tmp_path, monkeypatch):
+    waiting_restore.put(_bundle(instance, tmp_path), str(instance), "replace", True, ACTOR)
+    before = _tree(instance)
+    monkeypatch.setattr(bs, "_keep_price_days", lambda *_: (_ for _ in ()).throw(OSError(28, "No space left on device")))
+    waiting_restore.carry_out(str(instance))
+    last = waiting_restore.result(str(instance))
+    assert not last["ok"] and last["error"] == "No space left on device" and last.get("files") is None
+    assert _tree(instance) == before and waiting_restore.name_of(str(instance)) == "first"
+    assert not os.path.exists(waiting_restore.folder_of(str(instance)))
+
+
+@pytest.mark.parametrize("mode", ["replace", "merge"])
+@pytest.mark.parametrize("volume", [False, True], ids=["folder", "volume"])
+@pytest.mark.parametrize("step", range(0, 75, 3))
+def test_a_restore_that_is_killed_is_done_by_the_next_start(instance, tmp_path, monkeypatch, mode, step, volume):
+    """Stopped before any one of its moves of files and folders, as by a power cut."""
+    is_volume = data_swap.is_volume
+
+    def as_volume():
+        monkeypatch.setattr(data_swap, "is_volume", lambda path: volume or is_volume(path))
+
+    class Killed(BaseException):
+        pass
+
+    bundle = _bundle(instance, tmp_path)
+    wanted = {rel: content for rel, content in _tree(instance).items() if not rel.startswith("audit/")}
+    os.remove(instance / "collections" / "Main.json")
+    os.remove(instance / "banlists" / "TCG.json")
+    as_volume()
+    old = {rel: content for rel, content in _tree(instance).items() if not rel.startswith(("images/", ".nicegui/", "backups/"))}
+    waiting_restore.put(bundle, str(instance), mode, False, ACTOR)
+    moves, real = [], os.replace
+
+    def replace(source, target):
+        if volume:  # nothing can be moved out of a volume or into it
+            assert os.path.commonpath([source, instance]) == os.path.commonpath([target, instance]) == str(instance)
+        moves.append(target)
+        if len(moves) == step + 1:
+            raise Killed
+        real(source, target)
+
+    monkeypatch.setattr(os, "replace", replace)
+    # A killed process cleans nothing up.
+    monkeypatch.setattr(bs.shutil, "rmtree", lambda *a, **k: None)
+    monkeypatch.setattr(bs.tempfile.TemporaryDirectory, "cleanup", lambda self: None)
+    try:
+        waiting_restore.carry_out(str(instance))
+    except Killed:
+        pass
+    monkeypatch.undo()
+    as_volume()
+    waiting_restore.carry_out(str(instance))
+    assert {rel: content for rel, content in _tree(instance).items() if rel in wanted} == wanted
+    assert (instance / ".storage_secret").read_text() == "S" * 64 and (instance / "images" / "1.jpg").exists()
+    last = waiting_restore.result(str(instance))
+    assert last["ok"] and last["files"] is not None
+    if mode == "replace":  # the page names the folder that really has the data from before
+        kept = _tree(instance.parent / last["kept_in"])
+        assert {rel: content for rel, content in kept.items() if not rel.startswith(("images/", ".nicegui/", "backups/"))} == old
+    left = [what for what in data_swap.left(str(instance)) if not what.startswith("before-")]
+    assert left == ["restore.lock"] and not waiting_restore._to_do(str(instance))
+
+
+def test_only_one_restore_at_a_time(instance, tmp_path):
+    waiting_restore.put(_bundle(instance, tmp_path), str(instance), "merge", False, ACTOR)
+    with pytest.raises(waiting_restore.Busy):
+        waiting_restore.put(_bundle(instance, tmp_path, "c.zip"), str(instance), "replace", False, ACTOR)
+    waiting_restore.carry_out(str(instance))
+    assert waiting_restore.result(str(instance))["mode"] == "merge"
+
+
+@pytest.mark.parametrize("volume", [False, True], ids=["folder", "volume"])
+@pytest.mark.parametrize("step", range(0, 24, 2))
+def test_a_swap_that_is_refused_changes_nothing(instance, tmp_path, monkeypatch, volume, step):
+    """A folder that cannot be moved, for example because a program of Windows has it open."""
+    monkeypatch.setattr(data_swap, "is_volume", lambda path: volume)
+    old = _tree(instance)
+    waiting_restore.put(_bundle(instance, tmp_path), str(instance), "replace", False, ACTOR)
+    moves, real, forward = [], os.replace, data_swap._forward
+
+    def replace(source, target):
+        moves.append(target)
+        if len(moves) == step + 1:
+            raise PermissionError(13, "In use")
+        real(source, target)
+
+    def refused(*args):
+        monkeypatch.setattr(os, "replace", replace)
+        forward(*args)
+
+    monkeypatch.setattr(data_swap, "_forward", refused)
+    waiting_restore.carry_out(str(instance))
+    monkeypatch.setattr(os, "replace", real)
+    last = waiting_restore.result(str(instance))
+    now = {rel: content for rel, content in _tree(instance).items() if not rel.startswith((".restore/", "backups/"))}
+    if last["ok"]:
+        assert (instance.parent / last["kept_in"]).is_dir()
+    else:
+        assert last["error"] == "In use" and last.get("kept_in") is None and last.get("files") is None and now == old
+
+
+def test_a_restore_that_always_ends_the_process_is_given_up(instance, tmp_path):
+    waiting_restore.put(_bundle(instance, tmp_path), str(instance), "replace", True, ACTOR)
+    how = os.path.join(waiting_restore.folder_of(str(instance)), waiting_restore.HOW)
+    waiting_restore._write(how, {**waiting_restore._read(how), "tries": waiting_restore.MOST_TRIES})
+    waiting_restore.carry_out(str(instance))
+    assert "stopped each time" in waiting_restore.result(str(instance))["error"]
+    assert not os.path.exists(waiting_restore.folder_of(str(instance)))
+
+
+def _photo(data, item):
+    folder = data / "review_queue.json.frames"
+    folder.mkdir(mode=0o700, exist_ok=True)
+    (folder / f"{item}.jpg").write_bytes(b"\xff\xd8" + item.encode())
+
+
+@pytest.mark.parametrize("volume", [False, True], ids=["folder", "volume"])
+def test_open_cards_keep_their_photos(instance, tmp_path, monkeypatch, volume):
+    monkeypatch.setattr(data_swap, "is_volume", lambda path: volume)
+    first, second, other = "a" * 12, "b" * 12, "c" * 12
+    _write(str(instance / "review_queue.json"), json.dumps([{"id": first}, {"id": second}]))
+    _photo(instance, first)
+    bundle = _bundle(instance, tmp_path)  # as from an older version: one photo is missing
+    _photo(instance, second)
+    _photo(instance, other)
+    (instance / "review_queue.json").write_text("[]")
+    bs.restore_bundle(bundle, str(instance))
+    folder = instance / "review_queue.json.frames"
+    assert sorted(os.listdir(folder)) == [f"{first}.jpg", f"{second}.jpg"]
+    if os.name != "nt":
+        assert folder.stat().st_mode & 0o077 == 0 and all(path.stat().st_mode & 0o077 == 0 for path in folder.iterdir())
+
+
+def test_a_backup_says_how_much_the_photos_of_open_cards_are(api, instance):
+    _write(str(instance / "review_queue.json"), json.dumps({"items": [
+        {"id": "a" * 12, "status": "pending"}, {"id": "b" * 12, "status": "resolved", "resolution": {"committed": True}}]}))
+    _photo(instance, "a" * 12)
+    _photo(instance, "b" * 12)
+    answer = api.get("/api/v1/backup/check").json()
+    assert (answer["photos"], answer["photo_bytes"]) == (1, 14)
+
+
+def test_damaged_bytes_in_a_backup_are_a_reason_and_no_server_error(api, instance, tmp_path):
+    _write(str(instance / "decks" / "Long.ydk"), "\n".join(str(number * 7919) for number in range(20000)))
+    raw = bytearray(Path(_bundle(instance, tmp_path)).read_bytes())
+    at = raw.index(b"data/decks/Long.ydk") + 2000
+    raw[at:at + 40] = bytes(40)
+    answer = api.post("/api/v1/backup/restore", content=bytes(raw))
+    assert answer.status_code == 422 and "is damaged: decks/Long.ydk" in answer.json()["detail"]
+
+
+def test_of_four_restores_at_once_one_is_taken(api, instance, tmp_path):
+    from concurrent.futures import ThreadPoolExecutor
+
+    body = Path(_bundle(instance, tmp_path)).read_bytes()
+    with ThreadPoolExecutor(4) as pool:
+        answers = list(pool.map(lambda _: api.post("/api/v1/backup/restore", params={"dry_run": "false"}, content=body), range(4)))
+    assert sorted(answer.status_code for answer in answers) == [202, 503, 503, 503]
+    waiting_restore.carry_out(str(instance))
+    assert api.get("/api/v1/backup/restored").json()["last"]["id"] == next(a.json()["id"] for a in answers if a.status_code == 202)
+
+
+@pytest.mark.parametrize("volume", [False, True], ids=["folder", "volume"])
+@pytest.mark.parametrize("images", [False, True], ids=["without pictures", "with pictures"])
+def test_the_data_from_before_a_restore_comes_back_in_the_same_way(api, instance, tmp_path, monkeypatch, volume, images):
+    monkeypatch.setattr(data_swap, "is_volume", lambda path: volume)
+    guard = __import__("src.api.backup_routes", fromlist=["x"]).data_guard
+    path = tmp_path / "b.zip"
+    bs.export_bundle(str(path), str(instance), include_images=images, check_overlay=False)
+    _write(str(instance / "collections" / "Later.json"), _collection([(9, 9)]))
+    _write(str(instance / "images" / "2.jpg"), b"\xff\xd8two", "wb")
+    before = {rel: content for rel, content in _tree(instance).items() if not rel.startswith("audit/")}
+
+    def restart():
+        waiting_restore.carry_out(str(instance))
+        monkeypatch.setattr(guard, "closed", False)
+        return api.get("/api/v1/backup/restored").json()["last"]
+
+    def now():
+        return {rel: content for rel, content in _tree(instance).items() if not rel.startswith("audit/")}
+
+    api.post("/api/v1/backup/restore", params={"dry_run": "false", "legacy": "false"}, content=path.read_bytes())
+    last = restart()
+    restored = now()
+    assert last["ok"] and last["can_go_back"] and "collections/Later.json" not in restored
+    (instance / "sessions.json").write_text("signed in since")
+
+    assert api.post("/api/v1/backup/go-back", json={"id": "other"}).status_code == 409
+    waiting = api.post("/api/v1/backup/go-back", json={"id": last["id"]})
+    assert waiting.status_code == 202 and waiting.json()["restarts"]
+    assert api.post("/api/v1/backup/go-back", json={"id": last["id"]}).status_code == 503
+    back = restart()
+    assert back["ok"] and back["mode"] == "back" and back["id"] == waiting.json()["id"] and back["can_go_back"]
+    assert now() == before and (instance / "sessions.json").read_text() == "signed in since"
+    assert (instance / ".storage_secret").read_text() == "S" * 64 and (instance / "backups" / "old.zip").exists()
+
+    api.post("/api/v1/backup/go-back", json={"id": back["id"]})  # and forward again
+    assert restart()["ok"] and now() == {**restored, **({} if images else {"images/2.jpg": before["images/2.jpg"]})}
+    api.scope["value"] = "write"
+    assert api.post("/api/v1/backup/go-back", json={"id": "x"}).status_code == 403
+
+
+@pytest.mark.parametrize("volume", [False, True], ids=["folder", "volume"])
+@pytest.mark.parametrize("step", range(0, 30, 2))
+def test_going_back_that_is_refused_or_killed_loses_nothing(instance, tmp_path, monkeypatch, volume, step):
+    class Killed(BaseException):
+        pass
+
+    is_volume = data_swap.is_volume
+    monkeypatch.setattr(data_swap, "is_volume", lambda path: volume or is_volume(path))
+    bundle = _bundle(instance, tmp_path)
+    _write(str(instance / "collections" / "Later.json"), _collection([(9, 9)]))
+    before = {rel: content for rel, content in _tree(instance).items() if not rel.startswith("audit/")}
+    kept = data_swap.shown(str(instance), bs.restore_bundle(bundle, str(instance), convert_legacy=False)["pre_restore_backup"])
+    waiting_restore.put(kept, str(instance), "back", False, ACTOR)
+    moves, real = [], os.replace
+
+    def replace(source, target):
+        moves.append(target)
+        if len(moves) == step + 1:
+            raise Killed
+        real(source, target)
+
+    with monkeypatch.context() as patch:
+        patch.setattr(os, "replace", replace)
+        patch.setattr(bs.shutil, "rmtree", lambda *a, **k: None)
+        try:
+            waiting_restore.carry_out(str(instance))
+        except Killed:
+            pass
+    waiting_restore.carry_out(str(instance))
+    last = waiting_restore.result(str(instance))
+    assert last["ok"] and {rel: content for rel, content in _tree(instance).items() if not rel.startswith("audit/")} == before
+    assert not (instance.parent / last["kept_in"] / "collections" / "Later.json").exists()

@@ -226,6 +226,7 @@ PRE_571_ROUTES = {  # covered by tests/test_api_keys.py since #581
 SCAN = "0" * 32
 ROUTES = [  # (method, path, minimum scope)
     ("GET", "/api/v1/home", "read"),
+    ("GET", "/api/v1/catalog/products", "read"),
     ("GET", "/api/v1/collections/main.json/added", "read"),
     ("GET", "/api/v1/add/decks", "read"),
     ("GET", "/api/v1/add/decks/cards", "read"),
@@ -348,6 +349,7 @@ ROUTES = [  # (method, path, minimum scope)
     ("GET", "/api/v1/updates/prices", "read"),
     ("GET", "/api/v1/updates/catalog", "read"),
     ("GET", "/api/v1/updates/catalog/questions", "read"),
+    ("GET", "/api/v1/updates/catalog/left-out", "read"),
     ("POST", "/api/v1/updates/catalog/questions", "admin"),
     ("GET", "/api/v1/updates/catalog/announced", "read"),
     ("GET", "/api/v1/updates/catalog/doubts", "read"),
@@ -360,6 +362,10 @@ ROUTES = [  # (method, path, minimum scope)
     ("GET", "/api/v1/updates/catalog/repairs", "read"),
     ("GET", "/api/v1/updates/catalog/repairs/{repair_id}", "read"),
     ("POST", "/api/v1/updates/catalog/repairs/{repair_id}/undo", "admin"),
+    ("GET", "/api/v1/updates/ban-lists", "read"),
+    ("GET", "/api/v1/updates/ban-lists/{list_id}", "read"),
+    ("POST", "/api/v1/updates/ban-lists/{list_id}/take-over", "admin"),
+    ("POST", "/api/v1/updates/ban-lists/{list_id}/undo", "admin"),
     ("PATCH", "/api/v1/updates", "admin"),
     ("POST", "/api/v1/updates/run", "admin"),
     ("GET", "/api/v1/jobs", "read"),

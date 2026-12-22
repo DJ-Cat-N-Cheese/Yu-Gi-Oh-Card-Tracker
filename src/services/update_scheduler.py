@@ -54,6 +54,7 @@ class Job:
     run: Callable[[Progress], Awaitable[Optional[Dict[str, Any]]]]
     due: Optional[Callable[[datetime, Optional[datetime]], bool]] = None  # a finer rule than ``every``
     setting: Optional[str] = None  # a switch of its own in the settings
+    also: Tuple[str, ...] = ()  # further sources it asks; without them it does the rest
 
 
 class UpdateScheduler:
@@ -109,7 +110,7 @@ class UpdateScheduler:
     def status(self) -> Dict[str, Any]:
         """Everything the settings page and the API show."""
         settings, state, sources = self.settings.get(), self._state(), self.store.status()
-        moment, used = self.clock(), {job.source for job in self.jobs.values()}
+        moment, used = self.clock(), {source for job in self.jobs.values() for source in (job.source, *job.also)}
         jobs = []
         for job in self.jobs.values():
             entry = state.get(job.key) or {}
@@ -135,9 +136,9 @@ class UpdateScheduler:
 
     # running -------------------------------------------------------------
 
-    def run_now(self, keys: Optional[Sequence[str]] = None) -> List[str]:
+    def run_now(self, keys: Optional[Sequence[str]] = None, again: bool = False) -> List[str]:
         """Queue jobs (default: all whose source is on). Works also while automatic updates are off in the settings,
-        but not while the environment forbids them."""
+        but not while the environment forbids them. ``again``: one that runs at the moment runs once more afterwards."""
         if switched_off():
             raise UpdatesOff(f"Updates are switched off by {SCHEDULER_OFF_ENV} in the environment of the app")
         unknown = [k for k in keys or [] if k not in self.jobs]
@@ -148,7 +149,7 @@ class UpdateScheduler:
         if keys and set(chosen) != set(keys):
             raise ValueError("This job or its source is switched off")
         for key in chosen:
-            if key not in self.queue and key != self.running:
+            if key not in self.queue and (again or key != self.running):
                 self.queue.append(key)
         if self._task is None:
             self._launch(delay=False)

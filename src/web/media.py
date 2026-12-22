@@ -117,6 +117,13 @@ async def card_picture(request: Request, image_id: int = Path(..., ge=1, lt=10 *
     return await _send(request, path, v, "image/jpeg")
 
 
+@router.get("/card-back")
+async def card_back(request: Request, v: Optional[str] = None) -> Response:
+    """The back of every card. ``404`` as long as it could not be fetched; pages then draw a plain one."""
+    path = await missing_pictures.fetch("card-back", image_manager.ensure_card_back)
+    return await _send(request, path, v, "image/jpeg")
+
+
 @router.get("/sets/{code}")
 async def set_picture(request: Request, code: str = Path(..., pattern=r"^[A-Za-z0-9_-]{1,24}$"),
                       v: Optional[str] = None) -> Response:

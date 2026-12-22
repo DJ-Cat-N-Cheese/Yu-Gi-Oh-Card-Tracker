@@ -39,3 +39,5 @@
 .catalog-missing { color: var(--bad); font-size: var(--t-small); }
 .catalog-text { white-space: pre-line; max-height: 9em; overflow-y: auto; }
 .catalog-deletions { max-height: 46vh; overflow-y: auto; }
+.catalog-kept { padding-top: var(--s5); }
+.catalog-kept .row small { white-space: normal; }

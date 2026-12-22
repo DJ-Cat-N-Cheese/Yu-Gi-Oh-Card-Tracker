@@ -20,6 +20,7 @@ orjson
 rapidfuzz
 beautifulsoup4
 werkzeug>=3.1,<4
+py7zr==1.1.4
 pytest
 pytest-asyncio
 mcp>=2.3,<3  # MCP server tests (same pin as requirements-mcp.txt)

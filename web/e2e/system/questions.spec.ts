@@ -1,6 +1,7 @@
 import { expect, type Page } from "@playwright/test";
 
 import { test } from "../quiet";
+import { addScan } from "../card/helpers";
 import { expectAccessible, expectNoSidewaysScroll, later, openSignedIn, signIn } from "../app/helpers";
 
 declare const process: { pid: number; env: Record<string, string | undefined> }; // no Node types are installed
@@ -139,14 +140,50 @@ test("one answer for a whole group, and its Undo", async ({ page }) => {
 
 test("an answer that has to wait for a check says so, and its question is gone", async ({ page }) => {
   let answered = false;
-  const entry = { id: "own", card_id: 1002, name: "Lantern Oracle", copies: 2, reason: "the list of this set has another rarity", language: null, field: null, current: { set_code: "DS12-EN002", rarity: "Common" }, proposed: null, options: [{ set_code: "DS12-EN002", rarity: "Short Print" }] };
+  const entry = { id: "own", card_id: 1002, name: "Lantern Oracle", copies: 2, reason: "the list of this set has another rarity", language: null, field: null, current: { set_code: "DS12-EN002", rarity: "Super Rare" }, proposed: null, options: [{ set_code: "DS12-EN002", rarity: "Short Print" }] };
   await page.route("**/api/v1/updates/catalog/repair", (route) => route.fulfill({ json: { last: null, groups: answered ? [] : [{ topic: "stock", title: "Common or Short Print", copies: 2, entries: [entry] }] } }));
   await page.route("**/api/v1/updates/catalog/repair/answers", (route) => {
     answered = true;
-    return route.fulfill({ json: { answered: 1, corrected: 0, waiting: true, undo_id: "ca-1", skipped: [] } });
+    return route.fulfill({ json: { answered: 1, corrected: 0, waiting: true, soon: true, undo_id: "ca-1", skipped: [] } });
   });
   await open(page);
   await page.getByRole("region", { name: "Common or Short Print" }).getByRole("button", { name: /^Short Print/ }).click();
-  await expect(page.getByText("Saved. Corrected with the next check", { exact: true })).toBeVisible();
+  await expect(page.getByText("Saved. Corrected right after this check", { exact: true })).toBeVisible();
   await expect(page.getByRole("region", { name: "Common or Short Print" })).toHaveCount(0);
+});
+
+test("a question about an owned printing shows the own photo beside the catalog picture", async ({ page }) => {
+  await signIn(page);
+  await page.goto("/updates/questions");
+  await addScan(page, { card_id: 1002, colour: "#386", set_code: "DS12-EN002", rarity: "Super Rare" });
+  const entry = { id: "own", card_id: 1002, name: "Lantern Oracle", copies: 2, reason: "the list of this set has another rarity", language: null, field: null, current: { set_code: "DS12-EN002", rarity: "Super Rare" }, proposed: null, options: [{ set_code: "DS12-EN002", rarity: "Short Print" }] };
+  await page.route("**/api/v1/updates/catalog/repair", (route) => route.fulfill({ json: { last: null, groups: [{ topic: "stock", title: "Common or Short Print", copies: 2, entries: [entry, { ...entry, id: "two", card_id: 1003, name: "Iron Golem", current: { set_code: "DS12-EN003", rarity: "Common" } }] }] } }));
+  await open(page);
+  const region = page.getByRole("region", { name: "Common or Short Print" });
+  await expect(region.getByRole("button", { name: /^Your card/ })).toHaveCount(1);
+  await region.getByRole("button", { name: /^Your card ?, Lantern Oracle$/ }).click();
+  const window = page.getByRole("dialog", { name: "Lantern Oracle" });
+  await expect(window.getByRole("img", { name: "Your card, DS12-EN002" })).toBeVisible();
+  await expect(window.getByRole("img", { name: "From the catalog" })).toBeVisible();
+  await expectNoSidewaysScroll(page);
+  await expectAccessible(page, "[role=dialog]");
+  await shot(page, "questions-scan");
+});
+
+test("ticked questions are answered together, and one Undo asks them again", async ({ page }) => {
+  const name = await ask(page, "printing,printing,printing");
+  await open(page);
+  for (const at of [1, 3]) await row(page, `${name} ${at}`).getByRole("checkbox").check();
+  await expectNoSidewaysScroll(page);
+  await expectAccessible(page);
+  await shot(page, "questions-ticked");
+  await expect(page.getByRole("button", { name: "Add 2", exact: true })).toBeVisible();
+  await page.getByRole("button", { name: "Leave out 2", exact: true }).click();
+  await expect(row(page, `${name} 1`)).toHaveCount(0);
+  await expect(row(page, `${name} 3`)).toHaveCount(0);
+  await expect(row(page, `${name} 2`)).toBeVisible();
+  await expect(page.getByText("Left out 2", { exact: true })).toBeVisible();
+  await undo(page).first().click();
+  await expect(row(page, `${name} 1`)).toBeVisible();
+  await expect(row(page, `${name} 3`)).toBeVisible();
 });

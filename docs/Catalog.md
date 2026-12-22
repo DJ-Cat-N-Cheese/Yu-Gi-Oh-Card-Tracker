@@ -324,13 +324,19 @@ delete the other variant first.
 
 ## Damaged overlay file
 
-Every save also writes `data/db/overlay.last-good.json`. If `overlay.json` cannot be read
+Every save also writes `data/db/overlay.last-good.json`, and so does the first reading of a file that came another way
+(with a backup, or changed by hand). If `overlay.json` cannot be read
 or validated, loading uses the last good copy and the DB Editor and
 `GET /api/v1/db/overlay/summary` (`overlay_error`) report the problem; one entry that
 cannot be applied is skipped and logged. A **refresh is refused** (history entry
 `catalog` / `refresh_failed`, API `409`) until the file is fixed or restored, so local
 edits are never dropped silently. `PUT /api/v1/db/overlay` validates a document and
 applies it to copies of the loaded databases before replacing the file.
+
+The pages Updates and Card catalog then offer **Use the last good copy**, with its date and the number of later changes
+in the history that are not in it. The damaged file stays as `data/db/overlay.damaged-<time>.json`. API (admin):
+`POST /api/v1/db/overlay/last-good`, and `POST /api/v1/db/overlay/last-good/undo` with its answer, as long as no own
+change was made since.
 
 ## One-time migration
 

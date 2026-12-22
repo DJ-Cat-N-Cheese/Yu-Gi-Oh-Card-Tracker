@@ -58,6 +58,11 @@ def test_an_update_its_questions_and_the_way_back(api):
 
     status = api.get("/api/v1/updates/catalog").json()
     assert (status["questions"], status["last_update"]["counts"]["printings"], status["languages"]) == (2, 1, ["en"])
+    env.store.save_left_out("en", [{"why": "own_change", "card_id": 1, "name": "A", "language": "en", "field": "atk", "current": 1, "proposed": 2},
+                                   {"card_id": 3, "name": "B", "set_code": "EPS-EN003", "set_name": "E", "rarity": "2"}])
+    left = api.get("/api/v1/updates/catalog/left-out?why=own_change").json()
+    assert left["counts"] == {"own_change": 1, "no_rarity": 1} and left["total"] == 1 and left["items"][0]["proposed"] == 2
+    assert api.get("/api/v1/updates/catalog").json()["left_out"] == 2
     found = api.get("/api/v1/updates/catalog/questions").json()
     assert found["kinds"] == {"printing": 2} and api.get("/api/v1/updates/catalog/questions?kind=field").json()["total"] == 0
     ids = {q["set_code"]: q["id"] for q in found["items"]}

@@ -1,6 +1,7 @@
 import type { Client } from "openapi-fetch";
 
 import { isGatewayFailure, reportConnectionLost } from "./connection";
+import { DATA_HEADER, dataHeader, isSameData } from "./dataName";
 import { ApiError, ConnectionError } from "./errors";
 import type { paths } from "./schema";
 
@@ -20,6 +21,7 @@ async function trackedFetch(request: Request): Promise<Response> {
     reportConnectionLost();
     throw new ConnectionError();
   }
+  if (!isSameData(response.headers.get(DATA_HEADER))) return new Promise(() => {}); // the page is being loaded anew
   return response;
 }
 
@@ -60,7 +62,7 @@ export function addressOf(template: string, { path = {}, query = {} }: { path?: 
 }
 
 const send = (method: string) => async (template: string, { params, body, headers, signal = null, keepalive = false }: Call = {}): Promise<Answer<unknown>> => {
-  const all = new Headers({ ...CLIENT_HEADERS, ...(params?.header as Record<string, string> | undefined) });
+  const all = new Headers({ ...CLIENT_HEADERS, ...dataHeader(), ...(params?.header as Record<string, string> | undefined) });
   new Headers(headers).forEach((value, name) => all.set(name, value));
   const isForm = body instanceof FormData; // the browser says itself what it is
   if (body !== undefined && !isForm) all.set("Content-Type", "application/json");

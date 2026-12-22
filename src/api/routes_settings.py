@@ -8,7 +8,8 @@ change in the history.
 
 from __future__ import annotations
 
-from typing import Any, Dict
+from functools import lru_cache
+from typing import Any, Dict, Optional
 
 from fastapi import Depends
 
@@ -24,6 +25,7 @@ from src.api.models import (
 from src.core import config as app_config_module
 from src.core import config_manager as scanner_config_module
 from src.core.file_locks import lock_for
+from src.services.backup_service import app_version
 
 router = make_router("settings")
 router.dependencies.append(Depends(require_scope("admin")))
@@ -69,8 +71,14 @@ def _scanner_valid(key: str, value: Any) -> bool:
         return False
 
 
+@lru_cache
+def _version() -> Optional[str]:
+    version = app_version()
+    return None if version == "unknown" else version
+
+
 def _settings() -> SettingsResponse:
-    return SettingsResponse(app=_app_settings(), scanner=_scanner_settings())
+    return SettingsResponse(app=_app_settings(), scanner=_scanner_settings(), version=_version())
 
 
 @router.get("/settings", response_model=SettingsResponse)

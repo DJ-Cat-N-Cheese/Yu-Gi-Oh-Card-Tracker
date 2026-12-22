@@ -49,7 +49,7 @@ The tool name prefix says the area. Tools marked **destructive** say `DESTRUCTIV
 | Prices | `prices_record` (cite the source and `source_url`), `prices_query`, `prices_value` (combined value of a printing or sealed product, and the products behind it) | write / read |
 | Purchases | `purchases_record`, `purchases_list` | write / read |
 | Ledger | `ledger_list`, `ledger_record` (purchase, sale, expense, adjustment; a sale can take its cards out of the collection), `ledger_correct` (destructive: replaces the entry), `ledger_remove` (destructive), `ledger_receive`, `ledger_results` (profit and loss), `ledger_get` (one entry or one item), `ledger_check` (does it add up, what waits), `ledger_decide`, `ledger_opening_amount`, `ledger_old_data` (orders and sealed stock of an older OpenYuGi) | write / read |
-| Sealed products | `sealed_list`, `sealed_get`, `sealed_create`, `sealed_add_stock`, `sealed_change`, `sealed_remove`, `sealed_unpack` | write / read |
+| Sealed products | `sealed_list`, `sealed_find`, `sealed_get`, `sealed_create`, `sealed_add_stock`, `sealed_change`, `sealed_remove`, `sealed_unpack` | write / read |
 | Openings | `opening_list`, `opening_get`, `opening_start`, `opening_add_card`, `opening_correct_card`, `opening_move_cards`, `opening_take_out_card` (destructive), `opening_finish`, `opening_cancel` (destructive), `opening_change` (details, packs, prices, reopen, where scans go), `opening_assign_cards` (suggest, assign, hold, release) | write / read |
 | Undo | `undo_list`, `undo_apply` (destructive): takes back one change in all stores; every ledger, sealed and opening tool returns the `operation_id` for it | write / read |
 | Scan | `scan_photo` (base64 image, returns candidates; adds nothing), `scan_commit` | write |

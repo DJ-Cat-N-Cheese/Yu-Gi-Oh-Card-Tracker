@@ -1,11 +1,12 @@
 import "./catalog.css";
 
 import { useQuery } from "@tanstack/react-query";
-import { useMemo, useState } from "react";
+import { useMemo } from "react";
 
 import { messageOf } from "../../api/errors";
 import { cardPicture, printingId, setPicture } from "../../data/addresses";
 import { useLibrary } from "../../data/catalog";
+import { useChoice } from "../../data/choice";
 import { type Library, printingName } from "../../data/library";
 import { longDate } from "../../data/money";
 import { evaluate, rowPrice, type Sort, SORT_LABELS, sortBy, type SortKey } from "../../data/query/evaluate";
@@ -23,6 +24,7 @@ import { useFilters } from "../../ui/filters/useFilters";
 import { Icon } from "../../ui/Icon";
 import { LoadingRows } from "../../ui/Loading";
 import { MenuButton } from "../../ui/Menu";
+import { OwnChangesNote } from "../../ui/OwnChangesNote";
 import { Empty, Page } from "../../ui/Page";
 import { Price } from "../../ui/Price";
 import { RarityStamp } from "../../ui/Rarity";
@@ -46,6 +48,8 @@ const ORDERS: Record<"printings" | "cards", SortKey[]> = {
   printings: ["name", "newest", "set_code", "rarity", "price", "attack", "defense", "level"],
   cards: ["name", "newest", "price", "attack", "defense", "level"],
 };
+/** As they stand in the address: `name`, `-name`. */
+const orders = (view: keyof typeof ORDERS) => ORDERS[view].flatMap((key) => [key, `-${key}`]);
 const SIDE_BY_SIDE = "(min-width: 1000px)";
 
 /** The card database: look up and correct cards, printings and whole sets. */
@@ -54,7 +58,6 @@ export function Component() {
   const own = useQuery(ownQuery).data;
   const address = useAddressFilter(FIXED);
   const { params, typed, search } = address;
-  const [adding, setAdding] = useState(false);
   const undo = useUndoEntry();
   const isWide = useMedia(SIDE_BY_SIDE);
   const asked = params.get("view") ?? "";
@@ -66,6 +69,7 @@ export function Component() {
   /** The address of the same list with something else opened beside it. */
   const to = (open: { card?: number; printing?: string; set?: string; view?: View }): string => {
     const next = new URLSearchParams(params);
+    next.delete("add");
     for (const key of ["card", "printing", "set"] as const) {
       if (open[key] === undefined) next.delete(key);
       else next.set(key, String(open[key]));
@@ -83,7 +87,7 @@ export function Component() {
   }
   const actions = (
     <>
-      <Button onClick={() => setAdding(true)}><Icon name="plus" />Add by link</Button>
+      <Button onClick={() => address.put({ add: "link" })}><Icon name="plus" />Add by link</Button>
       <MenuButton label="More" entries={[undo]} />
     </>
   );
@@ -105,6 +109,7 @@ export function Component() {
   );
   return (
     <Page title="Card catalog" actions={actions}>
+      <OwnChangesNote />
       <Segmented
         label="Show"
         value={view}
@@ -117,7 +122,7 @@ export function Component() {
         {(isWide || !isOpen) && list}
         {editor || (isWide && <div className="catalog-nothing"><Empty icon="edit" title="Choose something to change" /></div>)}
       </div>
-      <AddByLink open={adding} onClose={() => setAdding(false)} />
+      <AddByLink from={params.get("add") ?? undefined} onClose={() => address.put({ add: undefined })} />
     </Page>
   );
 }
@@ -128,11 +133,17 @@ function Cards({ view, library, address, to, selected }: { view: "printings" | "
   const { params, put, typed, search, filter, setFilter, clear, serverHits } = address;
   const own = useQuery(ownQuery).data;
   const changed = useMemo(() => new Set(own?.cards.map(({ card_id }) => card_id)), [own]);
-  const isTiles = params.get("as") === "tiles";
-  const text = params.get("sort") ?? "";
+  const [look, setLook] = useChoice("catalog.look", "list", ["list", "tiles"]);
+  const [order, setOrder] = useChoice(`catalog.order_${view}`, "name", orders(view));
+  const isTiles = (params.get("as") ?? look) === "tiles";
+  const text = params.get("sort") ?? order;
   const key = text.replace(/^-/, "") as SortKey;
   const { key: sortKey, descending }: Sort = ORDERS[view].includes(key) ? { key, descending: text.startsWith("-") } : sortBy("name");
-  const setSort = (next: Sort) => put({ sort: `${next.descending ? "-" : ""}${next.key}` });
+  const setSort = (next: Sort) => {
+    const sort = `${next.descending ? "-" : ""}${next.key}`;
+    setOrder(sort);
+    put({ sort });
+  };
   const result = useMemo(() => evaluate(library, { filter, sort: { key: sortKey, descending }, view, serverHits }), [library, filter, sortKey, descending, view, serverHits]);
   const { rows } = result.totals;
   const unit = view === "cards" ? "card" : "printing";
@@ -177,7 +188,10 @@ function Cards({ view, library, address, to, selected }: { view: "printings" | "
           <Segmented
             label="View"
             value={isTiles ? "tiles" : "list"}
-            onChange={(next) => put({ as: next === "tiles" ? "tiles" : undefined })}
+            onChange={(next) => {
+              setLook(next);
+              put({ as: next });
+            }}
             options={[{ value: "list", label: <><Icon name="list" /><span className="sr">List</span></> }, { value: "tiles", label: <><Icon name="tiles" /><span className="sr">Pictures</span></> }]}
           />
         </div>
@@ -221,7 +235,8 @@ function Cards({ view, library, address, to, selected }: { view: "printings" | "
 }
 
 function Sets({ library, typed, search, to, selected }: { library: Library; typed: string; search: (text: string) => void; to: To; selected: string | undefined }) {
-  const [byName, setByName] = useState(false);
+  const [order, setOrder] = useChoice("catalog.order_sets", "newest", ["newest", "name"]);
+  const byName = order === "name";
   const progress = useMemo(() => setProgress(library), [library]);
   const all = useMemo(() => {
     const newest = newestSets(library);
@@ -237,7 +252,7 @@ function Sets({ library, typed, search, to, selected }: { library: Library; type
       <div className="catalog-bar">
         <SearchInput label="Search sets" value={typed} onChange={search} />
         <div className="catalog-chips">
-          <MenuButton label={`Sort: ${byName ? "Name" : "Newest"}`} entries={[{ label: "Newest", checked: !byName, onSelect: () => setByName(false) }, { label: "Name", checked: byName, onSelect: () => setByName(true) }]}>
+          <MenuButton label={`Sort: ${byName ? "Name" : "Newest"}`} entries={[{ label: "Newest", checked: !byName, onSelect: () => setOrder("newest") }, { label: "Name", checked: byName, onSelect: () => setOrder("name") }]}>
             <Icon name="sort" />{byName ? "Name" : "Newest"}
           </MenuButton>
         </div>

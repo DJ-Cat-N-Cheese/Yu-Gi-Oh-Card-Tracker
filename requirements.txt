@@ -24,3 +24,5 @@ orjson
 beautifulsoup4
 werkzeug>=3.1,<4
 rapidfuzz
+# LGPL-2.1-or-later, as some packages that it brings along (THIRD-PARTY.txt). Only for the older US prices; without it that import does not run and everything else does.
+py7zr==1.1.4
