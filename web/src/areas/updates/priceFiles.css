@@ -1,0 +1,5 @@
+.price-files, .set-pictures { display: grid; grid-template-columns: minmax(0, 1fr); justify-items: start; gap: var(--s3); }
+.price-files > .fold, .set-pictures > :is(.job, .note) { width: 100%; }
+.price-files-chosen { display: grid; grid-template-columns: minmax(0, 1fr); gap: var(--s2); }
+.price-files-ticks, .set-pictures-line { display: flex; flex-wrap: wrap; gap: var(--s3); }
+.price-files-left .row small { white-space: normal; }

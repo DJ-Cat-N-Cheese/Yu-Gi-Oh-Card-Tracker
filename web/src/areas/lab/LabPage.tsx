@@ -1,5 +1,216 @@
-import { NotBuiltYet } from "../../ui/Page";
+import "./lab.css";
 
+import { queryOptions, useQuery } from "@tanstack/react-query";
+import { type ReactNode, useMemo, useState } from "react";
+
+import { api, take } from "../../api/client";
+import { messageOf } from "../../api/errors";
+import type { components } from "../../api/schema";
+import { useLibrary } from "../../data/catalog";
+import { useChange } from "../../data/change";
+import { isRunning, jobsQuery } from "../../data/jobs";
+import { Button } from "../../ui/Button";
+import { Combobox } from "../../ui/Combobox";
+import { FileDrop } from "../../ui/FileDrop";
+import { Fold } from "../../ui/Fold";
+import { JobStatus } from "../../ui/JobStatus";
+import { Loading, LoadingRows } from "../../ui/Loading";
+import { Note } from "../../ui/Note";
+import { NotSavedNote } from "../../ui/NotSavedNote";
+import { Page } from "../../ui/Page";
+import { List, Row } from "../../ui/Row";
+import { say } from "../../ui/say";
+import { Segmented } from "../../ui/Segmented";
+
+type Schemas = components["schemas"];
+const ROTATIONS = ["0", "90", "180", "270"] as const;
+type Rotation = (typeof ROTATIONS)[number];
+const NO_FILES: string[] = [];
+const PICTURE_KINDS = ".jpg,.jpeg,.png,.webp";
+const TEXTS: Record<string, string> = { set_code: "Set code", name: "Name", passcode: "Passcode", raw: "Everything" };
+
+const BUILDING_POLL_MS = 3_000;
+const labQuery = queryOptions({
+  queryKey: ["scan", "lab"],
+  queryFn: ({ signal }) => take(api.GET("/api/v1/scan/lab", { signal })),
+  refetchInterval: ({ state }) => (state.data?.building ? BUILDING_POLL_MS : false),
+});
+
+function formOf(file: File): never {
+  const form = new FormData();
+  form.append("file", file);
+  return form as never;
+}
+
+/** What the scanner sees, and how often it is right. For developers. */
 export function Component() {
-  return <NotBuiltYet title="Scan lab" />;
+  const { data: lab, error, refetch } = useQuery(labQuery);
+  let content: ReactNode;
+  if (error && !lab) content = <Note kind="bad" action={<Button small onClick={() => void refetch()}>Try again</Button>}>{messageOf(error)}</Note>;
+  else if (!lab) content = <LoadingRows label="Loading the scan lab" />;
+  else if (!lab.available) content = <Note kind="warn">{lab.message}</Note>;
+  else {
+    content = (
+      <div className="lab">
+        <Photo />
+        <div>
+          <Benchmark lab={lab} />
+          <References lab={lab} />
+        </div>
+      </div>
+    );
+  }
+  return <Page title="Scan lab">{content}</Page>;
+}
+
+let photos = 0;
+
+function Photo() {
+  const [photo, setPhoto] = useState<{ id: number; file: File }>();
+  const [rotation, setRotation] = useState<Rotation>("0");
+  const { data, error, refetch, isFetching } = useQuery({
+    queryKey: ["content", "lab", photo?.id, rotation], // the same picture is always seen the same way
+    queryFn: ({ signal }) => take(api.POST("/api/v1/scan/lab/analyse", { params: { query: { rotation: Number(rotation) } }, body: formOf(photo!.file), signal })),
+    enabled: photo !== undefined,
+    staleTime: Infinity,
+    gcTime: 0, // pictures are large
+    retry: false,
+  });
+  return (
+    <div>
+      <section aria-label="Picture">
+        <FileDrop label={photo ? "Choose another picture" : "Choose a picture"} hint={photo?.file.name} accept={PICTURE_KINDS} onFiles={([file]) => file && setPhoto({ id: ++photos, file })} />
+        <Segmented label="Rotation" value={rotation} options={ROTATIONS.map((value) => ({ value, label: `${value}°` }))} onChange={setRotation} />
+      </section>
+      {isFetching ? <Loading label="Looking at the picture" /> : error ? <Note kind="bad" action={<Button small onClick={() => void refetch()}>Try again</Button>}>{messageOf(error)}</Note> : data && <Analysis found={data} />}
+      {photo && <Label key={photo.id} file={photo.file} rotation={Number(rotation)} found={data?.card_id ?? null} />}
+    </div>
+  );
+}
+
+const milliseconds = (ms: number | null | undefined): string | undefined => (ms === null || ms === undefined ? undefined : `${Math.round(ms).toLocaleString("en-US")} ms`);
+
+function Analysis({ found }: { found: Schemas["LabAnalysis"] }) {
+  return (
+    <>
+      <section aria-labelledby="lab-result">
+        <h2 id="lab-result">Result</h2>
+        <Note kind={found.sure ? "good" : "warn"}>
+          <b>{found.name ?? "No card"}</b>{found.set_code && `, ${found.set_code}`}, {found.sure ? "sure" : (found.reason ?? "not sure").replaceAll("_", " ")}, {milliseconds(found.total_ms)}
+          {!found.card_found && ", no card edges found"}
+        </Note>
+        <div className="lab-pictures">
+          {found.pictures.map(({ title, image }) => <figure key={title}><img src={image} alt="" /><figcaption className="small">{title}</figcaption></figure>)}
+        </div>
+      </section>
+      <section aria-labelledby="lab-text">
+        <h2 id="lab-text">Text read</h2>
+        <dl className="lab-facts">
+          {Object.entries(found.text).map(([key, value]) => <Fact key={key} name={TEXTS[key] ?? key}>{value || "none"}</Fact>)}
+          {found.readings.map(({ kind, read, status, value, options }, index) => (
+            <Fact key={index} name={`Looks like (${kind.replaceAll("_", " ")})`}>{[`${read}${value && value !== read ? ` is ${value}` : ""}`, status, options.length > 1 && options.join(" or ")].filter(Boolean).join(", ")}</Fact>
+          ))}
+        </dl>
+      </section>
+      <section aria-labelledby="lab-methods">
+        <h2 id="lab-methods">Methods</h2>
+        {found.methods.map(({ method, top, confident, ms, detail }) => (
+          <Fold key={method} open title={[method, confident ? "sure" : undefined, milliseconds(ms)].filter(Boolean).join(", ")}>
+            {detail && <p className="small">{detail}</p>}
+            {top.length > 0 ? <Hits label={method} hits={top} /> : !detail && <p className="small">Nothing</p>}
+          </Fold>
+        ))}
+      </section>
+    </>
+  );
+}
+
+const share = (part: number): string => `${Math.round(part * 100)}%`;
+const Fact = ({ name, children }: { name: string; children: ReactNode }) => <><dt>{name}</dt><dd>{children}</dd></>;
+
+function Hits({ label, hits }: { label: string; hits: readonly Schemas["LabHit"][] }) {
+  return <List label={label}>{hits.map(({ card_id, name, score }) => <Row key={card_id} title={name} detail={String(card_id)} figure={score === null || score === undefined ? undefined : score.toFixed(2)} />)}</List>;
+}
+
+/** Keeps the picture with the right answer, for the benchmark. */
+function Label({ file, rotation, found }: { file: File; rotation: number; found: number | null }) {
+  const { library } = useLibrary(NO_FILES);
+  const [chosen, setChosen] = useState<string | null>();
+  const [kept, setKept] = useState(false);
+  const keep = useChange({
+    send: (input: { file: File; rotation: number; card: number }, once) =>
+      take(api.POST("/api/v1/scan/lab/labels", { params: { query: { card_id: input.card, rotation: input.rotation } }, body: formOf(input.file), headers: once })),
+    refreshes: ["scan"],
+    onSaved: () => {
+      setKept(true);
+      say("Picture kept");
+    },
+  });
+  const options = useMemo(() => library?.cards.name.map((name, card) => ({ value: String(library.cards.id[card]), label: name })) ?? [], [library]);
+  const card = chosen === undefined ? (found === null ? null : String(found)) : chosen;
+  return (
+    <section aria-labelledby="lab-label">
+      <h2 id="lab-label">Right answer</h2>
+      <Combobox label="Card" placeholder="Choose a card" options={options} value={card} onChange={setChosen} />
+      <NotSavedNote change={keep} />
+      <div className="lab-line"><Button busy={keep.busy} disabled={card === null || kept} onClick={() => keep.run({ file, rotation, card: Number(card) })}>{kept ? "Kept" : "Keep picture"}</Button></div>
+    </section>
+  );
+}
+
+function Benchmark({ lab: { labelled, benchmark } }: { lab: Schemas["LabState"] }) {
+  const [rotation, setRotation] = useState<Rotation>("0");
+  const job = useQuery(jobsQuery).data?.jobs.find(({ kind }) => kind === "scan_lab");
+  const isBusy = job !== undefined && isRunning(job);
+  const start = useChange({
+    send: (body: { rotation: number }, once) => take(api.POST("/api/v1/scan/lab/benchmark", { body, headers: once })),
+    refreshes: ["jobs"],
+  });
+  return (
+    <section aria-labelledby="lab-benchmark">
+      <h2 id="lab-benchmark">Benchmark</h2>
+      <p className="small">{labelled.toLocaleString("en-US")} {labelled === 1 ? "picture" : "pictures"} with the right answer</p>
+      <Segmented label="Rotation of the benchmark" value={rotation} options={ROTATIONS.map((value) => ({ value, label: `${value}°` }))} onChange={setRotation} />
+      <NotSavedNote change={start} />
+      <div className="lab-line"><Button busy={isBusy || start.busy} disabled={labelled === 0} onClick={() => start.run({ rotation: Number(rotation) })}>Run</Button></div>
+      {job && <JobStatus job={job} />}
+      {benchmark && !isBusy && <Results benchmark={benchmark} />}
+    </section>
+  );
+}
+
+function Results({ benchmark: { frames, first, first_five, confident, confident_right, median_ms, failures, file } }: { benchmark: Schemas["LabBenchmark"] }) {
+  return (
+    <>
+      <dl className="lab-facts">
+        <Fact name="Pictures">{frames}</Fact>
+        <Fact name="Right">{share(first)}</Fact>
+        <Fact name="In the first five">{share(first_five)}</Fact>
+        <Fact name="Sure">{confident}{confident_right !== null && confident_right !== undefined && `, ${share(confident_right)} right`}</Fact>
+        <Fact name="Time">{milliseconds(median_ms) ?? "unknown"}</Fact>
+      </dl>
+      {failures.length > 0 && (
+        <Fold title={`Wrong (${failures.length})`}>
+          <p className="small">All of them: {file}</p>
+          <List label="Wrong">
+            {failures.map(({ file: name, expected, found, reason }) => (
+              <Row key={name} title={expected.name} detail={[name, found.length > 0 && `found ${found.map((hit) => hit.name).join(", ")}`, reason?.replaceAll("_", " ")].filter(Boolean).join("; ")} />
+            ))}
+          </List>
+        </Fold>
+      )}
+    </>
+  );
+}
+
+function References({ lab: { references, building } }: { lab: Schemas["LabState"] }) {
+  const again = useChange({ send: (_: null, once) => take(api.POST("/api/v1/scan/lab/index", { headers: once })), refreshes: ["scan"] });
+  return (
+    <section aria-labelledby="lab-references">
+      <h2 id="lab-references">Card pictures to compare with</h2>
+      <p className="small">{references?.toLocaleString("en-US") ?? "Not loaded yet"}</p>
+      <NotSavedNote change={again} />
+      <div className="lab-line"><Button busy={again.busy || building} onClick={() => again.run(null)}>Read again</Button></div>
+    </section>
+  );
 }

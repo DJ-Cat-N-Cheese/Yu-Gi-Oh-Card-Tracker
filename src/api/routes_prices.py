@@ -225,7 +225,7 @@ async def import_price_files(request: Request) -> PriceImportResult:
     form = await read_form(request, MAX_PRICE_FILES, "These files are larger than 120 MB together")
     files = [price_import.PriceFile(one.filename or "file", await one.read()) for one in form.getlist("file") if isinstance(one, UploadFile)]
     if len(files) > 200:
-        raise HTTPException(status_code=status.HTTP_422_UNPROCESSABLE_ENTITY, detail="At most 200 files at once")
+        raise HTTPException(status_code=status.HTTP_422_UNPROCESSABLE_CONTENT, detail="At most 200 files at once")
 
     def ticked(name: str) -> bool:
         value = (form_text(form, name) or "true").lower()
