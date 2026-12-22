@@ -4,6 +4,8 @@ import { test } from "../quiet";
 import { change, expectAccessible, expectNoSidewaysScroll, openSignedIn } from "../app/helpers";
 import { demoCopies, places, remembered, stored } from "../storage/helpers";
 
+declare const process: { platform: string };
+
 const main = (page: Page) => page.locator("main");
 const button = (page: Page, name: string | RegExp) => main(page).getByRole("button", { name, exact: true });
 const toast = (page: Page, text: string | RegExp) => page.locator(".toast").filter({ hasText: text });
@@ -470,6 +472,7 @@ test("a copy that another device has taken meanwhile is not taken twice", async 
 });
 
 test("1st edition and the order of the cards are remembered", async ({ page }) => {
+  if (process.platform === "linux") test.setTimeout(240_000); // WebKit there needs over a second to draw this page once, and this test has many steps
   await stored(page, "Kept", []);
   await openSignedIn(page, "/add");
   await button(page, "Change").click();
@@ -527,6 +530,8 @@ test("the whole catalog is sorted once for a new order, and not at all for a win
       return toSorted.apply(this, order as never) as T[];
     };
   });
+  // Other tests change prices and collections meanwhile. News of that would rightly sort everything again.
+  await page.routeWebSocket("**/api/v1/live", () => undefined);
   const sorted = () => page.evaluate(() => (window as unknown as { sorted: number }).sorted);
   await stored(page, "Once", []);
   await openSignedIn(page, "/add");
