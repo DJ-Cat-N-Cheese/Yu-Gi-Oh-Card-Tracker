@@ -210,6 +210,7 @@ test("with a finger the link to the place of a copy is high enough to hit", asyn
   await start(page);
   await page.goto(`/cards/${CARD}`);
   const link = copies(page).getByRole("link", { name: "Blue Binder" });
+  await link.evaluate((element) => element.scrollIntoView({ block: "center" }));
   const box = (await link.boundingBox())!;
   expect(box.height).toBeGreaterThanOrEqual(36);
   expect(box.width).toBeGreaterThanOrEqual(44);
