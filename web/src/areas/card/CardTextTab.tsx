@@ -61,7 +61,8 @@ export function CardTextTab({ library, card }: { library: Library; card: number 
         {isNumber(defense) && <Fact label="DEF">{shown(defense)}</Fact>}
         {cards.archetype[card] && <Fact label="Archetype">{cards.archetype[card]}</Fact>}
         <Fact label="Card number">{String(cards.id[card]).padStart(8, "0")}</Fact>
-        <Fact label="Ban list"><span className="card-limits"><OnList library={library} card={card} family="TCG" /><OnList library={library} card={card} family="Genesys" /></span></Fact>
+        <Fact label="TCG ban list"><OnList library={library} card={card} family="TCG" /></Fact>
+        <Fact label="Genesys"><OnList library={library} card={card} family="Genesys" /></Fact>
       </dl>
     </div>
   );
@@ -71,7 +72,7 @@ function Fact({ label, children }: { label: string; children: ReactNode }) {
   return <div><dt>{label}</dt><dd>{children}</dd></div>;
 }
 
-/** What the newest official list says about the card. The word before it is there from the start, so nothing moves. */
+/** What the newest official list says about the card. Each has a line of its own from the start, so nothing moves on a phone either. */
 function OnList({ library, card, family }: { library: Library; card: number; family: "TCG" | "Genesys" }) {
   const lists = useQuery(banListsQuery);
   const newest = lists.data?.find((list) => list.family === family && list.newest && !list.own);
@@ -81,13 +82,9 @@ function OnList({ library, card, family }: { library: Library; card: number; fam
   const points = limits?.points?.(id);
   const word = limits && limitWord(limits.allowed(id));
   const failed = (lists.isError && !lists.data) || (list.isError && !list.data);
-  return (
-    <span>
-      {family} {!limits ? (failed ? "could not be loaded" : lists.data && !newest ? "not there yet" : "…")
-        : points !== undefined ? <b className={points > 0 ? "card-limit" : undefined}>{points} {points === 1 ? "point" : "points"}</b>
-          : word ? <b className="card-limit">{word}</b> : "not limited"}
-    </span>
-  );
+  if (!limits) return failed ? "Could not be loaded" : lists.data && !newest ? "Not there yet" : "…";
+  if (points !== undefined) return <span className={points > 0 ? "card-limit" : undefined}>{points} {points === 1 ? "point" : "points"}</span>;
+  return word ? <span className="card-limit">{word}</span> : "Not limited";
 }
 
 const ARROW: Record<string, IconShape> = {
