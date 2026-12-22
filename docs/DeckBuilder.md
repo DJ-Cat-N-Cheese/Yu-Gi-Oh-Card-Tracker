@@ -16,4 +16,6 @@ The Deck Builder allows you to construct decks using cards from your collection 
 
 ## 3. Saving & Exporting
 - **Save**: Decks are saved as `.ydk` files in `data/decks/`.
+- **Nothing is replaced**: A new deck, *Save Deck As* and an import never overwrite a deck. If the name of an imported deck is taken, it gets the next free number, for example `Blue (2)`, and a message says so.
+- **Notes, tags, favorites and folder colors** are kept in `data/decks/.deck_library.json` and move along with a deck. If that file is damaged, the page says so and the damaged file is kept next to it.
 - **Export**: These files are compatible with standard simulators like EDOPro and YGOOmega.

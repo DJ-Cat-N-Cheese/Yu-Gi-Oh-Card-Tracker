@@ -9,12 +9,11 @@ import pytest
 from src.core.models import Deck
 from src.services.deck_library import DeckLibraryService
 from tests.api_coverage_helpers import client, env, history  # noqa: F401
+from tests.mock_imports import import_with_module_mocks
 
 
 @pytest.fixture
 def page(client, env, monkeypatch):  # noqa: F811
-    import src.ui.deck_builder as module
-
     seen = SimpleNamespace(buttons={}, inputs=[], selects=[], uploads=[], messages=[])
 
     def field(found, value):
@@ -23,7 +22,12 @@ def page(client, env, monkeypatch):  # noqa: F811
         found.append(element)
         return element
 
+    def refreshable(render):
+        render.refresh = MagicMock()
+        return render
+
     ui = MagicMock()
+    ui.refreshable.side_effect = refreshable
     ui.button.side_effect = lambda text="", **k: (seen.buttons.update({text: k.get("on_click")}), MagicMock())[1]
     ui.input.side_effect = lambda label="", value="", **k: field(seen.inputs, value)
     ui.select.side_effect = lambda options=None, value=None, **k: field(seen.selects, value)
@@ -33,11 +37,11 @@ def page(client, env, monkeypatch):  # noqa: F811
     async def io_bound(func, *args, **kwargs):
         return func(*args, **kwargs)
 
+    run = SimpleNamespace(io_bound=io_bound)
+    module = import_with_module_mocks("src.ui.deck_builder", {"nicegui": MagicMock(ui=ui, run=run)})
     env.library = DeckLibraryService(env.pm)
-    monkeypatch.setattr(module, "ui", ui)
     monkeypatch.setattr(module, "persistence", env.pm)
     monkeypatch.setattr(module, "deck_library_service", env.library)
-    monkeypatch.setattr(module.run, "io_bound", io_bound)
     monkeypatch.setattr(env.pm, "save_ui_state", lambda state: None)
     monkeypatch.setattr(env.pm, "load_ui_state", lambda: {})
     shown = module.DeckBuilderPage()
@@ -167,7 +171,7 @@ def save_as(page, name):
     """Open "Save Deck As" from the header and press Save."""
     menu = {}
     page.module.ui.menu_item.side_effect = lambda text="", on_click=None, **k: (menu.update({text: on_click}), MagicMock())[1]
-    page.real_header.func(page)
+    page.real_header()
 
     async def press():
         opened = menu["Save Deck As…"]()
