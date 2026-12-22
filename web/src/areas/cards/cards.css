@@ -8,7 +8,7 @@
 @media (min-width: 1300px) {
   .cards-bar { flex-wrap: nowrap; }
   .cards-bar > * { flex: none; }
-  .cards-bar > .input { flex: 0 1000 230px; min-width: 120px; }
+  .cards-bar > .input { flex: 0 100000 230px; min-width: 120px; }
   .cards-bar > .chips { flex: 1 1 auto; }
 }
 /* The figures get a line of their own there, however long they are. */

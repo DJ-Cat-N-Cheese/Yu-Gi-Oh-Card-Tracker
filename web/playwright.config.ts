@@ -6,7 +6,8 @@ declare const process: { env: Record<string, string | undefined> }; // no Node t
 const ADDRESS = `http://127.0.0.1:${process.env.WEB_TEST_PORT ?? "8110"}`;
 
 const chromium = devices["Desktop Chrome"];
-const webkit = devices["Desktop Safari"];
+/** Without the film of the page: WebKit on Linux paints without a graphics card, and filming it costs time as well. */
+const webkit = { ...devices["Desktop Safari"], trace: { mode: "retain-on-failure", screenshots: false } } as const;
 const phone = { viewport: { width: 390, height: 844 }, hasTouch: true, isMobile: true };
 
 /** The real server with fictional data in a temporary folder; see e2e/server.py. */

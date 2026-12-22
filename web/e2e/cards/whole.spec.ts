@@ -115,11 +115,20 @@ test("the whole collection is saved as JSON with its storages, and as a table", 
   await task(page, "Export");
   await expect(dialog(page).getByText("Everything, JSON")).toBeVisible();
   await expectAccessible(page, "[role=dialog]");
+  // The name the page gives. WebKit on Linux writes _ for each space, whatever a page asks for.
+  await page.evaluate(() => {
+    const click = HTMLElement.prototype.click;
+    HTMLAnchorElement.prototype.click = function (this: HTMLAnchorElement) {
+      document.documentElement.dataset.saved = this.download;
+      click.call(this);
+    };
+  });
   const save = async (button: string) => {
     const [download] = await Promise.all([page.waitForEvent("download"), dialog(page).getByRole("button", { name: button }).click()]);
     let text = "";
     for await (const part of (await download.createReadStream()) as unknown as AsyncIterable<{ toString: (code: string) => string }>) text += part.toString("utf8");
-    return { name: download.suggestedFilename(), text };
+    expect(download.suggestedFilename().replaceAll("_", " ")).toBe(await page.locator("html").getAttribute("data-saved"));
+    return { name: await page.locator("html").getAttribute("data-saved"), text };
   };
   const all = await save("Save everything, JSON");
   expect(all.name).toBe(file);
