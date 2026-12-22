@@ -17,6 +17,7 @@ from src.services import backup_service, card_scans as module, scan_journal
 from src.services.card_scans import CardScans, ScanError
 from src.services.collection_editor import CollectionEditor
 from src.services.collection_operations import edit_entry, move_entry
+from src.services.undo_service import UndoService
 from tests.api_coverage_helpers import CARDS, client, env, history  # noqa: F401
 from tests.test_card_scans import (FILE, age, change, entry, key_of, later, match, move, old, picture, ref, rows, start,  # noqa: F401
                                    store, undo)
@@ -486,3 +487,58 @@ def test_every_change_of_a_page_is_told_from_its_marks():
     move_entry(copy, CARDS[0], ref(), "Shelf", 3)
     [merged] = copy.cards[0].variants[0].entries
     assert len(merged._marks) == 2 and merged.quantity == 4
+
+
+# --------------------------------------------------------------------------- operations that also change the ledger
+
+
+@pytest.fixture
+def combined(env, monkeypatch):  # noqa: F811
+    from src.services import operations
+    from src.services.ledger.service import LedgerService
+    service = operations.Operations(str(env.tmp / "operations"), ledger=LedgerService(str(env.tmp / "ledger" / "journal.jsonl")),
+                                    store=env.pm, changelog=common.changelog_manager)
+    monkeypatch.setattr(operations, "operations", service)
+    return service
+
+
+def run(service, work):
+    from src.services.operations import Parts
+
+    def prepare(collection):
+        work(collection)
+        return Parts({}, "Something fictional")
+    return service.run("test", prepare, collection=FILE, uses_ledger=False).operation_id
+
+
+@pytest.mark.parametrize("by", ["operation", "change"])
+def test_undoing_an_operation_brings_back_its_scans_and_no_others(store, scans, env, combined, by):  # noqa: F811
+    box, played = scans(entry(1), entry(1, "Binder", condition="Played"))
+    done = run(combined, lambda c: edit_entry(c, ref(), {"quantity": 0}))
+    assert key_of(store, box) is None
+    change(env.pm, lambda c: move_entry(c, CARDS[0], ref("Binder", condition="Played"), "Shelf", 1))
+    if by == "operation":
+        combined.undo(done)
+    else:
+        number = next(one["id"] for one in common.changelog_manager.load_history(FILE) if one.get("operation_id") == done)
+        UndoService.undo_change(env.pm, common.changelog_manager, FILE, number)
+    assert "|Box|" in key_of(store, box) and "|Shelf|" in key_of(store, played)
+
+
+def test_undoing_an_operation_leaves_what_a_person_linked_since(store, scans, env, combined):  # noqa: F811
+    box, _ = scans(entry(1), entry(1, "Binder", condition="Played"))
+    done = run(combined, move(1))
+    assert "|Shelf|" in key_of(store, box)
+    change(env.pm, buy(1, "Binder"))
+    store.link(box["scan_id"], FILE, next(key for key in rows(env.pm) if "|Near Mint|" in key and "|Binder|" in key))
+    combined.undo(done)
+    assert "|Binder|" in key_of(store, box)
+
+
+def test_undoing_an_older_change_puts_back_only_its_own_scans(store, scans, env):  # noqa: F811
+    box, played = scans(entry(1), entry(1, "Binder", condition="Played"))
+    change(env.pm, move(1))
+    first = common.changelog_manager.get_last_change(FILE)["id"]
+    change(env.pm, lambda c: move_entry(c, CARDS[0], ref("Binder", condition="Played"), "Shelf", 1))
+    assert UndoService.undo_change(env.pm, common.changelog_manager, FILE, first)
+    assert "|Box|" in key_of(store, box) and "|Shelf|" in key_of(store, played)

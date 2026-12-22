@@ -41,6 +41,7 @@ from src.core.changelog_manager import ChangelogManager, changelog_manager
 from src.core.file_locks import lock_for
 from src.core.models import Collection, StorageDefinition
 from src.core.persistence import PersistenceManager, persistence
+from src.services import scan_journal
 from src.services.ledger.process_lock import process_lock
 from src.services.ledger.service import COMBINED, ConflictError, LedgerService, NotFoundError, Outcome, fingerprint, ledger_service
 from src.services.undo_service import (
@@ -287,7 +288,8 @@ class Operations:
             record["group"] = group
             try:
                 if stacks or new_storages or gone_storages:
-                    self.store.save_collection(loaded, filename, before_replace=decide)
+                    with self._undoing(record):
+                        self.store.save_collection(loaded, filename, before_replace=decide)
                     self._applied.add(record["id"])
                 else:
                     decide()
@@ -394,12 +396,17 @@ class Operations:
                 raise NeedsOwner(f"cards of this operation were changed in {filename} by something else before it was finished")
             if state == "before":
                 _change(collection, record)
-                self.store.save_collection(collection, filename)
+                with self._undoing(record):
+                    self.store.save_collection(collection, filename)
             elif not audit.query(correlation_id=record["group"], entity_type="collection", limit=1)["items"]:
                 earlier = collection.working_copy()  # the crash came between the file and its history
                 _change(earlier, _inverse(record))
                 record_collection_change(filename, collection_snapshot(earlier), collection_snapshot(collection))
         self._applied.add(record["id"])
+
+    def _undoing(self, record: Record) -> ContextManager[None]:
+        """Tells the scans which change a save takes back, so that they return to their copies."""
+        return scan_journal.undoing(self._full(record["undoes"]).get("group") if record["undoes"] else None)
 
     def _finish(self, record: Record, recovering: bool = False) -> None:
         if record["collection"]:
@@ -542,7 +549,8 @@ class Operations:
             return bool(mine)
 
         if record["collection"] in self.store.list_collections():
-            self.store.update_collection(record["collection"], back)
+            with scan_journal.undoing(record["group"]):
+                self.store.update_collection(record["collection"], back)
 
     # ------------------------------------------------------------------ undo
     def undo(self, operation_id: str, *, filename: Optional[str] = None, request_id: Optional[str] = None) -> Done:
