@@ -80,3 +80,9 @@ The small print network is optional; without it more cards end in review. It is 
 **Licence:** docTR's code is Apache-2.0. For these weights and the data they were trained on, the project states no licence. That is why neither the weights nor anything made from them is in this repository or its packages.
 
 `engine.details()` gives the status for the page: `reader`, and `network` with `state` (`unknown`, `preparing`, `ready`, `missing`), `source` and `reason` (`not_installed`, `download_failed`, `checksum`, `failed`). After a failure it tries again after six hours or the next start of the app.
+
+## Old saved scans
+
+`engine.match_crop(picture, card_id, owned)` finds the exact printing of one finished card picture. Only printings of that card are candidates, and the rules for "certain" are those of a live scan. Cards the user owns come first among the suggestions; owning a printing never makes it certain. A picture that shows another card than its file name says gives `other_card` and is not assigned. One picture cannot prove that the first edition line is missing, so such scans stay open.
+
+`src/services/scanner/old_scans.py` is the job around it: one picture per step, stoppable, safe to repeat, and it never changes a file. The server supplies the store that keeps assignments and writes the history. Raise `MATCHER_VERSION` when recognition improves: open scans are then tried again, settled ones are not.
