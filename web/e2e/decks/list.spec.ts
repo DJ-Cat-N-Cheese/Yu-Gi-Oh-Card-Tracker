@@ -1,22 +1,11 @@
 import { expect, type Page, test } from "@playwright/test";
 
-import { change, expectAccessible, expectNoSidewaysScroll, isPhone, openSignedIn, ownCollection, ownPreferences } from "../app/helpers";
+import { change, expectAccessible, expectNoSidewaysScroll, isPhone, openSignedIn, ownPreferences } from "../app/helpers";
+import { ownDecks, shot } from "./decks";
 
-declare const process: { pid: number; env: Record<string, string | undefined> }; // no Node types are installed
 
 declare const Buffer: { from: (text: string) => never };
 
-let made = 0;
-const main = Array.from({ length: 40 }, (_, at) => 1001 + (at % 20));
-
-/** A folder with decks for this test alone; all tests share one server. */
-async function ownDecks(page: Page, decks: readonly string[]): Promise<string> {
-  await ownCollection(page, "Decks", [{ card_id: 1002, set_code: "DS12-EN002", rarity: "Super Rare", quantity: 2 }]);
-  const folder = `T${process.pid} ${test.info().project.name} ${made++}`;
-  await change(page, "POST", "/deck-folders", { path: folder, color: "#5e86dc", description: "For the store" });
-  for (const name of decks) await change(page, "POST", "/decks", { name, folder, main, extra: [], side: [1005] });
-  return folder;
-}
 const open = (page: Page, folder: string, more = "") => openSignedIn(page, `/decks?in=${encodeURIComponent(folder)}${more}`);
 const row = (page: Page, name: string) => page.getByRole("list", { name: "Decks", exact: true }).getByRole("listitem").filter({ has: page.getByRole("button", { name: `Favourite: ${name}` }) });
 
@@ -28,11 +17,11 @@ test("says what is in a deck, and passes the checks", async ({ page }) => {
   await expect(row(page, "Lantern")).toContainText("2 / 41");
   await expectNoSidewaysScroll(page);
   await expectAccessible(page);
-  if (process.env.SHOTS) await page.screenshot({ path: `${process.env.SHOTS}/decks-${test.info().project.name}.png` });
+  await shot(page, "decks");
   if (isPhone(page)) await page.getByRole("radio", { name: "List" }).click({ force: true });
   await expect(row(page, "Lantern")).toContainText("Try a third Oracle.");
   await expectNoSidewaysScroll(page);
-  if (process.env.SHOTS) await page.screenshot({ path: `${process.env.SHOTS}/decks-list-${test.info().project.name}.png` });
+  await shot(page, "decks-list");
 });
 
 test("a new deck opens; a name that is taken is refused with the reason", async ({ page }) => {
@@ -83,7 +72,7 @@ test("several decks are moved and deleted together", async ({ page }) => {
   await row(page, "Lantern").click();
   await expect(page.getByRole("checkbox", { name: "Select Lantern" })).toBeChecked();
   await page.getByRole("button", { name: "Select all 3 shown" }).click();
-  if (process.env.SHOTS) await page.screenshot({ path: `${process.env.SHOTS}/decksel-${test.info().project.name}.png` });
+  await shot(page, "decksel");
   await row(page, "Quarry").click({ position: { x: 20, y: 20 } });
   await page.getByRole("group", { name: "Selection" }).getByRole("button", { name: "Delete" }).click();
   await expect(page.getByText("2 decks deleted", { exact: true })).toBeVisible();
@@ -102,7 +91,7 @@ test("tags, notes and the star are saved; a tag leads to its decks", async ({ pa
   const dialog = page.getByRole("dialog");
   await dialog.getByLabel("New tag").fill("Going second");
   await expectAccessible(page, "[role=dialog]");
-  if (process.env.SHOTS) await page.screenshot({ path: `${process.env.SHOTS}/deckdlg-${test.info().project.name}.png` });
+  await shot(page, "deckdlg");
   await dialog.getByRole("button", { name: "Save" }).click(); // without "Add" first
   await row(page, "Lantern").getByRole("button", { name: "Going second" }).click();
   await expect(row(page, "Harbour")).toHaveCount(0);

@@ -110,6 +110,8 @@ export function useDeckCards(place: Place, deck: Deck) {
     change,
     set: (next: Cards) => setSteps((before) => step(before, next)),
     undo: canUndo ? back : undefined,
+    /** For a message: takes the newest step back, whenever it is pressed. */
+    back,
     redo: steps.future.length > 0 ? () => setSteps(redo) : undefined,
     /** Somebody else saved the deck while this page had changes of its own. */
     conflict: theirs && {
