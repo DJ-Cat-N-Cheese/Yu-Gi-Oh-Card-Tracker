@@ -1,0 +1,128 @@
+/*
+ * The frame around every page, in three forms:
+ *   1100 px and wider   menu of 212 px with sub-pages
+ *   up to 1099 px       rail of 72 px, sub-pages as tabs above the page
+ *   phone, upright      five places at the bottom, the rest under More
+ * A phone lying down gets the rail. The keyboard makes a phone low as well, but never wide and low at once
+ * below 560 px, so the frame does not change while someone types.
+ */
+.shell { display: grid; grid-template-columns: var(--side) minmax(0, 1fr); min-height: 100dvh; }
+.main { min-width: 0; }
+.page {
+  display: grid; grid-template-columns: minmax(0, 1fr); align-content: start; gap: 24px;
+  padding: 24px max(var(--page-x), env(safe-area-inset-right)) 44px var(--page-x);
+}
+.page-head { display: flex; flex-wrap: wrap; align-items: end; gap: var(--s3) var(--s5); }
+.page-head > div:first-child { flex: 1 1 240px; min-width: 0; display: grid; gap: 6px; }
+
+.skip { position: fixed; left: 12px; top: -60px; z-index: var(--z-toast); }
+.skip:focus { top: 12px; }
+
+.side {
+  position: sticky; top: 0; height: 100dvh; overflow: auto; display: flex; flex-direction: column; gap: 2px;
+  padding: 22px 12px 18px max(12px, env(safe-area-inset-left)); background: var(--bar); border-right: 1px solid var(--line);
+}
+.brand { display: block; padding: 0 10px; margin-bottom: 20px; border-radius: var(--r); }
+.brand img { display: block; height: 29px; }
+.brand .brand-mark { display: none; }
+.side-end { margin-top: auto; padding-top: var(--s4); display: grid; gap: 2px; }
+
+.nav {
+  display: flex; align-items: center; gap: 11px; width: 100%; min-height: var(--h-nav); padding: 0 10px; flex: none;
+  border: 0; border-radius: var(--r); background: none; color: var(--mute);
+  font-weight: 550; font-size: var(--t-ui); text-align: left; text-decoration: none; cursor: pointer;
+}
+.nav.on { color: var(--ink); }
+.nav.on .icon { color: var(--act); }
+.nav[aria-current="page"] { background: var(--tint); color: var(--act); font-weight: 600; }
+@media (hover: hover) { .nav:not([aria-current="page"]):hover { background: var(--up); color: var(--ink); } }
+.subnav { display: grid; gap: 1px; margin: 0 0 6px 20px; padding-left: 10px; border-left: 1px solid var(--line2); }
+.subnav .nav { min-height: var(--h-s); }
+
+.top { display: none; }
+.subtabs { display: none; }
+.tabbar { display: none; }
+
+@media (max-width: 1099px) {
+  .shell { grid-template-columns: calc(var(--rail) + env(safe-area-inset-left)) minmax(0, 1fr); }
+  .side { padding: 18px 8px 18px calc(8px + env(safe-area-inset-left)); }
+  .brand { padding: 0; margin-bottom: 14px; }
+  .brand img { display: none; }
+  .brand .brand-mark { display: block; height: 32px; margin: auto; }
+  .subnav { display: none; }
+  .nav { flex-direction: column; justify-content: center; gap: 3px; min-height: 54px; padding: 0; font-size: var(--t-micro); text-align: center; }
+  .nav.on { background: var(--tint); color: var(--act); }
+  .subtabs {
+    display: flex; gap: 22px; overflow-x: auto; scrollbar-width: none;
+    margin-top: 6px; padding: 0 var(--page-x); border-bottom: 1px solid var(--line2);
+  }
+  .subtabs a {
+    flex: none; display: inline-flex; align-items: center; min-height: var(--h); margin-bottom: -1px;
+    border-bottom: 2px solid transparent; color: var(--mute); font-weight: 600; font-size: var(--t-ui); text-decoration: none;
+  }
+  .subtabs a:focus-visible { outline-offset: -2px; }
+  .subtabs [aria-current] { color: var(--ink); border-color: var(--act); }
+}
+
+@media (max-width: 559px), (max-width: 699px) and (min-height: 500px) {
+  .shell { display: block; padding-bottom: calc(var(--tabbar) + env(safe-area-inset-bottom)); }
+  .side { display: none; }
+  .top {
+    position: sticky; top: 0; z-index: var(--z-bar); display: flex; align-items: center; gap: 4px;
+    height: calc(56px + env(safe-area-inset-top)); padding: env(safe-area-inset-top) var(--page-x) 0; background: var(--bg);
+  }
+  .top-title { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: var(--t-bar); font-weight: 700; color: var(--ink); }
+  .page { padding-top: calc(18px + env(safe-area-inset-top)); gap: 20px; }
+  .top ~ main .page { padding-top: 18px; }
+  .subtabs { margin-top: 0; }
+  .tabbar {
+    position: fixed; inset: auto 0 0; z-index: var(--z-bar); display: grid; grid-template-columns: repeat(5, minmax(0, 1fr));
+    height: calc(var(--tabbar) + env(safe-area-inset-bottom)); padding: 8px 6px calc(18px + env(safe-area-inset-bottom));
+    background: var(--bar); border-top: 1px solid var(--line);
+  }
+  .tabbar a {
+    display: grid; justify-items: center; align-content: center; gap: 3px; border-radius: 10px;
+    color: var(--mute); font-size: var(--t-tiny); font-weight: 600; text-decoration: none;
+  }
+  .tabbar [aria-current] { color: var(--act); }
+  .tabbar .scan { width: 54px; height: 54px; margin: -14px auto 0; border-radius: 50%; background: var(--act); color: var(--on); box-shadow: 0 0 0 5px var(--bg); }
+}
+
+/* The places under More */
+.places { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(150px, 100%), 1fr)); gap: 10px; }
+.place {
+  display: flex; align-items: center; gap: 11px; min-height: 54px; min-width: 0; padding: 0 14px;
+  border: 0; border-radius: 12px; background: var(--up); color: var(--ink);
+  font-weight: 580; font-size: var(--t-ui); text-align: left; text-decoration: none; cursor: pointer;
+}
+.place .icon { color: var(--act); }
+
+/* "Connection lost, trying again": over the page, so nothing moves when it comes and goes. */
+.connection {
+  position: fixed; z-index: var(--z-toast); left: 50%; bottom: calc(20px + env(safe-area-inset-bottom)); transform: translateX(-50%);
+  display: flex; align-items: center; gap: 10px; width: max-content; max-width: calc(100vw - 32px); padding: 10px 16px;
+  border-radius: var(--r-full); background: var(--ink); color: var(--on-ink);
+  font-size: var(--t-ui); font-weight: 600; box-shadow: var(--shadow-pop);
+}
+.connection:empty { display: none; }
+@media (max-width: 559px), (max-width: 699px) and (min-height: 500px) {
+  .connection { bottom: calc(var(--tabbar) + 14px + env(safe-area-inset-bottom)); }
+}
+
+/* Sign-in and pages outside the frame */
+.alone { display: grid; align-content: center; justify-content: center; min-height: 100dvh; padding: var(--s6) var(--page-x); }
+.sign-in { display: grid; grid-template-columns: minmax(0, 1.25fr) minmax(0, 1fr); min-height: 100dvh; }
+.sign-in-art { display: grid; place-items: center; background: linear-gradient(140deg, var(--bar), var(--up3)); }
+.sign-in-art img { height: min(46vh, 340px); }
+.sign-in-form { display: grid; align-content: center; justify-content: center; grid-template-columns: minmax(0, 460px); gap: 18px; padding: var(--s6) var(--page-x); }
+.sign-in-form > img { height: 42px; margin-bottom: var(--s2); }
+@media (max-width: 899px) {
+  .sign-in { grid-template-columns: minmax(0, 1fr); }
+  .sign-in-art { display: none; }
+}
+@media (forced-colors: active) {
+  .nav[aria-current="page"], .nav.on { forced-color-adjust: none; background: Highlight; color: HighlightText; }
+  .connection, .place { border: 1px solid ButtonText; }
+}
+.shell-note { padding: 16px var(--page-x) 0; }
+.alone-mark { height: 64px; justify-self: start; }

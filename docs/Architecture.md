@@ -6,7 +6,7 @@ If you are changing implementation code, read [`AGENTS.md`](../AGENTS.md) as wel
 
 ## Technology stack
 
-OpenYuGi is a server-rendered Python application built with **NiceGUI**, **FastAPI**, **Pydantic**, and local filesystem persistence. There is no SQL or NoSQL database; persistent state lives in ordinary files beneath `data/` (see [Local data, backups, and offline use](../README.md#-local-data-backups-and-offline-use) in the README).
+The server is a Python application built with **FastAPI**, **Pydantic**, and local filesystem persistence. The web app is written in **TypeScript** with **React** and talks to the server only through `/api/v1`. There is no SQL or NoSQL database; persistent state lives in ordinary files beneath `data/` (see [Local data, backups, and offline use](../README.md#-local-data-backups-and-offline-use) in the README).
 
 ## Repository layout
 
@@ -15,8 +15,9 @@ OpenYuGi is a server-rendered Python application built with **NiceGUI**, **FastA
 | `src/core/` | Domain models, configuration, persistence, constants, and changelogs; no UI code |
 | `src/services/` | Collection mutation, APIs, authentication, pricing, images, imports, storage, and other integrations |
 | `src/services/scanner/` | Computer-vision models, pipeline, worker manager, and scan events |
-| `src/ui/` | NiceGUI pages, layout, theme, and page controllers |
-| `src/ui/components/` | Reusable card, filter, structure-deck, and ambiguity components |
+| `src/web/` | The server around the API: application and start steps, sessions, protection against other sites, card pictures, the built web app |
+| `web/` | The web app; see [Web app](#web-app) |
+| `src/ui/` | The former NiceGUI pages; not used at run time, kept as reference until the web app has all their functions |
 | `src/api/` | Authenticated FastAPI request models and `/api/v1` routes |
 | `tests/` | Automated test suite |
 | `docs/` | Feature guides and screenshots |
@@ -25,11 +26,11 @@ OpenYuGi is a server-rendered Python application built with **NiceGUI**, **FastA
 ## Important implementation rules
 
 1. **Use `CollectionEditor` for card inventory mutations.** It creates and removes parent nodes, merges equivalent entries, generates variant IDs, and performs storage transfers consistently. UI code must not mutate `Collection.cards` directly.
-2. **Keep the UI event loop non-blocking.** Filesystem operations, network calls, and heavy computation must run through `await run.io_bound(...)`, an asynchronous client, or a dedicated worker thread.
+2. **Keep the event loop non-blocking.** Filesystem operations, network calls, and heavy computation must run through `await io_bound(...)` from `src/services/async_utils.py`, an asynchronous client, or a dedicated worker thread.
 3. **Deep-copy mutable Pydantic state for snapshots.** Use `model.model_copy(deep=True)` when an undo snapshot or isolated working copy is needed.
 4. **Preserve card identity semantics.** Alternate-art IDs need to resolve to their base ID for gameplay ownership and banlist calculations while remaining distinct for collector inventory.
 5. **Keep API metadata transient.** A collection stores ownership state, not a duplicate of the full `ApiCard` database.
-6. **Update NiceGUI only from its UI context.** Background scanner threads emit queued events; they do not call `ui.notify` or mutate components directly.
+6. **Background threads report through queued events.** They never touch a request or a connection directly.
 
 ## Collection transaction flow
 
@@ -44,12 +45,28 @@ Record supported changelog operation
     ↓
 PersistenceManager saves a full replacement file
     ↓
-Refresh the affected UI state
+Answer with the new state
 ```
 
-## Drag and drop
+## Web app
 
-Bulk Add and Storage use SortableJS in the browser. A frontend `onAdd` handler dispatches a `card_drop` event containing the card and source/target identifiers. The Python handler validates the event, performs the backend mutation, saves the collection, and refreshes the rendered content.
+```text
+web/src/
+  app/      start, menus, addresses, sign-in, error and connection messages
+  ui/       every part the pages are made of; the only place with a component library
+  styles/   tokens.css holds all colours, sizes and times; nothing else defines values
+  api/      schema.d.ts (generated), the typed client, errors, the connection watch
+  data/     what is loaded from the server and how it changes
+  areas/    one folder per area; each exports its `routes` from index.tsx
+web/e2e/    browser tests against the real server with fictional data
+```
+
+- An area imports only from `ui`, `data` and `api`, never from another area or from `app` (checked by the linter). `app/router.tsx` registers all areas once.
+- Every page is a file of its own with an exported `Component` and is loaded when it is opened. It starts with `<Page title=...>`, which sets the heading and the browser tab.
+- Requests go through `take(api.GET("/api/v1/..."))`. A failure is an `ApiError` with a stable `code`, or a `ConnectionError`; the frame shows lost connections, so pages do not.
+- The types come from the server: `web/openapi.json` and `schema.d.ts` are generated and committed. `tests/test_web_contract.py` fails if they are out of date, if a new route has no response model, or if the web app uses one without. Request and response models of an area live in `src/api/models_<area>.py`.
+- Everything in `ui` is shown on `/dev/components`, which exists in the development server and the browser tests but not in the release build.
+- The pages may load nothing from other sites and contain no inline scripts or styles; the `Content-Security-Policy` in `src/web/security.py` blocks both.
 
 ## Authenticated API
 
@@ -57,7 +74,7 @@ The application includes authenticated `/api/v1` endpoints for collection listin
 
 ## Scanner threading model
 
-The `ScannerManager` performs processing on a dedicated worker thread. It places requests on a queue and emits lifecycle events; the NiceGUI page consumes those events with a timer instead of updating UI objects directly from the worker thread. This is the concrete application of implementation rule 6, and it is why the scanner never blocks the UI event loop even while running heavy computer-vision models.
+The `ScannerManager` performs processing on a dedicated worker thread. It places requests on a queue and emits lifecycle events; consumers read those events from the queue. This is the concrete application of implementation rule 6, and it is why the scanner never blocks the event loop even while running heavy computer-vision models.
 
 For the full scanner pipeline, matching algorithm, and Debug Lab reference, see [Card Scanning](CardScanning.md).
 

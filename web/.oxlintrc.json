@@ -1,0 +1,30 @@
+{
+  "$schema": "./node_modules/oxlint/configuration_schema.json",
+  "plugins": ["typescript", "react", "jsx-a11y", "import", "unicorn", "oxc"],
+  "categories": { "correctness": "error", "suspicious": "error" },
+  "rules": {
+    "react/react-in-jsx-scope": "off",
+    "react/rules-of-hooks": "error",
+    "react/exhaustive-deps": "error",
+    "import/no-unassigned-import": ["error", { "allow": ["**/*.css"] }],
+    "typescript/no-explicit-any": "error",
+    "eqeqeq": "error",
+    "no-underscore-dangle": ["error", { "allow": ["__DEV_PAGES__"] }],
+    "jsx-a11y/prefer-tag-over-role": "off",
+    "jsx-a11y/role-has-required-aria-props": "off"
+  },
+  "overrides": [
+    {
+      "files": ["src/areas/**"],
+      "rules": {
+        "no-restricted-imports": ["error", {
+          "patterns": [
+            { "group": ["**/areas/**", "../../app/**", "../[a-z]*/index"], "message": "An area imports only from ui, data and api." },
+            { "group": ["@base-ui/*"], "message": "Base UI is used only inside src/ui." }
+          ]
+        }]
+      }
+    }
+  ],
+  "ignorePatterns": ["src/api/schema.d.ts", ".e2e-dist"]
+}

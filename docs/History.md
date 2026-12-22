@@ -169,7 +169,7 @@ with audit.batch("Restore backup", source="system", reason="Migration") as corre
 @audited("Price discovery run", source="api")  # same as wrapping the method in audit.batch
 async def discover_prices(...): ...
 
-await io_bound(blocking_save, ...)  # like run.io_bound, but keeps the actor and batch
+await io_bound(blocking_save, ...)  # in a worker thread; keeps the actor and batch
 ```
 
 - Record after the write succeeds, with only what changed in `before`/`after`. Use
@@ -179,6 +179,5 @@ await io_bound(blocking_save, ...)  # like run.io_bound, but keeps the actor and
 - Hold `src.core.file_locks.lock_for(path)` from reading the old state through the write and
   the `audit.record` call.
 - The actor comes from `src.core.actor_context` (`get_current_actor()`, `acting_as(actor)`).
-  NiceGUI's `run.io_bound` does not carry context variables into its worker thread: use
-  the shared `src.services.async_utils.io_bound` (also importable as
-  `src.core.audit.io_bound`), or `run.io_bound(in_current_context(func), ...)`.
+  For blocking calls use the shared `src.services.async_utils.io_bound` (also importable as
+  `src.core.audit.io_bound`), which carries it into the worker thread.

@@ -1,6 +1,6 @@
 # REST API (`/api/v1`)
 
-OpenYuGi exposes a JSON API under `/api/v1` for scripts, agents and the MCP server. Interactive OpenAPI docs live at **`/api/docs`** (schema: `/api/openapi.json`); both need a signed-in browser session or any valid API key.
+OpenYuGi exposes a JSON API under `/api/v1` for scripts, agents and the MCP server. A reference of every route lives at **`/api/docs`** (schema: `/api/openapi.json`); both need a signed-in browser session or any valid API key.
 
 ## Authentication
 
@@ -8,10 +8,24 @@ Every `/api/` request is authenticated in one of two ways:
 
 | Method | How | Scope |
 | --- | --- | --- |
-| Browser session | Sign in through the UI; the session cookie is sent automatically | `admin` (the single local owner) |
+| Browser session | Sign in through the web app; the session cookie is sent automatically | `admin` (the single local owner) |
 | API key | `Authorization: Bearer oyk_<id>_<secret>` | The key's scope |
 
-UI pages and static files (`/`, `/settings`, `/images/...`) accept **only** the browser session; a bearer key there redirects to `/login`. If a request carries both a session cookie and a bearer key, the key is used.
+The pages of the web app contain no data and load without either. Card pictures under `/media/` need one of the two, like the API. If a request carries both a session cookie and a bearer key, the key is used.
+
+### Browser sessions
+
+| Route | Purpose |
+| --- | --- |
+| `GET /api/v1/session` | `{"signed_in", "username"}`; answers without a session too |
+| `POST /api/v1/session` | Sign in with `{"username", "password"}` |
+| `DELETE /api/v1/session` | Sign out |
+| `GET /api/v1/session/devices`, `DELETE /api/v1/session/devices[/{id}]` | List signed-in devices; end one, or all others |
+| `PUT /api/v1/session/account` | Change user name and password; ends every other session |
+
+- The last two rows work only from a signed-in browser. No API key, not even `admin`, can end sessions or change the password.
+- With a cookie, every request other than `GET`/`HEAD` needs the header `X-OpenYuGi-Client: web` and, if the browser sends `Origin`, one that matches this server or `OPENYUGI_ALLOWED_ORIGINS`. Otherwise it is refused with `403`. API keys need neither.
+- `data/sessions.json` holds the SHA-256 of each token, never the token. It is not part of backups.
 
 ### Creating keys
 
@@ -32,7 +46,7 @@ UI pages and static files (`/`, `/settings`, `/images/...`) accept **only** the 
 - Keys live in `data/api_keys.json` (`schema_version: 1`, file mode `0600`). Only a per-key random salt and `HMAC-SHA256(salt, key)` are stored — never the key. Verification uses a constant-time comparison.
 - Key values are never logged, stored, or shown again after creation. Log lines refer to keys by id and name only.
 - Revoked keys stay in the file with `revoked_at` set so history entries can still name them.
-- `data/api_keys.json` holds credential material: exclude it, and its lock file `data/.api_keys.json.lock`, from backups and exports, like `config.json` and `data/.storage_secret`.
+- `data/api_keys.json` holds credential material: exclude it, and its lock file `data/.api_keys.json.lock`, from backups and exports, like `config.json` and `data/sessions.json`.
 - OpenYuGi does not terminate TLS. Send keys over the network only through an HTTPS reverse proxy.
 
 ## Scopes
@@ -63,17 +77,26 @@ The middleware sets a request-scoped actor (`src/core/actor_context.py`) that se
 
 | Caller | `Actor` |
 | --- | --- |
-| Browser session, UI page | `kind="user"`, `name=<username>`, `source="ui"` |
-| Browser session, `/api/` | `kind="user"`, `name=<username>`, `source="api"` |
+| Browser session, web app (header `X-OpenYuGi-Client: web`) | `kind="user"`, `name=<username>`, `source="ui"` |
+| Browser session without that header | `kind="user"`, `name=<username>`, `source="api"` |
 | API key | `kind="api_key"`, `name=<key name>`, `key_id=<id>`, `source="api"` |
 | API key with header `X-OpenYuGi-Source: mcp` | as above with `source="mcp"` |
-| No HTTP request (UI events over the websocket, CLI, background jobs) | default `kind="user"`, `name="local-user"`, `source="ui"` unless wrapped in `acting_as(...)`. The owner's name is the configured username everywhere; `local-user` is only the fallback, so readers (history log, #569) should show the default UI actor as the configured username. |
+| No HTTP request (CLI, background jobs) | default `kind="user"`, `name="local-user"`, `source="ui"` unless wrapped in `acting_as(...)`. The owner's name is the configured username everywhere; `local-user` is only the fallback, so readers (history log, #569) should show the default UI actor as the configured username. |
 
-`nicegui.run.io_bound` does **not** carry context variables into its worker thread. Use the shared helper **`io_bound(func, *args, **kwargs)` from `src/services/async_utils.py`** instead: it runs `func` in a worker thread inside `contextvars.copy_context()`, so the request's actor is visible there. API routes (`_io_bound` in `src/api/common.py`) and the services they reach (`ygo_api`, `yugipedia_service`, `banlist_service`, `image_manager`) already use it; new service code must too (`asyncio.to_thread` also copies the context).
+For blocking work use the shared helper **`io_bound(func, *args, **kwargs)` from `src/services/async_utils.py`**: it runs `func` in a worker thread with the context variables of the caller, so the request's actor is visible there. API routes (`_io_bound` in `src/api/common.py`) and the services they reach (`ygo_api`, `yugipedia_service`, `banlist_service`, `image_manager`) already use it; new service code must too (`asyncio.to_thread` also copies the context).
 
 ## Errors
 
-All authentication errors are JSON `{"detail": "..."}`:
+Every error is JSON with the same form:
+
+```json
+{"detail": "The current password is wrong.", "code": "wrong_credentials", "field": "current_password"}
+```
+
+- `code` is stable and meant for programs; `detail` is text for people. For a request that fails validation (`422`, `validation_failed`) `detail` is a list of problems, and some routes answer with an object.
+- Optional: `field` or `fields` name the inputs at fault, `problems` lists several reasons as sentences, `current` holds the present state after a conflict.
+
+Authentication errors:
 
 | Status | When | `detail` |
 | --- | --- | --- |

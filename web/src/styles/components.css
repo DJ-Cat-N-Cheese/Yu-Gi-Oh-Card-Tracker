@@ -1,0 +1,133 @@
+/* The look of the parts in src/ui. Values come from tokens.css. */
+
+.icon {
+  width: 20px; height: 20px; flex: none;
+  fill: none; stroke: currentColor; stroke-width: 1.7; stroke-linecap: round; stroke-linejoin: round;
+}
+.icon--more { stroke-width: 3.2; }
+
+/* Button */
+.btn {
+  display: inline-flex; align-items: center; justify-content: center; gap: var(--s2);
+  max-width: 100%; min-height: var(--h); padding: 4px var(--s4);
+  border: 0; border-radius: var(--r-full); background: var(--up2); color: var(--ink);
+  font-weight: var(--w-strong); font-size: var(--t-ui); line-height: 1.2; text-align: center; text-decoration: none;
+  cursor: pointer; transition: background var(--d-hover), transform var(--d-press);
+}
+.btn:active { transform: scale(.97); background: var(--up); }
+.btn--main { background: var(--act); color: var(--on); }
+.btn--main:active { background: var(--act-press); }
+.btn--quiet { background: none; color: var(--soft); }
+.btn--danger { background: none; color: var(--bad); }
+.btn--confirm { background: var(--bad); color: var(--on-status); }
+.btn--small { min-height: var(--h-s); padding-inline: 13px; }
+.btn--icon { width: var(--h); padding: 0; flex: none; }
+.btn--wide { width: 100%; }
+@media (hover: hover) {
+  .btn:hover { background: var(--up3); }
+  .btn--main:hover { background: var(--act-hover); }
+  .btn--danger:hover { background: var(--badt); }
+  .btn--confirm:hover { background: color-mix(in srgb, var(--bad) 85%, var(--ink)); }
+}
+.btn:disabled, .btn[aria-disabled="true"] {
+  background: var(--up); color: var(--mute); opacity: .6; cursor: not-allowed; transform: none;
+}
+.btn[aria-busy="true"] { cursor: progress; }
+@media (prefers-reduced-motion: reduce) { .btn:active { transform: none; } }
+
+.spin {
+  width: 16px; height: 16px; flex: none; border-radius: 50%;
+  border: 2px solid currentColor; border-right-color: transparent; animation: spin .8s linear infinite;
+}
+@keyframes spin { to { transform: rotate(1turn); } }
+@media (prefers-reduced-motion: reduce) { .spin { border-right-color: currentColor; opacity: .6; } }
+
+/* Fields */
+.field {
+  display: grid; grid-template-columns: minmax(0, 1fr); gap: 6px; min-width: 0;
+  font-size: var(--t-ui); font-weight: 560; color: var(--soft);
+}
+.field small { font-weight: var(--w-text); }
+.field-error { display: flex; gap: 6px; align-items: center; color: var(--bad); }
+.input {
+  display: flex; align-items: center; gap: 9px; width: 100%; min-height: var(--h-field); padding: 0 13px;
+  border: 1px solid var(--field); border-radius: var(--r); background: var(--up);
+  color: var(--ink); font-size: var(--t-input); font-weight: var(--w-text);
+}
+.input input, .input select {
+  flex: 1; min-width: 0; min-height: calc(var(--h-field) - 2px);
+  border: 0; background: none; color: inherit; appearance: none;
+}
+.input:has(select) { overflow: hidden; } /* Safari lets a long choice widen the page */
+.input select { align-self: stretch; margin-right: -29px; padding-right: 29px; text-overflow: ellipsis; }
+.input select + .icon { color: var(--mute); pointer-events: none; }
+.input :is(input, select):focus-visible { outline: none; box-shadow: none; }
+.input:has(:is(input, select):focus-visible) { outline: 2px solid var(--focus); outline-offset: 2px; }
+.input:has([aria-invalid="true"]) { border-color: var(--bad); }
+.input:has(:disabled) { opacity: .6; }
+.input ::placeholder { color: var(--mute); opacity: 1; }
+.input option { background: var(--up); }
+.input .btn--icon { margin-right: -11px; }
+
+.check { display: flex; align-items: center; gap: var(--s3); min-height: var(--h); color: var(--soft); cursor: pointer; }
+.check > span, .switch > span { min-width: 0; overflow-wrap: anywhere; }
+.check input, .switch input { position: absolute; width: 1px; height: 1px; opacity: 0; }
+.check i {
+  display: grid; place-items: center; width: 22px; height: 22px; flex: none;
+  border: 1.7px solid var(--field); border-radius: 6px; color: transparent;
+}
+.check i .icon { width: 15px; height: 15px; stroke-width: 3; }
+.check input:checked + i { background: var(--act); border-color: var(--act); color: var(--on); }
+.check input:focus-visible + i, .switch input:focus-visible + i { outline: 2px solid var(--focus); outline-offset: 2px; }
+.check input:disabled ~ *, .switch:has(:disabled) > * { opacity: .5; }
+
+.switch { display: flex; align-items: center; gap: var(--s3); min-height: var(--h-field); cursor: pointer; }
+.switch > span { flex: 1; }
+.switch i {
+  position: relative; width: 44px; height: 26px; flex: none;
+  border: 1px solid var(--field); border-radius: 13px; background: var(--up2); transition: background var(--d-hover);
+}
+.switch i::after {
+  content: ""; position: absolute; left: 3px; top: 3px; width: 18px; height: 18px;
+  border-radius: 50%; background: var(--ink); transition: transform var(--d-pop) var(--e-out);
+}
+.switch input:checked + i { background: var(--act); border-color: var(--act); }
+.switch input:checked + i::after { transform: translateX(18px); background: var(--on); }
+
+/* Note */
+.note {
+  display: flex; flex-wrap: wrap; align-items: center; gap: 11px; padding: 12px 14px;
+  border-radius: var(--r); background: var(--up); font-size: var(--t-ui);
+}
+.note > .icon { color: var(--mute); }
+.note > div { flex: 1 1 200px; min-width: 0; overflow-wrap: anywhere; }
+.note b { color: var(--ink); }
+.note--warn { background: var(--warnt); }
+.note--warn > .icon { color: var(--warn); }
+.note--bad { background: var(--badt); }
+.note--bad > .icon { color: var(--bad); }
+.note--good { background: var(--goodt); }
+.note--good > .icon { color: var(--good); }
+
+/* Empty and failed pages */
+.empty { display: grid; justify-items: start; gap: var(--s3); padding: var(--s7) 0; max-width: 520px; }
+.empty > .icon { width: 28px; height: 28px; color: var(--mute); }
+
+/* Placeholder while something loads */
+.bone {
+  display: block; height: 1em; border-radius: 6px;
+  background: linear-gradient(110deg, var(--up) 30%, var(--up2) 50%, var(--up) 70%) 0/300% 100%;
+  animation: bone 1.4s linear infinite;
+}
+.loading { display: grid; gap: var(--s3); }
+.loading .bone:last-child:not(:only-of-type) { width: 60%; }
+@keyframes bone { from { background-position: 100% 0; } to { background-position: 0 0; } }
+
+@media (forced-colors: active) {
+  .btn, .input, .check i, .switch i, .note { border: 1px solid ButtonText; }
+  .check input:checked + i, .switch input:checked + i { forced-color-adjust: none; background: Highlight; color: HighlightText; }
+}
+
+/* /dev/components */
+.dev-section { display: grid; grid-template-columns: minmax(0, 1fr); justify-items: start; gap: var(--s3); }
+.dev-section > .field, .dev-section > .note, .dev-section > .switch, .dev-section > .loading { width: 100%; max-width: 560px; }

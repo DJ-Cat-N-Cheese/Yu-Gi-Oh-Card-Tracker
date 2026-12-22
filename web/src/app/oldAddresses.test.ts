@@ -1,0 +1,40 @@
+import { describe, expect, test } from "vitest";
+
+import { localPath, newAddress } from "./oldAddresses";
+
+describe("newAddress", () => {
+  test.each([
+    ["/collection", "/cards"],
+    ["/collection/", "/cards"],
+    ["/bulk_add", "/add"],
+    ["/db_editor", "/catalog"],
+    ["/storage?location=Blue%20Binder", "/storage/Blue%20Binder"],
+    ["/storage?location=A%2FB&position=2-1&collection=Main.json", "/storage/A%2FB?position=2-1&collection=Main.json"],
+    ["/storage?location=", "/storage"],
+    ["/decks?deck=Dragons.ydk", "/decks/Dragons"],
+    ["/decks?deck=Dragons&group=Locals", "/decks/Locals/Dragons"],
+    ["/decks?deck=Dragons&folder=Old/2020&view=stats", "/decks/Old/2020/Dragons?view=stats"],
+    ["/decks?group=Locals", "/decks?in=Locals"],
+    ["/purchases", "/money/purchases"],
+    ["/purchases?order=42", "/money/purchases/42"],
+    ["/login", "/"],
+    ["/login?next=/settings", "/settings"],
+    ["/login?next=%2Fdecks%3Fdeck%3DDragons", "/decks/Dragons"],
+    ["/login/callback?token=x&next=/cards", "/cards"],
+  ])("%s -> %s", (before, after) => expect(newAddress(before)).toBe(after));
+
+  test.each(["/", "/cards", "/storage", "/storage/Blue", "/decks", "/sets", "/playtest?p1=A", "/history?actor=x", "/scan", "/import", "/settings"])(
+    "%s stays",
+    (address) => expect(newAddress(address)).toBeUndefined(),
+  );
+});
+
+describe("localPath refuses other sites", () => {
+  test.each(["//evil.example", "/\t/evil.example", "/\\evil.example", "https://evil.example", "javascript:alert(1)", "", "cards"])(
+    "%j",
+    (next) => {
+      expect(localPath(next)).toBe("/");
+      expect(newAddress(`/login?next=${encodeURIComponent(next)}`)).toBe("/");
+    },
+  );
+});

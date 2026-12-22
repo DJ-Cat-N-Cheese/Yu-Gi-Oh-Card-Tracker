@@ -1,0 +1,102 @@
+import { useSyncExternalStore } from "react";
+
+/**
+ * Whether the server answers. A failed request marks the connection as lost; from then on this
+ * module asks the server again until it answers. `navigator.onLine` is not used as the answer:
+ * the server is often on the same machine or network and works without the internet.
+ */
+const FIRST_RETRY_MS = 500;
+const LONGEST_RETRY_MS = 10_000;
+const PROBE_TIMEOUT_MS = 5_000;
+const PROBE_URL = "/api/v1/session"; // answers with or without a session
+
+type Listener = () => void;
+
+let lost = false;
+let probing = false;
+let delay = FIRST_RETRY_MS;
+let timer: ReturnType<typeof setTimeout> | undefined;
+const changed = new Set<Listener>();
+const restored = new Set<Listener>();
+
+function setLost(value: boolean): void {
+  if (lost === value) return;
+  lost = value;
+  for (const listener of changed) listener();
+}
+
+/** After something failed that is no API request, such as loading a page: ask the server whether it is there. */
+export async function checkConnection(): Promise<void> {
+  if (!lost && !(await serverAnswers())) reportConnectionLost();
+}
+
+export function reportConnectionLost(): void {
+  if (lost) return;
+  setLost(true);
+  delay = FIRST_RETRY_MS;
+  schedule();
+}
+
+function schedule(): void {
+  clearTimeout(timer);
+  timer = setTimeout(() => void probe(), delay);
+  delay = Math.min(delay * 2, LONGEST_RETRY_MS);
+}
+
+async function probe(): Promise<void> {
+  if (!lost || probing) return;
+  probing = true;
+  clearTimeout(timer);
+  const answered = await serverAnswers();
+  probing = false;
+  if (!answered) {
+    schedule();
+    return;
+  }
+  setLost(false);
+  for (const listener of restored) listener();
+}
+
+async function serverAnswers(): Promise<boolean> {
+  try {
+    const response = await fetch(PROBE_URL, { cache: "no-store", signal: AbortSignal.timeout(PROBE_TIMEOUT_MS) });
+    return !isGatewayFailure(response);
+  } catch {
+    return false;
+  }
+}
+
+/** A reverse proxy answers these when OpenYuGi itself does not run. */
+export function isGatewayFailure(response: Response): boolean {
+  return [502, 503, 504].includes(response.status) && !isJson(response);
+}
+
+function isJson(response: Response): boolean {
+  return response.headers.get("content-type")?.includes("json") ?? false;
+}
+
+function probeNow(): void {
+  if (lost && document.visibilityState === "visible") void probe();
+}
+
+/** Ask at once when the device is back online or the page becomes visible. */
+export function watchConnection(): void {
+  window.addEventListener("online", probeNow);
+  window.addEventListener("offline", () => void checkConnection());
+  document.addEventListener("visibilitychange", probeNow);
+}
+
+/** Called each time the server answers again. Returns the function that stops it. */
+export function onConnectionRestored(listener: Listener): Listener {
+  restored.add(listener);
+  return () => restored.delete(listener);
+}
+
+function subscribe(listener: Listener): Listener {
+  changed.add(listener);
+  return () => changed.delete(listener);
+}
+
+export function useConnectionLost(): boolean {
+  return useSyncExternalStore(subscribe, () => lost);
+}

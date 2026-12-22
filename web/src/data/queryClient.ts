@@ -1,0 +1,23 @@
+import { MutationCache, QueryCache, QueryClient } from "@tanstack/react-query";
+
+import { onConnectionRestored } from "../api/connection";
+import { ApiError } from "../api/errors";
+import { endSession } from "./session";
+
+function onError(error: unknown): void {
+  if (error instanceof ApiError && error.status === 401) endSession(queryClient, "expired");
+}
+
+export const queryClient: QueryClient = new QueryClient({
+  queryCache: new QueryCache({ onError }),
+  mutationCache: new MutationCache({ onError }),
+  defaultOptions: {
+    // "always": the server may be on this machine, so a device without internet still asks it.
+    // No retries: the connection is watched in api/connection.ts, and an ApiError will not change by itself.
+    queries: { networkMode: "always", retry: false, staleTime: 30_000 },
+    // A change is never repeated on its own: the first try may have arrived.
+    mutations: { networkMode: "always", retry: false },
+  },
+});
+
+onConnectionRestored(() => void queryClient.invalidateQueries());

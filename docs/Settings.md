@@ -9,7 +9,7 @@ OpenYuGi requires a login before any collection, API, image, debug, or settings 
 - **New password / confirmation**: Passwords must match and contain at least 4 characters. Leave both blank to keep the current password.
 - **Log out**: Ends the current authenticated session. Changing credentials also invalidates other existing sessions.
 
-Passwords are stored as salted scrypt hashes, never plaintext. The credential hash and generated session secret are local files, so deployments should use HTTPS and restrict filesystem access to the OpenYuGi service account. Production deployments should inject a strong `OPENYUGI_STORAGE_SECRET` environment variable and set `OPENYUGI_SECURE_COOKIES=true` when served over HTTPS.
+Passwords are stored as salted scrypt hashes, never plaintext. The credential hash and the list of sessions are local files, so deployments should use HTTPS and restrict filesystem access to the OpenYuGi service account. Set `OPENYUGI_SECURE_COOKIES=true` when served over HTTPS.
 
 ## API Keys
 
@@ -128,7 +128,8 @@ run (`0`: cached answers only); the rest are reported as pending. API and MCP: `
   size and sha256, counts per entity) and everything under `data/`: collections and storage
   photos, decks and folders, card databases and `overlay.json`, prices, banlists, sets, flags,
   scans, history and legacy changelogs. Card images are optional (on by default). Never included:
-  `config.json`, `data/.storage_secret`, `data/api_keys.json` and its lock, `.nicegui/`,
+  `config.json`, `data/sessions.json`, `data/api_keys.json` and its lock, `data/.storage_secret` and
+  `.nicegui/` of earlier versions,
   `data/backups/` and the local overlay safety copies (`overlay.last-good.json`, `db/pre_overlay/`).
   When the catalog overlay exists, export waits until its migration is `done` for every language,
   unless `allow_pending_migration` is set (see `docs/Catalog.md`, "Small servers"): the restored

@@ -1,6 +1,6 @@
 # 🎴 OpenYuGi
 
-**OpenYuGi is a local-first Yu-Gi-Oh! collection manager, deck builder, and card-scanning application.** It runs as a NiceGUI web app on your own computer and stores your collection in readable files under `data/` — no hosted account, no external database, no cloud service holding your inventory hostage.
+**OpenYuGi is a local-first Yu-Gi-Oh! collection manager, deck builder, and card-scanning application.** It runs as a web app on your own computer and stores your collection in readable files under `data/` — no hosted account, no external database, no cloud service holding your inventory hostage.
 
 It is built for both **players** and **collectors**. Player-oriented views consolidate alternate printings so you can instantly answer *"do I own three copies?"*, while collector-oriented views preserve the exact set, rarity, artwork, condition, language, edition, value, and physical storage location of every single copy. 🗃️
 
@@ -156,7 +156,15 @@ Run the application from the repository root so its relative data paths resolve 
 python main.py
 ```
 
-NiceGUI normally opens the browser automatically. Otherwise, visit <http://localhost:8080>, sign in with `admin` / `admin`, and change the credentials in Settings. Stop the server with `Ctrl+C` in the terminal.
+The pages are a separate build. If OpenYuGi says that the web app has not been built, install [Node.js](https://nodejs.org) 22.12 or newer and run once, and again after each update:
+
+```bash
+cd web
+npm ci --ignore-scripts
+npm run build
+```
+
+`--host`, `--port` (or `OPENYUGI_HOST`, `OPENYUGI_PORT`) change the address; the default is `0.0.0.0:8080`, reachable from your home network. `--no-browser` keeps the browser closed. OpenYuGi normally opens it by itself. Otherwise, visit <http://localhost:8080>, sign in with `admin` / `admin`, and change the credentials in Settings. Stop the server with `Ctrl+C` in the terminal.
 
 ## 🧭 First-run setup
 
@@ -283,7 +291,7 @@ There is no SQL or NoSQL database. Persistent application state is stored in ord
 | `data/scans/` | Temporary scan-session data and captured diagnostics |
 | `data/ui_state.json` | Last selections, filters, and view preferences |
 | `data/scanner_config.json` | Scanner track and threshold preferences |
-| `data/.storage_secret` | Auto-generated session-signing secret |
+| `data/sessions.json` | Signed-in devices; holds only hashes of the session tokens |
 | `config.json` | Application settings and the hashed local-account password |
 
 The entire `data/` tree and `config.json` are ignored by Git because they are installation-specific and may contain private inventory or security state.
@@ -352,13 +360,13 @@ The MCP server writes no files by default. To let `backup_export` save backups i
 
 ## 🔒 Configuration and security
 
-OpenYuGi uses a single local account and session-based authentication. UI pages, API routes, debug routes, and application data routes are all protected by the authentication middleware. Scripts and agents can call the `/api/v1` API with named, scoped API keys (`read`, `write`, `admin`) created in **Settings → API keys** or with `python -m src.cli api-key create`; see **[REST API](docs/API.md)**.
+OpenYuGi uses a single local account and session-based authentication. The pages themselves contain no data and load without signing in; everything they show, card pictures included, comes from routes behind the authentication middleware. Scripts and agents can call the `/api/v1` API with named, scoped API keys (`read`, `write`, `admin`) created in **Settings → API keys** or with `python -m src.cli api-key create`; see **[REST API](docs/API.md)**.
 
 - Default credentials are `admin` / `admin` — **change them first thing.**
 - Passwords are stored as salted scrypt hashes in `config.json`, never as plaintext.
-- Changing credentials invalidates existing authenticated sessions.
+- A session lasts 90 days from its last use. Changing the credentials signs out every other device.
 - API keys are stored only as salted hashes in `data/api_keys.json` and shown once at creation; repeated failed sign-ins or key attempts are rate-limited.
-- `data/.storage_secret` signs sessions and is created with restrictive file permissions where the platform supports them.
+- Sessions are random tokens in a cookie that scripts and other sites cannot use; `data/sessions.json` stores only their hashes and is readable only by its owner where the platform supports that.
 - OpenYuGi does not configure TLS. If you expose it beyond localhost, place it behind a correctly configured HTTPS reverse proxy and restrict network access.
 
 ### Environment overrides
@@ -367,31 +375,33 @@ OpenYuGi uses a single local account and session-based authentication. UI pages,
 | --- | --- |
 | `OPENYUGI_ADMIN_USERNAME` | Override the configured login username |
 | `OPENYUGI_ADMIN_PASSWORD_HASH` | Override the configured Werkzeug-compatible password hash |
-| `OPENYUGI_STORAGE_SECRET` | Provide a stable session secret of at least 32 characters |
+| `OPENYUGI_HOST`, `OPENYUGI_PORT` | Address to listen on, like `--host` and `--port` |
+| `OPENYUGI_ALLOWED_ORIGINS` | Addresses of the app behind a reverse proxy that changes the `Host` header, separated by commas, e.g. `https://cards.example.com` |
 | `OPENYUGI_SECURE_COOKIES` | Set to `1`, `true`, or `yes` when serving exclusively through HTTPS |
 | `OPENYUGI_OVERLAY_MIGRATION` | Set to `defer` to skip the one-time catalog overlay migration at startup (small servers); see `docs/Catalog.md` |
-| `OPENYUGI_ENABLE_DEBUG_STATIC` | Expose the local `debug/` directory at `/debug`; use only for controlled debugging |
+| `OPENYUGI_ENABLE_DEBUG_STATIC` | Expose the local `debug/` directory at `/media/debug`; use only for controlled debugging |
 | `OPENYUGI_SCANNER_IDLE_UNLOAD_SECONDS` | Unload the photo scanner's models after this many seconds without a scan (default `600`; `0` keeps them loaded) |
 
 The local-first model keeps collection data on your machine, but some actions intentionally contact external services, including YGOPRODeck, Yugipedia, Cardmarket pages, and banlist sources. OpenYuGi does not pretend stale data is current just to stay offline.
 
 ## 🏗️ Architecture
 
-OpenYuGi is a server-rendered Python application built with **NiceGUI**, **FastAPI**, **Pydantic**, and local filesystem persistence.
+OpenYuGi has a **FastAPI** server in Python with **Pydantic** models and local filesystem persistence, and a web app in **TypeScript** and **React**.
 
 | Directory | Responsibility |
 | --- | --- |
 | `src/core/` | Domain models, configuration, persistence, constants, and changelogs; no UI code |
 | `src/services/` | Collection mutation, APIs, authentication, pricing, images, imports, storage, and other integrations |
 | `src/services/scanner/` | Computer-vision models, pipeline, worker manager, and scan events |
-| `src/ui/` | NiceGUI pages, layout, theme, and page controllers |
-| `src/ui/components/` | Reusable card, filter, structure-deck, and ambiguity components |
+| `src/web/` | The server around the API: start, sessions, protection against other sites, card pictures, the built web app |
+| `web/` | The web app in TypeScript and React |
+| `src/ui/` | The former NiceGUI pages; no longer used, kept as reference until the web app has all their functions |
 | `src/api/` | Authenticated FastAPI request models and `/api/v1` routes |
 | `tests/` | Automated test suite |
 | `docs/` | Feature guides and screenshots |
 | `data/` | Runtime user data and caches; ignored by Git |
 
-At a high level, every inventory change loads a `Collection` Pydantic model, goes through `CollectionEditor`, records a changelog operation, and is written back as a full replacement file before the UI refreshes. Background work — network calls, heavy computation, the scanner pipeline — is kept off the NiceGUI event loop.
+At a high level, every inventory change loads a `Collection` Pydantic model, goes through `CollectionEditor`, records a changelog operation, and is written back as a full replacement file before the UI refreshes. Background work — network calls, heavy computation, the scanner pipeline — is kept off the event loop.
 
 📐 The full technical deep dive — the six core implementation rules, the collection transaction flow, drag-and-drop internals, the authenticated `/api/v1` surface, the scanner threading model, and the complete on-disk data model — lives in **[Architecture & Data Model](docs/Architecture.md)**.
 
@@ -416,7 +426,9 @@ python -m pip install pytest
 python -m pytest tests/
 ```
 
-Tests must isolate user data in temporary directories. Mock NiceGUI, OpenCV, network requests, and other optional or heavyweight integrations where the test does not specifically exercise them. Never write test fixtures into the real `data/` directory.
+The web app has its own checks, run in `web/`: `npm run types`, `npm run lint`, `npm test`, `npm run build`, and `npm run e2e` for the browser tests (they need `npx playwright install chromium webkit` once, and the Python environment active). For development, start the server with `python main.py --port 8110 --no-browser` and `npm run dev`. After a change to the API run `python -m src.cli openapi > web/openapi.json` and `npm run api`.
+
+Tests must isolate user data in temporary directories. Mock OpenCV, network requests, and other optional or heavyweight integrations where the test does not specifically exercise them. Never write test fixtures into the real `data/` directory.
 
 ### Build a distributable application
 
@@ -449,7 +461,7 @@ Quick fixes for the most common snags are below. For scanner-specific issues and
 - Confirm the virtual environment is active and rerun `python -m pip install -r requirements.txt`.
 - Run `python main.py` from the repository root.
 - Read the terminal output and `logs/app.log` for the first exception.
-- If port 8080 is already occupied, stop the other process before restarting OpenYuGi.
+- If port 8080 is already occupied, stop the other process or start OpenYuGi with `--port 8081`.
 - If `config.json` is invalid, move it aside while OpenYuGi is stopped and restart to generate defaults. Keep the old file until any needed settings are recovered.
 </details>
 
@@ -477,7 +489,7 @@ Close editors that have the collection file open and temporarily pause software 
 <details>
 <summary><strong>The UI freezes during a development change</strong></summary>
 
-A synchronous file operation, network request, or CPU-heavy task is probably running in the NiceGUI event loop. Move it to `await run.io_bound(...)`, use an async client, or use the scanner-style worker and event queue.
+A synchronous file operation, network request, or CPU-heavy task is probably running in the server's event loop. Move it to `await io_bound(...)` from `src/services/async_utils.py`, use an async client, or use the scanner-style worker and event queue.
 </details>
 
 <details>
