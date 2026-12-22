@@ -5719,6 +5719,33 @@ export interface components {
             /** Printings */
             printings: components["schemas"]["ScanPrinting"][];
         };
+        /**
+         * ScanSameForAll
+         * @description Said by the owner about every card of this session. Fills only what the scanner could not read; a card on which
+         *     it saw something else becomes a question. Off again when the list was saved or cleared.
+         */
+        ScanSameForAll: {
+            /**
+             * Language
+             * @description null: off
+             */
+            language: string | null;
+            /**
+             * First Edition
+             * @description null: off
+             */
+            first_edition: boolean | null;
+        };
+        /**
+         * ScanSameForAllChange
+         * @description `null` turns it off.
+         */
+        ScanSameForAllChange: {
+            /** Language */
+            language?: string | null;
+            /** First Edition */
+            first_edition?: boolean | null;
+        };
         /** ScanSaveRequest */
         ScanSaveRequest: {
             /**
@@ -5764,6 +5791,7 @@ export interface components {
             /** Collection */
             collection?: string | null;
             defaults?: components["schemas"]["ScanDefaultsChange"] | null;
+            same_for_all?: components["schemas"]["ScanSameForAllChange"] | null;
             auto_slot?: components["schemas"]["ScanAutoSlotChange"] | null;
             /** Paused */
             paused?: boolean | null;
@@ -5827,6 +5855,7 @@ export interface components {
              */
             collection: string | null;
             defaults: components["schemas"]["ScanDefaults"];
+            same_for_all: components["schemas"]["ScanSameForAll"];
             auto_slot: components["schemas"]["ScanAutoSlot"];
             /** Paused */
             paused: boolean;

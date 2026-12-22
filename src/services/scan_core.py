@@ -148,6 +148,8 @@ class ScanCore:
         self.on_status = on_status
         self._engine: Any = None
         self._cards: Any = None  # the catalog the engine knows
+        self._counted: Any = None  # the catalog ``_artworks`` was made from
+        self._artworks: Dict[int, int] = {}
 
     def status(self) -> Dict[str, Any]:
         """``{status, message, reader}``; ``status`` is stopped, starting, ready or unavailable."""
@@ -160,6 +162,14 @@ class ScanCore:
 
     def can_start(self) -> bool:
         return self._engine is not None or self._make_engine is not None or installed()
+
+    def one_artwork(self, card_id: Optional[int]) -> bool:
+        """Whether the catalog knows exactly one artwork of this card."""
+        cards = getattr(self._service, "_cards_cache", {}).get("en")
+        if cards is not self._counted:
+            self._artworks = {card.id: len({image.id for image in card.card_images or ()}) for card in cards or ()}
+            self._counted = cards
+        return card_id is not None and self._artworks.get(card_id) == 1
 
     def _start(self) -> Any:
         if self._engine is None:

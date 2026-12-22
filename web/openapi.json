@@ -21188,6 +21188,71 @@
         ],
         "title": "ScanPrintings"
       },
+      "ScanSameForAll": {
+        "properties": {
+          "language": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Language",
+            "description": "null: off"
+          },
+          "first_edition": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "First Edition",
+            "description": "null: off"
+          }
+        },
+        "type": "object",
+        "required": [
+          "language",
+          "first_edition"
+        ],
+        "title": "ScanSameForAll",
+        "description": "Said by the owner about every card of this session. Fills only what the scanner could not read; a card on which\nit saw something else becomes a question. Off again when the list was saved or cleared."
+      },
+      "ScanSameForAllChange": {
+        "properties": {
+          "language": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Language"
+          },
+          "first_edition": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "First Edition"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "title": "ScanSameForAllChange",
+        "description": "`null` turns it off."
+      },
       "ScanSaveRequest": {
         "properties": {
           "collection": {
@@ -21281,6 +21346,16 @@
             "anyOf": [
               {
                 "$ref": "#/components/schemas/ScanDefaultsChange"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "same_for_all": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/ScanSameForAllChange"
               },
               {
                 "type": "null"
@@ -21507,6 +21582,9 @@
           "defaults": {
             "$ref": "#/components/schemas/ScanDefaults"
           },
+          "same_for_all": {
+            "$ref": "#/components/schemas/ScanSameForAll"
+          },
           "auto_slot": {
             "$ref": "#/components/schemas/ScanAutoSlot"
           },
@@ -21555,6 +21633,7 @@
         "required": [
           "collection",
           "defaults",
+          "same_for_all",
           "auto_slot",
           "paused",
           "hands_free",

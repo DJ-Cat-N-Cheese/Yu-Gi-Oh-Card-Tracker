@@ -53,6 +53,86 @@ def test_a_doubt_becomes_a_question(scanner, reason, question):
         assert len(item.open_parts) == 6
 
 
+FIRST = {"same_for_all": {"first_edition": True}}
+UNREAD = dict(reason="edition", first_edition=value(None))
+
+
+def one(scanner):
+    (item,) = scanner.items()
+    return item
+
+
+def test_nothing_is_the_same_for_all_cards_at_the_start(scanner):
+    assert scanner.session.state.settings.same_for_all.model_dump() == {"language": None, "first_edition": None}
+    scanner.scan(shows(seen(card_id=2, **UNREAD)))
+    assert (one(scanner).state, one(scanner).question, one(scanner).first_edition) == ("needs_review", "edition", None)
+
+
+def test_what_the_owner_says_about_all_cards_fills_what_was_not_read(scanner):
+    scanner.session.update_settings(FIRST)
+    scanner.scan(shows(seen(card_id=2, **UNREAD)))
+    assert (one(scanner).state, one(scanner).first_edition, one(scanner).open_parts) == ("ready", True, [])
+
+
+@pytest.mark.parametrize("changes, question", [
+    (dict(UNREAD, card_id=1), "artwork"),  # two artworks: the scanner names one doubt only, this one could hide behind it
+    (dict(UNREAD, card_id=2, rarity=value(None)), "rarity"), (dict(UNREAD, card_id=2, language=value("EN", "suggested")), "language"),
+    (dict(UNREAD, card_id=2, repeats="z"), "possible_copy"), (dict(reason="set_code", set_code=value(None)), "printing"),
+    (dict(reason="no_card", card_id=None), "card"),
+])
+def test_it_answers_nothing_else(scanner, changes, question):
+    scanner.session.update_settings(FIRST)
+    scanner.scan(shows(seen(**changes)))
+    assert (one(scanner).state, one(scanner).question) == ("needs_review", question)
+    assert question == "possible_copy" or question in one(scanner).open_parts
+
+
+@pytest.mark.parametrize("same, changes, question", [
+    (FIRST, {}, "edition"), ({"same_for_all": {"first_edition": False}}, {"first_edition": value(True)}, "edition"),
+    ({"same_for_all": {"language": "DE"}}, {}, "language"),
+    ({"same_for_all": {"language": "DE"}}, {"reason": "language", "language": value("FR", "suggested")}, "language"),
+])
+def test_a_picture_that_shows_something_else_wins(scanner, same, changes, question):
+    scanner.session.update_settings(same)
+    scanner.scan(shows(seen(**changes)))
+    item = one(scanner)
+    assert (item.state, item.question, "something else" in item.note) == ("needs_review", question, True)
+    assert question in item.open_parts and "printing" not in item.open_parts
+
+
+def test_the_language_can_be_the_same_for_all(scanner):
+    scanner.session.update_settings({"same_for_all": {"language": "DE"}})
+    scanner.scan(shows(seen(card_id=2, reason="language", language=value(None))))
+    assert (one(scanner).state, one(scanner).language) == ("ready", "DE")
+
+
+def test_a_later_picture_can_still_object(scanner):
+    scanner.session.update_settings(FIRST)
+    scanner.scan(shows(seen(card_id=2, **UNREAD), more=True))
+    assert one(scanner).state == "reading"  # not to be saved yet
+    scanner.scan(shows(seen(card_id=2)))
+    assert (one(scanner).state, one(scanner).question) == ("needs_review", "edition")
+
+
+def test_without_a_later_picture_it_is_ready(scanner):
+    scanner.session.update_settings(FIRST)
+    scanner.scan(shows(seen(card_id=2, **UNREAD), more=True))
+    scanner.session.settle()
+    assert (one(scanner).state, one(scanner).asked) == ("ready", False)
+
+
+def test_it_ends_with_the_list(scanner):
+    scanner.session.update_settings(FIRST)
+    scanner.scan(shows(seen(card_id=2, **UNREAD)))
+    scanner.start()  # a restart is not the end
+    assert scanner.session.state.settings.same_for_all.first_edition is True
+    scanner.session.mark_saved(["a"], "co-1", "main.json")
+    assert scanner.session.state.settings.same_for_all.first_edition is None
+    scanner.session.update_settings(FIRST)
+    scanner.session.clear()
+    assert scanner.session.state.settings.same_for_all.first_edition is None
+
+
 def test_defaults_never_answer_for_the_scanner(scanner):
     scanner.session.update_settings({"defaults": {"language": "DE", "condition": "Good", "storage": "Box"}})
     scanner.scan(shows(seen(reason="edition", first_edition=value(None))))

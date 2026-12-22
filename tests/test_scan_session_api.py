@@ -92,6 +92,16 @@ def test_unread_pictures_can_be_decided(app):
     assert app.client.get(f"{API}/review/items").json()["pending"] == 1
 
 
+def test_what_holds_for_all_cards_is_only_what_the_owner_says(app):
+    url = f"{API}/scan/session"
+    assert app.client.get(url).json()["settings"]["same_for_all"] == {"language": None, "first_edition": None}
+    said = app.client.patch(url, json={"same_for_all": {"first_edition": True, "language": "de"}}).json()["settings"]["same_for_all"]
+    assert said == {"language": "DE", "first_edition": True}
+    off = app.client.patch(url, json={"same_for_all": {"first_edition": None}}).json()["settings"]["same_for_all"]
+    assert off == {"language": "DE", "first_edition": None}
+    assert app.client.patch(url, json={"same_for_all": {"rarity": "Common"}}).status_code == 422
+
+
 def test_correcting_and_removing(app):
     for name in "ab":
         app.scanner.scan(shows(seen(name)))

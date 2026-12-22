@@ -15,15 +15,15 @@ class Scans:
     """The service that keeps card scans."""
 
     def __init__(self):
-        self.kept, self.broken = {}, False
+        self.kept, self.hidden, self.broken = {}, {}, False
 
     def add(self, picture, card_id, printing, link, captured_at, scan_id):
         if self.broken:
             raise OSError("disk")
         self.kept.setdefault(scan_id, (card_id, printing, link))
 
-    def delete(self, scan_id):
-        del self.kept[scan_id]
+    def hide(self, scan_id):
+        self.hidden[scan_id] = self.kept.pop(scan_id)
 
 
 @pytest.fixture
@@ -96,7 +96,7 @@ def test_undoing_a_save_brings_the_cards_back(desk):
     desk.scan(shows(seen("a")))
     done = desk.saver.save("main.json")
     desk.operations.undo(done.operation_id)
-    assert not stacks(desk) and not desk.scans.kept
+    assert not stacks(desk) and not desk.scans.kept and len(desk.scans.hidden) == 1  # hidden, never in the bin
     assert desk.items()[0].state == "ready"
     desk.session.edit(["a"], {"condition": "Good"})
     desk.saver.save("main.json")

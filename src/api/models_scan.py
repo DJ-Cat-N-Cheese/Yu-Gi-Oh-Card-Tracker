@@ -51,6 +51,14 @@ class ScanDefaults(BaseModel):
     storage: Optional[str]
 
 
+class ScanSameForAll(BaseModel):
+    """Said by the owner about every card of this session. Fills only what the scanner could not read; a card on which
+    it saw something else becomes a question. Off again when the list was saved or cleared."""
+
+    language: Optional[str] = Field(..., description="null: off")
+    first_edition: Optional[bool] = Field(..., description="null: off")
+
+
 class ScanAutoSlot(BaseModel):
     enabled: bool
     page: int
@@ -61,6 +69,7 @@ class ScanAutoSlot(BaseModel):
 class ScanSettings(BaseModel):
     collection: Optional[str] = Field(..., description="Collection file the cards are saved to")
     defaults: ScanDefaults
+    same_for_all: ScanSameForAll
     auto_slot: ScanAutoSlot
     paused: bool
     hands_free: bool
@@ -109,6 +118,15 @@ class ScanDefaultsChange(Strict):
     _language = field_validator("language")(classmethod(lambda cls, value: check_language(value)))
 
 
+class ScanSameForAllChange(Strict):
+    """`null` turns it off."""
+
+    language: Optional[str] = None
+    first_edition: Optional[bool] = None
+
+    _language = field_validator("language")(classmethod(lambda cls, value: check_language(value)))
+
+
 class ScanAutoSlotChange(Strict):
     enabled: Optional[bool] = None
     page: Optional[int] = Field(None, ge=1, le=10000)
@@ -121,6 +139,7 @@ class ScanSessionChange(Strict):
 
     collection: Optional[str] = None
     defaults: Optional[ScanDefaultsChange] = None
+    same_for_all: Optional[ScanSameForAllChange] = None
     auto_slot: Optional[ScanAutoSlotChange] = None
     paused: Optional[bool] = None
     hands_free: Optional[bool] = None

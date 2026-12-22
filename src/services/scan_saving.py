@@ -136,13 +136,14 @@ class ScanSaver:
         self._store_pictures(items, data["collection"], data["operation_id"])
 
     def _withdraw_pictures(self, items: List[ScanItem], operation_id: str) -> None:
-        """The cards may be corrected before they are saved again, so their scans go too. They can be brought back."""
-        scans = self._scans()
-        for item in items if scans is not None else ():
+        """The cards may be corrected before they are saved again, so their scans are hidden: kept for good and out of
+        the bin, which only a person fills."""
+        hide = getattr(self._scans(), "hide", None)
+        for item in items if hide is not None else ():
             try:
-                scans.delete(scan_id_of(item.id, operation_id))
+                hide(scan_id_of(item.id, operation_id))
             except Exception as error:
-                logger.info("No scan of a taken back card was removed (%s)", type(error).__name__)
+                logger.info("No scan of a taken back card was hidden (%s)", type(error).__name__)
 
     def _store_pictures(self, items: List[ScanItem], filename: str, operation_id: str) -> None:
         settings, scans = self.session.state.settings, self._scans()

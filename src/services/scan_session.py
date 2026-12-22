@@ -138,11 +138,19 @@ class CaptureResult(BaseModel):
 
 
 class Defaults(BaseModel):
-    """The last choices. There is none for edition or rarity: a guess would look like a reading."""
+    """The last choices. There is none for edition or rarity: a guess would look like a reading (see SameForAll)."""
 
     language: str = "EN"  # only offered first in a question; never an answer
     condition: str = "Near Mint"
     storage: Optional[str] = None
+
+
+class SameForAll(BaseModel):
+    """What the owner said about every card of this session, for example "all are 1st Edition". Never set by the app,
+    and gone when the list is saved or cleared: it was said about the cards of that list."""
+
+    language: Optional[str] = None
+    first_edition: Optional[bool] = None
 
 
 class AutoSlot(BaseModel):
@@ -155,6 +163,7 @@ class AutoSlot(BaseModel):
 class SessionSettings(BaseModel):
     collection: Optional[str] = None
     defaults: Defaults = Defaults()
+    same_for_all: SameForAll = SameForAll()
     auto_slot: AutoSlot = AutoSlot()
     paused: bool = False
     hands_free: bool = True
@@ -255,35 +264,51 @@ def _small(picture: bytes) -> bytes:
     return out.getvalue()
 
 
-def fields_of(card: CardSeen) -> Dict[str, Any]:
-    """What the scanner saw as fields of an item. "Ready" is believed only if every part is there and certain."""
-    first = card.first_edition.value
+def fields_of(card: CardSeen, same: Optional[SameForAll] = None, one_artwork: bool = False) -> Dict[str, Any]:
+    """What the scanner saw as fields of an item. "Ready" is believed only if every part is there and certain.
+
+    ``same`` is what the owner said about all cards of this session. It fills only what the scanner could not read;
+    if the scanner saw something else, the card becomes a question. ``one_artwork``: the card exists with one artwork
+    only, so it cannot be another one.
+    """
+    fields: Dict[str, Any] = dict(
+        card_id=card.card_id, name=card.name, set_code=card.set_code.value, rarity=card.rarity.value, image_id=card.image_id,
+        variant_id=card.variant_id, language=card.language.value, first_edition=card.first_edition.value, read_code=card.read_code,
+        copy_of=card.repeats, codes=tuple(code for code in card.set_code.options if code), rarities=tuple(r for r in card.rarity.options if r),
+        evidence=card.evidence, note="")
+    said, against = set(), []
+    for part, name in (("edition", "first_edition"), ("language", "language")):
+        wanted = getattr(same, name, None)
+        if wanted is not None and fields[name] in (None, wanted):
+            fields[name] = wanted
+            said.add(part)
+        elif wanted is not None:
+            against.append(part)
+    if against:
+        fields["note"] = "The picture shows something else than you chose for all cards."
     there = {
         "card": card.card_id is not None and bool(card.name),
         "printing": bool(card.set_code.value) and card.set_code.state == "certain",
         "rarity": concrete_rarity(card.rarity.value) and card.rarity.state == "certain",
-        "language": bool(card.language.value),
-        "edition": first is not None and card.first_edition.state == "certain",
+        "language": bool(fields["language"]),
+        "edition": "edition" in said or card.first_edition.value is not None and card.first_edition.state == "certain",
         "artwork": card.image_id is not None,
     }
-    fields: Dict[str, Any] = dict(
-        card_id=card.card_id, name=card.name, set_code=card.set_code.value, rarity=card.rarity.value, image_id=card.image_id,
-        variant_id=card.variant_id, language=card.language.value, first_edition=first, read_code=card.read_code,
-        copy_of=card.repeats, codes=tuple(code for code in card.set_code.options if code), rarities=tuple(r for r in card.rarity.options if r),
-        evidence=card.evidence)
-    missing = next((part for part in PARTS if not there[part]), None)
+    missing = next((part for part in (*PARTS, *against) if not there[part] or part in against), None)
     if card.ready and card.reason is None and card.repeats is None and missing is None:
         return {**fields, "state": "ready", "question": None, "certain": PARTS}
     question = "possible_copy" if card.repeats else QUESTIONS.get(card.reason or "", missing or "card")
     sure: List[str] = []
-    if card.reason in QUESTIONS and QUESTIONS[card.reason] != "card":
+    if question != "card" and (card.reason in QUESTIONS or card.ready and card.reason is None and missing in against):
         # The core names one doubt. A guessed artwork or language could hide behind it, so those are not sure.
-        sure = [part for part in ("card", "printing", "rarity", "edition") if there[part] and part != question]
-        if card.language.state == "certain" and question != "language":
-            sure.append("language")
-        if card.reason == "same_card" and there["artwork"]:  # its only doubt is whether it is one more copy
-            sure.append("artwork")
-    return {**fields, "state": "needs_review", "question": question, "certain": tuple(sure)}
+        nothing_else = card.reason in (None, "same_card")
+        sure = [part for part in PARTS if there[part] and part not in against and (part != question or part in said) and (
+            part in ("card", "printing", "rarity", "edition") or part in said
+            or (part == "language" and (card.language.state == "certain" or nothing_else))
+            or (part == "artwork" and (one_artwork or nothing_else)))]
+    if question in said:  # answered for all cards; what else is unclear?
+        question = next((part for part in ("card", "printing", "rarity", "language", "artwork", "edition") if part not in sure), None)
+    return {**fields, "state": "needs_review" if question else "ready", "question": question, "certain": tuple(sure)}
 
 
 class _Draft:
@@ -790,14 +815,13 @@ class ScanSession:
                 except OSError as error:
                     logger.warning("A picture of a scanned card could not be kept (%s)", type(error).__name__)
 
-    @staticmethod
-    def _put_card(draft: _Draft, card: CardSeen, more: bool, busy: Iterable[str]) -> bool:
+    def _put_card(self, draft: _Draft, card: CardSeen, more: bool, busy: Iterable[str]) -> bool:
         """What the scanner says now about one card. A person's decision and a saved card stay as they are."""
         old = draft.state.items.get(card.id)
         if card.id in busy or (old is None and card.id in draft.state.gone) or (old and (old.edited or old.state in ("saved", "removed"))):
             return False
-        fields = fields_of(card)
-        if fields["state"] == "needs_review" and more and not (old and old.asked):
+        fields = fields_of(card, draft.state.settings.same_for_all, self.core.one_artwork(card.card_id))
+        if (fields["state"] == "needs_review" or not card.ready) and more and not (old and old.asked):
             fields["state"] = "reading"
         if old is None:
             draft.add(card.id, **fields, **draft.place())
@@ -813,7 +837,7 @@ class ScanSession:
     def _settle_in(self, draft: _Draft, still_reading: Optional[str]) -> None:
         for item in list(draft.state.items.values()):
             if item.state == "reading" and item.id != still_reading:
-                item = draft.change(item, state="needs_review")
+                item = draft.change(item, state="needs_review" if item.question else "ready")
             if item.state == "needs_review" and not item.asked:
                 draft.change(item, asked=True)
         # A card gets its undo entry once, when it is first ready or asked about.
@@ -911,7 +935,7 @@ class ScanSession:
                 for item in leaving:
                     draft.drop(item.id)
                 slot = draft.state.settings.auto_slot.model_copy(update={"page": 1, "slot": 1})
-                draft.set_settings(draft.state.settings.model_copy(update={"auto_slot": slot}))
+                draft.set_settings(draft.state.settings.model_copy(update={"auto_slot": slot, "same_for_all": SameForAll()}))
             self._errand(self.core.clear)
             latest = self.undo_id()
             return ready, latest if latest != before else None
@@ -987,6 +1011,8 @@ class ScanSession:
         with self.change(by_person=False) as draft:
             waiting = [item for i in item_ids for item in [draft.state.items.get(i)] if item and item.state not in ("saved",)]
             saved = [draft.change(item, state="saved", operation_id=operation_id, collection=collection) for item in waiting]
+            if saved and not any(item.state in ("ready", "reading") for item in draft.state.items.values()):
+                draft.set_settings(draft.state.settings.model_copy(update={"same_for_all": SameForAll()}))
         self.done_with(item.id for item in saved)
         return saved
 
