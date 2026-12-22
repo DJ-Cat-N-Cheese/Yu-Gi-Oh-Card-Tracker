@@ -25,7 +25,7 @@ from src.api.routes_session import public_router as public_session_router
 from src.api.routes_session import router as session_router
 from src.core.audit import audit
 from src.core.persistence import persistence
-from src.services import automatic_backup, background, collection_autosave
+from src.services import automatic_backup, background, collection_autosave, older_choices
 from src.services.app_shutdown import save_then_stop
 from src.services.auth_middleware import AuthenticationMiddleware
 from src.services.deleted_collections import DeletedCollections
@@ -88,6 +88,7 @@ async def lifespan(_app: FastAPI) -> AsyncIterator[None]:
     await background.run("scanner timestamps", _migrate_scanner_timestamps)
     await background.run("history retry worker", audit.start_retry_worker)
     await background.run("history events", history_events.warm)
+    await background.run("choices of the older pages", older_choices.take_over)
     # Move catalog edits made before the overlay existed into it (retries while offline).
     await background.run("catalog overlay migration", ygo_service.start_overlay_migration)
     await background.run("automatic updates", update_scheduler.start)

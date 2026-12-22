@@ -30,3 +30,5 @@
 .row small > :is(.marks, .place-of):first-child { margin-left: 0; }
 .place-of a { position: relative; z-index: 1; color: inherit; } /* above the link of the whole row */
 @media (hover: hover) { .place-of a:hover { color: var(--act); } }
+/* As high as the links in the lists. */
+@media (pointer: coarse) { .place-of a { display: inline-flex; align-items: center; min-width: 44px; min-height: 36px; } }

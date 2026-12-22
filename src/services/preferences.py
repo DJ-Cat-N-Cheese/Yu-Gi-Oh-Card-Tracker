@@ -14,6 +14,7 @@ from src.core.persistence import collection_order, collections_in, persistence
 logger = logging.getLogger(__name__)
 MOST_CHOICES = 200
 MOST_FORMER = 20
+OLDER = "older_pages"  # marks that the choices of the pages before the web app were taken over
 
 
 def preferences_path() -> str:
@@ -65,6 +66,23 @@ def collection_deleted(gone: str, _change: Any = None) -> None:
         if open_collection(stored, sorted({*files, gone}, key=collection_order)) == gone:
             now = open_collection({**stored, "collection": None}, files)
             _store({**stored, "collection": now, "former_collections": [name for name in _former(stored) if name != now], "replaced_collection": gone})
+
+
+def add_older(found: Dict[str, Any]) -> bool:
+    """Take over the choices of the older pages, once. What was chosen here stays, also a choice that was forgotten."""
+    with lock_for(preferences_path()):
+        stored = load_preferences()
+        if stored.get(OLDER):
+            return False
+        for name, value in found.items():
+            if isinstance(value, dict):
+                chosen = stored.get(name)
+                stored[name] = {**value, **(chosen if isinstance(chosen, dict) else {})}
+            else:
+                stored.setdefault(name, value)
+        stored[OLDER] = True
+        _store(stored)
+    return True
 
 
 def update_preferences(changes: Dict[str, Any]) -> Dict[str, Any]:

@@ -1,6 +1,11 @@
 import { useEffect, useSyncExternalStore } from "react";
 
 import { onConnectionRestored } from "../api/connection";
+import { reloadPage } from "./reloadPage";
+import { closeMessage, say } from "./say";
+
+const QUIET_MS = 400;
+const LONG_MS = 10_000;
 
 export interface Later<Module> {
   /** Undefined until it is there. */
@@ -54,5 +59,26 @@ export function loadLater<Module>(load: () => Promise<Module>) {
     }, [wanted]);
     return useSyncExternalStore(subscribe, get);
   }
-  return { start, again, useLater };
+
+  /** The same for windows that somebody has just asked for: says that they are on their way, and what helps if they do not come. */
+  function useWindows(wanted: boolean): Later<Module> {
+    const later = useLater(wanted);
+    const isWaiting = wanted && !later.module && !later.failed;
+    useEffect(() => {
+      if (!isWaiting) return;
+      let message = -1;
+      const soon = setTimeout(() => { message = say("Opening …", { stays: true }); }, QUIET_MS);
+      const long = setTimeout(() => {
+        closeMessage(message);
+        message = say("This window is taking long to load.", { stays: true, action: { label: "Reload the page", run: () => void reloadPage() } });
+      }, LONG_MS);
+      return () => {
+        clearTimeout(soon);
+        clearTimeout(long);
+        closeMessage(message);
+      };
+    }, [isWaiting]);
+    return later;
+  }
+  return { start, again, useLater, useWindows };
 }

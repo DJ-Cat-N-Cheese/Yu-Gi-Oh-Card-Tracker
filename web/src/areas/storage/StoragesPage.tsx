@@ -55,7 +55,7 @@ export function Component() {
   const [last, setLast] = useChoice("storages.sort", START.name, ORDERS);
   const undo = useUndoEntry();
   const showPrices = usePreferences()?.cards?.prices ?? true;
-  const { module: more, failed } = windows.useLater(making);
+  const { module: more, failed } = windows.useWindows(making);
   const put = (name: string, value: string) => setParams((before) => {
     const next = new URLSearchParams(before);
     if (value) next.set(name, value);

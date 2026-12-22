@@ -1,6 +1,6 @@
 import { expect, type Page } from "@playwright/test";
 
-import { expectAccessible, expectNoSidewaysScroll, isPhone, later, openSignedIn, signIn } from "../app/helpers";
+import { change, expectAccessible, expectNoSidewaysScroll, isPhone, later, openSignedIn, ownPreferences, signIn } from "../app/helpers";
 import { test } from "../quiet";
 
 declare const process: { env: Record<string, string | undefined> }; // no Node types are installed
@@ -388,6 +388,36 @@ test("a page from before a restore is loaded again, whatever it does next", asyn
   expect(sent).toBe("first");
   await expect(page.locator(".toast-text").first()).toHaveText("A backup was restored, so this page was loaded again");
   await expect(part(page).getByLabel("Language of card texts")).toBeVisible();
+});
+
+test("a sample collection is made, shown, deleted, and comes back with Undo", async ({ page }) => {
+  await ownPreferences(page, {});
+  await openSignedIn(page, "/settings?tab=data");
+  const samples = async () => ((await (await page.request.get("/api/v1/collections")).json()) as { collections: string[] }).collections.filter((one) => one.startsWith("Sample Collection"));
+  const before = await samples();
+  await part(page).getByRole("button", { name: "Try it with sample cards" }).click();
+  await expect(page).toHaveURL(/\/cards/);
+  await expect(page.getByText(/Sample Collection.* created/).first()).toBeVisible();
+  const made = (await samples()).find((one) => !before.includes(one))!;
+  const name = made.replace(".json", "");
+  await page.goto("/settings?tab=data");
+  await part(page).getByRole("button", { name: `Delete ${name}`, exact: true }).click();
+  await page.getByRole("dialog", { name: `Delete ${name}?` }).getByRole("button", { name: /^Delete/ }).click();
+  await expect.poll(samples).toEqual(before);
+  await expect(part(page).getByRole("button", { name: `Delete ${name}`, exact: true })).toHaveCount(0);
+  await page.getByRole("region", { name: "Messages" }).getByRole("button", { name: "Undo", exact: true }).first().click();
+  await expect.poll(samples).toContain(made);
+  await change(page, "DELETE", `/collections/${encodeURIComponent(made)}`, undefined);
+});
+
+test("without a collection, the page of the cards offers sample cards", async ({ page }) => {
+  await ownPreferences(page, {});
+  await page.route("**/api/v1/collections", (route) => (route.request().method() === "GET" ? route.fulfill({ json: { collections: [] } }) : route.fallback()));
+  await page.route("**/api/v1/collections/sample", (route) => route.fulfill({ status: 409, json: { detail: "The card database is not loaded yet.", code: "no_card_database" } }));
+  await openSignedIn(page, "/cards");
+  await expect(page.getByText("No collection yet", { exact: true }).last()).toBeVisible();
+  await page.getByRole("button", { name: "Try it with sample cards" }).click();
+  await expect(page.getByText("The card database is not loaded yet.")).toBeVisible();
 });
 
 test("old change logs are added once", async ({ page }) => {

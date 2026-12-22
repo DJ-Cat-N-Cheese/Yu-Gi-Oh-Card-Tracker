@@ -1,7 +1,9 @@
 import "./Row.css";
 
 import { measureElement, useWindowVirtualizer, type VirtualItem } from "@tanstack/react-virtual";
-import { type ReactNode, useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
+import { type HTMLAttributes, type ReactElement, type ReactNode, useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
+
+import { useKeptPlaces } from "./keptPlaces";
 
 /** Where a list was, so that going back shows the same place at once. Kept while the page is open. */
 const measured = new Map<string, VirtualItem[]>();
@@ -16,7 +18,12 @@ interface VirtualProps {
   count: number;
   /** A link led to this one: the page scrolls there, also where it is not drawn yet. */
   goTo?: number | undefined;
-  render: (index: number) => ReactNode;
+  /** One `li` with a key of its own. */
+  render: (index: number) => ReactElement;
+  /** For lists whose rows can go by a press: their keys. The place of one that goes stays for a moment. */
+  keyAt?: ((index: number) => string) | undefined;
+  /** Shows once the last row has really gone; the list has to stay on the page until then. */
+  empty?: ReactNode;
 }
 
 /** A list of `Row`s. Above 100 only those in view are in the page; the page itself scrolls. */
@@ -47,11 +54,18 @@ export function VirtualWall(props: VirtualProps) {
   );
 }
 
-type InnerProps = VirtualProps & { className: string; columns: number; estimate: number };
+interface Look {
+  className: string;
+  columns: number;
+  estimate: number;
+}
+type InnerProps = Omit<VirtualProps, "render" | "keyAt"> & Look & { render: (index: number) => ReactNode; list: HTMLAttributes<HTMLElement> };
 
-function Virtual(props: InnerProps) {
-  if (props.count <= PLAIN_UP_TO) return <Plain {...props} />;
-  return <Windowed {...props} />;
+function Virtual(props: VirtualProps & Look) {
+  const { around, ...rows } = useKeptPlaces(props);
+  const inner = { ...props, ...rows };
+  if (inner.count === 0 && props.empty) return around(props.empty);
+  return around(inner.count <= PLAIN_UP_TO ? <Plain {...inner} /> : <Windowed {...inner} />);
 }
 
 function Plain(props: InnerProps) {
@@ -60,10 +74,10 @@ function Plain(props: InnerProps) {
   useEffect(() => {
     if (goTo !== undefined) list.current?.children[goTo]?.scrollIntoView({ block: "center" });
   }, [goTo]);
-  return <ul ref={list} className={props.className} aria-label={props.label}>{Array.from({ length: props.count }, (_, index) => props.render(index))}</ul>;
+  return <ul {...props.list} ref={list} className={props.className} aria-label={props.label}>{Array.from({ length: props.count }, (_, index) => props.render(index))}</ul>;
 }
 
-function Windowed({ id, label, count, goTo, render, className, columns, estimate }: InnerProps) {
+function Windowed({ id, label, count, goTo, render, className, columns, estimate, list }: InnerProps) {
   const place = useRef<HTMLDivElement>(null);
   const [top, setTop] = useState(0);
   const key = `${id}/${columns}`;
@@ -95,7 +109,7 @@ function Windowed({ id, label, count, goTo, render, className, columns, estimate
   useLayoutEffect(() => () => void measured.set(key, virtualizer.measurementsCache), [key, virtualizer]);
 
   return (
-    <div ref={place} className="virtual" role="list" aria-label={label} style={{ height: virtualizer.getTotalSize() }}>
+    <div {...list} ref={place} className="virtual" role="list" aria-label={label} style={{ height: virtualizer.getTotalSize() }}>
       {virtualizer.getVirtualItems().map((row) => {
         const start = row.index * columns;
         return (

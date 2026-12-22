@@ -139,9 +139,11 @@ test("a choice that could not be saved still holds after the connection is back,
   await expect(open(page)).toHaveText(nameOf(before));
   let isBroken = true;
   await page.route("**/api/v1/preferences", (route) => (isBroken && route.request().method() === "PATCH" ? route.abort("connectionreset") : route.fallback()));
+  const lost = page.waitForEvent("requestfailed", (request) => request.method() === "PATCH");
   const asked = page.waitForResponse((response) => response.url().endsWith("/api/v1/preferences") && response.request().method() === "GET");
   await page.locator(".chooser button").click();
   await page.getByRole("menu").getByText(nameOf(wanted), { exact: true }).click();
+  await lost;
   isBroken = false;
   await asked; // the page loads everything again
   await expect.poll(async () => ((await (await page.request.get("/api/v1/preferences")).json()) as { collection: string }).collection).toBe(wanted);

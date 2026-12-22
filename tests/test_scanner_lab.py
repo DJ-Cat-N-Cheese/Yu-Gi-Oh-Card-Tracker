@@ -1,10 +1,11 @@
 """The scanner lab on the new recognition. Drawn pictures and invented answers only."""
 import json
 
-import cv2
 import numpy as np
 import pytest
 from types import SimpleNamespace
+
+cv2 = pytest.importorskip("cv2")
 
 from src.services import scan_api
 from src.services.scan_core import PictureFailed

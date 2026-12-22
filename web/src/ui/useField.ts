@@ -1,6 +1,6 @@
 import { type ChangeEvent, useState } from "react";
 
-import { say } from "./say";
+import { closeMessage, isOpen, say } from "./say";
 
 /**
  * A field that is checked. The message comes when the field is left, never while the first letters are typed, and goes
@@ -47,10 +47,23 @@ export function fieldsReady(form: HTMLFormElement, fields: Checked[]): boolean {
     requestAnimationFrame(() => {
       const marked = [...form.querySelectorAll<HTMLInputElement | HTMLSelectElement>('[aria-invalid="true"]')];
       marked[0]?.focus();
-      if (marked.length > 0) say(whatIsWrong(marked));
+      if (marked.length > 0) sayUntilRight(marked);
     });
   }
   return wrong.length === 0;
+}
+
+let message = -1;
+/** The message goes with the first of these fields that is right, or with the form: then it is no longer true. */
+function sayUntilRight(marked: (HTMLInputElement | HTMLSelectElement)[]): void {
+  closeMessage(message);
+  const own = (message = say(whatIsWrong(marked)));
+  const observer = new MutationObserver(() => {
+    const isTrue = marked.every((field) => field.isConnected && field.getAttribute("aria-invalid") === "true");
+    if (!isTrue) closeMessage(own);
+    if (!isOpen(own)) observer.disconnect();
+  });
+  observer.observe(document.body, { subtree: true, childList: true, attributeFilter: ["aria-invalid"] });
 }
 
 const nameOf = (field: HTMLInputElement | HTMLSelectElement) => field.labels?.[0]?.textContent.trim() || field.getAttribute("aria-label") || "";

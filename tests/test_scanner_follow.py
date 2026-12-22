@@ -1,5 +1,4 @@
 """A new card is noticed although the camera moves. Drawn pictures, simulated tremor."""
-import cv2
 import numpy as np
 import pytest
 

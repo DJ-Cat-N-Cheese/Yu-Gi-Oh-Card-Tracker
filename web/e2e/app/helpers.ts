@@ -65,6 +65,9 @@ export async function ownPreferences(page: Page, start: Record<string, unknown>)
   const stored: Record<string, unknown> = { cards: {}, new_copies: {}, ...start };
   await page.context().route("**/api/v1/preferences", async (route) => {
     const changes = (route.request().method() === "PATCH" ? route.request().postDataJSON() : {}) as Record<string, unknown>;
+    // As the server does: which ones were open before.
+    const [was, former] = [stored.collection, (stored.former_collections ?? []) as unknown[]];
+    if (changes.collection) Object.assign(stored, { former_collections: [...new Set([was, ...former])].filter((one) => one && one !== changes.collection), replaced_collection: null });
     for (const [key, value] of Object.entries(changes)) stored[key] = typeof value === "object" && value !== null ? { ...(stored[key] as object), ...value } : value;
     await route.fulfill({ json: stored });
   });

@@ -33,7 +33,7 @@ export function CollectionChooser({ path }: { path: string }) {
   const { file, files, from, choose, countFrom } = useOpenCollection();
   useCollectionInAddress(files, choose);
   const [task, setTask] = useState<CollectionTask>();
-  const { module: parts, failed } = windows.useLater(task !== undefined);
+  const { module: parts, failed } = windows.useWindows(task !== undefined);
   // The page of one set counts like the list of sets.
   const others = (COUNTS_FROM[`/${path.split("/")[1]}`] ?? []).filter((one) => one !== "all" || (files?.length ?? 0) > 1);
   const isCard = path.startsWith("/cards/"); // its copies can be changed, so it is about one collection

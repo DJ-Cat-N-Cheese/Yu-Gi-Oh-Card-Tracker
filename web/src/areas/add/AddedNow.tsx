@@ -6,12 +6,12 @@ import { useUndoEntry } from "../../data/lastUndo";
 import type { Library } from "../../data/library";
 import { overviewQuery } from "../../data/rowPicture";
 import { Button } from "../../ui/Button";
+import { KeptList } from "../../ui/keptPlaces";
 import { LargePicture } from "../../ui/LargePicture";
 import { MenuButton } from "../../ui/Menu";
 import { RightClick } from "../../ui/RightClick";
-import { List } from "../../ui/Row";
 import { type Added, forgetAdded } from "./added";
-import { lineOf, type Lines, takeFrom } from "./lines";
+import { type Lines, takeFrom } from "./lines";
 import { StackLine } from "./StackLine";
 
 export interface AddedLine {
@@ -39,12 +39,18 @@ export function AddedNow({ library, file, added, lines: known, lifts = false }: 
   const { lines } = useMemo(() => addedLines(library, added), [library, added]);
   const overview = useQuery(overviewQuery).data;
   const [all, setAll] = useState(false);
-  if (lines.length === 0) return <p className="small">Nothing yet. Tap a card to add a copy.</p>;
   return (
-    <div className="add-now"><RightClick run={takeFrom(known)} whatIs={lineOf}><LargePicture>
-      <List label="Added now">
-        {(all ? lines : lines.slice(0, AT_ONCE)).map(({ key, stack, before }) => <StackLine key={`${file} ${key}`} library={library} overview={overview} file={file} stack={stack} line={key} lines={known} lifts={lifts} before={before} />)}
-      </List>
+    <div className="add-now"><RightClick run={takeFrom(known)}><LargePicture>
+      <KeptList
+        label="Added now"
+        empty={<p className="small">Nothing yet. Tap a card to add a copy.</p>}
+        count={all ? lines.length : Math.min(lines.length, AT_ONCE)}
+        keyAt={(index) => lines[index]!.key}
+        render={(index) => {
+          const { key, stack, before } = lines[index]!;
+          return <StackLine key={`${file} ${key}`} library={library} overview={overview} file={file} stack={stack} line={key} lines={known} lifts={lifts} before={before} />;
+        }}
+      />
       {!all && lines.length > AT_ONCE && <Button small look="quiet" onClick={() => setAll(true)}>Show all {lines.length}</Button>}
     </LargePicture></RightClick></div>
   );

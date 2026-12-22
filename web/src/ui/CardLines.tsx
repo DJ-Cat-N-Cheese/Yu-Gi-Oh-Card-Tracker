@@ -34,7 +34,7 @@ export interface RowParts {
 }
 
 /** The same as the pictures, a line each. With "printings" every kind of copy has its own line, with its place. */
-export function CardLines({ id = "collection", library, result, parts, goTo }: { id?: string; goTo?: number | undefined; library: Library; result: Result; parts: (row: number) => RowParts }) {
+export function CardLines({ id = "collection", library, result, parts, keyAt, goTo }: { id?: string; goTo?: number | undefined; library: Library; result: Result; parts: (row: number) => RowParts; keyAt?: (row: number) => string }) {
   return (
     <div className="lines-list">
       <VirtualList
@@ -43,6 +43,7 @@ export function CardLines({ id = "collection", library, result, parts, goTo }: {
         count={result.totals.rows}
         rowHeight={64}
         goTo={goTo}
+        keyAt={keyAt}
         render={(row) => {
           const { key, ...rest } = parts(row);
           return <Line key={key || row} stackKey={key} library={library} result={result} row={row} {...rest} />;

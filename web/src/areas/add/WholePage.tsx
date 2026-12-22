@@ -37,7 +37,7 @@ import { useMedia } from "../../ui/useMedia";
 import { VirtualList } from "../../ui/Virtual";
 import { type Changes, changeOperations, changeWords } from "./copies";
 import { useGuard } from "./Guard";
-import { lineOf, takeFrom, useLines } from "./lines";
+import { takeFrom, useLines } from "./lines";
 import { StackLine } from "./StackLine";
 import { useSort } from "./useSort";
 
@@ -53,6 +53,7 @@ export function Component() {
   const { sort, entries: sorts } = useSort(question, "name", "add_collection.sort");
   const [all, setAll] = useState(false);
   const lines = useLines();
+  const [hadCards, setHadCards] = useState(false);
   const beside = useMedia("(min-width: 1100px)");
   const undo = useUndoEntry();
   const overview = useQuery(overviewQuery).data;
@@ -71,9 +72,12 @@ export function Component() {
   }
   if (!library || !result) return <Page title={title}><Loading lines={8} label="Loading your cards" /></Page>;
   const collection = library.collection;
-  if (!collection || library.stacks.printing.length === 0) {
-    return <Page title={title}><Empty icon="cards" title="No cards yet" action={<ButtonLink look="main" to="/add">Add by hand</ButtonLink>} /></Page>;
-  }
+  const noCards = <Empty icon="cards" title="No cards yet" action={<ButtonLink look="main" to="/add">Add by hand</ButtonLink>} />;
+  const hasCards = library.stacks.printing.length > 0;
+  if (hasCards && !hadCards) setHadCards(true);
+  // The line of the last card of all stays until its change is finished.
+  if (!collection || (!hasCards && !hadCards)) return <Page title={title}>{noCards}</Page>;
+  const keyAt = (row: number) => keyOf(collection, result.stack[row]!);
   const { rows, copies } = result.totals;
   const isFiltered = filter.text.trim() !== "" || activeFilters(filter).length > 0;
   const shown = beside || all ? rows : Math.min(rows, FEW);
@@ -87,21 +91,21 @@ export function Component() {
       <div className={beside ? "add-page add-page--beside" : "add-page"}>
         <div className="add-main">
           <p className="add-match" role="status"><b>{counted(copies, "copy")}</b> in {rows === 1 ? "1 line" : `${rows.toLocaleString("en-US")} lines`}{isFiltered && (rows === 1 ? " matches" : " match")}</p>
-          {rows === 0 ? <Empty icon="search" title="No card matches" action={<Button onClick={clear}>Clear search and filters</Button>} /> : (
-            <RightClick run={takeFrom(lines)} whatIs={lineOf}><LargePicture>
-              <VirtualList
-                id="add-collection"
-                label="Copies"
-                count={shown}
-                rowHeight={beside ? 64 : 84}
-                render={(row) => {
-                  const stack = result.stack[row]!;
-                  const key = keyOf(collection, stack);
-                  return <StackLine key={`${file} ${key}`} library={library} overview={overview} file={file} stack={stack} line={key} lines={lines} />;
-                }}
-              />
-            </LargePicture></RightClick>
-          )}
+          <RightClick run={takeFrom(lines)}><LargePicture>
+            <VirtualList
+              id="add-collection"
+              label="Copies"
+              count={shown}
+              rowHeight={beside ? 64 : 84}
+              keyAt={keyAt}
+              empty={hasCards ? <Empty icon="search" title="No card matches" action={<Button onClick={clear}>Clear search and filters</Button>} /> : noCards}
+              render={(row) => {
+                const stack = result.stack[row]!;
+                const key = keyAt(row);
+                return <StackLine key={`${file} ${key}`} library={library} overview={overview} file={file} stack={stack} line={key} lines={lines} />;
+              }}
+            />
+          </LargePicture></RightClick>
           {shown < rows && <Button look="quiet" onClick={() => setAll(true)}>{rows - shown === 1 ? "1 more line" : `${(rows - shown).toLocaleString("en-US")} more lines`}</Button>}
         </div>
         {rows > 0 && <ChangeAll key={file} library={library} file={file} stacks={[...result.stack]} isFiltered={isFiltered} />}
