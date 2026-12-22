@@ -2,11 +2,11 @@ import { type FormEvent, useState } from "react";
 
 import { api, take } from "../../api/client";
 import { useChange } from "../../data/change";
-import { Button } from "../../ui/Button";
-import { Dialog } from "../../ui/Dialog";
-import { Select } from "../../ui/Field";
-import { FileDrop } from "../../ui/FileDrop";
-import { NotSavedNote } from "../../ui/NotSavedNote";
+import { Button } from "../Button";
+import { Dialog } from "../Dialog";
+import { Select } from "../Field";
+import { FileDrop } from "../FileDrop";
+import { NotSavedNote } from "../NotSavedNote";
 import type { Printing } from "./answer";
 
 interface MissingArtworkProps {

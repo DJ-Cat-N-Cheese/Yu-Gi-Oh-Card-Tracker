@@ -69,11 +69,31 @@
 .scan-part b { font-weight: 560; }
 .scan-compare { display: flex; justify-content: center; gap: var(--s4); }
 .scan-compare figure { display: grid; justify-items: center; gap: 6px; flex: 0 1 190px; min-width: 0; margin: 0; font-size: var(--t-small); }
-.scan-compare img, .scan-compare .scan-no-picture { width: 100%; aspect-ratio: 59/86; border-radius: var(--r-card); object-fit: contain; }
-.scan-no-picture { display: grid; place-items: center; background: var(--up); color: var(--mute); }
+.scan-compare img, .scan-compare .scan-no-picture { display: block; width: 100%; aspect-ratio: 59/86; border-radius: var(--r-card); object-fit: contain; }
+.scan-no-picture, .scan-compare .scan-no-picture { display: grid; place-items: center; background: var(--up2); color: var(--mute); }
 .scan-compare button { padding: 0; border: 0; background: none; cursor: zoom-in; }
 .scan-large { display: block; max-width: 100%; max-height: 74dvh; margin: auto; }
 .scan-pair { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: var(--s3); }
+.scan-position { min-width: 0; margin: 0; padding: 0; border: 0; }
+.scan-position legend { margin-bottom: 6px; padding: 0; color: var(--ink); font-size: var(--t-ui); font-weight: 560; }
+.scan-one { display: grid; grid-template-columns: minmax(0, 1fr); min-width: 0; }
+.scan-one > * { grid-area: 1 / 1; min-width: 0; }
+.scan-answered { display: flex; align-items: center; gap: 10px; min-height: var(--h); padding: 6px 6px 6px 14px; border-radius: 12px; background: var(--goodt); color: var(--ink); font-size: var(--t-ui); }
+/* Lies over the window without room of its own: nothing moves under the hand when it comes, and it covers no answer. */
+.scan-late { position: sticky; top: 28px; z-index: 3; display: flex; justify-content: center; align-self: start; height: 0; }
+.scan-late p { display: flex; flex: none; align-items: center; height: max-content; gap: 12px; margin: 0; padding: 6px 6px 6px 14px; border: 1px solid var(--line2); border-radius: 12px; background: var(--up2); box-shadow: var(--shadow-pop); color: var(--ink); font-size: var(--t-ui); }
+.scan-answered > .icon { color: var(--good); }
+.scan-answered > span { flex: 1; min-width: 0; overflow-wrap: anywhere; }
+/* The pictures stay where they stood with the question. */
+.scan-one--asked .scan-compare { justify-content: flex-start; gap: var(--s5); }
+.scan-one--asked .scan-compare figure { flex: 0 0 172px; }
+@media (max-width: 699px) {
+  .scan-one--asked .scan-compare { justify-content: center; gap: 14px; }
+  .scan-one--asked .scan-compare figure { flex-basis: 104px; }
+  .sheet:has(.scan-one--asked) .actions > .btn:not(.btn--main) { flex: none; }
+}
+/* Room for two answers beside each other, and the same width for the fields after the answer. */
+@media (min-width: 700px) { .dialog:has(> .scan-one--asked) { width: min(760px, calc(100vw - 32px)); } }
 .scan-slots { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: var(--s2); align-items: start; }
 .scan-facts { display: grid; gap: 8px; margin: 0 0 14px; font-size: var(--t-ui); }
 .scan-facts > div { display: flex; justify-content: space-between; gap: 16px; }

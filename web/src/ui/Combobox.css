@@ -4,6 +4,7 @@
 .combo-all { position: relative; }
 .combo-all .menu-item { position: absolute; top: 0; left: 0; right: 0; }
 .combo-all .menu-item > span { flex: 1; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.combo-all .thumb { flex: none; width: auto; height: 38px; aspect-ratio: 59/86; border-radius: 3px; }
 .combo-tick { flex: none !important; color: var(--act); }
 .combo-empty { padding: 12px; color: var(--mute); }
 .combo-empty:empty { display: none; }

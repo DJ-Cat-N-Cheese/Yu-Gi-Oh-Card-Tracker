@@ -41,12 +41,12 @@ test("edition: asked once, then it is the first answer and one press confirms a 
   await emptySession(page, "Edition");
   await scanned(page, { number: 8, shows: "editionUnclear" }, { number: 31, shows: "editionUnclear" }, { number: 32, shows: "editionUnclear" }, { number: 9, shows: "editionUnclear" });
   await page.goto("/review");
-  await expect(page.getByText("For the other cards too.")).toBeVisible();
+  await expect(page.getByText("Counts for all cards of this session.")).toBeVisible();
   await press(page, "1st Edition", "1");
   // On two the word was seen, so they are done. On the other one nothing was seen: a pile may be mixed.
   await expect(page.getByText(/1st Edition for all$/).first()).toBeVisible();
   await expect(waiting(page)).toHaveCount(1);
-  await expect(page.getByText("For the other cards too.")).toHaveCount(0);
+  await expect(page.getByText("Counts for all cards of this session.")).toHaveCount(0);
   await expect(page.locator(".review-words .btn--main")).toHaveText(/^1st Edition/);
   await press(page, "1st Edition", "1");
   await expect(page.getByRole("heading", { name: "Nothing to review" })).toBeVisible();
@@ -92,6 +92,7 @@ test("a mixed pile: the edition is asked for each card", async ({ page }) => {
   await scanned(page, { number: 8, shows: "editionUnclear" }, { number: 9, shows: "editionUnclear" });
   await page.goto("/review");
   await page.getByRole("button", { name: "Only this card" }).click();
+  await expect(page.getByText("Counts only for this card.")).toBeVisible();
   await page.getByRole("button", { name: "1st Edition" }).click();
   await expect(waiting(page)).toHaveCount(1);
   await expect(page.locator(".review-words .btn--main")).toHaveCount(0);
@@ -286,7 +287,7 @@ test("Undo in Review takes back the answer, not the card another device scanned 
   await page.locator(".review-top").getByRole("button", { name: /^Undo/ }).click();
   await expect(waiting(page)).toHaveCount(2);
   expect((await items(page)).map(({ state }) => state)).toEqual(["needs_review", "needs_review", "ready"]);
-  await expect(page.getByText("For the other cards too.")).toBeVisible();
+  await expect(page.getByText("Counts for all cards of this session.")).toBeVisible();
 });
 
 test("a printing the catalog lacks: the set code is written as on the card", async ({ page }) => {

@@ -1,16 +1,17 @@
 import { useQuery } from "@tanstack/react-query";
 import { type FormEvent, useMemo, useState } from "react";
 
+import { cardPicture } from "../../data/addresses";
 import type { Library } from "../../data/library";
-import { Button } from "../../ui/Button";
-import { Combobox } from "../../ui/Combobox";
+import { Button } from "../Button";
+import { Combobox } from "../Combobox";
 import { knownCodes, onCard } from "../../data/setCodes";
-import { Artworks } from "../../ui/Artworks";
-import { LanguageStays } from "../../ui/LanguageStays";
-import { Select, SetCodeField, Switch } from "../../ui/Field";
-import { fieldsReady, useField } from "../../ui/useField";
-import { useWithoutLetters } from "../../ui/useWithoutLetters";
-import { useSetCode } from "../../ui/useReadField";
+import { Artworks } from "../Artworks";
+import { LanguageStays } from "../LanguageStays";
+import { Select, SetCodeField, Switch } from "../Field";
+import { fieldsReady, useField } from "../useField";
+import { useWithoutLetters } from "../useWithoutLetters";
+import { useSetCode } from "../useReadField";
 import type { Answer, Details, Printing } from "./answer";
 import { printingsQuery } from "./data";
 
@@ -23,14 +24,16 @@ interface ByHandProps {
   busy: boolean;
   onChoose: (printing: Printing, image?: number) => void;
   onSend: (answer: Answer, printing: Printing) => void;
+  /** The picture of what is chosen here, to compare with. */
+  onLook?: ((image: number | undefined) => void) | undefined;
 }
 
 /** Any card and any printing of the catalog, or one the catalog lacks. Choosing here only fills the form; the button answers. */
-export function ByHand({ details, language, onLanguage, library, busy, onChoose, onSend }: ByHandProps) {
+export function ByHand({ details, language, onLanguage, library, busy, onChoose, onSend, onLook }: ByHandProps) {
   const [card, setCard] = useState(details.card_id === null ? null : `${details.card_id}`);
   const [printing, setPrinting] = useState<string | null>(null);
   const [lacks, setLacks] = useState(false);
-  const cards = useMemo(() => library?.cards.id.map((id, at) => ({ value: `${id}`, label: library.cards.name[at]! })).toSorted((a, b) => (a.label < b.label ? -1 : 1)) ?? [], [library]);
+  const cards = useMemo(() => library?.cards.id.map((id, at) => ({ value: `${id}`, label: library.cards.name[at]!, picture: pictureOf(library.cards.images[at]?.[0]) })).toSorted((a, b) => (a.label < b.label ? -1 : 1)) ?? [], [library]);
   const { data } = useQuery({ ...printingsQuery(Number(card)), enabled: card !== null });
   const listed = data ?? NOTHING;
   const printings = onCard(listed, language, library?.vocabulary.regions ?? {});
@@ -47,10 +50,11 @@ export function ByHand({ details, language, onLanguage, library, busy, onChoose,
           setCard(value);
           setPrinting(null);
           setArtwork(null);
+          onLook?.(library?.cards.images[library.cardOf.get(Number(value)) ?? -1]?.[0]);
         }}
       />
-      {card !== null && !lacks && <Artworks images={images} value={chosen?.image_id ?? artwork} onChange={(image) => setArtwork(image === artwork ? null : image)} />}
-      {card !== null && !lacks && <Combobox label="Printing" options={options} value={printing} onChange={setPrinting} placeholder="Set code or rarity" />}
+      {card !== null && !lacks && <Artworks images={images} value={chosen?.image_id ?? artwork} onChange={(image) => { setArtwork(image === artwork ? null : image); onLook?.(image); }} />}
+      {card !== null && !lacks && <Combobox label="Printing" options={options} value={printing} onChange={(value) => { setPrinting(value); onLook?.(fits.find(({ id }) => id === value)?.image_id ?? artwork ?? images[0]); }} placeholder="Set code or rarity" />}
       {card !== null && <Switch label="The catalog does not have this printing" checked={lacks} onChange={({ target }) => setLacks(target.checked)} />}
       {card !== null && lacks && <NewPrinting card={Number(card)} listed={data} details={details} language={language} onLanguage={onLanguage} library={library} busy={busy} onSend={onSend} />}
       {!lacks && chosen && <Button look="main" busy={busy} onClick={() => onChoose(chosen, artwork ?? undefined)}>It is {chosen.code}, {chosen.rarity}</Button>}
@@ -58,10 +62,11 @@ export function ByHand({ details, language, onLanguage, library, busy, onChoose,
   );
 }
 
+const pictureOf = (image: number | undefined) => (image === undefined ? undefined : cardPicture(image));
 const NONE: readonly string[] = [];
 const NOTHING: readonly Printing[] = [];
 
-function NewPrinting({ card, listed = NOTHING, details, language, onLanguage, library, busy, onSend }: Omit<ByHandProps, "onChoose"> & { card: number; /** Undefined: not there yet. */ listed: readonly Printing[] | undefined }) {
+function NewPrinting({ card, listed = NOTHING, details, language, onLanguage, library, busy, onSend }: Omit<ByHandProps, "onChoose" | "onLook"> & { card: number; /** Undefined: not there yet. */ listed: readonly Printing[] | undefined }) {
   const known = knownCodes(library?.printings.code ?? NONE, library?.vocabulary.regions ?? {});
   const code = useSetCode({ known, mayLack: true, start: details.read_code ?? "" });
   const without = useWithoutLetters(code.value, language, listed, library);
