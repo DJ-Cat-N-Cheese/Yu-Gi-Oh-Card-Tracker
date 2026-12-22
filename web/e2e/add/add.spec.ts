@@ -104,6 +104,29 @@ test("new copies: language, condition, 1st edition, storage and another collecti
   await expect(main(page).locator(".add-new")).toContainText("No storage");
 });
 
+test("a tap right after a new collection was made goes into it, also before the list is loaded again", async ({ page }) => {
+  const file = await stored(page, "Before", []);
+  await openSignedIn(page, "/add?q=azure%20wizard%2024");
+  await button(page, "Change").click();
+  const window = dialog(page, "New copies");
+  await window.getByLabel("Collection").selectOption({ label: "New collection" });
+  const other = `After ${test.info().project.name} ${Date.now()}`;
+  await window.getByLabel("Name of the collection").fill(other);
+  let goOn!: () => void;
+  const held = new Promise<void>((resolve) => (goOn = resolve));
+  await page.route(/\/api\/v1\/collections$/, async (route) => {
+    if (route.request().method() === "GET") await held;
+    await route.fallback();
+  });
+  await window.getByRole("button", { name: "Done" }).click();
+  await expect(toast(page, `${other} is open now`)).toBeVisible();
+  await expect(main(page).locator(".add-new")).toContainText(other);
+  await page.locator(".wall:not(.wall--measure) .tile").filter({ hasText: "DS18-EN024" }).getByRole("button", { name: /^Add / }).click();
+  await expect.poll(() => places(page, `${other}.json`)).toEqual(["Azure Wizard 24: - - x1"]);
+  expect(await places(page, file)).toEqual([]);
+  goOn();
+});
+
 test("all that is found is added in one step; without a filter the number has to be typed", async ({ page }) => {
   const file = await stored(page, "All", []);
   await openSignedIn(page, "/add?q=azure%20wizard%2024");
@@ -125,28 +148,39 @@ test("all that is found is added in one step; without a filter the number has to
   expect(await places(page, file)).toEqual([]);
 });
 
-test("a structure deck comes in with one step, and what the card data lacks is named", async ({ page }) => {
-  const file = await stored(page, "Deck", []);
+/** Two invented decks on /add, and the window for them is open on the first one. The first answer about its cards can fail. */
+async function structureDeck(page: Page, name: string, failsFirst: boolean) {
+  const file = await stored(page, name, []);
   const [one, two] = await demoCopies(page, 2);
   await page.route("**/api/v1/add/decks", (route) => route.fulfill({ json: { decks: [{ title: "Lantern Strike", kind: "structure" }, { title: "First Steps", kind: "starter" }] } }));
-  let answers = 0;
-  await page.route("**/api/v1/add/decks/cards?*", (route) => (answers++ === 0 ? route.fulfill({ status: 502, json: { detail: "Yugipedia gave none.", code: "upstream_failed" } }) : route.fulfill({
-    json: { title: "Lantern Strike", cards: [{ ...one, name: "First card", quantity: 3 }, { ...two, name: "Second card", quantity: 1 }, { set_code: "ZZ-EN009", name: "Lost card", rarity: "Common", quantity: 1 }] },
-  })));
+  let fails = failsFirst;
+  await page.route("**/api/v1/add/decks/cards?*", (route) => {
+    if (fails) {
+      fails = false;
+      return route.fulfill({ status: 502, json: { detail: "Yugipedia gave none.", code: "upstream_failed" } });
+    }
+    return route.fulfill({ json: { title: "Lantern Strike", cards: [{ ...one, name: "First card", quantity: 3 }, { ...two, name: "Second card", quantity: 1 }, { set_code: "ZZ-EN009", name: "Lost card", rarity: "Common", quantity: 1 }] } });
+  });
   await openSignedIn(page, "/add");
-  if (page.viewportSize()!.width < 700) {
-    await button(page, "More").click();
-    await page.getByRole("menuitem", { name: "Add a structure deck" }).click();
-  } else await button(page, "Structure deck").click();
-  const copyWindow = dialog(page, "Add a structure deck");
-  await copyWindow.getByRole("combobox", { name: "Deck" }).fill("lantern");
+  await addAll(page, page.viewportSize()!.width < 700 ? "Add a structure deck" : "Structure deck");
+  const window = dialog(page, "Add a structure deck");
+  await window.getByRole("combobox", { name: "Deck" }).fill("lantern");
   await page.getByRole("option", { name: /Lantern Strike/ }).click();
-  await copyWindow.getByRole("button", { name: "Try again" }).click();
-  await expect(copyWindow.getByText(/Lost card \(ZZ-EN009\)/)).toBeVisible();
-  await expect(copyWindow).toContainText("Promo and bonus cards are not in the list");
+  return { file, window };
+}
+
+test("a structure deck: it is asked for again after an error, and what the card data lacks is named", async ({ page }) => {
+  const { window } = await structureDeck(page, "Deck lacks", true);
+  await window.getByRole("button", { name: "Try again" }).click();
+  await expect(window.getByText(/Lost card \(ZZ-EN009\)/)).toBeVisible();
+  await expect(window).toContainText("Promo and bonus cards are not in the list");
   await expectAccessible(page, "[role=dialog]");
-  await copyWindow.getByRole("button", { name: "One more" }).click();
-  await copyWindow.getByRole("button", { name: "Add 8 copies" }).click();
+});
+
+test("a structure deck comes in with one step, also twice, and goes with one Undo", async ({ page }) => {
+  const { file, window } = await structureDeck(page, "Deck", false);
+  await window.getByRole("button", { name: "One more" }).click();
+  await window.getByRole("button", { name: "Add 8 copies" }).click();
   await expect(toast(page, "Added 8 copies from Lantern Strike")).toBeVisible();
   expect((await places(page, file)).map((line) => line.slice(-2)).toSorted()).toEqual(["x2", "x6"]);
   await undo(page);
