@@ -438,6 +438,11 @@ def test_admin_key_catalog_import_sees_key_actor_in_service_worker_thread(api, m
         seen.append(await ygo_service._run_off_loop(get_current_actor))
         return True, 'Imported'
 
+    async def load_card_database(language='en', *_, **__):
+        return []
+
+    # Without this the real card database is downloaded, and every later test finds it in memory and in the shared folder.
+    monkeypatch.setattr(ygo_service, 'load_card_database', load_card_database)
     monkeypatch.setattr(yugipedia_service, 'get_card_details', get_card_details)
     monkeypatch.setattr(ygo_service, 'import_from_yugipedia', import_from_yugipedia)
 
