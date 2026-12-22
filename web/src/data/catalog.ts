@@ -67,6 +67,14 @@ export function refreshAfterVersionChange(client: QueryClient, error: unknown): 
   if (error instanceof ApiError && error.code === "version_changed") void client.invalidateQueries({ queryKey: manifestQuery.queryKey });
 }
 
+/**
+ * Whether a part only failed because its version ended, and the manifest has not said yet what comes instead: it is on
+ * its way then, and not a failure to show.
+ */
+export function isReplaced(part: { error: Error | null; errorUpdatedAt: number }, manifest: { error: Error | null; dataUpdatedAt: number }): boolean {
+  return part.error instanceof ApiError && part.error.code === "version_changed" && !manifest.error && manifest.dataUpdatedAt < part.errorUpdatedAt;
+}
+
 export interface LibraryState {
   /** Undefined until catalog and collection are there. While newer data loads, the last one stays. */
   library: Library | undefined;
@@ -94,20 +102,23 @@ export function useLibrary(source?: string | readonly string[]): LibraryState {
   const failed = [cards, printings, vocabulary, prices].find(({ error }) => error)?.error;
   useEffect(() => refreshAfterVersionChange(client, failed), [client, failed]);
 
+  const failure = (part: Parameters<typeof isReplaced>[0] & { data: unknown }) => (part.data === undefined && !isReplaced(part, manifest) ? part.error : null);
+  const pricesError = failure(prices);
+
   const library = useJoined({
     cards: cards.data,
     printings: printings.data,
     vocabulary: vocabulary.data,
-    prices: prices.data ?? (prices.error ? "failed" : undefined),
+    prices: prices.data ?? (pricesError ? "failed" : undefined),
     collection,
     complete: files.length === 0 || collection !== undefined,
   });
   const needed = [manifest, cards, printings, vocabulary, ...collections];
-  const error = needed.find((query) => query.error && query.data === undefined)?.error ?? null;
+  const error = needed.map(failure).find((one) => one !== null) ?? null;
   return {
     library,
     error: library ? null : error,
-    pricesError: prices.data === undefined ? prices.error : null,
+    pricesError,
     retry: () => [...needed, prices].filter((query) => query.isError).forEach((query) => void query.refetch()),
   };
 }

@@ -7,6 +7,7 @@
 .money-check { max-width: 720px; }
 .money-form > div[role="alert"]:empty, .money-check > div[role="alert"]:empty, .money-entry > div[role="alert"]:empty { display: none; }
 .money-pair { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); align-items: start; gap: 14px; }
+.money-waits .loading { flex: 1; grid-template-columns: minmax(0, 1fr) auto; align-items: center; }
 .money-three { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(130px, 100%), 1fr)); gap: 14px; }
 .money-buttons, .money-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; }
 .money-actions > .btn { flex: none; }
