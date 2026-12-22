@@ -18,6 +18,7 @@ was read" always belong together. Pictures lie in ``data/scan_frames`` (private,
 
 from __future__ import annotations
 
+import glob
 import hashlib
 import io
 import json
@@ -125,6 +126,11 @@ class Capture(BaseModel):
     state: Literal["waiting", "unread"] = "waiting"
     tries: int = 0
     problem: Optional[str] = None
+    file: Optional[str] = None  # its name, if it was found without its session
+
+    @property
+    def file_name(self) -> str:
+        return self.file or f"capture-{_digest(self.id, 32)}.jpg"
 
 
 class CaptureResult(BaseModel):
@@ -197,6 +203,8 @@ class SessionState(BaseModel):
     undo: List[UndoEntry] = Field(default_factory=list)
     gone: List[str] = Field(default_factory=list)  # cards that left the session; the scanner may still name them
     taken_over: List[str] = Field(default_factory=list)
+    older_held: bool = False  # after a damaged file: cards of the older pages are taken over only if a person says so
+    kept_files: List[str] = Field(default_factory=list)  # pictures of a session that could not be read
     hide_scans: Dict[str, List[str]] = Field(default_factory=dict)  # undone save -> its cards, whose kept scans are still to be hidden
 
 
@@ -225,10 +233,6 @@ def _iso(seconds: Optional[float] = None) -> str:
 
 def _digest(text: str, length: int) -> str:
     return hashlib.sha256(text.encode()).hexdigest()[:length]
-
-
-def _file_name(capture_id: str) -> str:
-    return f"capture-{_digest(capture_id, 32)}.jpg"
 
 
 def write_private(path: str, data: bytes) -> None:
@@ -321,7 +325,7 @@ class _Draft:
         self.state = state.model_copy()
         for name in ("items", "captures", "results"):
             setattr(self.state, name, dict(getattr(state, name)))
-        for name in ("undo", "gone", "taken_over"):
+        for name in ("undo", "gone", "taken_over", "kept_files"):
             setattr(self.state, name, list(getattr(state, name)))
         self.state.hide_scans = dict(state.hide_scans)
 
@@ -395,6 +399,7 @@ class ScanSession:
                  core: ScanCore, old_queue: Callable[[], Any] = lambda: None,
                  old_settings: Callable[[], Dict[str, Any]] = dict, take_over: bool = True, start_worker: bool = True) -> None:
         self.path = os.path.join(folder, "session.json")
+        self.marks = os.path.join(folder, "taken_over.json")
         self.old_scans = os.path.join(folder, "scans_temp.json")
         self.frames = frames
         self.core = core
@@ -428,20 +433,25 @@ class ScanSession:
 
     def _open(self) -> None:
         state: Optional[SessionState] = None
+        lost = False
         try:
             with open(self.path, encoding="utf-8") as file:
                 state = SessionState.model_validate(json.load(file))
         except FileNotFoundError:
-            pass
+            lost = self._was_there()
         except ValueError as error:  # damaged from outside; an OSError is raised, it may pass
-            kept = f"{self.path}.damaged-{int(time.time())}"
-            os.replace(self.path, kept)
-            logger.error("The scan session cannot be read (%s); it was kept as %s", type(error).__name__, kept)
-            self.notice = f"The stored scan session could not be read. It was kept as {os.path.basename(kept)}; a new one was started."
-        self._state = state or SessionState(settings=self._first_settings())
+            os.replace(self.path, f"{self.path}.damaged-{int(time.time())}")
+            logger.error("The scan session cannot be read (%s)", type(error).__name__)
+            lost = True
+        marks = self._read_marks()
+        self._state = state or SessionState(settings=self._first_settings(), taken_over=marks, older_held=lost)
         try:
-            if self._takes_over:
-                self._take_over()
+            if lost:
+                self._keep_all_pictures()
+            if set(self._state.taken_over) - set(marks):
+                self._write_marks(self._state)
+            if self._takes_over and not self._state.older_held:
+                self.take_over()
             self.settle()  # whoever was still showing cards to the camera is gone
         except BaseException:
             self._state = None  # the next call starts over; nothing of it was stored
@@ -449,6 +459,54 @@ class ScanSession:
         self._sweep()
         if self._state.captures or self._state.hide_scans or self.pictures_due():
             self._ensure_worker()
+
+    # After a damaged file nothing is thrown away and nothing is taken for granted.
+    def _damaged(self) -> List[str]:
+        return sorted(glob.glob(f"{glob.escape(self.path)}.damaged-*"))
+
+    def _was_there(self) -> bool:
+        """The session file is missing although there was a session."""
+        return bool(self._damaged() or os.path.exists(self.marks) or self._picture_files())
+
+    def _picture_files(self) -> List[str]:
+        try:
+            with os.scandir(self.frames) as found:
+                return sorted(file.name for file in found if file.is_file() and not file.name.endswith(".tmp"))
+        except FileNotFoundError:
+            return []
+
+    def _keep_all_pictures(self) -> None:
+        """Pictures that were not read yet wait for a person, the others stay where they are."""
+        with self.change(by_person=False) as draft:
+            draft.touched = True
+            for name in self._picture_files():
+                if not name.startswith("capture-"):
+                    draft.state.kept_files.append(name)
+                    continue
+                with open(os.path.join(self.frames, name), "rb") as file:
+                    digest = hashlib.sha256(file.read()).hexdigest()
+                capture_id = f"found-{name.removesuffix('.jpg')}"
+                draft.put_capture(Capture(id=capture_id, order=draft.order(), digest=digest, received_at=draft.now, file=name, state="unread",
+                                          problem="session_damaged", meta={"capture_id": capture_id, "rotation": draft.state.settings.rotation}))
+            found = len(draft.state.captures)
+        kept = f"It was kept as {os.path.basename(self._damaged()[-1])}." if self._damaged() else "Its file is gone."
+        waiting = f" {found} pictures were not read yet; decide about them here." if found else ""
+        self.notice = f"The stored scan session could not be read. {kept} A new one was started.{waiting}"
+
+    def _read_marks(self) -> List[str]:
+        """What was taken over from the older pages, kept apart from the session: without it those cards would come again."""
+        try:
+            with open(self.marks, encoding="utf-8") as file:
+                return [str(mark) for mark in json.load(file)]
+        except FileNotFoundError:
+            return []
+        except (ValueError, TypeError) as error:
+            logger.error("The list of cards taken over from the older pages cannot be read (%s)", type(error).__name__)
+            return []
+
+    def _write_marks(self, state: SessionState) -> None:
+        text = json.dumps(state.taken_over)
+        persistence._atomic_write_text(self.marks, lambda file: file.write(text))
 
     def _first_settings(self) -> SessionSettings:
         """The choices made on the older page."""
@@ -487,6 +545,8 @@ class ScanSession:
             persistence._atomic_write_text(self.path, lambda file: file.write(text))
             work_done.note_saved()
             self._state = new
+            if old.taken_over != new.taken_over:
+                self._write_marks(new)  # if this fails, it is written at the next start
             if by_person and summary:
                 audit.record("scan_session", "session", undo or "change", summary=summary, source="scan",
                              before={i: self._short(old.items.get(i)) for i in ids[:50]}, after={i: self._short(new.items.get(i)) for i in ids[:50]},
@@ -570,14 +630,12 @@ class ScanSession:
         """Remove the pictures nobody can ask for any more."""
         state = self.state
         cards = {*state.items, *(i for entry in state.undo for i in entry.before)}
-        known = {_file_name(capture_id) for capture_id in state.captures}
+        known = {*state.kept_files, *(capture.file_name for capture in state.captures.values())}
         known |= {os.path.basename(self.picture_path(item_id, card)) for item_id in cards for card in (False, True)}
         try:
-            for name in os.listdir(self.frames):
+            for name in self._picture_files():
                 if name not in known:
                     remove_file(os.path.join(self.frames, name))
-        except FileNotFoundError:
-            pass
         except OSError as error:
             logger.warning("Old scan pictures were not removed: %s", error)
 
@@ -636,12 +694,13 @@ class ScanSession:
                 return self._answer(False, "scanner_unavailable")
             if self.counts()["waiting_pictures"] >= MAX_WAITING:
                 return self._answer(False, "queue_full")
-            path = os.path.join(self.frames, _file_name(capture_id))
+            capture = Capture(id=capture_id, order=state.order + 1, digest=digest, received_at=_iso(),
+                              meta={"rotation": state.settings.rotation, **meta, "capture_id": capture_id, "device": device_id})
+            path = self._capture_path(capture)
             write_private(path, picture)
             try:
                 with self.change(by_person=False) as draft:
-                    draft.put_capture(Capture(id=capture_id, order=draft.order(), digest=digest, received_at=draft.now,
-                                              meta={"rotation": state.settings.rotation, **meta, "capture_id": capture_id, "device": device_id}))
+                    draft.put_capture(capture.model_copy(update={"order": draft.order()}))
             except BaseException:
                 remove_file(path)
                 raise
@@ -657,6 +716,9 @@ class ScanSession:
     def _answer(self, accepted: bool, reason: Optional[str] = None) -> Dict[str, Any]:
         return {"accepted": accepted, "reason": reason, "queue": self.counts()["waiting_pictures"]}
 
+    def _capture_path(self, capture: Capture) -> str:
+        return os.path.join(self.frames, capture.file_name)
+
     def try_again(self, capture_id: str) -> None:
         with self.change("Read a picture again") as draft:
             draft.put_capture(self._unread(draft, capture_id).model_copy(update={"state": "waiting", "tries": 0, "problem": None}))
@@ -664,10 +726,10 @@ class ScanSession:
 
     def ask_about(self, capture_id: str) -> str:
         """An unread picture becomes a card with an open question. Returns the item."""
-        path = os.path.join(self.frames, _file_name(capture_id))
         item_id = f"picture-{_digest(capture_id, 24)}"
         with self.change("Put an unread picture into Review", undo="review") as draft:
             capture = self._unread(draft, capture_id)
+            path = self._capture_path(capture)
             try:
                 with open(path, "rb") as file:
                     write_private(self.picture_path(item_id), _small(file.read()))
@@ -680,14 +742,16 @@ class ScanSession:
 
     def discard_capture(self, capture_id: str) -> None:
         with self.change("Discarded an unread picture") as draft:
-            draft.finish_capture(self._unread(draft, capture_id), Reading(accepted=False, reason="discarded"))
-        remove_file(os.path.join(self.frames, _file_name(capture_id)))
+            capture = self._unread(draft, capture_id)
+            draft.finish_capture(capture, Reading(accepted=False, reason="discarded"))
+        remove_file(self._capture_path(capture))
 
     def capture_picture(self, capture_id: str) -> Optional[bytes]:
-        if capture_id not in self.state.captures:
+        capture = self.state.captures.get(capture_id)
+        if capture is None:
             return None
         try:
-            with open(os.path.join(self.frames, _file_name(capture_id)), "rb") as file:
+            with open(self._capture_path(capture), "rb") as file:
                 return _small(file.read())
         except (OSError, ValueError):
             return None
@@ -754,9 +818,8 @@ class ScanSession:
         return min(waiting, key=lambda capture: (capture.tries, capture.order), default=None)
 
     def _read(self, capture: Capture) -> None:
-        path = os.path.join(self.frames, _file_name(capture.id))
         try:
-            with open(path, "rb") as file:
+            with open(self._capture_path(capture), "rb") as file:
                 picture = file.read()
             if hashlib.sha256(picture).hexdigest() != capture.digest:
                 raise PictureFailed("picture_damaged", "The stored picture is damaged.", again=False)
@@ -796,7 +859,7 @@ class ScanSession:
         if again or left:
             live.publish("scan", "capture.failed", {"capture_id": capture.id, "reason": "not_read", "unread": left})
             return
-        remove_file(os.path.join(self.frames, _file_name(capture.id)))
+        remove_file(self._capture_path(capture))
         live.publish("scan", "capture.done", {
             "capture_id": capture.id, "accepted": reading.accepted, "reason": reading.reason, "item_id": reading.item_id,
             "more": reading.more, "after": reading.after})
@@ -1059,11 +1122,22 @@ class ScanSession:
         self._ensure_worker()
 
     # ------------------------------------------------------------------ what the older pages left
-    def _take_over(self) -> None:
-        """Cards of the older scan page and its open questions, each exactly once. Their files are not changed."""
+    def take_over(self, leave: bool = False) -> None:
+        """Cards of the older scan page and its open questions, each exactly once. Their files are not changed.
+        ``leave``: a person says that they are not wanted here."""
         with self.change(by_person=False) as draft:
+            items = dict(draft.state.items)
             self._take_over_scans(draft)
             self._take_over_queue(draft)
+            if leave:
+                draft.state.items = items
+            if draft.state.older_held:
+                draft.touched, draft.state.older_held = True, False
+
+    @property
+    def asks_about_older(self) -> bool:
+        """The session was damaged, so nobody knows which cards of the older pages are saved already."""
+        return self._takes_over and self.state.older_held
 
     def _take_over_scans(self, draft: _Draft) -> None:
         try:

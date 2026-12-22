@@ -142,7 +142,7 @@ def test_a_full_disk_says_so(app, monkeypatch):
 
 
 ROUTES = [("PATCH", "/scan/session"), ("DELETE", "/scan/session"), ("POST", "/scan/session/camera"), ("DELETE", "/scan/session/camera?device_id=x"),
-          ("POST", "/scan/session/commit"), ("POST", "/scan/session/undo"), ("POST", "/scan/captures"), ("POST", "/scan/captures/x"),
+          ("POST", "/scan/session/older"), ("POST", "/scan/session/commit"), ("POST", "/scan/session/undo"), ("POST", "/scan/captures"), ("POST", "/scan/captures/x"),
           ("PATCH", "/scan/items/a"), ("POST", "/scan/items/batch"), ("POST", "/scan/items/a/copy"), ("POST", "/review/items/a/resolve"),
           ("POST", "/review/items/a/skip"), ("POST", "/review/items/a/discard"), ("POST", "/review/items/a/reopen"), ("POST", "/review/batch"),
           ("DELETE", "/review/frames?completed=true"), ("POST", "/review/undo")]

@@ -109,6 +109,7 @@ class ScanSessionOut(BaseModel):
     pictures: List[WaitingPicture]
     can_save: bool = Field(..., description="false: this version cannot save scanned cards yet")
     undo: List[ScanUndoStep] = Field(..., description="Latest first")
+    asks_about_older: bool = Field(..., description="The session was damaged. A person has to say whether cards of the older scan page are taken over")
     notice: Optional[str] = Field(None, description="Something about the stored session a person should know")
 
 
@@ -159,6 +160,10 @@ class ScanSessionChange(Strict):
             if sent.get(part):
                 sent[part] = {name: value for name, value in sent[part].items() if value is not None or name == "storage"}
         return {name: value for name, value in sent.items() if value is not None or name == "collection"}
+
+
+class OlderCards(Strict):
+    action: Literal["take", "leave"] = Field(..., description="take: some of them may be saved already, so check the list")
 
 
 class CameraRequest(Strict):

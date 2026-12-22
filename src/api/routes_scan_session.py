@@ -68,7 +68,8 @@ def session_out(device_id: Optional[str]) -> m.ScanSessionOut:
             pictures=[m.WaitingPicture(capture_id=c.id, state=c.state, received_at=c.received_at, problem=c.problem,
                                        picture_url=f"/api/v1/scan/captures/{c.id}/picture" if c.state == "unread" else None)
                       for c in state.captures.values()],
-            can_save=scanning.scan_saver.available(), undo=[m.ScanUndoStep(**step) for step in session.undo_list()], notice=session.notice)
+            can_save=scanning.scan_saver.available(), undo=[m.ScanUndoStep(**step) for step in session.undo_list()],
+            asks_about_older=session.asks_about_older, notice=session.notice)
 
 
 DEVICE = Query(None, max_length=64, description="The page's own `device_id`, to know whether it holds the camera")
@@ -105,6 +106,20 @@ async def clear_session() -> m.ScanCleared:
         removed, undo_id = scanning.scan_session.clear()
         counts = scanning.scan_session.counts()
         return m.ScanCleared(removed=removed, in_review=counts["needs_review"] + counts["skipped"], undo_id=undo_id)
+
+    return await _io_bound(work)
+
+
+@router.post("/scan/session/older", response_model=m.ScanSessionOut)
+@answers
+async def decide_older_cards(request: m.OlderCards) -> m.ScanSessionOut:
+    """After a damaged session: take over what still stands on the older scan page and in its review queue, or leave it."""
+    def work() -> m.ScanSessionOut:
+        with scanning.scan_session.lock:
+            if not scanning.scan_session.asks_about_older:
+                raise SessionError("nothing_to_decide", "There is nothing to take over.")
+            scanning.scan_session.take_over(leave=request.action == "leave")
+        return session_out(None)
 
     return await _io_bound(work)
 

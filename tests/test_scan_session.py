@@ -320,6 +320,38 @@ def test_a_damaged_file_is_kept(scanner):
     assert [name for name in os.listdir(os.path.dirname(scanner.session.path)) if "damaged" in name]
 
 
+@pytest.mark.parametrize("harm", ["cut off", "a state of another version", "file gone"])
+def test_a_damaged_session_throws_no_picture_away(scanner, harm):
+    scanner.scan(shows(seen("a", reason="rarity")))
+    scanner.send()
+    pictures = sorted(os.listdir(scanner.session.frames))
+    path = scanner.session.path
+    if harm == "file gone":
+        os.unlink(path)
+    else:
+        content = json.load(open(path))
+        content["items"]["a"]["state"] = "traded"
+        with open(path, "w") as file:
+            file.write(json.dumps(content) if "state" in harm else "{")
+    for _ in range(3):  # also over later starts
+        scanner.start()
+        assert not scanner.items() and scanner.session.counts()["unread_pictures"] == 1
+        assert sorted(os.listdir(scanner.session.frames)) == pictures
+    (found,) = scanner.session.state.captures
+    assert scanner.session.capture_picture(found)
+    scanner.engine.answers = [shows(seen("b"))]
+    scanner.session.try_again(found)
+    scanner.work()
+    assert [i.id for i in scanner.items("ready")] == ["b"] and os.path.exists(scanner.session.picture_path("a"))
+
+
+def test_a_crash_right_after_a_damaged_file_was_put_aside(scanner):
+    scanner.send()
+    os.replace(scanner.session.path, f"{scanner.session.path}.damaged-1")  # and no new session yet
+    scanner.start()
+    assert scanner.session.counts()["unread_pictures"] == 1 and "damaged-1" in scanner.session.notice
+
+
 def test_pictures_are_private_and_unneeded_ones_go(scanner):
     scanner.scan(shows(seen()))
     path = scanner.session.picture_path("a")
@@ -441,6 +473,42 @@ def test_older_scans_and_questions_are_taken_over_once(tmp_path):
     (tmp_path / "scans" / "scans_temp.json").write_text(older.replace("Good", "Mint"))
     scanner.start()
     assert not scanner.items("ready") and "not taken over" in scanner.session.notice
+
+
+def older_page(tmp_path):
+    (tmp_path / "scans").mkdir()
+    (tmp_path / "scans" / "scans_temp.json").write_text(json.dumps([{"card_id": 1, "name": "T", "set_code": "AAA-EN001", "rarity": "Common"}]))
+    return Scanner(tmp_path)
+
+
+def damage(scanner):
+    with open(scanner.session.path, "w") as file:
+        file.write("{")
+
+
+@pytest.mark.parametrize("marks", [True, False])
+def test_after_a_damaged_session_older_cards_come_only_if_a_person_says_so(tmp_path, marks):
+    scanner = older_page(tmp_path)
+    scanner.session.mark_saved([scanner.items("ready")[0].id], "co-1", "main.json")
+    damage(scanner)
+    if not marks:
+        os.unlink(scanner.session.marks)
+    for _ in range(2):
+        scanner.start()
+        assert not scanner.items() and scanner.session.asks_about_older
+    scanner.session.take_over(leave=True)
+    assert not scanner.session.asks_about_older
+    scanner.start()
+    assert not scanner.items()
+
+
+def test_older_cards_known_as_taken_over_do_not_come_twice(tmp_path):
+    scanner = older_page(tmp_path)
+    assert len(scanner.items("ready")) == 1
+    damage(scanner)
+    scanner.start()
+    scanner.session.take_over()
+    assert not scanner.items()
 
 
 def test_nothing_is_taken_over_while_the_older_pages_exist(tmp_path):
