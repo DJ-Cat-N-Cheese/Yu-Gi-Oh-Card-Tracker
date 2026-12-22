@@ -62,11 +62,18 @@ function useOptions(draft: Draft) {
   return { change, set, options: { ...draft.options, ...chosen } as Draft["options"] };
 }
 
+/** Where it is saved to. null: nobody said, or it is gone and has to be chosen anew. */
+export function useTargetOf(collection: string | null | undefined): string | null {
+  const { data: files } = useQuery(collectionsQuery);
+  return collection && (!files || files.includes(collection)) ? collection : null;
+}
+
 /** The collection, and what is done with the rows. Each choice shows its result at once. */
 export function Target({ draft }: Props) {
   const { data: files = [] } = useQuery(collectionsQuery);
   const [creating, setCreating] = useState(false);
-  const { change, set, options: { collection, mode } } = useOptions(draft);
+  const { change, set, options: { collection: wanted, mode } } = useOptions(draft);
+  const collection = useTargetOf(wanted);
   return (
     <div className="import-form">
       <div className="import-pair">

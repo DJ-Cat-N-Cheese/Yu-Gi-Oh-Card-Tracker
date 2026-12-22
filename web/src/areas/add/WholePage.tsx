@@ -102,7 +102,7 @@ export function Component() {
               render={(row) => {
                 const stack = result.stack[row]!;
                 const key = keyAt(row);
-                return <StackLine key={key} library={library} overview={overview} file={file} stack={stack} line={key} lines={lines} />;
+                return <StackLine key={`${file} ${key}`} library={library} overview={overview} file={file} stack={stack} line={key} lines={lines} />;
               }}
             />
           </LargePicture></RightClick>

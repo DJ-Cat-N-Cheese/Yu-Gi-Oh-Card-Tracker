@@ -95,14 +95,14 @@ def item_out(item: ScanItem, places: Optional[Mapping[str, InProduct]] = None) -
 
 
 def session_out(device_id: Optional[str]) -> m.ScanSessionOut:
-    session, filer = scanning.scan_session, scanning.opening_filer
+    session, filer, target = scanning.scan_session, scanning.opening_filer, scanning.where_cards_go()
     products = m.ScanProducts(scanning_into=filer.openings.scanning_into(), waiting=len(filer.waiting()), still_closed=[
         m.ClosedProduct(**{**vars(one), "item_ids": list(one.item_ids)}) for one in filer.still_closed()],
         filed=sum(item.filed and item.state == "saved" and not item.leaving for item in session.state.items.values()))
     with session.lock:
         state, camera = session.state, session.camera_now()
         return m.ScanSessionOut(
-            revision=state.revision, settings=m.ScanSettings(**state.settings.model_dump()), counts=m.ScanCounts(**session.counts()),
+            revision=state.revision, settings=m.ScanSettings(**state.settings.model_dump()), target=m.ScanTarget(**target._asdict()), counts=m.ScanCounts(**session.counts()),
             engine=m.ScanEngineState(**session.core.status(), readers=session.core.readers()),
             camera=m.ScanCameraState(name=camera.name, this_device=camera.id == device_id) if camera else None,
             pictures=[m.WaitingPicture(capture_id=c.id, state=c.state, received_at=c.received_at, problem=c.problem,
@@ -190,9 +190,11 @@ async def save_session(request: m.ScanSaveRequest) -> m.ScanSaved:
     until then, so nothing is counted twice.
     """
     session = scanning.scan_session
-    chosen = request.collection or (await _io_bound(lambda: session.state.settings.collection))
-    if not chosen:
-        raise ApiError(422, "Choose a collection first.", "collection_needed", field="collection")
+    target = await _io_bound(scanning.where_cards_go)
+    chosen = request.collection or target.collection
+    if not chosen or target.collection is None and await _io_bound(scanning.opening_filer.waiting):
+        raise ApiError(422, f"{common.collection_gone(target.gone).detail} Choose where the cards go." if target.gone else "Choose a collection first.",
+                       "collection_needed", field="collection")
     filename = common.safe_collection_filename(chosen)
 
     def work() -> m.ScanSaved:

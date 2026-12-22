@@ -13,12 +13,13 @@ import logging
 import time
 from dataclasses import dataclass
 from datetime import datetime
-from typing import Any, Dict, List, Mapping, Optional, Sequence, Set, Tuple
+from typing import Any, Callable, Dict, List, Mapping, Optional, Sequence, Set, Tuple
 
 from src.core import live
 from src.core.actor_context import Actor, acting_as
 from src.core.utils import generate_variant_id
 from src.services.ledger.model import Hold, Pull, Transaction
+from src.services.preferences import Target
 from src.services.scan_saving import saving_error
 from src.services.scan_session import NO_PRODUCT, STORE, ScanItem, ScanSession, SessionError, summary_of
 from src.services.sealed.matching import TICKED, Suggestion
@@ -62,11 +63,29 @@ def card_of(item: ScanItem, **changes: Any) -> CardInput:
                      condition=now.condition, first_edition=bool(now.first_edition))
 
 
-class OpeningFiler:
-    """``scanner``: :class:`src.services.scan_into_opening.OpeningScanner`."""
+def follow_rename(session: ScanSession, old: str, new: str) -> None:
+    """The collection that was chosen for scans stays chosen under its new name. A deleted one stays named, so that the page asks."""
+    now = session.state.settings
+    if now.collection == old:
+        session.update_settings({"collection": new, "before_merge": now.before_merge})
+    elif now.before_merge == old:
+        session.update_settings({"before_merge": new})
 
-    def __init__(self, session: ScanSession, scanner: Any) -> None:
-        self.session, self.scanner = session, scanner
+
+def follow_merge(session: ScanSession, merged: str, sources: Sequence[str], undone: bool) -> None:
+    """New cards go to the merged collection, like the page does, and with Undo to the one before again."""
+    now = session.state.settings
+    if undone and now.collection == merged and now.before_merge in sources:
+        session.update_settings({"collection": now.before_merge})
+    elif not undone and now.collection in sources:
+        session.update_settings({"collection": merged, "before_merge": now.collection})
+
+
+class OpeningFiler:
+    """``scanner``: :class:`src.services.scan_into_opening.OpeningScanner`. ``where``: where the cards of now go."""
+
+    def __init__(self, session: ScanSession, scanner: Any, where: Callable[[], Target]) -> None:
+        self.session, self.scanner, self.where = session, scanner, where
         self._looked: Dict[str, Tuple[int, Any]] = {}  # card -> what was known when it fitted nowhere, or its place was kept
         self._closed: Dict[str, List[Any]] = {}  # card -> products it could come from that are still marked as sealed
         self._ticked = (-1, 0)  # entries in the ledger, cards ticked off
@@ -97,7 +116,7 @@ class OpeningFiler:
         running, settings = self._running(), self.session.state.settings
         if not running and not self._sealed():
             return None
-        return (tuple(sorted(running)), self._ticks(), self.openings.scanning_into(), tuple(settings.not_from), settings.collection)
+        return (tuple(sorted(running)), self._ticks(), self.openings.scanning_into(), tuple(settings.not_from), self.where().collection)
 
     def _ticks(self) -> int:
         """How many cards were ticked off. One that was scanned before can be among them."""
@@ -118,12 +137,13 @@ class OpeningFiler:
         return out
 
     def waiting(self) -> Set[str]:
-        """Ready cards whose product is not decided yet. They must not be saved as cards from nowhere."""
+        """Ready cards whose product is not decided yet. They must not be saved as cards from nowhere. As long as it is
+        open where cards go, that is all of them."""
         try:
             situation = self._situation()
         except Exception:  # the ledger cannot be read; saving into the collection still works, and the page says what is damaged
             return set()
-        if situation is None or not situation[-1]:
+        if situation is None:
             return set()
         return {item.id for item in self.session.state.items.values()
                 if item.state == "ready" and item.source in SCANNED and self._looked.get(item.id) != (item.revision, situation)}
@@ -210,7 +230,7 @@ class OpeningFiler:
                 self.session.ask_product(item, found.note)
                 return True
         try:
-            saved = self._save(item)
+            saved = self._save(item, situation[-1])
         except ValueError as error:  # also a conflict: the storage is not there, or the pack is full
             self.session.ask_product(item, str(error)[:1].upper() + str(error)[1:])
             return True
@@ -220,7 +240,7 @@ class OpeningFiler:
             self.session.mark_saved([item.id], saved.operation_id, situation[-1], item.device, filed=True)
         return True
 
-    def _save(self, item: ScanItem) -> Any:
+    def _save(self, item: ScanItem, filename: str) -> Any:
         from src.services.scan_into_opening import Place
 
         def check() -> None:
@@ -228,8 +248,6 @@ class OpeningFiler:
             if now is None or now.revision != item.revision or now.state != "ready":
                 raise SessionError("item_changed", "This card was changed meanwhile.")
 
-        filename = self.session.state.settings.collection
-        assert filename
         place = Place(filename, item.storage, item.position, item.created_at, locks=[lambda: self.session.lock], check=check,
                       follow=[{"store": STORE, "data": {"item_ids": [item.id], "collection": filename, "device": item.device, "filed": True}}],
                       undo_follow=[{"store": STORE, "data": {"items": [item.model_dump(mode="json")], "filed": True}}])

@@ -7,9 +7,10 @@ import { closeMessage, isOpen, say, sayInstead } from "../ui/say";
 import type { Once } from "./change";
 import type { QueryArea } from "./keys";
 import { addUndo, forgetUndo } from "./lastUndo";
-import { collectionName, collectionsQuery, openFile } from "./openCollection";
+import { collectionName, collectionsQuery, openNow } from "./openCollection";
 import { preferencesQuery } from "./preferences";
 import { refresh } from "./refresh";
+import { nameNow } from "./renames";
 import { failedText, newKey, Tries } from "./tries";
 
 /** For changes that often come one after the other. While the message of the last one is open, they share it and its Undo. */
@@ -89,12 +90,12 @@ function whereOf(client: QueryClient, changes: readonly string[]): string {
   const id = nameNow(changes.at(-1) ?? "");
   const file = id.slice(0, Math.max(0, id.lastIndexOf("#")));
   if (!file || !files || files.length < 2 || !files.includes(file)) return "";
-  return chosen?.owned_from === "all" || openFile(chosen, files) !== file ? ` in ${collectionName(file)}` : "";
+  return chosen?.owned_from === "all" || openNow(client) !== file ? ` in ${collectionName(file)}` : "";
 }
 
 /** As `sayDone`, for what is not in a collection: `send` takes it back. With an `offer` the message stays until
  * somebody decides. `undone`: what to say afterwards, if `text` is long or no longer true then. */
-export function sayWithUndo(client: QueryClient, text: string, refreshes: readonly QueryArea[], send: (once: Once) => Promise<unknown>, offer?: { label: string; run: () => void }, undone = text): void {
+export function sayWithUndo(client: QueryClient, text: string, refreshes: readonly QueryArea[], send: (once: Once) => Promise<unknown>, offer?: { label: string; run: () => void }, undone: string | (() => string) = text): void {
   const once: Once = { "Idempotency-Key": newKey() }; // the same for every try
   let running = false;
   const undo = () => {
@@ -104,7 +105,7 @@ export function sayWithUndo(client: QueryClient, text: string, refreshes: readon
     closeMessage(message);
     void send(once)
       .then(
-        () => sayUndone(undone),
+        () => sayUndone(typeof undone === "string" ? undone : undone()),
         (error: unknown) => {
           const refused = error instanceof ApiError && error.code === "conflict";
           // What stands in the way can be put right, and then the same Undo works.
@@ -118,26 +119,6 @@ export function sayWithUndo(client: QueryClient, text: string, refreshes: readon
   };
   const message = say(text, { undo, ...(offer && { stays: true, action: offer, also: { label: "Undo", run: undo } }) });
   addUndo(undo);
-}
-
-/** The name of a change begins with its file. */
-const renamed = new Map<string, string>();
-export function fileRenamed(from: string, to: string): void {
-  renamed.set(from, to);
-  renamed.delete(to); // that name is the present one again
-}
-
-/** `file#number`, with the name that the file has now. */
-export function nameNow(id: string): string {
-  const end = id.lastIndexOf("#");
-  if (end < 0) return id;
-  let file = id.slice(0, end);
-  const seen = new Set<string>(); // renamed there and back
-  while (renamed.has(file) && !seen.has(file)) {
-    seen.add(file);
-    file = renamed.get(file)!;
-  }
-  return file + id.slice(end);
 }
 
 /**

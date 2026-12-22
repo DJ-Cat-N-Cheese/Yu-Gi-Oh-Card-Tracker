@@ -48,7 +48,7 @@ export function AddedNow({ library, file, added, lines: known, lifts = false }: 
         keyAt={(index) => lines[index]!.key}
         render={(index) => {
           const { key, stack, before } = lines[index]!;
-          return <StackLine key={key} library={library} overview={overview} file={file} stack={stack} line={key} lines={known} lifts={lifts} before={before} />;
+          return <StackLine key={`${file} ${key}`} library={library} overview={overview} file={file} stack={stack} line={key} lines={known} lifts={lifts} before={before} />;
         }}
       />
       {!all && lines.length > AT_ONCE && <Button small look="quiet" onClick={() => setAll(true)}>Show all {lines.length}</Button>}

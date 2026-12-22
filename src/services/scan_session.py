@@ -224,7 +224,8 @@ Reader = Literal["automatic", "accurate", "fast", "doctr"]
 
 
 class SessionSettings(BaseModel):
-    collection: Optional[str] = None
+    collection: Optional[str] = None  # chosen for scans; without it they go to the open one: preferences.where_cards_go()
+    before_merge: Optional[str] = None  # it was chosen, and is a part of ``collection`` now
     defaults: Defaults = Defaults()
     same_for_all: SameForAll = SameForAll()
     auto_slot: AutoSlot = AutoSlot()
@@ -1396,6 +1397,8 @@ class ScanSession:
             if answered:
                 self.say_edition(draft, changes["same_for_all"]["first_edition"], answered)
             now = draft.state.settings.model_dump()
+            if "collection" in changes:
+                now["before_merge"] = None
             for name, value in changes.items():
                 now[name] = {**now[name], **value} if isinstance(value, dict) else value
             same = changes.get("same_for_all") or {}

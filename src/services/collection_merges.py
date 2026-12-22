@@ -81,6 +81,7 @@ class CollectionMerges:
                   "sources": [{"file": name, "revision": revision(name), "moved": dict(moved), "gone": None, "content": None}
                               for name, moved in sources.items()]}
         self._write(record)
+        self.store._tell(self.store.merge_listeners, filename, list(sources), False)
         return record["id"]
 
     # ----------------------------------------------------------------------- whatever happens to the files
@@ -248,7 +249,7 @@ class CollectionMerges:
             record, _ = self._finish(self._get(merge_id))
             there = self.store.list_collections()
             if record.get("undoing") and record["undoing"] not in there:  # a stopped server had deleted it already
-                os.remove(self._path(merge_id))
+                self._undone(record["undoing"], record)
                 return record["undoing"]
             if record["file"] is None or record["file"] not in there:
                 raise ConflictError("the merged collection does not exist any more")
@@ -259,5 +260,9 @@ class CollectionMerges:
             self._write({**record, "undoing": record["file"]})
             with audit.batch(f"Undo: merge into {shown(record['file'])}"):
                 self.store.delete_collection(record["file"])
-            os.remove(self._path(merge_id))
+            self._undone(record["file"], record)
             return record["file"]
+
+    def _undone(self, merged: str, record: Record) -> None:
+        self.store._tell(self.store.merge_listeners, merged, [source["file"] for source in record["sources"]], True)
+        os.remove(self._path(record["id"]))

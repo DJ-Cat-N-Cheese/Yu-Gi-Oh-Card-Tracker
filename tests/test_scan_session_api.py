@@ -11,6 +11,7 @@ from src.api import common
 from src.api.errors import ApiError
 from src.api.routes_scan_session import send_capture
 from src.core.models import Collection
+from src.core import persistence
 from src.core.persistence import PersistenceManager
 from src.services import operations as operations_module
 from src.services import scanning
@@ -31,6 +32,7 @@ def app(server, tmp_path, monkeypatch):  # noqa: F811
     scanner = Scanner(tmp_path)
     store = PersistenceManager(data_dir=str(tmp_path / "collections"))
     store.save_collection(Collection(name="Main", cards=[]), "main.json")
+    monkeypatch.setattr(persistence, "DATA_DIR", str(tmp_path))
     monkeypatch.setattr(common, "card_database", cards)
     monkeypatch.setattr(scanning, "scan_session", scanner.session)
     monkeypatch.setattr(scanning, "review_desk", scanner.desk)
@@ -218,7 +220,11 @@ def test_correcting_and_removing(app):
         app.scanner.scan(shows(seen(name)))
     printings = app.client.get(f"{API}/scan/printings?card_id=2").json()["printings"]
     other = {"printing_id": printings[0]["id"], "card_id": 2, "revision": 1}
-    refused = app.client.patch(f"{API}/scan/items/a", json={**other, "language": "de"})
+    german = app.client.patch(f"{API}/scan/items/b", json={**other, "language": "de"}).json()
+    assert (german["set_code"], german["language"]) == ("AAA-DE002", "DE")
+    german = app.client.patch(f"{API}/scan/items/b", json={"printing_id": printings[0]["id"], "revision": german["revision"], "condition": "Good"}).json()
+    assert (german["set_code"], german["language"], german["condition"]) == ("AAA-DE002", "DE", "Good")
+    refused = app.client.patch(f"{API}/scan/items/b", json={"set_code": "AAA-EN002", "rarity": "Common", "language": "DE", "revision": german["revision"]})
     assert (refused.status_code, refused.json()["code"], refused.json()["field"]) == (422, "contradiction", "language")
     changed = app.client.patch(f"{API}/scan/items/a", json=other).json()
     assert (changed["name"], changed["set_code"], changed["language"], changed["image_id"]) == ("Test Trap", "AAA-EN002", "EN", 2)
@@ -349,3 +355,11 @@ def test_changing_needs_the_write_scope(app, method, path):
 def test_looking_needs_the_read_scope(app, path):
     assert app.browser(signed_in=False).get(API + path).status_code == 401
     assert app.browser(signed_in=False).get(API + path, headers=app.bearer("read")).status_code in (200, 404)
+
+
+def test_the_collection_for_new_cards_keeps_its_place_under_a_new_name(app):
+    scanning.scan_session.update_settings({"collection": "main.json"})
+    scanning._collection_renamed("other.json", "else.json")
+    assert scanning.scan_session.state.settings.collection == "main.json"
+    scanning._collection_renamed("main.json", "new.json")
+    assert scanning.scan_session.state.settings.collection == "new.json"

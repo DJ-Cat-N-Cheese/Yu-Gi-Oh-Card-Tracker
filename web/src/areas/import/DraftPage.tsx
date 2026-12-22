@@ -16,7 +16,7 @@ import { NotSavedNote } from "../../ui/NotSavedNote";
 import { Page } from "../../ui/Page";
 import { say } from "../../ui/say";
 import { countQuery, type Draft, type Kind, saveOpenLines, useDiscard, useDraftChange, useSaveImport, useUndoImport } from "./data";
-import { OrderDetails, OrderKind, SaveTo, Target } from "./Options";
+import { OrderDetails, OrderKind, SaveTo, Target, useTargetOf } from "./Options";
 import { Rows } from "./Rows";
 import { SaveButton, SaveNotes } from "./SaveImport";
 import { WithDraft } from "./useDraft";
@@ -92,6 +92,7 @@ function FilePage({ draft, library }: Props) {
 }
 
 function OrderPage({ draft, library }: Props) {
+  const into = useTargetOf(draft.options.collection);
   const save = useSaveImport(draft.id, () => undefined);
   const { order, money } = draft;
   const sum = (value: string) => amount(value, money.currency);
@@ -115,7 +116,7 @@ function OrderPage({ draft, library }: Props) {
           <OrderKind draft={draft} />
           <SaveNotes draft={draft} save={save} />
           <div className="import-buttons import-buttons--order"><SaveButton draft={draft} save={save} wide /><Discard draft={draft} /></div>
-          <Fold title={<>Where the cards go<small>{draft.options.collection ? collectionName(draft.options.collection) : "Choose a collection"}</small></>} open={!draft.options.collection}>
+          <Fold title={<>Where the cards go<small>{into ? collectionName(into) : "Choose a collection"}</small></>} open={!into}>
             <div className="import-form"><Target draft={draft} library={library} /><SaveTo draft={draft} library={library} /></div>
           </Fold>
           <Fold title={<>Order details<small>Seller, date, postage</small></>} open={order.unclear.length > 0 || order.date === null}>

@@ -220,7 +220,7 @@ async def delete_collection(filename: str) -> CollectionDeleted:
     except RevisionError as exc:
         raise common.revision_changed(exc) from exc
     except FileNotFoundError:
-        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Collection not found") from None
+        raise common.collection_gone(safe_name) from None
     return CollectionDeleted(message="Collection deleted", deleted_id=deleted.id, copies=deleted.copies)
 
 
@@ -394,7 +394,7 @@ def _locked_apply(filename: str, mutate: Mutate, description: Optional[str] = No
         try:
             collection = pm.load_collection(safe_name)
         except FileNotFoundError:
-            raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Collection not found") from None
+            raise common.collection_gone(safe_name) from None
         except ValueError as exc:
             raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(exc)) from exc
         storages = [one.model_copy(deep=True) for one in collection.storage_definitions]
@@ -433,7 +433,7 @@ async def _apply_edits(filename: str, mutate: Mutate, description: str, reprints
 def _apply_correction(safe_name: str, mutate: Mutate, description: str) -> Collection:
     service, changed = combined.operations, []
     if safe_name not in service.store.list_collections():
-        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Collection not found")
+        raise common.collection_gone(safe_name)
 
     def prepare(collection: Collection) -> combined.Parts:
         result = _mutated(collection, safe_name, mutate)
@@ -515,7 +515,7 @@ async def rename_collection(filename: str, request: CollectionRenameRequest) -> 
     except RevisionError as exc:
         raise common.revision_changed(exc) from exc
     except FileNotFoundError:
-        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Collection not found") from None
+        raise common.collection_gone(old_name) from None
     except FileExistsError:
         raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail="A collection with that name already exists") from None
     except ValueError as exc:

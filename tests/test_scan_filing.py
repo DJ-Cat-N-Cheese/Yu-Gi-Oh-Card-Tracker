@@ -4,7 +4,9 @@ import pytest
 
 from src.api import common
 from src.core.models import Collection, StorageDefinition
+from src.core import persistence
 from src.services import scanning
+from src.services.preferences import where_cards_go
 from src.services.scan_filing import OpeningFiler
 from src.services.scan_into_opening import OpeningScanner, Place
 from src.services.scan_saving import ScanSaver
@@ -27,7 +29,8 @@ def box(tmp_path, world):  # noqa: F811
         world.saver = ScanSaver(world.session, operations=world.operations, card_scans=False)
         world.saver.store_pictures = world.session.store_pictures = lambda: False
         world.saver.operations()
-        world.filer = OpeningFiler(world.session, OpeningScanner(world.operations, world.openings))
+        world.filer = OpeningFiler(world.session, OpeningScanner(world.operations, world.openings),
+                                   lambda: where_cards_go(world.session.state.settings.collection, world.store.list_collections()))
 
     connect()
     world.connect = connect
@@ -301,6 +304,16 @@ def test_after_a_crash_in_the_middle_each_card_is_there_once(box):
     assert copies(box) == 1 and packs(box, opening) == {"a": 1} and states(box) == {"a": ("saved", None)}
 
 
+def test_a_saved_german_card_stays_german_when_only_its_printing_is_corrected(box, answers):
+    opening = box.running_box(language="DE")
+    box.desk.scan(tde("a", 1, set_code=value("TDE-DE001"), language=value("DE"), variant_id=None))
+    assert packs(box, opening) == {"a": 1}
+    (listed,) = box.desk.desk.printings.of(1002)
+    item, _ = box.filer.correct("a", box.session.item("a").revision, box.desk.desk.corrected("a", listed.id, 1002))
+    assert (item.set_code, item.language) == ("TDE-DE002", "DE") and packs(box, opening) == {"a": 1}
+    assert [(v.set_code, e.language, e.quantity) for c in box.store.load_collection("main.json").cards for v in c.variants for e in v.entries] == [("TDE-DE002", "DE", 1)]
+
+
 def test_a_saved_card_is_moved_released_corrected_and_taken_out(box):
     opening = box.running_box()
     box.desk.scan(tde("a", 1))
@@ -466,3 +479,35 @@ def test_a_german_copy_in_a_pack_stays_german_when_the_list_corrects_its_edition
     box.filer.correct("a", box.session.item("a").revision, {"first_edition": True})
     [(variant, entry)] = [(v, e) for c in box.store.load_collection("main.json").cards for v in c.variants for e in v.entries]
     assert (variant.set_code, entry.language, entry.first_edition) == ("TDE-DE001", "DE", True)
+
+
+def test_cards_wait_while_their_collection_is_gone_and_go_into_no_other_one(box):
+    opening = box.running_box()
+    box.store.save_collection(Collection(name="other"), "other.json")
+    box.store.delete_collection("main.json")
+    box.desk.scan(tde("a"))
+    assert states(box) == {"a": ("ready", None)}
+    assert packs(box, opening) == {} and box.store.load_collection("other.json").cards == []
+    box.session.update_settings({"collection": "other.json"})
+    box.desk.work()
+    assert box.session.item("a").collection == "other.json" and packs(box, opening) == {"a": 1}
+
+
+def test_on_a_new_installation_scans_go_to_their_product_without_any_choice(box, tmp_path, monkeypatch):
+    monkeypatch.setattr(persistence, "DATA_DIR", str(tmp_path / "new"))
+    box.session.update_settings({"collection": None})
+    opening = box.running_box()
+    box.desk.scan(tde("a", 1))
+    box.desk.scan(tde("b", 2))
+    assert packs(box, opening) == {"a": 1, "b": 1} and copies(box) == 2
+    assert box.session.item("a").collection == "main.json"
+
+
+def test_scans_of_an_opened_product_are_not_saved_as_others_while_it_is_open_where_they_go(box):
+    box.running_box()
+    box.store.save_collection(Collection(name="other"), "other.json")
+    box.store.delete_collection("main.json")
+    box.desk.scan(tde("a", 1))
+    assert not box.filer.step() and box.session.to_be_filed() == {"a"}
+    with pytest.raises(SessionError, match="being put to the product"):
+        box.saver.save("other.json")

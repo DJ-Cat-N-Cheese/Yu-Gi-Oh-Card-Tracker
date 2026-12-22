@@ -2,17 +2,20 @@ import { useState } from "react";
 
 import { ApiError } from "../../api/errors";
 import { cardsOf, type Item, type ScanSession } from "../../data/scan";
+import { collectionName } from "../../data/openCollection";
 import { Button, ButtonLink } from "../../ui/Button";
+import { Select } from "../../ui/Field";
 import { Note } from "../../ui/Note";
 import { NotSavedNote } from "../../ui/NotSavedNote";
-import { seen, useItemsChange, type useSave } from "./data";
+import { seen, useItemsChange, type useSave, useSettings } from "./data";
 import { ChangeDialog } from "./ItemDialog";
 import { useLateWaiting } from "./sending";
 import type { Target } from "./useTarget";
 
 /** `save` belongs to the page: after a lost answer the cards may be gone from the list, and the way to find out has to stay. Saves the cards the page shows as ready, no others: one that comes in meanwhile waits for the next time. */
 export function SaveCards({ save, session, ready, target }: { save: ReturnType<typeof useSave>; session: ScanSession; ready: readonly Item[]; target: Target }) {
-  const { file, library } = target;
+  const { file, gone, files = [], library } = target;
+  const changeSettings = useSettings();
   const waiting = useLateWaiting();
   const [placing, setPlacing] = useState<readonly Item[]>();
   const change = useItemsChange();
@@ -34,6 +37,12 @@ export function SaveCards({ save, session, ready, target }: { save: ReturnType<t
         </Note>
       )}
       {ready.length > 0 && file === null && <Note action={<ButtonLink small to="/">Home</ButtonLink>}>There is no collection yet. Create one to save these cards.</Note>}
+      {ready.length > 0 && gone && (
+        <Select label={`'${collectionName(gone)}' was deleted. Save these cards to`} value="" onChange={({ target: { value } }) => changeSettings({ collection: value, defaults: { storage: null } })}>
+          <option value="" disabled>Choose</option>
+          {files.map((one) => <option key={one} value={one}>{collectionName(one)}</option>)}
+        </Select>
+      )}
       {ready.length > 0 && file && (
         <Button look="main" wide busy={save.busy} onClick={() => save.run({ collection: file, items: seen(ready) })}>Save {open > 0 ? `${ready.length.toLocaleString("en-US")} of ${cardsOf(ready.length + open)}` : cardsOf(ready.length)}</Button>
       )}

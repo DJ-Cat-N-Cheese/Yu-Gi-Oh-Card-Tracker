@@ -1,8 +1,9 @@
 import { type ReactNode, useEffect, useEffectEvent, useRef } from "react";
 
 const TEXT = "input:not([type=checkbox]), textarea, select, [contenteditable]";
-/** Presses that follow each other faster than this belong together. */
+/** Presses at one place that follow each other faster than this belong together. */
 const SERIES_MS = 500;
+const NEAR_PX = 24;
 
 interface RightClickProps {
   /** Does it, and says whether there was something to do it with. */
@@ -18,13 +19,13 @@ interface RightClickProps {
  */
 export function RightClick({ run, className, children }: RightClickProps) {
   const place = useRef<HTMLDivElement>(null);
-  const last = useRef(-SERIES_MS);
+  const last = useRef({ at: -SERIES_MS, x: 0, y: 0 });
   const latest = useEffectEvent((event: MouseEvent, target: Element) => {
-    const isSeries = event.timeStamp - last.current < SERIES_MS;
+    const isSeries = event.timeStamp - last.current.at < SERIES_MS && Math.hypot(event.clientX - last.current.x, event.clientY - last.current.y) < NEAR_PX;
     // Fast presses go on where the last copy has just gone; the browser's menu would be in the way there.
     if (run(target) || isSeries || target.closest(".kept-place")) {
       event.preventDefault();
-      last.current = event.timeStamp;
+      last.current = { at: event.timeStamp, x: event.clientX, y: event.clientY };
     }
   });
   useEffect(() => {

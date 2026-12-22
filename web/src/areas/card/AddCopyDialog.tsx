@@ -10,6 +10,7 @@ import { BEST_KNOWN } from "../../data/copies";
 import { groupOf, idOfPrinting, type Library, printingName, printingWithId } from "../../data/library";
 import { collectionName, useOpenCollection } from "../../data/openCollection";
 import { usePreferences, useRememberChoice } from "../../data/preferences";
+import { fileNow } from "../../data/renames";
 import { codeForLanguage } from "../../data/setCodes";
 import { sayDone } from "../../data/undo";
 import { Button } from "../../ui/Button";
@@ -64,10 +65,12 @@ function AddCopyForm({ library, file, card, printing, id, onBusy, onDone }: AddC
   const client = useQueryClient();
   const last = usePreferences()?.new_copies;
   const remember = useRememberChoice();
-  const { files = [file] } = useOpenCollection();
+  const { files = [file], replaced } = useOpenCollection();
   // It follows the page until somebody chooses here, or the copies are on their way.
   const [chosenFile, setFile] = useState<string>();
-  const target = chosenFile ?? file;
+  const [opened, setOpened] = useState(file);
+  if (opened !== file && (fileNow(opened) === file || (files.includes(opened) && replaced !== opened))) setOpened(file); // not when it is gone
+  const target = chosenFile ?? opened;
   const into = { value: target, problem: files.includes(target) ? undefined : "This collection is gone. Choose another one", show: () => undefined };
   // The printing is kept by its name. Its position can belong to another printing after any change.
   const all = [...groupOf(library.printingsOfCard, card)];
