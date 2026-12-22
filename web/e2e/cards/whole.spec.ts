@@ -55,8 +55,9 @@ test("a new collection can get the storages of the open one, without its cards",
   await task(page, "New collection");
   const name = nameOf(file).replace("Whole", "Boxed");
   await dialog(page).getByLabel("Name").fill(name);
-  const copies = dialog(page).getByRole("checkbox", { name: `Copy 1 storage from ${nameOf(file)}` });
+  const copies = dialog(page).getByRole("checkbox", { name: `Copy storages from ${nameOf(file)}` });
   await expect(copies).not.toBeChecked();
+  await expect(copies).toBeEnabled();
   await copies.check({ force: true });
   await still(page);
   await expectAccessible(page, "[role=dialog]");

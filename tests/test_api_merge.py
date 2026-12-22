@@ -93,6 +93,9 @@ def test_a_new_collection_can_get_the_storages_of_another_one_without_its_cards(
     create(name="Plain")
     assert api.store.load_collection("Plain.json").storage_definitions == []
     create(404, name="Other", storages_from="Gone.json")
+    with open(f"{api.store.data_dir}/Damaged.json", "w", encoding="utf-8") as file:
+        file.write("{half")
+    create(422, name="Other", storages_from="Damaged.json")
     create(409, name="new", storages_from="Boxes.json")
     assert not [name for name in api.store.list_collections() if name.startswith("Other")]
 

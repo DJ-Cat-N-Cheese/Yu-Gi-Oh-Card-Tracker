@@ -203,6 +203,9 @@ async def create_collection(request: CollectionCreateRequest) -> Collection:
                 storages = manager.load_collection(other).storage_definitions
             except FileNotFoundError:
                 raise ApiError(404, f"There is no collection {display_name_for(other)} any more", "not_found", field="storages_from") from None
+            except Exception as exc:  # damaged in one way or another
+                raise ApiError(422, f"The file of {display_name_for(other)} cannot be read, so its storages cannot be copied",
+                               "validation_failed", field="storages_from") from exc
             # Those of the old type are products: each would be offered to become stock a second time.
             collection.storage_definitions = [one for one in storages if one.type != OLD_TYPE]
         manager.create_collection(collection, filename)

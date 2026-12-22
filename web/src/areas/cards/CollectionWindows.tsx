@@ -49,6 +49,7 @@ interface Props {
 }
 
 function NewCollection({ file: opened, onClose }: Props) {
+  // The tick stands there from the start, so that nothing below it moves when the storages have loaded.
   const storages = useQuery({ ...storagesQuery(opened), enabled: opened !== "" }).data?.filter(({ type }) => type !== "Sealed Product").length ?? 0;
   const [copies, setCopies] = useState(false);
   const { files = [], choose } = useOpenCollection();
@@ -66,7 +67,7 @@ function NewCollection({ file: opened, onClose }: Props) {
   });
   return (
     <NameWindow title="New collection" save="Create" start="" files={files} change={change} onSave={(name) => change.run({ name, ...(copies && storages > 0 && { storages_from: opened }) })} onClose={onClose}>
-      {storages > 0 && <CheckBox label={`Copy ${storages === 1 ? "1 storage" : `${storages.toLocaleString("en-US")} storages`} from ${collectionName(opened)}`} checked={copies} onChange={({ target }) => setCopies(target.checked)} />}
+      {opened !== "" && <CheckBox label={`Copy storages from ${collectionName(opened)}`} disabled={storages === 0} checked={copies} onChange={({ target }) => setCopies(target.checked)} />}
     </NameWindow>
   );
 }
