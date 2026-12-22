@@ -53,7 +53,7 @@ An item is `ready` or `needs_review`. Reasons: `no_card`, `not_read`, `unconfirm
 2. **Place.** The artwork gives the exact position of every printed line, whatever the angle.
 3. **Printing.** The lower card is straightened and read again. A small network scores the codes this card can carry. The evidence of all pictures is added, with a limit, because pictures of a card lying still repeat the same error. Only what stands at the place of the code on this card counts, and one picture is one vote. A code needs two pictures in which it was read, or a clear lead with a good fit that also beats every code one digit away: otherwise a code missing in the catalogue would be taken for its listed neighbour. A single contradicting reading makes it a question. If the effect text was read, the same code of another region is no rival.
 4. **Rarity** follows from the code only if the catalogue has a single rarity for it, and for a regional code only if its English sibling has no others. `New`, `Reprint` and numbers in the catalogue are no rarities. Otherwise the item needs review with everything else filled in.
-5. **First edition** needs the "1st" itself (or its translation) once, the word after it, and no picture that says something else, such as "Limited Edition" or "Duel Terminal". If the catalogue knows the printing as Limited or Duel Terminal, it is a question. If only the word was readable, `first_edition.options` is `(True,)`: show "Looks like 1st Edition" with that part of the picture (`portrait.EDITION_PLACE`), but do not choose it beforehand.
+5. **First edition** needs the "1st" itself (or its translation) once, the word after it, and no picture that says something else, such as "Limited Edition" or "Duel Terminal". If the catalogue knows the printing as Limited or Duel Terminal, it is a question. If only the word was readable, `first_edition.options` is `(True,)`: show "Looks like 1st Edition" with that part of the picture (`portrait.EDITION_PLACE`), but do not choose it beforehand. `(False,)` means the picture rather speaks against it, and empty that nothing was seen. If the user chooses "1st Edition" for a whole session, that may complete only cards with `(True,)`: nothing seen is no proof, the card may have no such line.
 6. **No edition line** is believed only when its place was clearly visible and empty twice, and the smaller number beside it was readable. A dark, burnt out or covered line is a question.
 
 Catalogue rules: records with the same name are one card; every artwork is tried; a clear code the catalogue does not have is reported, never replaced.
@@ -69,13 +69,19 @@ Catalogue rules: records with the same name are one card; every artwork is tried
 
 Storing, showing and deleting it is the server's job.
 
+## Questions
+
+An item in review names everything that is not certain in `open`; `reason` is the first of it. `proposal` is the most likely answer to every field at once. When it is `complete`, one tap can confirm the whole card; it is never saved without one. Codes in the language that was read come first, then those whose set letters were readable, then the order of the network. Of several rarities the usual one comes first (`rarity.py`).
+
+`PrintEvidence.LETTERS_DECIDE` is off: readable set letters would settle more codes, but a code missing in the catalogue would then be taken for its neighbour.
+
 ## Own process
 
 `ScanEngine(load_cards, images_dir, network_dir, on_status=...)` runs a session in a child process: `add_frame`, `read_picture`, `match_crop`, `picture`, `confirm_copy`, `forget`, `clear`, `catalog_changed`, `stop`. It starts with the first picture and stops after five idle minutes. All cards seen survive a stop, a crash and a hang. The picture that caused it is answered with `not_read`; `EngineError` only comes when the process does not start again. After a restart of the server call `engine.remember([Known(item_id, card_id, device, placement), ...])` once with the last items of the open scan session: the card still on the table is then a question, or nothing when `device` and `placement` are unchanged, but never a second ready card. Without a reader it raises `ReaderUnavailable`, and `status` is `unavailable` with a message for the user.
 
 ## When to send a picture
 
-`follow.py` is the reference for the page. On 135 x 240 gray cells, about 15 times a second, it finds the remembered content of the card area again after shift, turn and change of size. So a moving hand-held camera does not look like a new card. `Step.new` starts a `placement`; `Step.covered` is the value for `meta.covered`. After the first card the server's outline (`located`) replaces the guide frame. `SharpestPicture` chooses which picture to send: the first one soon, later ones once the focus has settled, always the sharpest not sent yet. A hand resting still on the card also starts a placement; the server finds no new card there.
+`follow.py` is the reference for the page. On 135 x 240 gray cells, about 15 times a second, it finds the remembered content of the card area again after shift, turn and change of size. So a moving hand-held camera does not look like a new card. `Step.new` starts a `placement`; `Step.covered` is the value for `meta.covered`. After the first card the server's outline (`located`) replaces the guide frame. `SharpestPicture` chooses which picture to send: the first one soon, later ones once the focus has settled, always the sharpest not sent yet. Once an answer has a `code_area`, measure the sharpness there (`sharpness(gray, area)`, `measure_again`): the artwork can be sharp while the code is not. A hand resting still on the card also starts a placement; the server finds no new card there.
 
 ## Accuracy
 

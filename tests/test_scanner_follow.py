@@ -1,4 +1,5 @@
 """A new card is noticed although the camera moves. Drawn pictures, simulated tremor."""
+import cv2
 import numpy as np
 import pytest
 
@@ -131,3 +132,23 @@ def test_sharpness_falls_with_motion_and_defocus():
     big = cv2.resize(drawn(3), (1080, 1920), interpolation=cv2.INTER_NEAREST)
     moved = cv2.blur(big, (15, 1))
     assert sharpness(big) > 2 * sharpness(moved) > 2 * sharpness(cv2.GaussianBlur(big, (0, 0), 9))
+
+
+def test_the_picture_sharpest_at_the_code_is_sent_first():
+    """Reflections and the artwork may be sharp while the code is not."""
+    rng = np.random.default_rng(3)
+    detail = rng.integers(0, 255, (1920, 1080), np.uint8)
+    area = (.6, .7, .8, .74)
+    rows, columns = slice(int(.7 * 1920), int(.74 * 1920)), slice(int(.6 * 1080), int(.8 * 1080))
+    soft_code, soft_rest = cv2.GaussianBlur(detail, (0, 0), 3), cv2.GaussianBlur(detail, (0, 0), 3)
+    soft_code[:1300] = detail[:1300]
+    soft_rest[rows, columns] = detail[rows, columns]
+    assert sharpness(soft_code) > sharpness(soft_rest)
+    assert sharpness(soft_code, area) < sharpness(soft_rest, area)
+    dark = (soft_rest * .3).astype(np.uint8)
+    assert sharpness(dark, area) == pytest.approx(sharpness(soft_rest, area), rel=.1)
+    chooser = SharpestPicture()
+    for at, picture in enumerate((soft_code, soft_rest)):
+        chooser.add(picture, sharpness(picture), at * .1)
+    chooser.measure_again(lambda picture: sharpness(picture, area))
+    assert chooser.take(5.) is soft_rest and chooser.take(9.) is soft_code and chooser.take(20.) is None

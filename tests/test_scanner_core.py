@@ -1,5 +1,6 @@
 """Recognition core on invented cards and drawn pictures."""
 import json
+from types import SimpleNamespace
 
 import numpy as np
 import pytest
@@ -1064,3 +1065,90 @@ def test_two_printed_lines_place_the_lower_card_when_the_artwork_is_hidden(tmp_p
 def test_few_reference_pictures_are_kept_in_memory():
     from src.services.scanner.core.align import _reference
     assert _reference.cache_info().maxsize <= 64            # nearly 1 MB each
+
+
+def look(session, card, *names):
+    for name in names:
+        session.add_frame(photo(card), FrameMeta(name))
+    return session._table.shown
+
+
+@pytest.mark.parametrize("states, hint", [(["word"] * 2, (True,)), (["word", "other"], (False,)), (None, ())])
+def test_the_edition_question_says_what_was_seen(table, states, hint):
+    """Nothing seen is no contradiction, but no proof either: a choice for the whole session must not fill it."""
+    session, reader, cards = table
+    session.net = edition_net(states * 2) if states else None
+    reader.show("Lantern Keeper Ondra", LANTERN, "TSTA-EN001", edition=False)
+    item = look(session, cards[10000001], "a", "b")
+    assert (item.state, item.open) == ("needs_review", ("edition",))
+    assert (item.first_edition.value, item.first_edition.options) == (None, hint)
+    assert item.proposal.first_edition is (hint[0] if hint else None)
+    assert item.proposal.exists and item.proposal.complete is bool(hint)
+
+
+def test_what_is_only_assumed_is_open(tmp_path):
+    """Two artworks and no artwork found, no effect text read: neither may look certain."""
+    picture_of(10000001, tmp_path)
+    catalogue = record(10000001, A[0], LANTERN, [("TSTA-EN001", "Common"), ("TSTB-EN044", "Common")])
+    catalogue.card_images = [SimpleNamespace(id=10000001), SimpleNamespace(id=10000009)]
+    session = ScanSession(CoreCatalog({"en": [catalogue]}), ScriptedReader(), str(tmp_path))
+    session.reader.whole = [line(A[0], 200, 100), line("nothing readable", 200, 1200)]
+    session.add_frame(np.full((1600, 1080), 128, np.uint8), FrameMeta("a"))
+    item = session._item(session._table)
+    assert item.name == A[0] and {"set_code", "edition", "language", "artwork"} <= set(item.open)
+    assert not item.proposal.complete
+
+
+def test_the_whole_card_can_be_confirmed_at_once(tmp_path):
+    card, reader = photo(picture_of(10000001, tmp_path)), ScriptedReader()
+    sets = [("TSTA-EN001", "Starlight Rare"), ("TSTA-EN001", "Ultra Rare")]
+    session = ScanSession(CoreCatalog({"en": [record(10000001, A[0], LANTERN, sets)]}), reader, str(tmp_path))
+    session.net = edition_net(["word"] * 9)
+    reader.show(*A, edition=False)
+    for name in "ab":
+        session.add_frame(card, FrameMeta(name))
+    item = session._table.shown
+    assert item.state == "needs_review" and item.open == ("edition", "rarity")
+    best = item.proposal
+    assert (best.set_code, best.rarity, best.first_edition, best.exists, best.complete) == (
+        "TSTA-EN001", "Ultra Rare", True, True, True)
+
+
+def test_a_certain_card_and_an_unknown_code_have_no_proposal(table):
+    session, reader, cards = table
+    reader.show("Lantern Keeper Ondra", LANTERN, "TSTA-EN001")
+    assert look(session, cards[10000001], "a", "b").proposal is None
+    session.clear()
+    reader.show("Lantern Keeper Ondra", LANTERN, "ZZZZ-EN777")
+    item = look(session, cards[10000001], "c", "d")
+    assert (item.reason, item.proposal) == ("code_not_in_catalog", None)
+
+
+def test_readable_set_letters_order_the_codes_and_decide_nothing(tmp_path):
+    codes = ["TSTA-DE001", "TSTA-EN001", "TSTB-EN044", "TSTC-EN007"]
+    evidence = evidence_of(tmp_path, codes, None, 3, lower=[line("TSTC-E", 760, 40)])
+    assert evidence.suggestions()[0] == "TSTC-EN007" and evidence.readable()
+    assert evidence.code() is None                                  # it may be a code the catalogue lacks
+    evidence.LETTERS_DECIDE = True
+    evidence.language = "EN"
+    assert evidence.code() == "TSTC-EN007"
+
+
+def test_codes_of_the_language_read_come_first(tmp_path):
+    evidence = evidence_of(tmp_path, ["TSTA-DE001", "TSTA-EN001"], None)
+    evidence.language = "EN"
+    assert evidence.suggestions() == ["TSTA-EN001", "TSTA-DE001"]
+
+
+def test_the_answer_says_where_the_code_is_while_more_pictures_help(table):
+    session, reader, cards = table
+    reader.show("Lantern Keeper Ondra", LANTERN)
+    frame = photo(cards[10000001])
+    event = session.add_frame(frame, FrameMeta("a"))[0]
+    where = Picture(frame).locate([10000001], session.images_dir)
+    x, y = cv2.perspectiveTransform(np.float32([[[212, 286]]]), where.matrix)[0][0] / frame.shape[1::-1]
+    x0, y0, x1, y1 = event.code_area
+    assert x0 < x < x1 and y0 < y < y1 and (x1 - x0) * (y1 - y0) < .05
+    reader.show("Lantern Keeper Ondra", LANTERN, "TSTA-EN001")
+    session.add_frame(frame, FrameMeta("b"))
+    assert session.add_frame(frame, FrameMeta("c"))[0].code_area is None        # ready, nothing more to read

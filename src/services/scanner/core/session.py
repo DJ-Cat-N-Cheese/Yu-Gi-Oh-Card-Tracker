@@ -28,7 +28,7 @@ from . import portrait
 from .portrait import CardPicture
 from .rarity import by_likelihood
 from .readers import Line, TextReader
-from .small_print import GlyphNet, PrintEvidence, lower_card
+from .small_print import GlyphNet, PrintEvidence, code_area, lower_card
 
 logger = logging.getLogger(__name__)
 
@@ -58,12 +58,27 @@ class Known:
 class Value:
     """A field with how sure it is: ``certain``, ``suggested`` or ``unknown``.
 
-    ``options`` are for a person to choose from. For the edition, ``(True,)`` means "looks like 1st Edition":
-    say so next to the question, but do not choose it beforehand.
+    ``options`` are for a person to choose from. For the edition, ``(True,)`` means that the word "Edition" was seen
+    but not a readable "1st", and ``(False,)`` that the picture rather speaks against it. Empty: nothing was seen,
+    which is no contradiction and no proof either. A choice for the whole session may complete only the first.
     """
     value: Any = None
     state: str = "unknown"
     options: Tuple[Any, ...] = ()
+
+
+@dataclass(frozen=True)
+class Proposal:
+    """The most likely answer to every field at once, so that one tap can confirm the whole card. Never saved unasked."""
+    set_code: Optional[str]
+    rarity: Optional[str]
+    language: str
+    first_edition: Optional[bool]       # None: nothing is known, a person must say it
+    card_id: Optional[int]
+    image_id: Optional[int]
+    variant_id: Optional[str]
+    exists: bool                        # the catalogue has this printing
+    complete: bool                      # it exists and no field is missing: can be confirmed as it is
 
 
 @dataclass(frozen=True)
@@ -83,6 +98,8 @@ class Item:
     evidence: Tuple[str, ...]
     pictures: int
     repeats: Optional[str] = None       # maybe the same copy as this item again. Only a person can tell.
+    open: Tuple[str, ...] = ()          # everything that is not certain; ``reason`` is the first of it
+    proposal: Optional[Proposal] = None
 
 
 @dataclass(frozen=True)
@@ -97,6 +114,8 @@ class Event:
     more: bool = False                  # another picture of the same card would help
     after: float = 0.                   # seconds to wait for it: the card is lying still and nothing changes fast
     light: Optional[Light] = None
+    code_area: Optional[Tuple[float, float, float, float]] = None   # where its code is printed, as shares of the
+    #                                     upright picture: send the picture that is sharpest there next
 
     def to_dict(self) -> Dict[str, Any]:
         return asdict(self)
@@ -173,7 +192,6 @@ class ScanSession:
         self._known: "OrderedDict[str, _Placed]" = OrderedDict()     # by item, the one on the table included
         self._doubt: Optional[int] = None       # another card, named by one picture in the middle of a placement
         self._answered: "OrderedDict[Tuple[str, int], List[Event]]" = OrderedDict()
-
     # -- pictures ---------------------------------------------------------
 
     def add_frame(self, image: np.ndarray, meta: FrameMeta) -> List[Event]:
@@ -403,7 +421,10 @@ class ScanSession:
         item = placed.shown or self._item(placed)
         more = not placed.done and item.reason != "rarity" and placed.pictures < self.MOST_PICTURES
         after = self.SLOW if more and placed.sharp_pictures >= self.ENOUGH_PICTURES else 0.
-        return [Event("frame", meta.capture_id, item_id=placed.id, more=more, after=after, light=light),
+        area = code_area(seen.place, placed.card.link, *seen.gray.shape[::-1]) \
+            if more and seen.place is not None and placed.card is not None else None
+        return [Event("frame", meta.capture_id, item_id=placed.id, more=more, after=after, light=light,
+                      code_area=area),
                 *(replace(event, more=more) for event in shown)]
 
     def _show(self, placed, meta, always=False) -> List[Event]:
@@ -599,33 +620,21 @@ class ScanSession:
                         None, None, (), placed.pictures)
         evidence = placed.evidence
         code, unknown = evidence.code(), evidence.unknown_code()
-        ranking = evidence.ranking()
-        options = tuple(c for c, score in ranking[:4] if score > ranking[0][1] - 40) if ranking else ()
+        suggestions = evidence.suggestions()
         if code:
             set_code = Value(code, "certain")
-            printings = self._printings(placed, code)
+        elif evidence.readable() and not unknown:
+            set_code = Value(suggestions[0], "suggested", tuple(suggestions[:4]))
         else:
-            readable = bool(evidence.reads or evidence.hints) or evidence.pictures and ranking and len(ranking) > 1 \
-                and ranking[0][1] - ranking[1][1] > 3
-            set_code = Value(options[0] if readable and not unknown else None,
-                             "suggested" if readable and not unknown else "unknown", options)
-            printings = self._printings(placed, set_code.value) if set_code.value else []
+            set_code = Value(None, "unknown", tuple(suggestions[:4]))
+        printings = self._printings(placed, set_code.value) if set_code.value else []
         possible_rarities, complete = card.rarities(set_code.value) if printings else (set(), False)
         rarities = by_likelihood(possible_rarities)
         one_rarity = complete and len(rarities) == 1
-        if code and one_rarity:
-            rarity = Value(rarities[0], "certain")
-        else:
-            rarity = Value(None, "unknown", rarities)
+        rarity = Value(rarities[0], "certain") if code and one_rarity else Value(None, "unknown", rarities)
         spoken = code_language(code) if code else None
         language = Value(spoken or placed.language, "suggested")
-        first = evidence.first_edition()
-        if first and any(p.no_first for p in printings):
-            first = None
-            edition = Value(None, "unknown")
-        else:
-            hint = (True,) if first is None and evidence.looks_like_first_edition() else ()
-            edition = Value(first, "unknown" if first is None else "certain", hint)
+        edition = self._edition_of(evidence, printings)
         chosen = printings if one_rarity else []
         possible = {placed.where.image_id, *placed.where.others} if placed.where else set(card.images)
         if chosen:
@@ -638,24 +647,24 @@ class ScanSession:
         language_open = placed.language_read and spoken != placed.language if spoken else (
             not placed.language_read or placed.language != "EN")
 
+        missing = []
         if unknown:
-            reason = "code_not_in_catalog"
-        elif not placed.certain:
-            reason = "unconfirmed"
-        elif not code:
-            reason = "set_code"
-        elif first is None:
-            reason = "edition"
-        elif rarity.state != "certain":
-            reason = "rarity"
-        elif language_open:
-            reason = "language"
-        elif seen is None or listed and seen not in listed:
-            reason = "artwork"
-        elif placed.repeats:
-            reason = "same_card"
-        else:
-            reason = None
+            missing.append("code_not_in_catalog")
+        if not placed.certain:
+            missing.append("unconfirmed")
+        if not code and not unknown:
+            missing.append("set_code")
+        if edition.value is None:
+            missing.append("edition")
+        if not one_rarity:
+            missing.append("rarity")
+        if language_open if code else not placed.language_read:
+            missing.append("language")
+        if seen is None or listed and seen not in listed:
+            missing.append("artwork")
+        if placed.repeats:
+            missing.append("same_card")
+        reason = missing[0] if missing else None
         image = seen or (placed.where.image_id if placed.where else next(iter(listed), None))
         exact = [p for p in chosen if p.image_id in (image, None)] or chosen
         if spoken and not language_open:
@@ -670,7 +679,33 @@ class ScanSession:
                     image or (card.images[0] if card.images else None), set_code, rarity, language, edition,
                     exact[0].variant_id if len(exact) == 1 and reason is None
                     and self._is_catalog_code(card, code) else None,
-                    unknown, tuple(proof), placed.pictures, placed.repeats)
+                    unknown, tuple(proof), placed.pictures, placed.repeats, tuple(missing),
+                    None if unknown or not missing else self._propose(placed, code, suggestions, edition, image))
+
+    @staticmethod
+    def _edition_of(evidence, printings) -> Value:
+        first = evidence.first_edition()
+        if first and any(p.no_first for p in printings):
+            return Value(None, "unknown", (False,))
+        hint = evidence.edition_hint() if first is None else None
+        return Value(first, "unknown" if first is None else "certain", () if hint is None else (hint,))
+
+    def _propose(self, placed, code, suggestions, edition, image) -> Optional[Proposal]:
+        likely = code or (suggestions[0] if suggestions else None)
+        if likely is None:
+            return None
+        card = placed.card
+        rarities = by_likelihood(card.rarities(likely)[0])
+        rarity = rarities[0] if rarities else None
+        found = [p for p in self._printings(placed, likely) if p.rarity == rarity]
+        found = [p for p in found if p.image_id == image] or found
+        first = edition.value if edition.value is not None else edition.options[0] if edition.options else None
+        picture = found[0].image_id if found and found[0].image_id else image
+        exists = bool(found)
+        return Proposal(likely, rarity, code_language(likely) or placed.language, first,
+                        found[0].card_id if found else card.ids[0], picture,
+                        found[0].variant_id if len(found) == 1 and self._is_catalog_code(card, likely) else None,
+                        exists, exists and first is not None)
 
     @staticmethod
     def _is_catalog_code(card, code) -> bool:

@@ -13,8 +13,9 @@ tried and fails on piles, sleeves and dark borders.
 """
 from collections import deque
 from dataclasses import dataclass
-from typing import Any, Deque, Optional, Tuple
+from typing import Any, Callable, Deque, Optional, Tuple
 
+import cv2
 import numpy as np
 
 WIDTH, HEIGHT = 135, 240
@@ -190,12 +191,20 @@ class PlacementFollower:
         return Step(self.placement, new, steady, covered, outline)
 
 
-def sharpness(gray: np.ndarray) -> float:
-    """Detail of the lower card in a full-size gray picture: mean square of the second difference.
+def sharpness(gray: np.ndarray, area: Optional[Tuple[float, float, float, float]] = None) -> float:
+    """Detail of a full-size gray picture where the small print is. Moving and unfocused pictures lose it first.
 
-    Moving and unfocused pictures lose it first, and with it the small print. Compare values of one card only.
+    ``area`` is ``code_area`` of the last answer. Without it the lower card is measured. Compare values of one
+    card and one area only.
     """
     height, width = gray.shape
+    if area is not None:
+        x0, y0, x1, y1 = area
+        part = gray[int(y0 * height):int(np.ceil(y1 * height)), int(x0 * width):int(np.ceil(x1 * width))]
+        if min(part.shape) < 8:
+            return 0.
+        calm = cv2.GaussianBlur(part.astype(np.float32), (0, 0), 1.)    # noise of a dark picture is no detail
+        return float(cv2.Laplacian(calm, cv2.CV_32F)[1:-1, 1:-1].var() / max(4., float(calm.var())))
     part = gray[int(height * .5):int(height * .8):2, int(width * .15):int(width * .88):2].astype(np.float32)
     centre = part[1:-1, 1:-1] * 4
     return float(((centre - part[:-2, 1:-1] - part[2:, 1:-1] - part[1:-1, :-2] - part[1:-1, 2:]) ** 2).mean())
@@ -225,6 +234,14 @@ class SharpestPicture:
         self._newest.append(sharp)
         self._best = max(self._best, sharp)
 
+    def measure_again(self, measure: Callable[[Any], float]) -> None:
+        """The place of the code became known: values measured elsewhere do not compare with the new ones."""
+        self._waiting = deque(((measure(picture), at, picture) for _, at, picture in self._waiting),
+                              maxlen=self._waiting.maxlen)
+        self._best = max((one[0] for one in self._waiting), default=0.)
+        self._newest.clear()
+        self._newest.extend([one[0] for one in self._waiting][-3:])
+
     def take(self, now: float) -> Optional[Any]:
         """The next picture to send, or None to wait. Ask when the server is free and wants one more."""
         if not self._waiting:
@@ -243,4 +260,4 @@ class SharpestPicture:
 
     def _getting_sharper(self) -> bool:
         newest = self._newest
-        return newest[-1] >= self._best and newest[-1] > self.RISING * newest[0]
+        return bool(newest) and newest[-1] >= self._best and newest[-1] > self.RISING * newest[0]

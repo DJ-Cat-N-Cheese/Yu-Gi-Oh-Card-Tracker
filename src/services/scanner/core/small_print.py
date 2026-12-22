@@ -11,7 +11,7 @@ import re
 from collections import Counter
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Dict, Iterable, List, Optional, Sequence, Set
+from typing import Dict, Iterable, List, Optional, Sequence, Set, Tuple
 
 import cv2
 import numpy as np
@@ -274,6 +274,20 @@ def edition_place_is_clear(gray, matrix) -> bool:
             and float((place > 245).mean()) < .02)
 
 
+_SET_LETTERS = re.compile(r"(?<![A-Z0-9])([A-Z0-9]{3,4})\s?[-–—]\s?[A-Z0-9]")
+
+
+def code_area(matrix: np.ndarray, link: bool, width: int, height: int) -> Optional[Tuple[float, float, float, float]]:
+    """x0, y0, x1, y1 of the printed code as shares of the picture, or None when it lies outside."""
+    x0, y0, x1, y1 = _LINK_CODE_BOX if link else _CODE_BOX
+    corners = cv2.perspectiveTransform(np.float32([[[x0, y0], [x1, y0], [x1, y1], [x0, y1]]]), np.float64(matrix))[0]
+    left, top = np.clip(corners.min(0) / (width, height), 0, 1)
+    right, bottom = np.clip(corners.max(0) / (width, height), 0, 1)
+    if (right - left) * width < 24 or (bottom - top) * height < 8:
+        return None
+    return tuple(round(float(value), 4) for value in (left, top, right, bottom))
+
+
 class PrintEvidence:
     """Everything read about the printing of one placed card, added up over its pictures.
 
@@ -289,6 +303,9 @@ class PrintEvidence:
     # places and 0 of 360 drawn lines with other wording. No real card with other wording was available yet.
     EDITION_WORD, EDITION_FIRST, EDITION_OTHER = 12., 1.5, -10.
     ABSENT_READS = 2
+    # Off on purpose. The readable set letters alone ("ABCD-") would settle many codes, but a code missing in the
+    # catalogue would then be taken for its listed neighbour. They only order the suggestions.
+    LETTERS_DECIDE = False
     # Pictures of a card lying still repeat the same error. Beyond this many they refine the
     # average but add no weight, so waiting never turns a doubtful code into a certain one.
     MAX_WEIGHT = 6
@@ -299,6 +316,7 @@ class PrintEvidence:
         self.reads: Counter = Counter()     # pictures in which a code of this card was read at its place
         self.hints: Counter = Counter()     # read somewhere, place unknown: orders suggestions, proves nothing
         self.free: Counter = Counter()      # complete codes exactly as read at their place
+        self.letters: Counter = Counter()   # pictures in which these set letters were read at their place, folded
         self.pictures = 0
         self.language: Optional[str] = None     # of the effect text, if it was read
         self._views: List[List[View]] = []
@@ -350,6 +368,8 @@ class PrintEvidence:
         forms = [_FREE_CODE] + [_OLD_FREE_CODE] * any(map(_OLD_CODE.fullmatch, self.spellings))
         self.free.update({match[0] for word in words for form in forms
                           for match in [form.search(word.text.upper())] if match})
+        self.letters.update({fold(match[1]) for word in words
+                             for match in [_SET_LETTERS.search(word.text.upper())] if match})
         footer = [line for line in lower if line.top > (_FOOTER - _LOWER_TOP) * _LOWER_SCALE]
         self._edition_read = self._edition_read or _is_first_edition(footer)
         self._edition_other = self._edition_other or any(
@@ -384,6 +404,26 @@ class PrintEvidence:
         total = {code: weight * score + self.READ_BONUS * self.reads[code] for code, score in self.scores.items()}
         return sorted(total.items(), key=lambda item: (-item[1], -self.hints[item[0]], item[0]))
 
+    def _by_letters(self) -> List[str]:
+        """The codes of the language read whose set letters were read, too."""
+        return [code for code in self.spellings if self._in_language(code)
+                and self.letters[fold(code.split("-")[0])]]
+
+    def _in_language(self, code: str) -> bool:
+        return self.language is None or code_language(code) in (None, self.language)
+
+    def suggestions(self) -> List[str]:
+        """All codes of this card for a person to choose from, the most likely one first."""
+        ranking = [code for code, _ in self.ranking()]
+        read = set(self._by_letters())
+        return sorted(ranking, key=lambda code: (not self._in_language(code), code not in read))
+
+    def readable(self) -> bool:
+        """Whether anything of the code was read, so that the first suggestion is more than the first of a list."""
+        ranking = self.ranking()
+        return bool(self.reads or self.hints or self._by_letters()) or bool(
+            self.pictures and len(ranking) > 1 and ranking[0][1] - ranking[1][1] > 3)
+
     def unknown_code(self) -> Optional[str]:
         """A code read the same way in two pictures that this card does not have in the catalogue."""
         known = {fold(code) for code in self.spellings}
@@ -409,6 +449,8 @@ class PrintEvidence:
         ranking = self.ranking()
         if not ranking or self.unknown_code():
             return None
+        if self.LETTERS_DECIDE and len(self._by_letters()) == 1 and not self.free:
+            return self._by_letters()[0]
         code, score = ranking[0]
         margin = score - ranking[1][1] if len(ranking) > 1 else 99.
         if margin <= self.CODE_MARGIN and self.language and code_language(code) in (None, self.language):
@@ -436,3 +478,9 @@ class PrintEvidence:
     def looks_like_first_edition(self) -> bool:
         """A hint for a person, never a proof: the word is there, the "1st" before it was not readable."""
         return (self._edition_word or self._edition_read) and not self._edition_other
+
+    def edition_hint(self) -> Optional[bool]:
+        """What the picture suggests. None: nothing was seen there, which speaks neither for nor against it."""
+        if self.looks_like_first_edition():
+            return True
+        return False if self._edition_other or self._absent else None
