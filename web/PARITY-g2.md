@@ -47,6 +47,39 @@ Status "page": built and tested in the browser (Es = `web/e2e/scan/scan.spec.ts`
 
 New: the edition is asked once per session (`counts.asks_edition`, `same_for_all.first_edition`), on the scan page and in Review. It completes a card only if its picture supports it; otherwise it is the first answer, and one press confirms the whole card. S what is said for all, Es the edition is asked once, Er asked once, one press, a mixed pile.
 
+## Import (`src/ui/import_tools.py`)
+Ei = `web/e2e/import/import.spec.ts`, D = `tests/test_import_drafts.py`, O = `tests/test_operations.py`, W = `web/src/areas/import/words.test.ts`.
+
+| Older function | New | Status | Test |
+|---|---|---|---|
+| `handle_upload`, `handle_paste_parse`, `process_json`, `stage_bytes` | `POST /imports`: a stored draft, also after a restart | page: Import, drop a file or paste text | D, Ei a file, text |
+| `reparse_csv`, column mapper, presets | `csv` in `PATCH /imports/{id}` | page: Columns, the first rows show what a choice means | D, Ei columns |
+| `refresh_dry_run`, step 2 summary | `preview`, `saves`, `GET /imports/{id}/rows` | page: Before you save; every row with search, filters, sort | D, Ei rows |
+| target collection, new collection, default storage, storage policy and remap | `options` | page: Save to, More options | D, Ei a file; new collection and remap not tested in the browser |
+| modes add, replace, subtract; warning | `options.mode`, `GET /imports/{id}/removals` | page: What to do; "View what goes" names every stack | D, Ei replacing |
+| `set_backfill_overwrite`, `commit_backfill` (prices only) | mode `prices_only`, `overwrite_prices` | page: Only add prices | D, W; not tested in the browser |
+| `is_purchase_import`, `records_order`, `set_order_field`, purchase panel | `order`, `record_purchase`, `arrived` | page: the order with its sums, details, postage and fees | D, Ei an order |
+| `handle_review_resolved`, `handle_review_undone` | `PATCH /imports/{id}/rows/{row}` | page: printings as buttons, Find the card, New product, Leave out | D, Ei rows, an order |
+| `commit_import` | `POST /imports/{id}/commit`: one operation or nothing | page: the button says how many copies | O, Ei lost answer, changed meanwhile |
+| `undo_last_import` | `POST /undo` | page: Undo in the message, on the import and in the list | O, Ei undo, two devices |
+| `download_unparsed_report` | rows of the statuses `unread`, `needs_decision` | page: Open rows as a file | not tested in the browser |
+| `handle_merge` (two collections into a third) | with the collections, see `PARITY-g1.md` | not part of the import page | |
+
+New: a price that can be read in two ways is left open and asked, in the file and in the field; several rows are changed together; copies that never came; damaged imports can be thrown away.
+
+| Concept | Where on Import | Test |
+|---|---|---|
+| 2, 17 | options and details folded; 200 rows at a time | Ei |
+| 3, 21 | "Import 4 copies", "Which price?", "Not found" | W, Ei |
+| 5 | numbers of rows at once, one after the other; saving waits for the server | Ei fast changes |
+| 7, 8 | the kind of the file is recognized; collection from last time | Ei |
+| 9, 10 | amounts and dates as people write them, unclear ones asked | Ei a price, `reading.test.ts` |
+| 11 | everything before saving can be looked at; Undo after it | Ei |
+| 12 | dropping a file | Ei through the file field only |
+| 13, 20 | search and part stand in the address | Ei rows |
+| 15 | nothing matches; no columns; damaged | Ei damaged |
+| 18, 19 | one main button; card pictures and artworks | screenshots |
+
 ## The 21 concepts (design/ux-rules.md) on Scan and Review
 | Concept | Where | Test |
 |---|---|---|

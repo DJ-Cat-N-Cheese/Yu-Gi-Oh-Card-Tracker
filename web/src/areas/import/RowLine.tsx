@@ -1,0 +1,140 @@
+import { useEffect, useRef, useState } from "react";
+
+import { cardPicture } from "../../data/addresses";
+import type { CopyTraits, Library } from "../../data/library";
+import { rarityOf } from "../../data/scan";
+import { Button } from "../../ui/Button";
+import { Chip } from "../../ui/Chip";
+import { CopyMarks, StoragePlace } from "../../ui/CopyMarks";
+import { Icon } from "../../ui/Icon";
+import { NotSavedNote } from "../../ui/NotSavedNote";
+import { RarityStamp } from "../../ui/Rarity";
+import { Row, Thumb } from "../../ui/Row";
+import { Stepper } from "../../ui/Stepper";
+import { type Draft, type ImportRow, type RowChange, useDraftChange } from "./data";
+import { amount, askWords, checkWords, isLeftOut, isOpen, isOrder, rowWords } from "./words";
+
+const FEW = 4;
+
+function traitsOf(row: ImportRow, library: Library | undefined): CopyTraits | undefined {
+  if (!row.language || !row.condition) return undefined;
+  return {
+    language: library?.vocabulary.languages.find(({ id }) => id === row.language) ?? { id: row.language, label: row.language },
+    condition: library?.vocabulary.conditions.find(({ id }) => id === row.condition) ?? { id: row.condition, label: row.condition, short: row.condition },
+    firstEdition: row.first_edition, storage: row.target_storage,
+  };
+}
+
+/** The number somebody chose, shown at once and sent one after the other; the last one counts. */
+function useCopies(row: ImportRow, change: ReturnType<typeof useDraftChange>, failed: boolean) {
+  const [wanted, setWanted] = useState<number>();
+  const sent = useRef<number>(undefined);
+  const { run, busy } = change;
+  useEffect(() => {
+    if (wanted === undefined || busy || failed || wanted === sent.current) return;
+    sent.current = wanted;
+    run({ row: row.id, change: { quantity: wanted } });
+  }, [busy, failed, row.id, run, wanted]);
+  const [seen, setSeen] = useState(row);
+  if (seen !== row) {
+    setSeen(row);
+    if (!busy) setWanted(undefined); // the server's number is the newer one
+  }
+  return {
+    copies: failed ? row.quantity : (wanted ?? row.quantity),
+    choose: (value: number) => {
+      sent.current = undefined;
+      setWanted(value);
+    },
+  };
+}
+
+/** One row of the file, what becomes of it, and the few things that are changed most often. */
+export function RowLine({ row, draft, library, heading, onOpen }: { row: ImportRow; draft: Draft; library: Library | undefined; heading: string | undefined; onOpen: () => void }) {
+  const change = useDraftChange(draft.id);
+  const { copies, choose } = useCopies(row, change, change.problem !== undefined);
+  const order = isOrder(draft);
+  const ready = draft.state === "ready" && row.saved_by === null;
+  const [out, open] = [isLeftOut(row), isOpen(row)];
+  const send = (what: RowChange) => change.run({ row: row.id, change: what });
+  const { printing, not_received: lost } = row;
+  const traits = row.kind === "card" ? traitsOf(row, library) : undefined;
+  const rarity = rarityOf(library, printing?.rarity ?? null);
+  const name = printing?.name || row.name || row.source_text;
+  const title = order && row.quantity > 1 ? `${name} ×${row.quantity}` : name;
+  const price = row.unit_amount === null ? null : amount(order ? (row.line_amount ?? row.unit_amount) : row.unit_amount, row.currency);
+  const gone = lost.missing + lost.not_sent + lost.cancelled;
+  // One press for the usual single copy. With several, how many is a question of its own.
+  const report = (what: "missing" | "not_sent") => (row.quantity === 1 ? send({ missing: 0, not_sent: 0, cancelled: 0, [what]: lost[what] ? 0 : 1 }) : onOpen());
+  const plain = row.kind === "sealed" ? "Sealed" : row.kind === "accessory" ? "Accessory" : row.kind === "storage" ? "Storage" : undefined;
+  return (
+    <>
+      {heading && <li className="import-set"><h3>{heading}</h3></li>}
+      <Row
+        title={title}
+        before={<Thumb picture={printing ? cardPicture(printing.image_id ?? printing.card_id) : undefined} icon={row.kind === "sealed" ? "sealed" : row.kind === "storage" ? "storage" : row.kind === "unread" ? "file" : "cards"} />}
+        {...(row.kind !== "storage" && ready && { onOpen })}
+        select={ready && !order ? { name, checked: !out, onChange: (take) => send({ exclude: !take }) } : undefined}
+        state={out || (order && gone > 0 && row.arrived === 0) ? "marked" : undefined}
+        detail={(
+          <span className="import-detail">
+            {traits && <CopyMarks traits={traits} />}
+            {printing && <span>{printing.set_code}</span>}
+            {rarity && printing && <RarityStamp rarity={rarity} />}
+            {plain && <span>{plain}</span>}
+            {traits && row.target_storage && <StoragePlace traits={traits} />}
+            {open ? <span className="import-asks" data-tip={row.reason}><Icon name="warning" />{askWords(row)}</span> : <span>{rowWords(row)}</span>}
+            {!open && row.notes.length > 0 && <span className="import-asks" data-tip={row.notes.join("\n")}><Icon name="info" />{checkWords(row)}</span>}
+          </span>
+        )}
+        figure={price}
+        actions={ready && (
+          <span className="import-actions">
+            {open && row.kind === "card" && !printing && <Choices row={row} busy={change.busy} onChoose={(id) => send({ printing: { card_id: id.card_id, variant_id: id.variant_id } })} onOpen={onOpen} />}
+            {open && row.kind === "sealed" && <Products row={row} busy={change.busy} onChoose={send} onOpen={onOpen} />}
+            {open && (row.kind === "unread" || (printing && !row.target_storage && row.storage)) && <Button small onClick={onOpen}>Correct</Button>}
+            {order ? !out && !open && (
+              <>
+                <Chip on={lost.missing > 0} onChange={() => report("missing")}>Missing{lost.missing > 0 && row.quantity > 1 && ` ${lost.missing}`}</Chip>
+                <Chip on={lost.not_sent > 0} onChange={() => report("not_sent")}>Not sent{lost.not_sent > 0 && row.quantity > 1 && ` ${lost.not_sent}`}</Chip>
+              </>
+            ) : !out && (row.kind === "card" || row.kind === "sealed") && <Stepper label={`Copies of ${name}`} min={1} max={100_000} value={copies} onChange={choose} />}
+          </span>
+        )}
+      />
+      {change.problem && <li className="import-row-note"><NotSavedNote change={change} /></li>}
+    </>
+  );
+}
+
+/** What it can be, one press each. Nothing is chosen before. */
+function Choices({ row, busy, onChoose, onOpen }: { row: ImportRow; busy: boolean; onChoose: (printing: ImportRow["alternatives"][number]) => void; onOpen: () => void }) {
+  const { alternatives: all } = row;
+  if (all.length === 0) return <Button small onClick={onOpen}>Find the card</Button>;
+  if (all.length > FEW || row.alternatives_total > FEW) return <Button small onClick={onOpen}>Choose the printing</Button>;
+  const names = new Set(all.map(({ card_id }) => card_id)).size > 1;
+  const codes = new Set(all.map(({ set_code }) => set_code)).size > 1;
+  const images = [...new Set(all.map(({ image_id }) => image_id))];
+  return (
+    <>
+      {all.map((one) => (
+        <Button key={`${one.card_id}/${one.variant_id}`} small disabled={busy} onClick={() => onChoose(one)}>
+          {images.length > 1 && <Thumb picture={cardPicture(one.image_id ?? one.card_id)} />}
+          {[names && one.name, codes && one.set_code, one.rarity || "No rarity", !names && images.length > 1 && `artwork ${images.indexOf(one.image_id) + 1}`].filter(Boolean).join(", ")}
+        </Button>
+      ))}
+      <Button small look="quiet" onClick={onOpen}>Another</Button>
+    </>
+  );
+}
+
+function Products({ row, busy, onChoose, onOpen }: { row: ImportRow; busy: boolean; onChoose: (change: RowChange) => void; onOpen: () => void }) {
+  const { product_alternatives: known, proposed_product: fresh } = row;
+  return (
+    <>
+      {known.slice(0, FEW - 1).map((product) => <Button key={product.id} small disabled={busy} onClick={() => onChoose({ product_id: product.id })}>{product.name}</Button>)}
+      {fresh && <Button small disabled={busy} onClick={() => onChoose({ new_product: fresh })}>New product</Button>}
+      {known.length >= FEW && <Button small look="quiet" onClick={onOpen}>Another</Button>}
+    </>
+  );
+}

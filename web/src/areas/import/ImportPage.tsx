@@ -16,8 +16,9 @@ import { Note } from "../../ui/Note";
 import { NotSavedNote } from "../../ui/NotSavedNote";
 import { Page } from "../../ui/Page";
 import { List, Row, Thumb } from "../../ui/Row";
+import { say } from "../../ui/say";
 import { fieldsReady, useField } from "../../ui/useField";
-import { type Head, listQuery, useCreate, useUndoImport } from "./data";
+import { type Head, listQuery, useCreate, useDiscard, useUndoImport } from "./data";
 import { KINDS, some, titleOf } from "./words";
 
 const MOST_BYTES = 20 * 1024 * 1024;
@@ -86,21 +87,35 @@ function PasteForm({ id, create }: { id: string; create: ReturnType<typeof useCr
 }
 
 function Latest() {
-  const { data: imports, error, refetch } = useQuery(listQuery);
-  if (error && !imports) return <Note kind="bad" action={<Button small onClick={() => void refetch()}>Try again</Button>}>The last imports could not be loaded. {messageOf(error)}</Note>;
-  if (!imports) return <LoadingRows label="Loading the last imports" count={3} />;
+  const { data, error, refetch } = useQuery(listQuery);
+  if (error && !data) return <Note kind="bad" action={<Button small onClick={() => void refetch()}>Try again</Button>}>The last imports could not be loaded. {messageOf(error)}</Note>;
+  if (!data) return <LoadingRows label="Loading the last imports" count={3} />;
+  const { imports, unreadable } = data;
   const open = imports.filter(({ state }) => state !== "committed");
   const done = imports.filter(({ state }) => state === "committed");
   return (
     <>
       {open.length > 0 && <section><h2>Not finished</h2><Heads label="Not finished" heads={open} /></section>}
       {done.length > 0 && <section><h2>Last imports</h2><Heads label="Last imports" heads={done} /></section>}
+      {unreadable.length > 0 && <section><h2>Damaged</h2><List label="Damaged">{unreadable.map((id) => <DamagedRow key={id} id={id} />)}</List></section>}
     </>
   );
 }
 
+/** Its file cannot be read any more. What was saved from it stays in the collection. */
+function DamagedRow({ id }: { id: string }) {
+  const discard = useDiscard(() => say("Import discarded"));
+  return (
+    <>
+      <Row title="This import cannot be opened" before={<Thumb icon="file" />} detail="Your collection is not affected." actions={<Button small busy={discard.busy} onClick={() => discard.run({ id })}>Discard</Button>} />
+      {discard.problem && <li className="import-row-note"><NotSavedNote change={discard} /></li>}
+    </>
+  );
+}
+
+const rows = (heads: readonly Head[], label: string) => <List label={label}>{heads.map((head) => <HeadRow key={head.id} head={head} />)}</List>;
+
 function Heads({ label, heads }: { label: string; heads: readonly Head[] }) {
-  const rows = (some: readonly Head[], name: string) => <List label={name}>{some.map((head) => <HeadRow key={head.id} head={head} />)}</List>;
   return (
     <>
       {rows(heads.slice(0, LATEST), label)}
@@ -118,7 +133,7 @@ function HeadRow({ head }: { head: Head }) {
       <Row
         title={title} before={<Thumb icon="file" />} to={`/import/${head.id}`}
         detail={[kind !== title && kind, some(head.rows, "row"), timeWords(head.updated_at).replace(/^on /, "")].filter(Boolean).join(", ")}
-        actions={head.state === "committed" && <Button small busy={undo.busy} aria-label={`Undo ${title}`} onClick={() => undo.run({ id: head.id })}>Undo</Button>}
+        actions={head.state === "committed" && <Button small busy={undo.busy} aria-label={`Undo ${title}`} onClick={() => undo.run({ id: head.id, revision: head.revision })}>Undo</Button>}
       />
       {undo.problem && <li className="import-row-note"><NotSavedNote change={undo} /></li>}
     </>
