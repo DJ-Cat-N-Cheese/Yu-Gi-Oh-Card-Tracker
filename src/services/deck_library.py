@@ -28,6 +28,7 @@ from src.core.persistence import (
     PersistenceManager,
     persistence as default_persistence,
 )
+from src.core.ydk import card_id
 
 logger = logging.getLogger(__name__)
 
@@ -130,10 +131,10 @@ def _parse_ydk_summary(filepath: str, mtime_ns: int, size: int) -> Dict[str, Any
                     if "side" in line.lower():
                         section = "side"
                     continue
-                if not line.isdigit():
+                cid = card_id(line)
+                if cid is None:
                     continue
 
-                cid = int(line)
                 cid_str = str(cid)
                 card_counts[cid_str] = card_counts.get(cid_str, 0) + 1
 

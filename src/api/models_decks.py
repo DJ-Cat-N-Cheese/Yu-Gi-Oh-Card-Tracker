@@ -158,7 +158,8 @@ class DeckInfo(DeckSummaryModel):
 
 
 class DeckListItem(DeckInfo):
-    summary: DeckSummary
+    summary: Optional[DeckSummary] = Field(..., description="null: see `unreadable`")
+    unreadable: Optional[str] = Field(None, description="Why the file of this deck cannot be read")
 
 
 class DeckPage(DeckDetail):

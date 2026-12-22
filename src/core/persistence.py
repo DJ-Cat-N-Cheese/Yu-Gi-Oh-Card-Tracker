@@ -16,7 +16,7 @@ from contextlib import contextmanager
 from typing import Any, Callable, Dict, Iterable, Iterator, List, Mapping, Optional, Tuple
 from src.core.models import Collection, Deck
 from src.core.audit import audit
-from src.core import audit_snapshots, collection_change, live
+from src.core import audit_snapshots, collection_change, live, ydk
 from src.core.collection_change import SavedChange
 from src.core.file_locks import deck_files_under, lock_for, locks_for
 from src.core.save_merge import SaveConflictError, merge_collection_snapshots, merge_deck_sections  # noqa: F401
@@ -936,39 +936,13 @@ class PersistenceManager:
             raise FileNotFoundError(f"Deck file {filename} not found.")
 
         deck = Deck(name=filename[:-4] if filename.lower().endswith('.ydk') else filename)
-        current_section = 'main'
 
         try:
             with open(filepath, 'rb') as f:
                 content = f.read()
             deck._revision = revision_of(content)
-            for line in content.decode('utf-8').splitlines():
-                line = line.strip()
-                if not line: continue
-                if line.startswith('#'):
-                    if 'main' in line.lower():
-                        current_section = 'main'
-                    elif 'extra' in line.lower():
-                        current_section = 'extra'
-                    elif 'side' in line.lower():
-                        current_section = 'side'
-                    continue
-                elif line.startswith('!'):
-                    if 'side' in line.lower():
-                        current_section = 'side'
-                    continue
-
-                if not line.isdigit():
-                    continue
-
-                card_id = int(line)
-                if current_section == 'main':
-                    deck.main.append(card_id)
-                elif current_section == 'extra':
-                    deck.extra.append(card_id)
-                elif current_section == 'side':
-                    deck.side.append(card_id)
-
+            for section, cards in ydk.read_sections(ydk.decode(content)).items():
+                setattr(deck, section, cards)
             deck._base_sections = audit_snapshots.deck_sections(deck)
             deck._base_path = self._path_key(filepath)
             return deck
@@ -1186,9 +1160,6 @@ class PersistenceManager:
         if not os.path.exists(src_path):
             raise FileNotFoundError(f"Deck file {clean_src} not found in group {clean_group}")
 
-        with open(src_path, 'r', encoding='utf-8') as f:
-            content = f.read()
-
         dest_dir = self._get_group_dir(clean_target_group, create=True)
 
         if new_filename is None:
@@ -1206,8 +1177,8 @@ class PersistenceManager:
 
         dest_path = self._deck_file_path(clean_target_group, clean_dest, create_dir=True)
         with locks_for([src_path, dest_path]):
-            with open(src_path, 'r', encoding='utf-8') as f:
-                content = f.read()  # re-read under the lock: a save may have landed meanwhile
+            with open(src_path, 'rb') as f:
+                content = ydk.decode(f.read())  # under the lock: a save may have landed meanwhile
             self._write_duplicate_locked(dest_path, content, clean_group, clean_src, clean_target_group, clean_dest)
         return clean_dest
 

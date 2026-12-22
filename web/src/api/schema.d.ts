@@ -5139,7 +5139,13 @@ export interface components {
              * @description List this deck is checked with, a file name or a family such as `TCG` (its newest list). Empty: no list. null: never chosen for this deck
              */
             banlist?: string | null;
-            summary: components["schemas"]["DeckSummary"];
+            /** @description null: see `unreadable` */
+            summary: components["schemas"]["DeckSummary"] | null;
+            /**
+             * Unreadable
+             * @description Why the file of this deck cannot be read
+             */
+            unreadable?: string | null;
         };
         /** DeckMoney */
         DeckMoney: {

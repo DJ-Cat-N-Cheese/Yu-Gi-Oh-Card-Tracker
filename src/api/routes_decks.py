@@ -10,6 +10,7 @@ the per-file locks and record the history.
 
 from __future__ import annotations
 
+import logging
 from dataclasses import asdict
 from typing import Any, Dict, List, Literal, Mapping, Optional, Tuple, Union
 from urllib.parse import quote
@@ -60,6 +61,7 @@ from src.services.deck_library import DeckDetailsUnreadable, FolderNode
 from src.services.pricing_service import pricing_service
 from src.services.storage import build_deck_pull_list
 
+logger = logging.getLogger(__name__)
 router = make_router("decks")
 
 FOLDER_QUERY = Query("main", description="Folder path; `main` is the root, nested as `Tournament/2026`")
@@ -187,7 +189,7 @@ class _Counting:
         return DeckSummary(**facts)
 
 
-async def _counting(collection: Optional[str], storage: Optional[str], banlist: Optional[str]) -> _Counting:
+async def _counting(collection: Optional[str], storage: Optional[str]) -> _Counting:
     cards = await common.card_database()
     loaded = await common.load_collection(collection) if collection else None
 
@@ -196,29 +198,33 @@ async def _counting(collection: Optional[str], storage: Optional[str], banlist: 
         owned = compute_filtered_owned_map(loaded, storage, catalog.alt_art) if loaded is not None else None
         return _Counting(catalog, owned)
 
-    counting = await _io_bound(prepare)
-    if banlist and counting.ban_list(banlist) is None:
-        raise not_found("There is no such ban list")
-    return counting
+    return await _io_bound(prepare)
 
 
 def _summarize_entries(entries: List[Any], counting: _Counting, banlist: Optional[str]) -> List[DeckListItem]:
+    """Each deck on its own: one that cannot be read is listed as such and never costs the others."""
     items = []
     for entry in entries:
+        choice = entry.banlist if entry.banlist is not None else banlist
+        summary, unreadable = None, None
         try:
             deck = common.persistence_manager().load_deck(entry.filename, entry.folder)
+            summary = counting.summary(deck, choice, entry.chosen_cover_id, page=False)
         except FileNotFoundError:  # deleted since the list was read
             continue
-        choice = entry.banlist if entry.banlist is not None else banlist
-        items.append(DeckListItem(**_summary(entry).model_dump(),
-                                  summary=counting.summary(deck, choice, entry.chosen_cover_id, page=False)))
+        except (OSError, ValueError) as exc:
+            unreadable = getattr(exc, "strerror", None) or str(exc)
+        except Exception:
+            logger.exception("Deck %s could not be summarized", entry.key)
+            unreadable = "This deck cannot be shown"
+        items.append(DeckListItem(**_summary(entry).model_dump(), summary=summary, unreadable=unreadable))
     return items
 
 
 @router.post("/decks/summary", response_model=DeckSummary)
 async def summarize_deck(request: DeckSummaryRequest) -> DeckSummary:
     """The summary of cards that need not be saved. Saves nothing."""
-    counting = await _counting(request.collection, request.storage, request.banlist)
+    counting = await _counting(request.collection, request.storage)
     deck = Deck(main=request.main, extra=request.extra, side=request.side)
     return await _io_bound(counting.summary, deck, request.banlist, request.cover_card_id, page=True)
 
@@ -235,7 +241,7 @@ async def get_deck_summary(
     folder, filename = _deck_path(filename, folder)
     deck = await _load(folder, filename)
     entry = await _entry(folder, filename)
-    counting = await _counting(collection, storage, banlist)
+    counting = await _counting(collection, storage)
     choice = banlist if banlist is not None else entry.banlist if entry else None
     return await _io_bound(counting.summary, deck, choice, entry.chosen_cover_id if entry else None, page=True)
 
@@ -274,7 +280,7 @@ async def list_decks(
     clean_folder = _folder(folder) if folder is not None else None
     owned_map: Optional[Mapping[int, int]] = None
     alt_art: Optional[Mapping[int, int]] = None
-    counting = await _counting(collection, storage, banlist) if summary else None
+    counting = await _counting(collection, storage) if summary else None
     if counting:
         owned_map, alt_art = counting.owned, counting.catalog.alt_art
     elif collection:

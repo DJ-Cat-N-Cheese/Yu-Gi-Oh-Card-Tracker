@@ -250,6 +250,38 @@ def test_the_list_with_and_without_summary(decks):
     assert dragons["cards"] is None and dragons["card_ids"] == [1, 2]
 
 
+@pytest.mark.parametrize("path, content, state", [
+    ("latin.ydk", "#created by J\xfcrgen\n#main\n1\n".encode("latin-1"), [1]),
+    ("bom.ydk", b"\xef\xbb\xbf#extra\n4\n", [4]),
+    ("square.ydk", "#main\n1\n\u00b2\n".encode(), [1]),
+    ("big.ydk", b"#main\n1\n" + b"9" * 5000 + b"\n", [1]),
+    ("dots..ydk", b"#main\n1\n", [1]),
+    ("Blue\u2026.ydk", b"#main\n1\n", [1]),
+    ("Folder&More/x.ydk", b"#main\n1\n", [1]),
+    ("\U0001F525/x.ydk", b"#main\n1\n", [1]),
+    ("utf16.ydk", "#main\n1\n".encode("utf-16"), None),
+])
+def test_one_odd_file_never_costs_the_list(decks, env, path, content, state):
+    file = env.tmp / "decks" / path
+    file.parent.mkdir(exist_ok=True)
+    file.write_bytes(content)
+    folder, _, name = path.rpartition("/")
+    for query in ({}, {"summary": True}):
+        listed = {deck["key"]: deck for deck in decks.get("/api/v1/decks", params=query).json()}
+        assert set(listed) == {"main/Dragons.ydk", "Casual/Magic.ydk", f"{folder or 'main'}/{name}"}
+    odd = listed[f"{folder or 'main'}/{name}"]
+    opened = decks.get(f"/api/v1/decks/{name}", params={"folder": folder or "main"})
+    if state is None:
+        assert odd["summary"] is None and "UTF-16" in odd["unreadable"] and opened.status_code == 400
+    else:
+        assert odd["summary"]["card_ids"] == state and odd["unreadable"] is None and opened.status_code == 200
+
+
+def test_a_ban_list_that_is_gone_never_costs_the_list(decks):
+    listed = decks.get("/api/v1/decks", params={"summary": True, "banlist": "OCG"}).json()
+    assert [deck["summary"]["legality"]["unavailable"] for deck in listed] == ["OCG", "OCG"]
+
+
 def test_the_list_of_the_deck_wins_and_follows_its_family(decks, lists):
     def used(**query):
         by_name = {deck["display_name"]: deck["summary"]["legality"]
@@ -284,7 +316,8 @@ def test_the_summary_of_a_deck_saved_and_unsaved(decks):
     before = len(history())
     unsaved = decks.post("/api/v1/decks/summary", json={"main": [1, 1001, 2], **query}).json()
     assert unsaved == saved and len(history()) == before
-    assert decks.get("/api/v1/decks/Dragons/summary", params={"banlist": "Nope"}).status_code == 404
+    gone = decks.get("/api/v1/decks/Dragons/summary", params={"banlist": "Nope"}).json()["legality"]
+    assert (gone["state"], gone["unavailable"]) == ("not_checked", "Nope")
     assert decks.get("/api/v1/decks/Nope/summary").status_code == 404
     assert decks.get("/api/v1/decks/Dragons/summary", params={"collection": "../x.json"}).status_code == 400
     in_other_storage = decks.get("/api/v1/decks/Dragons/summary", params={**query, "storage": "Box"}).json()

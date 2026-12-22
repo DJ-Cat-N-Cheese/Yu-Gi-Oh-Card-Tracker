@@ -21922,7 +21922,27 @@
             "description": "List this deck is checked with, a file name or a family such as `TCG` (its newest list). Empty: no list. null: never chosen for this deck"
           },
           "summary": {
-            "$ref": "#/components/schemas/DeckSummary"
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/DeckSummary"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "null: see `unreadable`"
+          },
+          "unreadable": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Unreadable",
+            "description": "Why the file of this deck cannot be read"
           }
         },
         "type": "object",
