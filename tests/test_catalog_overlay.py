@@ -703,6 +703,31 @@ def test_a_partly_damaged_file_is_named_and_ordinary_edits_never_push_the_copy_o
     assert api.client.patch("/api/v1/db/cards/1", headers=h, json={"desc": "New."}).status_code == 200
 
 
+def test_home_names_the_missing_changes_until_each_decision_and_every_page_hears_of_it(api, tmp_path, monkeypatch):
+    """V3-01: only Updates and the card catalog said so."""
+    from src.api import routes_home
+    from src.web.live import _AREAS
+
+    monkeypatch.setattr(routes_home, "ygo_service", api.svc)
+    path, _good, _status = _partly(api, tmp_path, "two cards")
+    told, h = [], _h(api.keys["admin"])
+    listener = lambda entry: told.append(_AREAS.get(entry["entity_type"]))  # noqa: E731
+    audit.add_listener(listener)
+    home = lambda: routes_home._own_changes().model_dump()  # noqa: E731
+    try:
+        for url, body in (("last-good/keep-file", {"lost": 2}), ("last-good", None)):
+            assert home() == {"missing": 2, "damaged": False}
+            used = api.client.post(f"/api/v1/db/overlay/{url}", headers=h, json=body)
+            assert used.status_code == 200 and home() == {"missing": 0, "damaged": False} and "app" in told, url
+            told.clear()
+            assert api.client.post("/api/v1/db/overlay/last-good/undo", headers=h, json=used.json()).status_code == 200 and "app" in told, url
+            told.clear()
+    finally:
+        audit.remove_listener(listener)
+    path.write_text("{")
+    assert home() == {"missing": 0, "damaged": True}
+
+
 def test_a_file_that_somebody_made_smaller_on_purpose_is_kept_after_one_question_with_undo(api, tmp_path):
     path, good, status = _partly(api, tmp_path, "two cards")
     h, whole = _h(api.keys["admin"]), good.read_bytes()

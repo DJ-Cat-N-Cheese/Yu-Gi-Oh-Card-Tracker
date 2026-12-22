@@ -8,7 +8,7 @@ const RARE = { card_id: 1024, set_code: "DS23-EN024", rarity: "Rare" };
 const KNIGHT = { card_id: 1012, set_code: "DS22-DE012", rarity: "Common", language: "DE" };
 const part = (page: Page, name: string) => page.locator("main").getByRole("region", { name, exact: true });
 const WAITING = {
-  scans_to_check: 7, openings: [{ id: "a", name: "Glorious Victors", pack: 10, packs_closed: 14 }], imports: [], failed_updates: ["Prices"], failed: [],
+  scans_to_check: 7, openings: [{ id: "a", name: "Glorious Victors", pack: 10, packs_closed: 14 }], imports: [], failed_updates: ["Prices"], own_changes: { missing: 0, damaged: false }, failed: [],
   money: { orders: 3, total: { EUR: 811.8, USD: 4 }, this_month: { EUR: 189.47 } },
 };
 
@@ -51,6 +51,25 @@ test("what waits and what was spent, with a way to each", async ({ page }) => {
   await expect(page.getByText("The scan page was closed.")).toHaveCount(0);
   await waiting.getByRole("link", { name: "7 scans to check" }).click();
   await expect(page).toHaveURL(/\/review$/);
+});
+
+test("own changes that are missing are named until somebody decides, also on another device", async ({ page }) => {
+  await ownCollection(page, "Own changes", [DRAGON]);
+  let missing = 3;
+  await page.route("**/api/v1/home", (route) => route.fulfill({ json: { ...WAITING, own_changes: { missing, damaged: false } } }));
+  await openSignedIn(page, "/");
+  const line = part(page, "Waiting for you").getByRole("link", { name: "3 of your changes to cards are missing" });
+  await expect(line).toBeVisible();
+  await expectNoSidewaysScroll(page);
+  await expectAccessible(page);
+  await line.click();
+  await expect(page).toHaveURL(/\/updates$/);
+  await page.goBack();
+  await expect(line).toBeVisible();
+  missing = 0; // decided elsewhere; every change of anything is told to this page
+  await change(page, "POST", "/collections", { name: `Told ${Date.now()}` });
+  await expect(line).toHaveCount(0);
+  await expect(part(page, "Waiting for you").getByRole("listitem")).toHaveCount(3);
 });
 
 test("on a slow line the page can be used at once, and a part that fails does not hide the rest", async ({ page }) => {

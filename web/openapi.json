@@ -45765,6 +45765,16 @@
             "title": "Failed Updates",
             "description": "Names of sources whose last update failed"
           },
+          "own_changes": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/OwnChangesOpen"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
           "money": {
             "anyOf": [
               {
@@ -45783,6 +45793,7 @@
                 "openings",
                 "imports",
                 "failed_updates",
+                "own_changes",
                 "money"
               ]
             },
@@ -45796,6 +45807,7 @@
           "openings",
           "imports",
           "failed_updates",
+          "own_changes",
           "money",
           "failed"
         ],
@@ -53195,6 +53207,27 @@
           "total"
         ],
         "title": "OwnChanges"
+      },
+      "OwnChangesOpen": {
+        "properties": {
+          "missing": {
+            "type": "integer",
+            "title": "Missing",
+            "description": "Own changes that the file lacks and its last good copy has"
+          },
+          "damaged": {
+            "type": "boolean",
+            "title": "Damaged",
+            "description": "The file cannot be used at all"
+          }
+        },
+        "type": "object",
+        "required": [
+          "missing",
+          "damaged"
+        ],
+        "title": "OwnChangesOpen",
+        "description": "Whether the file with the own card changes needs a decision; ``/api/v1/db/overlay/migration`` has the details."
       },
       "OwnSet": {
         "properties": {

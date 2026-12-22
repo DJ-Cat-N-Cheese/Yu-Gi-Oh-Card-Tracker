@@ -12315,9 +12315,10 @@ export interface components {
              * @description Names of sources whose last update failed
              */
             failed_updates: string[] | null;
+            own_changes: components["schemas"]["OwnChangesOpen"] | null;
             money: components["schemas"]["HomeMoney"] | null;
             /** Failed */
-            failed: ("scans_to_check" | "openings" | "imports" | "failed_updates" | "money")[];
+            failed: ("scans_to_check" | "openings" | "imports" | "failed_updates" | "own_changes" | "money")[];
         };
         /** ImageSyncCancelled */
         ImageSyncCancelled: {
@@ -15060,6 +15061,22 @@ export interface components {
             sets: components["schemas"]["OwnSet"][];
             /** Total */
             total: number;
+        };
+        /**
+         * OwnChangesOpen
+         * @description Whether the file with the own card changes needs a decision; ``/api/v1/db/overlay/migration`` has the details.
+         */
+        OwnChangesOpen: {
+            /**
+             * Missing
+             * @description Own changes that the file lacks and its last good copy has
+             */
+            missing: number;
+            /**
+             * Damaged
+             * @description The file cannot be used at all
+             */
+            damaged: boolean;
         };
         /** OwnSet */
         OwnSet: {

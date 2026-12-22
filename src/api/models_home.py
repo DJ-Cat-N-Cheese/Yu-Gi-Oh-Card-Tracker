@@ -27,6 +27,13 @@ class HomeMoney(BaseModel):
     this_month: Dict[str, float]
 
 
+class OwnChangesOpen(BaseModel):
+    """Whether the file with the own card changes needs a decision; ``/api/v1/db/overlay/migration`` has the details."""
+
+    missing: int = Field(description="Own changes that the file lacks and its last good copy has")
+    damaged: bool = Field(description="The file cannot be used at all")
+
+
 class HomeStatus(BaseModel):
     """What waits for a decision and what was spent. A part that could not be read is null and named in ``failed``;
     it never looks like nothing."""
@@ -35,8 +42,9 @@ class HomeStatus(BaseModel):
     openings: Optional[List[RunningOpening]] = Field(description="Not finished, the one used last first")
     imports: Optional[List[WaitingImport]] = Field(description="Not saved yet, the newest first")
     failed_updates: Optional[List[str]] = Field(description="Names of sources whose last update failed")
+    own_changes: Optional[OwnChangesOpen]
     money: Optional[HomeMoney]
-    failed: List[Literal["scans_to_check", "openings", "imports", "failed_updates", "money"]]
+    failed: List[Literal["scans_to_check", "openings", "imports", "failed_updates", "own_changes", "money"]]
 
 
 class AddedPrinting(BaseModel):
