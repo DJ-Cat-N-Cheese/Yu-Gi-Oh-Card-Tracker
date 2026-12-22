@@ -41,5 +41,8 @@ A click opens the card.
 
 ## Collections
 
-Open the menu with the name of the collection to change to another one or to make a new one. A deleted collection can be
-brought back. **Add → Merge** makes one collection out of two; the two old ones stay unless you say otherwise.
+Open the menu with the name of the collection to change to another one or to make a new one. The choice is remembered for
+all your devices. A page that is open elsewhere stays with its collection until it is loaded again, and an open form saves
+into the one it was opened for. A deleted collection can be brought back. **Add → Merge** makes one collection out of two; the two old ones stay unless you say otherwise.
+
+To try things out, **System → Settings → Data** makes a sample collection of about 100 random cards, and deletes it again.

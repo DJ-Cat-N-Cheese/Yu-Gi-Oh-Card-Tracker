@@ -2,6 +2,8 @@
 import sys
 from importlib import metadata
 
+import pytest
+
 from tools import check_licenses as check
 
 
@@ -51,3 +53,14 @@ def test_the_list_names_what_the_scanner_brings_on_each_system():
     here = {name: "" for name in check.LIBRARIES if name not in ("libheif", "libde265", "FriBidi", "Readline")}
     assert check.unnamed({**here, "py7zr": "", "opencv-python": "", "shapely": "", "scipy": "", "numpy": "", "pillow": ""},
                          (check.ROOT / "THIRD-PARTY.txt").read_text(encoding="utf-8")) == {}
+
+
+def test_every_package_that_comes_along_is_found(tmp_path):
+    pytest.importorskip("packaging")
+    wanted = tmp_path / "requirements.txt"
+    wanted.write_text("# A server\nfastapi==1  # with its parts\n--extra-index-url https://example.com/\nnot-installed-here>=2\n", encoding="utf-8")
+
+    found = check.needed_packages(wanted)
+
+    assert {"fastapi", "starlette", "pydantic"} <= {name.lower() for name in found}
+    assert "not-installed-here" not in found and "pytest" not in found

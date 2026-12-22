@@ -5,7 +5,8 @@ hand. Old data stays in use whenever a download fails.
 
 ![Updates](images/updates.jpg)
 
-**System → Updates** shows what is current, asks when sources disagree, and has a part **Do it by hand**.
+**System → Updates** shows what is current, asks when sources disagree, and has the parts **Exchange rates** and **Do it by
+hand**.
 
 | Job | Source | When | Where |
 | --- | --- | --- | --- |

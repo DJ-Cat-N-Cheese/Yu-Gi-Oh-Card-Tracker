@@ -2,6 +2,20 @@
 
 A hobby overview of what cards and sealed products cost and brought in. It is not a tax record.
 
+## On the pages
+
+- **Cards → Sealed** lists displays, packs and decks: closed, being opened, opened and sold. **Add product** adds one with what
+  it cost. Open it, and scan its cards pack by pack; the page shows what the cards are worth against what you paid.
+- **Money → Purchases** has every order, sale and expense. **Import order** reads one from Cardmarket and brings its cards
+  along; **Add entry** is for everything else. A sale can take the cards out of the collection in the same step.
+- **Money → Profit and loss** adds it up by month, card, product or opening. What is not known is named, never counted as 0.
+  If you never wrote down what you paid, **Add opening amount** spreads one sum over the cards.
+- **Another currency** is converted at the rate of that day, by itself. You can enter your own rate for one order, or for a day
+  under **System → Updates → Exchange rates**.
+- If the file is damaged or an entry is missing, these pages say so. **Look at it** shows what is wrong and helps to repair it.
+
+The rest of this page is for programs and developers.
+
 ## Records
 
 `data/ledger/journal.jsonl` holds one operation per line, with the complete new value of every record it changed. Lines are only ever added; the current state is the journal read from top to bottom. Undo adds an operation that puts the previous values back; undoing that undo brings the change back. Every operation is also written to the [history](History.md).

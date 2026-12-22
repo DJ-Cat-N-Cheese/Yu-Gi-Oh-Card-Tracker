@@ -4,12 +4,11 @@ import re
 import shutil
 import subprocess
 import sys
-from importlib import metadata
 from pathlib import Path
 
 import PyInstaller.__main__
 
-from tools.check_licenses import main as check_licenses
+from tools.check_licenses import main as check_licenses, needed_packages
 
 logging.basicConfig(level=logging.INFO, format='%(levelname)s: %(message)s')
 logger = logging.getLogger(__name__)
@@ -19,11 +18,8 @@ web_app = Path('src/web/dist')
 if not (web_app / 'index.html').is_file():
     sys.exit('The web app is not built. Run "npm ci --ignore-scripts" and "npm run build" in web/ first.')
 
-# Licenses that want their text beside the part; see THIRD-PARTY.txt.
-licenses = [f'--copy-metadata={name}' for name in ('py7zr', 'pyppmd', 'pybcj', 'inflate64', 'multivolumefile')]
-installed = {(package.metadata['Name'] or '').lower() for package in metadata.distributions()}
-licenses += [f'--copy-metadata={name}' for name in ('opencv-python', 'shapely', 'numpy', 'scipy', 'torch', 'pillow', 'certifi', 'orjson', 'tqdm')
-             if name in installed]
+# Nearly every license wants its text beside the part (THIRD-PARTY.txt). PyInstaller leaves these files out by itself.
+licenses = [f'--copy-metadata={name}' for name in needed_packages()]
 
 native = []
 if sys.platform == "darwin":

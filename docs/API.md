@@ -29,7 +29,7 @@ The pages of the web app contain no data and load without either. Card pictures 
 
 ### Creating keys
 
-- **Settings → API keys**: enter a name, pick a scope and an optional expiry, click **Create key**. The key is shown **once** in a dialog with a copy button; afterwards only its prefix (`oyk_<id>_…`) is shown. Revoke a key from the same table.
+- **Settings → Assistants and API**: enter a name, pick a scope and an optional expiry, click **Create key**. The key is shown **once** in a dialog with a copy button; afterwards only its prefix (`oyk_<id>_…`) is shown. Revoke a key from the same table.
 - **CLI** (headless servers; run from the OpenYuGi root directory):
 
   ```bash
@@ -577,7 +577,7 @@ new one, and that save is undone. The scan then stays with the old copies that c
 
 ```bash
 export OPENYUGI=http://127.0.0.1:8080
-export KEY=oyk_...   # from Settings → API keys or the CLI
+export KEY=oyk_...   # from Settings → Assistants and API or the CLI
 
 # Who am I?
 curl -s -H "Authorization: Bearer $KEY" $OPENYUGI/api/v1/auth/me

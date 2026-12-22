@@ -2,11 +2,11 @@
 
 ## Executive summary
 
-This document is a beginner‑friendly, step‑by‑step, copy‑paste tutorial to run the GitHub project **Yu‑Gi‑Oh‑Card‑Tracker** (also branded in its README/UI as **OpenYuGi**) on **Windows**, **macOS**, and **Ubuntu Linux**, using a **Conda environment named `openyugi`** and **Python 3.10**. The repository’s entry point is the **root‑level `main.py`**, which starts the server and the web app and defaults to opening the app at `http://localhost:8080`. citeturn34view0turn36view0
+This document is a beginner‑friendly, step‑by‑step, copy‑paste tutorial to run the GitHub project **Yu‑Gi‑Oh‑Card‑Tracker** (also branded in its README/UI as **OpenYuGi**) on **Windows**, **macOS**, and **Ubuntu Linux**, using a **Conda environment named `openyugi`** and **Python 3.11**. The repository’s entry point is the **root‑level `main.py`**, which starts the server and the web app and defaults to opening the app at `http://localhost:8080`. citeturn34view0turn36view0
 
 Key facts established from the repository and primary sources:
 
-- The project expects **Python 3.10+** and provides a `requirements.txt` (no `environment.yml` is present in the root file list on GitHub at time of writing), so dependency installation primarily uses `pip install -r requirements.txt`. citeturn34view0turn33view0  
+- The project expects **Python 3.11** and provides a `requirements.txt` (no `environment.yml` is present in the root file list on GitHub at time of writing), so dependency installation primarily uses `pip install -r requirements.txt`. citeturn34view0turn33view0  
 - The app uses a local‑first data directory (`data/...`) and fetches Yu‑Gi‑Oh card data from the **YGOPRODeck** API endpoints (`db.ygoprodeck.com`), with no API key strings evident in the service code section shown. citeturn35view0turn36view0  
 - **Miniconda** installers have stable “latest” filenames with direct downloads for each OS/architecture. citeturn16view0  
 - Conda’s official docs provide canonical commands for creating an environment with a specific Python, initialising shells (`conda init`), and activating environments (`conda activate`). citeturn26view2turn26view3turn31view2  
@@ -142,32 +142,32 @@ This is consistent with PowerShell’s documented execution policy mechanisms an
 
 Close and reopen PowerShell after running `conda init` and/or changing the policy. citeturn26view3
 
-### Step four: create and activate the Conda environment `openyugi` (Python 3.10)
+### Step four: create and activate the Conda environment `openyugi` (Python 3.11)
 
-The repository expects Python 3.10+. citeturn34view0  
+The repository expects Python 3.11. citeturn34view0  
 Conda’s “Managing Python” guide shows the pattern: `conda create -n <env> python=<version>` and then verify with `python --version`. citeturn26view2
 
 **PowerShell**
 ```powershell
-conda create -n openyugi python=3.10 -y
+conda create -n openyugi python=3.11 -y
 conda activate openyugi
 python --version
 ```
 
 **Command Prompt**
 ```bat
-conda create -n openyugi python=3.10 -y
+conda create -n openyugi python=3.11 -y
 conda activate openyugi
 python --version
 ```
 
-If you already created the env but need to force Python 3.10 inside it:
+If you already created the env but need to force Python 3.11 inside it:
 
 **PowerShell / Command Prompt**
 ```powershell
-conda install -n openyugi python=3.10 -y
+conda install -n openyugi python=3.11 -y
 ```
-Conda documents that `conda install python=3.10` is the way to remain on a minor release (rather than upgrading across majors). citeturn26view2
+Conda documents that `conda install python=3.11` is the way to remain on a minor release (rather than upgrading across majors). citeturn26view2
 
 ### Step five: choose a target folder and clone the repository
 
@@ -438,12 +438,12 @@ conda --version
 conda list
 ```
 
-### Step four: create and activate `openyugi` (Python 3.10)
+### Step four: create and activate `openyugi` (Python 3.11)
 
 Conda’s Managing Python guide provides the canonical workflow (`conda create -n ... python=...` then `python --version`). citeturn26view2
 
 ```bash
-conda create -n openyugi python=3.10 -y
+conda create -n openyugi python=3.11 -y
 conda activate openyugi
 python --version
 ```
@@ -615,12 +615,12 @@ conda --version
 conda list
 ```
 
-### Step four: create and activate `openyugi` (Python 3.10)
+### Step four: create and activate `openyugi` (Python 3.11)
 
 Conda’s docs show the exact create‑and‑verify pattern. citeturn26view2
 
 ```bash
-conda create -n openyugi python=3.10 -y
+conda create -n openyugi python=3.11 -y
 conda activate openyugi
 python --version
 ```
@@ -852,7 +852,7 @@ flowchart TD
   A[Open terminal] --> B[Install Git]
   B --> C[Install Conda (Miniconda recommended)]
   C --> D[conda init for your shell]
-  D --> E[Create env: conda create -n openyugi python=3.10]
+  D --> E[Create env: conda create -n openyugi python=3.11]
   E --> F[Activate env: conda activate openyugi]
   F --> G[Clone repo into Projects folder]
   G --> H[Install deps: pip install -r requirements.txt]
@@ -867,7 +867,7 @@ flowchart TD
 |---|---|---|---|---|
 | Show username | `$env:USERNAME` | `echo %USERNAME%` | `whoami` | `whoami` |
 | Show current folder | `Get-Location` / `pwd` | `cd` / `echo %CD%` | `pwd` | `pwd` |
-| Create env | `conda create -n openyugi python=3.10 -y` | `conda create -n openyugi python=3.10 -y` | `conda create -n openyugi python=3.10 -y` | `conda create -n openyugi python=3.10 -y` |
+| Create env | `conda create -n openyugi python=3.11 -y` | `conda create -n openyugi python=3.11 -y` | `conda create -n openyugi python=3.11 -y` | `conda create -n openyugi python=3.11 -y` |
 | Activate env | `conda activate openyugi` | `conda activate openyugi` | `conda activate openyugi` | `conda activate openyugi` |
 | Verify Python | `python --version` | `python --version` | `python --version` | `python --version` |
 | Clone repo | `git clone https://github.com/DJ-Cat-N-Cheese/Yu-Gi-Oh-Card-Tracker.git` | `git clone https://github.com/DJ-Cat-N-Cheese/Yu-Gi-Oh-Card-Tracker.git` | same | same |
