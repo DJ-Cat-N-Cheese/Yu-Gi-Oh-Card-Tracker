@@ -1,0 +1,360 @@
+"""The scan session: never a wrong card silently, never one lost or counted twice."""
+
+import json
+import os
+
+import pytest
+
+from src.core import live
+from src.core.persistence import persistence
+from src.services import scan_session as module
+from src.services.review_queue import ReviewQueueService
+from src.services.scan_session import SessionError
+from tests.scan_helpers import EngineError, ReaderUnavailable, Scanner, frame, in_threads, jpeg, seen, shows, value
+
+
+@pytest.fixture
+def scanner(tmp_path):
+    return Scanner(tmp_path)
+
+
+def refused(call, code):
+    with pytest.raises(SessionError) as error:
+        call()
+    assert error.value.code == code
+    return error.value
+
+
+# ---------------------------------------------------------------- what counts as certain
+def test_a_certain_card_is_ready(scanner):
+    scanner.scan(shows(seen()))
+    (item,) = scanner.items()
+    assert (item.state, item.id, item.set_code, item.rarity, item.first_edition, item.open_parts) == ("ready", "a", "AAA-EN001", "Ultra Rare", False, [])
+
+
+@pytest.mark.parametrize("changes, question", [
+    ({"card_id": None}, "card"), ({"set_code": value("AAA-EN001", "suggested")}, "printing"), ({"rarity": value(None)}, "rarity"),
+    ({"rarity": value("Ultra Rare", "suggested")}, "rarity"), ({"first_edition": value(None)}, "edition"), ({"image_id": None}, "artwork"),
+    ({"language": value(None)}, "language"), ({"repeats": "z"}, "possible_copy"),
+])
+def test_ready_is_not_believed_if_a_part_is_missing(scanner, changes, question):
+    scanner.scan(shows(seen(**changes)))
+    (item,) = scanner.items()
+    assert (item.state, item.question) == ("needs_review", question)
+
+
+@pytest.mark.parametrize("reason, question", [("no_card", "card"), ("set_code", "printing"), ("language", "language"), ("from_the_future", "card")])
+def test_a_doubt_becomes_a_question(scanner, reason, question):
+    scanner.scan(shows(seen(reason=reason)))
+    (item,) = scanner.items()
+    assert (item.state, item.question) == ("needs_review", question)
+    assert question in item.open_parts
+    if question == "card":
+        assert len(item.open_parts) == 6
+
+
+def test_defaults_never_answer_for_the_scanner(scanner):
+    scanner.session.update_settings({"defaults": {"language": "DE", "first_edition": True, "condition": "Good", "storage": "Box"}})
+    scanner.scan(shows(seen(reason="edition", first_edition=value(None))))
+    (item,) = scanner.items()
+    assert (item.first_edition, item.language, item.condition, item.storage) == (None, "EN", "Good", "Box")
+
+
+# ---------------------------------------------------------------- pictures of one card
+def test_a_card_being_read_is_updated_and_not_added_again(scanner):
+    scanner.scan(shows(seen(reason="set_code", set_code=value(None)), more=True))
+    assert scanner.items()[0].state == "reading"
+    scanner.scan(shows(seen()))
+    (item,) = scanner.items()
+    assert item.state == "ready"
+
+
+def test_the_next_card_turns_an_unclear_one_into_a_question(scanner):
+    scanner.scan(shows(seen("a", reason="rarity"), more=True))
+    scanner.scan(shows(seen("b")))
+    assert [(i.id, i.state) for i in scanner.items()] == [("a", "needs_review"), ("b", "ready")]
+
+
+def test_without_new_pictures_an_unclear_card_becomes_a_question(scanner, monkeypatch):
+    scanner.scan(shows(seen(reason="rarity"), more=True))
+    monkeypatch.setattr(module, "SETTLE_SECONDS", -1)
+    scanner.work()
+    assert scanner.items()[0].state == "needs_review"
+
+
+def test_a_possible_repeat_is_asked_about(scanner):
+    scanner.scan(shows(seen("a")))
+    scanner.scan(shows(seen("b", reason="same_card", repeats="a")))
+    second = scanner.items()[1]
+    assert (second.state, second.question, second.copy_of, second.open_parts) == ("needs_review", "possible_copy", "a", [])
+
+
+@pytest.mark.parametrize("decide", [
+    lambda s: s.edit(["a"], {"rarity": "Common"}), lambda s: s.remove(["a"]), lambda s: s.mark_saved(["a"], "op", "main.json"), lambda s: s.clear()])
+def test_later_pictures_do_not_change_what_a_person_decided(scanner, decide):
+    scanner.scan(shows(seen()))
+    decide(scanner.session)
+    before = scanner.items()
+    scanner.scan(shows(seen(name="Other", card_id=2)))
+    assert scanner.items() == before
+
+
+# ---------------------------------------------------------------- pictures are not lost
+def test_a_picture_survives_a_crash_before_it_was_read(scanner):
+    assert scanner.send() == {"accepted": True, "reason": None, "queue": 1}
+    scanner.start()
+    scanner.engine.answers = [shows(seen())]
+    scanner.work()
+    assert len(scanner.items("ready")) == 1 and not scanner.session.state.captures
+
+
+def test_the_same_picture_sent_twice_is_one(scanner):
+    scanner.engine.answers = [shows(seen())]
+    for _ in range(2):
+        assert scanner.session.submit("same", jpeg(5), {}, "phone")["accepted"]
+    scanner.work()
+    assert scanner.session.submit("same", jpeg(5), {}, "phone")["accepted"]
+    assert not scanner.session.step() and len(scanner.items()) == 1
+    refused(lambda: scanner.session.submit("same", jpeg(6), {}, "phone"), "capture_id_reused")
+
+
+def test_a_failed_picture_is_read_again_later_and_then_waits_for_a_person(scanner):
+    scanner.engine.answers = [EngineError("timeout"), shows(seen("b")), EngineError("timeout"), EngineError("timeout")]
+    scanner.send(placement="1")
+    scanner.send(placement="2")
+    scanner.work()
+    assert [meta.placement for meta in scanner.engine.metas] == ["1", "2", "1", "1"]
+    (unread,) = scanner.session.state.captures.values()
+    assert (unread.state, unread.problem, scanner.session.counts()["unread_pictures"]) == ("unread", "timeout", 1)
+    scanner.start()
+    scanner.engine.answers = [shows(seen("c"))]
+    scanner.session.try_again(unread.id)
+    scanner.work()
+    assert [i.id for i in scanner.items()] == ["b", "c"]
+
+
+def test_a_card_whose_picture_was_not_read_stays_visible(scanner):
+    unclear = seen("a", reason="not_read", card_id=None, name=None)
+    scanner.engine.answers = [shows(unclear, accepted=False, reason="not_read", more=True)] * 3
+    scanner.send()
+    scanner.work()
+    scanner.session.settle()
+    (item,) = scanner.items()
+    assert (item.state, item.question) == ("needs_review", "card")
+    assert not scanner.session.state.captures  # the card asks, so the picture must not ask a second time
+
+
+def test_not_read_and_no_card_shown_leaves_the_picture(scanner):
+    scanner.engine.answers = [[frame("x", accepted=False, reason="not_read")]] * 3
+    scanner.send()
+    scanner.work()
+    assert scanner.session.counts()["unread_pictures"] == 1
+
+
+def test_an_unread_picture_can_become_a_question_or_go(scanner):
+    scanner.engine.answers = [EngineError("x")] * 6
+    scanner.send()
+    scanner.send()
+    refused(lambda: scanner.session.discard_capture("c1"), "still_waiting")
+    scanner.work()
+    item_id = scanner.session.ask_about("c1")
+    assert scanner.session.frame(item_id)
+    assert scanner.session.item(item_id).open_parts == list(module.PARTS)
+    scanner.session.discard_capture("c2")
+    assert not scanner.session.state.captures and len(scanner.items()) == 1
+    assert not [name for name in os.listdir(scanner.session.frames) if name.startswith("capture-")]
+
+
+def test_pictures_wait_while_the_scanner_does_not_work(scanner, monkeypatch):
+    scanner.engine.answers = [ReaderUnavailable("no"), shows(seen())]
+    scanner.send()
+    assert scanner.session.step() and not scanner.session.step()
+    assert scanner.session.state.captures["c1"].tries == 0
+    monkeypatch.setattr(scanner.session, "_blocked_until", 0.0)
+    scanner.work()
+    assert len(scanner.items("ready")) == 1
+
+
+def test_a_full_disk_neither_loses_nor_doubles_a_card(scanner, monkeypatch):
+    write = persistence._atomic_write_text
+    scanner.engine.answers = [shows(seen())]
+    scanner.send()
+
+    def full(*_args):
+        raise OSError(28, "No space left on device")
+
+    monkeypatch.setattr(persistence, "_atomic_write_text", full)
+    with pytest.raises(OSError):
+        scanner.session.step()
+    with pytest.raises(OSError):
+        scanner.session.step()
+    with pytest.raises(OSError):
+        scanner.send()
+    assert not scanner.items() and list(scanner.session.state.captures) == ["c1"]
+    monkeypatch.setattr(persistence, "_atomic_write_text", write)
+    scanner.work()
+    assert len(scanner.items("ready")) == 1 and len(scanner.engine.metas) == 1
+
+
+def test_the_queue_has_an_end_and_pausing_refuses(scanner):
+    for _ in range(module.MAX_WAITING):
+        assert scanner.send()["accepted"]
+    assert scanner.send() == {"accepted": False, "reason": "queue_full", "queue": module.MAX_WAITING}
+    scanner.session.update_settings({"paused": True})
+    assert scanner.send()["reason"] == "paused"
+
+
+def test_only_one_device_sends(scanner):
+    session = scanner.session
+    session.take_camera("phone", "Phone")
+    assert session.submit("x", jpeg(), {}, "tablet")["reason"] == "other_camera"
+    refused(lambda: session.take_camera("tablet", "Tablet"), "camera_in_use")
+    session.take_camera("tablet", "Tablet", take_over=True)
+    assert scanner.send()["reason"] == "other_camera"
+    session.release_camera("phone")
+    assert session.camera_now().name == "Tablet"
+
+
+def test_many_pictures_at_the_same_moment(scanner):
+    results = in_threads(*[lambda n=n: scanner.session.submit(f"p{n % 4}", jpeg(n % 4), {}, "phone") for n in range(12)])
+    assert all(result["accepted"] for result in results)
+    assert len(scanner.session.state.captures) == 4
+
+
+# ---------------------------------------------------------------- the stored session
+def test_a_restart_keeps_everything_and_asks_about_the_card_on_the_table(scanner):
+    scanner.scan(shows(seen("a")))
+    scanner.scan(shows(seen("b", reason="rarity"), more=True))
+    scanner.session.update_settings({"collection": "main.json"})
+    scanner.start()
+    assert [(i.id, i.state) for i in scanner.items()] == [("a", "ready"), ("b", "needs_review")]
+    assert scanner.session.state.settings.collection == "main.json"
+
+
+def test_a_damaged_file_is_kept(scanner):
+    scanner.scan(shows(seen()))
+    with open(scanner.session.path, "w") as file:
+        file.write('{"items": ')
+    scanner.start()
+    assert not scanner.items() and "damaged" in scanner.session.notice
+    assert [name for name in os.listdir(os.path.dirname(scanner.session.path)) if "damaged" in name]
+
+
+def test_pictures_are_private_and_unneeded_ones_go(scanner):
+    scanner.scan(shows(seen()))
+    path = scanner.session.picture_path("a")
+    assert os.stat(path).st_mode & 0o777 == 0o600 and os.stat(scanner.session.frames).st_mode & 0o777 == 0o700
+    with open(os.path.join(scanner.session.frames, "old.jpg"), "wb") as file:
+        file.write(b"x")
+    scanner.start()
+    scanner.items()
+    assert sorted(os.listdir(scanner.session.frames)) == ["a.card.jpg", "a.jpg"]
+
+
+def test_events_name_what_changed(scanner, monkeypatch):
+    told = []
+    monkeypatch.setattr(live, "publish", lambda topic, kind, data=None: told.append((topic, kind)))
+    scanner.scan(shows(seen(reason="rarity")))
+    assert {("scan", "capture.queued"), ("scan", "capture.done"), ("scan", "item.changed"), ("scan", "session.changed"),
+            ("review", "review.changed")} <= set(told)
+
+
+# ---------------------------------------------------------------- what people do
+def test_an_unclear_card_is_answered_in_review_only(scanner):
+    scanner.scan(shows(seen(reason="edition", first_edition=value(None))))
+    error = refused(lambda: scanner.session.edit(["a"], {"first_edition": True}), "needs_review")
+    assert error.current == {"item_ids": ["a"]}
+    assert scanner.session.edit(["a"], {"storage": "Box"})[0].state == "needs_review"
+
+
+def test_a_change_for_several_is_all_or_none(scanner):
+    scanner.scan(shows(seen("a")))
+    scanner.scan(shows(seen("b", reason="rarity")))
+    refused(lambda: scanner.session.edit(["a", "b"], {"language": "DE"}), "needs_review")
+    assert scanner.session.item("a").language == "EN"
+    refused(lambda: scanner.session.edit(["a"], {"condition": "Good"}, revision=99), "item_changed")
+
+
+def test_one_more_copy_is_a_card_of_its_own(scanner):
+    scanner.scan(shows(seen()))
+    copy = scanner.session.add_copy("a")
+    assert copy.id != "a" and copy.state == "ready" and scanner.session.counts()["ready"] == 2
+    assert scanner.session.frame(copy.id, card=True)
+
+
+def test_clear_keeps_open_questions(scanner):
+    scanner.scan(shows(seen("a")))
+    scanner.scan(shows(seen("b", reason="rarity"), more=True))
+    assert scanner.session.clear() == 1
+    assert [(i.id, i.state) for i in scanner.items()] == [("b", "needs_review")]
+    scanner.work()
+    assert ("clear",) in scanner.engine.told
+    scanner.session.undo()
+    assert len(scanner.items("ready")) == 1
+
+
+def test_undo_goes_back_step_by_step_and_never_over_a_later_change(scanner):
+    session = scanner.session
+    session.update_settings({"auto_slot": {"enabled": True, "slot": 9}})
+    scanner.scan(shows(seen()))
+    assert session.item("a").position == "P1-S9" and session.state.settings.auto_slot.page == 2
+    session.edit(["a"], {"condition": "Good"})
+    first = session.undo_list()[-1]
+    assert not first["possible"]
+    refused(lambda: session.undo(first["id"]), "cannot_undo")
+    session.undo()
+    assert session.item("a").condition == "Near Mint"
+    session.mark_saved(["a"], "op", "main.json")
+    assert "saving" in refused(session.undo, "cannot_undo").args[0]
+
+
+def test_undoing_a_scan_takes_the_card_and_its_slot_back(scanner):
+    session = scanner.session
+    session.update_settings({"auto_slot": {"enabled": True}})
+    scanner.scan(shows(seen()))
+    session.undo()
+    assert session.item("a").state == "removed" and session.state.settings.auto_slot.slot == 1
+    refused(session.undo, "nothing_to_undo")
+
+
+def test_cards_of_an_unfinished_save_cannot_be_changed(scanner):
+    scanner.scan(shows(seen()))
+    scanner.session.being_saved = lambda: ["a"]
+    for change in (lambda: scanner.session.remove(["a"]), lambda: scanner.session.edit(["a"], {"condition": "Good"}), scanner.session.clear):
+        refused(change, "being_saved")
+    scanner.scan(shows(seen(name="Other")))
+    assert scanner.session.item("a").name == "Test Dragon"
+
+
+# ---------------------------------------------------------------- what the older pages left
+def test_older_scans_and_questions_are_taken_over_once(tmp_path):
+    (tmp_path / "scans").mkdir()
+    entry = {"condition": "Good", "language": "DE", "first_edition": True, "quantity": 2, "storage_location": "Box", "storage_position": None}
+    older = json.dumps({"cards": [{"card_id": 1, "name": "Test Dragon", "variants": [
+        {"variant_id": "v", "set_code": "AAA-EN001", "rarity": "Ultra Rare", "image_id": 1, "entries": [entry]},
+        {"variant_id": "w", "set_code": "AAA-EN001", "rarity": "Unknown", "image_id": 1, "entries": [{**entry, "quantity": 1}]}]}]})
+    (tmp_path / "scans" / "scans_temp.json").write_text(older)
+    queue = ReviewQueueService(str(tmp_path / "review_queue.json"))
+    waiting = queue.enqueue(name="Test Trap", card_id=2, set_code="AAA-EN002", quantity=3, reason="ambiguous_rarity")
+    gone = queue.enqueue(name="Gone")
+    queue.discard_item(gone.id)
+    scanner = Scanner(tmp_path, old_queue=lambda: queue)
+    for _ in range(2):
+        assert len(scanner.items("ready")) == 2 and scanner.session.counts()["needs_review"] == 4
+        scanner.start()
+    (question,) = [i for i in scanner.items() if i.review_entry]
+    assert (question.id, question.question, question.quantity, question.language) == (f"review-{waiting.id}", "rarity", 3, None)
+    assert (tmp_path / "scans" / "scans_temp.json").read_text() == older
+    scanner.session.clear()
+    scanner.start()
+    assert not scanner.items("ready")
+    # The older page was used again: some of its cards may be here already, so they are not taken a second time.
+    (tmp_path / "scans" / "scans_temp.json").write_text(older.replace("Good", "Mint"))
+    scanner.start()
+    assert not scanner.items("ready") and "not taken over" in scanner.session.notice
+
+
+def test_nothing_is_taken_over_while_the_older_pages_exist(tmp_path):
+    (tmp_path / "scans").mkdir()
+    (tmp_path / "scans" / "scans_temp.json").write_text(json.dumps([{"card_id": 1, "set_code": "AAA-EN001", "rarity": "Common"}]))
+    assert not Scanner(tmp_path, take_over=False).items()
