@@ -198,7 +198,7 @@ test("the buttons stay where they are when the scans arrive", async ({ page }) =
   const { first } = await start(page);
   await addScan(page, { card_id: CARD, ...first, colour: RED! });
   await page.route("**/api/v1/card-pictures/**", async (route) => {
-    await new Promise((next) => setTimeout(next, 2000));
+    await new Promise((next) => setTimeout(next, 1000));
     await route.continue();
   });
   await page.goto(`/cards/${CARD}`);
@@ -209,6 +209,29 @@ test("the buttons stay where they are when the scans arrive", async ({ page }) =
   if (!isPhone(page)) await expect(strip(page, "card")).toHaveCount(0);
   await expect(strip(page, "card").nth(1)).toBeVisible();
   expect(Math.abs((await button.boundingBox())!.y - before)).toBeLessThan(2);
+});
+
+test("no answer for the pictures: the buttons come all the same, and stay where they are when it arrives late", async ({ page }) => {
+  const { first } = await start(page);
+  await addScan(page, { card_id: CARD, ...first, colour: RED! });
+  for (const [address, of] of [[`/cards/${CARD}`, "card"], [at(first), "printing"]] as const) {
+    const answer = later();
+    await page.route("**/api/v1/card-pictures/**", async (route) => {
+      await answer.promise;
+      await route.continue();
+    });
+    await page.goto(address);
+    const button = page.getByRole("button", { name: "Add copy" });
+    await expect(button).toBeVisible();
+    await expect(page.getByText("Your scans are still loading.")).toBeVisible();
+    await page.waitForTimeout(500);
+    const before = (await button.boundingBox())!.y;
+    answer.resolve();
+    await expect(strip(page, of).nth(1)).toBeVisible();
+    await expect(page.getByText("Your scans are still loading.")).toHaveCount(0);
+    expect(Math.abs((await button.boundingBox())!.y - before)).toBeLessThan(2);
+    await page.unrouteAll({ behavior: "ignoreErrors" });
+  }
 });
 
 test("copies go into the chosen part of a deck, three at most", async ({ page }) => {

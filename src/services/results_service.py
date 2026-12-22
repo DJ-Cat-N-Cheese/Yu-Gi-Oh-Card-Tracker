@@ -274,8 +274,10 @@ class ResultsService:
 
     def owned_copies(self) -> List[Tuple[ItemRef, int]]:
         """Every copy in every collection. Raises :class:`ConflictError` if a file cannot be read: half of them would mislead."""
+        there = set(self.store.list_collections())
         owned = self._owned(None, [])
-        unread = sorted(set(self.store.list_collections()) - set(owned.collections))
+        # Without one that was made while the others were read: nothing is wrong with it.
+        unread = sorted((there & set(self.store.list_collections())) - set(owned.collections))
         if unread:
             raise ConflictError(f"{', '.join(unread)} cannot be read, so nobody can say which cards you still have. Repair the file or put "
                                 "a backup of it back, then look again; nothing was changed")

@@ -208,7 +208,7 @@ test("a press on the logo before the Cardmadillo is loaded is remembered for a m
     await logoOf(page).click();
     await expect(runner(page)).toHaveCount(0);
     isPressed = true;
-    await expect(runner(page)).toHaveCount(1, { timeout: 2800 });
+    await expect(runner(page)).toHaveCount(1); // no limit just below 3 s: after 1.85 s it looks again only after 2.85 s
   }
   // Too late: nobody remembers the press.
   await slow(/cardmadillo[^/]*\.js/, 4000);
