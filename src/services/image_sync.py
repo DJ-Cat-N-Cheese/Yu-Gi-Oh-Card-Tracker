@@ -313,7 +313,8 @@ VIEW_HOST_LIMITS = {"ygoprodeck": (8, 0.05), "yugipedia": (1, 1.0), "ygoresource
 async def fetch_images(images_dir: str, url_map: Mapping[int, str], high: bool,
                        progress: Optional[Callable[[float], None]] = None) -> Dict[int, bool]:
     """On-demand downloads for the views (#621 R1-06): polite fetcher with the app's User-Agent,
-    complete-image check, JPEG on disk, atomic write that never replaces a valid file."""
+    complete-image check, JPEG on disk, atomic write that never replaces a valid file. A picture that cannot be had,
+    also one without a number (an old scan can lack it), is ``False`` and never stops the others."""
     from src.services.async_utils import io_bound
 
     client = AiohttpClient(configured_user_agent())
@@ -325,13 +326,14 @@ async def fetch_images(images_dir: str, url_map: Mapping[int, str], high: bool,
         nonlocal done
         ok = False
         try:
+            filename = image_filename(image_id, high)
             response = await fetcher.get(url)
             info = image_info(response.body) if response.status == 200 and len(response.body) <= MAX_IMAGE_BYTES else None
             if info is None:
                 logger.warning("Image %s from %s: HTTP %s, not a complete image", image_id, url, response.status)
             else:
                 data = response.body if info[0] == "JPEG" else await io_bound(to_jpeg, response.body)
-                await io_bound(write_image, images_dir, image_filename(image_id, high), data)
+                await io_bound(write_image, images_dir, filename, data)
                 ok = True
         except Exception as exc:  # one bad image must not stop the page
             logger.warning("Image %s from %s failed: %s", image_id, url, exc)
@@ -341,7 +343,7 @@ async def fetch_images(images_dir: str, url_map: Mapping[int, str], high: bool,
             progress(done / max(1, len(url_map)))
 
     try:
-        await asyncio.gather(*(one(int(i), u) for i, u in url_map.items() if u))
+        await asyncio.gather(*(one(i, u) for i, u in url_map.items() if u))
     finally:
         await client.close()
     return results
