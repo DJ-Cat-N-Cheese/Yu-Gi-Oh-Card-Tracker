@@ -8,10 +8,11 @@ from src.services import scanning
 from src.services.scan_filing import OpeningFiler
 from src.services.scan_into_opening import OpeningScanner, Place
 from src.services.scan_saving import ScanSaver
-from src.services.scan_session import SessionError
+from src.services.review_desk import Answer, ReviewDesk
+from src.services.scan_session import PARTS, SessionError
 from src.services.sealed.products import FixedCard, ProductInput
 from tests.ledger_helpers import card as tde_card, world  # noqa: F401
-from tests.scan_helpers import Scanner, catalog, seen, shows, value
+from tests.scan_helpers import Scanner, card, catalog, seen, shows, value
 from tests.web_helpers import WEB, server  # noqa: F401
 
 
@@ -49,6 +50,13 @@ def packs(box, opening):
 
 def states(box):
     return {item.id: (item.state, item.question if item.state == "needs_review" else None) for item in box.session.state.items.values() if item.state != "removed"}
+
+
+@pytest.fixture
+def answers(box):
+    """Questions can be answered with the cards of TDE."""
+    tde_cards = [card(1000 + number, f"Test Card {number}", (f"TDE-EN{number:03d}", "Common", 1)) for number in range(1, 7)]
+    box.desk.desk = ReviewDesk(box.session, lambda: {"en": tde_cards})
 
 
 def undo_last(box):
@@ -103,6 +111,139 @@ def test_two_boxes_that_fit_are_asked_about_and_nothing_is_saved_before(box):
     undo_last(box)  # a person had decided: the question stands again
     box.desk.work()
     assert states(box) == {"a": ("needs_review", "product")} and copies(box) == 0
+
+
+def unclear(box, *refs, first=1):
+    for number, ref in enumerate(refs, first):
+        box.desk.scan(tde(ref, number, reason="rarity", state="needs_review", rarity=value(None, options=("Common",))))
+
+
+def answered(box, *refs):
+    for ref in refs:
+        box.desk.desk.resolve([ref], Answer(rarity="Common", image_id=box.session.item(ref).image_id or 1))
+    box.desk.work()
+
+
+def test_undo_of_an_answer_takes_the_card_out_of_the_pack_again(box, answers):
+    opening = box.running_box()
+    unclear(box, "a")
+    answered(box, "a")
+    assert packs(box, opening) == {"a": 1} and copies(box) == 1
+    step = next(one for one in box.session.undo_list("review") if one["scope"] == "review")
+    assert step["possible"], step["reason"]
+    assert box.session.undo(step["id"])["item_ids"] == ["a"]
+    box.desk.work()
+    assert packs(box, opening) == {} and copies(box) == 0 and states(box) == {"a": ("needs_review", "rarity")}
+    assert not any(one["possible"] and one["operation_id"] for one in box.session.undo_list()), "the save went with it"
+    assert not [lot for lot in box.ledger.book().lots.values() if lot.item.kind == "card" and lot.on_hand > 0]
+
+
+def test_one_answer_for_several_filed_cards_is_undone_for_all(box, answers):
+    opening = box.running_box()
+    unclear(box, "a", "b", "c")
+    items = [box.session.item(ref) for ref in "abc"]
+    with box.session.change("Answered 3 cards", undo="review") as draft:
+        for item in items:
+            draft.change(item, state="ready", rarity="Common", certain=PARTS, edited=True)
+    box.desk.work()
+    assert copies(box) == 3
+    box.session.undo(scope="review")
+    box.desk.work()
+    assert packs(box, opening) == {} and copies(box) == 0 and set(states(box).values()) == {("needs_review", "rarity")}
+
+
+def test_a_filed_card_that_was_changed_since_is_not_offered_for_undo(box, answers):
+    opening = box.running_box()
+    unclear(box, "a")
+    answered(box, "a")
+    box.filer.say({"a": box.session.item("a").revision}, opening, pack=2)
+    step = box.session.undo_list("review")[0]
+    assert not step["possible"]
+    with pytest.raises(SessionError):
+        box.session.undo(step["id"])
+    assert packs(box, opening) == {"a": 2} and copies(box) == 1
+    box.ledger.undo(box.session.undo_list()[0]["operation_id"])  # the move
+    assert box.session.undo_list("review")[0]["possible"]
+
+
+def test_a_refused_undo_leaves_everything_as_it_is(box, answers):
+    opening = box.running_box()
+    unclear(box, "a", "b")
+    with box.session.change("Answered 2 cards", undo="review") as draft:
+        for ref in "ab":
+            draft.change(box.session.item(ref), state="ready", rarity="Common", certain=PARTS, edited=True)
+    box.desk.work()
+    box.store.update_collection("main.json", lambda collection: collection.cards.pop())  # by another page
+    with pytest.raises(SessionError) as refused:
+        box.session.undo(scope="review")
+    assert refused.value.code == "conflict" and packs(box, opening) == {"a": 1, "b": 1}
+    assert {item.state for item in box.session.state.items.values()} == {"saved"}
+
+
+def test_after_undoing_only_the_saving_the_answer_can_still_be_undone(box, answers):
+    box.running_box()
+    unclear(box, "a")
+    answered(box, "a")
+    undo_last(box)
+    assert states(box) == {"a": ("needs_review", "product")}
+    box.session.undo(scope="review")
+    box.desk.work()
+    assert states(box) == {"a": ("needs_review", "rarity")} and copies(box) == 0
+
+
+def test_equal_cards_in_one_stack_do_not_stand_in_the_way(box, answers):
+    opening = box.running_box()
+    for ref in ("a", "b"):
+        unclear(box, ref)
+    answered(box, "a")
+    box.desk.scan(tde("c"))  # the same card in the same stack, later
+    assert copies(box) == 2
+    box.session.undo(scope="review")
+    box.desk.work()
+    assert packs(box, opening) == {"c": 1} and copies(box) == 1 and states(box)["a"] == ("needs_review", "rarity")
+
+
+def test_a_card_that_was_taken_back_counts_once_whatever_happens_next(box, answers):
+    opening = box.running_box()
+    unclear(box, "a")
+    answered(box, "a")
+    box.session.undo(scope="review")
+    box.desk.work()
+    taken_out = box.operations.list(limit=1)[0]["id"]
+    box.operations.undo(taken_out)  # on the History page: the card is in the collection again, so nothing asks about it
+    box.desk.work()
+    assert copies(box) == 1 and packs(box, opening) == {"a": 1} and states(box) == {"a": ("saved", None)}
+
+
+def test_a_card_that_was_answered_again_is_in_the_collection_once(box, answers):
+    opening = box.running_box()
+    unclear(box, "a")
+    answered(box, "a")
+    box.session.undo(scope="review")
+    taken_out = box.operations.list(limit=1)[0]["id"]
+    answered(box, "a")
+    if states(box)["a"][1] == "product":  # it was taken out before, so the product is asked
+        box.filer.say({"a": box.session.item("a").revision}, opening)
+        box.desk.work()
+    assert copies(box) == 1 and packs(box, opening) == {"a": 1}
+    with pytest.raises(ValueError):
+        box.operations.undo(taken_out)
+    assert copies(box) == 1
+
+
+def test_a_crash_while_an_answer_is_undone_leaves_nothing_in_between(box, answers, monkeypatch):
+    opening = box.running_box()
+    unclear(box, "a")
+    answered(box, "a")
+    with monkeypatch.context() as crash:
+        crash.setattr(box.session, "taken_back", lambda *_: (_ for _ in ()).throw(OSError(28, "No space left on device")))
+        with pytest.raises(Exception):
+            box.session.undo(scope="review")
+    box.desk.start()
+    box.connect()
+    box.operations.recover()
+    box.desk.work()
+    assert packs(box, opening) == {} and copies(box) == 0 and states(box) == {"a": ("needs_review", "rarity")}
 
 
 def test_from_none_is_an_answer_too(box):

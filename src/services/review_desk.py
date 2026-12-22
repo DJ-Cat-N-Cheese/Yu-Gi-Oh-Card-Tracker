@@ -72,7 +72,11 @@ def language_with(item: ScanItem, new_code: str) -> Tuple[Optional[str], bool]:
     shown = item.language if "language" not in item.derived and not from_old_code and (certain or not other) else None
     if region and shown in (None, region):
         return region, True
-    return (shown if certain and not region else None), False
+    if shown and certain and not region:
+        return shown, False
+    # As in fields_of: a set code without a region is an English one, unless the text says something else.
+    old = language_of_code(item.set_code or "") if other else None
+    return ("EN", True) if not region and not certain and not set(item.other_languages) - {old} else (None, False)
 
 
 class ReviewDesk:
@@ -127,7 +131,7 @@ class ReviewDesk:
             return [], None
         codes = list(dict.fromkeys(code_of(code) for code in (item.set_code, item.read_code, *item.codes) if code))
         found = self.printings.choices(item.card_id, codes, item.rarities, item.image_id)
-        first = [p for one in item.likely for p in self._as(item, one)[:1]]
+        first = self._likely(item)
         proposed = self._proposed(item)
         found = list({p.id: p for p in [*([proposed] if proposed else []), *first, *found]}.values())
         if proposed:
@@ -148,10 +152,23 @@ class ReviewDesk:
         return found[0] if found and found[0].source == "catalog" and (found[0].image_id is not None or item.image_id is not None) else None
 
     def likely(self, item: ScanItem) -> List[str]:
-        """The choices the scanner names itself, best first. None if it read no set code: then its order says next to nothing."""
+        """The choices to show first. None if the scanner read no set code: then its order says next to nothing."""
         if not any(one.read for one in item.likely) or self._old_entry(item) is not None:
             return []
-        return list(dict.fromkeys(p.id for one in item.likely for p in self._as(item, one)[:1]))
+        return [p.id for p in self._likely(item)]
+
+    def _likely(self, item: ScanItem) -> List[Printing]:
+        """Every rarity of a set code that was read, the likely ones first; then what the scanner names of other codes."""
+        named = [p for one in item.likely for p in self._as(item, one)[:1]]
+        read = list(dict.fromkeys(code_of(one.set_code) for one in item.likely if one.read))
+        found: List[Printing] = []
+        for code in read:
+            of_code = [p for p in named if p.set_code == code]
+            more = [p for p in self.printings.with_code(item.card_id, code) if concrete_rarity(p.rarity)
+                    and p.rarity.casefold() not in {one.rarity.casefold() for one in of_code}]
+            fits = {p.rarity.casefold() for p in more if p.image_id in (None, item.image_id)}  # then not its other artworks
+            found += [*of_code, *(p for p in more if p.image_id in (None, item.image_id) or p.rarity.casefold() not in fits)]
+        return list({p.id: p for p in [*found, *named]}.values())
 
     def _old_choices(self, entry: ReviewItem) -> Tuple[List[Printing], Optional[Printing]]:
         rows = [row for row in review_options(entry, self._cards()) if concrete_rarity(row["rarity"])]

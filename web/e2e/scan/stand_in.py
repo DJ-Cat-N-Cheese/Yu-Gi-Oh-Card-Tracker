@@ -49,7 +49,7 @@ def _blocks(card: Any) -> int:
 
 class StandIn:
     def __init__(self, cards: Any) -> None:
-        self._cards, self._ids, self._pictures, self._seen = cards, {}, {}, {}
+        self._cards, self._ids, self._pictures, self._seen, self._kinds = cards, {}, {}, {}, {}
 
     def add_frame(self, image: Any, meta: Meta) -> List[Any]:
         area = _card_area(image)
@@ -61,6 +61,7 @@ class StandIn:
         place = (meta.device, meta.placement or meta.capture_id)
         item_id = self._ids.setdefault(place, uuid.uuid4().hex)
         self._pictures[item_id] = area
+        self._kinds[item_id] = number, kind
         item = self._item(item_id, number, kind)
         self._seen.setdefault(number, item_id)
         return [self._frame(item_id), SimpleNamespace(type="item", item=item, item_id=item_id)]
@@ -103,6 +104,11 @@ class StandIn:
         Image.fromarray(self._pictures[item_id][:, :, ::-1]).save(out, "JPEG", quality=85)
         return SimpleNamespace(jpeg=out.getvalue())
 
+    def confirm_copy(self, item_id: str) -> Any:
+        """As the core: the card once more, now that it counts. ``None``: not known."""
+        number, kind = self._kinds.get(item_id, (0, 0))
+        return self._item(item_id, number, {SAME_CARD: 0, SAME_CARD_EDITION: EDITION}[kind]) if kind in (SAME_CARD, SAME_CARD_EDITION) else None
+
     @staticmethod
     def readers() -> Any:
         return "accurate", "fast"
@@ -114,7 +120,7 @@ class StandIn:
         return {"status": "ready", "message": None, "reader": "stand-in"}
 
     def __getattr__(self, name: str) -> Any:
-        if name not in ("forget", "clear", "catalog_changed", "stop", "remember", "confirm_copy"):
+        if name not in ("forget", "clear", "catalog_changed", "stop", "remember"):
             raise AttributeError(name)
         return lambda *_values: None
 

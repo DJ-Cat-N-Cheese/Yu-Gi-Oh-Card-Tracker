@@ -47,7 +47,8 @@ def test_every_open_part_has_to_be_said(scanner, missing, code):
     ask(scanner, reason="no_card", card_id=None, name=None)
     said = {name: content for name, content in CLEAR.items() if name != missing}
     if missing == "language":
-        said.update(set_code="AAA-001", not_in_catalog=True)  # a code that does not say it either
+        said.update(set_code="AAA-001", not_in_catalog=True)  # a code that does not say it either, and the text looked German
+        ask(scanner, "a", reason="no_card", card_id=None, name=None, language=value("DE", "suggested", ("DE", "EN")))
     refused(lambda: scanner.desk.resolve(["a"], Answer(**said)), f"{code}_needed")
     assert scanner.session.item("a").state == "needs_review"
     assert scanner.desk.resolve(["a"], Answer(**CLEAR))[0].state == "ready"
@@ -363,6 +364,31 @@ def test_the_likely_printings_come_first_and_none_is_chosen(scanner):
     refused(lambda: scanner.desk.resolve(["a"], Answer(choice_id=choices[0].id)), "edition_needed")
 
 
+def test_every_rarity_of_the_read_code_comes_before_other_codes(scanner):
+    item = put(scanner, likely=(likely("AAA-EN001", "Common", read=True), likely("BBB-EN007", "Rare", 11)), **OPEN_CODE)
+    choices, best = scanner.desk.choices(item)
+    first = scanner.desk.likely(item)
+    assert [(c.set_code, c.rarity, c.image_id) for c in choices if c.id in first] == [("AAA-EN001", "Common", 1), ("AAA-EN001", "Ultra Rare", 1), ("BBB-EN007", "Rare", 11)]
+    assert first == [c.id for c in choices[:3]] and best is None
+
+
+@pytest.mark.parametrize("read, asks", [(value("EN", "suggested"), False), (value(None), False), (value("DE", "suggested", ("DE",)), True), (value("EN", "suggested", ("EN", "DE")), True),
+                                        (value("DE", "certain"), True)])
+def test_a_chosen_code_without_a_region_is_english_unless_the_text_says_something_else(scanner, monkeypatch, read, asks):
+    from tests import scan_helpers
+
+    old = scan_helpers.catalog()
+    old["en"][0].card_sets.append(old["en"][0].card_sets[0].model_copy(update={"set_code": "AAA-001", "variant_id": "old"}))
+    scanner.desk.printings._cards = lambda: old
+    put(scanner, likely=(likely("AAA-EN001", "Common", read=True),), **{**OPEN_CODE, "language": read})
+    said = Answer(card_id=1, set_code="AAA-001", rarity="Ultra Rare", image_id=1, first_edition=False)
+    if asks and read.state != "certain":
+        refused(lambda: scanner.desk.resolve(["a"], said), "language_needed")
+    else:
+        (done,) = scanner.desk.resolve(["a"], said)
+        assert (done.language, done.derived) == (("DE", ()) if asks else ("EN", ("language",)))
+
+
 def test_an_order_without_a_read_code_says_nothing(scanner):
     item = put(scanner, likely=(likely("AAA-EN001", "Common"),), **OPEN_CODE)
     assert scanner.desk.likely(item) == []
@@ -408,6 +434,39 @@ def test_one_more_copy_can_be_undone(scanner):
     ask(scanner, "b", "same_card", repeats="a")
     scanner.desk.one_more(["b"])
     scanner.session.undo(scope="review")
+    assert (scanner.session.item("b").state, scanner.session.item("b").question) == ("needs_review", "possible_copy")
+
+
+@pytest.mark.parametrize("late", [False, True, "again"])
+def test_one_more_copy_can_be_undone_after_the_scanner_answered(scanner, late):
+    card = scan_core._card(seen("b"))
+    scanner.session.core.confirm_copy = lambda _item_id: True if late else card
+    scanner.scan(shows(seen("a")))
+    ask(scanner, "b", "rarity", repeats="a", language=value("EN"))
+    scanner.desk.one_more(["b"])
+    step = scanner.session.undo_list()[0]["id"]
+    scanner.work()
+    if late == "again":  # the same card once more, as the next picture shows it
+        scanner.scan(shows(seen("b", reason="same_card", repeats="a")))
+    elif late:
+        scanner.session.core.on_item(card)
+        scanner.work()
+    assert scanner.session.item("b").state == "ready"
+    scanner.session.undo(step)
+    now = scanner.session.item("b")
+    assert (now.state, now.question, now.copy_of, now.is_copy, now.rarity) == ("needs_review", "possible_copy", "a", False, "Ultra Rare")
+    scanner.desk.one_more(["b"])  # and it can be said again
+    assert scanner.session.item("b").state == "ready"
+
+
+def test_a_copy_that_was_still_being_read_is_a_question_after_undo(scanner):
+    scanner.scan(shows(seen("a")))
+    scanner.scan(shows(seen("b", reason="rarity", rarity=value(None), repeats="a"), more=True))
+    assert scanner.session.item("b").state == "reading"
+    scanner.desk.one_more(["b"]) if scanner.session.item("b").asked else scanner.session.confirm_copies(["b"])
+    step = scanner.session.undo_list()[0]["id"]
+    scanner.session.settle()
+    scanner.session.undo(step)
     assert (scanner.session.item("b").state, scanner.session.item("b").question) == ("needs_review", "possible_copy")
 
 

@@ -88,7 +88,7 @@ export async function takeBack(client: QueryClient, id: string, done = "Undone",
     else if (error instanceof ConnectionError) say(failedText(error, "Not undone"), { bad: true, action: { label: "Try again", run: () => void takeBack(client, id, done, key) } });
     else say(`Cannot be undone. ${messageOf(error)}`, { bad: true });
   }
-  void refresh(client, ["scan", "review"]);
+  void refresh(client, ["scan", "review", "sealed", "collections"]); // a card of an opened product leaves the collection with it
 }
 
 /** Says what was done to the list and offers to take it back. */
