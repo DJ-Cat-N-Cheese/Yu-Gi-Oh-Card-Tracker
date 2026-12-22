@@ -27,7 +27,8 @@ if TYPE_CHECKING:
 
 logger = logging.getLogger(__name__)
 KEEP = 20  # the latest; what an older one held is still in the history
-_ID = re.compile(r"[0-9]{14}-[0-9a-f]{32}")  # they sort by time
+# With microseconds: several can be deleted within one second. Earlier versions wrote only seconds.
+_ID = re.compile(r"([0-9]{14})([0-9]{6})?-[0-9a-f]{32}")
 
 
 class Deleted(NamedTuple):
@@ -66,7 +67,8 @@ class DeletedCollections:
     def _ids(self) -> List[str]:
         """Oldest first."""
         names = os.listdir(self.folder) if os.path.isdir(self.folder) else []
-        return sorted(name[:-5] for name in names if name.endswith(".json") and _ID.fullmatch(name[:-5]))
+        known = [name[:-5] for name in names if name.endswith(".json") and _ID.fullmatch(name[:-5])]
+        return sorted(known, key=lambda one: (one.partition("-")[0].ljust(20, "0"), one))
 
     def _stopped(self, filename: str) -> Optional[dict]:
         """The deletion of this file that never came to its end."""
@@ -89,7 +91,7 @@ class DeletedCollections:
                 self.store._atomic_write_text(path, lambda file: file.write(content), new=True)
             copies = sum(entry.quantity for card in self.store.load_collection(filename).cards for variant in card.variants for entry in variant.entries)
             moment = datetime.now(timezone.utc)
-            record = {"copies": copies, "id": f"{moment:%Y%m%d%H%M%S}-{uuid.uuid4().hex}", "at": moment.isoformat(), "file": filename, "content": content, "log": _read(log),
+            record = {"copies": copies, "id": f"{moment:%Y%m%d%H%M%S%f}-{uuid.uuid4().hex}", "at": moment.isoformat(), "file": filename, "content": content, "log": _read(log),
                       "change": stopped["change"] if stopped else new_correlation_id(), "done": False}
             try:
                 with audit.batch(f"Delete {shown(filename)}", correlation_id=record["change"]) as change:

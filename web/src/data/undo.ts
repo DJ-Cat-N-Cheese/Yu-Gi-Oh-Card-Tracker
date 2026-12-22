@@ -10,7 +10,7 @@ import { addUndo, forgetUndo } from "./lastUndo";
 import { collectionName, collectionsQuery, openFile } from "./openCollection";
 import { preferencesQuery } from "./preferences";
 import { refresh } from "./refresh";
-import { newKey, Tries } from "./tries";
+import { failedText, newKey, Tries } from "./tries";
 
 /** For changes that often come one after the other. While the message of the last one is open, they share it and its Undo. */
 export interface SameKind {
@@ -108,7 +108,7 @@ export function sayWithUndo(client: QueryClient, text: string, refreshes: readon
         (error: unknown) => {
           const refused = error instanceof ApiError && error.code === "conflict";
           // What stands in the way can be put right, and then the same Undo works.
-          say(refused ? `Cannot be undone: ${messageOf(error)}` : `Not undone. ${messageOf(error)}`, { bad: true, stays: refused, action: { label: "Try again", run: undo } });
+          say(refused ? `Cannot be undone: ${messageOf(error)}` : failedText(error, "Not undone"), { bad: true, stays: refused, action: { label: "Try again", run: undo } });
         },
       )
       .finally(() => {
@@ -198,7 +198,7 @@ function undoOnce(client: QueryClient, changes: readonly string[], text?: string
       stopSaying();
       free();
       running = false;
-      void refresh(client, changes.some(isOfCatalog) ? ["collections", "decks", "updates", "app"] : ["collections", "decks"]);
+      void refresh(client, changes.some(isOfCatalog) ? ["collections", "decks", "purchases", "updates", "app"] : ["collections", "decks", "purchases"]);
     }
   };
   const undoOne = async (id: string): Promise<boolean> => {

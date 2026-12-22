@@ -191,6 +191,11 @@ def _shown(line: Line) -> bool:
     return line.item is not None and line.quantity > 0
 
 
+def shown_lines(tx: Optional[Transaction]) -> List[Line]:
+    """The lines behind the items of :func:`show`, in the same order."""
+    return [line for line in tx.lines if _shown(line)] if tx else []
+
+
 def stated(record: Optional[OrderRecord], tx: Optional[Transaction]) -> Optional[float]:
     """The total somebody entered, as long as the money behind it was not changed in the ledger."""
     if record is None or not record.entered or (tx is not None and record.total_of != tx_total(tx)):

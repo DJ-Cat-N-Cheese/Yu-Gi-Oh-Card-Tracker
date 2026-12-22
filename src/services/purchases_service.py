@@ -15,7 +15,7 @@ import os
 import re
 import shutil
 import uuid
-from typing import Any, Callable, Dict, Iterable, List, Optional, Tuple
+from typing import Any, Callable, Dict, Iterable, List, Mapping, Optional, Tuple
 
 from src.core.file_locks import lock_for
 from src.services.ledger.model import ItemRef, Transaction
@@ -23,7 +23,7 @@ from src.services.ledger.service import ConflictError, Draft, LedgerService, Out
 from src.services.purchase_models import (  # noqa: F401 - names used by callers of this module
     CONDITIONS, PLATFORMS, DuplicateOrderError, PurchaseItem, PurchaseOrder, PurchaseOrderInput, order_fingerprint,
 )
-from src.services.purchase_orders import KIND, MovePlan, OrderRecord, Orders, move_old, read, stated, write
+from src.services.purchase_orders import KIND, MovePlan, OrderRecord, Orders, move_old, read, shown_lines, stated, write
 from src.services.sealed.products import ProductService, product_service
 
 PURCHASES_DIR = os.path.join("data", "purchases")
@@ -167,6 +167,20 @@ class PurchasesService:
                     "currency": order.currency, **item.model_dump(mode="json"),
                 })
         return rows
+
+    def purchases_in(self, card_id: int, collection: str, lots: Mapping[str, int]) -> List[Dict[str, Any]]:
+        """As :meth:`purchases_for_variant`, with ``here``: how many of the copies lie in this collection now. ``lots`` says
+        it for the purchases of the ledger; an order that was not moved there yet names its collection itself."""
+        orders, here = self._all(), []
+        for order in self.list_orders(card_id=card_id):
+            if order.status == "undone":
+                continue
+            _, tx = orders.parts(order.id)
+            lines = shown_lines(tx)
+            for number, item in enumerate(order.items):
+                if item.card_id == card_id:
+                    here.append(lots.get(f"{tx.id}:{lines[number].id}", 0) if tx else item.quantity if item.collection == collection else 0)
+        return [{**row, "here": copies} for row, copies in zip(self.purchases_for_variant(card_id), here)]
 
     def cost_basis(self, card_id: int, variant_id: Optional[str] = None) -> Dict[str, Dict[str, float]]:
         """``{currency: {"quantity", "cost", "average"}}`` over all purchases (shipping not allocated)."""

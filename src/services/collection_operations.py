@@ -71,11 +71,30 @@ class Printing:
 
 
 @dataclass
+class Correction:
+    """So many copies of a printing were entered under a wrong name. ``condition`` and edition: as they were before."""
+
+    card_id: int
+    name: str
+    old_id: str
+    new_id: str
+    set_code: str
+    rarity: str
+    image_id: Optional[int]
+    copies: int
+    old_language: str
+    language: str
+    condition: str
+    first_edition: bool
+
+
+@dataclass
 class OperationResult:
     """What an operation did: changelog changes for undo and whether anything changed."""
 
     changed: bool = False
     records: List[Dict[str, Any]] = field(default_factory=list)
+    corrections: List[Correction] = field(default_factory=list)
 
     @property
     def changelog(self) -> List[Tuple[str, Dict[str, Any], int]]:
@@ -185,9 +204,20 @@ def edit_entry(collection: Collection, ref: EntryRef, changes: Dict[str, Any], *
 
     ``copies``: change only so many of them; they take their share of the cost along. ``printing``: they are copies of
     this printing. That is a correction and not a sale and a purchase: cost, dates and links of scans stay."""
+    corrected = _correction(collection, ref, changes, copies, printing) if printing else None
     result = _recorded(collection, ref.card_id, lambda: _edit_entry(collection, ref, changes, copies, printing))
+    if corrected and corrected.new_id != corrected.old_id:
+        result.corrections.append(corrected)
     result.changed = True  # a valid edit to the same values still succeeds
     return result
+
+
+def _correction(collection: Collection, ref: EntryRef, changes: Dict[str, Any], copies: Optional[int], printing: Printing) -> Correction:
+    card, variant, entry = find_entry(collection, ref)
+    target = _known_variant(card, printing)
+    return Correction(card.card_id, card.name, variant.variant_id, target.variant_id if target else _id_of(card, printing),
+                      printing.set_code, printing.rarity, printing.image_id, entry.quantity if copies is None else copies,
+                      entry.language, changes.get("language") or entry.language, entry.condition, entry.first_edition)
 
 
 def _edit_entry(collection: Collection, ref: EntryRef, changes: Dict[str, Any], copies: Optional[int],
@@ -262,13 +292,21 @@ def _edit_entry(collection: Collection, ref: EntryRef, changes: Dict[str, Any], 
             merge_stack(twin, entry)
 
 
+def _id_of(card: CollectionCard, printing: Printing) -> str:
+    return generate_variant_id(card.card_id, printing.set_code, printing.rarity, printing.image_id)
+
+
+def _known_variant(card: CollectionCard, printing: Printing) -> Optional[CollectionVariant]:
+    variant_id = _id_of(card, printing)
+    return next((one for one in card.variants if one.variant_id == variant_id
+                 or (one.set_code, one.rarity, one.image_id) == (printing.set_code, printing.rarity, printing.image_id)), None)
+
+
 def _variant_of(card: CollectionCard, printing: Printing) -> CollectionVariant:
     """The variant of the card for this printing; a new one if there is none."""
-    variant_id = generate_variant_id(card.card_id, printing.set_code, printing.rarity, printing.image_id)
-    variant = next((one for one in card.variants if one.variant_id == variant_id
-                    or (one.set_code, one.rarity, one.image_id) == (printing.set_code, printing.rarity, printing.image_id)), None)
+    variant = _known_variant(card, printing)
     if variant is None:
-        variant = CollectionVariant(variant_id=variant_id, set_code=printing.set_code, rarity=printing.rarity,
+        variant = CollectionVariant(variant_id=_id_of(card, printing), set_code=printing.set_code, rarity=printing.rarity,
                                     image_id=printing.image_id, entries=[])
         card.variants.append(variant)
     return variant

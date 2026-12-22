@@ -16,6 +16,7 @@ from src.api.common import make_router
 from src.api.ledger_common import REFUSALS, IdempotencyKey, change_fields, refusal
 from src.api.routes_undo import guarded
 from src.core.audit import audit
+from src.services import results_service as results
 from src.services.async_utils import io_bound
 from src.services.price_history import PriceValidationError
 from src.services.pricing_service import pricing_service
@@ -69,6 +70,7 @@ class CardPurchase(PurchaseItem):
     external_order_id: Optional[str]
     order_date: Optional[str]
     currency: str
+    here: Optional[int] = Field(None, description="With `collection`: how many of these copies lie in it now")
 
 
 class CostBasis(BaseModel):
@@ -80,11 +82,19 @@ class CostBasis(BaseModel):
 class CardPurchases(BaseModel):
     purchases: List[CardPurchase]
     cost_basis: Dict[str, CostBasis] = Field(description="By currency; shipping is not in it")
+    assumed: int = Field(0, description="With `collection`: copies in it for which another purchase would fit just as well, "
+                                        "because it is not recorded which collection its copies went to")
 
 
 @router.get("/purchases/cards/{card_id}", response_model=CardPurchases)
-async def card_purchases(card_id: int, variant_id: Optional[str] = None) -> Dict[str, Any]:
+async def card_purchases(card_id: int, variant_id: Optional[str] = None, collection: Optional[str] = Query(
+        None, description="A collection file: say of each purchase how many of its copies lie there, by the rule of the results")) -> Dict[str, Any]:
     """Purchase history and cost basis of a card or one printing."""
+    if collection is not None:
+        held = await _call(results.results_service.copies_in, common.safe_collection_filename(collection))
+        rows = [row for row in await _call(purchases_service.purchases_in, card_id, collection, held.lots) if not variant_id or row["variant_id"] == variant_id]
+        return {"purchases": rows, "cost_basis": await _call(purchases_service.cost_basis, card_id, variant_id),
+                "assumed": sum(copies for key, copies in held.assumed.items() if key.startswith(f"{card_id}/"))}
     rows = await _call(purchases_service.purchases_for_variant, card_id, variant_id)
     basis = await _call(purchases_service.cost_basis, card_id, variant_id)
     return {"purchases": rows, "cost_basis": basis}

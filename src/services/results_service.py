@@ -13,7 +13,7 @@ from dataclasses import dataclass, field
 from datetime import date as date_type
 from functools import cached_property
 from itertools import combinations
-from typing import Any, Callable, Dict, List, Optional, Sequence, Set, Tuple
+from typing import Any, Callable, Dict, List, NamedTuple, Optional, Sequence, Set, Tuple
 
 from src.core.persistence import PersistenceManager, persistence
 from src.services import operations
@@ -209,6 +209,11 @@ class OpeningAmount:
     notes: List[str] = field(default_factory=list)
 
 
+class CopiesIn(NamedTuple):
+    lots: Dict[str, int]
+    assumed: Dict[str, int]  # by printing: copies for which another purchase would fit just as well
+
+
 class ResultsService:
     def __init__(self, ledger: LedgerService, store: PersistenceManager) -> None:
         self.ledger, self.store = ledger, store
@@ -259,6 +264,14 @@ class ResultsService:
                                  entry.storage_location or None, entry.storage_position or None)
                         found.stacks[stack] = found.stacks.get(stack, 0) + entry.quantity
         return found
+
+    def copies_in(self, filename: str) -> CopiesIn:
+        """How many copies of each purchase or opened card lie in this collection file; the rule of the results."""
+        state = self.state(collections=[filename])
+        if state.held is None:  # the only file
+            return CopiesIn({lot.id: lot.on_hand for lot in state.book.lots.values()}, {})
+        return CopiesIn({lot: sum(stop - start for start, stop in spans) for lot, spans in state.held.here.items()},
+                        {key[2]: copies for key, copies in state.held.assumed.items() if key[0] == "card"})
 
     def owned_copies(self) -> List[Tuple[ItemRef, int]]:
         """Every copy in every collection. Raises :class:`ConflictError` if a file cannot be read: half of them would mislead."""

@@ -56,6 +56,25 @@ export function contentOf(input: unknown): string {
 export const hasFile = (input: unknown): boolean =>
   input instanceof Blob || (input instanceof FormData ? [...input.values()].some(hasFile) : typeof input === "object" && input !== null && Object.values(input).some(hasFile));
 
+function judge(before: NotSaved | undefined, error: unknown): NotSaved {
+  if (error instanceof ConnectionError) return { saved: "unknown", look: false, text: LOST, error };
+  if (!(error instanceof ApiError)) return { saved: "unknown", look: false, text: `${OPEN} (${messageOf(error)})`, error };
+  // operation_pending: the server finishes it by itself, or takes it back.
+  if (error.code === "outcome_unknown" || error.code === "operation_pending") return { saved: "unknown", look: true, text: error.reason ? `${LOOK} ${error.message}` : LOOK, error };
+  // The key was used, but not for this: the first one may have been saved.
+  if (error.code === "idempotency_key_reused") return { saved: "unknown", look: true, text: LOOK, error };
+  // On purpose: a source is away, or the disk is full.
+  const refused = (error.answersKey && [502, 503, 507].includes(error.status)) || error.nothingSaved;
+  if (error.status >= 500 && !refused) return { saved: "unknown", look: false, text: OPEN, error };
+  // Refused on the way, for example because the session had ended: that says nothing about the earlier try.
+  if (before && !error.answersKey) return { ...before, text: before.look ? LOOK : OPEN, error };
+  if (CONFLICTS.has(error.code)) return { saved: "no", look: false, conflict: true, text: changedText(error), error };
+  return { saved: "no", look: false, text: error.status === 401 ? "Not saved, because your session had ended." : `Not saved. ${error.message}`, error };
+}
+
+/** For a change that is only said in a message, after its page was left: `failedText(error, "Not deleted")`. A lost answer is not called a refusal. */
+export const failedText = (error: unknown, notDone: string): string => judge(undefined, error).text.replace("Not saved", notDone);
+
 /** One change as it is sent, the first time and every time again. */
 export interface Attempt<Input, Send> {
   input: Input;
@@ -82,7 +101,7 @@ export class Tries<Input, Send = undefined> {
 
   failed(attempt: Attempt<Input, Send>, error: unknown): NotSaved {
     const content = contentOf(attempt.input);
-    const problem = this.judge(this.open.get(content)?.problem, error);
+    const problem = judge(this.open.get(content)?.problem, error);
     this.open.delete(content); // the latest one is the last
     if (problem.saved === "unknown") this.open.set(content, { attempt, problem });
     return problem;
@@ -102,20 +121,5 @@ export class Tries<Input, Send = undefined> {
   unknown(): { input: Input; problem: NotSaved } | undefined {
     const last = [...this.open.values()].at(-1);
     return last && { input: last.attempt.input, problem: last.problem };
-  }
-
-  private judge(before: NotSaved | undefined, error: unknown): NotSaved {
-    if (error instanceof ConnectionError) return { saved: "unknown", look: false, text: LOST, error };
-    if (!(error instanceof ApiError)) return { saved: "unknown", look: false, text: `${OPEN} (${messageOf(error)})`, error };
-    if (error.code === "outcome_unknown") return { saved: "unknown", look: true, text: error.reason ? `${LOOK} ${error.message}` : LOOK, error };
-    // The key was used, but not for this: the first one may have been saved.
-    if (error.code === "idempotency_key_reused") return { saved: "unknown", look: true, text: LOOK, error };
-    // On purpose: a source is away, or the disk is full.
-    const refused = (error.answersKey && [502, 503, 507].includes(error.status)) || error.nothingSaved;
-    if (error.status >= 500 && !refused) return { saved: "unknown", look: false, text: OPEN, error };
-    // Refused on the way, for example because the session had ended: that says nothing about the earlier try.
-    if (before && !error.answersKey) return { ...before, text: before.look ? LOOK : OPEN, error };
-    if (CONFLICTS.has(error.code)) return { saved: "no", look: false, conflict: true, text: changedText(error), error };
-    return { saved: "no", look: false, text: error.status === 401 ? "Not saved, because your session had ended." : `Not saved. ${error.message}`, error };
   }
 }

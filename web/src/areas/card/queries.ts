@@ -31,10 +31,11 @@ export const textLanguageQuery = queryOptions({
 
 export type Purchase = Schemas["CardPurchase"];
 
-export const cardPurchasesQuery = (cardId: number) =>
+/** `file`: with how many of the copies lie in this collection. */
+export const cardPurchasesQuery = (cardId: number, file: string | undefined) =>
   queryOptions({
-    queryKey: ["purchases", "card", cardId],
-    queryFn: ({ signal }) => take(api.GET("/api/v1/purchases/cards/{card_id}", { params: { path: { card_id: cardId } }, signal })),
+    queryKey: ["purchases", "card", cardId, file],
+    queryFn: ({ signal }) => take(api.GET("/api/v1/purchases/cards/{card_id}", { params: { path: { card_id: cardId }, query: { collection: file } }, signal })),
   });
 
 export const decksQuery = queryOptions({

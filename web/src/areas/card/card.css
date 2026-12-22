@@ -34,7 +34,7 @@
   .card-copy-end { display: grid; grid-template-columns: 1fr auto; justify-items: end; gap: 2px 4px; }
   .card-copy-end > .stepper { grid-row: 2; grid-column: 1 / -1; }
 }
-.card-add-other { display: grid; grid-template-columns: repeat(auto-fit, minmax(170px, 1fr)); gap: 14px; }
+.card-add-other { display: grid; grid-template-columns: repeat(auto-fit, minmax(170px, 1fr)); align-items: start; gap: 14px; }
 .card-where { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 12px; margin: 0; color: var(--mute); }
 .card-where b { color: var(--ink); }
 
@@ -49,4 +49,5 @@
 /* What was paid, per printing */
 .card-bought + .card-bought { margin-top: 16px; }
 .card-bought h3 { display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 8px; margin: 0 0 4px; font-size: 1rem; }
-.card-bought h3 small { color: var(--mute); font-weight: 400; }
+.card-bought h3 small, .card-bought-not-here { color: var(--mute); font-weight: 400; }
+.card-bought-not-here { margin: 8px 0 4px; }

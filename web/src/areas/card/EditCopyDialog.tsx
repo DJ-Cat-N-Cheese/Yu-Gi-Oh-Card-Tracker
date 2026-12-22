@@ -80,7 +80,7 @@ function EditForm({ library, file, card, stack, id, merges, onMerges, onBusy, on
   const [chosen, setForm] = useState<CopyForm>(start.form);
   const [other, setOther] = useState(false);
   // What the copy has now, so that a wrong letter is quickly put right.
-  const byHand = useOtherPrinting(other, { code: stacks.code[stack]!, rarity: library.rarities[library.printings.rarity[start.form.printing]!]!.label });
+  const byHand = useOtherPrinting(library, other, { code: stacks.code[stack]!, rarity: library.rarities[library.printings.rarity[start.form.printing]!]!.label });
   const form: CopyForm = byHand.typed ? { ...chosen, printing: start.form.printing, typed: byHand.typed } : chosen;
   const set = (changes: Partial<CopyForm>) => setForm({ ...chosen, ...changes });
   const all = start.form.quantity;

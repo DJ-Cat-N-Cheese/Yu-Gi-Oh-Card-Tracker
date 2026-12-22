@@ -1,7 +1,7 @@
 import { expect, test } from "vitest";
 
 import { ApiError, ConnectionError } from "../api/errors";
-import { contentOf, hasFile, newKey, Tries } from "./tries";
+import { contentOf, failedText, hasFile, newKey, Tries } from "./tries";
 
 const RESULT = new Headers({ "Idempotency-Replayed": "false" });
 const taken = new ApiError(409, { detail: "The name is taken.", code: "conflict" }, RESULT);
@@ -25,6 +25,11 @@ test("a lost answer and a failing server leave it open", () => {
     expect(problem).toMatchObject({ saved: "unknown", look: false, text: expect.stringContaining("nothing is done twice") });
     expect(tries.attempt("A", undefined).key).toBe(key);
   }
+});
+
+test("a change the server still finishes is not called refused", () => {
+  const { problem } = failOnce(new ApiError(503, { code: "operation_pending", detail: "It finishes by itself." }, RESULT));
+  expect(problem).toMatchObject({ saved: "unknown", look: true, text: expect.stringContaining("It finishes by itself.") });
 });
 
 const full = (headers: Record<string, string>) => new ApiError(507, { code: "not_saved", detail: "There is no space left on the disk" }, new Headers(headers));
@@ -124,4 +129,9 @@ test("a stack that changed elsewhere is said with its copies of now", () => {
   expect(textWhenStackIs({ quantity: 1 })).toBe("This changed on another device. Now 1 copy.");
   expect(textWhenStackIs(null)).toBe("This changed on another device. It is gone.");
   expect(textWhenStackIs({ quantity: 3 }, "operations.4")).toBe("Not saved. Changed"); // one of many: the server names the card
+});
+
+test("in a message too, a lost answer is not called a refusal", () => {
+  expect(failedText(new ConnectionError(), "Not deleted")).toBe("The connection broke off before the answer came. Trying again is safe: nothing is done twice.");
+  expect(failedText(taken, "Not deleted")).toBe("Not deleted. The name is taken.");
 });

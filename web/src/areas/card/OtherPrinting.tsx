@@ -4,10 +4,11 @@ import { useField } from "../../ui/useField";
 import { readCode } from "./setCode";
 
 /** The code and the rarity as they are on the card, for a printing that the catalog does not have. */
-export function useOtherPrinting(on: boolean, start = { code: "", rarity: "" }) {
-  const code = useField(start.code, (text) => (!on || readCode(text) ? undefined : "Enter the code on the card, for example LOB-EN001"));
+export function useOtherPrinting({ printings }: Library, on: boolean, start = { code: "", rarity: "" }) {
+  const read = (text: string) => readCode(text, (one) => one !== "" && (one === start.code || printings.code.includes(one)));
+  const code = useField(start.code, (text) => (!on || read(text) ? undefined : "Enter the code on the card, for example LOB-EN001"));
   const rarity = useField(start.rarity, (text) => (!on || text ? undefined : "Choose the rarity"));
-  return { code, rarity, fields: [code, rarity], typed: on ? { code: readCode(code.value) ?? code.value.trim(), rarity: rarity.value } : undefined };
+  return { code, rarity, fields: [code, rarity], typed: on ? { code: read(code.value) ?? code.value.trim(), rarity: rarity.value } : undefined };
 }
 
 export function OtherPrinting({ library: { vocabulary }, other: { code, rarity } }: { library: Library; other: ReturnType<typeof useOtherPrinting> }) {

@@ -99,11 +99,12 @@ def note_saved(filename: str, saved: SavedChange) -> None:
         revision.response.headers["ETag"] = f'"{saved.revision}"'
 
 
-def note_undo(filename: str, change_id: Optional[int]) -> None:
-    """Add to the summary what ``POST /undo`` needs to take this change back."""
+def note_undo(filename: str, change_id: Union[int, str, None]) -> None:
+    """Add to the summary what ``POST /undo`` needs to take this change back. ``change_id``: the number of the
+    change of this file, or the name of an operation that changed more than the file."""
     revision = _revision.get()
     if revision and revision.change is not None and change_id is not None:
-        revision.change["undo_id"] = f"{filename}#{change_id}"
+        revision.change["undo_id"] = change_id if isinstance(change_id, str) else f"{filename}#{change_id}"
 
 
 def saved_summary() -> Optional[CollectionChange]:
