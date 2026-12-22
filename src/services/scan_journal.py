@@ -13,6 +13,7 @@ import os
 import uuid
 from contextlib import contextmanager
 from contextvars import ContextVar
+from dataclasses import dataclass
 from typing import Any, Dict, Iterator, List, Optional
 
 from src.core import stack_origin
@@ -27,18 +28,30 @@ JOURNAL = "moved_copies.jsonl"
 _AT_WORK = "moved_copies.now.jsonl"  # the lines being worked through; new ones go to the other file
 _NEEDED = {"id", "file", "from", "to", "change", "actor", "moved", "unclear", "undoes", "back", "renamed_to"}
 
-_undoing: ContextVar[Optional[str]] = ContextVar("undoing_scans", default=None)
+
+@dataclass
+class Undo:
+    change: str  # the history group of what is taken back, or "" if it is not known
+    reverts: Optional[str] = None  # the line of an undo that did not hold and is taken back itself
+    line: Optional[str] = None  # the line that this undo wrote
+
+
+_undoing: ContextVar[Optional[Undo]] = ContextVar("undoing_scans", default=None)
 _unwritten: Dict[str, List[str]] = {}  # lines a journal could not take, for the next try
 
 
 @contextmanager
-def undoing(change: Optional[str]) -> Iterator[None]:
+def undoing(change: Optional[str], failed: Optional[Undo] = None) -> Iterator[Undo]:
     """Saves in the block take back the change with this history group (``correlation_id``). Links that this change
     moved go back, if they are still where it left them. ``None``: not known, then none goes back. A scan whose copy
-    disappears without that is unclear and not sold."""
-    token = _undoing.set(change or "")
+    disappears without that is unclear and not sold.
+
+    ``failed``: what an earlier block yielded. The save in this block takes that undo back, because it could not be
+    recorded, and each link is again as it was before it."""
+    undo = Undo(change or "", failed.line if failed else None)
+    token = _undoing.set(undo)
     try:
-        yield
+        yield undo
     finally:
         _undoing.reset(token)
 
@@ -48,11 +61,14 @@ def collection_changed(collections: str, filename: str, collection: Any, base: O
         return
     before, after = (saved.before or {}).get("entries", {}), saved.after["entries"]
     moved, unclear = stack_origin.moves(collection, base and base["entries"], before, after)
-    undoes = _undoing.get()
-    if saved.revision == saved.previous_revision and not moved and not unclear and undoes is None:
+    undo = _undoing.get()
+    if saved.revision == saved.previous_revision and not moved and not unclear and undo is None:
         return
-    _note(collections, filename, saved.previous_revision, saved.revision, saved.correlation_id, moved=moved, unclear=unclear,
-          undoes=undoes, back=list(after) if undoes else [])  # where a link can go back to
+    line = _note(collections, filename, saved.previous_revision, saved.revision, saved.correlation_id, moved=moved,
+                 unclear=unclear, undoes=undo and undo.change, reverts=undo and undo.reverts,
+                 back=list(after) if undo and (undo.change or undo.reverts) else [])  # where a link can go back to
+    if undo:
+        undo.line = line
 
 
 def collection_deleted(collections: str, filename: str, change: Optional[str]) -> None:
@@ -74,7 +90,8 @@ def _has_scans(collections: str) -> bool:
     return os.path.isdir(os.path.join(_folder(collections), "cards"))
 
 
-def _note(collections: str, filename: str, old: Optional[str], new: Optional[str], change: Optional[str], **more: Any) -> None:
+def _note(collections: str, filename: str, old: Optional[str], new: Optional[str], change: Optional[str], **more: Any) -> str:
+    """Returns the id of the line."""
     actor = get_current_actor()
     event = {"id": uuid.uuid4().hex, "file": filename, "from": old, "to": new, "change": change or uuid.uuid4().hex,
              "actor": {"kind": actor.kind, "name": actor.name, "key_id": actor.key_id, "source": actor.source},
@@ -83,6 +100,7 @@ def _note(collections: str, filename: str, old: Optional[str], new: Optional[str
     with lock_for(journal):
         _unwritten.setdefault(journal, []).append(json.dumps(event, ensure_ascii=False, separators=(",", ":")))
         _write_waiting(journal)
+    return event["id"]
 
 
 def _write_waiting(journal: str) -> None:

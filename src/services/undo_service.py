@@ -261,11 +261,12 @@ class UndoService:
         collection = persistence.load_collection(filename)
         original = collection.working_copy()
         UndoService.apply_inverse(collection, change)
-        with scan_journal.undoing(change.get("correlation_id")):
+        with scan_journal.undoing(change.get("correlation_id")) as undo:
             persistence.save_collection(collection, filename)
         if manager.undo_change(filename, change.get('id')) is None:
             original.adopt_base(collection)
-            persistence.save_collection(original, filename)
+            with scan_journal.undoing(None, failed=undo):
+                persistence.save_collection(original, filename)
             raise UndoError("The undo could not be recorded, so it was not applied.")
         return change, collection
 
