@@ -423,6 +423,8 @@ ROUTES = [  # (method, path, minimum scope)
     ("GET", "/api/v1/scan/status", "read"),
     ("POST", "/api/v1/scan", "write"),
     ("POST", "/api/v1/scan/X/commit", "write"),
+    ("GET", "/api/v1/scan/second-look", "read"),
+    ("DELETE", "/api/v1/scan/second-look", "admin"),
     ("GET", "/api/v1/images/89631139.jpg", "read"),
     ("GET", "/api/v1/card-pictures", "read"),
     ("GET", "/api/v1/card-pictures/1", "read"),

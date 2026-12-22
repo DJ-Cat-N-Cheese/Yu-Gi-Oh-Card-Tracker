@@ -134,8 +134,10 @@ def test_having_been_offline_does_not_stop_a_person_from_trying_again(monkeypatc
 
 
 def test_no_other_module_asks_a_source_directly():
+    # The second look: one large download after a question, in parts that go on where they broke off, from two fixed addresses.
+    assert '"User-Agent": "OpenYuGi"' in (REPO / "src" / "services" / "local_model.py").read_text()
     for path in (REPO / "src" / "services").glob("*.py"):
-        if path.name != "sources.py":
+        if path.name not in ("sources.py", "local_model.py"):
             assert not re.search(r"requests\.(get|post|head|Session)\b", re.sub(r"#.*", "", path.read_text())), path.name
 
 
