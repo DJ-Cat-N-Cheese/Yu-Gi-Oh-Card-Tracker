@@ -6,7 +6,7 @@ import { CopyMarks, StoragePlace } from "../../ui/CopyMarks";
 import { Icon } from "../../ui/Icon";
 import { RarityStamp } from "../../ui/Rarity";
 import { Thumb } from "../../ui/Row";
-import { doubtOf } from "./list";
+import { doubtOf, packName } from "./list";
 
 /** Set code and rarity: the full name where there is room, its stamp on a phone. */
 export function ItemPrinting({ item, library }: { item: Item; library: Library | undefined }) {
@@ -44,10 +44,16 @@ export function ItemMarks({ item, library, place = false }: { item: Item; librar
   );
 }
 
-/** From which opened product and pack it came. */
-export function ItemProduct({ item: { product, state } }: { item: Item }) {
+/** From which opened product and pack it came; a press changes that. `inPack`: the heading above says the product. */
+export function ItemProduct({ item: { name, product, state }, inPack = false, onChange }: { item: Item; inPack?: boolean; onChange?: () => void }) {
   if (!product) return state === "saved" ? <span className="scan-from"><Icon name="check" />Saved</span> : null;
-  return <span className="scan-from"><Icon name="sealed" />{product.name}, {product.pack === 0 ? "in every copy" : `pack ${product.pack}`}</span>;
+  const words = product.pack === 0 ? "in every copy" : `pack ${product.pack}`;
+  if (!onChange) return <span className="scan-from"><Icon name="sealed" />{product.name}, {words}</span>;
+  return (
+    <button type="button" className="scan-from" aria-haspopup="dialog" aria-label={`${product.name}, ${words}: change where ${name ?? "this card"} is from`} data-tip="Change the product" onClick={onChange}>
+      <Icon name="sealed" />{inPack ? packName(product) : `${product.name}, ${words}`}
+    </button>
+  );
 }
 
 export const ItemThumb = ({ item }: { item: Item }) => <Thumb picture={item.image_id === null ? undefined : cardPicture(item.image_id)} />;

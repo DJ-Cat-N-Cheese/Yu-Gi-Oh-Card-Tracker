@@ -13,8 +13,10 @@ Status "page": built and tested in the browser (Es = `web/e2e/scan/scan.spec.ts`
 | `toggle_pause`, `toggle_hands_free_pause`, `toggle_chime`, `on_hands_free_toggle`, `save_settings` | `PATCH /scan/session` | page: Pause, key Space (also after a button was pressed with the mouse); settings | S, A, Es one more copy, Space pauses |
 | `on_auto_slot_toggle`, slot tracker | `auto_slot` | page: New cards; the next page and slot stand under the title, those of a card in its row | S undo, `test_scan_undo.py`, Es page and slot |
 | `load_recent_scans`, `save_recent_scans` | `session.json`; `scans_temp.json` is taken over once | page: the older cards are asked about | S restart, older pages, question not tested in the browser |
-| `apply_scan_filters`, sort, pages | search and four sorts in `GET /scan/items`; the page filters by type, attribute, race, archetype, set, rarity, category, language, condition, searches in the card text and sorts by date, name, set code, rarity and copies, both ways; the order is remembered | page: `/scan/session` | A, Es the list, `list.test.ts` |
-| `process_batch_update`, `process_batch_remove` | `POST /scan/items/batch` | page | S, A, Es the list |
+| `apply_scan_filters`, sort, pages | search and four sorts in `GET /scan/items`; the page filters by type, attribute, race, archetype, set, rarity, category, language, condition, by ranges of level, attack, defense, price and copies, searches in the card text and sorts by date, name, set code, rarity and copies, both ways; the order is remembered | page: `/scan/session` | A, Es the list, `list.test.ts` |
+| `process_batch_update`, `process_batch_remove` | `POST /scan/items/batch` | page; "As for new cards" takes language, condition or storage of the new cards, remembered | S, A, Es the list, several cards take |
+| Wall of the scanned cards; right click takes one copy out | batch `remove` | page: pictures or list, remembered; right click with the mouse, with Undo; Remove in the menu | Es as pictures |
+| Any set code and rarity for a scanned card | `set_code`, `rarity`, `not_in_catalog` in `PATCH /scan/items/{id}` | page: "Another set code or rarity" | R, Es a printing the catalog does not have |
 | `open_single_view_collection`, `reduce_collection_card_qty`, `remove_card` | `PATCH /scan/items/{id}`, batch `remove` | page: Change | A, Es the list |
 | `undo_last_action`, `undo_recent_scan` | `POST /scan/session/undo` | page: Undo, key Z; only what was done on this device, a save included | S undo, `test_scan_undo.py` (random sequences), Es one more copy, Undo takes back the save |
 | `commit_cards` | `POST /scan/session/commit` | page: Save N cards | V, A, Es saved, lost answer, changed meanwhile |
@@ -39,10 +41,10 @@ Status "page": built and tested in the browser (Es = `web/e2e/scan/scan.spec.ts`
 | `get_visible_items`, filters, search | `GET /review/items` | page | R search, Er skipped |
 | `accept_candidate`, `apply_manual_override`, `_accept_scan_choice` | `POST /review/items/{id}/resolve` | page: This one, keys 1 to 9, Search by hand | R, Er an answer, by hand |
 | `_choose_artwork`: choose one | `image_id` in the answer | page: asked after the printing | R artwork, not tested in the browser |
-| `_choose_artwork`, `review_artwork.py`: own reference picture | `POST /db/cards/{id}/artworks` (file or link, JPEG, PNG, WebP, GIF, 15 MB): a printing of its own, the other artwork stays | route; the button belongs to the card page (G1) | `test_pictures_api.py` |
+| `_choose_artwork`, `review_artwork.py`: own reference picture | `POST /db/cards/{id}/artworks` (file or link, JPEG, PNG, WebP, GIF, 15 MB): a printing of its own, the other artwork stays | page: Missing artwork, beside the question | `test_pictures_api.py`; not tested in the browser |
 | the same with an artwork the card has already | `POST /db/cards/{id}/variants` with `image_id` | route; card page (G1) | |
 | `skip_focused`, `discard_focused`, `undo_last` | `skip`, `discard`, `POST /review/undo`; new: `reopen` | page: Skip S, Discard, Undo Z | R, A, Er skipped, several |
-| `batch_accept_high_confidence`, `batch_discard_selected`, `_on_batch_resolve_selected_click` | `POST /review/batch` | page: Accept, Select several | R, Er equal cards; Accept only R |
+| `batch_accept_high_confidence`, `batch_discard_selected`, `_on_batch_resolve_selected_click` | `POST /review/batch` | page: Accept, Select several; "Equal cards": all to this printing, discard all | R, Er equal cards; Accept only R |
 | `_render_groups_view`, `_discard_group` | `GET /review/groups`, batch | page: The same answer for all N of this card | R, Er equal cards |
 | `_inspect_frame`, `_jump_to_latest_frame` | `GET /review/items/{id}/frame` | page: Zoom, How this was recognized; Latest scan in the menu | A private, Er keys |
 | `_delete_completed_frames` | `DELETE /review/frames?completed=true`; skipped ones keep theirs | page: menu, asks first | R, not tested in the browser |
@@ -106,7 +108,7 @@ New: prices keep their currency, and a missing exchange rate is asked for before
 | 14 Haptic feedback | pulse, sound and words, two switches | `signals.test.ts`; not on a phone |
 | 15 Empty state | nothing scanned, nothing matches, nothing to review, only skipped left, failed | Es, Er |
 | 16 Contextual help | one sentence where all editions are asked for | Er |
-| 17 Chunking | six choices first, then "Show all 14"; kinds as chips | not tested in the browser |
+| 17 Chunking | the likely printings first, then "All printings"; scanned cards pack by pack | Er the set code could not be read, Ep pack by pack |
 | 18 Visual hierarchy | one main button: Save, or the most likely printing | screenshots |
 | 19 Recognition over recall | own picture beside catalog pictures, also for ready cards; artworks as pictures | Er, Es |
 | 20 Wayfinding | `/scan`, `/scan/session`, `/review?card=` | Es, Er |
@@ -127,6 +129,7 @@ The older pages know sealed products only as a type of storage (`src/ui/storage.
 | Open one copy; packs, cards per pack, name; which purchase | `POST /openings`, `PATCH /openings/{id}` | dialog: Open and scan, or scan later | O, Ep from a new product, answer lost |
 | The product scanned into is remembered on every device | `GET`, `PUT /openings/scan-target` | Scan: product and pack, Change | I, Ep |
 | Packs left, cards of the pack in progress, a pack that ends early | `packs`, `PUT /openings/{id}/packs/{n}` | Scan and opening: pack with its places, "Pack ends here" (E) | O, Ep two devices |
+| Scanned cards pack by pack; the product of a card | `product` of the card, `POST /scan/items/product` | Scan and the list: a heading for each pack; a press on the product changes it | Ep pack by pack, `list.test.ts` |
 | Scanned cards go to product and pack by themselves, each once | `scan_into_opening`, from the scan session | Scan: each row names product and pack | F, I, Ep |
 | Two products fit, or none is certain | `needs_choice` | asked in Review; the card is not saved before | F, Ep two open boxes |
 | A card nobody has recognised keeps its place in the pack | `hold`, `drop` | Scan and opening: "in Review" | F |
@@ -152,3 +155,8 @@ The older pages know sealed products only as a type of storage (`src/ui/storage.
 | 15 | no products, nothing open, no cards yet | Ep |
 | 18, 19 | one main button; picture of the set, card pictures, places of the pack | screenshots |
 | 4, 6, 12, 16 | as in the shared parts; packs are not dragged | read |
+
+## Import
+| Older function | New | Page | Test |
+|---|---|---|---|
+| Kind of file chosen by hand (`import_tools.py`) | `kind` in `POST /imports` | Import: Kind | `test_import_drafts.py`, `import.spec.ts` the kind of a file |

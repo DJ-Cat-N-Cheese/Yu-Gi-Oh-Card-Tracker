@@ -393,13 +393,18 @@ async def list_printings(card_id: int = Query(..., gt=0)) -> m.ScanPrintings:
 async def change_item(change: m.ScanItemChange, item_id: str = Path(..., max_length=120)) -> m.ScanItemOut:
     """Correct a card. `409 needs_review`: it has an open question, so only condition and place can be changed here."""
     changes = change.changes()
-    if change.printing_id:
+    if change.printing_id or change.set_code:
         await common.card_database()
 
     def work() -> m.ScanItemOut:
         if change.printing_id:
             changes.update(scanning.review_desk.corrected(item_id, change.printing_id, change.card_id, change.image_id, change.language))
+        elif change.set_code and change.rarity:
+            changes.update(scanning.review_desk.corrected_by_code(item_id, change.set_code, change.rarity, change.card_id, change.image_id, change.language,
+                                                                  change.not_in_catalog))
         if scanning.scan_session.item(item_id).filed:
+            if changes.get("new_printing"):
+                raise SessionError("saved_already", "This card is saved already. Add the printing to the card first, then choose it here.", field="set_code")
             if change.more_copies:
                 raise SessionError("saved_already", "This card is saved already. Add one more copy instead.", field="more_copies")
             return item_out(scanning.opening_filer.correct(item_id, change.revision, changes)[0])

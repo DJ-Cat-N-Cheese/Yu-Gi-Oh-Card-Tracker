@@ -12,6 +12,8 @@ interface TraitsProps {
   said: Said;
   /** The edition that is confirmed together with the printing, if nobody changes it here. */
   likely: boolean | undefined;
+  /** The language of a whole answer of the scanner, confirmed with it. */
+  likelyLanguage: string | null;
   /** Several cards get this answer: each of them is one card. */
   together: boolean;
   library: Library | undefined;
@@ -19,11 +21,11 @@ interface TraitsProps {
 }
 
 /** Language, edition and condition in a line, and fields for all of it after "Change". What is open is asked when it is needed. */
-export function Traits({ details, said, likely, together, library, onSay }: TraitsProps) {
+export function Traits({ details, said, likely, likelyLanguage, together, library, onSay }: TraitsProps) {
   const [changing, setChanging] = useState(false);
   const { vocabulary, storages = [] } = library ?? {};
   const isOpen = (part: "language" | "edition") => details.open.includes(part);
-  const language = said.language ?? (isOpen("language") ? undefined : details.language);
+  const language = said.language ?? (isOpen("language") ? (likelyLanguage ?? undefined) : details.language);
   const edition = said.first_edition ?? (isOpen("edition") ? likely : details.first_edition);
   const toCheck = said.first_edition === undefined && likely !== undefined;
   const condition = said.condition ?? details.condition;

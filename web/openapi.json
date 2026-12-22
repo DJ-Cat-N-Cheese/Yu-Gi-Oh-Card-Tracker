@@ -45811,6 +45811,25 @@
             ],
             "title": "Content Base64"
           },
+          "kind": {
+            "anyOf": [
+              {
+                "type": "string",
+                "enum": [
+                  "cardmarket_order",
+                  "card_list",
+                  "csv",
+                  "collection_backup",
+                  "scan_export"
+                ]
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Kind",
+            "description": "What it is; null: recognized by the filename and the content"
+          },
           "options": {
             "anyOf": [
               {
@@ -59471,9 +59490,11 @@
             "enum": [
               "resolve",
               "accept_confident",
-              "discard"
+              "discard",
+              "one_more_copy"
             ],
-            "title": "Action"
+            "title": "Action",
+            "description": "one_more_copy: for the question possible_copy. Says only that; what else is open is asked next"
           },
           "items": {
             "anyOf": [
@@ -60014,6 +60035,14 @@
             "type": "array",
             "title": "Choices"
           },
+          "likely": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Likely",
+            "description": "Choices the scanner names itself, best first; an order, not an answer. Empty: it read no set code, so offer all printings of the card"
+          },
           "suggested": {
             "$ref": "#/components/schemas/ReviewSuggested"
           },
@@ -60077,6 +60106,7 @@
           "confidence",
           "can_accept",
           "choices",
+          "likely",
           "suggested"
         ],
         "title": "ReviewDetails"
@@ -60802,13 +60832,19 @@
               }
             ],
             "title": "First Edition"
+          },
+          "complete": {
+            "type": "boolean",
+            "title": "Complete",
+            "description": "The scanner has an answer for everything: one press on `choice_id`, sent with this language and edition, is enough. false: ask what is in `open`"
           }
         },
         "type": "object",
         "required": [
           "choice_id",
           "language",
-          "first_edition"
+          "first_edition",
+          "complete"
         ],
         "title": "ReviewSuggested",
         "description": "What to show first. null: nothing is known, so it has to be asked. What is still in `open` is only confirmed by an\nanswer that says it: a page shows it to be checked."
@@ -63037,7 +63073,40 @@
               }
             ],
             "title": "Image Id",
-            "description": "With printing_id, if the catalog does not know its artwork"
+            "description": "With a printing, if the catalog does not know its artwork"
+          },
+          "set_code": {
+            "anyOf": [
+              {
+                "type": "string",
+                "maxLength": 40,
+                "minLength": 2
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Set Code",
+            "description": "With rarity, instead of printing_id: any set code"
+          },
+          "rarity": {
+            "anyOf": [
+              {
+                "type": "string",
+                "maxLength": 80,
+                "minLength": 1
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Rarity"
+          },
+          "not_in_catalog": {
+            "type": "boolean",
+            "title": "Not In Catalog",
+            "description": "The person says: this set code and rarity exist, the catalog lacks them. Not for a card that is saved already",
+            "default": false
           },
           "more_copies": {
             "type": "integer",

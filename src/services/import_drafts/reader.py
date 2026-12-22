@@ -23,7 +23,7 @@ import yaml
 from src.core import rarities
 from src.core.utils import normalize_card_name
 from src.services.cardmarket_parser import CardmarketParser, OrderLine, parse_order_meta, section_kind
-from src.services.import_drafts.model import Csv, Draft, Printing, Row
+from src.services.import_drafts.model import Csv, Draft, Kind, Printing, Row
 from src.services.import_drafts.pdf import UnreadablePdf, pdf_text
 from src.services.importers.adapters import (
     CSV_PRESETS, CardmarketAdapter, CsvColumnMapperAdapter, JsonBackupAdapter, ScanExportAdapter,
@@ -140,12 +140,13 @@ def decode(content: bytes) -> str:
 
 
 def read_source(draft: Draft, content: bytes, resolver: VariantResolver, column_map: Optional[dict] = None,
-                preset: Optional[str] = None, separator: Optional[str] = None) -> None:
-    """Fill ``draft`` from its source. Called again when the owner maps the columns of a CSV file."""
+                preset: Optional[str] = None, separator: Optional[str] = None, kind: Optional[Kind] = None) -> None:
+    """Fill ``draft`` from its source. Called again when the owner maps the columns of a CSV file.
+    ``kind``: said by a person; otherwise the file name and the content decide."""
     draft.rows, draft.ignored_lines, draft.warnings, draft.csv, draft.state = [], [], [], None, "ready"
     draft.order.unclear = []
     try:
-        _read(draft, content, resolver, column_map, preset, separator)
+        _read(draft, content, resolver, column_map, preset, separator, kind)
     except UnreadableSource:
         raise
     except UnreadablePdf as exc:
@@ -165,11 +166,13 @@ def _not_too_many(rows: int) -> None:
 
 
 def _read(draft: Draft, content: bytes, resolver: VariantResolver, column_map: Optional[dict], preset: Optional[str],
-          separator: Optional[str]) -> None:
+          separator: Optional[str], kind: Optional[Kind]) -> None:
     lower = draft.filename.lower()
     if lower.endswith((".xlsx", ".xls", ".ods", ".numbers")) or content[:4] in (b"PK\x03\x04", b"\xd0\xcf\x11\xe0"):
         raise UnreadableSource("this is a spreadsheet; save it as CSV there and choose that file")
     if lower.endswith(".pdf") or content[:5] == b"%PDF-":
+        if kind not in (None, "cardmarket_order"):
+            raise UnreadableSource("a PDF can only be read as a Cardmarket order")
         text, empty = pdf_text(content)
         if not text.strip():
             raise UnreadableSource("this PDF contains no text (perhaps it is a scan)")
@@ -180,11 +183,12 @@ def _read(draft: Draft, content: bytes, resolver: VariantResolver, column_map: O
     text = decode(content).replace("\x00", "")
     if not text.strip():
         raise UnreadableSource("there is nothing to import")
-    if lower.endswith((".json", ".yaml", ".yml")) or (not lower and text.lstrip()[:1] in "{["):
-        _read_backup(draft, text, resolver)
-    elif lower.endswith((".csv", ".tsv")) or (not lower and _looks_like_csv(text)):
+    said, kind = kind, kind or _kind_of(lower, text)
+    if kind in ("collection_backup", "scan_export"):
+        _read_backup(draft, text, resolver, kind if said else None)
+    elif kind == "csv":
         _read_csv(draft, text, resolver, column_map, preset, separator)
-    elif any(line.strip().endswith(":") and section_kind(line) for line in text.splitlines()):
+    elif kind == "cardmarket_order":
         _read_order(draft, text, resolver)
     else:
         draft.kind = "card_list"
@@ -192,6 +196,16 @@ def _read(draft: Draft, content: bytes, resolver: VariantResolver, column_map: O
         draft.ignored_lines = [line for line in lines if line.startswith(("#", "//"))]
         _not_too_many(len(lines) - len(draft.ignored_lines))
         _add_records(draft, CardmarketAdapter()._parse_wants_list(text), resolver)
+
+
+def _kind_of(lower: str, text: str) -> Kind:
+    if lower.endswith((".json", ".yaml", ".yml")) or (not lower and text.lstrip()[:1] in "{["):
+        return "collection_backup"  # or a scan session: its content says which
+    if lower.endswith((".csv", ".tsv")) or (not lower and _looks_like_csv(text)):
+        return "csv"
+    if any(line.strip().endswith(":") and section_kind(line) for line in text.splitlines()):
+        return "cardmarket_order"
+    return "card_list"
 
 
 def _within_limits(row: Row) -> None:
@@ -417,8 +431,9 @@ class _PlainYaml(yaml.SafeLoader):
         return super().compose_node(parent, index)
 
 
-def _read_backup(draft: Draft, text: str, resolver: VariantResolver) -> None:
-    if draft.filename.lower().endswith((".yaml", ".yml")):
+def _read_backup(draft: Draft, text: str, resolver: VariantResolver, kind: Optional[Kind]) -> None:
+    lower = draft.filename.lower()
+    if lower.endswith((".yaml", ".yml")) or (kind and not lower.endswith(".json") and text.lstrip()[:1] not in "{["):
         if len(text) > MAX_YAML:
             raise UnreadableSource(f"the YAML file is larger than {MAX_YAML // 1_000_000} MB; use JSON")
         try:
@@ -432,7 +447,10 @@ def _read_backup(draft: Draft, text: str, resolver: VariantResolver) -> None:
             raise UnreadableSource(f"this is not a valid JSON file (line {exc.lineno})") from None
     name = (os.path.splitext(draft.filename)[0] or "pasted") + ".json"
     content = json.dumps(data, ensure_ascii=False, default=str).encode("utf-8", "replace")
-    if ScanExportAdapter().can_handle(content, name):
+    scans = ScanExportAdapter().can_handle(content, name)
+    if kind and scans != (kind == "scan_export"):
+        raise UnreadableSource("this is a scan session, not a backup" if scans else "this is not a scan session")
+    if scans:
         draft.kind, adapter = "scan_export", ScanExportAdapter()
     else:
         draft.kind, adapter = "collection_backup", JsonBackupAdapter()

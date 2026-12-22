@@ -33,7 +33,7 @@ from src.core.models import Collection
 from src.core.persistence import PersistenceManager, persistence, sanitize_collection_filename
 from src.services.import_drafts import prices_paid
 from src.services.import_drafts.commit import change_collection, included, ledger_change, saved_rows, summary
-from src.services.import_drafts.model import Draft, Mode, Options, Printing, Row, RowKind
+from src.services.import_drafts.model import Draft, Kind, Mode, Options, Printing, Row, RowKind
 from src.services.import_drafts.plan import STATUSES, UNRESOLVED, Plan, RowPlan, State, make_plan
 from src.services.import_drafts.reader import UnreadableSource, printings, read_source, table_lines
 from src.services.importers.resolver import VariantResolver
@@ -274,20 +274,20 @@ class ImportDraftService:
 
     # ------------------------------------------------------------------ create, list, throw away
     def create(self, content: bytes, filename: str = "", *, options: Optional[OptionsInput] = None,
-               request_id: Optional[str] = None) -> Tuple[DraftView, bool]:
-        """Read a file or text into a new draft; saves nothing else. The same ``request_id`` returns
+               kind: Optional[Kind] = None, request_id: Optional[str] = None) -> Tuple[DraftView, bool]:
+        """Read a file or text into a new draft; saves nothing else. ``kind``: what it is, if not to be recognized. The same ``request_id`` returns
         the first draft again (second value: whether that happened)."""
         if len(content) > MAX_BYTES:
             raise SourceTooLarge
         digest = hashlib.sha256(content).hexdigest()
-        mark = fingerprint([digest, filename, options])
+        mark = fingerprint([digest, filename, options, *([kind] if kind else [])])
         with self._writing():
             earlier = self._earlier(request_id, mark)
         if earlier is not None:
             return self._view(earlier), True
         draft = Draft(id=f"imp-{uuid.uuid4().hex[:12]}", kind="", filename=re.split(r"[/\\\\]", filename)[-1][:200],
                       size=len(content), sha256=digest, created_at=_now(), updated_at=_now(), request_id=request_id)
-        read_source(draft, content, self.resolver)  # may take a while: others are not kept waiting
+        read_source(draft, content, self.resolver, kind=kind)  # may take a while: others are not kept waiting
         if options is not None:
             self._set_options(draft, options)
         if draft.options.collection is None:
@@ -540,7 +540,7 @@ class ImportDraftService:
             raise ConflictError("rows were corrected; reading the file again would lose that (discard_corrections)")
         with open(os.path.join(self._folder(draft.id), "source.bin"), "rb") as handle:
             read_source(draft, handle.read(), self.resolver, column_map=data.column_map, preset=data.preset,
-                        separator=data.separator)
+                        separator=data.separator, kind="csv")
 
     @staticmethod
     def _set_order(draft: Draft, data: OrderInput) -> None:

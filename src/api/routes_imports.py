@@ -17,7 +17,7 @@ from src.api import common
 from src.api.ledger_common import IdempotencyKey, _error, call, ledger_router, nothing_saved
 from src.api.routes_undo import guarded
 from src.services.import_drafts import service as drafts
-from src.services.import_drafts.model import Csv, Draft, Options, Printing, RowKind
+from src.services.import_drafts.model import Csv, Draft, Kind, Options, Printing, RowKind
 from src.services.import_drafts.plan import RowPlan, Status, proposed_product
 from src.services.import_drafts.service import DraftChange, DraftView, OptionsInput, RowChange, RowFilter
 from src.services.ledger.model import ItemRef
@@ -356,6 +356,7 @@ class ImportInput(BaseModel):
     text: Optional[str] = Field(None, description="Pasted order, card list, CSV or JSON")
     filename: str = Field("", max_length=300, description="Its ending says what the file is; needed for a file")
     content_base64: Optional[str] = None
+    kind: Optional[Kind] = Field(None, description="What it is; null: recognized by the filename and the content")
     options: Optional[OptionsInput] = None
 
     def content(self) -> bytes:
@@ -426,7 +427,8 @@ async def create_import(data: ImportInput, key: Optional[str] = IdempotencyKey) 
 
     def work() -> ImportOut:
         filename = data.filename.strip().encode("utf-8", "replace").decode("utf-8")
-        view, replayed = drafts.import_draft_service.create(data.content(), filename, options=data.options, request_id=key)
+        view, replayed = drafts.import_draft_service.create(data.content(), filename, options=data.options, kind=data.kind,
+                                                            request_id=key)
         return ImportOut.of(view, replayed)
 
     return await _do(work)

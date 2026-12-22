@@ -42,8 +42,11 @@ export async function items(page: Page): Promise<(Listed["items"][number] & Reco
   return ((await (await page.request.get("/api/v1/scan/items")).json()) as { items: (Listed["items"][number] & Record<string, unknown>)[] }).items;
 }
 
-/** An empty session that saves to a collection of this test. Returns its file name. */
-export async function emptySession(page: Page, name: string, storages: string[] = []): Promise<string> {
+/**
+ * An empty session that saves to a collection of this test. Returns its file name. `choices`: what the pages remember;
+ * the scanned cards are a list, because most tests read its rows.
+ */
+export async function emptySession(page: Page, name: string, storages: string[] = [], choices: Record<string, unknown> = {}): Promise<string> {
   const file = await makeCollection(page, name, [], storages);
   const session = (await (await page.request.get("/api/v1/scan/session")).json()) as { pictures: { capture_id: string }[] };
   for (const { capture_id: id } of session.pictures) await change(page, "POST", `/scan/captures/${id}`, { action: "discard" });
@@ -54,7 +57,7 @@ export async function emptySession(page: Page, name: string, storages: string[] 
   await change(page, "POST", "/scan/session/camera", { device_id: "test", name: "Test", take_over: true });
   await change(page, "DELETE", "/scan/session/camera?device_id=test", undefined);
   await change(page, "PATCH", "/scan/session", { ...START, collection: file });
-  await ownPreferences(page, { collection: file });
+  await ownPreferences(page, { collection: file, choices: { "scan.look": "list", ...choices } });
   await fakeCamera(page);
   return file;
 }

@@ -20,6 +20,7 @@ from src.core import live
 from src.core.models import ApiCard, ApiCardSet, Collection, CollectionCard, CollectionEntry, CollectionVariant, StorageDefinition
 from src.services.import_drafts import pdf, pdf_child, reader
 from src.services.import_drafts import service as drafts
+from src.services.import_drafts.reader import UnreadableSource
 from src.services.import_drafts.service import DraftChange, ImportDraftService, OptionsInput, RowChange, RowFilter
 from src.services.importers.resolver import VariantResolver
 from src.services.ledger.service import ConflictError, NotFoundError
@@ -800,3 +801,26 @@ def test_the_cost_of_an_import_belongs_to_the_file_it_went_into(imports):
     os.rename(changelog._get_filepath("main.json"), changelog._get_filepath("renamed.json"))
     places = results._places()
     assert all(places[lot.id] == [("renamed.json", lot.quantity)] for lot in cards)
+
+
+def test_the_kind_can_be_said_when_it_is_not_recognized(imports):
+    table = "name;set code;quantity\nTest Dragon;TDE-EN001;2\n"
+    assert read(imports, table, "cards.txt").draft.kind == "card_list"
+    view, _ = imports.create(table.encode(), "cards.txt", kind="csv")
+    assert view.draft.kind == "csv" and [row.quantity for row in view.draft.rows] == [2]
+    again = imports.change(view.draft.id, DraftChange(csv={"column_map": view.draft.csv.column_map, "separator": ";"}))
+    assert again.draft.kind == "csv" and len(again.draft.rows) == 1  # still a table
+
+    backup = json.dumps({"name": "Main", "cards": [{"card_id": 1001, "name": "Test Dragon", "variants": []}],
+                         "storage_definitions": [{"name": "Box"}]}).encode()
+    assert imports.create(backup, "backup.txt", kind="collection_backup")[0].draft.kind == "collection_backup"
+    with pytest.raises(UnreadableSource, match="not a scan session"):
+        imports.create(backup, "backup.json", kind="scan_export")
+    with pytest.raises(UnreadableSource, match="only be read as a Cardmarket order"):
+        imports.create(make_pdf(["Test"]), "order.pdf", kind="csv")
+
+
+def test_the_same_key_with_another_kind_is_another_request(imports):
+    imports.create(b"1 Test Dragon", "", request_id="kind-1")
+    with pytest.raises(ConflictError):
+        imports.create(b"1 Test Dragon", "", kind="card_list", request_id="kind-1")

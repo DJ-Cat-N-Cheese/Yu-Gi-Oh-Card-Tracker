@@ -21,10 +21,13 @@ export const productsNow = async (page: Page): Promise<Lots["products"]> => (awa
 
 /** There is one list of sealed products in an installation. The lock of the scan tests keeps it to one test at a time. */
 export async function noSealed(page: Page): Promise<void> {
-  // Packs that left at the end stand in the way of the opening they are from.
+  type Entry = { id: string; lines: { id: string }[] };
+  const entries = async (type: string) => (await ask<{ transactions: Entry[] }>(page, `/ledger/transactions?type=${type}&limit=500`)).transactions;
+  // Packs that left at the end stand in the way of the opening they are from; so does what did not arrive of an imported order with sealed products.
+  const ordered = (await entries("buy")).filter((one) => JSON.stringify(one).includes('"sealed"')).flatMap(({ lines }) => lines.map(({ id }) => id));
   for (const type of ["sell", "adjust"]) {
-    const { transactions } = await ask<{ transactions: { id: string }[] }>(page, `/ledger/transactions?type=${type}&limit=500`);
-    const left = transactions.map((one) => ({ id: one.id, text: JSON.stringify(one) })).filter(({ text }) => text.includes('"sealed"') && (type === "sell" || /"(given_away|lost)"/.test(text)));
+    const left = (await entries(type)).map((one) => ({ id: one.id, text: JSON.stringify(one) }))
+      .filter(({ text }) => (text.includes('"sealed"') && (type === "sell" || /"(given_away|lost)"/.test(text))) || ordered.some((lot) => text.includes(lot)));
     for (const { id } of left) await change(page, "DELETE", `/ledger/transactions/${id}`, undefined);
   }
   for (const { id } of await openingsNow(page)) await change(page, "DELETE", `/openings/${id}`, undefined);

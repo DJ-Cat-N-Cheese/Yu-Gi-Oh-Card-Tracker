@@ -342,20 +342,26 @@ class ScanItemChange(Strict):
     first_edition: Optional[bool] = None
     printing_id: Optional[str] = Field(None, max_length=64, description="From GET /scan/printings")
     card_id: Optional[int] = Field(None, gt=0, description="With printing_id, if it is another card")
-    image_id: Optional[int] = Field(None, gt=0, description="With printing_id, if the catalog does not know its artwork")
+    image_id: Optional[int] = Field(None, gt=0, description="With a printing, if the catalog does not know its artwork")
+    set_code: Optional[Annotated[str, StringConstraints(strip_whitespace=True, min_length=2, max_length=40)]] = Field(
+        None, description="With rarity, instead of printing_id: any set code")
+    rarity: Optional[Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=80)]] = None
+    not_in_catalog: bool = Field(False, description="The person says: this set code and rarity exist, the catalog lacks them. Not for a card that is saved already")
     more_copies: int = Field(0, ge=0, le=99, description="So many more of the same, as cards of their own")
 
     _language = field_validator("language")(classmethod(lambda cls, value: check_language(value)))
 
     def changes(self) -> Dict[str, object]:
-        sent = self.model_dump(exclude_unset=True, exclude={"revision", "printing_id", "card_id", "image_id", "more_copies"})
+        sent = self.model_dump(exclude_unset=True, exclude={"revision", "printing_id", "card_id", "image_id", "set_code", "rarity", "not_in_catalog", "more_copies"})
         return {name: value or None if name in ("storage", "position") else value for name, value in sent.items()
                 if value is not None or name in ("storage", "position")}
 
     @model_validator(mode="after")
     def _printing(self) -> "ScanItemChange":
-        if self.printing_id is None and (self.card_id or self.image_id):
-            raise ValueError("card_id and image_id need a printing_id")
+        if (self.set_code is None) != (self.rarity is None) or (self.printing_id and self.set_code):
+            raise ValueError("send printing_id, or set_code and rarity together")
+        if self.printing_id is None and self.set_code is None and (self.card_id or self.image_id or self.not_in_catalog):
+            raise ValueError("card_id, image_id and not_in_catalog need a printing")
         return self
 
 

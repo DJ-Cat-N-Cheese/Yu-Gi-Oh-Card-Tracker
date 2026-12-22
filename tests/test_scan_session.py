@@ -170,7 +170,7 @@ def test_what_is_said_for_all_completes_a_card_only_if_its_picture_supports_it(s
     assert item.state == state
     if state != "ready":
         assert "edition" in item.open_parts
-        assert ReviewDesk(scanner.session, lambda: {}).offered(item, None)["first_edition"] is (True if True in read.options else first)
+        assert ReviewDesk(scanner.session, lambda: {}).offered(item, None)["first_edition"] is (None if read.options else first), "what only looks like something is never chosen beforehand"
 
 
 def test_one_answer_about_the_edition_settles_every_card_that_waits_for_it(scanner):

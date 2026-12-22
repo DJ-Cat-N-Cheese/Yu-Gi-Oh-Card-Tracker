@@ -4,6 +4,7 @@ import { collectionName } from "../../data/openCollection";
 import { plain } from "../../data/reading";
 
 type Schemas = components["schemas"];
+type Kind = NonNullable<Schemas["ImportInput"]["kind"]>;
 type Draft = Schemas["ImportOut"];
 type ImportRow = Schemas["RowOut"];
 type RowFilter = Schemas["RowFilter"];
@@ -14,7 +15,7 @@ export const some = (count: number, one: string, many = `${one}s`): string => `$
 export const viewRows = (count: number): string => (count === 1 ? "View the row" : `View all ${number(count)} rows`);
 export const copies = (count: number): string => some(count, "copy", "copies");
 
-export const KINDS: Record<string, string> = {
+export const KINDS: Record<Kind, string> = {
   cardmarket_order: "Cardmarket order", card_list: "Card list", csv: "Table", collection_backup: "Backup", scan_export: "Scan session",
 };
 export const isOrder = ({ source }: Pick<Draft, "source">): boolean => source.kind === "cardmarket_order";

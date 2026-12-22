@@ -22,6 +22,8 @@ class ReviewSuggested(BaseModel):
     choice_id: Optional[str]
     language: Optional[str]
     first_edition: Optional[bool]
+    complete: bool = Field(..., description="The scanner has an answer for everything: one press on `choice_id`, sent with this language and "
+                                            "edition, is enough. false: ask what is in `open`")
 
 
 class ReviewItem(ScanItemOut):
@@ -37,6 +39,8 @@ class ReviewItem(ScanItemOut):
 
 class ReviewDetails(ReviewItem):
     choices: List[PossiblePrinting]
+    likely: List[str] = Field(..., description="Choices the scanner names itself, best first; an order, not an answer. Empty: it read no set "
+                                               "code, so offer all printings of the card")
     suggested: ReviewSuggested
     pictured: Optional[ScanItemOut] = Field(None, description="possible_copy: the card it may be a repeat of")
 
@@ -110,7 +114,8 @@ class ReviewGroups(BaseModel):
 
 
 class ReviewBatch(Strict):
-    action: Literal["resolve", "accept_confident", "discard"]
+    action: Literal["resolve", "accept_confident", "discard", "one_more_copy"] = Field(
+        ..., description="one_more_copy: for the question possible_copy. Says only that; what else is open is asked next")
     items: Optional[List[ItemSeen]] = Field(None, min_length=1, max_length=MAX_IDS,
                                             description="The cards as you saw them; `409 item_changed` names those that changed since, and nothing "
                                                         "is done. Only for accept_confident may it be missing: all")

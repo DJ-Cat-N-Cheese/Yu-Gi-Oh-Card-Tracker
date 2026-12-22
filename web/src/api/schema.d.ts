@@ -12370,6 +12370,11 @@ export interface components {
             filename: string;
             /** Content Base64 */
             content_base64?: string | null;
+            /**
+             * Kind
+             * @description What it is; null: recognized by the filename and the content
+             */
+            kind?: ("cardmarket_order" | "card_list" | "csv" | "collection_backup" | "scan_export") | null;
             options?: components["schemas"]["OptionsInput"] | null;
         };
         /** ImportList */
@@ -17359,9 +17364,10 @@ export interface components {
         ReviewBatch: {
             /**
              * Action
+             * @description one_more_copy: for the question possible_copy. Says only that; what else is open is asked next
              * @enum {string}
              */
-            action: "resolve" | "accept_confident" | "discard";
+            action: "resolve" | "accept_confident" | "discard" | "one_more_copy";
             /**
              * Items
              * @description The cards as you saw them; `409 item_changed` names those that changed since, and nothing is done. Only for accept_confident may it be missing: all
@@ -17570,6 +17576,11 @@ export interface components {
             can_accept: boolean;
             /** Choices */
             choices: components["schemas"]["PossiblePrinting"][];
+            /**
+             * Likely
+             * @description Choices the scanner names itself, best first; an order, not an answer. Empty: it read no set code, so offer all printings of the card
+             */
+            likely: string[];
             suggested: components["schemas"]["ReviewSuggested"];
             /** @description possible_copy: the card it may be a repeat of */
             pictured?: components["schemas"]["ScanItemOut"] | null;
@@ -17834,6 +17845,11 @@ export interface components {
             language: string | null;
             /** First Edition */
             first_edition: boolean | null;
+            /**
+             * Complete
+             * @description The scanner has an answer for everything: one press on `choice_id`, sent with this language and edition, is enough. false: ask what is in `open`
+             */
+            complete: boolean;
         };
         /**
          * RowChange
@@ -18583,9 +18599,22 @@ export interface components {
             card_id?: number | null;
             /**
              * Image Id
-             * @description With printing_id, if the catalog does not know its artwork
+             * @description With a printing, if the catalog does not know its artwork
              */
             image_id?: number | null;
+            /**
+             * Set Code
+             * @description With rarity, instead of printing_id: any set code
+             */
+            set_code?: string | null;
+            /** Rarity */
+            rarity?: string | null;
+            /**
+             * Not In Catalog
+             * @description The person says: this set code and rarity exist, the catalog lacks them. Not for a card that is saved already
+             * @default false
+             */
+            not_in_catalog: boolean;
             /**
              * More Copies
              * @description So many more of the same, as cards of their own

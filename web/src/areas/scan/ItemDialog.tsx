@@ -1,19 +1,25 @@
 import { useQuery, useQueryClient } from "@tanstack/react-query";
-import { type FormEvent, useId, useState } from "react";
+import { type FormEvent, useId, useMemo, useState } from "react";
 
 import { api, take } from "../../api/client";
+import { ApiError } from "../../api/errors";
 import type { components } from "../../api/schema";
 import { useChange } from "../../data/change";
+import { useChoice } from "../../data/choice";
 import type { Library } from "../../data/library";
-import { cardsOf, type Item, mine, sayStep } from "../../data/scan";
+import { cardsOf, type Item, mine, sayStep, sessionQuery } from "../../data/scan";
+import { knownCodes } from "../../data/setCodes";
 import { Button, ButtonLink } from "../../ui/Button";
 import { cardPicture } from "../../data/addresses";
 import { Artworks } from "../../ui/Artworks";
 import { Dialog } from "../../ui/Dialog";
-import { Select, TextField } from "../../ui/Field";
+import { CheckBox, Select, SetCodeField, TextField } from "../../ui/Field";
+import { Chip, Chips } from "../../ui/Chip";
 import { Icon } from "../../ui/Icon";
 import { NotSavedNote } from "../../ui/NotSavedNote";
 import { Stepper } from "../../ui/Stepper";
+import { fieldsReady, useField } from "../../ui/useField";
+import { useSetCode } from "../../ui/useReadField";
 import { printingsQuery, seen, useItemsChange } from "./data";
 
 type Schemas = components["schemas"];
@@ -51,6 +57,9 @@ const Languages = ({ library }: { library: Library | undefined }) => library?.vo
 const Conditions = ({ library }: { library: Library | undefined }) => library?.vocabulary.conditions.map(({ id, label }) => <option key={id} value={id}>{label}</option>);
 const Storages = ({ library }: { library: Library | undefined }) => library?.storages.map(({ name }) => <option key={name} value={name}>{name}</option>);
 
+const OTHER = "other";
+const NONE: readonly string[] = [];
+
 function OneForm({ id, item, library, onBusy, onDone }: FormProps & { item: Item }) {
   const client = useQueryClient();
   const clear = item.state === "ready" || item.filed; // otherwise what it is belongs to its question in Review
@@ -59,6 +68,11 @@ function OneForm({ id, item, library, onBusy, onDone }: FormProps & { item: Item
   const [picked, setPicked] = useState<string>();
   const [artwork, setArtwork] = useState(item.image_id);
   const chosen = printings.find(({ id: one }) => one === picked) ?? current;
+  const isOther = picked === OTHER;
+  const known = useMemo(() => knownCodes(library?.printings.code ?? NONE, library?.vocabulary.regions ?? {}), [library]);
+  const code = useSetCode({ known, mayLack: true, start: item.set_code ?? "" });
+  const rarity = useField(item.rarity ?? "", (text) => (text ? undefined : "Choose the rarity"));
+  const [lacks, setLacks] = useState(false);
   const [language, setLanguage] = useState(item.language ?? "");
   const [edition, setEdition] = useState(item.first_edition ? "first" : "unlimited");
   const [condition, setCondition] = useState(item.condition);
@@ -75,20 +89,24 @@ function OneForm({ id, item, library, onBusy, onDone }: FormProps & { item: Item
     },
     onNotSaved: () => onBusy(false),
   });
-  const submit = (event: FormEvent) => {
+  // Only when the server says so: nobody has to know beforehand what the catalog has.
+  const unknown = change.problem?.error instanceof ApiError && change.problem.error.code === "printing_unknown";
+  const submit = (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault();
+    if (isOther && !fieldsReady(event.currentTarget, [code, rarity])) return;
     const body: Schemas["ScanItemChange"] = {
-      revision: item.revision, more_copies: more,
+      revision: item.revision, more_copies: more, not_in_catalog: isOther && lacks,
       ...(condition !== item.condition && { condition: condition as Condition }),
       ...(storage !== (item.storage ?? "") && { storage: storage || null }),
       ...(position.trim() !== (item.position ?? "") && { position: position.trim() || null }),
       ...(clear && language !== item.language && { language }),
       ...(clear && (edition === "first") !== item.first_edition && { first_edition: edition === "first" }),
-      ...(clear && chosen && (chosen !== current || artwork !== item.image_id) && {
+      ...(isOther && code.value !== null && { set_code: code.value, rarity: rarity.value, ...(artwork !== null && { image_id: artwork }) }),
+      ...(clear && !isOther && chosen && (chosen !== current || artwork !== item.image_id) && {
         printing_id: chosen.id, ...(chosen.image_id === null && artwork !== null && { image_id: artwork }),
       }),
     };
-    if (Object.keys(body).length === 2 && more === 0) return onDone();
+    if (Object.keys(body).length === 3 && more === 0) return onDone();
     onBusy(true);
     change.run(body);
   };
@@ -98,8 +116,9 @@ function OneForm({ id, item, library, onBusy, onDone }: FormProps & { item: Item
   const options = printings.filter(({ image_id: own }) => own === null || artwork === null || own === artwork);
   const show = (image: number) => {
     setArtwork(image);
+    if (isOther) return;
     const fits = printings.filter(({ image_id: own }) => own === null || own === image);
-    const same = fits.find(({ set_code: code, rarity }) => code === chosen?.set_code && rarity === chosen.rarity);
+    const same = fits.find((one) => one.set_code === chosen?.set_code && one.rarity === chosen.rarity);
     setPicked((same ?? fits[0])?.id);
   };
   return (
@@ -108,10 +127,22 @@ function OneForm({ id, item, library, onBusy, onDone }: FormProps & { item: Item
       {clear ? (
         <>
           <Artworks images={images} value={artwork} onChange={show} />
-          <Select label="Printing" value={chosen?.id ?? ""} onChange={({ target }) => setPicked(target.value)}>
+          <Select label="Printing" value={isOther ? OTHER : (chosen?.id ?? "")} onChange={({ target }) => setPicked(target.value)}>
             {!chosen && <option value="">{[item.set_code, item.rarity].filter(Boolean).join(", ")}</option>}
             {options.map((one) => <option key={one.id} value={one.id}>{[one.set_code, one.rarity].filter(Boolean).join(", ")}</option>)}
+            {item.card_id !== null && <option value={OTHER}>Another set code or rarity</option>}
           </Select>
+          {isOther && (
+            <div className="scan-pair">
+              <SetCodeField label="Set code" {...code.props} />
+              <Select label="Rarity" value={rarity.value} error={rarity.props.error} onChange={({ target }) => rarity.set(target.value)}>
+                <option value="" disabled>Choose</option>
+                {rarity.value && !library?.rarities.some(({ label }) => label === rarity.value) && <option value={rarity.value}>{rarity.value}</option>}
+                {library?.rarities.filter((one) => one.known).map(({ label }) => <option key={label} value={label}>{label}</option>)}
+              </Select>
+            </div>
+          )}
+          {isOther && !item.filed && (unknown || lacks) && <CheckBox label="It exists, add it to the catalog" checked={lacks} onChange={({ target }) => setLacks(target.checked)} />}
           <div className="scan-pair">
             <Select label="Language" value={language} onChange={({ target }) => setLanguage(target.value)}><Languages library={library} /></Select>
             <Select label="Edition" value={edition} onChange={({ target }) => setEdition(target.value)}>
@@ -152,13 +183,23 @@ function Compare({ item, artwork }: { item: Item; artwork: number | null }) {
 }
 
 const KEEP = "keep";
+const PARTS = ["language", "condition", "storage"] as const;
+const PART_WORDS = { language: "Language", condition: "Condition", storage: "Storage" } as const;
 
 function SeveralForm({ id, items, library, onBusy, onDone }: FormProps & { items: readonly Item[] }) {
-  const [condition, setCondition] = useState(KEEP);
-  const [storage, setStorage] = useState(KEEP);
-  const [language, setLanguage] = useState(KEEP);
+  // What these cards take from "New cards", the same as last time; every field can still say something else.
+  const { data: session } = useQuery(sessionQuery);
+  const { defaults, same_for_all: same } = session?.settings ?? {};
+  const now = { language: same?.language ?? defaults?.language ?? KEEP, condition: defaults?.condition ?? KEEP, storage: defaults ? (defaults.storage ?? "") : KEEP };
+  const [taken, setTaken] = useChoice("scan.update", [], PARTS);
+  const [typed, setTyped] = useState<Partial<Record<(typeof PARTS)[number], string | undefined>>>({});
+  const valueOf = (part: (typeof PARTS)[number]) => typed[part] ?? (taken.includes(part) ? now[part] : KEEP);
+  const setPart = (part: (typeof PARTS)[number], value: string) => setTyped({ ...typed, [part]: value });
   const [edition, setEdition] = useState(KEEP);
   const open = items.filter(({ state }) => state !== "ready").length;
+  const condition = valueOf("condition");
+  const storage = valueOf("storage");
+  const language = open === 0 ? valueOf("language") : KEEP;
   const change = useItemsChange(onDone, () => onBusy(false));
   const submit = (event: FormEvent) => {
     event.preventDefault();
@@ -175,11 +216,27 @@ function SeveralForm({ id, items, library, onBusy, onDone }: FormProps & { items
   const keep = <option value={KEEP}>Leave as it is</option>;
   return (
     <form id={id} className="scan-form" onSubmit={submit}>
-      <Select label="Condition" value={condition} onChange={({ target }) => setCondition(target.value)}>{keep}<Conditions library={library} /></Select>
-      <Select label="Storage" value={storage} onChange={({ target }) => setStorage(target.value)}>{keep}<option value="">No storage</option><Storages library={library} /></Select>
+      <div className="scan-part">
+        <span>As for new cards</span>
+        <Chips label="As for new cards">
+          {PARTS.filter((part) => part !== "language" || open === 0).map((part) => (
+            <Chip
+              key={part} on={taken.includes(part)}
+              onChange={(on) => {
+                setTyped({ ...typed, [part]: undefined });
+                setTaken(on ? [...taken, part] : taken.filter((one) => one !== part));
+              }}
+            >
+              {PART_WORDS[part]}
+            </Chip>
+          ))}
+        </Chips>
+      </div>
+      <Select label="Condition" value={condition} onChange={({ target }) => setPart("condition", target.value)}>{keep}<Conditions library={library} /></Select>
+      <Select label="Storage" value={storage} onChange={({ target }) => setPart("storage", target.value)}>{keep}<option value="">No storage</option><Storages library={library} /></Select>
       {open === 0 ? (
         <>
-          <Select label="Language" value={language} onChange={({ target }) => setLanguage(target.value)}>{keep}<Languages library={library} /></Select>
+          <Select label="Language" value={language} onChange={({ target }) => setPart("language", target.value)}>{keep}<Languages library={library} /></Select>
           <Select label="Edition" value={edition} onChange={({ target }) => setEdition(target.value)}>
             {keep}
             <option value="unlimited">Unlimited</option>

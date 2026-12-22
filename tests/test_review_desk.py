@@ -1,11 +1,14 @@
 """Answers to questions: nothing unclear is accepted silently, nothing is counted twice."""
 
+from types import SimpleNamespace
+
 import pytest
 
 from src.core.utils import language_of_code
+from src.services import scan_core
 from src.services.review_desk import Answer
 from src.services.review_queue import ReviewQueueService
-from src.services.scan_session import SessionError
+from src.services.scan_session import LikelyPrinting, SessionError
 from tests.scan_helpers import Scanner, seen, shows, value
 
 CLEAR = {"card_id": 1, "set_code": "AAA-EN001", "rarity": "Common", "image_id": 1, "language": "EN", "first_edition": False}
@@ -315,3 +318,140 @@ def test_only_older_questions_with_nothing_open_are_accepted_together(tmp_path):
     scanner.scan(shows(seen("new", reason="rarity")))
     assert [i.id for i in scanner.desk.accept_safe(None, 0.9)] == [f"review-{safe.id}"]
     assert scanner.session.counts()["needs_review"] == 4
+
+
+# --------------------------------------------------------------------------- what the scanner thinks likely
+def likely(code, rarity, image=1, read=False):
+    return LikelyPrinting(set_code=code, rarity=rarity, image_id=image, read=read)
+
+
+def proposal(**changes):
+    return SimpleNamespace(**{**dict(set_code="AAA-EN001", rarity="Common", language="EN", first_edition=True, card_id=1, image_id=1, variant_id=None,
+                                     exists=True, complete=True), **changes})
+
+
+def put(scanner, item_id="a", likely=(), proposal=None, **changes):
+    """As the scanner reports it, with the parts its interface does not have yet."""
+    core = scanner.session.core
+    read = core.read
+
+    def with_more(picture, meta):
+        reading = read(picture, meta)
+        cards = []
+        for card in reading.cards:
+            object.__setattr__(card, "likely", likely)
+            object.__setattr__(card, "proposal", proposal)
+            cards.append(card)
+        return reading
+
+    core.read = with_more
+    try:
+        ask(scanner, item_id, **changes)
+    finally:
+        core.read = read
+    return scanner.session.item(item_id)
+
+
+OPEN_CODE = dict(reason="set_code", set_code=value(None), rarity=value(None), first_edition=value(None))
+
+
+def test_the_likely_printings_come_first_and_none_is_chosen(scanner):
+    item = put(scanner, likely=(likely("BBB-EN007", "Rare", 11, True), likely("AAA-EN001", "Common")), **OPEN_CODE)
+    choices, best = scanner.desk.choices(item)
+    assert [(c.set_code, c.rarity, c.image_id) for c in choices[:2]] == [("BBB-EN007", "Rare", 11), ("AAA-EN001", "Common", 1)]
+    assert len(choices) == 4 and best is None and scanner.desk.likely(item) == [c.id for c in choices[:2]]
+    refused(lambda: scanner.desk.resolve(["a"], Answer(choice_id=choices[0].id)), "edition_needed")
+
+
+def test_an_order_without_a_read_code_says_nothing(scanner):
+    item = put(scanner, likely=(likely("AAA-EN001", "Common"),), **OPEN_CODE)
+    assert scanner.desk.likely(item) == []
+
+
+def test_a_complete_proposal_is_one_press_and_still_a_press(scanner):
+    item = put(scanner, proposal=proposal(), **OPEN_CODE)
+    _, best = scanner.desk.choices(item)
+    offered = scanner.desk.offered(item, best)
+    assert item.state == "needs_review" and offered == {"language": "EN", "first_edition": True, "complete": True}
+    (done,) = scanner.desk.resolve(["a"], Answer(choice_id=best.id, language=offered["language"], first_edition=offered["first_edition"]))
+    assert (done.state, done.rarity, done.first_edition) == ("ready", "Common", True)
+
+
+@pytest.mark.parametrize("wrong", [dict(complete=False), dict(exists=False), dict(card_id=2), dict(first_edition=None), dict(rarity="Secret Rare"),
+                                   dict(set_code="AAA-DE001")])
+def test_half_a_proposal_or_a_wrong_one_is_none(scanner, wrong):
+    item = put(scanner, proposal=proposal(**wrong), **OPEN_CODE)
+    best = scanner.desk.choices(item)[1]
+    assert best is None and not scanner.desk.offered(item, best)["complete"]
+
+
+def test_a_proposal_never_contradicts_what_was_read_or_said(scanner):
+    assert put(scanner, "a", proposal=proposal(rarity="Ultra Rare"), rarity=value("Common"), reason="edition", first_edition=value(None)).proposal is None
+    scanner.session.update_settings({"same_for_all": {"first_edition": False}})
+    assert put(scanner, "b", proposal=proposal(), **OPEN_CODE).proposal is None
+
+
+def test_one_more_copy_says_only_that(scanner):
+    scanner.scan(shows(seen("a")))
+    ask(scanner, "b", "same_card", repeats="a")
+    ask(scanner, "c", "rarity", repeats="a")
+    revisions = {i: scanner.session.item(i).revision for i in "bc"}
+    refused(lambda: scanner.desk.one_more(["b"], {"b": 99}), "item_changed")
+    refused(lambda: scanner.desk.one_more(["a"]), "no_question")
+    assert [(i.state, i.question) for i in scanner.desk.one_more(["b", "c"], revisions)] == [("ready", "possible_copy"), ("needs_review", "rarity")]
+    scanner.scan(shows(seen("c", reason="rarity", rarity=value(None), repeats="a")))
+    assert scanner.session.item("c").question == "rarity", "the scanner had not heard it yet"
+    refused(lambda: scanner.desk.one_more(["c"]), "no_question")
+
+
+def test_one_more_copy_can_be_undone(scanner):
+    ask(scanner, "b", "same_card", repeats="a")
+    scanner.desk.one_more(["b"])
+    scanner.session.undo(scope="review")
+    assert (scanner.session.item("b").state, scanner.session.item("b").question) == ("needs_review", "possible_copy")
+
+
+def confirmed(scanner, answer):
+    told = []
+    scanner.session.core.confirm_copy = lambda item_id: (told.append(item_id), answer)[1]
+    ask(scanner, "b", "rarity", repeats="a")
+    scanner.desk.one_more(["b"])
+    scanner.work()
+    assert told == ["b"]
+
+
+def test_what_the_scanner_finds_out_after_that_counts(scanner):
+    confirmed(scanner, scan_core._card(seen("b")))
+    assert (scanner.session.item("b").state, scanner.session.item("b").rarity) == ("ready", "Ultra Rare")
+
+
+@pytest.mark.parametrize("what", ["nothing", "answered", "removed", "saved", "unknown"])
+def test_a_card_that_follows_later_changes_only_itself_and_nothing_a_person_did(scanner, what):
+    confirmed(scanner, True)
+    ask(scanner, "z")
+    session = scanner.session
+    if what == "answered":
+        scanner.desk.resolve(["b"], Answer(rarity="Common", image_id=1))
+    elif what == "removed":
+        session.remove(["b"])
+    elif what == "saved":
+        scanner.desk.resolve(["b"], Answer(rarity="Common", image_id=1))
+        session.mark_saved(["b"], "op", "test.json")
+    before, order = {i.id: i for i in session.state.items.values()}, len(session.state.items)
+    session.core.on_item(scan_core._card(seen("new" if what == "unknown" else "b", rarity=value("Ultra Rare"))))
+    scanner.work()
+    after = session.state.items
+    assert len(after) == order and after["z"] == before["z"]
+    if what == "nothing":
+        assert (after["b"].state, after["b"].rarity) == ("ready", "Ultra Rare")
+    else:
+        assert after["b"] == before["b"]
+
+
+def test_a_scanned_card_can_get_any_set_code_and_rarity(scanner):
+    scanner.scan(shows(seen("a")))
+    refused(lambda: scanner.desk.corrected_by_code("a", "AAA-EN001", "Secret Rare"), "printing_unknown")
+    refused(lambda: scanner.desk.corrected_by_code("a", "lobe001", "Rare", not_in_catalog=True), "set_code_unclear")
+    said = scanner.desk.corrected_by_code("a", "aaa en009", "Secret Rare", image_id=1, not_in_catalog=True)
+    assert (said["set_code"], said["rarity"], said["new_printing"], said["language"]) == ("AAA-EN009", "Secret Rare", True, "EN")
+    assert not scanner.desk.corrected_by_code("a", "AAA-EN001", "common", image_id=1)["new_printing"]

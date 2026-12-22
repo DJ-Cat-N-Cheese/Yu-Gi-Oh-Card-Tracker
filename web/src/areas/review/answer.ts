@@ -4,6 +4,7 @@ import type { components } from "../../api/schema";
 type Schemas = components["schemas"];
 export type Question = Schemas["ReviewItem"];
 export type Details = Schemas["ReviewDetails"];
+export type Group = Schemas["ReviewGroup"];
 export type Printing = Schemas["PossiblePrinting"];
 export type Asked = Question["asks"]["field"];
 export type Answer = Partial<Schemas["ReviewAnswer"]> & { quantity?: number };
@@ -57,7 +58,7 @@ export function nameOf(printing: Printing, choices: readonly Printing[]): string
   const names = [
     ...(images.length > 1 && printing.image_id !== null ? [`Artwork ${images.indexOf(printing.image_id) + 1}`] : []),
     ...(differ("rarity") ? [printing.rarity] : []),
-    ...(differ("set_code") ? [printing.set_code] : []),
+    ...(differ("set_code") && !differ("rarity") ? [printing.set_code] : []), // it stands below the name too
   ];
   return names.join(", ") || printing.rarity;
 }

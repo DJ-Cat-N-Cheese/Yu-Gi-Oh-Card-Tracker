@@ -36,7 +36,7 @@ def _details(item_id: str) -> m.ReviewDetails:
     choices, best = desk.choices(item)
     other = scanning.scan_session.state.items.get(item.copy_of or "")
     return m.ReviewDetails(
-        **_fields(item), choices=[PossiblePrinting(**choice.public()) for choice in choices],
+        **_fields(item), choices=[PossiblePrinting(**choice.public()) for choice in choices], likely=desk.likely(item),
         suggested=m.ReviewSuggested(choice_id=best.id if best else None, **desk.offered(item, best)),
         pictured=item_out(other) if other and item.question == "possible_copy" else None)
 
@@ -136,7 +136,9 @@ async def change_review_items(request: m.ReviewBatch) -> m.ReviewBatchDone:
         if request.action == "discard":
             changed = desk.discard(ids, seen)
             return m.ReviewBatchDone(changed=changed, items=[], undo_id=desk.session.undo_id(ids[0]))
-        if request.action == "resolve":
+        if request.action == "one_more_copy":
+            items = desk.one_more(ids, seen)
+        elif request.action == "resolve":
             if request.answer is None:
                 raise SessionError("answer_needed", "There is no answer.", status=422, field="answer")
             items = desk.resolve(ids, _answer(request.answer), seen=seen)

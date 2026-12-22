@@ -31,7 +31,7 @@ import weakref
 from collections import deque
 from contextlib import contextmanager
 from contextvars import ContextVar
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from datetime import datetime, timezone
 from typing import Any, Callable, Deque, Dict, Iterable, Iterator, List, Literal, Mapping, Optional, Sequence, Set, Tuple
 
@@ -80,6 +80,25 @@ class SessionError(RuntimeError):
         self.code, self.status, self.field, self.current = code, status, field, current
 
 
+class LikelyPrinting(BaseModel):
+    """What the scanner takes the card for while it is not certain. ``read``: this very set code was read."""
+
+    model_config = {"frozen": True}
+
+    set_code: str
+    rarity: str
+    image_id: Optional[int] = None
+    variant_id: Optional[str] = None
+    read: bool = False
+
+
+class Proposal(LikelyPrinting):
+    """A whole answer of the scanner, with nothing left to say. Still a question: a person has to press."""
+
+    language: str
+    first_edition: bool
+
+
 class ScanItem(BaseModel):
     model_config = {"frozen": True}
 
@@ -112,8 +131,12 @@ class ScanItem(BaseModel):
     rarities: Tuple[str, ...] = ()
     read_code: Optional[str] = None
     looks_first: bool = False  # only a part of "1st Edition" could be read: shown, but not chosen
+    looks_other: bool = False  # another line was seen there, such as Limited Edition
     evidence: Tuple[str, ...] = ()
+    likely: Tuple[LikelyPrinting, ...] = ()  # best first; only an order, nothing of it is chosen
+    proposal: Optional[Proposal] = None
     copy_of: Optional[str] = None
+    is_copy: bool = False  # a person said: not the card before once more, but one more copy
     asked: bool = False  # it was on the Review page
     skipped: bool = False
     edited: bool = False  # by a person: pictures no longer change it
@@ -372,6 +395,31 @@ def _next_question(certain: Iterable[str]) -> Optional[str]:
     return next((part for part in ("card", "printing", "rarity", "language", "artwork", "edition") if part not in certain), None)
 
 
+_REGION_LANGUAGE = {"SP": "ES"}  # the core names Spanish as set codes do
+
+
+def _likely_of(card: CardSeen) -> Tuple[LikelyPrinting, ...]:
+    return tuple(LikelyPrinting(set_code=one.set_code, rarity=one.rarity, image_id=one.image_id, variant_id=one.variant_id, read=one.read)
+                 for one in card.likely if concrete_rarity(one.rarity))
+
+
+def _proposal_of(card: CardSeen) -> Optional[Proposal]:
+    """Only a complete one, of a printing that exists. Half of one would have to be asked about anyway."""
+    one = card.proposal
+    if one is None or not one.complete or not one.exists or one.card_id != card.card_id or not concrete_rarity(one.rarity):
+        return None
+    if not (one.set_code and one.language) or one.first_edition is None:
+        return None
+    return Proposal(set_code=one.set_code, rarity=one.rarity, image_id=one.image_id, variant_id=one.variant_id, read=True,
+                    language=_REGION_LANGUAGE.get(one.language, one.language), first_edition=one.first_edition)
+
+
+def _agrees(proposal: Proposal, fields: Mapping[str, Any], certain: Sequence[str]) -> bool:
+    """A proposal never says something else than what is certain, or than what a person said."""
+    names = {"printing": "set_code", "rarity": "rarity", "artwork": "image_id", "language": "language", "edition": "first_edition"}
+    return all(getattr(proposal, name) == fields[name] for part, name in names.items() if part in certain)
+
+
 def fields_of(card: CardSeen, same: Optional[SameForAll] = None, one_artwork: bool = False,
               contradiction: Callable[[Optional[int], Optional[str], Optional[str]], Optional[str]] = _never) -> Dict[str, Any]:
     """What the scanner saw as fields of an item. "Ready" is believed only if every part is there and certain.
@@ -384,7 +432,8 @@ def fields_of(card: CardSeen, same: Optional[SameForAll] = None, one_artwork: bo
         card_id=card.card_id, name=card.name, set_code=card.set_code.value, rarity=card.rarity.value, image_id=card.image_id,
         variant_id=card.variant_id, language=card.language.value, first_edition=card.first_edition.value, read_code=card.read_code,
         copy_of=card.repeats, codes=tuple(code for code in card.set_code.options if code), rarities=tuple(r for r in card.rarity.options if r),
-        evidence=card.evidence, note="", looks_first=card.first_edition.value is None and True in card.first_edition.options)
+        evidence=card.evidence, note="", likely=_likely_of(card), proposal=None, looks_first=card.first_edition.value is None and True in card.first_edition.options,
+        looks_other=card.first_edition.value is None and card.first_edition.options == (False,))
     said, against = set(), []
     for part, name in (("edition", "first_edition"), ("language", "language")):
         wanted = getattr(same, name, None)
@@ -420,7 +469,7 @@ def fields_of(card: CardSeen, same: Optional[SameForAll] = None, one_artwork: bo
     }
     missing = next((part for part in (*PARTS, *against) if not there[part] or part in against), None)
     if card.ready and card.reason is None and card.repeats is None and missing is None:
-        return {**fields, "state": "ready", "question": None, "certain": PARTS}
+        return {**fields, "state": "ready", "question": None, "certain": PARTS, "likely": ()}
     question = "possible_copy" if card.repeats else QUESTIONS.get(card.reason or "", missing or "card")
     sure: List[str] = []
     if question != "card" and (card.reason in QUESTIONS or card.ready and card.reason is None and missing in against):
@@ -435,6 +484,9 @@ def fields_of(card: CardSeen, same: Optional[SameForAll] = None, one_artwork: bo
     sure += [part for part in PARTS if part in said and part not in sure]
     if question in said:
         question = _next_question(sure)
+    proposal = None if against else _proposal_of(card)
+    if proposal and _agrees(proposal, fields, sure) and contradiction(card.card_id, proposal.set_code, proposal.language) is None:
+        fields["proposal"] = proposal
     return {**fields, "state": "needs_review" if question else "ready", "question": question, "certain": tuple(sure)}
 
 
@@ -583,6 +635,7 @@ class ScanSession:
         self.core.on_status = self._tell_engine
         self.core.known = self.known_cards
         self.core.wanted_reader = lambda: self.state.settings.reader
+        self.core.on_item = self._item_followed
         self._old_queue, self._old_settings, self._start_worker = old_queue, old_settings, start_worker
         self._takes_over = take_over
         self._mine = threading.local()
@@ -1182,19 +1235,59 @@ class ScanSession:
                 except OSError as error:
                     logger.warning("A picture of a scanned card could not be kept (%s)", type(error).__name__)
 
-    def _put_card(self, draft: _Draft, card: CardSeen, more: bool, busy: Iterable[str], capture: Capture) -> bool:
+    def _put_card(self, draft: _Draft, card: CardSeen, more: bool, busy: Iterable[str], capture: Optional[Capture]) -> bool:
         """What the scanner says now about one card. A person's decision and a saved card stay as they are."""
         old = draft.state.items.get(card.id)
         if card.id in busy or (old is None and card.id in draft.state.gone) or (old and (old.edited or old.state in ("saved", "removed"))):
             return False
+        if old and old.is_copy:  # a person said so; the scanner may not have heard it yet
+            card = replace(card, repeats=None, **({"ready": True, "reason": None} if card.reason == "same_card" else {}))
         fields = fields_of(card, draft.state.settings.same_for_all, self.core.one_artwork(card.card_id), self.core.contradiction)
         if (fields["state"] == "needs_review" or not card.ready) and more and not (old and old.asked):
             fields["state"] = "reading"
         if old is None:
+            if capture is None:
+                return False  # only a picture brings a new card
             draft.add(card.id, **fields, **draft.place(capture), device=capture.meta.get("device"))
         elif any(getattr(old, name) != value for name, value in fields.items()):
             draft.follow_scanner(old, **fields)
         return True
+
+    def _item_followed(self, card: CardSeen) -> None:
+        """The scanner worked a card out anew, without a picture: a person had said that it is one more copy. Comes from any
+        thread, so it only waits for the worker here."""
+        with self.lock:
+            self._errand(lambda: self._take_in(card))
+
+    def _take_in(self, card: CardSeen) -> None:
+        with self.lock:
+            busy = set(self.being_saved())
+            with self.change(by_person=False) as draft:
+                if self._put_card(draft, card, False, busy, None):
+                    self._settle_in(draft, next((item.id for item in draft.state.items.values() if item.state == "reading" and item.id != card.id), None))
+
+    def confirm_copies(self, item_ids: Sequence[str], seen: Optional[Mapping[str, int]] = None) -> List[ScanItem]:
+        """A person says: each of these is one more copy, not the card before once more. That is all it says; what else is
+        open is asked next, and the scanner goes on with the card."""
+        with self.lock:
+            items = self.open_items(item_ids, seen)
+            other = [item.id for item in items if item.question != "possible_copy" or item.review_entry]
+            if other:
+                raise SessionError("no_question", "It is not asked whether this is one more copy.", current={"item_ids": other})
+            with self.change(summary_of("One more copy of", items), undo="review") as draft:
+                for item in items:
+                    following = _next_question(item.certain)
+                    state = "reading" if item.state == "reading" else "needs_review" if following else "ready"
+                    draft.change(item, is_copy=True, copy_of=None, state=state, question=following or (None if state == "reading" else "possible_copy"), asked=True, skipped=False)
+            for item in items:
+                self._errand(lambda item_id=item.id: self._tell_copy(item_id))
+            return [self.item(item.id) for item in items]
+
+    def _tell_copy(self, item_id: str) -> None:
+        """Runs on the worker. ``True``: the scanner is busy, and the card comes through ``_item_followed`` or with the next picture."""
+        card = self.core.confirm_copy(item_id)
+        if isinstance(card, CardSeen):
+            self._take_in(card)
 
     def settle(self) -> None:
         """No better picture will come: what is still unclear becomes a question."""

@@ -70,13 +70,25 @@ class StandIn:
         printing = card.card_sets[0]
         reason = {RARITY: "rarity", EDITION: "edition", SAME_CARD: "same_card", NOTHING_CLEAR: "no_card", SAME_CARD_EDITION: "edition"}.get(kind)
         unclear = kind == NOTHING_CLEAR
+        likely, proposal = (), None
+        if kind == RARITY and 50 <= number < 60:  # the set code could not be read; two printings are likely
+            reason, likely = "set_code", tuple(self._printing(card, step) for step in (1, 0))
+        elif kind == RARITY and 60 <= number < 70:  # nothing is certain, but all of it is likely
+            reason, proposal = "set_code", self._printing(card, 1, language="EN", first_edition=False, card_id=card.id, exists=True, complete=True)
+        no_code = reason == "set_code"
         word_seen = (True,) if 30 <= number < 40 else ()  # of "1st Edition" only the word could be read
         return SimpleNamespace(
             id=item_id, state="needs_review" if reason else "ready", reason=reason, card_id=None if unclear else card.id, name=None if unclear else card.name,
-            image_id=None if unclear else card.id, variant_id=None, set_code=_part(None if unclear else printing.set_code),
-            rarity=_part(None, printing.set_rarity, "Common") if unclear or kind == RARITY else _part(printing.set_rarity),
-            language=_part(None if unclear else "EN"), first_edition=_part(None, *word_seen) if unclear or kind in (EDITION, SAME_CARD_EDITION) else _part(False), read_code=None,
-            evidence=() if unclear else ("name", "artwork", "set_code"), repeats=self._seen.get(number) if kind in (SAME_CARD, SAME_CARD_EDITION) else None)
+            image_id=None if unclear else card.id, variant_id=None, set_code=_part(None if unclear or no_code else printing.set_code),
+            rarity=_part(None, printing.set_rarity, "Common") if unclear or kind == RARITY and not no_code else _part(None) if no_code else _part(printing.set_rarity),
+            language=_part(None if unclear else "EN"), first_edition=_part(None, *word_seen) if unclear or no_code or kind in (EDITION, SAME_CARD_EDITION) else _part(False), read_code=None,
+            evidence=() if unclear else ("name", "artwork", "set_code"), repeats=self._seen.get(number) if kind in (SAME_CARD, SAME_CARD_EDITION) else None,
+            likely=likely, proposal=proposal)
+
+    @staticmethod
+    def _printing(card: Any, step: int, **more: Any) -> Any:
+        one = card.card_sets[step]
+        return SimpleNamespace(variant_id=one.variant_id, set_code=one.set_code, rarity=one.set_rarity, image_id=card.id, owned=False, read=True, **more)
 
     @staticmethod
     def _frame(item_id: Optional[str], accepted: bool = True, reason: Optional[str] = None, more: bool = False, after: float = 0.0) -> Any:

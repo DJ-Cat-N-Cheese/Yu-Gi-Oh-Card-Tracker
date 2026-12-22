@@ -91,6 +91,9 @@ class Row(_Stored):
         return self.quantity if self.priced_quantity is None else min(self.priced_quantity, self.quantity)
 
 
+Kind = Literal["cardmarket_order", "card_list", "csv", "collection_backup", "scan_export"]
+
+
 class Order(_Stored):
     """The purchase the rows belong to. Stated totals come from the document and are never changed."""
 
