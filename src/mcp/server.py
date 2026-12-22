@@ -484,8 +484,8 @@ def build_server(api: OpenYuGiApi, *, output_dir: Optional[str] = None) -> MCPSe
         condition: Optional[str] = None,
         first_edition: Optional[bool] = None,
     ) -> Dict[str, Any]:
-        """DESTRUCTIVE: remove copies of a card from a collection (all copies matching the filters; with no
-        filters, every copy of the card). Confirm with the user first."""
+        """DESTRUCTIVE: remove ALL copies of a card that match the filters (none: every copy). For fewer:
+        collection_batch, op remove with quantity. Ask the user first."""
         params = {"variant_id": variant_id, "set_code": set_code, "rarity": rarity, "language": language,
                   "condition": condition, "first_edition": first_edition}
         r = await call("DELETE", f"/collections/{seg(collection)}/cards/{seg(card_id)}", params=params)
