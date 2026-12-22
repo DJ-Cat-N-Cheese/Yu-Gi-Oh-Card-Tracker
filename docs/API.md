@@ -391,7 +391,8 @@ Whole tables as columns, for clients that keep a copy:
 - `POST /imports/orders` (an order of any shop, sent by an agent)
 - `POST /imports/{id}/dates` (add what a document newly knows to an order that is recorded)
 - `GET /imports/{id}/rows`
-- `PATCH /imports/{id}/rows/{row}`
+- `POST /imports/{id}/rows` (something that came in addition)
+- `PATCH/DELETE /imports/{id}/rows/{row}`
 - `POST /imports/{id}/rows/batch`
 - `GET /imports/{id}/rows/{row}/printings`
 - `GET /imports/{id}/removals`
@@ -709,6 +710,7 @@ One list of purchases, sales, expenses and losses, for the web app. Openings are
 - `GET /money/entries/{id}/documents/{number}` (read): a PDF of the order, always as a download.
 - `GET /money/sellers`, `GET /money/sellers/{id}` (read): whom the orders are from: orders, copies, spent per currency, first and last order, the usual days (median, with the number of orders behind it), copies that did not come. Only the name on the order, never an address. `alike` names those whose names differ only in how they are written.
 - `POST /money/sellers/join`, `POST /money/sellers/apart` (`{"sellers": [ids]}`) and `POST /money/sellers/{id}/separate` (write): what a person decided about such names. The orders keep the names they have; `POST /ledger/undo` takes it back.
+- `POST /money/orders/change` (write): change a purchase after it was placed, with its cards and its money, as one operation with one undo. `order` names it by `number`, `seller` and `date`, or `id`; `changes` is a list of `remove`, `change`, `replace`, `add`, `tip`, `refund` and `other`. Without `token` nothing is saved: `preview` says in words what each change does, or asks `questions` (several orders, lines or printings fit; copies were sold or moved; a deck needs the card). Send the same again with `answers`, and at last with the `token` of the preview; `409` if something is different by then. See [Ledger](Ledger.md#an-order-that-was-changed).
 - `GET /money/sale-options` (read): which purchases sold copies can come from, what each choice would earn, and where the copies lie.
 
 Record entries with `POST /ledger/transactions`; delete a purchase with `DELETE /purchases/{id}`, any other entry with `DELETE /ledger/transactions/{id}`.

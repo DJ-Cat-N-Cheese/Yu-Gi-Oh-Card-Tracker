@@ -157,7 +157,7 @@ def write(draft: Draft, products: ProductService, order: PurchaseOrder, record: 
             shipping -= sum(e.amount for e in others)
         extras = [ExtraInput(kind=kind, amount=_text(cents, order.currency)) for kind, cents in (
             ("shipping", shipping), ("fee", to_minor(order.fees, order.currency))) if cents > 0]
-        extras += [ExtraInput(kind=e.kind, amount=_text(e.amount, order.currency), note=e.note) for e in keep]
+        extras += [ExtraInput(kind=e.kind, amount=_text(e.amount, order.currency), note=e.note, date=e.date) for e in keep]
         tx = products.ledger.prepare(draft, TransactionInput(
             type="buy", date=order.order_date, currency=order.currency, lines=rows, extras=extras, reference=order.external_order_id,
             counterparty=order.seller or "", note=order.notes,

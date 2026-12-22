@@ -21,7 +21,7 @@ from src.services.stack_history import (
     without_undone,
 )
 
-PUT_BY = ("receive into collection",)  # operations of a saved order; their result names it as ``id``
+PUT_BY = ("receive into collection", "change order")  # operations of a saved order; their result names it as ``id``
 
 
 @dataclass(frozen=True)

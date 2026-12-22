@@ -1,6 +1,7 @@
 import type { components } from "../../api/schema";
 import { longDate, money } from "../../data/money";
 import { collectionName } from "../../data/openCollection";
+import { insteadWords, type Thing, withNote } from "../../data/orderWords";
 import { plain } from "../../data/reading";
 
 type Schemas = components["schemas"];
@@ -145,3 +146,20 @@ export const centsOf = (text: string | null): number | undefined => (text === nu
 /** An amount as it is kept, however it was typed; what cannot be read stays as it is. */
 export const typedAmount = ({ value, text }: { value: number | null; text: string }): string => (value === null ? text.trim() : plain(value));
 export const amountOf = (cents: number | null): string | null => (cents === null ? null : (cents / 100).toFixed(2));
+
+type Had = Pick<ImportRow, "name" | "printing" | "language" | "condition" | "first_edition">;
+const thingOf = ({ name, printing, language, condition, first_edition: first }: Had): Thing =>
+  ({ name: printing?.name || name, code: printing?.set_code ?? "", rarity: printing?.rarity ?? "", language: language ?? "", condition: condition ?? "", first: printing ? first : undefined });
+
+/** What came instead of what the order names, what was not there, and the money that came back for it. */
+export function changeWords(row: Had & Pick<ImportRow, "was" | "added" | "note" | "not_received" | "refunded_on" | "quantity" | "unit_amount" | "currency">): string {
+  const { was, not_received: lost, quantity } = row;
+  const part = (count: number, words: string) => count > 0 && (quantity > 1 && count < quantity ? `${number(count)} ${words.toLowerCase()}` : words);
+  const instead = was ? insteadWords(thingOf(was), thingOf(row), was.replaced) : "";
+  const parts = [
+    row.added && "Added", instead, was && !instead && was.unit_amount !== row.unit_amount && was.unit_amount !== null && `${amount(was.unit_amount, row.currency)} on the order`,
+    part(lost.not_sent, "Not available"), part(lost.missing, "Missing"), part(lost.cancelled, "Cancelled"),
+    lost.refunded !== null && Number(lost.refunded) > 0 && `${amount(lost.refunded, row.currency)} back${row.refunded_on ? ` on ${longDate(row.refunded_on)}` : ""}`,
+  ];
+  return withNote(parts.filter(Boolean).join(", "), row.note);
+}

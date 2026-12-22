@@ -42,7 +42,8 @@ identify printings by set_code and rarity (or variant_id); ask the user before a
 DESTRUCTIVE and before bulk changes; cite the source of every price you record; after a change,
 report what changed, read the warnings to the user, and use `undo` of the answer to take it back.
 Lists come in pages: `total` counts all, `next_offset` or offset gets more. Bought cards: import_start for
-an order file, import_order for the confirmation of another shop, opening_start and opening_add_card for what comes out of a box, ledger_record for a sale.
+an order file, import_order for the confirmation of another shop, opening_start and opening_add_card for what comes out of a box, ledger_record for a sale,
+purchases_change for what a seller writes about an order later.
 Something has to be decided or confirmed by the user: say what, do not guess. Tools that need a newer OpenYuGi say so clearly.
 request_id: a new id of your own for every change. If the answer got lost, repeat the call with the same id: it is not made twice.
 revision: from what you read; a change is refused if somebody else changed it since. language: of the card database (en, de, ...).

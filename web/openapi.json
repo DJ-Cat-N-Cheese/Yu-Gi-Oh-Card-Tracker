@@ -11667,6 +11667,122 @@
             }
           }
         }
+      },
+      "post": {
+        "tags": [
+          "imports"
+        ],
+        "summary": "Add Row",
+        "description": "Something came that the document does not name.",
+        "operationId": "add_row_api_v1_imports__import_id__rows_post",
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "import_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Import Id"
+            }
+          },
+          {
+            "name": "revision",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "integer",
+                  "minimum": 1
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "The revision you looked at; 409 if the draft changed since",
+              "title": "Revision"
+            },
+            "description": "The revision you looked at; 409 if the draft changed since"
+          },
+          {
+            "name": "allow_incomplete",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "boolean",
+              "description": "If the ledger is damaged: answer with what comes before the damaged line. The header X-Ledger-Incomplete then names that line; figures are incomplete.",
+              "default": false,
+              "title": "Allow Incomplete"
+            },
+            "description": "If the ledger is damaged: answer with what comes before the damaged line. The header X-Ledger-Incomplete then names that line; figures are incomplete."
+          },
+          {
+            "name": "Idempotency-Key",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string",
+                  "maxLength": 200
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Send the same key again to repeat a request safely",
+              "title": "Idempotency-Key"
+            },
+            "description": "Send the same key again to repeat a request safely"
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/RowNew"
+              }
+            }
+          }
+        },
+        "responses": {
+          "201": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RowChanged"
+                }
+              }
+            }
+          },
+          "4XX": {
+            "description": "The request was refused",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "5XX": {
+            "description": "The server failed",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          }
+        }
       }
     },
     "/api/v1/imports/{import_id}/open-rows": {
@@ -11916,6 +12032,121 @@
               "application/json": {
                 "schema": {
                   "$ref": "#/components/schemas/RowChanged"
+                }
+              }
+            }
+          },
+          "4XX": {
+            "description": "The request was refused",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "5XX": {
+            "description": "The server failed",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          }
+        }
+      },
+      "delete": {
+        "tags": [
+          "imports"
+        ],
+        "summary": "Remove Row",
+        "description": "Take away a row that was added by hand.",
+        "operationId": "remove_row_api_v1_imports__import_id__rows__row_id__delete",
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "import_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Import Id"
+            }
+          },
+          {
+            "name": "row_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "title": "Row Id"
+            }
+          },
+          {
+            "name": "revision",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "integer",
+                  "minimum": 1
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "The revision you looked at; 409 if the draft changed since",
+              "title": "Revision"
+            },
+            "description": "The revision you looked at; 409 if the draft changed since"
+          },
+          {
+            "name": "allow_incomplete",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "boolean",
+              "description": "If the ledger is damaged: answer with what comes before the damaged line. The header X-Ledger-Incomplete then names that line; figures are incomplete.",
+              "default": false,
+              "title": "Allow Incomplete"
+            },
+            "description": "If the ledger is damaged: answer with what comes before the damaged line. The header X-Ledger-Incomplete then names that line; figures are incomplete."
+          },
+          {
+            "name": "Idempotency-Key",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string",
+                  "maxLength": 200
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Send the same key again to repeat a request safely",
+              "title": "Idempotency-Key"
+            },
+            "description": "Send the same key again to repeat a request safely"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ImportOut"
                 }
               }
             }
@@ -14042,6 +14273,96 @@
               "application/json": {
                 "schema": {
                   "$ref": "#/components/schemas/EntryChange"
+                }
+              }
+            }
+          },
+          "4XX": {
+            "description": "The request was refused",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "5XX": {
+            "description": "The server failed",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/money/orders/change": {
+      "post": {
+        "tags": [
+          "money"
+        ],
+        "summary": "Change Order",
+        "description": "Change a purchase after it was placed: copies that were not sent, another card or language, something added, a tip or\nmoney back. Without `token` only a preview in words, with questions where nobody can know; with the `token` of that\npreview exactly this is saved, in the order, the collection and the money, as one operation with one undo.",
+        "operationId": "change_order_api_v1_money_orders_change_post",
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "allow_incomplete",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "boolean",
+              "description": "If the ledger is damaged: answer with what comes before the damaged line. The header X-Ledger-Incomplete then names that line; figures are incomplete.",
+              "default": false,
+              "title": "Allow Incomplete"
+            },
+            "description": "If the ledger is damaged: answer with what comes before the damaged line. The header X-Ledger-Incomplete then names that line; figures are incomplete."
+          },
+          {
+            "name": "Idempotency-Key",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string",
+                  "maxLength": 200
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Send the same key again to repeat a request safely",
+              "title": "Idempotency-Key"
+            },
+            "description": "Send the same key again to repeat a request safely"
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/OrderChangeInput"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/OrderChangeOut"
                 }
               }
             }
@@ -31158,6 +31479,101 @@
         ],
         "title": "AdjustLp"
       },
+      "AmountInput": {
+        "properties": {
+          "kind": {
+            "type": "string",
+            "enum": [
+              "tip",
+              "refund",
+              "other"
+            ],
+            "title": "Kind"
+          },
+          "amount": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "integer"
+              },
+              {
+                "type": "number"
+              }
+            ],
+            "title": "Amount",
+            "description": "Only `other` can be negative: the order became cheaper"
+          },
+          "date": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Date",
+            "description": "null: the day of the order"
+          },
+          "note": {
+            "type": "string",
+            "maxLength": 500,
+            "title": "Note",
+            "default": ""
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "kind",
+          "amount"
+        ],
+        "title": "AmountInput"
+      },
+      "AmountOut": {
+        "properties": {
+          "kind": {
+            "type": "string",
+            "enum": [
+              "tip",
+              "refund",
+              "other"
+            ],
+            "title": "Kind"
+          },
+          "amount": {
+            "type": "string",
+            "title": "Amount"
+          },
+          "date": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Date"
+          },
+          "note": {
+            "type": "string",
+            "title": "Note"
+          }
+        },
+        "type": "object",
+        "required": [
+          "kind",
+          "amount",
+          "date",
+          "note"
+        ],
+        "title": "AmountOut",
+        "description": "A tip, a refund or another amount of the whole order that the document does not name."
+      },
       "Announced": {
         "properties": {
           "name": {
@@ -37785,6 +38201,100 @@
         ],
         "title": "ChangeOut",
         "description": "What every write returns besides the changed thing itself."
+      },
+      "ChangeStep": {
+        "properties": {
+          "change": {
+            "type": "integer",
+            "title": "Change"
+          },
+          "words": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Words",
+            "description": "What it does to the order, the collection and the money"
+          }
+        },
+        "type": "object",
+        "required": [
+          "change",
+          "words"
+        ],
+        "title": "ChangeStep"
+      },
+      "ChangedOut": {
+        "properties": {
+          "kind": {
+            "type": "string",
+            "enum": [
+              "changed",
+              "replaced",
+              "added",
+              "amount"
+            ],
+            "title": "Kind"
+          },
+          "date": {
+            "type": "string",
+            "title": "Date"
+          },
+          "quantity": {
+            "type": "integer",
+            "title": "Quantity"
+          },
+          "was": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/ItemRef"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "What had been ordered"
+          },
+          "was_amount": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Was Amount"
+          },
+          "amount": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Amount",
+            "description": "Of `amount`: by how much the line became dearer, or cheaper"
+          },
+          "note": {
+            "type": "string",
+            "title": "Note"
+          }
+        },
+        "type": "object",
+        "required": [
+          "kind",
+          "date",
+          "quantity",
+          "was",
+          "was_amount",
+          "amount",
+          "note"
+        ],
+        "title": "ChangedOut",
+        "description": "What a line was before the order was changed."
       },
       "ChartEvent": {
         "properties": {
@@ -44719,6 +45229,30 @@
             "title": "Stated Difference",
             "description": "stated_total less `known`: in no line, so the results do not have it"
           },
+          "original_total": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Original Total",
+            "description": "Purchases that were changed: the total before, as the document says it. null: not changed, or not known"
+          },
+          "refunded": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Refunded",
+            "description": "Purchases: what came back for it, on whatever day. null: some of it in another currency"
+          },
           "line_list": {
             "items": {
               "$ref": "#/components/schemas/LineDetail"
@@ -44802,6 +45336,8 @@
           "extras",
           "stated_total",
           "stated_difference",
+          "original_total",
+          "refunded",
           "line_list",
           "collections",
           "documents",
@@ -45755,6 +46291,18 @@
           "note": {
             "type": "string",
             "title": "Note"
+          },
+          "date": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Date",
+            "description": "If it was not paid with the rest"
           }
         },
         "type": "object",
@@ -45796,6 +46344,18 @@
             "type": "string",
             "title": "Note",
             "default": ""
+          },
+          "date": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Date",
+            "description": "YYYY-MM-DD, if it was not paid with the rest. It is only shown: the money counts on the day of the entry"
           }
         },
         "additionalProperties": false,
@@ -46236,6 +46796,65 @@
           "folder"
         ],
         "title": "GoBack"
+      },
+      "GoneOut": {
+        "properties": {
+          "entry_id": {
+            "type": "string",
+            "title": "Entry Id"
+          },
+          "reason": {
+            "type": "string",
+            "enum": [
+              "not_sent",
+              "missing",
+              "cancelled",
+              "refund"
+            ],
+            "title": "Reason"
+          },
+          "date": {
+            "type": "string",
+            "title": "Date"
+          },
+          "copies": {
+            "type": "integer",
+            "title": "Copies",
+            "description": "0: only money"
+          },
+          "amount": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Amount",
+            "description": "That came back. null: nothing is recorded"
+          },
+          "currency": {
+            "type": "string",
+            "title": "Currency"
+          },
+          "note": {
+            "type": "string",
+            "title": "Note"
+          }
+        },
+        "type": "object",
+        "required": [
+          "entry_id",
+          "reason",
+          "date",
+          "copies",
+          "amount",
+          "currency",
+          "note"
+        ],
+        "title": "GoneOut",
+        "description": "What became of ordered copies that did not come, and money that came back for them."
       },
       "GoodCopy": {
         "properties": {
@@ -48287,6 +48906,112 @@
         ],
         "title": "ItemSeen",
         "description": "A card as it was on the screen."
+      },
+      "ItemWanted": {
+        "properties": {
+          "item": {
+            "anyOf": [
+              {
+                "type": "string",
+                "maxLength": 300
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Item",
+            "description": "Exactly: card:<card_id>/<variant_id> or sealed:<product id>"
+          },
+          "kind": {
+            "type": "string",
+            "enum": [
+              "card",
+              "sealed",
+              "accessory"
+            ],
+            "title": "Kind",
+            "description": "With `name`. sealed: a closed product; accessory: sleeves and the like",
+            "default": "card"
+          },
+          "name": {
+            "anyOf": [
+              {
+                "type": "string",
+                "maxLength": 300
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Name"
+          },
+          "code": {
+            "anyOf": [
+              {
+                "type": "string",
+                "maxLength": 40
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Code",
+            "description": "Set code such as TDE-EN001"
+          },
+          "rarity": {
+            "anyOf": [
+              {
+                "type": "string",
+                "maxLength": 80
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Rarity"
+          },
+          "language": {
+            "anyOf": [
+              {
+                "type": "string",
+                "maxLength": 40
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Language",
+            "description": "DE, German, ..."
+          },
+          "condition": {
+            "anyOf": [
+              {
+                "type": "string",
+                "maxLength": 40
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Condition",
+            "description": "Near Mint, NM, EX, ..."
+          },
+          "first_edition": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "First Edition"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "title": "ItemWanted",
+        "description": "What a line is from now on. For `change` only what is different; for `replace` and `add` also what it is."
       },
       "ItemsProduct": {
         "properties": {
@@ -50809,6 +51534,22 @@
             "type": "boolean",
             "title": "Added To Collection"
           },
+          "gone": {
+            "items": {
+              "$ref": "#/components/schemas/GoneOut"
+            },
+            "type": "array",
+            "title": "Gone",
+            "description": "Purchases: by day"
+          },
+          "changes": {
+            "items": {
+              "$ref": "#/components/schemas/ChangedOut"
+            },
+            "type": "array",
+            "title": "Changes",
+            "description": "Purchases: what somebody changed about this line since it was ordered"
+          },
           "removable": {
             "type": "integer",
             "title": "Removable",
@@ -50834,6 +51575,8 @@
           "unknown_quantity",
           "collection",
           "added_to_collection",
+          "gone",
+          "changes",
           "removable"
         ],
         "title": "LineDetail"
@@ -51986,9 +52729,28 @@
             "type": "string",
             "title": "Extras"
           },
+          "others": {
+            "type": "string",
+            "title": "Others"
+          },
           "total": {
             "type": "string",
             "title": "Total"
+          },
+          "ordered_total": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Ordered Total"
+          },
+          "paid": {
+            "type": "string",
+            "title": "Paid"
           },
           "left_out": {
             "type": "string",
@@ -52016,7 +52778,10 @@
           "currency",
           "articles",
           "extras",
+          "others",
           "total",
+          "ordered_total",
+          "paid",
           "left_out",
           "not_received",
           "refunded",
@@ -54475,6 +55240,248 @@
         "type": "object",
         "title": "OptionsInput"
       },
+      "OrderChange": {
+        "properties": {
+          "do": {
+            "type": "string",
+            "enum": [
+              "remove",
+              "change",
+              "replace",
+              "add",
+              "tip",
+              "refund",
+              "other"
+            ],
+            "title": "Do",
+            "description": "remove: was not sent. change: another language, condition, edition, printing or price. replace: something else came instead. add: came in addition. tip, refund, other: only money, of the order or of `line`"
+          },
+          "line": {
+            "anyOf": [
+              {
+                "type": "string",
+                "maxLength": 300
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Line",
+            "description": "Id of the line, or the name or set code on it"
+          },
+          "quantity": {
+            "anyOf": [
+              {
+                "type": "integer",
+                "maximum": 100000.0,
+                "minimum": 1.0
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Quantity",
+            "description": "How many of its copies; default: all that are still there. add: 1"
+          },
+          "to": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/ItemWanted"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "change, replace, add"
+          },
+          "price": {
+            "anyOf": [
+              {
+                "type": "string",
+                "maxLength": 30
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Price",
+            "description": "The new price of one copy, such as '3.50'. Without it a change or replacement keeps the price, and the price of something added is not known; '0': it was free"
+          },
+          "refund": {
+            "anyOf": [
+              {
+                "type": "string",
+                "maxLength": 30
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Refund",
+            "description": "remove, change, replace: what came back for these copies together"
+          },
+          "amount": {
+            "anyOf": [
+              {
+                "type": "string",
+                "maxLength": 30
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Amount",
+            "description": "tip, refund, other: such as '2.00'. Only `other` can be negative: then it became cheaper"
+          },
+          "date": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Date",
+            "description": "Of the money, or when it was noticed; default: today"
+          },
+          "note": {
+            "type": "string",
+            "maxLength": 500,
+            "title": "Note",
+            "description": "Short, such as 'Seller sent German instead of English'",
+            "default": ""
+          },
+          "collection": {
+            "anyOf": [
+              {
+                "type": "string",
+                "maxLength": 200
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Collection",
+            "description": "add: file the card goes into; default: where the rest of the order is"
+          },
+          "storage": {
+            "anyOf": [
+              {
+                "type": "string",
+                "maxLength": 200
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Storage",
+            "description": "add: the storage there"
+          },
+          "arrived": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Arrived",
+            "description": "add: false while it is on its way; default: like the rest of the order"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "do"
+        ],
+        "title": "OrderChange",
+        "description": "One thing the seller wrote, or that you want to be different."
+      },
+      "OrderChangeInput": {
+        "properties": {
+          "order": {
+            "$ref": "#/components/schemas/OrderWanted"
+          },
+          "changes": {
+            "items": {
+              "$ref": "#/components/schemas/OrderChange"
+            },
+            "type": "array",
+            "maxItems": 200,
+            "minItems": 1,
+            "title": "Changes",
+            "description": "In this order; each sees what the ones before it did"
+          },
+          "answers": {
+            "additionalProperties": {
+              "type": "string"
+            },
+            "type": "object",
+            "maxProperties": 800,
+            "title": "Answers",
+            "description": "To the `questions` of the answer before: {question id: choice id}"
+          },
+          "token": {
+            "anyOf": [
+              {
+                "type": "string",
+                "maxLength": 100
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Token",
+            "description": "Of the preview the person agreed to. Without it nothing is saved"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "order",
+          "changes"
+        ],
+        "title": "OrderChangeInput"
+      },
+      "OrderChangeOut": {
+        "properties": {
+          "saved": {
+            "type": "boolean",
+            "title": "Saved"
+          },
+          "preview": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/OrderPreview"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "result": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/EntryChange"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
+        "type": "object",
+        "required": [
+          "saved",
+          "preview",
+          "result"
+        ],
+        "title": "OrderChangeOut",
+        "description": "`saved` false: only looked at, see `preview`."
+      },
       "OrderChoice": {
         "properties": {
           "lot_id": {
@@ -54705,6 +55712,22 @@
               }
             ],
             "title": "Fees"
+          },
+          "amounts": {
+            "anyOf": [
+              {
+                "items": {
+                  "$ref": "#/components/schemas/AmountInput"
+                },
+                "type": "array",
+                "maxItems": 50
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Amounts",
+            "description": "All tips, refunds and other amounts of the whole order that the document does not name; this list takes the place of the one before. Shared among the rows like postage"
           }
         },
         "additionalProperties": false,
@@ -54808,6 +55831,13 @@
             "type": "string",
             "title": "Fees"
           },
+          "amounts": {
+            "items": {
+              "$ref": "#/components/schemas/AmountOut"
+            },
+            "type": "array",
+            "title": "Amounts"
+          },
           "stated_articles": {
             "anyOf": [
               {
@@ -54895,6 +55925,7 @@
           "missing_rates",
           "shipping",
           "fees",
+          "amounts",
           "stated_articles",
           "stated_total",
           "adds_up",
@@ -54905,6 +55936,194 @@
           "new_dates"
         ],
         "title": "OrderOut"
+      },
+      "OrderPreview": {
+        "properties": {
+          "entry_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Entry Id"
+          },
+          "title": {
+            "type": "string",
+            "title": "Title"
+          },
+          "steps": {
+            "items": {
+              "$ref": "#/components/schemas/ChangeStep"
+            },
+            "type": "array",
+            "title": "Steps"
+          },
+          "questions": {
+            "items": {
+              "$ref": "#/components/schemas/QuestionOut"
+            },
+            "type": "array",
+            "title": "Questions"
+          },
+          "warnings": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Warnings"
+          },
+          "currency": {
+            "type": "string",
+            "title": "Currency"
+          },
+          "original_total": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Original Total",
+            "description": "As the document says it"
+          },
+          "total_before": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Total Before"
+          },
+          "total": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Total"
+          },
+          "refunded": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Refunded",
+            "description": "What came back, also before"
+          },
+          "paid": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Paid",
+            "description": "`total` less `refunded`"
+          },
+          "token": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Token"
+          }
+        },
+        "type": "object",
+        "required": [
+          "entry_id",
+          "title",
+          "steps",
+          "questions",
+          "warnings",
+          "currency",
+          "original_total",
+          "total_before",
+          "total",
+          "refunded",
+          "paid",
+          "token"
+        ],
+        "title": "OrderPreview",
+        "description": "What the changes do, in words. `token` null: answer the questions first."
+      },
+      "OrderWanted": {
+        "properties": {
+          "id": {
+            "anyOf": [
+              {
+                "type": "string",
+                "maxLength": 100
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Id"
+          },
+          "number": {
+            "anyOf": [
+              {
+                "type": "string",
+                "maxLength": 120
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Number",
+            "description": "The order number, on Cardmarket the purchase number"
+          },
+          "seller": {
+            "anyOf": [
+              {
+                "type": "string",
+                "maxLength": 200
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Seller"
+          },
+          "date": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Date",
+            "description": "The day it was ordered or paid"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "title": "OrderWanted",
+        "description": "Which order: its id, its number, or the seller and the day."
       },
       "OrderedCopyOut": {
         "properties": {
@@ -54943,6 +56162,94 @@
           "likelihood"
         ],
         "title": "OrderedCopyOut"
+      },
+      "OrderedOut": {
+        "properties": {
+          "replaced": {
+            "type": "boolean",
+            "title": "Replaced"
+          },
+          "kind": {
+            "type": "string",
+            "enum": [
+              "card",
+              "sealed",
+              "accessory",
+              "storage",
+              "unread"
+            ],
+            "title": "Kind"
+          },
+          "name": {
+            "type": "string",
+            "title": "Name"
+          },
+          "printing": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/Printing"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "language": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Language"
+          },
+          "condition": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Condition"
+          },
+          "first_edition": {
+            "type": "boolean",
+            "title": "First Edition"
+          },
+          "quantity": {
+            "type": "integer",
+            "title": "Quantity"
+          },
+          "unit_amount": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Unit Amount"
+          }
+        },
+        "type": "object",
+        "required": [
+          "replaced",
+          "kind",
+          "name",
+          "printing",
+          "language",
+          "condition",
+          "first_edition",
+          "quantity",
+          "unit_amount"
+        ],
+        "title": "OrderedOut",
+        "description": "What had been ordered, if the seller sent something else."
       },
       "OverlapOut": {
         "properties": {
@@ -58837,6 +60144,63 @@
           "packs"
         ],
         "title": "PutBackInput"
+      },
+      "QuestionChoice": {
+        "properties": {
+          "id": {
+            "type": "string",
+            "title": "Id"
+          },
+          "words": {
+            "type": "string",
+            "title": "Words"
+          }
+        },
+        "type": "object",
+        "required": [
+          "id",
+          "words"
+        ],
+        "title": "QuestionChoice"
+      },
+      "QuestionOut": {
+        "properties": {
+          "id": {
+            "type": "string",
+            "title": "Id"
+          },
+          "change": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Change",
+            "description": "Which of `changes`, counted from 0. null: the order, or all of them"
+          },
+          "words": {
+            "type": "string",
+            "title": "Words"
+          },
+          "choices": {
+            "items": {
+              "$ref": "#/components/schemas/QuestionChoice"
+            },
+            "type": "array",
+            "title": "Choices"
+          }
+        },
+        "type": "object",
+        "required": [
+          "id",
+          "change",
+          "words",
+          "choices"
+        ],
+        "title": "QuestionOut"
       },
       "RarityAdd": {
         "properties": {
@@ -63552,6 +64916,48 @@
             "title": "Refunded",
             "description": "Money back for this row; null: none"
           },
+          "refunded_on": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Refunded On",
+            "description": "The day it came back; null: the day of the order"
+          },
+          "sent": {
+            "anyOf": [
+              {
+                "type": "string",
+                "enum": [
+                  "changed",
+                  "replaced"
+                ]
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Sent",
+            "description": "The other values say what the seller sent, and the row was read rightly. changed: the same card, but in German for example; replaced: something else instead. What had been ordered is kept in `was`. With a `quantity` below that of the row it is about so many copies; they become a row of their own"
+          },
+          "note": {
+            "anyOf": [
+              {
+                "type": "string",
+                "maxLength": 500
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Note",
+            "description": "Why, in a few words"
+          },
           "reset": {
             "type": "boolean",
             "title": "Reset",
@@ -63754,6 +65160,153 @@
           "facets"
         ],
         "title": "RowList"
+      },
+      "RowNew": {
+        "properties": {
+          "kind": {
+            "type": "string",
+            "enum": [
+              "card",
+              "sealed",
+              "accessory"
+            ],
+            "title": "Kind",
+            "default": "card"
+          },
+          "printing": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/src__services__import_drafts__service__PrintingChoice"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "card: any printing of the catalog"
+          },
+          "product_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Product Id",
+            "description": "sealed: an existing product"
+          },
+          "new_product": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/ProductInput"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "sealed: create this product when the draft is saved"
+          },
+          "name": {
+            "anyOf": [
+              {
+                "type": "string",
+                "maxLength": 300
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Name",
+            "description": "accessory: what it is"
+          },
+          "quantity": {
+            "type": "integer",
+            "maximum": 100000.0,
+            "minimum": 1.0,
+            "title": "Quantity",
+            "default": 1
+          },
+          "condition": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Condition"
+          },
+          "language": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Language"
+          },
+          "first_edition": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "First Edition"
+          },
+          "storage": {
+            "anyOf": [
+              {
+                "type": "string",
+                "maxLength": 200
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Storage"
+          },
+          "unit_amount": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "integer"
+              },
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Unit Amount",
+            "description": "Price per copy; null: not known, 0: it was free"
+          },
+          "note": {
+            "anyOf": [
+              {
+                "type": "string",
+                "maxLength": 500
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Note"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "title": "RowNew",
+        "description": "Something that came in addition to what the document names."
       },
       "RowOut": {
         "properties": {
@@ -64110,6 +65663,35 @@
             ],
             "title": "After Quantity"
           },
+          "was": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/OrderedOut"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "added": {
+            "type": "boolean",
+            "title": "Added"
+          },
+          "note": {
+            "type": "string",
+            "title": "Note"
+          },
+          "refunded_on": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Refunded On"
+          },
           "saved_by": {
             "anyOf": [
               {
@@ -64167,6 +65749,10 @@
           "comment",
           "before_quantity",
           "after_quantity",
+          "was",
+          "added",
+          "note",
+          "refunded_on",
           "saved_by"
         ],
         "title": "RowOut"
@@ -67971,7 +69557,7 @@
           "not_received": {
             "type": "integer",
             "title": "Not Received",
-            "description": "Copies that are missing, were not sent or were cancelled"
+            "description": "Copies that are missing, were not sent or were cancelled, or for which something else was sent"
           },
           "on_the_way": {
             "type": "integer",

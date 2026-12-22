@@ -12,10 +12,13 @@ from pydantic import BaseModel, ConfigDict, Field
 
 from src.api.ledger_views import ChangeOut, eur
 from src.core.persistence import CollectionFile
+from src.services.changed_orders import OrderChanges
 from src.services.ledger.model import ItemRef
 from src.services.ledger.money import convert, format_amount
 from src.services.ledger.service import Amount, LineInput, TransactionInput
+from src.services.order_changes import MAX_CHANGES, OrderChange, OrderWanted, Preview
 from src.services.order_times import Moments, days_in_transit, days_until_sent
+from src.services.sealed.items import named
 from src.services.sellers import Seller, SellerList, seller_id
 from src.services.money_entries import Entry, EntryLine, EntryList, EntryType, SaleOptions, State, Taken, Totals, Use, mark_of, shown_name
 
@@ -148,6 +151,30 @@ class TakenOut(BaseModel):
                    quantity=taken.quantity, cost=eur(taken.cost))
 
 
+class GoneOut(BaseModel):
+    """What became of ordered copies that did not come, and money that came back for them."""
+
+    entry_id: str
+    reason: Literal["not_sent", "missing", "cancelled", "refund"]
+    date: str
+    copies: int = Field(description="0: only money")
+    amount: Optional[str] = Field(description="That came back. null: nothing is recorded")
+    currency: str
+    note: str
+
+
+class ChangedOut(BaseModel):
+    """What a line was before the order was changed."""
+
+    kind: Literal["changed", "replaced", "added", "amount"]
+    date: str
+    quantity: int
+    was: Optional[ItemRef] = Field(description="What had been ordered")
+    was_amount: Optional[str]
+    amount: Optional[str] = Field(description="Of `amount`: by how much the line became dearer, or cheaper")
+    note: str
+
+
 class LineDetail(BaseModel):
     id: str
     item: Optional[ItemRef]
@@ -166,15 +193,20 @@ class LineDetail(BaseModel):
     unknown_quantity: int
     collection: Optional[str]
     added_to_collection: bool
+    gone: List[GoneOut] = Field(description="Purchases: by day")
+    changes: List[ChangedOut] = Field(description="Purchases: what somebody changed about this line since it was ordered")
     removable: int = Field(description="Copies that `DELETE /purchases/{id}?remove_cards=true` looks for in the collection: put there by this order, not sold")
 
     @classmethod
-    def of(cls, line: EntryLine, currency: str) -> "LineDetail":
+    def of(cls, line: EntryLine, currency: str, changes: OrderChanges) -> "LineDetail":
         even = line.amount is not None and line.quantity and line.amount % line.quantity == 0
         return cls(id=line.id, item=line.item, label=line.label, image_id=_image(line), quantity=line.quantity, amount=format_amount(line.amount, currency),
                    unit_amount=format_amount(line.amount // line.quantity, currency) if even else None, share_of_extras=eur(line.extras),
                    reason=line.reason, expected=line.expected, never_came=line.never_came, taken_out=line.taken_out, link=line.link, sources=[TakenOut.of(s) for s in line.sources],
-                   unknown_quantity=line.unknown_quantity, collection=line.collection, added_to_collection=line.added, removable=line.removable)
+                   unknown_quantity=line.unknown_quantity, collection=line.collection, added_to_collection=line.added, removable=line.removable,
+                   gone=[GoneOut(**{**one._asdict(), "amount": format_amount(one.amount, one.currency)}) for one in line.gone],
+                   changes=[ChangedOut(kind=one.kind, date=one.date, quantity=one.quantity, was=one.was and named(one.was), was_amount=format_amount(one.was_amount, currency),
+                                       amount=format_amount(one.amount, currency), note=one.note) for one in changes.changes if one.line == line.id])
 
 
 class UseOut(BaseModel):
@@ -194,6 +226,7 @@ class ExtraDetail(BaseModel):
     kind: Literal["shipping", "fee", "discount", "other"]
     amount: str = Field(description="As the ledger holds it: positive costs you, negative brings in or saves money")
     note: str
+    date: Optional[str] = Field(None, description="If it was not paid with the rest")
 
 
 class MomentsOut(BaseModel):
@@ -234,6 +267,8 @@ class EntryDetail(EntryRow):
     extras: List[ExtraDetail]
     stated_total: Optional[str] = Field(description="The total somebody entered, if it is not `known`")
     stated_difference: Optional[str] = Field(description="stated_total less `known`: in no line, so the results do not have it")
+    original_total: Optional[str] = Field(description="Purchases that were changed: the total before, as the document says it. null: not changed, or not known")
+    refunded: Optional[str] = Field(description="Purchases: what came back for it, on whatever day. null: some of it in another currency")
     line_list: List[LineDetail]
     collections: List[str]
     documents: List[str] = Field(description="Names of the PDFs, in the order of `GET /money/entries/{id}/documents/{number}`, counted from 0")
@@ -255,10 +290,11 @@ class EntryDetail(EntryRow):
             fx_rate=rate, fx_source=tx.fx_source if tx else None, fx_day=tx.fx_day if tx else None, total_eur=None if entry.total is None else eur(convert(entry.total, entry.currency, rate)),
             items=money(sum(line.amount or 0 for line in entry.lines)), postage=money(entry.postage), fees=money(entry.fees), other_costs=money(entry.other),
             discounts=money(entry.discounts), postage_received=money(entry.postage_received),
-            extras=[ExtraDetail(kind=e.kind, amount=money(e.amount), note=e.note) for e in tx.extras] if tx else [
+            extras=[ExtraDetail(kind=e.kind, amount=money(e.amount), note=e.note, date=e.date) for e in tx.extras] if tx else [
                 ExtraDetail(kind=kind, amount=money(amount), note="") for kind, amount in (("shipping", entry.postage), ("fee", entry.fees)) if amount],
             stated_total=money(entry.stated), stated_difference=None if entry.stated is None else money(entry.stated - entry.known),
-            line_list=[LineDetail.of(line, entry.currency) for line in entry.lines], collections=entry.collections,
+            original_total=money(entry.changes.original_total), refunded=money(entry.refunded),
+            line_list=[LineDetail.of(line, entry.currency, entry.changes) for line in entry.lines], collections=entry.collections,
             documents=[shown_name(name, entry.id) for name in entry.documents], used_by=[UseOut.of(use) for use in uses], taken_from=taken_from)
 
 
@@ -277,6 +313,64 @@ class EntryInput(TransactionInput):
                                                          "to be. Without it they stay; the day of the entry and `received_on` count either way")
     stated_total: Optional[Amount] = Field(None, description="Purchases: a total that is not the sum of the parts. Leave the field out if nobody "
                                                              "touched it; null takes it away")
+
+
+class OrderChangeInput(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    order: OrderWanted
+    changes: List[OrderChange] = Field(min_length=1, max_length=MAX_CHANGES, description="In this order; each sees what the ones before it did")
+    answers: Dict[str, str] = Field(default_factory=dict, max_length=MAX_CHANGES * 4, description="To the `questions` of the answer before: {question id: choice id}")
+    token: Optional[str] = Field(None, max_length=100, description="Of the preview the person agreed to. Without it nothing is saved")
+
+
+class QuestionChoice(BaseModel):
+    id: str
+    words: str
+
+
+class QuestionOut(BaseModel):
+    id: str
+    change: Optional[int] = Field(description="Which of `changes`, counted from 0. null: the order, or all of them")
+    words: str
+    choices: List[QuestionChoice]
+
+
+class ChangeStep(BaseModel):
+    change: int
+    words: List[str] = Field(description="What it does to the order, the collection and the money")
+
+
+class OrderPreview(BaseModel):
+    """What the changes do, in words. `token` null: answer the questions first."""
+
+    entry_id: Optional[str]
+    title: str
+    steps: List[ChangeStep]
+    questions: List[QuestionOut]
+    warnings: List[str]
+    currency: str
+    original_total: Optional[str] = Field(description="As the document says it")
+    total_before: Optional[str]
+    total: Optional[str]
+    refunded: Optional[str] = Field(description="What came back, also before")
+    paid: Optional[str] = Field(description="`total` less `refunded`")
+    token: Optional[str]
+
+    @classmethod
+    def of(cls, found: Preview) -> "OrderPreview":
+        amounts = {name: format_amount(getattr(found, name), found.currency) for name in ("original_total", "total_before", "total", "refunded", "paid")}
+        return cls(entry_id=found.order_id, title=found.title, steps=[ChangeStep(change=s.change, words=s.words) for s in found.steps],
+                   questions=[QuestionOut(id=q.id, change=q.change, words=q.words, choices=[QuestionChoice(**c._asdict()) for c in q.choices]) for q in found.questions],
+                   warnings=found.warnings, currency=found.currency, token=found.token, **amounts)
+
+
+class OrderChangeOut(BaseModel):
+    """`saved` false: only looked at, see `preview`."""
+
+    saved: bool
+    preview: Optional[OrderPreview]
+    result: Optional[EntryChange]
 
 
 class ArrivedInput(BaseModel):
@@ -347,7 +441,7 @@ class SellerOut(BaseModel):
     days_until_sent_of: int = Field(description="From how many orders")
     days_in_transit: Optional[int]
     days_in_transit_of: int
-    not_received: int = Field(description="Copies that are missing, were not sent or were cancelled")
+    not_received: int = Field(description="Copies that are missing, were not sent or were cancelled, or for which something else was sent")
     on_the_way: int
 
     @classmethod

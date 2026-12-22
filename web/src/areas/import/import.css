@@ -64,7 +64,7 @@
   .import-tools > .chips { grid-row: auto; flex-wrap: nowrap; overflow-x: auto; scrollbar-width: none; margin: 0 calc(-1 * var(--page-x)); padding: 3px var(--page-x); }
   .import-tools > .chips > * { flex: none; }
   .import-tools-end { justify-content: flex-start; }
-  .import-rows .row { flex-wrap: wrap; row-gap: 8px; }
+  .import-rows .row:has(.import-actions) { flex-wrap: wrap; row-gap: 8px; }
   .import-rows .row .txt { flex: 1 1 0; }
   .import-actions { flex: 1 0 100%; max-width: none; }
   .import-why { text-align: left; }

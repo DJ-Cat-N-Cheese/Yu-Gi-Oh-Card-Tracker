@@ -57,6 +57,8 @@
 .money-large b { font-size: var(--t-bigp); font-weight: var(--w-title); font-variant-numeric: tabular-nums; }
 
 /* The form */
+.money-answers { display: flex; flex-wrap: wrap; gap: 10px; margin-top: 10px; }
+.money-outcome { display: grid; gap: 10px; padding: 14px 16px; border-radius: var(--r2); background: var(--up2); }
 .money-items { display: grid; gap: 10px; }
 .money-editing { display: grid; gap: 14px; }
 .money-editing:not(:only-child):has(+ *, .money-buttons) { padding-bottom: 12px; border-bottom: 1px solid var(--line); }
