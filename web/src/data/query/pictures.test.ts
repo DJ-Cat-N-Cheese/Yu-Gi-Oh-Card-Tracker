@@ -1,0 +1,99 @@
+import { describe, expect, test } from "vitest";
+
+import { type CardPictures, type CardScan, type ExactPrinting, gallery, openingPicture, type PictureOverview, samePrinting, scansOf, tilePicture } from "./pictures";
+
+const ENGLISH: ExactPrinting = { set_code: "AAA-EN001", rarity: "Ultra Rare", language: "EN", first_edition: true, image_id: 1 };
+/** Each differs from the one above in exactly one thing a card can differ in. */
+const OTHERS: [string, Partial<ExactPrinting>][] = [
+  ["language", { language: "DE" }],
+  ["region of the code", { set_code: "AAA-DE001" }],
+  ["rarity", { rarity: "Secret Rare" }],
+  ["edition", { first_edition: false }],
+  ["artwork", { image_id: 11 }],
+  ["set", { set_code: "BBB-EN001" }],
+  ["unknown edition", { first_edition: null }],
+  ["unknown language", { language: null }],
+];
+const scan = (id: string, printing: ExactPrinting | null, more: Partial<CardScan> = {}): CardScan => ({
+  scan_id: id, card_id: 1, state: printing ? "assigned" : "open", printing, sha256: id, decided_by: "scanner", reasons: [], suggestions: [], ...more,
+});
+const card = (more: Partial<CardPictures> = {}): CardPictures => ({
+  card_id: 1, catalog: [{ picture_id: 1, source: "ygoprodeck" }, { picture_id: 11 }], real: [], confirmed: [], scans: [], open_scans: 0, deleted_scans: [], ...more,
+});
+const overview = (more: Partial<PictureOverview>): PictureOverview => ({ real: [], confirmed: [], scans: [], open_scans: 0, ...more });
+
+describe("exactly the same printing", () => {
+  test.each(OTHERS)("another %s is another printing", (_, change) => {
+    const other = { ...ENGLISH, ...change };
+    expect(samePrinting(ENGLISH, other, 1)).toBe(false);
+    expect(samePrinting(other, ENGLISH, 1)).toBe(false);
+  });
+
+  test("the main artwork is the same whether it is named or not", () => {
+    expect(samePrinting(ENGLISH, { ...ENGLISH, image_id: null }, 1)).toBe(true);
+    expect(samePrinting({ ...ENGLISH, image_id: 11 }, { ...ENGLISH, image_id: null }, 1)).toBe(false);
+  });
+
+  test("two unknown editions are not the same", () => {
+    const unknown = { ...ENGLISH, first_edition: null };
+    expect(samePrinting(unknown, unknown, 1)).toBe(false);
+  });
+});
+
+describe("the card page", () => {
+  const all = card({
+    real: [{ ...ENGLISH, card_id: 1, picture_id: 77 }, { ...ENGLISH, language: "DE", set_code: "AAA-DE001", card_id: 1, picture_id: 78 }],
+    scans: [scan("a", ENGLISH), scan("b", { ...ENGLISH, first_edition: false }, { quality: "poor" }), scan("c", null)],
+  });
+
+  test("a scan never opens, whatever else there is", () => {
+    for (const printing of [undefined, ENGLISH, { ...ENGLISH, image_id: 11 }]) {
+      expect(gallery(all, printing)[0]!.kind).toBe("catalog");
+      expect(gallery(card({ catalog: [], scans: [scan("a", ENGLISH)] }), printing)[0]!.kind).toBe("catalog");
+    }
+  });
+
+  test("by card: every artwork and every picture, but none whose printing is not known", () => {
+    expect(gallery(all).map((one) => (one.kind === "scan" ? one.scan : one.picture))).toEqual([1, 11, 77, 78, "a", "b"]);
+  });
+
+  test("by printing: only pictures of exactly this printing", () => {
+    expect(gallery(all, ENGLISH).map((one) => (one.kind === "scan" ? one.scan : one.picture))).toEqual([1, 77, "a"]);
+    expect(gallery(all, { ...ENGLISH, rarity: "Rare" })).toHaveLength(1);
+    expect(gallery(all, { ...ENGLISH, image_id: 11 }).map((one) => one.kind === "catalog" && one.picture)).toEqual([11]);
+  });
+
+  test("a corrected artwork opens instead of the one the catalog names", () => {
+    const corrected = card({ confirmed: [{ card_id: 1, set_code: "AAA-EN001", rarity: "Ultra Rare", image_id: 1, picture_id: 11 }] });
+    expect(openingPicture(corrected, ENGLISH)).toBe(11);
+    expect(openingPicture(corrected, { ...ENGLISH, rarity: "Rare" })).toBe(1);
+    expect(openingPicture(corrected)).toBe(1);
+  });
+});
+
+describe("a tile", () => {
+  const known = overview({
+    real: [{ ...ENGLISH, card_id: 1, picture_id: 77 }],
+    scans: [{ ...ENGLISH, card_id: 1, scans: 2, poor: 1 }, { ...ENGLISH, language: "DE", card_id: 1, scans: 4, poor: 0 }],
+  });
+
+  test("shows a real picture only if it is right for all copies on it", () => {
+    expect(tilePicture(known, 1, 1, 1, [ENGLISH])).toEqual({ picture: 77, real: true });
+    expect(tilePicture(known, 1, 1, 1, [ENGLISH, { ...ENGLISH, first_edition: false }])).toEqual({ picture: 1, real: false });
+    expect(tilePicture(known, 2, 5, 5, [ENGLISH])).toEqual({ picture: 5, real: false });
+    expect(tilePicture(known, 1, 1, 1, [])).toEqual({ picture: 1, real: false }); // the view by card
+    expect(tilePicture(undefined, 1, 1, 1, [ENGLISH])).toEqual({ picture: 1, real: false });
+  });
+
+  test.each(OTHERS)("another %s gets the catalog picture and no camera mark", (_, change) => {
+    const other = { ...ENGLISH, ...change };
+    expect(tilePicture(known, 1, other.image_id ?? 1, 1, [other]).real).toBe(false);
+    if (change.language !== "DE") expect(scansOf(known, 1, 1, [other])).toEqual({ scans: 0, poor: 0 });
+  });
+
+  test("counts the scans of all copies on it", () => {
+    expect(scansOf(known, 1, 1, [ENGLISH, { ...ENGLISH, language: "DE" }])).toEqual({ scans: 6, poor: 1 });
+    expect(scansOf(known, 1, 1, [ENGLISH])).toEqual({ scans: 2, poor: 1 });
+    expect(scansOf(undefined, 1, 1, [ENGLISH])).toEqual({ scans: 0, poor: 0 });
+  });
+});
