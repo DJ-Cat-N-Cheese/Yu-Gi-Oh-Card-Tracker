@@ -9,7 +9,7 @@ import type { Rotation } from "./capture";
 import { GUIDE, HEIGHT, type Outline } from "./follow";
 import { onPlane, placeInView, type Plane } from "./frames";
 import { SOUND } from "./icons";
-import { ItemPrinting } from "./ItemRow";
+import { ItemPrinting, Place } from "./ItemRow";
 import { cameraPossible, type Camera } from "./useCamera";
 import type { Scanner } from "./useScanner";
 
@@ -43,10 +43,6 @@ export function CameraView({ scanner, video, library, rotation, sound, onSound, 
               </p>
               {line.action && <Button small onClick={() => scanner.act(line.action!.does)}>{line.action.label}</Button>}
             </div>
-            <span className="scan-top-end">
-              <IconButton icon={sound ? SOUND.on : SOUND.off} look="quiet" label="Sound" aria-pressed={sound} onClick={() => onSound(!sound)} />
-              <IconButton icon="system" label="Scan settings" onClick={onSettings} />
-            </span>
           </div>
           {camera.status === "blocked" && <BlockedHelp />}
           {latest && (
@@ -55,6 +51,7 @@ export function CameraView({ scanner, video, library, rotation, sound, onSound, 
               <span className="txt">
                 <b>{latest.name ?? "Not recognized"}</b>
                 <ItemPrinting item={latest} library={library} />
+                {latest.position && <Place storage={latest.storage} position={latest.position} />}
               </span>
               {latest.state === "reading" ? <span className="spin" aria-hidden="true" /> : (
                 <span className={latest.state === "ready" ? "scan-good" : "scan-asks"}><Icon name={latest.state === "ready" ? "check" : "warning"} /></span>
@@ -63,6 +60,10 @@ export function CameraView({ scanner, video, library, rotation, sound, onSound, 
           )}
         </>
       )}
+      <span className="scan-top-end">
+        <IconButton icon={sound ? SOUND.on : SOUND.off} look="quiet" label="Sound" aria-pressed={sound} onClick={() => onSound(!sound)} />
+        <IconButton icon="system" label="Scan settings" onClick={onSettings} />
+      </span>
     </section>
   );
 }

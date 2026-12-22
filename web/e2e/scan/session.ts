@@ -29,7 +29,7 @@ export const test = base.extend<{ alone: void }>({
 });
 
 const START = {
-  defaults: { language: "EN", condition: "Near Mint", storage: null }, same_for_all: { language: null, first_edition: null },
+  defaults: { language: "EN", condition: "Near Mint", storage: null }, same_for_all: { language: null, first_edition: null, mixed_editions: false },
   auto_slot: { enabled: false, page: 1, slot: 1 }, paused: false, hands_free: true, stack_mode: false, sound: true, vibration: true, rotation: 0,
   keep_card_pictures: true, keep_camera_pictures: false,
 };

@@ -26,11 +26,20 @@ test("found by name, code and rarity, with or without the hyphen", () => {
   expect(found("nothing")).toEqual([]);
 });
 
+test("also by the words on the card", () => {
+  const library = { cardOf: new Map([[1, 0], [2, 1]]), cards: {} } as never;
+  const texts = ["Destroy 1 monster.", null];
+  const found = (text: string) => chosenItems([card(), card({ card_id: 2 })], { ...all, text }, library, texts).map(({ card_id: id }) => id);
+  expect(found("destroy monster")).toEqual([1]);
+  expect(found("1monster")).toEqual([]);
+});
+
 test("filters, uncertain ones and order", () => {
   const [first, second, third] = [card({ name: "B" }), card({ name: "a", rarity: "Ultra Rare" }), card({ name: null, state: "needs_review", rarity: null })];
   const ids = (question: Partial<ListQuestion>) => chosenItems([first!, second!, third!], { ...all, ...question }).map(({ id }) => id);
   expect(ids({})).toEqual([third!.id, second!.id, first!.id]);
   expect(ids({ order: "name" })).toEqual([second!.id, first!.id, third!.id]);
+  expect(ids({ order: "name_down" })).toEqual([first!.id, second!.id, third!.id]); // without a name it stays at the end
   expect(ids({ uncertain: true })).toEqual([third!.id]);
   expect(ids({ facets: { rarities: "Ultra Rare" } })).toEqual([second!.id]);
   expect(ids({ facets: { rarities: "Ultra Rare", sets: "XYZ" } })).toEqual([]);

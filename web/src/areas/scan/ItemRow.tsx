@@ -19,6 +19,15 @@ export function ItemPrinting({ item, library }: { item: Item; library: Library |
   );
 }
 
+/** `P2-S8` as people say it. Anything else stays as it was typed. */
+export const slotWords = (position: string): string => position.replace(/^P(\d+)-S(\d+)$/, "page $1, slot $2");
+/** Where a card goes: storage, page and slot. */
+export function Place({ storage, position }: { storage: string | null; position?: string | null }) {
+  const where = position ? slotWords(position) : null;
+  if (!storage && !where) return null;
+  return <StoragePlace traits={{ language: { id: "", label: "" }, condition: { id: "", label: "", short: "" }, firstEdition: false, storage: storage || null, position: where }} />;
+}
+
 /** Language, condition and edition as far as they are known. An edition that was not read stays open; it is not unlimited. */
 export function ItemMarks({ item, library, place = false }: { item: Item; library: Library | undefined; place?: boolean }) {
   const vocabulary = library?.vocabulary;
@@ -30,14 +39,14 @@ export function ItemMarks({ item, library, place = false }: { item: Item; librar
   return (
     <>
       {traits && <CopyMarks traits={traits} />}
-      {place && item.storage && traits && <StoragePlace traits={{ ...traits, storage: item.storage, position: item.position }} />}
+      {place && <Place storage={item.storage} position={item.position} />}
     </>
   );
 }
 
 export const ItemThumb = ({ item }: { item: Item }) => <Thumb picture={item.image_id === null ? undefined : cardPicture(item.image_id)} />;
 
-/** What is unsure about a card, instead of its price. On a phone one word below the sign, so that the row keeps its two lines. */
+/** What is unsure about a card, instead of its price: one word below the sign, so that the row keeps its lines. The whole of it for a screen reader. */
 export function ItemDoubt({ item }: { item: Item }) {
   const doubt = doubtOf(item);
   if (!doubt) return null;
@@ -51,8 +60,8 @@ export function ItemDoubt({ item }: { item: Item }) {
 
 /** Everything about a card in words, for its bubble. */
 export function itemWords(item: Item): string {
-  const edition = item.first_edition === null ? "Edition not read" : (editionOf({ firstEdition: item.first_edition, limited: false })?.name ?? "Unlimited");
-  return [[item.set_code, item.rarity].filter(Boolean).join(", "), [item.language, edition, item.condition].filter(Boolean).join(", "), [item.storage, item.position].filter(Boolean).join(", ")]
+  const edition = item.first_edition === null || item.open.includes("edition") ? "Edition unsure" : (editionOf({ firstEdition: item.first_edition, limited: false })?.name ?? "Unlimited");
+  return [[item.set_code, item.rarity].filter(Boolean).join(", "), [item.language, edition, item.condition].filter(Boolean).join(", "), [item.storage, item.position && slotWords(item.position)].filter(Boolean).join(", ")]
     .filter(Boolean).join("\n");
 }
 

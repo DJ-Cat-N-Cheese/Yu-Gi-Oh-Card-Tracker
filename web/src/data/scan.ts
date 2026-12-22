@@ -6,8 +6,9 @@ import { ApiError, ConnectionError, messageOf } from "../api/errors";
 import type { LiveEvent } from "../api/live";
 import type { components } from "../api/schema";
 import { say } from "../ui/say";
-import { useChange } from "./change";
+import { type Once, useChange } from "./change";
 import { setLastUndo } from "./lastUndo";
+import { rememberDone } from "./undo";
 import type { Library, Rarity } from "./library";
 import { useLive } from "./live";
 import { refresh } from "./refresh";
@@ -19,8 +20,25 @@ export type ScanSession = Schemas["ScanSessionOut"];
 /** One scanned card. */
 export type Item = Schemas["ScanItemOut"];
 
-/** This page, as the server knows it. New with every load, because the counting of placements starts again too. */
-export const DEVICE = newKey();
+/**
+ * This tab, as the server knows it: it holds the camera, and "Undo" takes back only what it did. A reload keeps it, or
+ * the page would be locked out of its own camera. It is written down only while the page is away: a tab that was
+ * duplicated is another one.
+ */
+export const DEVICE = tabId("openyugi.scan-device");
+function tabId(name: string): string {
+  try {
+    const id = sessionStorage.getItem(name) ?? newKey();
+    sessionStorage.removeItem(name);
+    window.addEventListener("pagehide", () => sessionStorage.setItem(name, id));
+    window.addEventListener("pageshow", () => sessionStorage.removeItem(name));
+    return id;
+  } catch {
+    return newKey(); // no storage in this browser, or no browser
+  }
+}
+/** Goes with every change, so that the step belongs to this tab: `{ body, headers: mine(once) }`. */
+export const mine = (once?: Once) => ({ ...once, "X-Device-Id": DEVICE });
 
 export const sessionQuery = queryOptions({
   queryKey: ["scan", "session"],
@@ -63,7 +81,7 @@ export function useScanNews(listener: (event: LiveEvent) => void = () => undefin
 /** Takes one step of the list back. It is named by its id, because another card may have been scanned since. */
 export async function takeBack(client: QueryClient, id: string, done = "Undone", key = newKey()): Promise<void> {
   try {
-    await take(api.POST("/api/v1/scan/session/undo", { body: { id }, headers: { "Idempotency-Key": key } }));
+    await take(api.POST("/api/v1/scan/session/undo", { body: { id }, headers: mine({ "Idempotency-Key": key }) }));
     say(done);
   } catch (error) {
     if (error instanceof ApiError && error.code === "already_done") say(done);
@@ -81,11 +99,34 @@ export function sayStep(client: QueryClient, text: string, id: string | null | u
   say(text, { undo });
 }
 
+/**
+ * "Undo" of a page: the last thing that was done on it and on this device, a save included. If that cannot be taken
+ * back, it is not something older instead: `why` says what is in the way.
+ */
+export function useUndoHere(session: ScanSession | undefined, page: "scan" | "review", before?: () => void): { undo: (() => void) | undefined; tip: string | undefined } {
+  const client = useQueryClient();
+  const step = session?.undo.find(({ scope }) => scope === page);
+  if (!step) return { undo: undefined, tip: undefined };
+  const { id, operation_id: save, summary, possible, reason } = step;
+  return {
+    tip: possible ? summary : `${summary}. ${reason}`,
+    undo: () => {
+      before?.();
+      if (save) rememberDone(client, [save])();
+      else if (possible) void takeBack(client, id, `Undone: ${summary}`);
+      else say(`${summary}: cannot be undone. ${reason}`, { bad: true });
+    },
+  };
+}
+
+/** "mixed": every card is asked about on its own. "ask": nothing is said yet. */
+export type EditionSaid = boolean | "mixed" | "ask";
+export const editionSaid = (said: EditionSaid) => ({ first_edition: typeof said === "boolean" ? said : null, mixed_editions: said === "mixed" });
 /** The edition is one question for the whole session: the answer also counts for the cards that wait and for the next ones. */
 export function useEditionForAll() {
   const client = useQueryClient();
   return useChange({
-    send: (first: boolean, once) => take(api.PATCH("/api/v1/scan/session", { params: { query: { device_id: DEVICE } }, body: { same_for_all: { first_edition: first } }, headers: once })),
+    send: (said: EditionSaid, once) => take(api.PATCH("/api/v1/scan/session", { params: { query: { device_id: DEVICE } }, body: { same_for_all: editionSaid(said) }, headers: mine(once) })),
     refreshes: ["scan", "review"],
     onSaved: (session) => sayAnswered(client, session),
   });
