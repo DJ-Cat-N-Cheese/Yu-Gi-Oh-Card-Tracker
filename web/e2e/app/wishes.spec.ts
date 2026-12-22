@@ -8,7 +8,8 @@ const cards = (page: Page) => page.locator("#content").getByRole("link");
 
 test("a tile opens its page and back, with Tab reaching Back and nothing of the list", async ({ page, browserName }) => {
   const errors: string[] = [];
-  page.on("pageerror", (error) => errors.push(error.message));
+  // WebKit reports it when a list measures itself once more in the next frame. Nothing is lost or seen.
+  page.on("pageerror", ({ message }) => message.startsWith("ResizeObserver loop completed") || errors.push(message));
   await ownCollection(page, "Grows", [DRAGON]);
   await openSignedIn(page, "/cards");
   const tile = cards(page).first();
