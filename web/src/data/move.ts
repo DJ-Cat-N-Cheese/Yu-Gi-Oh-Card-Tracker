@@ -125,6 +125,8 @@ export function useMove() {
     const now = client.setQueryData<Collection>(collectionKey(file), next)!; // not `next` itself: equal parts are kept
     shown.current = { before: shown.current?.now === before ? shown.current.before : before, now };
   };
+  /** Somebody else may have changed the collection meanwhile; then only loading it takes a refused move back for certain. */
+  const isRefused = useRef(false);
   const hide = (file: string) => {
     const old = shown.current;
     shown.current = undefined;
@@ -133,10 +135,16 @@ export function useMove() {
   const { add, ...change } = useBatches({
     answered: hide,
     settled: (left, { file }, isSaved) => {
-      if (!isSaved) hide(file);
+      if (!isSaved) {
+        hide(file);
+        isRefused.current = true;
+      }
       const own = left.filter(({ batch }) => batch.file === file);
       for (const { batch, done } of own) show(file, wheres.current.get(batch)!.slice(done), done === 0 ? batch.newStorage : undefined);
-      if (!isSaved && own.length === 0) void reload(client, { queryKey: collectionKey(file) });
+      if (isRefused.current && own.length === 0) {
+        isRefused.current = false;
+        void reload(client, { queryKey: collectionKey(file) });
+      }
     },
   });
   const place = (library: Library, places: readonly Place[], text?: string, make?: Move["make"]) => {
