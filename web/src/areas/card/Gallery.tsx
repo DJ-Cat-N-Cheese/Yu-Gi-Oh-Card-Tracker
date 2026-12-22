@@ -55,7 +55,7 @@ function fromCatalog(library: Library, card: number): CardPictures {
 function Pictures({ library, card, file, chosen, onPrinting, beside }: GalleryProps & { chosen: ExactPrinting | undefined }) {
   const { cards } = library;
   const name = cards.name[card]!;
-  const { data, isError, refetch, arrived } = useCardPictures(cards.id[card]!);
+  const { data, isError, refetch, arrived, isLate } = useCardPictures(cards.id[card]!);
   const pictures = data ?? fromCatalog(library, card);
   const shown = gallery(pictures, chosen);
   const [picked, setPicked] = useState<string>();
@@ -85,9 +85,12 @@ function Pictures({ library, card, file, chosen, onPrinting, beside }: GalleryPr
         </div>
       </figure>
 
-      {chosen && strip.length > 1 ? <p className="card-gallery-of">Pictures of <PrintingWords library={library} printing={chosen} /></p> : null}
-      <Strip library={library} pictures={strip} scans={pictures.scans} active={artwork === undefined ? pictureId(active) : undefined} named={!chosen} onPick={pick} />
-      {isError && !data && <p className="small card-gallery-failed">Your scans could not be loaded. <Button small onClick={() => void refetch()}>Try again</Button></p>}
+      <div className={isLate ? "card-gallery-late" : "card-gallery-more"}>
+        {chosen && strip.length > 1 ? <p className="card-gallery-of">Pictures of <PrintingWords library={library} printing={chosen} /></p> : null}
+        <Strip library={library} pictures={strip} scans={pictures.scans} active={artwork === undefined ? pictureId(active) : undefined} named={!chosen} onPick={pick} />
+        {isLate && !data && !isError && <p className="small">Your scans are still loading.</p>}
+        {isError && !data && <p className="small card-gallery-failed">Your scans could not be loaded. <Button small onClick={() => void refetch()}>Try again</Button></p>}
+      </div>
       {pictures.open_scans > 0 && (
         <p className="small"><Link to="/review">{pictures.open_scans === 1 ? "1 scan waits" : `${pictures.open_scans} scans wait`} in Review</Link> for its printing.</p>
       )}
