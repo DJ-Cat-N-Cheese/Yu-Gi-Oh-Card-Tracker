@@ -1,0 +1,488 @@
+"""Links of scans to copies: they move only if it is certain, and nothing they do holds up a save.
+
+The names of the points are those of the review (`G1-R1-..`)."""
+
+import json
+import os
+import threading
+import time
+
+import pytest
+
+from src.api import common
+from src.core import stack_origin
+from src.core.audit import audit
+from src.core.models import Collection, CollectionCard, CollectionVariant, StorageDefinition
+from src.services import backup_service, card_scans as module, scan_journal
+from src.services.card_scans import CardScans, ScanError
+from src.services.collection_editor import CollectionEditor
+from src.services.collection_operations import edit_entry, move_entry
+from tests.api_coverage_helpers import CARDS, client, env, history  # noqa: F401
+from tests.test_card_scans import (FILE, age, change, entry, key_of, later, match, move, old, picture, ref, rows, start,  # noqa: F401
+                                   store, undo)
+
+PRINTING = {"variant_id": "v", "set_code": "LOB-001", "rarity": "Ultra Rare", "language": "EN", "first_edition": False,
+            "image_id": 1}
+OTHER = {**PRINTING, "variant_id": "w", "set_code": "SDK-001", "rarity": "Common"}
+BATCH = f"/api/v1/collections/{FILE}"
+
+
+def at(place, **fields):
+    return {"card_id": 1, "variant_id": "v", "condition": "Near Mint", "language": "EN", "first_edition": False,
+            "storage_location": place, **fields}
+
+
+def buy(quantity=1, place="Box", condition="Near Mint"):
+    return lambda c: CollectionEditor.apply_change(
+        c, CARDS[0], "LOB-001", "Ultra Rare", "EN", quantity, condition, False, image_id=1, variant_id="v", mode="ADD",
+        storage_location=place)
+
+
+@pytest.fixture
+def scans(store, start):  # noqa: F811
+    """A scan for each of these stacks."""
+    def make(*entries):
+        return [store.add(picture(), 1, link={"file": FILE, "key": key}) for key in start(*entries)]
+    return make
+
+
+def both_printings(pm):
+    pm.save_collection(Collection(name="n", storage_definitions=[StorageDefinition(name=n) for n in ("Box", "Shelf")], cards=[
+        CollectionCard(card_id=1, name="Blue-Eyes White Dragon", variants=[
+            CollectionVariant(variant_id="v", set_code="LOB-001", rarity="Ultra Rare", image_id=1, entries=[entry(1)]),
+            CollectionVariant(variant_id="w", set_code="SDK-001", rarity="Common", image_id=1, entries=[entry(1)])])]), FILE)
+    return rows(pm)
+
+
+# --------------------------------------------------------------------------- 01: several changes in one save
+
+
+def test_01_a_chain_in_one_batch_moves_each_scan_with_its_own_copy(client, store, scans):  # noqa: F811
+    box, shelf = scans(entry(1), entry(1, "Shelf"))
+    answer = client.post(f"{BATCH}/batch", json={"operations": [
+        {"op": "move", "entry": at("Shelf"), "to_storage": "Binder", "quantity": 1},
+        {"op": "move", "entry": at("Box"), "to_storage": "Shelf", "quantity": 1}]})
+    assert answer.status_code == 200
+    assert "|Shelf|" in key_of(store, box) and "|Binder|" in key_of(store, shelf)
+
+
+@pytest.mark.parametrize("bought", [{"set_code": "SDK-001", "rarity": "Common", "condition": "Played", "language": "DE"},
+                                    {"set_code": "LOB-001", "rarity": "Ultra Rare", "condition": "Near Mint", "language": "EN"}])
+def test_01_a_trade_is_not_a_move_even_if_the_new_card_looks_the_same(client, store, scans, bought):  # noqa: F811
+    [box] = scans(entry(1))
+    answer = client.post(f"{BATCH}/batch", json={"operations": [
+        {"op": "remove", "entry": at("Box")},
+        {"op": "add", "card_id": 1, "quantity": 1, "storage_location": "Shelf", "image_id": 1, **bought}]})
+    assert answer.status_code == 200
+    assert store.get(box["scan_id"])["link"]["gone_at"]
+
+
+def test_01_sold_and_bought_again_in_the_same_place_is_another_copy(store, scans, env):  # noqa: F811
+    [box] = scans(entry(1))
+
+    def swap(collection):
+        edit_entry(collection, ref(), {"quantity": 0})
+        buy()(collection)
+    change(env.pm, swap)
+    assert key_of(store, box) is None
+
+
+def test_01_a_changed_copy_of_an_old_page_is_not_guessed(store, scans, env):  # noqa: F811
+    """Both the page and somebody else changed this card: the merged file does not say which copy is which."""
+    [box] = scans(entry(1))
+    page = env.pm.load_collection(FILE)
+    move(1)(page)
+    change(env.pm, buy(1, "Shelf"))
+    env.pm.save_collection(page, FILE)
+    assert key_of(store, box) is None
+
+
+def test_01_a_page_that_was_edited_while_it_was_saved_keeps_its_links(store, scans, env):  # noqa: F811
+    [box] = scans(entry(1))
+    page = env.pm.load_collection(FILE)
+    move(1)(page)
+    frozen = page.working_copy()
+    move(1, "Shelf", "Binder")(page)  # typed while the copy is written
+    env.pm.save_collection(frozen, FILE)
+    page.adopt_base(frozen)
+    env.pm.save_collection(page, FILE)
+    assert "|Binder|" in key_of(store, box)
+
+
+def test_01_marks_are_never_written_to_a_file(scans, env):  # noqa: F811
+    scans(entry(1))
+    change(env.pm, move(1))
+    assert "_marks" not in (env.tmp / "collections" / FILE).read_text()
+
+
+# --------------------------------------------------------------------------- 02: undo
+
+
+def test_02_undo_leaves_what_a_person_linked_since(store, scans, env):  # noqa: F811
+    box, _ = scans(entry(1), entry(1, "Binder", condition="Played"))
+    change(env.pm, move(1))
+    printed = next(key for key in rows(env.pm) if "Shelf" in key)
+    assert key_of(store, box) == printed
+    other = env.pm.load_collection(FILE)
+    buy(1, "Attic", "Near Mint")(other)
+    env.pm.save_collection(other, FILE)  # not in the changelog
+    attic = next(key for key in rows(env.pm) if "Attic" in key)
+    store.link(box["scan_id"], FILE, attic)
+    undo(env.pm)
+    assert key_of(store, box) == attic
+
+
+def test_02_undo_does_not_join_a_scan_with_another_printing(store, env):  # noqa: F811
+    lob, sdk = both_printings(env.pm)
+    scan = store.add(picture(), 1, link={"file": FILE, "key": lob})
+    change(env.pm, move(1))
+    store.assign(scan["scan_id"], 1, OTHER)
+    assert key_of(store, scan) == sdk
+    undo(env.pm)
+    assert store.get(scan["scan_id"])["printing"]["set_code"] == "SDK-001" and key_of(store, scan) == sdk
+
+
+def test_02_undo_puts_back_only_what_this_change_did(client, store, scans, env):  # noqa: F811
+    box, shelf = scans(entry(1), entry(1, "Shelf"))
+    for name, new in (("Box", "Old box"), ("Shelf", "Box")):  # writes no line for undo
+        assert client.patch(f"{BATCH}/storage/{name}", json={"name": new}).status_code == 200
+    change(env.pm, lambda c: edit_entry(c, ref("Box"), {"quantity": 2}))
+    undo(env.pm)
+    assert "|Old box|" in key_of(store, box) and "|Box|" in key_of(store, shelf)
+
+
+# --------------------------------------------------------------------------- 04: a save never waits
+
+
+@pytest.mark.parametrize("what", ["link", "add", "assign", "job"])
+def test_04_a_save_does_not_wait_for_slow_scans(store, scans, old, env, monkeypatch, what):  # noqa: F811
+    [scan] = scans(entry(1))
+    change(env.pm, move(1))
+    [key] = rows(env.pm)
+    inside, go_on = threading.Event(), threading.Event()
+    real = CardScans._store
+
+    def slow(self, *args, **kwargs):
+        inside.set()
+        go_on.wait(10)
+        return real(self, *args, **kwargs)
+    monkeypatch.setattr(CardScans, "_store", slow)
+    act = {"link": lambda: store.link(scan["scan_id"], FILE, key), "assign": lambda: store.assign(scan["scan_id"], 1, PRINTING),
+           "add": lambda: store.add(picture(), 1, link={"file": FILE, "key": key}), "job": lambda: store.save(old(), match(), 1)}[what]
+    thread = threading.Thread(target=act)
+    thread.start()
+    try:
+        assert inside.wait(5)
+        saved = threading.Event()
+        saver = threading.Thread(target=lambda: (change(env.pm, move(1, "Shelf", "Binder")), saved.set()))
+        saver.start()
+        assert saved.wait(5), "the save waited for the scans"
+    finally:
+        go_on.set()
+        thread.join()
+    monkeypatch.undo()
+    assert "|Binder|" in key_of(store, scan)
+
+
+def test_04_many_waiting_saves_write_each_record_once(store, start, env, monkeypatch):  # noqa: F811
+    [key] = start(entry(5))
+    scans = [store.add(picture(size=(60, 88)), 1, link={"file": FILE, "key": key}) for _ in range(10)]
+    for number in range(20):
+        change(env.pm, move(5, *(("Box", "Shelf") if number % 2 == 0 else ("Shelf", "Box"))))
+    change(env.pm, move(5))
+    env.pm.rename_collection(FILE, "other.json")
+    written, read = [], []
+    real, load = env.pm._atomic_write_text, CardScans._load_folder
+    monkeypatch.setattr(env.pm, "_atomic_write_text", lambda path, write: (written.append(path), real(path, write))[1])
+    monkeypatch.setattr(CardScans, "_load_folder", staticmethod(lambda folder: (read.append(folder), load(folder))[1]))
+    store.all()
+    records = [path for path in written if f"{os.sep}cards{os.sep}" in path]
+    assert len(records) == len(set(records)) == 10
+    monkeypatch.undo()
+    assert all(store.get(scan["scan_id"])["link"] == {"file": "other.json", "key": key.replace("|Box|", "|Shelf|"), "gone_at": None}
+               for scan in scans)
+
+
+# --------------------------------------------------------------------------- 06: removing for good
+
+
+def test_06_a_wrong_clock_removes_nothing(store, env, monkeypatch):  # noqa: F811
+    scan = store.add(picture(), 1)
+    store.delete(scan["scan_id"])
+    real = module.datetime
+
+    class Later(real):
+        @classmethod
+        def now(cls, tz=None):
+            return real.now(tz) + module.timedelta(days=3650)
+    monkeypatch.setattr(module, "datetime", Later)
+    store.all()
+    later(store, 5)
+    store.all()
+    monkeypatch.undo()
+    later(store, 2)
+    assert [one["scan_id"] for one in store.all(deleted=True)] == [scan["scan_id"]]
+    later(store, 30)  # and the first sight is forgotten
+    assert len(store.all(deleted=True)) == 1 and store.get(scan["scan_id"])["due"] is None
+
+
+def test_06_a_record_that_changed_on_the_disk_is_not_removed(store, env):  # noqa: F811
+    scan = store.add(picture(), 1)
+    store.delete(scan["scan_id"])
+    path = age(env, scan, 31)
+    store.all()
+    record = json.loads(path.read_text())
+    path.write_text(json.dumps({**record, "deleted_at": None, "due": None}))  # the folder looks the same
+    later(store, 25)
+    store.all()
+    assert path.exists()
+
+
+def test_06_a_day_of_running_counts_over_restarts(store, env):  # noqa: F811
+    scan = store.add(picture(), 1)
+    store.delete(scan["scan_id"])
+    path = age(env, scan, 31)
+    store.all()
+    for hours in (10, 10):
+        later(store, hours)
+        store.all()
+        module._last_purge.clear()  # the app starts again
+        store.all()
+        assert path.exists()
+    later(store, 5)
+    store.all()
+    assert not path.exists()
+
+
+# --------------------------------------------------------------------------- 07: damaged records
+
+
+@pytest.mark.parametrize("bad", ["missing", "oops"])
+@pytest.mark.parametrize("field", ["superseded", "deleted_at", "captured_at", "followed", "link", "trail", "source_file", "printing",
+                                   "redo", "due"])
+def test_07_a_damaged_record_is_left_out_counted_and_kept(client, store, env, field, bad):  # noqa: F811
+    good, scan = store.add(picture(), 1), store.add(picture(), 1)
+    path = env.tmp / "scans" / "cards" / scan["scan_id"][:2] / f"{scan['scan_id']}.json"
+    record = json.loads(path.read_text())
+    if bad == "missing":
+        del record[field]
+    else:
+        record[field] = "oops"
+    path.write_text(json.dumps(record))
+    module._folders.clear()
+    module._last_purge.clear()
+    module._links_checked.clear()
+    shown = [one["scan_id"] for one in store.all()]
+    assert good["scan_id"] in shown and json.loads(path.read_text()) == record
+    fine = bad == "missing" and field in ("redo", "due") or bad == "oops" and field in ("captured_at", "followed", "source_file")
+    assert (scan["scan_id"] in shown) == fine
+    assert store.damaged() == ([] if fine else [scan["scan_id"]])
+    overview = client.get("/api/v1/card-pictures").json()
+    assert overview["damaged_scans"] == (0 if fine else 1)
+
+
+@pytest.mark.parametrize("line", ["[]", '{"at": 1}', '"x"', "null", '{"half'])
+def test_07_a_damaged_line_does_not_stop_the_others(store, scans, env, line):  # noqa: F811
+    [box] = scans(entry(1))
+    change(env.pm, move(1))
+    journal = env.tmp / "scans" / scan_journal.JOURNAL
+    journal.write_text(line + "\n" + journal.read_text())
+    assert "|Shelf|" in key_of(store, box) and not scan_journal.is_waiting(store.folder)
+
+
+# --------------------------------------------------------------------------- 08: a line is missing
+
+
+def test_08_after_a_lost_line_a_link_is_loosened_if_the_copy_is_not_the_only_one(store, scans, env, monkeypatch):  # noqa: F811
+    [box] = scans(entry(1))
+    real = open
+
+    def full(path, *args, **kwargs):
+        if str(path).endswith(scan_journal.JOURNAL):
+            raise OSError(28, "No space left on device")
+        return real(path, *args, **kwargs)
+    monkeypatch.setattr(scan_journal, "open", full, raising=False)
+    change(env.pm, move(1))
+    monkeypatch.undo()
+    scan_journal._unwritten.clear()  # the app starts again
+    change(env.pm, buy())
+    kept = store.get(box["scan_id"])
+    assert kept["link"] is None and kept["link_unclear"] and kept["printing"]
+    change(env.pm, buy(1, "Binder"))  # and from here on it goes on as before
+    assert store.link(box["scan_id"], FILE, rows(env.pm)[0])["link_unclear"] is False
+
+
+def test_08_after_a_lost_line_the_only_copy_keeps_its_scan(store, scans, env, monkeypatch):  # noqa: F811
+    [box] = scans(entry(2))
+    monkeypatch.setattr(scan_journal, "_note", lambda *args, **more: None)
+    change(env.pm, lambda c: edit_entry(c, ref(), {"quantity": 1}))
+    monkeypatch.undo()
+    change(env.pm, lambda c: edit_entry(c, ref(), {"quantity": 3}))
+    assert key_of(store, box) == rows(env.pm)[0]
+
+
+def test_08_the_clock_does_not_matter(store, scans, env, monkeypatch):  # noqa: F811
+    [box] = scans(entry(1))
+    real = time.time
+    monkeypatch.setattr(time, "time", lambda: real() + 3600)
+    change(env.pm, move(1))
+    assert "|Shelf|" in key_of(store, box)
+    monkeypatch.setattr(time, "time", real)
+    change(env.pm, move(1, "Shelf", "Binder"))
+    change(env.pm, buy(1, "Shelf"))
+    assert "|Binder|" in key_of(store, box)
+
+
+def test_08_a_file_replaced_while_the_app_runs_is_noticed_when_linking(store, scans, env):  # noqa: F811
+    [box] = scans(entry(1))
+    path = env.tmp / "collections" / FILE
+    path.write_text(path.read_text().replace('"Box"', '"Attic"'))
+    [key] = rows(env.pm)
+    assert store.link(box["scan_id"], FILE, key)["link"]["key"] == key
+    change(env.pm, lambda c: edit_entry(c, ref("Attic"), {"condition": "Played"}))
+    assert "Played" in key_of(store, box)
+
+
+# --------------------------------------------------------------------------- 09 to 13, 16
+
+
+def test_09_no_artwork_named_is_the_main_one(store, old, env):  # noqa: F811
+    env.pm.save_collection(Collection(name="n", cards=[CollectionCard(card_id=1, name="B", variants=[CollectionVariant(
+        variant_id="v", set_code="LOB-001", rarity="Ultra Rare", image_id=None, entries=[entry(1)])])]), FILE)
+    [key] = rows(env.pm)
+    scan = store.add(picture(), 1, printing=PRINTING)
+    assert store.link(scan["scan_id"], FILE, key)["link"]["key"] == key
+    store.save(old(), match(), 1)
+    assert [one["link"]["key"] for one in store.all()] == [key, key]
+    with pytest.raises(ScanError):
+        store.link(store.add(picture(), 1, printing={**PRINTING, "image_id": 1001})["scan_id"], FILE, key)
+
+
+@pytest.mark.parametrize("more, reason", [
+    ({"printing": {**PRINTING, "set_code": "LOB-DE001"}}, "contradiction"),
+    ({"printing": {**PRINTING, "language": "Klingon"}}, "contradiction"),
+    ({"printing": OTHER, "link": True}, "other_printing"),
+])
+def test_10_a_scan_of_a_session_is_kept_to_be_checked(store, start, more, reason):  # noqa: F811
+    [key] = start(entry(1))
+    scan = store.add(picture(), 1, **{**more, **({"link": {"file": FILE, "key": key}} if "link" in more else {})})
+    assert (scan["state"], scan["reasons"], scan["link"]) == ("open", [reason], None)
+    assert scan["read"]["set_code"] == more["printing"]["set_code"] and store.picture(scan["scan_id"])
+    assert store.assign(scan["scan_id"], 1, PRINTING)["reasons"] == []
+
+
+def test_10_a_scan_whose_copy_is_gone_already_is_kept_with_its_printing(store, start):  # noqa: F811
+    start(entry(1))
+    scan = store.add(picture(), 1, printing=PRINTING, link={"file": FILE, "key": "gone"})
+    assert scan["state"] == "assigned" and scan["link"] is None
+
+
+def test_11_undoing_a_run_takes_back_the_scans_whose_copies_moved_and_names_the_rest(client, store, start, old, env):  # noqa: F811
+    start(entry(1))
+    with audit.batch() as run:
+        for number, color in enumerate(("red", "blue", "green")):
+            store.save(old(f"1({number}).jpg", color), match(), 1)
+    change(env.pm, move(1))
+    by_hand = store.all()[0]["scan_id"]
+    store.assign(by_hand, 1, {**PRINTING, "rarity": "Common"})
+    answer = client.post("/api/v1/card-scans/undo", json={"correlation_id": run}).json()
+    assert answer["total"] == 2 and [one["scan_id"] for one in answer["left"]] == [by_hand] and answer["left"][0]["reason"]
+    assert store.get(by_hand)["printing"]["rarity"] == "Common"
+    assert {one["state"] for one in store.all() if one["scan_id"] != by_hand} == {"open"}
+
+
+def test_11_an_undone_link_goes_back_to_where_its_copy_is_by_now(store, scans, env):  # noqa: F811
+    box, played = scans(entry(1), entry(1, "Binder", condition="Played"))
+    with audit.batch() as by_hand:
+        store.link(box["scan_id"], FILE, store.get(played["scan_id"])["link"]["key"], other_printing=True)
+    change(env.pm, move(1))
+    store.undo(by_hand)
+    assert "|Shelf|" in key_of(store, box)
+
+
+def test_12_the_job_reads_each_collection_once(store, start, old, env, monkeypatch):  # noqa: F811
+    for name in (FILE, "b.json", "c.json"):
+        start(entry(1), file=name)
+    module._collections.clear()
+    loads, real = [], env.pm.load_collection
+    monkeypatch.setattr(env.pm, "load_collection", lambda name: (loads.append(name), real(name))[1])
+    for number in range(5):
+        store.save(old(f"1({number}).jpg", ("red", "blue", "green", "white", "black")[number]), match(), 1)
+    assert sorted(loads) == ["b.json", "c.json", FILE]
+    assert len(store.all()) == 5 and all(one["link"] is None for one in store.all())
+
+
+def test_13_the_first_picture_comes_back_and_the_persons_word_still_holds(store, old):  # noqa: F811
+    first = old()
+    store.save(first, match("open"), 1)
+    scan_id = store.all()[0]["scan_id"]
+    store.assign(scan_id, 1, {**PRINTING, "rarity": "Common"})
+    store.save(old(color="blue"), match("open"), 1)
+    assert [one["scan_id"] for one in store.all()] != [scan_id]
+    store.save(old(), match(), 1)
+    [shown] = store.all()
+    assert (shown["scan_id"], shown["printing"]["rarity"], shown["decided_by"]) == (scan_id, "Common", "person")
+    assert store.settled(first, 9)
+
+
+def test_16_waiting_lines_look_through_the_folders_once(store, scans, env, monkeypatch):  # noqa: F811
+    scans(entry(1))
+    reads, real = [], module._checked
+
+    for number in range(50):
+        change(env.pm, move(1, *(("Box", "Shelf") if number % 2 == 0 else ("Shelf", "Box"))))
+    looked, load = [], CardScans._store_now
+    monkeypatch.setattr(module, "_checked", lambda *args: (reads.append(1), real(*args))[1])
+    monkeypatch.setattr(CardScans, "_store_now", lambda self: (looked.append(1), load(self))[1])
+    store.all()
+    assert len(looked) < 10 and len(reads) <= 1
+
+
+# --------------------------------------------------------------------------- undoing a saved session, restoring
+
+
+def test_hiding_the_scans_of_an_undone_saving(store, scans, env):  # noqa: F811
+    [kept] = scans(entry(1))
+    deleted = store.delete(store.add(picture(), 1)["scan_id"])
+    store.assign(kept["scan_id"], 1, {**PRINTING, "rarity": "Common"})
+    change(env.pm, lambda c: edit_entry(c, ref(), {"quantity": 0}))
+    ids = [kept["scan_id"], deleted["scan_id"], "ab" * 16]
+    assert [one["scan_id"] for one in store.hide(ids)] == [kept["scan_id"]]
+    assert store.hide(ids) == [] and store.all() == []
+    assert [one["scan_id"] for one in store.all(deleted=True)] == [deleted["scan_id"]]  # a person did that
+    assert store.get(kept["scan_id"])["deleted_at"] is None
+    assert store.bring_back(kept["scan_id"])["printing"]["rarity"] == "Common" and len(store.all()) == 1
+
+
+@pytest.mark.parametrize("collection_is_there", [True, False])
+def test_restoring_into_a_folder_with_waiting_lines_links_nothing_wrongly(store, scans, env, collection_is_there):  # noqa: F811
+    [box] = scans(entry(1))
+    change(env.pm, move(1))  # its line waits in the backup
+    bundle = str(env.tmp.parent / f"{env.tmp.name}-merge.zip")
+    backup_service.export_bundle(bundle, str(env.tmp))
+    assert "|Shelf|" in key_of(store, box)
+    change(env.pm, move(1, "Shelf", "Binder"))
+    change(env.pm, buy(1, "Shelf"))
+    if not collection_is_there:
+        (env.tmp / "collections" / FILE).unlink()
+    backup_service.restore_bundle(bundle, str(env.tmp), mode="merge")
+    for kept in (module._folders, module._links_checked, module._collections, scan_journal._unwritten):
+        kept.clear()  # the app starts again after a restore
+    link = store.get(box["scan_id"])["link"]
+    if collection_is_there:
+        assert link is None or "|Binder|" in link["key"]
+    else:
+        assert link is None or link["gone_at"] or link["key"] in rows(env.pm)
+
+
+def test_every_change_of_a_page_is_told_from_its_marks():
+    collection = Collection(name="n", storage_definitions=[StorageDefinition(name=n) for n in ("Box", "Shelf")], cards=[CollectionCard(
+        card_id=1, name="B", variants=[CollectionVariant(variant_id="v", set_code="LOB-001", rarity="Ultra Rare", image_id=1,
+                                                         entries=[entry(3), entry(1, "Shelf")])])])
+    stack_origin.remember(collection)
+    copy = collection.working_copy()
+    assert copy._stack_keys == collection._stack_keys
+    assert [one._marks for one in copy.cards[0].variants[0].entries] == [one._marks for one in collection.cards[0].variants[0].entries]
+    move_entry(copy, CARDS[0], ref(), "Shelf", 3)
+    [merged] = copy.cards[0].variants[0].entries
+    assert len(merged._marks) == 2 and merged.quantity == 4

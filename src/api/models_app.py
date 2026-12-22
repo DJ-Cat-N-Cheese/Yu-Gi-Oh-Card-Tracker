@@ -42,6 +42,7 @@ class CatalogCards(BaseModel):
     types: List[str]
     kinds: List[str] = Field(..., description="Per type: monster, spell, trap, skill or token")
     category_sets: List[List[str]] = Field(..., description="Each combination of monster categories that occurs")
+    arrow_sets: List[List[str]] = Field(..., description="Each combination of link arrows that occurs: Top-Left, Top ...")
     races: List[str] = Field(..., description="Monster types (Dragon) and spell and trap types (Quick-Play)")
     attributes: List[str]
     archetypes: List[str]
@@ -54,6 +55,7 @@ class CatalogCards(BaseModel):
     archetype: List[Optional[int]]
     level: List[Optional[int]] = Field(..., description="Level or rank")
     link: List[Optional[int]]
+    arrows: List[Optional[int]] = Field(..., description="The combination of link arrows; null without")
     scale: List[Optional[int]]
     attack: List[Optional[int]] = Field(..., description="-1 stands for a question mark on the card")
     defense: List[Optional[int]]

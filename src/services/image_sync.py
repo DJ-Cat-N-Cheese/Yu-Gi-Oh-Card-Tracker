@@ -128,8 +128,11 @@ class AiohttpClient:
                   max_bytes: int = MAX_IMAGE_BYTES) -> HttpResponse:
         import aiohttp
 
+        from src.services.remote_picture import public_connector  # a card of one's own can name any address
+
         if self._session is None:
             self._session = aiohttp.ClientSession(
+                connector=public_connector(),
                 headers={"User-Agent": self.user_agent}, timeout=aiohttp.ClientTimeout(total=self.timeout))
         async with self._session.get(url, params=params, allow_redirects=True) as response:
             # read(n) returns what has arrived so far, not n bytes: read until the end or the cap.

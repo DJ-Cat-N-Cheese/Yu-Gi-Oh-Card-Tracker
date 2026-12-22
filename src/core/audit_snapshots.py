@@ -13,6 +13,7 @@ from typing import Any, Dict, Iterable, List, Mapping, Optional, Tuple
 
 from src.core.audit import audit, diff_mappings, flatten_document
 from src.core.stack_cost import Cost, cost_fields, cost_from
+from src.core.stack_origin import stack_key as _entry_key
 
 _ENTRY_DEFAULTS = {
     "condition": "Near Mint",
@@ -24,21 +25,6 @@ _ENTRY_DEFAULTS = {
 
 
 # --------------------------------------------------------------------------- collections
-
-
-def _entry_key(card_id: Any, variant_id: Any, entry: Mapping[str, Any]) -> str:
-    return "|".join(
-        str(part if part is not None else "")
-        for part in (
-            card_id,
-            variant_id,
-            entry.get("condition"),
-            entry.get("language"),
-            "1st" if entry.get("first_edition") else "unl",
-            entry.get("storage_location"),
-            entry.get("storage_position"),
-        )
-    )
 
 
 def collection_snapshot(collection: Any) -> Dict[str, Any]:

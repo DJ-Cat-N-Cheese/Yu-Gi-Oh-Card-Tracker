@@ -11104,6 +11104,939 @@
         }
       }
     },
+    "/api/v1/card-pictures": {
+      "get": {
+        "tags": [
+          "pictures"
+        ],
+        "summary": "Get Picture Overview",
+        "description": "What lists need: which printings have a real picture or own scans. Every other one has a neutral picture.",
+        "operationId": "get_picture_overview_api_v1_card_pictures_get",
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PictureOverview"
+                }
+              }
+            }
+          },
+          "4XX": {
+            "description": "The request was refused",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "5XX": {
+            "description": "The server failed",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ]
+      }
+    },
+    "/api/v1/card-pictures/{card_id}": {
+      "get": {
+        "tags": [
+          "pictures"
+        ],
+        "summary": "Get Card Pictures",
+        "description": "Every picture of one card. A scan whose printing is not certain is only counted, never shown as one.",
+        "operationId": "get_card_pictures_api_v1_card_pictures__card_id__get",
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "card_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "title": "Card Id"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CardPictures"
+                }
+              }
+            }
+          },
+          "4XX": {
+            "description": "The request was refused",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "5XX": {
+            "description": "The server failed",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/card-scans": {
+      "get": {
+        "tags": [
+          "pictures"
+        ],
+        "summary": "List Card Scans",
+        "description": "Own scans, newest first. ``state=open``: those whose printing somebody has to say. ``unclear=true``: those\nthat lost their copy, because nobody can say any more which one it is.",
+        "operationId": "list_card_scans_api_v1_card_scans_get",
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "card_id",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "integer"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Card Id"
+            }
+          },
+          {
+            "name": "state",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "enum": [
+                    "assigned",
+                    "open"
+                  ],
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "State"
+            }
+          },
+          {
+            "name": "set_code",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Set Code"
+            }
+          },
+          {
+            "name": "rarity",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Rarity"
+            }
+          },
+          {
+            "name": "language",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Language"
+            }
+          },
+          {
+            "name": "first_edition",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "boolean"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "First Edition"
+            }
+          },
+          {
+            "name": "image_id",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "integer"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Image Id"
+            }
+          },
+          {
+            "name": "file",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "File"
+            }
+          },
+          {
+            "name": "key",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Key"
+            }
+          },
+          {
+            "name": "unclear",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "boolean"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Unclear"
+            }
+          },
+          {
+            "name": "deleted",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "boolean",
+              "default": false,
+              "title": "Deleted"
+            }
+          },
+          {
+            "name": "limit",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "maximum": 500,
+              "minimum": 1,
+              "default": 50,
+              "title": "Limit"
+            }
+          },
+          {
+            "name": "offset",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "minimum": 0,
+              "default": 0,
+              "title": "Offset"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CardScanList"
+                }
+              }
+            }
+          },
+          "4XX": {
+            "description": "The request was refused",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "5XX": {
+            "description": "The server failed",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          }
+        }
+      },
+      "post": {
+        "tags": [
+          "pictures"
+        ],
+        "summary": "Add Card Scan",
+        "description": "Keep a picture of an own card. It is made smaller, and what the camera wrote into it is dropped.",
+        "operationId": "add_card_scan_api_v1_card_scans_post",
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "responses": {
+          "201": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CardScan"
+                }
+              }
+            }
+          },
+          "4XX": {
+            "description": "The request was refused",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "5XX": {
+            "description": "The server failed",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          }
+        },
+        "requestBody": {
+          "required": true,
+          "content": {
+            "multipart/form-data": {
+              "schema": {
+                "type": "object",
+                "required": [
+                  "picture",
+                  "card_id"
+                ],
+                "properties": {
+                  "picture": {
+                    "type": "string",
+                    "format": "binary"
+                  },
+                  "card_id": {
+                    "type": "integer"
+                  },
+                  "printing": {
+                    "type": "string",
+                    "description": "JSON of ScanPrinting. Without it the printing of the copy is taken"
+                  },
+                  "link": {
+                    "type": "string",
+                    "description": "JSON {file, key}: the copy it belongs to"
+                  },
+                  "captured_at": {
+                    "type": "string",
+                    "description": "UTC, for example 2026-12-01T10:00:00Z"
+                  },
+                  "quality": {
+                    "type": "string",
+                    "description": "ok or poor"
+                  },
+                  "quality_reason": {
+                    "type": "string",
+                    "description": "blurry, cut_off or too_bright"
+                  },
+                  "scan_id": {
+                    "type": "string",
+                    "description": "32 hex characters. The same one again adds nothing"
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/card-scans/{scan_id}/picture": {
+      "get": {
+        "tags": [
+          "pictures"
+        ],
+        "summary": "Get Card Scan Picture",
+        "operationId": "get_card_scan_picture_api_v1_card_scans__scan_id__picture_get",
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "scan_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "pattern": "^[0-9a-f]{32}$",
+              "title": "Scan Id"
+            }
+          },
+          {
+            "name": "size",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "enum": [
+                "small",
+                "full"
+              ],
+              "type": "string",
+              "default": "full",
+              "title": "Size"
+            }
+          },
+          {
+            "name": "download",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "boolean",
+              "default": false,
+              "title": "Download"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "image/jpeg": {},
+              "image/png": {},
+              "image/webp": {}
+            }
+          },
+          "4XX": {
+            "description": "The request was refused",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "5XX": {
+            "description": "The server failed",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/card-scans/{scan_id}/printing": {
+      "put": {
+        "tags": [
+          "pictures"
+        ],
+        "summary": "Set Scan Printing",
+        "description": "Say which exact printing a scan shows, or that it is not known. The scanner does not change it again.",
+        "operationId": "set_scan_printing_api_v1_card_scans__scan_id__printing_put",
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "scan_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "pattern": "^[0-9a-f]{32}$",
+              "title": "Scan Id"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ScanPrintingRequest"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CardScan"
+                }
+              }
+            }
+          },
+          "4XX": {
+            "description": "The request was refused",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "5XX": {
+            "description": "The server failed",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/card-scans/{scan_id}/link": {
+      "put": {
+        "tags": [
+          "pictures"
+        ],
+        "summary": "Set Scan Link",
+        "description": "Move a scan to a copy of the same printing, or to none. An open scan gets the printing of the copy, and with\n`other_printing` any scan of this card.",
+        "operationId": "set_scan_link_api_v1_card_scans__scan_id__link_put",
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "scan_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "pattern": "^[0-9a-f]{32}$",
+              "title": "Scan Id"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ScanLinkRequest"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CardScan"
+                }
+              }
+            }
+          },
+          "4XX": {
+            "description": "The request was refused",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "5XX": {
+            "description": "The server failed",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/card-scans/{scan_id}": {
+      "delete": {
+        "tags": [
+          "pictures"
+        ],
+        "summary": "Delete Card Scan",
+        "description": "Delete a scan. It can be brought back for 30 days, then it is removed for good. The copy stays. A picture of\nthe old scan page is only hidden, never removed.",
+        "operationId": "delete_card_scan_api_v1_card_scans__scan_id__delete",
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "scan_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "pattern": "^[0-9a-f]{32}$",
+              "title": "Scan Id"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CardScan"
+                }
+              }
+            }
+          },
+          "4XX": {
+            "description": "The request was refused",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "5XX": {
+            "description": "The server failed",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/card-scans/{scan_id}/bring-back": {
+      "post": {
+        "tags": [
+          "pictures"
+        ],
+        "summary": "Bring Back Card Scan",
+        "operationId": "bring_back_card_scan_api_v1_card_scans__scan_id__bring_back_post",
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "scan_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "pattern": "^[0-9a-f]{32}$",
+              "title": "Scan Id"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CardScan"
+                }
+              }
+            }
+          },
+          "4XX": {
+            "description": "The request was refused",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "5XX": {
+            "description": "The server failed",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/card-scans/undo": {
+      "post": {
+        "tags": [
+          "pictures"
+        ],
+        "summary": "Undo Scan Changes",
+        "description": "Take back what one operation changed on scans, for example a run that matched old ones. A scan that somebody\nchanged again since stays as it is and is named in `left`; that its copy moved does not count.",
+        "operationId": "undo_scan_changes_api_v1_card_scans_undo_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/src__api__models_pictures__ScanUndoRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CardScansUndone"
+                }
+              }
+            }
+          },
+          "4XX": {
+            "description": "The request was refused",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "5XX": {
+            "description": "The server failed",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ]
+      }
+    },
+    "/api/v1/db/cards/{card_id}/artworks": {
+      "post": {
+        "tags": [
+          "pictures"
+        ],
+        "summary": "Add Artwork",
+        "description": "Add an artwork from a file or a link (JPEG, PNG, WebP or GIF, at most 15 MB) and give it to a printing.",
+        "operationId": "add_artwork_api_v1_db_cards__card_id__artworks_post",
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "card_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "title": "Card Id"
+            }
+          }
+        ],
+        "responses": {
+          "201": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ArtworkAdded"
+                }
+              }
+            }
+          },
+          "4XX": {
+            "description": "The request was refused",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "5XX": {
+            "description": "The server failed",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          }
+        },
+        "requestBody": {
+          "required": true,
+          "content": {
+            "multipart/form-data": {
+              "schema": {
+                "type": "object",
+                "required": [
+                  "variant_id"
+                ],
+                "properties": {
+                  "variant_id": {
+                    "type": "string",
+                    "description": "The printing it belongs to"
+                  },
+                  "file": {
+                    "type": "string",
+                    "format": "binary",
+                    "description": "The picture; or `link`"
+                  },
+                  "link": {
+                    "type": "string",
+                    "description": "Address of the picture on the internet"
+                  },
+                  "large_file": {
+                    "type": "string",
+                    "format": "binary",
+                    "description": "Another one for the large view"
+                  },
+                  "large_link": {
+                    "type": "string"
+                  },
+                  "replace": {
+                    "type": "boolean",
+                    "description": "true: this printing gets the artwork. Otherwise it becomes a printing of its own, with the same code and rarity"
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/v1/prices/points": {
       "post": {
         "tags": [
@@ -13049,7 +13982,7 @@
           "content": {
             "application/json": {
               "schema": {
-                "$ref": "#/components/schemas/ScanUndoRequest"
+                "$ref": "#/components/schemas/src__api__models_scan__ScanUndoRequest"
               }
             }
           },
@@ -13515,7 +14448,7 @@
           "content": {
             "application/json": {
               "schema": {
-                "$ref": "#/components/schemas/ScanUndoRequest"
+                "$ref": "#/components/schemas/src__api__models_scan__ScanUndoRequest"
               }
             }
           },
@@ -18204,6 +19137,41 @@
         "type": "object",
         "title": "AppSettingsUpdate"
       },
+      "ArtworkAdded": {
+        "properties": {
+          "picture_id": {
+            "type": "integer",
+            "title": "Picture Id"
+          },
+          "variant_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Variant Id",
+            "description": "The printing that has the artwork now"
+          },
+          "set_code": {
+            "type": "string",
+            "title": "Set Code"
+          },
+          "rarity": {
+            "type": "string",
+            "title": "Rarity"
+          }
+        },
+        "type": "object",
+        "required": [
+          "picture_id",
+          "set_code",
+          "rarity"
+        ],
+        "title": "ArtworkAdded"
+      },
       "AssignInput": {
         "properties": {
           "cards": {
@@ -19810,6 +20778,312 @@
         "type": "object",
         "title": "CardListChoices"
       },
+      "CardPictures": {
+        "properties": {
+          "card_id": {
+            "type": "integer",
+            "title": "Card Id"
+          },
+          "catalog": {
+            "items": {
+              "$ref": "#/components/schemas/CatalogPicture"
+            },
+            "type": "array",
+            "title": "Catalog",
+            "description": "Every artwork, the main one first"
+          },
+          "real": {
+            "items": {
+              "$ref": "#/components/schemas/RealPicture"
+            },
+            "type": "array",
+            "title": "Real"
+          },
+          "confirmed": {
+            "items": {
+              "$ref": "#/components/schemas/ConfirmedArtwork"
+            },
+            "type": "array",
+            "title": "Confirmed"
+          },
+          "scans": {
+            "items": {
+              "$ref": "#/components/schemas/CardScan"
+            },
+            "type": "array",
+            "title": "Scans",
+            "description": "Newest first, only those with a certain printing"
+          },
+          "open_scans": {
+            "type": "integer",
+            "title": "Open Scans"
+          },
+          "deleted_scans": {
+            "items": {
+              "$ref": "#/components/schemas/CardScan"
+            },
+            "type": "array",
+            "title": "Deleted Scans",
+            "description": "Those that can still be brought back"
+          }
+        },
+        "type": "object",
+        "required": [
+          "card_id",
+          "catalog",
+          "real",
+          "confirmed",
+          "scans",
+          "open_scans",
+          "deleted_scans"
+        ],
+        "title": "CardPictures"
+      },
+      "CardScan": {
+        "properties": {
+          "scan_id": {
+            "type": "string",
+            "title": "Scan Id"
+          },
+          "card_id": {
+            "type": "integer",
+            "title": "Card Id"
+          },
+          "state": {
+            "type": "string",
+            "enum": [
+              "assigned",
+              "open"
+            ],
+            "title": "State",
+            "description": "open: its printing is not certain"
+          },
+          "printing": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/src__api__models_pictures__ScanPrinting"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "null: not known"
+          },
+          "link": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/ScanLink"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "link_unclear": {
+            "type": "boolean",
+            "title": "Link Unclear",
+            "description": "true: it was linked, but nobody can say any more to which copy it belongs. Offer to choose one",
+            "default": false
+          },
+          "source_file": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Source File",
+            "description": "Set for a picture of the old scan page. Such a file always stays; deleting only hides it"
+          },
+          "sha256": {
+            "type": "string",
+            "title": "Sha256",
+            "description": "Equal for doubles"
+          },
+          "captured_at": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Captured At"
+          },
+          "date_from": {
+            "anyOf": [
+              {
+                "type": "string",
+                "enum": [
+                  "scan",
+                  "file"
+                ]
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Date From",
+            "description": "file: only the date of the file is known"
+          },
+          "quality": {
+            "anyOf": [
+              {
+                "type": "string",
+                "enum": [
+                  "ok",
+                  "poor"
+                ]
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Quality",
+            "description": "null: not judged"
+          },
+          "quality_reason": {
+            "anyOf": [
+              {
+                "type": "string",
+                "enum": [
+                  "blurry",
+                  "cut_off",
+                  "too_bright"
+                ]
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Quality Reason"
+          },
+          "decided_by": {
+            "type": "string",
+            "enum": [
+              "scanner",
+              "person"
+            ],
+            "title": "Decided By"
+          },
+          "other_name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Other Name",
+            "description": "The card the picture seems to show instead"
+          },
+          "reasons": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Reasons",
+            "description": "Why it is open"
+          },
+          "suggestions": {
+            "items": {
+              "$ref": "#/components/schemas/ScanSuggestion"
+            },
+            "type": "array",
+            "title": "Suggestions",
+            "description": "The best first"
+          },
+          "deleted_at": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Deleted At"
+          },
+          "undo_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Undo Id",
+            "description": "`correlation_id` for `POST /card-scans/undo`, in the answer to a change"
+          }
+        },
+        "type": "object",
+        "required": [
+          "scan_id",
+          "card_id",
+          "state",
+          "sha256",
+          "decided_by",
+          "reasons",
+          "suggestions"
+        ],
+        "title": "CardScan"
+      },
+      "CardScanList": {
+        "properties": {
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/CardScan"
+            },
+            "type": "array",
+            "title": "Items"
+          },
+          "total": {
+            "type": "integer",
+            "title": "Total"
+          }
+        },
+        "type": "object",
+        "required": [
+          "items",
+          "total"
+        ],
+        "title": "CardScanList"
+      },
+      "CardScansUndone": {
+        "properties": {
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/CardScan"
+            },
+            "type": "array",
+            "title": "Items"
+          },
+          "total": {
+            "type": "integer",
+            "title": "Total"
+          },
+          "left": {
+            "items": {
+              "$ref": "#/components/schemas/ScanLeft"
+            },
+            "type": "array",
+            "title": "Left",
+            "description": "Scans of the same operation that were changed again since, and stay"
+          }
+        },
+        "type": "object",
+        "required": [
+          "items",
+          "total",
+          "left"
+        ],
+        "title": "CardScansUndone"
+      },
       "CardSearchHit": {
         "properties": {
           "card_id": {
@@ -20045,6 +21319,17 @@
             "title": "Category Sets",
             "description": "Each combination of monster categories that occurs"
           },
+          "arrow_sets": {
+            "items": {
+              "items": {
+                "type": "string"
+              },
+              "type": "array"
+            },
+            "type": "array",
+            "title": "Arrow Sets",
+            "description": "Each combination of link arrows that occurs: Top-Left, Top ..."
+          },
           "races": {
             "items": {
               "type": "string"
@@ -20166,6 +21451,21 @@
             "type": "array",
             "title": "Link"
           },
+          "arrows": {
+            "items": {
+              "anyOf": [
+                {
+                  "type": "integer"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "type": "array",
+            "title": "Arrows",
+            "description": "The combination of link arrows; null without"
+          },
           "scale": {
             "items": {
               "anyOf": [
@@ -20227,6 +21527,7 @@
           "types",
           "kinds",
           "category_sets",
+          "arrow_sets",
           "races",
           "attributes",
           "archetypes",
@@ -20239,12 +21540,78 @@
           "archetype",
           "level",
           "link",
+          "arrows",
           "scale",
           "attack",
           "defense",
           "images"
         ],
         "title": "CatalogCards"
+      },
+      "CatalogPicture": {
+        "properties": {
+          "picture_id": {
+            "type": "integer",
+            "title": "Picture Id"
+          },
+          "source": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Source",
+            "description": "ygoprodeck, ygoresources, yugipedia, or own for the owner's own file; null: not known"
+          },
+          "page": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Page",
+            "description": "Where it comes from"
+          },
+          "credit": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Credit"
+          },
+          "photo": {
+            "type": "boolean",
+            "title": "Photo",
+            "description": "true: a photo or scan of one printed card, not a neutral picture",
+            "default": false
+          },
+          "shows": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/ExactPrinting"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The printing on the photo; null: not known, or no photo"
+          }
+        },
+        "type": "object",
+        "required": [
+          "picture_id"
+        ],
+        "title": "CatalogPicture"
       },
       "CatalogPrices": {
         "properties": {
@@ -21831,6 +23198,47 @@
         ],
         "title": "CompactStorage"
       },
+      "ConfirmedArtwork": {
+        "properties": {
+          "card_id": {
+            "type": "integer",
+            "title": "Card Id"
+          },
+          "set_code": {
+            "type": "string",
+            "title": "Set Code"
+          },
+          "rarity": {
+            "type": "string",
+            "title": "Rarity"
+          },
+          "image_id": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Image Id"
+          },
+          "picture_id": {
+            "type": "integer",
+            "title": "Picture Id",
+            "description": "The picture to show instead of `image_id`"
+          }
+        },
+        "type": "object",
+        "required": [
+          "card_id",
+          "set_code",
+          "rarity",
+          "picture_id"
+        ],
+        "title": "ConfirmedArtwork",
+        "description": "A printing that shows another artwork than the catalog says."
+      },
       "ContentOut": {
         "properties": {
           "slot": {
@@ -23288,6 +24696,62 @@
           "at"
         ],
         "title": "EventOperation"
+      },
+      "ExactPrinting": {
+        "properties": {
+          "set_code": {
+            "type": "string",
+            "title": "Set Code",
+            "description": "With the letters of its region"
+          },
+          "rarity": {
+            "type": "string",
+            "title": "Rarity"
+          },
+          "language": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Language",
+            "description": "null: not known"
+          },
+          "first_edition": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "First Edition",
+            "description": "null: not known"
+          },
+          "image_id": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Image Id",
+            "description": "The artwork; null is the main one"
+          }
+        },
+        "type": "object",
+        "required": [
+          "set_code",
+          "rarity"
+        ],
+        "title": "ExactPrinting",
+        "description": "Everything two printings can differ in. Pictures are shown for a printing only if all of it is the same."
       },
       "ExchangeRate": {
         "properties": {
@@ -26683,6 +28147,60 @@
         ],
         "title": "PendingOperation"
       },
+      "PictureOverview": {
+        "properties": {
+          "real": {
+            "items": {
+              "$ref": "#/components/schemas/RealPicture"
+            },
+            "type": "array",
+            "title": "Real"
+          },
+          "confirmed": {
+            "items": {
+              "$ref": "#/components/schemas/ConfirmedArtwork"
+            },
+            "type": "array",
+            "title": "Confirmed"
+          },
+          "photos": {
+            "items": {
+              "type": "integer"
+            },
+            "type": "array",
+            "title": "Photos",
+            "description": "Pictures of the catalog that show one printed card. They stand for no other printing, also where the catalog names them as artwork"
+          },
+          "scans": {
+            "items": {
+              "$ref": "#/components/schemas/ScanCount"
+            },
+            "type": "array",
+            "title": "Scans"
+          },
+          "open_scans": {
+            "type": "integer",
+            "title": "Open Scans",
+            "description": "Own scans whose printing is not certain"
+          },
+          "damaged_scans": {
+            "type": "integer",
+            "title": "Damaged Scans",
+            "description": "Own scans whose record cannot be read. They are kept, but not shown",
+            "default": 0
+          }
+        },
+        "type": "object",
+        "required": [
+          "real",
+          "confirmed",
+          "photos",
+          "scans",
+          "open_scans"
+        ],
+        "title": "PictureOverview",
+        "description": "What lists need to know about pictures. A printing that is not named has a neutral picture and no scan."
+      },
       "PossibleDeletionsAction": {
         "properties": {
           "action": {
@@ -28126,6 +29644,72 @@
         ],
         "title": "RarityTerm"
       },
+      "RealPicture": {
+        "properties": {
+          "set_code": {
+            "type": "string",
+            "title": "Set Code",
+            "description": "With the letters of its region"
+          },
+          "rarity": {
+            "type": "string",
+            "title": "Rarity"
+          },
+          "language": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Language",
+            "description": "null: not known"
+          },
+          "first_edition": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "First Edition",
+            "description": "null: not known"
+          },
+          "image_id": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Image Id",
+            "description": "The artwork; null is the main one"
+          },
+          "card_id": {
+            "type": "integer",
+            "title": "Card Id"
+          },
+          "picture_id": {
+            "type": "integer",
+            "title": "Picture Id"
+          }
+        },
+        "type": "object",
+        "required": [
+          "set_code",
+          "rarity",
+          "card_id",
+          "picture_id"
+        ],
+        "title": "RealPicture",
+        "description": "A photo or scan of exactly this printing, from the catalog. Foil may show."
+      },
       "ReceiveInput": {
         "properties": {
           "lines": {
@@ -29364,7 +30948,7 @@
           },
           "choices": {
             "items": {
-              "$ref": "#/components/schemas/ScanPrinting"
+              "$ref": "#/components/schemas/src__api__models_scan__ScanPrinting"
             },
             "type": "array",
             "title": "Choices"
@@ -31237,6 +32821,77 @@
         ],
         "title": "ScanCommitResponse"
       },
+      "ScanCount": {
+        "properties": {
+          "set_code": {
+            "type": "string",
+            "title": "Set Code",
+            "description": "With the letters of its region"
+          },
+          "rarity": {
+            "type": "string",
+            "title": "Rarity"
+          },
+          "language": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Language",
+            "description": "null: not known"
+          },
+          "first_edition": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "First Edition",
+            "description": "null: not known"
+          },
+          "image_id": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Image Id",
+            "description": "The artwork; null is the main one"
+          },
+          "card_id": {
+            "type": "integer",
+            "title": "Card Id"
+          },
+          "scans": {
+            "type": "integer",
+            "title": "Scans"
+          },
+          "poor": {
+            "type": "integer",
+            "title": "Poor",
+            "description": "How many of them are hard to read"
+          }
+        },
+        "type": "object",
+        "required": [
+          "set_code",
+          "rarity",
+          "card_id",
+          "scans",
+          "poor"
+        ],
+        "title": "ScanCount"
+      },
       "ScanCounts": {
         "properties": {
           "reading": {
@@ -32047,28 +33702,132 @@
         ],
         "title": "ScanItemsChanged"
       },
-      "ScanPrinting": {
+      "ScanLeft": {
         "properties": {
-          "id": {
+          "scan_id": {
             "type": "string",
-            "title": "Id",
-            "description": "Made from the content: means the same printing for ever"
+            "title": "Scan Id"
           },
-          "card_id": {
-            "type": "integer",
-            "title": "Card Id"
-          },
-          "name": {
+          "reason": {
             "type": "string",
-            "title": "Name"
+            "title": "Reason"
+          }
+        },
+        "type": "object",
+        "required": [
+          "scan_id",
+          "reason"
+        ],
+        "title": "ScanLeft"
+      },
+      "ScanLink": {
+        "properties": {
+          "file": {
+            "type": "string",
+            "title": "File",
+            "description": "Collection file"
           },
+          "key": {
+            "type": "string",
+            "title": "Key",
+            "description": "`key` of the stack in the compact collection"
+          },
+          "gone_at": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Gone At",
+            "description": "Set: these copies were sold or removed"
+          }
+        },
+        "type": "object",
+        "required": [
+          "file",
+          "key"
+        ],
+        "title": "ScanLink",
+        "description": "The copy a scan belongs to."
+      },
+      "ScanLinkRequest": {
+        "properties": {
+          "file": {
+            "anyOf": [
+              {
+                "type": "string",
+                "maxLength": 255
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "File"
+          },
+          "key": {
+            "anyOf": [
+              {
+                "type": "string",
+                "maxLength": 1000
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Key"
+          },
+          "other_printing": {
+            "type": "boolean",
+            "title": "Other Printing",
+            "description": "true: the scan gets the printing of the copy, also if it had another",
+            "default": false
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "file"
+        ],
+        "title": "ScanLinkRequest",
+        "description": "`file: null`: the scan belongs to no copy."
+      },
+      "ScanPrinting-Input": {
+        "properties": {
           "set_code": {
             "type": "string",
-            "title": "Set Code"
+            "title": "Set Code",
+            "description": "With the letters of its region"
           },
           "rarity": {
             "type": "string",
             "title": "Rarity"
+          },
+          "language": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Language",
+            "description": "null: not known"
+          },
+          "first_edition": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "First Edition",
+            "description": "null: not known"
           },
           "image_id": {
             "anyOf": [
@@ -32079,7 +33838,8 @@
                 "type": "null"
               }
             ],
-            "title": "Image Id"
+            "title": "Image Id",
+            "description": "The artwork; null is the main one"
           },
           "variant_id": {
             "anyOf": [
@@ -32091,41 +33851,47 @@
               }
             ],
             "title": "Variant Id"
-          },
-          "set_name": {
-            "type": "string",
-            "title": "Set Name"
-          },
-          "source": {
-            "type": "string",
-            "enum": [
-              "catalog",
-              "region",
-              "saved"
-            ],
-            "title": "Source",
-            "description": "region: the rarity is known from another region of this printing"
           }
         },
         "type": "object",
         "required": [
-          "id",
-          "card_id",
-          "name",
           "set_code",
-          "rarity",
-          "image_id",
-          "variant_id",
-          "set_name",
-          "source"
+          "rarity"
         ],
         "title": "ScanPrinting"
+      },
+      "ScanPrintingRequest": {
+        "properties": {
+          "card_id": {
+            "type": "integer",
+            "minimum": 1.0,
+            "title": "Card Id"
+          },
+          "printing": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/ScanPrinting-Input"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "card_id",
+          "printing"
+        ],
+        "title": "ScanPrintingRequest",
+        "description": "`printing: null`: not known."
       },
       "ScanPrintings": {
         "properties": {
           "printings": {
             "items": {
-              "$ref": "#/components/schemas/ScanPrinting"
+              "$ref": "#/components/schemas/src__api__models_scan__ScanPrinting"
             },
             "type": "array",
             "title": "Printings"
@@ -32596,6 +34362,51 @@
         ],
         "title": "ScanSettings"
       },
+      "ScanSuggestion": {
+        "properties": {
+          "variant_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Variant Id"
+          },
+          "set_code": {
+            "type": "string",
+            "title": "Set Code"
+          },
+          "rarity": {
+            "type": "string",
+            "title": "Rarity"
+          },
+          "image_id": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Image Id"
+          },
+          "owned": {
+            "type": "boolean",
+            "title": "Owned"
+          }
+        },
+        "type": "object",
+        "required": [
+          "set_code",
+          "rarity",
+          "owned"
+        ],
+        "title": "ScanSuggestion"
+      },
       "ScanTargetInput": {
         "properties": {
           "opening_id": {
@@ -32636,26 +34447,6 @@
           "opening_id"
         ],
         "title": "ScanTargetOut"
-      },
-      "ScanUndoRequest": {
-        "properties": {
-          "id": {
-            "anyOf": [
-              {
-                "type": "string",
-                "maxLength": 64
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Id",
-            "description": "Default: the latest step"
-          }
-        },
-        "additionalProperties": false,
-        "type": "object",
-        "title": "ScanUndoRequest"
       },
       "ScanUndoStep": {
         "properties": {
@@ -35684,6 +37475,182 @@
           "quantity"
         ],
         "title": "SourceOut"
+      },
+      "src__api__models_pictures__ScanPrinting": {
+        "properties": {
+          "set_code": {
+            "type": "string",
+            "title": "Set Code",
+            "description": "With the letters of its region"
+          },
+          "rarity": {
+            "type": "string",
+            "title": "Rarity"
+          },
+          "language": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Language",
+            "description": "null: not known"
+          },
+          "first_edition": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "First Edition",
+            "description": "null: not known"
+          },
+          "image_id": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Image Id",
+            "description": "The artwork; null is the main one"
+          },
+          "variant_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Variant Id"
+          }
+        },
+        "type": "object",
+        "required": [
+          "set_code",
+          "rarity"
+        ],
+        "title": "ScanPrinting"
+      },
+      "src__api__models_pictures__ScanUndoRequest": {
+        "properties": {
+          "correlation_id": {
+            "type": "string",
+            "maxLength": 100,
+            "minLength": 1,
+            "title": "Correlation Id"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "correlation_id"
+        ],
+        "title": "ScanUndoRequest"
+      },
+      "src__api__models_scan__ScanPrinting": {
+        "properties": {
+          "id": {
+            "type": "string",
+            "title": "Id",
+            "description": "Made from the content: means the same printing for ever"
+          },
+          "card_id": {
+            "type": "integer",
+            "title": "Card Id"
+          },
+          "name": {
+            "type": "string",
+            "title": "Name"
+          },
+          "set_code": {
+            "type": "string",
+            "title": "Set Code"
+          },
+          "rarity": {
+            "type": "string",
+            "title": "Rarity"
+          },
+          "image_id": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Image Id"
+          },
+          "variant_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Variant Id"
+          },
+          "set_name": {
+            "type": "string",
+            "title": "Set Name"
+          },
+          "source": {
+            "type": "string",
+            "enum": [
+              "catalog",
+              "region",
+              "saved"
+            ],
+            "title": "Source",
+            "description": "region: the rarity is known from another region of this printing"
+          }
+        },
+        "type": "object",
+        "required": [
+          "id",
+          "card_id",
+          "name",
+          "set_code",
+          "rarity",
+          "image_id",
+          "variant_id",
+          "set_name",
+          "source"
+        ],
+        "title": "ScanPrinting"
+      },
+      "src__api__models_scan__ScanUndoRequest": {
+        "properties": {
+          "id": {
+            "anyOf": [
+              {
+                "type": "string",
+                "maxLength": 64
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Id",
+            "description": "Default: the latest step"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "title": "ScanUndoRequest"
       },
       "src__api__routes_imports__SourceOut": {
         "properties": {

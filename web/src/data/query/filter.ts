@@ -6,9 +6,14 @@ export interface Range {
   max?: number | undefined;
 }
 
+/** `unpriced`: what has no price is shown as well. Without limits it means nothing. */
+export interface PriceRange extends Range {
+  unpriced?: boolean | undefined;
+}
+
 /**
- * What a list of cards shows. Several values in one list mean "one of them", except for monster categories: a
- * card must be in all of them. The filters for copies must be true of one and the same copy, so they only find
+ * What a list of cards shows. Several values in one list mean "one of them", except for monster categories and
+ * link arrows: a card must have all of them. The filters for copies must be true of one and the same copy, so they only find
  * cards that are owned.
  */
 export interface Filter {
@@ -25,6 +30,8 @@ export interface Filter {
   defense: Range;
   level: Range;
   link: Range;
+  /** `LINK_ARROWS` */
+  arrows: string[];
   scale: Range;
   // the printing
   /** `CardSet.id` */
@@ -32,7 +39,7 @@ export interface Filter {
   /** `Rarity.label` */
   rarities: string[];
   /** Euro */
-  price: Range;
+  price: PriceRange;
   // the copy
   languages: string[];
   conditions: string[];
@@ -55,6 +62,7 @@ export const EMPTY_FILTER: Filter = {
   defense: {},
   level: {},
   link: {},
+  arrows: [],
   scale: {},
   sets: [],
   rarities: [],
@@ -67,7 +75,10 @@ export const EMPTY_FILTER: Filter = {
 };
 
 type FilterKey = keyof Filter;
-const LISTS = ["kinds", "categories", "attributes", "races", "archetypes", "sets", "rarities", "languages", "conditions", "storages"] as const;
+/** As the catalog names them, row by row as on the card. */
+export const LINK_ARROWS = ["Top-Left", "Top", "Top-Right", "Left", "Right", "Bottom-Left", "Bottom", "Bottom-Right"] as const;
+
+const LISTS = ["kinds", "categories", "attributes", "races", "archetypes", "arrows", "sets", "rarities", "languages", "conditions", "storages"] as const;
 const RANGES = ["attack", "defense", "level", "link", "scale", "price", "copies"] as const;
 
 /** Names of the filters, for chips and for "Clear ...". */
@@ -81,6 +92,7 @@ export const FILTER_LABELS: Record<Exclude<FilterKey, "text" | "owned">, string>
   defense: "Defense (DEF)",
   level: "Level or rank",
   link: "Link rating",
+  arrows: "Link arrows",
   scale: "Pendulum scale",
   sets: "Set",
   rarities: "Rarity",
@@ -117,6 +129,7 @@ export function clearFilter(filter: Filter, key: ResettableFilter): Filter {
 export function filterToParams(filter: Filter, params = new URLSearchParams()): URLSearchParams {
   const result = new URLSearchParams(params);
   for (const key of Object.keys(EMPTY_FILTER)) result.delete(paramName(key as FilterKey));
+  result.delete("unpriced");
   if (filter.text.trim()) result.set("q", filter.text);
   if (filter.owned !== "all") result.set("owned", filter.owned);
   for (const key of LISTS) for (const value of filter[key]) result.append(key, value);
@@ -124,6 +137,7 @@ export function filterToParams(filter: Filter, params = new URLSearchParams()): 
     const { min, max } = filter[key];
     if (!isOpen(filter[key])) result.set(key, `${min ?? ""}..${max ?? ""}`);
   }
+  if (filter.price.unpriced && !isOpen(filter.price)) result.set("unpriced", "true");
   if (filter.firstEdition !== undefined) result.set("firstEdition", String(filter.firstEdition));
   return result;
 }
@@ -142,6 +156,7 @@ export function filterFromParams(params: URLSearchParams): Filter {
   };
   for (const key of LISTS) filter[key] = [...new Set(params.getAll(key))];
   for (const key of RANGES) filter[key] = parseRange(params.get(key));
+  if (!isOpen(filter.price) && params.get("unpriced") === "true") filter.price.unpriced = true;
   return filter;
 }
 
@@ -189,6 +204,7 @@ export function filterOptions(library: Library): Record<(typeof LISTS)[number], 
       .filter((name): name is string => name !== null)
       .toSorted((a, b) => a.localeCompare(b, "en"))
       .map((value) => ({ value, label: value })),
+    arrows: LINK_ARROWS.map((value) => ({ value, label: value.replace("-", " ").toLowerCase().replace(/^./, (letter) => letter.toUpperCase()) })),
     sets: library.sets
       .map(({ id, name, code }) => ({ value: id, label: name, hint: code }))
       .toSorted((a, b) => a.label.localeCompare(b.label, "en", { numeric: true })),

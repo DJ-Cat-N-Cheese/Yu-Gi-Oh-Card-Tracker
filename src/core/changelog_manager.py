@@ -69,6 +69,8 @@ class ChangelogManager:
         timestamp_ns = time.time_ns()
         entry_data['id'] = next(self._entry_ids)
         entry_data['timestamp'] = timestamp_ns / 1_000_000_000
+        if audit.current_correlation_id():
+            entry_data['correlation_id'] = audit.current_correlation_id()  # the history group of the change
 
         try:
             os.makedirs(self.data_dir, exist_ok=True)

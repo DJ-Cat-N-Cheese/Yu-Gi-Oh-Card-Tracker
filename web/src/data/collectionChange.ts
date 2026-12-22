@@ -13,7 +13,8 @@ type Collection = Schemas["CompactCollection"];
 /** What shows something of a collection, besides the collection itself. */
 const DEPENDENT = ["collections", "decks"] as const;
 
-function keyOf({ entries, conditions, languages, storages }: Collection, stack: number): string {
+/** Names a stack in requests, as `key` in `CollectionStack`. */
+export function keyOf({ entries, conditions, languages, storages }: Collection, stack: number): string {
   const storage = entries.storage[stack] ?? null;
   return [
     entries.card_id[stack],
