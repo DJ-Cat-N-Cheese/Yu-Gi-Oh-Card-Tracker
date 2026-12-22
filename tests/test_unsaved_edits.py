@@ -2,6 +2,7 @@
 
 import asyncio
 import errno
+import inspect
 
 import pytest
 
@@ -96,6 +97,11 @@ def test_what_cannot_be_saved_at_the_end_is_offered_at_the_next_start(files, dis
     assert files.log.get_last_change("a.json")["description"] == "Edits kept from the last run"
     with pytest.raises(FileNotFoundError):  # a second click does nothing
         unsaved_edits.restore(files.pm, files.log, name)
+
+
+def test_the_shutdown_hook_takes_no_argument():
+    """NiceGUI passes its app to a shutdown hook that accepts one (found with a running app)."""
+    assert not inspect.signature(collection_autosave.flush_all).parameters
 
 
 def test_kept_edits_never_overwrite_newer_ones_unasked(files, disk):  # noqa: F811

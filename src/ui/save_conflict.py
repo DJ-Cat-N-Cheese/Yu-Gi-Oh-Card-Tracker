@@ -237,8 +237,8 @@ def _kept_edits_row(name: str, filename: str) -> None:
     ):
         ui.icon('warning')
         ui.label(f'Edits of {filename} could not be saved before the app stopped.').classes('text-sm')
-        ui.button('Save them now', on_click=lambda: save()).props('flat dense')
-        ui.button('Discard', on_click=ask_discard).props('flat dense color=negative')
+        ui.button('Save them now', on_click=lambda: save()).props('flat dense color=white')
+        ui.button('Discard', on_click=ask_discard).props('flat dense color=white')
 
 
 def ask_deck_reload(exc: SaveConflictError) -> None:

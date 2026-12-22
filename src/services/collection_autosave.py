@@ -163,14 +163,11 @@ class CollectionAutosave:
         return left
 
 
-def _keep(collection: Any, filename: str) -> None:
-    unsaved_edits.keep(persistence, collection, filename)
-
-
-async def flush_all(keep: Callable[[Any, str], None] = _keep) -> None:
+async def flush_all() -> None:
     """Save the unsaved edits of all pages, also of closed tabs (app shutdown).
 
-    ``keep`` gets what cannot be saved, so it can be offered at the next start.
+    What cannot be saved goes to a recovery file, offered at the next start. No
+    parameters: NiceGUI would pass its app as the first one.
     """
     waiting: List[CollectionAutosave] = list(_with_unsaved_edits)
     for autosave in waiting:
@@ -180,7 +177,7 @@ async def flush_all(keep: Callable[[Any, str], None] = _keep) -> None:
             pass  # logged by flush
         for collection, filename in autosave.give_up():
             try:
-                keep(collection, filename)
+                unsaved_edits.keep(persistence, collection, filename)
             except Exception:
                 logger.critical("Edits of %s could neither be saved nor kept for the next start and are lost",
                                 filename, exc_info=True)
