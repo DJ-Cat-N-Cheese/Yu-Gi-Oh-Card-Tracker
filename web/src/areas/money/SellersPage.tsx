@@ -4,7 +4,6 @@ import { useQuery } from "@tanstack/react-query";
 import { useState } from "react";
 
 import { Button, ButtonLink } from "../../ui/Button";
-import { Icon } from "../../ui/Icon";
 import { Link } from "../../ui/Link";
 import { LoadingRows } from "../../ui/Loading";
 import { MenuButton } from "../../ui/Menu";
@@ -36,7 +35,6 @@ export function Component() {
     <Page
       title="Sellers"
       intro={sellers.length > 0 && <ul className="money-figures" aria-label="Figures"><li><b>{number(sellers.length)}</b> {sellers.length === 1 ? "seller" : "sellers"}</li><li><b>{number(sellers.reduce((sum, { orders }) => sum + orders, 0))}</b> orders</li></ul>}
-      actions={<div className="money-actions"><ButtonLink to="/money/purchases"><Icon name="back" />All purchases</ButtonLink></div>}
     >
       {data?.alike.map((group) => {
         const found = group.map((id) => sellers.find((seller) => seller.id === id)).filter((one) => one !== undefined);
