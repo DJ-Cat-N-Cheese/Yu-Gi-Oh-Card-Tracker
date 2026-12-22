@@ -420,6 +420,7 @@ test("the order of the added copies and what is changed together are remembered"
   await expect(button(page, "Sort: Name")).toBeVisible(); // an order of its own
   await button(page, "Sort: Name").click();
   await page.getByRole("menu").getByText("Price", { exact: true }).click();
+  await expect(button(page, "Sort: Price")).toBeVisible(); // the choice counts when the menu has closed
   const form = page.getByRole("form", { name: /^Change all/ });
   await form.getByLabel("Language").selectOption("DE");
   await form.getByLabel("Storage").selectOption("Blue");

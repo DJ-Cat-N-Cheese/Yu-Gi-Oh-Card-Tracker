@@ -183,7 +183,9 @@ test("a press on the logo before the Cardmadillo is loaded is remembered for a m
   // The part that listens to the logo is late, then the Cardmadillo itself.
   for (const file of [/AfterStart[^/]*\.js/, /cardmadillo[^/]*\.js/]) {
     await slow(file, 1200);
+    const listens = loaded(/AfterStart[^/]*\.js/);
     await openSignedIn(page, "/");
+    if (!file.test("AfterStart.js")) await listens;
     await logoOf(page).click();
     await expect(runner(page)).toHaveCount(0);
     await expect(runner(page)).toHaveCount(1, { timeout: 2800 });

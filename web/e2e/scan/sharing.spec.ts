@@ -12,8 +12,10 @@ async function share(page: Page): Promise<void> {
   await page.getByText("Diagnostics", { exact: false }).first().click();
   const window = page.getByRole("dialog");
   await expect(async () => {
-    await window.getByRole("button", { name: "Share picture" }).click({ timeout: 1000 });
-    await expect(window.getByRole("button", { name: "Stop sharing" })).toBeVisible({ timeout: 1000 });
+    const stop = window.getByRole("button", { name: "Stop sharing" });
+    // On a slow computer the press before may have counted, though it took too long.
+    if (!(await stop.isVisible())) await window.getByRole("button", { name: "Share picture" }).click({ timeout: 1000 });
+    await expect(stop).toBeVisible({ timeout: 1000 });
   }).toPass({ timeout: 60_000 }); // another test may share
 }
 

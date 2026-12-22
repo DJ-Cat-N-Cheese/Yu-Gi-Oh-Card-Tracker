@@ -296,8 +296,9 @@ test("a German copy stays German when its printing is corrected", async ({ page 
   await page.getByRole("menuitem", { name: "Wrong printing or value" }).click();
   const printing = dialog(page).getByLabel("Printing", { exact: true });
   await expect.poll(() => printing.locator("option").count()).toBeGreaterThan(1);
+  const english = async () => (await printing.locator("option").allTextContents()).filter((one) => one.includes("-EN"));
+  await expect.poll(english).toEqual([]); // as on a card in the language of the copy
   const options = await printing.locator("option").allTextContents();
-  expect(options.filter((one) => one.includes("-EN"))).toEqual([]); // as on a card in the language of the copy
   expect(new Set(options).size).toBe(options.length); // the printing it has now is there once
   await printing.selectOption({ index: 1 });
   await expect(dialog(page).getByLabel("Language", { exact: true })).toHaveCount(0);

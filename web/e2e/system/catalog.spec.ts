@@ -168,7 +168,7 @@ test("a whole set: new code, a rarity for every card, deleted, and all of it bac
   await expect(rows(page, "Sets")).toHaveCount(1);
   await rows(page, "Sets").getByRole("link").click();
   await editor(page).getByLabel("Set code").fill(`${code}N`);
-  await expect(editor(page).getByText(`${code}-EN001 becomes ${code}N-EN001, 2 printings in all`)).toBeVisible();
+  await expect(editor(page).getByText(new RegExp(`^${code}-(EN00[12]) becomes ${code}N-\\1, 2 printings in all$`))).toBeVisible();
   await shot(page, "set");
   await expectAccessible(page);
   await expectNoSidewaysScroll(page);

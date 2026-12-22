@@ -46,11 +46,13 @@ export function Component() {
   const path = useParams()["*"] ?? "";
   const place = useMemo(() => placeOf(path), [path]);
   const go = useNavigate();
-  const { data: deck, error, refetch } = useQuery(deckQuery(place));
+  const { data: deck, error, refetch, isFetchedAfterMount } = useQuery(deckQuery(place));
   const { library, error: noLibrary, retry } = useOwnedLibrary();
   const name = deckName(place.filename);
-  const isGone = error instanceof ApiError && error.status === 404;
-  const isThere = deck !== undefined && !isGone;
+  const isMissing = error instanceof ApiError && error.status === 404;
+  const isThere = deck !== undefined && !isMissing;
+  // An answer from before does not count: after Undo of a rename the deck is back, though it was missing a moment ago.
+  const isGone = isMissing && isFetchedAfterMount;
   useEffect(() => {
     if (isThere) otherPlaces.seen(place);
     const other = isGone && otherPlaces.insteadOf(place);
