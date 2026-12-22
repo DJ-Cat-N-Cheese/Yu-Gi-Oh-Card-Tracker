@@ -41,8 +41,7 @@ export async function take<T>(call: Promise<Answer<T>>): Promise<T> {
   const { data, error, response } = await call;
   if (!response.ok) {
     const body = typeof error === "object" && error !== null ? error : undefined;
-    const retryAfter = Number(response.headers.get("Retry-After"));
-    throw new ApiError(response.status, body, retryAfter > 0 ? retryAfter : undefined);
+    throw new ApiError(response.status, body, response.headers);
   }
   return data as T;
 }

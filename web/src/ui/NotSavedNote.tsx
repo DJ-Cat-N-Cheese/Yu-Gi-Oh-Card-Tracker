@@ -7,7 +7,15 @@ export function NotSavedNote({ change }: { change: Change }) {
   return (
     <div role="alert">
       {change.problem && (
-        <Note kind="bad" action={<Button small busy={change.busy} onClick={change.again}>Try again</Button>}>
+        <Note
+          kind="bad"
+          action={
+            <>
+              <Button small busy={change.busy} onClick={change.again}>{change.problem.look ? "Do it again" : "Try again"}</Button>
+              {change.problem.look && <Button small disabled={change.busy} onClick={change.settle}>It is saved</Button>}
+            </>
+          }
+        >
           {change.problem.text}
         </Note>
       )}

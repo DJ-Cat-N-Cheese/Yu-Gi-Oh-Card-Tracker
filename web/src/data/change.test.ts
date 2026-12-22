@@ -1,23 +1,19 @@
+import { QueryClient } from "@tanstack/react-query";
 import { expect, test } from "vitest";
 
-import { ApiError, ConnectionError } from "../api/errors";
-import { explain, newKey } from "./change";
+import { collectionKey } from "./catalog";
+import { refresh } from "./change";
 
-test("a refused change was not saved, and the reason is named", () => {
-  const problem = explain(new ApiError(409, { detail: "The name is taken.", code: "conflict" }));
-  expect(problem).toMatchObject({ saved: "no", text: "Not saved. The name is taken." });
-  expect(explain(new ApiError(401, undefined))).toMatchObject({ saved: "no", text: "Not saved, because your session had ended." });
+test("a change to the collections makes the open one load again", async () => {
+  const client = new QueryClient();
+  client.setQueryData(collectionKey("Demo.json"), {});
+  client.setQueryData(["decks", "list"], []);
+  await refresh(client, ["collections"]);
+  expect(client.getQueryState(collectionKey("Demo.json"))?.isInvalidated).toBe(true);
+  expect(client.getQueryState(["decks", "list"])?.isInvalidated).toBe(false);
 });
 
-test("a lost answer and a failing server leave it open", () => {
-  expect(explain(new ConnectionError())).toMatchObject({ saved: "unknown", text: expect.stringContaining("nothing is done twice") });
-  for (const error of [new ApiError(500, undefined), new ApiError(409, { code: "outcome_unknown" }), new Error("x")]) {
-    expect(explain(error)).toMatchObject({ saved: "unknown", text: expect.stringContaining("Look before you try again") });
-  }
-});
-
-test("keys are long and never the same", () => {
-  const keys = new Set(Array.from({ length: 100 }, newKey));
-  expect(keys.size).toBe(100);
-  for (const key of keys) expect(key).toMatch(/^[0-9a-f]{32}$/);
+test("a query outside the areas does not compile", () => {
+  // @ts-expect-error -- "collection" is no area, so no change would ever refresh it
+  expect(new QueryClient().getQueryData(["collection", "Demo.json"])).toBeUndefined();
 });

@@ -1,49 +1,24 @@
 import { type QueryClient, useMutation, useQueryClient } from "@tanstack/react-query";
 import { useCallback, useEffect, useRef, useState } from "react";
 
-import { ApiError, ConnectionError, messageOf } from "../api/errors";
-
-/** The first part of every query key. A change names the ones it touches; see docs/Architecture.md. */
-export type QueryArea = "app" | "collections" | "decks" | "purchases" | "sealed" | "scan" | "review" | "imports" | "jobs" | "keys" | "settings" | "updates" | "images" | "preferences";
+import { ApiError } from "../api/errors";
+import type { QueryArea } from "./keys";
+import { LEFT, newKey, type NotSaved, Tries } from "./tries";
 
 /** Add to the call of a change: `{ body, headers: once }`. */
 export type Once = {
   "Idempotency-Key": string;
 };
 
-export interface NotSaved {
-  /** no: nothing was changed. unknown: the answer was lost, or the server failed on the way. */
-  saved: "no" | "unknown";
-  text: string;
-  error: unknown;
-}
-
-const LOST = "The connection broke off before the answer came. Trying again is safe: nothing is done twice.";
-const UNCLEAR = "It is not certain whether this was saved. Look before you try again.";
-
-export function explain(error: unknown): NotSaved {
-  if (error instanceof ConnectionError) return { saved: "unknown", text: LOST, error };
-  if (error instanceof ApiError) {
-    if (error.status === 401) return { saved: "no", text: "Not saved, because your session had ended.", error };
-    if (error.status < 500 && error.code !== "outcome_unknown") return { saved: "no", text: `Not saved. ${error.message}`, error };
-  }
-  return { saved: "unknown", text: error instanceof ApiError ? UNCLEAR : `${UNCLEAR} (${messageOf(error)})`, error };
-}
-
-/** The server knows the change by this. Not `randomUUID`: browsers have it only with https. */
-export function newKey(): string {
-  return Array.from(crypto.getRandomValues(new Uint8Array(16)), (byte) => byte.toString(16).padStart(2, "0")).join("");
-}
-
 /** The history shows every change, so it always belongs to it. */
 export function refresh(client: QueryClient, areas: readonly QueryArea[]): Promise<unknown> {
-  return Promise.all([...areas, "history"].map((area) => client.invalidateQueries({ queryKey: [area] })));
+  return Promise.all(([...areas, "history"] as const).map((area) => client.invalidateQueries({ queryKey: [area] })));
 }
 
-let unseen: ((problem: NotSaved) => void) | undefined;
+let unseen: ((text: string) => void) | undefined;
 
 /** The frame shows failures whose page has been left. */
-export function onUnseenFailure(show: (problem: NotSaved) => void): void {
+export function onUnseenFailure(show: (text: string) => void): void {
   unseen = show;
 }
 
@@ -65,16 +40,15 @@ interface Options<Input, Output> {
  *     <NotSavedNote change={create} />
  *     <Button look="main" busy={create.busy} onClick={() => create.run({ name })}>Create</Button>
  *
- * One change at a time: while one is running, `run` does nothing, however fast somebody presses Enter. After a lost
- * connection, the same input is sent with the same key, so the server does it once.
+ * One change at a time: while one is running, `run` does nothing, however fast somebody presses Enter. As long
+ * as a result is unknown, the same input is sent with the same key, so the server does it once; see `Tries`.
  */
 export function useChange<Input, Output>(options: Options<Input, Output>) {
   const client = useQueryClient();
   const latest = useRef(options);
   const mounted = useRef(false);
   const running = useRef(false);
-  /** The try whose answer was lost. */
-  const open = useRef<{ content: string; key: string } | undefined>(undefined);
+  const [tries] = useState(() => new Tries<Input>());
   const [last, setLast] = useState<{ input: Input; problem: NotSaved }>();
 
   useEffect(() => {
@@ -84,28 +58,35 @@ export function useChange<Input, Output>(options: Options<Input, Output>) {
     mounted.current = true;
     return () => {
       mounted.current = false;
+      const left = tries.unknown();
+      if (left) unseen?.(LEFT);
     };
-  }, []);
+  }, [tries]);
 
   const { mutate, isPending } = useMutation({
-    mutationFn: async ({ input, key }: { input: Input; key: string }): Promise<Output | undefined> => {
+    mutationFn: async (attempt: { input: Input; key: string }): Promise<Output | undefined> => {
+      const send = () => latest.current.send(attempt.input, { "Idempotency-Key": attempt.key });
       try {
-        return await latest.current.send(input, { "Idempotency-Key": key });
+        return await send();
       } catch (error) {
-        if (error instanceof ApiError && error.code === "already_done") return undefined;
-        throw error;
+        if (!(error instanceof ApiError)) throw error;
+        if (error.code === "already_done") return undefined;
+        // Another file with the same name, size and time. The server compared the content: this one it never got.
+        if (error.code !== "idempotency_key_reused") throw error;
+        attempt.key = newKey();
+        return send();
       }
     },
     onSuccess: (output, { input }) => {
-      open.current = undefined;
+      tries.settle(input);
+      setLast(tries.unknown());
       latest.current.onSaved?.(output, input);
       void refresh(client, latest.current.refreshes);
     },
     onError: (error, { input, key }) => {
-      const problem = explain(error);
-      open.current = error instanceof ConnectionError ? { content: JSON.stringify(input), key } : undefined;
+      const problem = tries.failed(input, key, error);
       if (mounted.current) setLast({ input, problem });
-      else unseen?.(problem);
+      else unseen?.(problem.saved === "unknown" ? LEFT : problem.text);
       // It may have been saved: show what the server has. Without a connection that happens when it is back.
       if (problem.saved === "unknown") void refresh(client, latest.current.refreshes);
     },
@@ -118,20 +99,28 @@ export function useChange<Input, Output>(options: Options<Input, Output>) {
     (input: Input) => {
       if (running.current) return;
       running.current = true;
-      setLast(undefined);
-      const again = open.current?.content === JSON.stringify(input) ? open.current.key : undefined;
-      mutate({ input, key: again ?? newKey() });
+      setLast(tries.unknown());
+      mutate({ input, key: tries.keyFor(input) });
     },
-    [mutate],
+    [mutate, tries],
   );
+  /** Somebody has looked: this change is done with. */
+  const settle = useCallback(() => {
+    if (last) tries.settle(last.input);
+    setLast(tries.unknown());
+  }, [last, tries]);
   return {
     run,
     busy: isPending,
     problem: last?.problem,
-    /** Sends the same again. */
-    again: useCallback(() => last && run(last.input), [last, run]),
-    dismiss: useCallback(() => setLast(undefined), []),
+    /** Sends the same again. It is never done twice, unless `problem.look`: then it is a new change. */
+    again: useCallback(() => {
+      if (!last) return;
+      if (last.problem.look) tries.settle(last.input);
+      run(last.input);
+    }, [last, run, tries]),
+    settle,
   };
 }
 
-export type Change = Pick<ReturnType<typeof useChange>, "problem" | "again" | "busy">;
+export type Change = Pick<ReturnType<typeof useChange>, "problem" | "again" | "busy" | "settle">;

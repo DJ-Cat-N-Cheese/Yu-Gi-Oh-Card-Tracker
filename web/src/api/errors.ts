@@ -14,8 +14,10 @@ export class ApiError extends Error {
   readonly current: unknown;
   /** Seconds until another try makes sense (`Retry-After`). */
   readonly retryAfter: number | undefined;
+  /** This is the result of the change with the `Idempotency-Key` that was sent, also of an earlier try. */
+  readonly answersKey: boolean;
 
-  constructor(status: number, body: Partial<ErrorBody> | undefined, retryAfter?: number) {
+  constructor(status: number, body: Partial<ErrorBody> | undefined, headers = new Headers()) {
     super(sentence(body?.detail) ?? `The server answered with error ${status}.`);
     this.name = "ApiError";
     this.status = status;
@@ -23,7 +25,9 @@ export class ApiError extends Error {
     this.field = body?.field ?? undefined;
     this.problems = body?.problems ?? [];
     this.current = body?.current ?? undefined;
-    this.retryAfter = retryAfter;
+    const wait = Number(headers.get("Retry-After"));
+    this.retryAfter = wait > 0 ? wait : undefined;
+    this.answersKey = headers.has("Idempotency-Replayed");
   }
 }
 

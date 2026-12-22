@@ -11,7 +11,7 @@ export type Session = components["schemas"]["SessionState"] & {
 };
 
 const NOBODY: Session = { signed_in: false, default_password: false };
-const KEY = ["session"];
+const KEY = ["session"] as const;
 
 /** Loads the page anew. Nothing of the person before stays: no data, no typed text, no change that is still waiting. */
 const startOver = (): void => location.reload();

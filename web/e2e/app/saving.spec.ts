@@ -53,6 +53,72 @@ test("a change whose answer was lost is made once", async ({ page }) => {
   expect(keys[0]).toBe(keys[1]);
 });
 
+for (const [status, detail] of [[401, "Sign in"], [429, "Too many requests"]] as const) {
+  test(`after a lost answer, a refusal with ${status} does not end the change`, async ({ page }) => {
+    const name = await fillIn(page);
+    const keys: (string | undefined)[] = [];
+    await page.route(ADDRESS, async (route) => {
+      keys.push(route.request().headers()["idempotency-key"]);
+      if (keys.length === 1) {
+        await route.fetch(); // the server does it
+        return route.abort("connectionreset");
+      }
+      return keys.length === 2 ? route.fulfill({ status, json: { detail, code: "refused" } }) : route.continue();
+    });
+    await page.getByRole("button", { name: "Create" }).click();
+    await page.getByRole("alert").getByRole("button", { name: "Try again" }).click();
+    const note = page.getByRole("alert").filter({ hasText: "not known yet whether this was saved" });
+    await expect(note).toBeVisible();
+    // A 401 that is only in the test does not open the sign-in window: the session is there.
+    await note.getByRole("button", { name: "Try again" }).click();
+    await expect(page.getByText(`${name} created`).first()).toBeVisible();
+    await expect(note).toBeHidden();
+    expect(keys).toHaveLength(3);
+    expect(new Set(keys).size).toBe(1);
+  });
+}
+
+test("another change does not take an unknown one away", async ({ page }) => {
+  const name = await fillIn(page);
+  await page.route(ADDRESS, (route) => (route.request().postData()?.includes(`${name} two`) ? route.continue() : route.abort("connectionreset")));
+  const create = page.getByRole("button", { name: "Create" });
+  const note = page.getByRole("alert").filter({ hasText: "nothing is done twice" });
+  await create.click();
+  await expect(note).toBeVisible();
+  await page.getByLabel("Name of the collection").fill(`${name} two`);
+  await create.click();
+  await expect(page.getByText(`${name} two created`).first()).toBeVisible();
+  await expect(note).toBeVisible();
+});
+
+test("if the server cannot say, somebody looks and decides", async ({ page }) => {
+  const name = await fillIn(page);
+  const keys: (string | undefined)[] = [];
+  await page.route(ADDRESS, (route) => {
+    keys.push(route.request().headers()["idempotency-key"]);
+    if (keys.length > 2) return route.continue();
+    return route.fulfill({ status: 409, json: { detail: "Unknown", code: "outcome_unknown" }, headers: { "Idempotency-Replayed": "true" } });
+  });
+  const create = page.getByRole("button", { name: "Create" });
+  const note = page.getByRole("alert").filter({ hasText: "Look before you do it again" });
+  await create.click();
+  await note.getByRole("button", { name: "It is saved" }).click();
+  await expect(note).toBeHidden();
+  await create.click();
+  await note.getByRole("button", { name: "Do it again" }).click();
+  await expect(page.getByText(`${name} created`).first()).toBeVisible();
+  expect(new Set(keys).size).toBe(3); // each time a person's decision
+});
+
+test("leaving the page with an unknown change says what to do", async ({ page }) => {
+  await fillIn(page);
+  await page.route(ADDRESS, (route) => route.abort("connectionreset"));
+  await page.getByRole("button", { name: "Create" }).click();
+  await expect(page.getByRole("alert").filter({ hasText: "nothing is done twice" })).toBeVisible();
+  await page.getByRole("link", { name: "Decks" }).filter({ visible: true }).click();
+  await expect(page.getByText("It may already be saved. Look before you do it again.").first()).toBeVisible();
+});
+
 test("a refused change says so, and another input is a new change", async ({ page }) => {
   const name = await fillIn(page);
   const create = page.getByRole("button", { name: "Create" });

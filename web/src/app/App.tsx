@@ -13,7 +13,7 @@ import { ConnectionLine } from "./ConnectionLine";
 import { appRouter } from "./router";
 import { SignInAgain, SignInPage } from "./SignInPage";
 
-onUnseenFailure((problem) => say(problem.text, { bad: true }));
+onUnseenFailure((text) => say(text, { bad: true }));
 
 export function App() {
   return (

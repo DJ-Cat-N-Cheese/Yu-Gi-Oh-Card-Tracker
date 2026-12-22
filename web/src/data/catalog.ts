@@ -53,7 +53,7 @@ export const textsQuery = (version: string, language = "en") =>
     ...FOREVER,
   });
 
-export const collectionKey = (file: string) => ["collection", file, "compact"] as const;
+export const collectionKey = (file: string) => ["collections", file, "compact"] as const;
 
 /** Every stack of a collection. The browser sends the revision it has, so an unchanged one costs no transfer. */
 export const collectionQuery = (file: string) =>
