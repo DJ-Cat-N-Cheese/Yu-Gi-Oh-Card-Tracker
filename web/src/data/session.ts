@@ -38,9 +38,19 @@ export function useSession() {
   return useQuery(sessionQuery);
 }
 
-/** The server no longer knows this browser. The open page stays as it is, behind the sign-in window. */
+const CHECK_AGAIN_MS = 10_000;
+let checked = -Infinity;
+
+/**
+ * The server no longer knows this browser. The open page stays as it is, behind the sign-in window. The refusal may
+ * be out of date, because another tab has just signed in anew; so the server is asked once more, and then the window
+ * goes away again. Not more often than every few seconds, or two answers that disagree would go round in circles.
+ */
 export function sessionExpired(client: QueryClient): void {
   client.setQueryData<Session>(KEY, (session) => (session?.signed_in === false ? session : { ...(session ?? NOBODY), signed_in: false, expired: true }));
+  if (performance.now() - checked < CHECK_AGAIN_MS) return;
+  checked = performance.now();
+  void client.invalidateQueries({ queryKey: KEY });
 }
 
 export function useSignIn() {

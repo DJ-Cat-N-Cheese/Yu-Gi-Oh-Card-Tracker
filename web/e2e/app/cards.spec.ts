@@ -148,7 +148,13 @@ test.describe("Card", () => {
     const sent: unknown[] = [];
     page.on("request", (request) => request.method() === "PATCH" && request.url().endsWith("entries?response=summary") && sent.push(request.postDataJSON()));
     const more = copies(page).getByRole("button", { name: "One more" });
-    for (let press = 0; press < 3; press += 1) await more.click();
+    // In the page itself: on a busy machine three clicks from here can be further apart than the page waits.
+    await more.evaluate(async (button: HTMLElement) => {
+      for (let press = 0; press < 3; press += 1) {
+        button.click();
+        await new Promise(requestAnimationFrame);
+      }
+    });
     await expect(page.getByRole("tab", { name: "My copies 4" })).toBeVisible();
     expect(sent).toMatchObject([{ entry: { expected_quantity: 1 }, changes: { quantity: 4 } }]);
   });
