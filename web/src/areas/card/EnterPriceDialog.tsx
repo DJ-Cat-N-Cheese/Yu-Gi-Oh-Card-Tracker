@@ -15,6 +15,9 @@ import { fieldsReady, useField } from "../../ui/useField";
 import { fullCardQuery, printingWords, type Schemas, variantOf } from "./queries";
 
 /** An own price for a printing that no source knows, or knows wrong. */
+/** Until the shared field no longer reads "12€50" as 1,250 euro, only amounts that can mean one thing. */
+const PLAIN = /^\s*€?\s*\d+([.,]\d{1,2})?\s*€?\s*$/;
+
 export function EnterPriceDialog({ open, onClose, ...rest }: { open: boolean; onClose: () => void; library: Library; card: number; printing: number }) {
   return <Dialog open={open} onClose={onClose} title="Enter a price"><PriceForm {...rest} onClose={onClose} /></Dialog>;
 }
@@ -22,7 +25,7 @@ export function EnterPriceDialog({ open, onClose, ...rest }: { open: boolean; on
 function PriceForm({ library, card, printing, onClose }: { library: Library; card: number; printing: number; onClose: () => void }) {
   const id = library.cards.id[card]!;
   const full = useQuery(fullCardQuery(id));
-  const amount = useField("", (text) => ((readAmount(text) ?? 0) > 0 ? undefined : "Enter an amount, for example 12.50"));
+  const amount = useField("", (text) => (PLAIN.test(text) && (readAmount(text) ?? 0) > 0 ? undefined : "Enter an amount, for example 12.50"));
   const day = useField(today(), (text) => (!/^\d{4}-\d\d-\d\d$/.test(text) ? "Enter a date, for example 22.12.2026" : text > today() ? "This day has not come yet" : undefined));
   const [place, setPlace] = useState("");
   const change = useChange<Schemas["PricePointIn"], unknown>({
