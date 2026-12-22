@@ -1,7 +1,7 @@
 import "./decks.css";
 
 import { useQuery, useQueryClient } from "@tanstack/react-query";
-import { useDeferredValue, useEffect, useMemo, useState } from "react";
+import { useDeferredValue, useMemo, useState } from "react";
 import { useSearchParams } from "react-router";
 
 import { api, take } from "../../api/client";
@@ -21,6 +21,7 @@ import { Empty, Page } from "../../ui/Page";
 import { say } from "../../ui/say";
 import { Segmented } from "../../ui/Segmented";
 import { SelectionBar } from "../../ui/SelectionBar";
+import { useAddressText } from "../../ui/useAddressText";
 import { useDeckChoices } from "./choices";
 import { deckAddress, deckName, decksCounted, decksQuery, folderName, foldersQuery, type Place, sayDeleted } from "./data";
 import { DetailsDialog, ExportDialog, failedText, MoveDecksDialog, NewDeckDialog, RenameDeckDialog } from "./DeckDialogs";
@@ -35,33 +36,11 @@ type Open =
   | { what: "folder"; folder?: FolderNode; parent?: string }
   | { what: "delete-folder"; folder: FolderNode };
 
-const ADDRESS_WAIT_MS = 250;
-
 /** What the list shows is in the address, so reload, back and a shared link show the same. */
 function useDeckFilter() {
   const [params, setParams] = useSearchParams();
   const look = params.get("look");
-  const inAddress = params.get("q") ?? "";
-  const [typed, setTyped] = useState(inAddress);
-  const [seen, setSeen] = useState(inAddress);
-  if (seen !== inAddress) {
-    // Back, forward or a link changed it, not this field.
-    setSeen(inAddress);
-    setTyped(inAddress);
-  }
-  useEffect(() => {
-    if (typed === seen) return;
-    const timer = setTimeout(() => {
-      setSeen(typed);
-      setParams((before) => {
-        const next = new URLSearchParams(before);
-        if (typed) next.set("q", typed);
-        else next.delete("q");
-        return next;
-      }, { replace: true, preventScrollReset: true });
-    }, ADDRESS_WAIT_MS);
-    return () => clearTimeout(timer);
-  }, [typed, seen, setParams]);
+  const [typed, setTyped] = useAddressText();
   const text = useDeferredValue(typed);
   const filter = useMemo<DeckFilter>(() => {
     const folder = params.get("in");
