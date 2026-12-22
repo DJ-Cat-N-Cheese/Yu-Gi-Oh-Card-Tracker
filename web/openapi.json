@@ -11451,6 +11451,816 @@
         }
       }
     },
+    "/api/v1/money/entries": {
+      "get": {
+        "tags": [
+          "money"
+        ],
+        "summary": "List Entries",
+        "description": "Newest first, with the sums of everything that matches. Orders that are only a note are listed too, but are in no sum.",
+        "operationId": "list_entries_api_v1_money_entries_get",
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "type",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "enum": [
+                    "buy",
+                    "sell",
+                    "expense",
+                    "adjust"
+                  ],
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Type"
+            }
+          },
+          {
+            "name": "only",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "enum": [
+                    "not_received",
+                    "unknown"
+                  ],
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "`not_received`: copies did not come. `unknown`: a date, a price or an exchange rate is missing",
+              "title": "Only"
+            },
+            "description": "`not_received`: copies did not come. `unknown`: a date, a price or an exchange rate is missing"
+          },
+          {
+            "name": "platform",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string",
+                  "maxLength": 60
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Platform"
+            }
+          },
+          {
+            "name": "from",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string",
+                  "format": "date"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "From"
+            }
+          },
+          {
+            "name": "to",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string",
+                  "format": "date"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "To"
+            }
+          },
+          {
+            "name": "q",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "maxLength": 200,
+              "description": "Seller, order number, platform, note, card, set code or product",
+              "default": "",
+              "title": "Q"
+            },
+            "description": "Seller, order number, platform, note, card, set code or product"
+          },
+          {
+            "name": "limit",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "maximum": 1000,
+              "minimum": 1,
+              "default": 50,
+              "title": "Limit"
+            }
+          },
+          {
+            "name": "offset",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "minimum": 0,
+              "default": 0,
+              "title": "Offset"
+            }
+          },
+          {
+            "name": "allow_incomplete",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "boolean",
+              "description": "If the ledger is damaged: answer with what comes before the damaged line. The header X-Ledger-Incomplete then names that line; figures are incomplete.",
+              "default": false,
+              "title": "Allow Incomplete"
+            },
+            "description": "If the ledger is damaged: answer with what comes before the damaged line. The header X-Ledger-Incomplete then names that line; figures are incomplete."
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/EntriesOut"
+                }
+              }
+            }
+          },
+          "4XX": {
+            "description": "The request was refused",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "5XX": {
+            "description": "The server failed",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/money/entries/{entry_id}": {
+      "get": {
+        "tags": [
+          "money"
+        ],
+        "summary": "Get Entry",
+        "description": "One entry with its lines, by the id of the order or of the transaction.",
+        "operationId": "get_entry_api_v1_money_entries__entry_id__get",
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "entry_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Entry Id"
+            }
+          },
+          {
+            "name": "allow_incomplete",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "boolean",
+              "description": "If the ledger is damaged: answer with what comes before the damaged line. The header X-Ledger-Incomplete then names that line; figures are incomplete.",
+              "default": false,
+              "title": "Allow Incomplete"
+            },
+            "description": "If the ledger is damaged: answer with what comes before the damaged line. The header X-Ledger-Incomplete then names that line; figures are incomplete."
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/EntryDetail"
+                }
+              }
+            }
+          },
+          "4XX": {
+            "description": "The request was refused",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "5XX": {
+            "description": "The server failed",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          }
+        }
+      },
+      "put": {
+        "tags": [
+          "money"
+        ],
+        "summary": "Correct Entry",
+        "description": "Replace an entry, as one operation with one undo. Send each kept line with its ``id``. An order that was only a note\nthen counts. 409 if it was changed since ``revision``, if the order number is already recorded, or if copies would not add up.",
+        "operationId": "correct_entry_api_v1_money_entries__entry_id__put",
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "entry_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Entry Id"
+            }
+          },
+          {
+            "name": "revision",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "integer"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Revision"
+            }
+          },
+          {
+            "name": "allow_duplicate",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "boolean",
+              "default": false,
+              "title": "Allow Duplicate"
+            }
+          },
+          {
+            "name": "allow_incomplete",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "boolean",
+              "description": "If the ledger is damaged: answer with what comes before the damaged line. The header X-Ledger-Incomplete then names that line; figures are incomplete.",
+              "default": false,
+              "title": "Allow Incomplete"
+            },
+            "description": "If the ledger is damaged: answer with what comes before the damaged line. The header X-Ledger-Incomplete then names that line; figures are incomplete."
+          },
+          {
+            "name": "Idempotency-Key",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string",
+                  "maxLength": 200
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Send the same key again to repeat a request safely",
+              "title": "Idempotency-Key"
+            },
+            "description": "Send the same key again to repeat a request safely"
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/EntryInput"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/EntryChange"
+                }
+              }
+            }
+          },
+          "4XX": {
+            "description": "The request was refused",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "5XX": {
+            "description": "The server failed",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/money/entries/{entry_id}/arrived": {
+      "post": {
+        "tags": [
+          "money"
+        ],
+        "summary": "Entry Arrived",
+        "description": "Ordered copies arrived on this day.",
+        "operationId": "entry_arrived_api_v1_money_entries__entry_id__arrived_post",
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "entry_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Entry Id"
+            }
+          },
+          {
+            "name": "allow_incomplete",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "boolean",
+              "description": "If the ledger is damaged: answer with what comes before the damaged line. The header X-Ledger-Incomplete then names that line; figures are incomplete.",
+              "default": false,
+              "title": "Allow Incomplete"
+            },
+            "description": "If the ledger is damaged: answer with what comes before the damaged line. The header X-Ledger-Incomplete then names that line; figures are incomplete."
+          },
+          {
+            "name": "Idempotency-Key",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string",
+                  "maxLength": 200
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Send the same key again to repeat a request safely",
+              "title": "Idempotency-Key"
+            },
+            "description": "Send the same key again to repeat a request safely"
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ArrivedInput"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/EntryChange"
+                }
+              }
+            }
+          },
+          "4XX": {
+            "description": "The request was refused",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "5XX": {
+            "description": "The server failed",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/money/entries/{entry_id}/documents/{number}": {
+      "get": {
+        "tags": [
+          "money"
+        ],
+        "summary": "Get Document",
+        "description": "A PDF kept with an order, always as a download: nothing in it runs in the page.",
+        "operationId": "get_document_api_v1_money_entries__entry_id__documents__number__get",
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "entry_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Entry Id"
+            }
+          },
+          {
+            "name": "number",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "title": "Number"
+            }
+          },
+          {
+            "name": "allow_incomplete",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "boolean",
+              "description": "If the ledger is damaged: answer with what comes before the damaged line. The header X-Ledger-Incomplete then names that line; figures are incomplete.",
+              "default": false,
+              "title": "Allow Incomplete"
+            },
+            "description": "If the ledger is damaged: answer with what comes before the damaged line. The header X-Ledger-Incomplete then names that line; figures are incomplete."
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/pdf": {}
+            }
+          },
+          "4XX": {
+            "description": "The request was refused",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "5XX": {
+            "description": "The server failed",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/money/sale-options": {
+      "get": {
+        "tags": [
+          "money"
+        ],
+        "summary": "Sale Options",
+        "description": "Which purchases the sold copies can come from, what each choice would earn, and where the copies lie.",
+        "operationId": "sale_options_api_v1_money_sale_options_get",
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "item",
+            "in": "query",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "maxLength": 300,
+              "description": "`card:<card_id>/<variant_id>` or `sealed:<product_id>`",
+              "title": "Item"
+            },
+            "description": "`card:<card_id>/<variant_id>` or `sealed:<product_id>`"
+          },
+          {
+            "name": "date",
+            "in": "query",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "date",
+              "title": "Date"
+            }
+          },
+          {
+            "name": "quantity",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "maximum": 1000000,
+              "minimum": 1,
+              "default": 1,
+              "title": "Quantity"
+            }
+          },
+          {
+            "name": "amount",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string",
+                  "maxLength": 30
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Received for all copies; leave out if not known yet",
+              "title": "Amount"
+            },
+            "description": "Received for all copies; leave out if not known yet"
+          },
+          {
+            "name": "costs",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string",
+                  "maxLength": 30
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Fees and postage of the owner",
+              "title": "Costs"
+            },
+            "description": "Fees and postage of the owner"
+          },
+          {
+            "name": "currency",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "pattern": "^[A-Z]{3}$",
+              "default": "EUR",
+              "title": "Currency"
+            }
+          },
+          {
+            "name": "fx_rate",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string",
+                  "maxLength": 30
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Fx Rate"
+            }
+          },
+          {
+            "name": "condition",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string",
+                  "maxLength": 40
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Condition"
+            }
+          },
+          {
+            "name": "language",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string",
+                  "maxLength": 10
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Language"
+            }
+          },
+          {
+            "name": "edition",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "enum": [
+                    "1st",
+                    "unlimited"
+                  ],
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Edition"
+            }
+          },
+          {
+            "name": "without",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string",
+                  "maxLength": 100
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "A sale that is being corrected",
+              "title": "Without"
+            },
+            "description": "A sale that is being corrected"
+          },
+          {
+            "name": "collection",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string",
+                  "maxLength": 200
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Collection"
+            }
+          },
+          {
+            "name": "allow_incomplete",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "boolean",
+              "description": "If the ledger is damaged: answer with what comes before the damaged line. The header X-Ledger-Incomplete then names that line; figures are incomplete.",
+              "default": false,
+              "title": "Allow Incomplete"
+            },
+            "description": "If the ledger is damaged: answer with what comes before the damaged line. The header X-Ledger-Incomplete then names that line; figures are incomplete."
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SaleOptionsOut"
+                }
+              }
+            }
+          },
+          "4XX": {
+            "description": "The request was refused",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "5XX": {
+            "description": "The server failed",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/v1/ledger/old-orders": {
       "get": {
         "tags": [
@@ -15916,6 +16726,18 @@
               "title": "Remove Cards"
             },
             "description": "Also remove the order's cards from their collections"
+          },
+          {
+            "name": "release_sales",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "boolean",
+              "description": "Also if copies were sold or lost: those sales stay, their cost becomes unknown, and losses reported for this order go. Default: 409",
+              "default": false,
+              "title": "Release Sales"
+            },
+            "description": "Also if copies were sold or lost: those sales stay, their cost becomes unknown, and losses reported for this order go. Default: 409"
           },
           {
             "name": "Idempotency-Key",
@@ -25039,6 +25861,36 @@
         ],
         "title": "ApplyTo"
       },
+      "ArrivedInput": {
+        "properties": {
+          "received_on": {
+            "type": "string",
+            "format": "date",
+            "title": "Received On"
+          },
+          "lines": {
+            "anyOf": [
+              {
+                "additionalProperties": {
+                  "type": "integer"
+                },
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Lines",
+            "description": "Line id -> copies that arrived; default: everything"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "received_on"
+        ],
+        "title": "ArrivedInput"
+      },
       "ArtworkAdded": {
         "properties": {
           "picture_id": {
@@ -31387,6 +32239,68 @@
         "type": "object",
         "title": "CsvInput"
       },
+      "CurrencyTotals": {
+        "properties": {
+          "currency": {
+            "type": "string",
+            "title": "Currency"
+          },
+          "orders": {
+            "type": "integer",
+            "title": "Orders"
+          },
+          "copies": {
+            "type": "integer",
+            "title": "Copies"
+          },
+          "bought": {
+            "type": "string",
+            "title": "Bought"
+          },
+          "expenses": {
+            "type": "string",
+            "title": "Expenses"
+          },
+          "sold": {
+            "type": "string",
+            "title": "Sold",
+            "description": "Before fees and postage"
+          },
+          "sale_costs": {
+            "type": "string",
+            "title": "Sale Costs"
+          },
+          "money_back": {
+            "type": "string",
+            "title": "Money Back",
+            "description": "Refunds, and money for copies that never came or were lost"
+          },
+          "opening_amounts": {
+            "type": "string",
+            "title": "Opening Amounts"
+          },
+          "without_price": {
+            "type": "integer",
+            "title": "Without Price",
+            "description": "Entries of which a price is missing: the sums hold the rest of them"
+          }
+        },
+        "type": "object",
+        "required": [
+          "currency",
+          "orders",
+          "copies",
+          "bought",
+          "expenses",
+          "sold",
+          "sale_costs",
+          "money_back",
+          "opening_amounts",
+          "without_price"
+        ],
+        "title": "CurrencyTotals",
+        "description": "Everything the filters leave, in one currency. Amounts of two currencies are never added up."
+      },
       "CurrentPrices": {
         "properties": {
           "version": {
@@ -33863,6 +34777,92 @@
         ],
         "title": "EditedCard"
       },
+      "EntriesOut": {
+        "properties": {
+          "entries": {
+            "items": {
+              "$ref": "#/components/schemas/EntryRow"
+            },
+            "type": "array",
+            "title": "Entries"
+          },
+          "total": {
+            "type": "integer",
+            "title": "Total",
+            "description": "Entries that match"
+          },
+          "totals": {
+            "items": {
+              "$ref": "#/components/schemas/CurrencyTotals"
+            },
+            "type": "array",
+            "title": "Totals"
+          },
+          "counts": {
+            "$ref": "#/components/schemas/EntryCounts"
+          },
+          "platforms": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Platforms",
+            "description": "Those in use"
+          },
+          "without_date": {
+            "type": "integer",
+            "title": "Without Date",
+            "description": "Left out by `from` and `to` only because they have no date"
+          }
+        },
+        "type": "object",
+        "required": [
+          "entries",
+          "total",
+          "totals",
+          "counts",
+          "platforms",
+          "without_date"
+        ],
+        "title": "EntriesOut"
+      },
+      "EntryChange": {
+        "properties": {
+          "operation_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Operation Id"
+          },
+          "replayed": {
+            "type": "boolean",
+            "title": "Replayed",
+            "default": false
+          },
+          "warnings": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Warnings",
+            "default": []
+          },
+          "entry": {
+            "$ref": "#/components/schemas/EntryDetail"
+          }
+        },
+        "type": "object",
+        "required": [
+          "operation_id",
+          "entry"
+        ],
+        "title": "EntryChange"
+      },
       "EntryChanges": {
         "properties": {
           "condition": {
@@ -33984,6 +34984,411 @@
         "title": "EntryChanges",
         "description": "Fields to change; omitted fields stay as they are (send null to clear a field)."
       },
+      "EntryCounts": {
+        "properties": {
+          "all": {
+            "type": "integer",
+            "title": "All"
+          },
+          "buy": {
+            "type": "integer",
+            "title": "Buy"
+          },
+          "sell": {
+            "type": "integer",
+            "title": "Sell"
+          },
+          "expense": {
+            "type": "integer",
+            "title": "Expense"
+          },
+          "adjust": {
+            "type": "integer",
+            "title": "Adjust"
+          },
+          "not_received": {
+            "type": "integer",
+            "title": "Not Received",
+            "description": "Purchases with copies that did not come and for which no money back is recorded"
+          },
+          "unknown": {
+            "type": "integer",
+            "title": "Unknown",
+            "description": "A date, a price or an exchange rate is missing"
+          },
+          "not_moved": {
+            "type": "integer",
+            "title": "Not Moved",
+            "description": "In the old list, whatever the filters: `GET /ledger/old-orders` shows what moving them does"
+          }
+        },
+        "type": "object",
+        "required": [
+          "all",
+          "buy",
+          "sell",
+          "expense",
+          "adjust",
+          "not_received",
+          "unknown",
+          "not_moved"
+        ],
+        "title": "EntryCounts",
+        "description": "Entries with the platform, dates and search of the request, whatever type was asked for."
+      },
+      "EntryDetail": {
+        "properties": {
+          "id": {
+            "type": "string",
+            "title": "Id",
+            "description": "Of the order, or of the transaction where there is no order"
+          },
+          "transaction_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Transaction Id",
+            "description": "Its id in the ledger; null: the ledger does not count it"
+          },
+          "type": {
+            "type": "string",
+            "enum": [
+              "buy",
+              "sell",
+              "expense",
+              "adjust"
+            ],
+            "title": "Type"
+          },
+          "state": {
+            "type": "string",
+            "enum": [
+              "counted",
+              "no_date",
+              "undone",
+              "not_moved"
+            ],
+            "title": "State",
+            "description": "`counted`; `not_moved`: still in the old list, counted here but not in the results yet; `no_date`: only a note, its date or its items are missing; `undone`: its import was undone. The last two are in no sum"
+          },
+          "date": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Date"
+          },
+          "platform": {
+            "type": "string",
+            "title": "Platform"
+          },
+          "counterparty": {
+            "type": "string",
+            "title": "Counterparty"
+          },
+          "currency": {
+            "type": "string",
+            "title": "Currency"
+          },
+          "total": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Total",
+            "description": "Paid, or received before the owner's own costs. The total somebody entered counts, also if it is not the sum of the parts. null: a price is missing"
+          },
+          "known": {
+            "type": "string",
+            "title": "Known",
+            "description": "Sum of the parts whose amount is known"
+          },
+          "costs": {
+            "type": "string",
+            "title": "Costs",
+            "description": "Postage, fees and other costs of the owner in it; of a purchase less discounts"
+          },
+          "without_price": {
+            "type": "integer",
+            "title": "Without Price",
+            "description": "Lines"
+          },
+          "no_rate": {
+            "type": "boolean",
+            "title": "No Rate",
+            "description": "Another currency than EUR and no exchange rate: it is missing in the results"
+          },
+          "lines": {
+            "type": "integer",
+            "title": "Lines"
+          },
+          "copies": {
+            "type": "integer",
+            "title": "Copies"
+          },
+          "cards": {
+            "type": "integer",
+            "title": "Cards"
+          },
+          "first": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/FirstItem"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "on_the_way": {
+            "type": "integer",
+            "title": "On The Way",
+            "description": "Copies"
+          },
+          "not_received": {
+            "type": "integer",
+            "title": "Not Received",
+            "description": "Copies on their way, and those that never came as long as no money back is recorded"
+          },
+          "cost": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Cost",
+            "description": "Sales and losses: what these copies had cost, EUR. null: not known for all of them"
+          },
+          "result": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Result",
+            "description": "Sales and losses, EUR, after fees"
+          },
+          "revision": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Revision",
+            "description": "Send it back with a change"
+          },
+          "reference": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Reference"
+          },
+          "note": {
+            "type": "string",
+            "title": "Note"
+          },
+          "received_on": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Received On"
+          },
+          "fx_rate": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Fx Rate"
+          },
+          "total_eur": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Total Eur",
+            "description": "With the rate of the day. null: no rate, or a price is missing"
+          },
+          "items": {
+            "type": "string",
+            "title": "Items",
+            "description": "Sum of the lines with a known amount"
+          },
+          "postage": {
+            "type": "string",
+            "title": "Postage"
+          },
+          "fees": {
+            "type": "string",
+            "title": "Fees"
+          },
+          "other_costs": {
+            "type": "string",
+            "title": "Other Costs"
+          },
+          "discounts": {
+            "type": "string",
+            "title": "Discounts"
+          },
+          "postage_received": {
+            "type": "string",
+            "title": "Postage Received"
+          },
+          "extras": {
+            "items": {
+              "$ref": "#/components/schemas/ExtraDetail"
+            },
+            "type": "array",
+            "title": "Extras"
+          },
+          "stated_total": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Stated Total",
+            "description": "The total somebody entered, if it is not `known`"
+          },
+          "stated_difference": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Stated Difference",
+            "description": "stated_total less `known`: in no line, so the results do not have it"
+          },
+          "line_list": {
+            "items": {
+              "$ref": "#/components/schemas/LineDetail"
+            },
+            "type": "array",
+            "title": "Line List"
+          },
+          "collections": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Collections"
+          },
+          "documents": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Documents",
+            "description": "Names of the PDFs, in the order of `GET /money/entries/{id}/documents/{number}`, counted from 0"
+          },
+          "used_by": {
+            "items": {
+              "$ref": "#/components/schemas/UseOut"
+            },
+            "type": "array",
+            "title": "Used By",
+            "description": "Sales, losses and openings with copies of this purchase"
+          },
+          "taken_from": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Taken From",
+            "description": "Sales and losses: what stays as it is if only this entry is changed or deleted"
+          }
+        },
+        "type": "object",
+        "required": [
+          "id",
+          "transaction_id",
+          "type",
+          "state",
+          "date",
+          "platform",
+          "counterparty",
+          "currency",
+          "total",
+          "known",
+          "costs",
+          "without_price",
+          "no_rate",
+          "lines",
+          "copies",
+          "cards",
+          "first",
+          "on_the_way",
+          "not_received",
+          "cost",
+          "result",
+          "revision",
+          "reference",
+          "note",
+          "received_on",
+          "fx_rate",
+          "total_eur",
+          "items",
+          "postage",
+          "fees",
+          "other_costs",
+          "discounts",
+          "postage_received",
+          "extras",
+          "stated_total",
+          "stated_difference",
+          "line_list",
+          "collections",
+          "documents",
+          "used_by",
+          "taken_from"
+        ],
+        "title": "EntryDetail"
+      },
       "EntryEditRequest": {
         "properties": {
           "entry": {
@@ -34023,6 +35428,137 @@
           "changes"
         ],
         "title": "EntryEditRequest"
+      },
+      "EntryInput": {
+        "properties": {
+          "type": {
+            "type": "string",
+            "enum": [
+              "buy",
+              "sell",
+              "expense",
+              "adjust"
+            ],
+            "title": "Type"
+          },
+          "date": {
+            "type": "string",
+            "title": "Date",
+            "description": "YYYY-MM-DD"
+          },
+          "currency": {
+            "type": "string",
+            "pattern": "^[A-Z]{3}$",
+            "title": "Currency",
+            "default": "EUR"
+          },
+          "fx_rate": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "integer"
+              },
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Fx Rate",
+            "description": "EUR for one unit of the currency on that day"
+          },
+          "lines": {
+            "items": {
+              "$ref": "#/components/schemas/LineInput"
+            },
+            "type": "array",
+            "maxItems": 5000,
+            "minItems": 1,
+            "title": "Lines"
+          },
+          "extras": {
+            "items": {
+              "$ref": "#/components/schemas/ExtraInput"
+            },
+            "type": "array",
+            "maxItems": 50,
+            "title": "Extras"
+          },
+          "platform": {
+            "type": "string",
+            "maxLength": 60,
+            "title": "Platform",
+            "default": ""
+          },
+          "reference": {
+            "anyOf": [
+              {
+                "type": "string",
+                "maxLength": 120
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Reference",
+            "description": "Order number; recorded once per platform"
+          },
+          "counterparty": {
+            "type": "string",
+            "maxLength": 200,
+            "title": "Counterparty",
+            "default": ""
+          },
+          "note": {
+            "type": "string",
+            "maxLength": 5000,
+            "title": "Note",
+            "default": ""
+          },
+          "received_on": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Received On",
+            "description": "Purchases: when it arrived"
+          },
+          "stated_total": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "integer"
+              },
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Stated Total",
+            "description": "Purchases: a total that is not the sum of the parts. Leave the field out if nobody touched it; null takes it away"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "type",
+          "date",
+          "lines"
+        ],
+        "title": "EntryInput",
+        "description": "The whole entry, as the page shows it."
       },
       "EntryMoveRequest": {
         "properties": {
@@ -34185,6 +35721,184 @@
         ],
         "title": "EntryRefModel",
         "description": "Identifies one entry (stack): the card, its variant, and the entry's identity fields."
+      },
+      "EntryRow": {
+        "properties": {
+          "id": {
+            "type": "string",
+            "title": "Id",
+            "description": "Of the order, or of the transaction where there is no order"
+          },
+          "transaction_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Transaction Id",
+            "description": "Its id in the ledger; null: the ledger does not count it"
+          },
+          "type": {
+            "type": "string",
+            "enum": [
+              "buy",
+              "sell",
+              "expense",
+              "adjust"
+            ],
+            "title": "Type"
+          },
+          "state": {
+            "type": "string",
+            "enum": [
+              "counted",
+              "no_date",
+              "undone",
+              "not_moved"
+            ],
+            "title": "State",
+            "description": "`counted`; `not_moved`: still in the old list, counted here but not in the results yet; `no_date`: only a note, its date or its items are missing; `undone`: its import was undone. The last two are in no sum"
+          },
+          "date": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Date"
+          },
+          "platform": {
+            "type": "string",
+            "title": "Platform"
+          },
+          "counterparty": {
+            "type": "string",
+            "title": "Counterparty"
+          },
+          "currency": {
+            "type": "string",
+            "title": "Currency"
+          },
+          "total": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Total",
+            "description": "Paid, or received before the owner's own costs. The total somebody entered counts, also if it is not the sum of the parts. null: a price is missing"
+          },
+          "known": {
+            "type": "string",
+            "title": "Known",
+            "description": "Sum of the parts whose amount is known"
+          },
+          "costs": {
+            "type": "string",
+            "title": "Costs",
+            "description": "Postage, fees and other costs of the owner in it; of a purchase less discounts"
+          },
+          "without_price": {
+            "type": "integer",
+            "title": "Without Price",
+            "description": "Lines"
+          },
+          "no_rate": {
+            "type": "boolean",
+            "title": "No Rate",
+            "description": "Another currency than EUR and no exchange rate: it is missing in the results"
+          },
+          "lines": {
+            "type": "integer",
+            "title": "Lines"
+          },
+          "copies": {
+            "type": "integer",
+            "title": "Copies"
+          },
+          "cards": {
+            "type": "integer",
+            "title": "Cards"
+          },
+          "first": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/FirstItem"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "on_the_way": {
+            "type": "integer",
+            "title": "On The Way",
+            "description": "Copies"
+          },
+          "not_received": {
+            "type": "integer",
+            "title": "Not Received",
+            "description": "Copies on their way, and those that never came as long as no money back is recorded"
+          },
+          "cost": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Cost",
+            "description": "Sales and losses: what these copies had cost, EUR. null: not known for all of them"
+          },
+          "result": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Result",
+            "description": "Sales and losses, EUR, after fees"
+          }
+        },
+        "type": "object",
+        "required": [
+          "id",
+          "transaction_id",
+          "type",
+          "state",
+          "date",
+          "platform",
+          "counterparty",
+          "currency",
+          "total",
+          "known",
+          "costs",
+          "without_price",
+          "no_rate",
+          "lines",
+          "copies",
+          "cards",
+          "first",
+          "on_the_way",
+          "not_received",
+          "cost",
+          "result"
+        ],
+        "title": "EntryRow"
       },
       "ErrorResponse": {
         "properties": {
@@ -34396,6 +36110,36 @@
         ],
         "title": "ExchangeRate"
       },
+      "ExtraDetail": {
+        "properties": {
+          "kind": {
+            "type": "string",
+            "enum": [
+              "shipping",
+              "fee",
+              "discount",
+              "other"
+            ],
+            "title": "Kind"
+          },
+          "amount": {
+            "type": "string",
+            "title": "Amount",
+            "description": "As the ledger holds it: positive costs you, negative brings in or saves money"
+          },
+          "note": {
+            "type": "string",
+            "title": "Note"
+          }
+        },
+        "type": "object",
+        "required": [
+          "kind",
+          "amount",
+          "note"
+        ],
+        "title": "ExtraDetail"
+      },
       "ExtraInput": {
         "properties": {
           "kind": {
@@ -34579,6 +36323,61 @@
         "additionalProperties": false,
         "type": "object",
         "title": "FinishOpening"
+      },
+      "FirstItem": {
+        "properties": {
+          "item": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/ItemRef"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "label": {
+            "type": "string",
+            "title": "Label"
+          },
+          "quantity": {
+            "type": "integer",
+            "title": "Quantity"
+          },
+          "image_id": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Image Id"
+          },
+          "reason": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Reason",
+            "description": "Of an `adjust`: opening_balance, found, missing, not_sent, cancelled, lost, damaged, given_away, refund"
+          }
+        },
+        "type": "object",
+        "required": [
+          "item",
+          "label",
+          "quantity",
+          "image_id",
+          "reason"
+        ],
+        "title": "FirstItem",
+        "description": "What the row shows a picture and a name of."
       },
       "FixedCard": {
         "properties": {
@@ -36746,6 +38545,150 @@
           "transaction_id"
         ],
         "title": "LeftOutOut"
+      },
+      "LineDetail": {
+        "properties": {
+          "id": {
+            "type": "string",
+            "title": "Id"
+          },
+          "item": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/ItemRef"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "label": {
+            "type": "string",
+            "title": "Label"
+          },
+          "image_id": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Image Id"
+          },
+          "quantity": {
+            "type": "integer",
+            "title": "Quantity"
+          },
+          "amount": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Amount"
+          },
+          "unit_amount": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Unit Amount",
+            "description": "null: unknown, or the amount cannot be divided evenly"
+          },
+          "share_of_extras": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Share Of Extras",
+            "description": "Postage and fees less discounts, EUR. null: cannot be shared yet"
+          },
+          "reason": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Reason"
+          },
+          "expected": {
+            "type": "integer",
+            "title": "Expected"
+          },
+          "never_came": {
+            "type": "integer",
+            "title": "Never Came"
+          },
+          "link": {
+            "additionalProperties": {
+              "type": "string"
+            },
+            "type": "object",
+            "title": "Link"
+          },
+          "sources": {
+            "items": {
+              "$ref": "#/components/schemas/TakenOut"
+            },
+            "type": "array",
+            "title": "Sources"
+          },
+          "unknown_quantity": {
+            "type": "integer",
+            "title": "Unknown Quantity"
+          },
+          "collection": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Collection"
+          },
+          "added_to_collection": {
+            "type": "boolean",
+            "title": "Added To Collection"
+          }
+        },
+        "type": "object",
+        "required": [
+          "id",
+          "item",
+          "label",
+          "image_id",
+          "quantity",
+          "amount",
+          "unit_amount",
+          "share_of_extras",
+          "reason",
+          "expected",
+          "never_came",
+          "link",
+          "sources",
+          "unknown_quantity",
+          "collection",
+          "added_to_collection"
+        ],
+        "title": "LineDetail"
       },
       "LineInput": {
         "properties": {
@@ -47446,6 +49389,102 @@
         ],
         "title": "RunningOpening"
       },
+      "SaleChoiceOut": {
+        "properties": {
+          "lot_id": {
+            "type": "string",
+            "title": "Lot Id"
+          },
+          "origin": {
+            "type": "string",
+            "enum": [
+              "buy",
+              "open",
+              "adjust"
+            ],
+            "title": "Origin"
+          },
+          "date": {
+            "type": "string",
+            "title": "Date"
+          },
+          "bought_from": {
+            "type": "string",
+            "title": "Bought From"
+          },
+          "available": {
+            "type": "integer",
+            "title": "Available"
+          },
+          "cost": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Cost",
+            "description": "Of the copies asked for, or of as many as there are, EUR"
+          },
+          "result": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Result",
+            "description": "After fees and postage; null: the cost or the price is unknown, or there are too few copies"
+          }
+        },
+        "type": "object",
+        "required": [
+          "lot_id",
+          "origin",
+          "date",
+          "bought_from",
+          "available",
+          "cost",
+          "result"
+        ],
+        "title": "SaleChoiceOut"
+      },
+      "SaleOptionsOut": {
+        "properties": {
+          "choices": {
+            "items": {
+              "$ref": "#/components/schemas/SaleChoiceOut"
+            },
+            "type": "array",
+            "title": "Choices",
+            "description": "Oldest first; without a choice the ledger takes them in this order"
+          },
+          "on_the_way": {
+            "type": "integer",
+            "title": "On The Way",
+            "description": "Copies that were ordered and have not arrived; they cannot be sold yet"
+          },
+          "stacks": {
+            "items": {
+              "$ref": "#/components/schemas/StackOut"
+            },
+            "type": "array",
+            "title": "Stacks",
+            "description": "Where such copies lie in `collection`"
+          }
+        },
+        "type": "object",
+        "required": [
+          "choices",
+          "on_the_way",
+          "stacks"
+        ],
+        "title": "SaleOptionsOut"
+      },
       "SavedCard": {
         "properties": {
           "id": {
@@ -51089,6 +53128,59 @@
         "title": "StackChoice",
         "description": "Copies of one line and the stack they are taken from."
       },
+      "StackOut": {
+        "properties": {
+          "quantity": {
+            "type": "integer",
+            "title": "Quantity"
+          },
+          "condition": {
+            "type": "string",
+            "title": "Condition"
+          },
+          "language": {
+            "type": "string",
+            "title": "Language"
+          },
+          "first_edition": {
+            "type": "boolean",
+            "title": "First Edition"
+          },
+          "storage": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Storage"
+          },
+          "position": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Position"
+          }
+        },
+        "type": "object",
+        "required": [
+          "quantity",
+          "condition",
+          "language",
+          "first_edition",
+          "storage",
+          "position"
+        ],
+        "title": "StackOut",
+        "description": "What `apply_to.entries` of a sale takes."
+      },
       "StartOpening": {
         "properties": {
           "product_id": {
@@ -52643,6 +54735,86 @@
         ],
         "title": "TakePacksInput"
       },
+      "TakenOut": {
+        "properties": {
+          "lot_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Lot Id"
+          },
+          "entry_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Entry Id",
+            "description": "The purchase or opening. null: nobody recorded one"
+          },
+          "origin": {
+            "anyOf": [
+              {
+                "type": "string",
+                "enum": [
+                  "buy",
+                  "open",
+                  "adjust"
+                ]
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Origin"
+          },
+          "date": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Date"
+          },
+          "quantity": {
+            "type": "integer",
+            "title": "Quantity"
+          },
+          "cost": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Cost"
+          }
+        },
+        "type": "object",
+        "required": [
+          "lot_id",
+          "entry_id",
+          "origin",
+          "date",
+          "quantity",
+          "cost"
+        ],
+        "title": "TakenOut",
+        "description": "Copies of a sale or loss and where they came from."
+      },
       "Term": {
         "properties": {
           "id": {
@@ -53794,6 +55966,56 @@
         "additionalProperties": false,
         "type": "object",
         "title": "UpdateUndoRequest"
+      },
+      "UseOut": {
+        "properties": {
+          "id": {
+            "type": "string",
+            "title": "Id"
+          },
+          "type": {
+            "type": "string",
+            "enum": [
+              "sell",
+              "adjust",
+              "open"
+            ],
+            "title": "Type"
+          },
+          "date": {
+            "type": "string",
+            "title": "Date"
+          },
+          "label": {
+            "type": "string",
+            "title": "Label"
+          },
+          "copies": {
+            "type": "integer",
+            "title": "Copies"
+          },
+          "reason": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Reason"
+          }
+        },
+        "type": "object",
+        "required": [
+          "id",
+          "type",
+          "date",
+          "label",
+          "copies",
+          "reason"
+        ],
+        "title": "UseOut"
       },
       "ValidationIssue": {
         "properties": {

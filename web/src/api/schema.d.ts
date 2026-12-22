@@ -2295,6 +2295,111 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/money/entries": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * List Entries
+         * @description Newest first, with the sums of everything that matches. Orders that are only a note are listed too, but are in no sum.
+         */
+        get: operations["list_entries_api_v1_money_entries_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/money/entries/{entry_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Get Entry
+         * @description One entry with its lines, by the id of the order or of the transaction.
+         */
+        get: operations["get_entry_api_v1_money_entries__entry_id__get"];
+        /**
+         * Correct Entry
+         * @description Replace an entry, as one operation with one undo. Send each kept line with its ``id``. An order that was only a note
+         *     then counts. 409 if it was changed since ``revision``, if the order number is already recorded, or if copies would not add up.
+         */
+        put: operations["correct_entry_api_v1_money_entries__entry_id__put"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/money/entries/{entry_id}/arrived": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Entry Arrived
+         * @description Ordered copies arrived on this day.
+         */
+        post: operations["entry_arrived_api_v1_money_entries__entry_id__arrived_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/money/entries/{entry_id}/documents/{number}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Get Document
+         * @description A PDF kept with an order, always as a download: nothing in it runs in the page.
+         */
+        get: operations["get_document_api_v1_money_entries__entry_id__documents__number__get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/money/sale-options": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Sale Options
+         * @description Which purchases the sold copies can come from, what each choice would earn, and where the copies lie.
+         */
+        get: operations["sale_options_api_v1_money_sale_options_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/ledger/old-orders": {
         parameters: {
             query?: never;
@@ -5287,6 +5392,21 @@ export interface components {
              */
             entries?: components["schemas"]["StackChoice"][] | null;
         };
+        /** ArrivedInput */
+        ArrivedInput: {
+            /**
+             * Received On
+             * Format: date
+             */
+            received_on: string;
+            /**
+             * Lines
+             * @description Line id -> copies that arrived; default: everything
+             */
+            lines?: {
+                [key: string]: number;
+            } | null;
+        };
         /** ArtworkAdded */
         ArtworkAdded: {
             /** Picture Id */
@@ -7574,6 +7694,41 @@ export interface components {
              */
             discard_corrections: boolean;
         };
+        /**
+         * CurrencyTotals
+         * @description Everything the filters leave, in one currency. Amounts of two currencies are never added up.
+         */
+        CurrencyTotals: {
+            /** Currency */
+            currency: string;
+            /** Orders */
+            orders: number;
+            /** Copies */
+            copies: number;
+            /** Bought */
+            bought: string;
+            /** Expenses */
+            expenses: string;
+            /**
+             * Sold
+             * @description Before fees and postage
+             */
+            sold: string;
+            /** Sale Costs */
+            sale_costs: string;
+            /**
+             * Money Back
+             * @description Refunds, and money for copies that never came or were lost
+             */
+            money_back: string;
+            /** Opening Amounts */
+            opening_amounts: string;
+            /**
+             * Without Price
+             * @description Entries of which a price is missing: the sums hold the rest of them
+             */
+            without_price: number;
+        };
         /** CurrentPrices */
         CurrentPrices: {
             /** Version */
@@ -8497,6 +8652,45 @@ export interface components {
             /** @description Missing if nothing was changed */
             undo?: components["schemas"]["CardEditUndo"] | null;
         };
+        /** EntriesOut */
+        EntriesOut: {
+            /** Entries */
+            entries: components["schemas"]["EntryRow"][];
+            /**
+             * Total
+             * @description Entries that match
+             */
+            total: number;
+            /** Totals */
+            totals: components["schemas"]["CurrencyTotals"][];
+            counts: components["schemas"]["EntryCounts"];
+            /**
+             * Platforms
+             * @description Those in use
+             */
+            platforms: string[];
+            /**
+             * Without Date
+             * @description Left out by `from` and `to` only because they have no date
+             */
+            without_date: number;
+        };
+        /** EntryChange */
+        EntryChange: {
+            /** Operation Id */
+            operation_id: string | null;
+            /**
+             * Replayed
+             * @default false
+             */
+            replayed: boolean;
+            /**
+             * Warnings
+             * @default []
+             */
+            warnings: string[];
+            entry: components["schemas"]["EntryDetail"];
+        };
         /**
          * EntryChanges
          * @description Fields to change; omitted fields stay as they are (send null to clear a field).
@@ -8524,6 +8718,185 @@ export interface components {
             /** Purchase Date */
             purchase_date?: string | null;
         };
+        /**
+         * EntryCounts
+         * @description Entries with the platform, dates and search of the request, whatever type was asked for.
+         */
+        EntryCounts: {
+            /** All */
+            all: number;
+            /** Buy */
+            buy: number;
+            /** Sell */
+            sell: number;
+            /** Expense */
+            expense: number;
+            /** Adjust */
+            adjust: number;
+            /**
+             * Not Received
+             * @description Purchases with copies that did not come and for which no money back is recorded
+             */
+            not_received: number;
+            /**
+             * Unknown
+             * @description A date, a price or an exchange rate is missing
+             */
+            unknown: number;
+            /**
+             * Not Moved
+             * @description In the old list, whatever the filters: `GET /ledger/old-orders` shows what moving them does
+             */
+            not_moved: number;
+        };
+        /** EntryDetail */
+        EntryDetail: {
+            /**
+             * Id
+             * @description Of the order, or of the transaction where there is no order
+             */
+            id: string;
+            /**
+             * Transaction Id
+             * @description Its id in the ledger; null: the ledger does not count it
+             */
+            transaction_id: string | null;
+            /**
+             * Type
+             * @enum {string}
+             */
+            type: "buy" | "sell" | "expense" | "adjust";
+            /**
+             * State
+             * @description `counted`; `not_moved`: still in the old list, counted here but not in the results yet; `no_date`: only a note, its date or its items are missing; `undone`: its import was undone. The last two are in no sum
+             * @enum {string}
+             */
+            state: "counted" | "no_date" | "undone" | "not_moved";
+            /** Date */
+            date: string | null;
+            /** Platform */
+            platform: string;
+            /** Counterparty */
+            counterparty: string;
+            /** Currency */
+            currency: string;
+            /**
+             * Total
+             * @description Paid, or received before the owner's own costs. The total somebody entered counts, also if it is not the sum of the parts. null: a price is missing
+             */
+            total: string | null;
+            /**
+             * Known
+             * @description Sum of the parts whose amount is known
+             */
+            known: string;
+            /**
+             * Costs
+             * @description Postage, fees and other costs of the owner in it; of a purchase less discounts
+             */
+            costs: string;
+            /**
+             * Without Price
+             * @description Lines
+             */
+            without_price: number;
+            /**
+             * No Rate
+             * @description Another currency than EUR and no exchange rate: it is missing in the results
+             */
+            no_rate: boolean;
+            /** Lines */
+            lines: number;
+            /** Copies */
+            copies: number;
+            /** Cards */
+            cards: number;
+            first: components["schemas"]["FirstItem"] | null;
+            /**
+             * On The Way
+             * @description Copies
+             */
+            on_the_way: number;
+            /**
+             * Not Received
+             * @description Copies on their way, and those that never came as long as no money back is recorded
+             */
+            not_received: number;
+            /**
+             * Cost
+             * @description Sales and losses: what these copies had cost, EUR. null: not known for all of them
+             */
+            cost: string | null;
+            /**
+             * Result
+             * @description Sales and losses, EUR, after fees
+             */
+            result: string | null;
+            /**
+             * Revision
+             * @description Send it back with a change
+             */
+            revision: number | null;
+            /** Reference */
+            reference: string | null;
+            /** Note */
+            note: string;
+            /** Received On */
+            received_on: string | null;
+            /** Fx Rate */
+            fx_rate: string | null;
+            /**
+             * Total Eur
+             * @description With the rate of the day. null: no rate, or a price is missing
+             */
+            total_eur: string | null;
+            /**
+             * Items
+             * @description Sum of the lines with a known amount
+             */
+            items: string;
+            /** Postage */
+            postage: string;
+            /** Fees */
+            fees: string;
+            /** Other Costs */
+            other_costs: string;
+            /** Discounts */
+            discounts: string;
+            /** Postage Received */
+            postage_received: string;
+            /** Extras */
+            extras: components["schemas"]["ExtraDetail"][];
+            /**
+             * Stated Total
+             * @description The total somebody entered, if it is not `known`
+             */
+            stated_total: string | null;
+            /**
+             * Stated Difference
+             * @description stated_total less `known`: in no line, so the results do not have it
+             */
+            stated_difference: string | null;
+            /** Line List */
+            line_list: components["schemas"]["LineDetail"][];
+            /** Collections */
+            collections: string[];
+            /**
+             * Documents
+             * @description Names of the PDFs, in the order of `GET /money/entries/{id}/documents/{number}`, counted from 0
+             */
+            documents: string[];
+            /**
+             * Used By
+             * @description Sales, losses and openings with copies of this purchase
+             */
+            used_by: components["schemas"]["UseOut"][];
+            /**
+             * Taken From
+             * @description Sales and losses: what stays as it is if only this entry is changed or deleted
+             */
+            taken_from: string[];
+        };
         /** EntryEditRequest */
         EntryEditRequest: {
             entry: components["schemas"]["EntryRefModel"];
@@ -8535,6 +8908,66 @@ export interface components {
             copies?: number | null;
             /** @description They are copies of this printing of the card: a correction, so cost, dates and links of scans stay */
             printing?: components["schemas"]["PrintingModel"] | null;
+        };
+        /**
+         * EntryInput
+         * @description The whole entry, as the page shows it.
+         */
+        EntryInput: {
+            /**
+             * Type
+             * @enum {string}
+             */
+            type: "buy" | "sell" | "expense" | "adjust";
+            /**
+             * Date
+             * @description YYYY-MM-DD
+             */
+            date: string;
+            /**
+             * Currency
+             * @default EUR
+             */
+            currency: string;
+            /**
+             * Fx Rate
+             * @description EUR for one unit of the currency on that day
+             */
+            fx_rate?: string | number | null;
+            /** Lines */
+            lines: components["schemas"]["LineInput"][];
+            /** Extras */
+            extras?: components["schemas"]["ExtraInput"][];
+            /**
+             * Platform
+             * @default
+             */
+            platform: string;
+            /**
+             * Reference
+             * @description Order number; recorded once per platform
+             */
+            reference?: string | null;
+            /**
+             * Counterparty
+             * @default
+             */
+            counterparty: string;
+            /**
+             * Note
+             * @default
+             */
+            note: string;
+            /**
+             * Received On
+             * @description Purchases: when it arrived
+             */
+            received_on?: string | null;
+            /**
+             * Stated Total
+             * @description Purchases: a total that is not the sum of the parts. Leave the field out if nobody touched it; null takes it away
+             */
+            stated_total?: string | number | null;
         };
         /** EntryMoveRequest */
         EntryMoveRequest: {
@@ -8598,6 +9031,90 @@ export interface components {
              * @description Copies you saw in this stack, 0 for none. If there is another number now, nothing is changed, and the answer is 409 with `code: stack_changed` and the stack in `current` (null: it is gone)
              */
             expected_quantity?: number | null;
+        };
+        /** EntryRow */
+        EntryRow: {
+            /**
+             * Id
+             * @description Of the order, or of the transaction where there is no order
+             */
+            id: string;
+            /**
+             * Transaction Id
+             * @description Its id in the ledger; null: the ledger does not count it
+             */
+            transaction_id: string | null;
+            /**
+             * Type
+             * @enum {string}
+             */
+            type: "buy" | "sell" | "expense" | "adjust";
+            /**
+             * State
+             * @description `counted`; `not_moved`: still in the old list, counted here but not in the results yet; `no_date`: only a note, its date or its items are missing; `undone`: its import was undone. The last two are in no sum
+             * @enum {string}
+             */
+            state: "counted" | "no_date" | "undone" | "not_moved";
+            /** Date */
+            date: string | null;
+            /** Platform */
+            platform: string;
+            /** Counterparty */
+            counterparty: string;
+            /** Currency */
+            currency: string;
+            /**
+             * Total
+             * @description Paid, or received before the owner's own costs. The total somebody entered counts, also if it is not the sum of the parts. null: a price is missing
+             */
+            total: string | null;
+            /**
+             * Known
+             * @description Sum of the parts whose amount is known
+             */
+            known: string;
+            /**
+             * Costs
+             * @description Postage, fees and other costs of the owner in it; of a purchase less discounts
+             */
+            costs: string;
+            /**
+             * Without Price
+             * @description Lines
+             */
+            without_price: number;
+            /**
+             * No Rate
+             * @description Another currency than EUR and no exchange rate: it is missing in the results
+             */
+            no_rate: boolean;
+            /** Lines */
+            lines: number;
+            /** Copies */
+            copies: number;
+            /** Cards */
+            cards: number;
+            first: components["schemas"]["FirstItem"] | null;
+            /**
+             * On The Way
+             * @description Copies
+             */
+            on_the_way: number;
+            /**
+             * Not Received
+             * @description Copies on their way, and those that never came as long as no money back is recorded
+             */
+            not_received: number;
+            /**
+             * Cost
+             * @description Sales and losses: what these copies had cost, EUR. null: not known for all of them
+             */
+            cost: string | null;
+            /**
+             * Result
+             * @description Sales and losses, EUR, after fees
+             */
+            result: string | null;
         };
         /** ErrorResponse */
         ErrorResponse: {
@@ -8689,6 +9206,21 @@ export interface components {
              */
             source: string;
         };
+        /** ExtraDetail */
+        ExtraDetail: {
+            /**
+             * Kind
+             * @enum {string}
+             */
+            kind: "shipping" | "fee" | "discount" | "other";
+            /**
+             * Amount
+             * @description As the ledger holds it: positive costs you, negative brings in or saves money
+             */
+            amount: string;
+            /** Note */
+            note: string;
+        };
         /** ExtraInput */
         ExtraInput: {
             /**
@@ -8765,6 +9297,24 @@ export interface components {
             accept_unknown_split: boolean;
             /** Date */
             date?: string | null;
+        };
+        /**
+         * FirstItem
+         * @description What the row shows a picture and a name of.
+         */
+        FirstItem: {
+            item: components["schemas"]["ItemRef"] | null;
+            /** Label */
+            label: string;
+            /** Quantity */
+            quantity: number;
+            /** Image Id */
+            image_id: number | null;
+            /**
+             * Reason
+             * @description Of an `adjust`: opening_balance, found, missing, not_sent, cancelled, lost, damaged, given_away, refund
+             */
+            reason: string | null;
         };
         /**
          * FixedCard
@@ -9601,6 +10151,48 @@ export interface components {
             reason: string;
             /** Transaction Id */
             transaction_id: string;
+        };
+        /** LineDetail */
+        LineDetail: {
+            /** Id */
+            id: string;
+            item: components["schemas"]["ItemRef"] | null;
+            /** Label */
+            label: string;
+            /** Image Id */
+            image_id: number | null;
+            /** Quantity */
+            quantity: number;
+            /** Amount */
+            amount: string | null;
+            /**
+             * Unit Amount
+             * @description null: unknown, or the amount cannot be divided evenly
+             */
+            unit_amount: string | null;
+            /**
+             * Share Of Extras
+             * @description Postage and fees less discounts, EUR. null: cannot be shared yet
+             */
+            share_of_extras: string | null;
+            /** Reason */
+            reason: string | null;
+            /** Expected */
+            expected: number;
+            /** Never Came */
+            never_came: number;
+            /** Link */
+            link: {
+                [key: string]: string;
+            };
+            /** Sources */
+            sources: components["schemas"]["TakenOut"][];
+            /** Unknown Quantity */
+            unknown_quantity: number;
+            /** Collection */
+            collection: string | null;
+            /** Added To Collection */
+            added_to_collection: boolean;
         };
         /** LineInput */
         LineInput: {
@@ -13319,6 +13911,50 @@ export interface components {
              */
             packs_closed?: number | null;
         };
+        /** SaleChoiceOut */
+        SaleChoiceOut: {
+            /** Lot Id */
+            lot_id: string;
+            /**
+             * Origin
+             * @enum {string}
+             */
+            origin: "buy" | "open" | "adjust";
+            /** Date */
+            date: string;
+            /** Bought From */
+            bought_from: string;
+            /** Available */
+            available: number;
+            /**
+             * Cost
+             * @description Of the copies asked for, or of as many as there are, EUR
+             */
+            cost: string | null;
+            /**
+             * Result
+             * @description After fees and postage; null: the cost or the price is unknown, or there are too few copies
+             */
+            result: string | null;
+        };
+        /** SaleOptionsOut */
+        SaleOptionsOut: {
+            /**
+             * Choices
+             * @description Oldest first; without a choice the ledger takes them in this order
+             */
+            choices: components["schemas"]["SaleChoiceOut"][];
+            /**
+             * On The Way
+             * @description Copies that were ordered and have not arrived; they cannot be sold yet
+             */
+            on_the_way: number;
+            /**
+             * Stacks
+             * @description Where such copies lie in `collection`
+             */
+            stacks: components["schemas"]["StackOut"][];
+        };
         /** SavedCard */
         SavedCard: {
             /** Id */
@@ -14601,6 +15237,24 @@ export interface components {
             /** Position */
             position?: string | null;
         };
+        /**
+         * StackOut
+         * @description What `apply_to.entries` of a sale takes.
+         */
+        StackOut: {
+            /** Quantity */
+            quantity: number;
+            /** Condition */
+            condition: string;
+            /** Language */
+            language: string;
+            /** First Edition */
+            first_edition: boolean;
+            /** Storage */
+            storage: string | null;
+            /** Position */
+            position: string | null;
+        };
         /** StartOpening */
         StartOpening: {
             /** Product Id */
@@ -15130,6 +15784,27 @@ export interface components {
              */
             pack_product_id?: string | null;
         };
+        /**
+         * TakenOut
+         * @description Copies of a sale or loss and where they came from.
+         */
+        TakenOut: {
+            /** Lot Id */
+            lot_id: string | null;
+            /**
+             * Entry Id
+             * @description The purchase or opening. null: nobody recorded one
+             */
+            entry_id: string | null;
+            /** Origin */
+            origin: ("buy" | "open" | "adjust") | null;
+            /** Date */
+            date: string | null;
+            /** Quantity */
+            quantity: number;
+            /** Cost */
+            cost: string | null;
+        };
         /** Term */
         Term: {
             /**
@@ -15616,6 +16291,24 @@ export interface components {
              * @description An apply's undo id (GET /db/update → applied); default: the last
              */
             apply_id?: string | null;
+        };
+        /** UseOut */
+        UseOut: {
+            /** Id */
+            id: string;
+            /**
+             * Type
+             * @enum {string}
+             */
+            type: "sell" | "adjust" | "open";
+            /** Date */
+            date: string;
+            /** Label */
+            label: string;
+            /** Copies */
+            copies: number;
+            /** Reason */
+            reason: string | null;
         };
         /**
          * ValidationIssue
@@ -22281,6 +22974,303 @@ export interface operations {
             };
         };
     };
+    list_entries_api_v1_money_entries_get: {
+        parameters: {
+            query?: {
+                type?: ("buy" | "sell" | "expense" | "adjust") | null;
+                /** @description `not_received`: copies did not come. `unknown`: a date, a price or an exchange rate is missing */
+                only?: ("not_received" | "unknown") | null;
+                platform?: string | null;
+                from?: string | null;
+                to?: string | null;
+                /** @description Seller, order number, platform, note, card, set code or product */
+                q?: string;
+                limit?: number;
+                offset?: number;
+                /** @description If the ledger is damaged: answer with what comes before the damaged line. The header X-Ledger-Incomplete then names that line; figures are incomplete. */
+                allow_incomplete?: boolean;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["EntriesOut"];
+                };
+            };
+            /** @description The request was refused */
+            "4XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description The server failed */
+            "5XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
+    get_entry_api_v1_money_entries__entry_id__get: {
+        parameters: {
+            query?: {
+                /** @description If the ledger is damaged: answer with what comes before the damaged line. The header X-Ledger-Incomplete then names that line; figures are incomplete. */
+                allow_incomplete?: boolean;
+            };
+            header?: never;
+            path: {
+                entry_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["EntryDetail"];
+                };
+            };
+            /** @description The request was refused */
+            "4XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description The server failed */
+            "5XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
+    correct_entry_api_v1_money_entries__entry_id__put: {
+        parameters: {
+            query?: {
+                revision?: number | null;
+                allow_duplicate?: boolean;
+                /** @description If the ledger is damaged: answer with what comes before the damaged line. The header X-Ledger-Incomplete then names that line; figures are incomplete. */
+                allow_incomplete?: boolean;
+            };
+            header?: {
+                /** @description Send the same key again to repeat a request safely */
+                "Idempotency-Key"?: string | null;
+            };
+            path: {
+                entry_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["EntryInput"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["EntryChange"];
+                };
+            };
+            /** @description The request was refused */
+            "4XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description The server failed */
+            "5XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
+    entry_arrived_api_v1_money_entries__entry_id__arrived_post: {
+        parameters: {
+            query?: {
+                /** @description If the ledger is damaged: answer with what comes before the damaged line. The header X-Ledger-Incomplete then names that line; figures are incomplete. */
+                allow_incomplete?: boolean;
+            };
+            header?: {
+                /** @description Send the same key again to repeat a request safely */
+                "Idempotency-Key"?: string | null;
+            };
+            path: {
+                entry_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ArrivedInput"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["EntryChange"];
+                };
+            };
+            /** @description The request was refused */
+            "4XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description The server failed */
+            "5XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
+    get_document_api_v1_money_entries__entry_id__documents__number__get: {
+        parameters: {
+            query?: {
+                /** @description If the ledger is damaged: answer with what comes before the damaged line. The header X-Ledger-Incomplete then names that line; figures are incomplete. */
+                allow_incomplete?: boolean;
+            };
+            header?: never;
+            path: {
+                entry_id: string;
+                number: number;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/pdf": unknown;
+                };
+            };
+            /** @description The request was refused */
+            "4XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description The server failed */
+            "5XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
+    sale_options_api_v1_money_sale_options_get: {
+        parameters: {
+            query: {
+                /** @description `card:<card_id>/<variant_id>` or `sealed:<product_id>` */
+                item: string;
+                date: string;
+                quantity?: number;
+                /** @description Received for all copies; leave out if not known yet */
+                amount?: string | null;
+                /** @description Fees and postage of the owner */
+                costs?: string | null;
+                currency?: string;
+                fx_rate?: string | null;
+                condition?: string | null;
+                language?: string | null;
+                edition?: ("1st" | "unlimited") | null;
+                /** @description A sale that is being corrected */
+                without?: string | null;
+                collection?: string | null;
+                /** @description If the ledger is damaged: answer with what comes before the damaged line. The header X-Ledger-Incomplete then names that line; figures are incomplete. */
+                allow_incomplete?: boolean;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SaleOptionsOut"];
+                };
+            };
+            /** @description The request was refused */
+            "4XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description The server failed */
+            "5XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
     preview_old_orders_api_v1_ledger_old_orders_get: {
         parameters: {
             query?: {
@@ -24517,6 +25507,8 @@ export interface operations {
             query: {
                 /** @description Also remove the order's cards from their collections */
                 remove_cards: boolean;
+                /** @description Also if copies were sold or lost: those sales stay, their cost becomes unknown, and losses reported for this order go. Default: 409 */
+                release_sales?: boolean;
             };
             header?: {
                 /** @description Send the same key again to repeat a request safely */
