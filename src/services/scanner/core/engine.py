@@ -16,6 +16,7 @@ from typing import Any, Callable, Dict, Iterable, List, Optional
 
 import numpy as np
 
+from .portrait import CardPicture
 from .readers import ReaderUnavailable
 from .session import Event, FrameMeta
 
@@ -77,7 +78,7 @@ def _serve(pipe, make_session, cards, images_dir, network_dir, state) -> None:
                 return
             try:
                 answer = getattr(session, command)(*values)
-                pipe.send(("ok", answer if command == "add_frame" else None))
+                pipe.send(("ok", answer))
             except ValueError as error:
                 pipe.send(("invalid", str(error)))
             except Exception as error:                      # one bad picture must not end the session
@@ -111,6 +112,10 @@ class ScanEngine:
     def add_frame(self, image: np.ndarray, meta: FrameMeta) -> List[Event]:
         return self._ask("add_frame", image, meta)
 
+    def picture(self, item_id: str) -> Optional[CardPicture]:
+        """The straightened colour picture of the item, for the server to keep. ``None`` if the card was not located."""
+        return self._tell("picture", item_id)
+
     def forget(self, item_id: str) -> None:
         self._tell("forget", item_id)
 
@@ -123,11 +128,12 @@ class ScanEngine:
 
     # -- process ----------------------------------------------------------
 
-    def _tell(self, command, *values) -> None:
-        """Commands that change the memory of the session. A stopped one is started for it only if it has any."""
+    def _tell(self, command, *values):
+        """Commands about the memory of the session. A stopped one is started for it only if it has any."""
         with self._lock:
             if self._process is not None or self._state is not None:
-                self._ask(command, *values)
+                return self._ask(command, *values)
+            return None
 
     def _ask(self, command, *values):
         with self._lock:

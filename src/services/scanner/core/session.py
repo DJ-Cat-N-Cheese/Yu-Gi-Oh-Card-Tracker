@@ -20,6 +20,8 @@ import numpy as np
 from .align import Picture, Placement, outline_shift
 from .catalog import Card, CoreCatalog, NameMatch, Printing, code_language
 from .light import BLUR, Light, measure
+from . import portrait
+from .portrait import CardPicture
 from .rarity import by_likelihood
 from .readers import Line, TextReader
 from .small_print import GlyphNet, PrintEvidence
@@ -95,6 +97,8 @@ class _Placed:
     where: Optional[Placement] = None
     thumbnail: Optional[np.ndarray] = None
     lines: List[Sequence[Line]] = field(default_factory=list)
+    picture: Optional[CardPicture] = None
+    picture_final: bool = False         # maybe another copy lies there now
     since: Optional[float] = None
     pictures: int = 0
     sharp_pictures: int = 0
@@ -139,7 +143,9 @@ class ScanSession:
         key = meta.capture_id, meta.sequence
         if key in self._answered:
             return self._answered[key]
-        events = self._read(self._upright(image, meta.rotation), meta)
+        image = self._upright(image, meta.rotation)
+        gray = image if image.ndim == 2 else cv2.cvtColor(image, cv2.COLOR_BGR2GRAY)
+        events = self._read(gray, image, meta)
         self._answered[key] = events
         while len(self._answered) > 256:
             self._answered.popitem(last=False)
@@ -175,14 +181,25 @@ class ScanSession:
     def _upright(image, rotation):
         if image is None or image.ndim not in (2, 3) or min(image.shape[:2]) < 200:
             raise ValueError("picture too small")
-        gray = image if image.ndim == 2 else cv2.cvtColor(image, cv2.COLOR_BGR2GRAY)
         turns = {0: None, 90: cv2.ROTATE_90_CLOCKWISE, 180: cv2.ROTATE_180, 270: cv2.ROTATE_90_COUNTERCLOCKWISE}
         if rotation % 360 not in turns:
             raise ValueError("rotation must be a multiple of 90")
         turn = turns[rotation % 360]
-        return gray if turn is None else cv2.rotate(gray, turn)
+        return image if turn is None else cv2.rotate(image, turn)
 
-    def _read(self, gray, meta) -> List[Event]:
+    def picture(self, item_id: str) -> Optional[CardPicture]:
+        """The best straightened picture of this item so far. Ask when saving, before ``forget``.
+
+        It belongs to the item, not to the card name: a correction takes it along.
+        """
+        placed = next((p for p in [self._placed, *self._earlier.values()] if p and p.id == item_id), None)
+        return placed.picture if placed else None
+
+    def _photograph(self, placed, where, image, meta) -> None:
+        if where is not None and not placed.picture_final:
+            placed.picture = portrait.take(image, where.matrix, where.image_id, meta.capture_id, placed.picture)
+
+    def _read(self, gray, image, meta) -> List[Event]:
         light = measure(gray)
         lines = self.reader.read(gray)
         matches = self._identify(lines)
@@ -215,6 +232,8 @@ class ScanSession:
         if placed.shown is not None and placed.shown.state == "ready":
             # Possibly saved already. Later pictures only tell whether this is still the same card.
             placed.where, placed.thumbnail = where or placed.where, _thumbnail(gray)
+            if match is not None and match.card is placed.card:
+                self._photograph(placed, where, image, meta)
             return [Event("frame", meta.capture_id, item_id=placed.id, light=light)]
         placed.pictures += 1
         # Cameras refocus after every card. Those pictures may name it but do not use up its chances.
@@ -222,6 +241,7 @@ class ScanSession:
         placed.lines.append(lines)
         if match is not None:
             self._add_evidence(placed, match, where, lines, gray)
+            self._photograph(placed, where, image, meta)
         placed.thumbnail = _thumbnail(gray)
         item = self._item(placed)
         more = item.state != "ready" and item.reason != "rarity" and placed.pictures < self.MOST_PICTURES
@@ -317,6 +337,7 @@ class ScanSession:
         # perhaps exactly on top. A picture cannot tell, so the item gets a question and nothing is added.
         if meta.covered < self.NUDGED if meta.covered is not None else unmoved:
             return old, None
+        old.picture_final = True
         return old, [Event("copy_question", meta.capture_id, item_id=old.id,
                            reason="same_place" if unmoved else "moved")]
 

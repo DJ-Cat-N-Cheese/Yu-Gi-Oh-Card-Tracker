@@ -111,9 +111,11 @@ def test_a_real_session_keeps_the_card_on_the_table_across_a_stop(engine, tmp_pa
     scanner.add_frame(card, FrameMeta("a", placement="1"))
     first = [e.item for e in scanner.add_frame(card, FrameMeta("b", placement="1")) if e.type == "item"][-1]
     assert first.state == "ready"
+    picture = scanner.picture(first.id)
     scanner.catalog_changed()
     again = scanner.add_frame(card, FrameMeta("c", placement="2", covered=.1))
     assert [(e.type, e.item_id) for e in again] == [("frame", first.id)]
+    assert picture and scanner.picture(first.id) is not None
     assert scanner.add_frame(card, FrameMeta("b", placement="1"))[-1].item == first      # still answered only once
 
 

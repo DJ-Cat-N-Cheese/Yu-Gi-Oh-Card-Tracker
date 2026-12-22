@@ -11,6 +11,7 @@ from src.services.scanner.core import readers
 from src.services.scanner.core.align import CARD_H, CARD_W, Picture, outline_shift
 from src.services.scanner.core.catalog import CoreCatalog, code_language, fold
 from src.services.scanner.core.light import measure
+from src.services.scanner.core.portrait import from_frame
 from src.services.scanner.core.rarity import by_likelihood
 from src.services.scanner.core.readers import Line, ReaderUnavailable
 from src.services.scanner.core.session import FrameMeta, ScanSession
@@ -413,6 +414,44 @@ def test_conflicting_codes_are_a_question(catalog):
     evidence = PrintEvidence({"TSTA-EN001": "", "TSTB-EN044": ""}, False, None)
     evidence.reads.update({"TSTA-EN001": 2, "TSTB-EN044": 1})
     assert evidence.code() is None
+
+
+def colour(gray):
+    return cv2.merge([gray, (gray * .8).astype(np.uint8), (gray * .6).astype(np.uint8)])
+
+
+def test_the_best_straight_colour_picture_comes_with_the_item(table):
+    session, reader, cards = table
+    reader.show("Lantern Keeper Ondra", LANTERN)
+    flat, sharp = cards[10000001], photo(cards[10000001], angle=7)
+    glare = sharp.copy()
+    glare[500:900, 200:900] = 255
+    for name, image in (("blurred", cv2.GaussianBlur(sharp, (0, 0), 3)), ("glare", glare), ("best", sharp),
+                        ("later", cv2.GaussianBlur(sharp, (0, 0), 2))):
+        item_id = session.add_frame(colour(image), FrameMeta(name, placement="1"))[0].item_id
+    picture = session.picture(item_id)
+    assert (picture.capture_id, picture.colour, picture.image_id) == ("best", True, 10000001)
+    straight = cv2.imdecode(np.frombuffer(picture.jpeg, np.uint8), cv2.IMREAD_COLOR)
+    assert straight.shape[:2] == (picture.height, picture.width) == (1095, 750)
+    small = cv2.resize(straight[..., 0], (CARD_W, CARD_H), interpolation=cv2.INTER_AREA)
+    assert np.corrcoef(small[20:-20, 20:-20].ravel(), flat[20:-20, 20:-20].ravel())[0, 1] > .95
+    assert b"Exif" not in picture.jpeg and session.picture("unknown") is None
+
+
+def test_the_picture_never_comes_from_a_possible_second_copy(table):
+    session, reader, cards = table
+    first = ready(session, reader, cards)
+    before = session.picture(first.id)
+    for number in (2, 3):
+        session.add_frame(colour(photo(cards[10000001], (120, 80))), FrameMeta(f"n{number}", placement="2", covered=.8))
+    assert session.picture(first.id) == before
+
+
+def test_a_review_frame_is_straightened_once_the_card_is_known(tmp_path):
+    frame = photo(picture_of(1, tmp_path), angle=-9)
+    picture_of(2, tmp_path)
+    assert from_frame(colour(frame), [1], str(tmp_path)).width == 750
+    assert from_frame(frame, [2], str(tmp_path)) is None
 
 
 def test_rotation_and_bad_pictures(table):

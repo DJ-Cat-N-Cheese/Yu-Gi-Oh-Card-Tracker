@@ -1,0 +1,94 @@
+"""A new card is noticed although the camera moves. Drawn pictures, simulated tremor."""
+import numpy as np
+import pytest
+
+cv2 = pytest.importorskip("cv2")
+
+from src.services.scanner.core.follow import GUIDE, Patch, PlacementFollower
+
+
+def drawn(seed):
+    rng = np.random.default_rng(seed)
+    big = np.full((480, 270), 120, np.uint8)
+    cv2.rectangle(big, (30, 34), (240, 338), 200, -1)
+    for _ in range(60):
+        x, y = rng.integers(45, 225), rng.integers(60, 320)
+        cv2.circle(big, (int(x), int(y)), int(rng.integers(5, 22)), int(rng.integers(20, 250)), -1)
+    return big
+
+
+def seen(big, dx=0., dy=0., angle=0., size=1., gain=1., hand=None):
+    matrix = cv2.getRotationMatrix2D((135, 186), angle, size)
+    matrix[:, 2] += dx * 2, dy * 2
+    small = cv2.resize(cv2.warpAffine(big, matrix, (270, 480), borderValue=120), (135, 240),
+                       interpolation=cv2.INTER_AREA) * gain
+    if hand is not None:
+        small[40:240, hand:hand + 75] = 90
+    return small
+
+
+def tremor(seed, count, strength=1.):
+    rng = np.random.default_rng(seed)
+    noise = rng.normal(0, 1, (count + 8, 4))
+    smooth = np.stack([np.convolve(noise[:, i], np.ones(5) / 5, "same") for i in range(4)], 1)[4:-4]
+    return smooth * np.array([2., 2., 1.2, .015]) * strength
+
+
+def run(follower, big, moves, hand=False):
+    """``hand``: it passes over the card from the left."""
+    return [follower.add(seen(big, dx, dy, angle, 1 + size, hand=5 + 18 * number if hand else None))
+            for number, (dx, dy, angle, size) in enumerate(moves)]
+
+
+@pytest.mark.parametrize("strength", [0., 1.])
+def test_each_card_starts_one_placement_with_a_shaking_camera(strength):
+    follower = PlacementFollower()
+    starts = []
+    for card in range(5):
+        steps = run(follower, drawn(card), tremor(card, 14, strength))
+        starts.append(sum(step.new for step in steps))
+        run(follower, drawn(card), tremor(50 + card, 3, strength), hand=True)
+    assert starts == [1] * 5 and follower.placement == 5
+
+
+def test_a_card_held_for_long_in_changing_light_is_one_placement():
+    follower, big = PlacementFollower(), drawn(7)
+    for number, (dx, dy, angle, size) in enumerate(tremor(3, 90)):
+        follower.add(seen(big, dx + number * .05, dy, angle, 1 + size, gain=1 - .3 * np.sin(number / 9)))
+    assert follower.placement == 1
+
+
+def test_a_hand_over_the_same_card_is_a_new_placement_with_the_covered_share():
+    follower, big = PlacementFollower(), drawn(8)
+    run(follower, big, tremor(1, 8, .5))
+    run(follower, big, tremor(2, 3, .5), hand=True)
+    new = [step for step in run(follower, big, tremor(3, 8, .5)) if step.new]
+    assert len(new) == 1 and new[0].covered > .35
+
+
+def test_an_empty_table_starts_nothing():
+    follower = PlacementFollower()
+    rng = np.random.default_rng(0)
+    assert not any(follower.add(120 + rng.normal(0, 2, (240, 135))).new for _ in range(12))
+
+
+def test_the_content_is_found_after_shift_turn_and_size():
+    big = drawn(9)
+    patch = Patch(seen(big), GUIDE)
+    found, _ = patch.find(seen(big, 6, -4, 5, 1.05))
+    centre = np.array([67.5, 93.])
+    turn = np.deg2rad(-5)
+    expected = ((GUIDE - centre) @ np.array([[np.cos(turn), np.sin(turn)], [-np.sin(turn), np.cos(turn)]]) * 1.05
+                + centre + [6, -4])
+    assert found.match > .95 and found.hidden < .1
+    assert np.abs(found.outline - expected).max() < 1.5
+    assert patch.find(seen(drawn(10)))[0].match < PlacementFollower.GONE
+
+
+def test_a_hand_resting_on_the_card_starts_a_placement_too():
+    """Known limit: the device cannot tell a still hand from a card. The server finds no new card there."""
+    follower, big = PlacementFollower(), drawn(11)
+    run(follower, big, tremor(1, 8, 0.))
+    for _ in range(4):
+        follower.add(seen(big, hand=20))
+    assert follower.placement == 2
