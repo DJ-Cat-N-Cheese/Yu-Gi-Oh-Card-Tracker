@@ -5,12 +5,14 @@ import { messageOf } from "../../api/errors";
 import { cardAddress, cardPicture } from "../../data/addresses";
 import { Button, ButtonLink } from "../../ui/Button";
 import { CheckBox } from "../../ui/Field";
+import { Icon } from "../../ui/Icon";
 import { LoadingRows } from "../../ui/Loading";
 import { Empty } from "../../ui/Page";
 import { Link } from "../../ui/Link";
 import { List, Row, Thumb } from "../../ui/Row";
 import { cardsCounted, type Place, pullListQuery, type Summary } from "./data";
 import type { Look } from "./deck";
+import { useHinted } from "./cardFacts";
 import { CardPicture } from "./DeckBoard";
 import { Kinds } from "./DeckRow";
 import { eachText } from "./rules";
@@ -19,6 +21,7 @@ import { drawOne, inHand, leftInDeck, mulligan, newHand, type TestHand } from ".
 const percent = (chance: number | null | undefined) => (chance === null || chance === undefined ? "-" : `${(chance * 100).toFixed(1)} %`);
 
 export function TestHandTab({ main, hand, onHand, look, summary }: { main: readonly number[]; hand: TestHand | undefined; onHand: (hand: TestHand) => void; look: Look; summary: Summary | undefined }) {
+  const hinted = useHinted();
   if (main.length === 0) return <Empty icon="cards" title="No cards to draw">Put cards into the Main Deck first.</Empty>;
   const chances = summary?.opening_hand;
   return (
@@ -36,7 +39,7 @@ export function TestHandTab({ main, hand, onHand, look, summary }: { main: reado
               const name = card?.name ?? `Card ${passcode}`;
               return (
                 <li key={`${hand.seed} ${at}`}>
-                  <Link to={cardAddress(card?.id ?? passcode)} aria-label={name} data-tip={name}><CardPicture passcode={passcode} name={name} /></Link>
+                  <Link to={cardAddress(card?.id ?? passcode)} aria-label={name} {...hinted(passcode, name)}><CardPicture passcode={passcode} name={name} /></Link>
                   <small>{card?.kind ?? "unknown"}</small>
                 </li>
               );
@@ -60,6 +63,8 @@ export function TestHandTab({ main, hand, onHand, look, summary }: { main: reado
     </div>
   );
 }
+
+const storageAddress = (name: string) => `/storage/${encodeURIComponent(name)}`;
 
 /** What is pulled already. Kept as long as the browser tab is open, also over another tab of the deck and a reload. */
 function usePulled(list: string): [ReadonlySet<string>, (key: string, on: boolean) => void] {
@@ -99,7 +104,7 @@ export function PullListTab({ deck, collection, saving }: { deck: Place; collect
         <section key={group.storage_location ?? ""} aria-label={group.storage_location ?? "No storage"}>
           <h2>
             {group.storage_location ?? "No storage"} <span>{group.total_cards}</span>
-            {group.storage_location && <ButtonLink look="quiet" small to={`/storage/${encodeURIComponent(group.storage_location)}`}>Open</ButtonLink>}
+            {group.storage_location && <ButtonLink look="quiet" small to={storageAddress(group.storage_location)}>Open</ButtonLink>}
           </h2>
           <List label={`From ${group.storage_location ?? "no storage"}`}>
             {group.entries.map((entry) => {
@@ -109,9 +114,18 @@ export function PullListTab({ deck, collection, saving }: { deck: Place; collect
                   key={key}
                   before={<Thumb picture={cardPicture(entry.card_id)} />}
                   title={`${entry.quantity_to_pull}× ${entry.card_name}`}
-                  detail={[entry.storage_position, entry.set_code, entry.rarity, entry.language, entry.condition, entry.first_edition ? "1st edition" : ""].filter(Boolean).join(", ")}
+                  detail={[entry.set_code, entry.rarity, entry.language, entry.condition, entry.first_edition ? "1st edition" : ""].filter(Boolean).join(", ")}
                   state={ticked.has(key) ? "marked" : undefined}
-                  actions={<CheckBox label={<span className="sr">{entry.card_name} pulled</span>} checked={ticked.has(key)} onChange={(event) => tick(key, event.target.checked)} />}
+                  actions={
+                    <>
+                      {group.storage_location && entry.storage_position && (
+                        <span className="decks-spot"><ButtonLink look="quiet" small to={`${storageAddress(group.storage_location)}?at=${encodeURIComponent(entry.storage_position)}`}>
+                          <Icon name="storage" /><span className="sr">{entry.card_name}, at </span><span>{entry.storage_position.replace(/^Div:\s*/i, "")}</span>
+                        </ButtonLink></span>
+                      )}
+                      <CheckBox label={<span className="sr">{entry.card_name} pulled</span>} checked={ticked.has(key)} onChange={(event) => tick(key, event.target.checked)} />
+                    </>
+                  }
                 />
               );
             })}

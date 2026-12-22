@@ -14,6 +14,7 @@ import { Button } from "../../ui/Button";
 import { Chip, Chips } from "../../ui/Chip";
 import { CheckBox, SearchInput } from "../../ui/Field";
 import { Icon } from "../../ui/Icon";
+import { Link } from "../../ui/Link";
 import { LoadingRows } from "../../ui/Loading";
 import { MenuButton, type MenuEntry } from "../../ui/Menu";
 import { Note } from "../../ui/Note";
@@ -23,7 +24,7 @@ import { say } from "../../ui/say";
 import { Segmented } from "../../ui/Segmented";
 import { SelectionBar } from "../../ui/SelectionBar";
 import { useAddressText } from "../../ui/useAddressText";
-import { useDeckChoices } from "./choices";
+import { useDeckChoices, useLastDeck } from "./choices";
 import { deckAddress, playAddress, deckName, decksCounted, decksQuery, folderName, foldersQuery, oneOf, otherFolders, type Place, sayDeleted } from "./data";
 import { DetailsDialog, ExportDialog, failedText, MoveDecksDialog, NewDeckDialog, RenameDeckDialog } from "./DeckDialogs";
 import { DeckRow, STAR } from "./DeckRow";
@@ -98,6 +99,7 @@ export function Component() {
   const [open, setOpen] = useState<Open>();
   const [chosen, setChosen] = useState<ReadonlySet<string>>();
   const undo = useUndoEntry();
+  const lastDeck = useLastDeck(decks ?? []);
   const close = () => setOpen(undefined);
 
   const favorite = useChange({
@@ -248,6 +250,7 @@ export function Component() {
           <Button look="quiet" small onClick={() => setTags([])}>Clear tags</Button>
         </Chips>
       )}
+      {lastDeck && !filtered && !chosen && <p className="decks-last">Last open: <Link to={deckAddress(lastDeck)}>{lastDeck.display_name}</Link></p>}
       <span className="sr" role="status">{filtered && `${decksCounted(shown.length)} shown`}</span>
       {shown.length > 0 && !tiles && <div className="decks-head" aria-hidden="true"><span>Deck</span><span>What is in it</span><span>Key cards</span><span>Rules</span><span>Yours</span></div>}
       {shown.length > 0 ? (

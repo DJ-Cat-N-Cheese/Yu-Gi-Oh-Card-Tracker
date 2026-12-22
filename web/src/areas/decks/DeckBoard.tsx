@@ -6,6 +6,7 @@ import { BoardArea, BoardCard } from "../../ui/dnd/Board";
 import { Icon } from "../../ui/Icon";
 import { Segmented } from "../../ui/Segmented";
 import { SwipeRow } from "../../ui/SwipeRow";
+import { useHinted } from "./cardFacts";
 import { type Cards, LIMITS, type Look, type Section, SECTIONS, stacks } from "./deck";
 import { type Limits, limitWord } from "./rules";
 
@@ -117,8 +118,9 @@ interface StackTileProps {
 }
 
 /** What the picture and the line of a stack have in common: its words, keys and the right mouse button. */
-function useStack({ id, name, count, allowed, points, missing, locked, moving, picked, onOpen, onCount }: StackTileProps) {
+function useStack({ id, passcode, name, count, allowed, points, missing, locked, moving, picked, onOpen, onCount }: StackTileProps, tip?: string) {
   const mouse = useRef(false);
+  const hinted = useHinted();
   const word = limitWord(allowed);
   const words = [name, `${count} ${count === 1 ? "copy" : "copies"}`, word, points ? `${points} points each` : "", missing > 0 ? `${missing} missing` : ""].filter(Boolean);
   const keys = (event: KeyboardEvent) => {
@@ -138,7 +140,7 @@ function useStack({ id, name, count, allowed, points, missing, locked, moving, p
     word,
     words: words.join(", "),
     button: {
-      type: "button", "aria-pressed": moving ? picked : undefined,
+      ...hinted(passcode, tip), type: "button", "aria-pressed": moving ? picked : undefined,
       onPointerDownCapture: (event: PointerEvent) => { mouse.current = event.pointerType === "mouse"; },
       onKeyDownCapture: keys, onContextMenu: takeOut, onClick: () => onOpen(id),
     } as const,
@@ -183,7 +185,7 @@ function StackRow(props: StackTileProps) {
 
 function StackTile(props: StackTileProps) {
   const { id, section, passcode, name, count, allowed, points, missing, picked, moving, locked, onCount } = props;
-  const { word, words, button } = useStack(props);
+  const { word, words, button } = useStack(props, props.name);
   const picture = <CardPicture passcode={passcode} name={name} />;
   return (
     <BoardCard id={id} area={section} name={name} picture={picture} className={picked ? "decks-stack decks-stack--picked" : "decks-stack"}>
@@ -193,7 +195,6 @@ function StackTile(props: StackTileProps) {
             {...(locked || moving ? {} : lift)}
             {...button}
             className="decks-stack-open"
-            data-tip={name}
           >
             <span className="sr">{words}</span>
             <span aria-hidden="true" className={missing > 0 ? "decks-face decks-face--missing" : "decks-face"}>{picture}</span>

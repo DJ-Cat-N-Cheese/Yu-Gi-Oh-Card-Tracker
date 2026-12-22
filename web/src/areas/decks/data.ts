@@ -41,7 +41,9 @@ export const folderName = (folder: string): string => (folder === NO_FOLDER ? "N
 export function deckAddress({ folder, filename }: Place): string {
   return ["/decks", ...(folder === NO_FOLDER ? [] : folder.split("/")).map(encodeURIComponent), encodeURIComponent(deckName(filename))].join("/");
 }
-export const playAddress = ({ folder, filename }: Place): string => `/playtest?deck=${encodeURIComponent(folder === NO_FOLDER ? filename : `${folder}/${filename}`)}`;
+/** `Tournament/2026/Blue-Eyes.ydk`, without the folder if it lies in none. */
+export const deckId = ({ folder, filename }: Place): string => (folder === NO_FOLDER ? filename : `${folder}/${filename}`);
+export const playAddress = (place: Place): string => `/playtest?deck=${encodeURIComponent(deckId(place))}`;
 export function placeOf(path: string): Place {
   const parts = path.split("/").filter(Boolean);
   const name = parts.pop() ?? "";

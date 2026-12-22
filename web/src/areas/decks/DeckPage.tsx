@@ -23,9 +23,10 @@ import { Empty, Page } from "../../ui/Page";
 import { say } from "../../ui/say";
 import { Tabs } from "../../ui/Tabs";
 import { useAddressTab } from "../../ui/useAddressTab";
-import { AddCards, type AddSearch, FIRST_SEARCH } from "./AddCards";
+import { AddCards, useAddSearch } from "./AddCards";
 import { CardWindow, type OpenCard } from "./CardWindow";
-import { useDeckChoices } from "./choices";
+import { CardHint } from "./CardHint";
+import { useDeckChoices, useOpenedDeck } from "./choices";
 import { ALL_COLLECTIONS, banListQuery, changedDay, type CountFrom, type Deck, deckAddress, deckName, deckQuery, decksQuery, folderName, NO_STORAGE, oneOf, otherPlaces, type Place, placeOf, playAddress, sayDeleted, type Summary, summaryQuery } from "./data";
 import { add, type Changed, lookIn, missingPerStack, move, reorder, type Section, SECTIONS, setCopies, sorted, stacks, stepWords } from "./deck";
 import { DeckBoard, type Moving, readStack, SECTION_NAMES, type View, VIEWS } from "./DeckBoard";
@@ -99,6 +100,7 @@ function Editor({ place, deck, library }: { place: Place; deck: Deck; library: L
       return address;
     }, { replace: true, preventScrollReset: true });
   const choices = useDeckChoices();
+  useOpenedDeck(place);
   const { from } = choices;
   const { collection, storage } = from;
   const state = useDeckCards(place, deck);
@@ -106,7 +108,7 @@ function Editor({ place, deck, library }: { place: Place; deck: Deck; library: L
   const [open, setOpen] = useState<Open>();
   const [card, setCard] = useState<OpenCard>();
   const [moving, setMoving] = useState<Moving>();
-  const [search, setSearch] = useState<AddSearch>(FIRST_SEARCH);
+  const [search, setSearch] = useAddSearch();
   const [hand, setHand] = useState<{ main: readonly number[]; hand: TestHand }>();
 
   const look = useMemo(() => lookIn(library), [library]);
@@ -194,7 +196,9 @@ function Editor({ place, deck, library }: { place: Place; deck: Deck; library: L
   const rules = summary && verdict(summary.legality);
   const listChosen = summary?.legality.banlist ?? undefined;
   const close = () => setOpen(undefined);
-  const panel = <AddCards library={library} cards={cards} look={look} limits={limits} locked={locked} counting={from.collection !== undefined} search={search} onSearch={setSearch} onAdd={(passcode, section) => addCard(passcode, section)} drag={wide} />;
+  const counting = from.collection !== undefined;
+  const hinting = { library, counting };
+  const panel = <CardHint {...hinting}><AddCards library={library} cards={cards} look={look} limits={limits} locked={locked} counting={counting} search={search} onSearch={setSearch} onAdd={(passcode, section) => addCard(passcode, section)} drag={wide} /></CardHint>;
   /** Beside the deck there is room to look for cards; the other tabs use the whole width. */
   const beside = wide && tab === "deck";
   const total = cards.main.length + cards.extra.length + cards.side.length;
@@ -265,14 +269,14 @@ function Editor({ place, deck, library }: { place: Place; deck: Deck; library: L
                 {
                   value: "deck", label: "Deck", content: (
                     <>
-                      <About deck={deck} summary={summary} rules={rules} counting={from.collection !== undefined} onList={() => setOpen("list")} onNote={() => setOpen("details")} onCount={() => setOpen("count")} />
+                      <About deck={deck} summary={summary} rules={rules} counting={counting} onList={() => setOpen("list")} onNote={() => setOpen("details")} onCount={() => setOpen("count")} />
                       {moving && (
                         <div className="decks-moving" role="status">
                           <span>{moving.picked ? `Now the place for ${nameOf(readStack(moving.picked)!.passcode)}` : "Tap the card you want to move"}</span>
                           <Button small onClick={() => setMoving(undefined)}>Done</Button>
                         </div>
                       )}
-                      <DeckBoard
+                      <CardHint {...hinting}><DeckBoard
                         cards={cards}
                         kinds={summary && <Kinds counts={summary.counts} bar={false} />}
                         look={look}
@@ -292,11 +296,11 @@ function Editor({ place, deck, library }: { place: Place; deck: Deck; library: L
                           if (moving?.picked) placeCard(moving.picked, section);
                           setMoving({ picked: undefined });
                         }}
-                      />
+                      /></CardHint>
                     </>
                   ),
                 },
-                { value: "hand", label: "Test hand", content: <TestHandTab main={cards.main} hand={hand?.main === cards.main ? hand.hand : undefined} onHand={(next) => setHand({ main: cards.main, hand: next })} look={look} summary={summary} /> },
+                { value: "hand", label: "Test hand", content: <CardHint {...hinting}><TestHandTab main={cards.main} hand={hand?.main === cards.main ? hand.hand : undefined} onHand={(next) => setHand({ main: cards.main, hand: next })} look={look} summary={summary} /></CardHint> },
                 { value: "pull", label: "Pull list", content: <PullListTab deck={place} collection={from.collection === ALL_COLLECTIONS ? undefined : from.collection} saving={!settled} /> },
                 { value: "stats", label: "Stats", content: <StatsTab summary={summary} /> },
                 {
@@ -316,7 +320,7 @@ function Editor({ place, deck, library }: { place: Place; deck: Deck; library: L
         look={look}
         limits={limits}
         locked={locked}
-        counting={from.collection !== undefined}
+        counting={counting}
         onCount={(count) => {
           setCount(card!, count);
           if (count === 0) setCard(undefined);

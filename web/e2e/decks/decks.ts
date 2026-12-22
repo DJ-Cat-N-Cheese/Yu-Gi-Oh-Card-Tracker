@@ -8,7 +8,7 @@ declare const process: { pid: number; env: Record<string, string | undefined> };
 let made = 0;
 /** 40 cards: 20 different ones, twice each. */
 export const MAIN = Array.from({ length: 40 }, (_, at) => 1001 + (at % 20));
-export const OWNED: TestCopy = { card_id: 1002, set_code: "DS12-EN002", rarity: "Super Rare", quantity: 2, storage_location: "Oak Box" };
+export const OWNED: TestCopy & { storage_position: string } = { card_id: 1002, set_code: "DS12-EN002", rarity: "Super Rare", quantity: 2, storage_location: "Oak Box", storage_position: "P2-S7" };
 
 /** A folder with decks for this test alone; all tests share one server. */
 export async function ownDecks(page: Page, decks: readonly string[], main: readonly number[] = MAIN): Promise<string> {
