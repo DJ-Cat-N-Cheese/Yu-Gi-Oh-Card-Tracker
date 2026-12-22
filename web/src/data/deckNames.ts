@@ -39,6 +39,9 @@ export const deckNamesQuery = queryOptions({
   },
 });
 
+/** The text is the whole name, however it is written. */
+export const isNamed = ({ name }: DeckName, text: string): boolean => fold(name) === fold(text);
+
 /** Every word is in the name or the folder. A name that begins with the text comes first, then the names, then the folders. */
 export function findDecks(decks: readonly DeckName[], text: string): DeckName[] {
   const wanted = fold(text);

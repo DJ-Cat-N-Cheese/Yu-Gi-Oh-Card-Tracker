@@ -1,6 +1,6 @@
 import { expect, test } from "vitest";
 
-import { deckAddress, deckPlace, findDecks } from "./deckNames";
+import { deckAddress, deckPlace, findDecks, isNamed } from "./deckNames";
 
 const deck = (id: string) => {
   const { filename, folder } = deckPlace(id);
@@ -17,6 +17,11 @@ test("a deck is found by its name, the best first, and by its folder", () => {
   expect(found("2026")).toHaveLength(2);
   expect(found(" ")).toEqual([]);
   expect(found("main")).toEqual([]); // the server's name for no folder
+});
+
+test("only the whole name counts as the name", () => {
+  expect(DECKS.filter((one) => isNamed(one, "cafe LANTERN")).map(({ id }) => id)).toEqual(["Old/Café Lantern.ydk"]);
+  expect(DECKS.some((one) => isNamed(one, "Old Café Lantern") || isNamed(one, "Azur"))).toBe(false);
 });
 
 test("its address leads to its page, whatever is in the name", () => {

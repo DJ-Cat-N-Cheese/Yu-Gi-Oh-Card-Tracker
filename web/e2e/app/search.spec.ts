@@ -58,6 +58,22 @@ test("finds a deck by its name and its folder, with the keys and by hand", async
   await expect(page).toHaveURL(/\/Quillfeather%20Storm$/);
 });
 
+test("a deck with exactly the typed name comes before the cards, so Enter opens it", async ({ page }) => {
+  const folder = `Exact ${test.info().project.name} ${Date.now()}`;
+  await openSignedIn(page, "/");
+  await change(page, "POST", "/deck-folders", { path: folder, color: "#5e86dc", description: "" });
+  await change(page, "POST", "/decks", { name: "Wizard", folder, main: [1001], extra: [], side: [] });
+  const field = await openSearch(page);
+  const groups = page.locator(".search-group");
+  await field.fill("wizar"); // not the whole name: cards first, as before
+  await expect(groups.first()).toHaveText("Cards");
+  await expect(groups).toContainText(["Cards", "Decks"]);
+  await field.fill("wizard");
+  await expect(groups).toContainText(["Decks", "Cards"]);
+  await field.press("Enter");
+  await expect(page).toHaveURL(/\/decks\/.*Wizard$/);
+});
+
 test("without the decks it says so, and the rest is found", async ({ page }) => {
   await page.route("**/api/v1/decks", (route) => route.fulfill({ status: 500, json: { detail: "No." } }));
   await openSignedIn(page, "/");
