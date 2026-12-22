@@ -8,7 +8,7 @@ from __future__ import annotations
 
 import logging
 import os
-from typing import Any, Dict, Mapping, Optional, Sequence
+from typing import Any, Dict, Mapping, Optional, Sequence, Tuple
 
 from src.core import persistence as persistence_module
 from src.core.config import config_manager
@@ -24,12 +24,13 @@ SORTS = {"Name": "name", "ATK": "attack", "DEF": "defense", "Level": "level", "N
          "Set Code": "set_code", "Position": "position"}
 LISTS = {  # choice of the web app: the old order, whether it was descending, and which orders the list has
     "add.sort": ("bulk_library_sort_by", "bulk_library_sort_desc", SORTS),
-    "add_collection.sort": ("bulk_collection_sort_by", "bulk_collection_sort_desc", SORTS),
     "deck_search.sort": ("deck_builder_sort_by", "deck_builder_sort_desc", SORTS),
     "storage.sort": ("storage_detail_sort_by", "storage_detail_sort_desc", SORTS),
     "storages.sort": ("storage_sort_by", "storage_sort_desc", {"Name": "name", "Count": "copies"}),
     "catalog.order_printings": ("db_editor_sort_by", "db_editor_sort_descending", SORTS),
 }
+# In the web app "-" is descending, but in the deck search it is "the other way round than usual" (`sortOf` in AddCards.tsx).
+USUALLY_DOWN = ("attack", "defense", "level", "newest", "price", "copies")
 
 
 def _text(value: Any, longest: int = 200) -> Optional[str]:
@@ -40,9 +41,18 @@ def _flag(value: Any) -> Optional[bool]:
     return value if isinstance(value, bool) else None
 
 
-def _order(old: Mapping[str, Any], by: str, down: str, orders: Mapping[str, str]) -> Optional[str]:
-    name = orders.get(_text(old.get(by)) or "")
-    return name and ("-" if old.get(down) is True else "") + name
+def _order(old: Mapping[str, Any], by: str, down: str, orders: Mapping[str, str], start: Tuple[str, bool] = ("Name", False)) -> Optional[str]:
+    """``start``: what held on the old page until somebody chose; it wrote down only the half that was changed."""
+    if by not in old and down not in old:
+        return None
+    name = orders.get(_text(old.get(by, start[0])) or "")
+    return name and ("-" if old.get(down, start[1]) is True else "") + name
+
+
+def _from_usual(order: Optional[str]) -> Optional[str]:
+    if order and order.removeprefix("-") in USUALLY_DOWN:
+        return order[1:] if order.startswith("-") else f"-{order}"
+    return order
 
 
 def _known(choices: Mapping[str, Any]) -> Dict[str, Any]:
@@ -54,6 +64,8 @@ def translated(old: Mapping[str, Any], collections: Sequence[str], card_language
     deck, folder = _text(old.get("deck_builder_last_deck")), _text(old.get("deck_builder_last_deck_group")) or "main"
     language = _text(old.get("bulk_default_lang"), 8) or (card_language if card_language.lower() != "en" else None)
     choices = {name: _order(old, *which) for name, which in LISTS.items()}
+    choices["deck_search.sort"] = _from_usual(choices["deck_search.sort"])
+    choices["add_collection.sort"] = _order(old, "bulk_collection_sort_by", "bulk_collection_sort_desc", SORTS, ("Newest", True))
     # "Newest" was the newest change in the collection, and the newest card everywhere else.
     cards_order = _order(old, "collection_sort_by", "collection_sort_descending", {**SORTS, "Newest": "changed"})
     found = {
