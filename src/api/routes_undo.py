@@ -11,12 +11,13 @@ from fastapi import Query
 from pydantic import BaseModel, ConfigDict, Field
 
 from src.api import common
-from src.api.ledger_common import IdempotencyKey, _error, call, ledger_router, nothing_saved
+from src.api.ledger_common import NAMES, IdempotencyKey, _error, call, card_names, ledger_router, nothing_saved
 from src.core.persistence import SaveConflictError, sanitize_collection_filename
 from src.core.process_lock import LockTimeout
 from src.services import deck_suggestions, deck_undo, operations as combined
 from src.services.deck_library import DeckDetailsUnreadable
 from src.services.ledger.service import CombinedOperation, ConflictError, NotFoundError
+from src.services.sealed.items import named_text
 from src.services.undo_service import UndoError, UndoService
 
 SCOPES = "scope must be collection:<file>, deck:<folder/name> or ledger"
@@ -109,7 +110,7 @@ def _of_collection(filename: str, limit: int) -> List[UndoEntry]:
         name = operation["id"] if operation else f"{filename}#{entry.get('id')}"
         first = blockers.get(name) if operation else None  # a change of cards only can be undone in any order
         out.append(UndoEntry(id=name, at=_time(entry.get("timestamp") or 0), undo_first=first[0] if first else None,
-                             summary=combined.describe(entry), affects=_affects(operation) if operation else ["collection"], possible=first is None,
+                             summary=named_text(combined.describe(entry)), affects=_affects(operation) if operation else ["collection"], possible=first is None,
                              reason=f"undo \"{first[1]}\" first" if first else ""))
     return out
 
@@ -126,13 +127,13 @@ def _of_ledger(limit: int) -> List[UndoEntry]:
         if file and file not in blockers:
             blockers[file] = combined.operations.blockers(file)
         first = blockers[file].get(operation["id"]) if file else None
-        out.append(UndoEntry(id=operation["id"] if operation else row["id"], at=row["at"], summary=row["summary"] or row["name"],
+        out.append(UndoEntry(id=operation["id"] if operation else row["id"], at=row["at"], summary=named_text(row["summary"] or row["name"]),
                              affects=_affects(operation) if operation else ["ledger"], possible=first is None,
                              reason=f"undo \"{first[1]}\" first" if first else "", undo_first=first[0] if first else None))
     return out
 
 
-@router.get("/undo", response_model=UndoList)
+@router.get("/undo", response_model=UndoList, dependencies=NAMES)
 async def list_undo(scope: str = Query(description="collection:<file>, deck:<folder/name> or ledger"), limit: int = Query(20, ge=1, le=200)) -> UndoList:
     """What can be undone, newest first."""
     kind, _, name = scope.partition(":")
@@ -215,16 +216,16 @@ def undo_entry(target: Optional[str], key: Optional[str]) -> UndoDone:
     if target is None or not target.startswith("co-"):
         try:
             done = service.ledger.undo(target, request_id=key)
-            return UndoDone(undone_operation_id=done.result["id"], operation_id=done.operation_id, summary=done.result["undone"],
+            return UndoDone(undone_operation_id=done.result["id"], operation_id=done.operation_id, summary=named_text(done.result["undone"]),
                             replayed=done.replayed, warnings=done.warnings)
         except CombinedOperation as exc:
             target = exc.combined_id
     whole = service.undo(target, request_id=key)
-    return UndoDone(undone_operation_id=whole.result["id"], operation_id=whole.operation_id, summary=whole.result["undone"],
+    return UndoDone(undone_operation_id=whole.result["id"], operation_id=whole.operation_id, summary=named_text(whole.result["undone"]),
                     replayed=whole.replayed, warnings=whole.warnings)
 
 
-@router.post("/undo", response_model=UndoDone)
+@router.post("/undo", response_model=UndoDone, dependencies=NAMES)
 async def undo(data: UndoRequest, key: Optional[str] = IdempotencyKey) -> UndoDone:
     """Take back one action completely: collection, ledger and import together, or nothing (409 with the reason)."""
     return await guarded(_undo, data, key)
@@ -234,7 +235,9 @@ async def undo(data: UndoRequest, key: Optional[str] = IdempotencyKey) -> UndoDo
 async def pending_operations() -> PendingList:
     """Actions that were interrupted and are not finished. Normally there are none."""
     rows = await guarded(combined.operations.pending)
-    return PendingList(operations=[PendingOperation(problem=r.get("problem"), **{k: r[k] for k in ("id", "at", "summary", "collection")})
+    if rows:
+        await card_names()
+    return PendingList(operations=[PendingOperation(problem=r.get("problem"), summary=named_text(r["summary"]), **{k: r[k] for k in ("id", "at", "collection")})
                                    for r in rows])
 
 

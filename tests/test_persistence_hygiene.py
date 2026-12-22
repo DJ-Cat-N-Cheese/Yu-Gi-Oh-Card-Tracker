@@ -122,3 +122,36 @@ def test_changelog_skips_malformed_line_and_atomic_undo_cleans_temp_on_failure(t
     # The undone entry stays in the file, followed by an undo marker
     raw_lines = [line for line in log_path.read_text(encoding="utf-8").splitlines() if line.startswith('{"')]
     assert [json.loads(line)["action"] for line in raw_lines] == ["ADD", "REMOVE", "UNDO"]
+
+
+def test_a_collection_file_looks_like_json_dump_wrote_it(tmp_path):
+    from src.core.models import Collection, CollectionCard, CollectionEntry, CollectionVariant
+
+    entries = [CollectionEntry(condition="Near Mint", language="DE", first_edition=True, quantity=2, purchase_price=price, storage_location="Büchse \"☃\"\n")
+               for price in (None, 0.1, 12.0, 1234.56)]
+    collection = Collection(name="Müller", cards=[CollectionCard(card_id=1, name="Rächer", variants=[
+        CollectionVariant(variant_id="a", set_code="LOB-DE001", rarity="Ultra Rare", image_id=None, entries=entries)])])
+    PersistenceManager(data_dir=str(tmp_path), decks_dir=str(tmp_path / "decks")).save_collection(collection, "main.json")
+    assert (tmp_path / "main.json").read_bytes() == json.dumps(collection.model_dump(mode="json"), indent=2).encode("ascii")
+
+
+def test_a_file_with_half_an_emoji_can_still_be_changed_and_read(tmp_path, monkeypatch):
+    """Older versions stored such texts, so the file can hold one already."""
+    from src.core import persistence as module
+    from src.core.models import Collection, CollectionCard, StorageDefinition
+
+    slow = []
+    monkeypatch.setattr(module.json, "dumps", lambda data, dumps=json.dumps, **more: slow.append(more.get("indent")) or dumps(data, **more))
+    old = Collection(name="Main", storage_definitions=[StorageDefinition(name="Box", description="Dragons \ud83d")])
+    path = tmp_path / "main.json"
+    path.write_text(json.JSONEncoder(indent=2).encode(old.model_dump(mode="json")), encoding="ascii")
+    store = PersistenceManager(data_dir=str(tmp_path), decks_dir=str(tmp_path / "decks"))
+    collection = store.load_collection("main.json")
+    collection.cards.append(CollectionCard(card_id=1, name="Smile \U0001f600 \ude00", variants=[]))
+    store.save_collection(collection, "main.json")
+    assert slow.count(2) == 1
+    again = PersistenceManager(data_dir=str(tmp_path), decks_dir=str(tmp_path / "decks")).load_collection("main.json")
+    assert again.storage_definitions[0].description == "Dragons \ud83d" and again.cards[0].name == "Smile \U0001f600 \ude00"
+    again.storage_definitions[0].description, again.cards[0].name = "Dragons", "Smile \U0001f600"
+    store.save_collection(again, "main.json")
+    assert slow.count(2) == 1, "everything else is written the fast way"

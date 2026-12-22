@@ -82,6 +82,7 @@ def main() -> None:
         from src.web import pages, sessions, shutdown
         from src.web.server import GracefulServer, server_config
         from src.web.app import create_app
+        from money.scenes import install as install_money_scenes
         from scan.stand_in import install
 
         install()  # recognises the drawn cards of the scan tests, without the scanner and its models
@@ -99,6 +100,7 @@ def main() -> None:
         app = create_app()
         app.router.routes.insert(0, APIRoute("/e2e/keep-edits", _keep_edits, methods=["POST"]))
         app.router.routes.insert(0, APIRoute("/e2e/ask", _ask, methods=["POST"]))
+        install_money_scenes(app)
         GracefulServer(server_config(app, host=HOST, port=PORT, log_level="warning")).run()
         os.chdir("/")
 

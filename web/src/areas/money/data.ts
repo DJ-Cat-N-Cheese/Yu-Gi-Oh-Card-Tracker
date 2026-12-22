@@ -1,0 +1,224 @@
+import { infiniteQueryOptions, keepPreviousData, type QueryClient, queryOptions, useQueryClient } from "@tanstack/react-query";
+
+import { api, take } from "../../api/client";
+import { ApiError, messageOf } from "../../api/errors";
+import type { components } from "../../api/schema";
+import { useChange } from "../../data/change";
+import { useOpenCollection } from "../../data/openCollection";
+import { sayDone } from "../../data/undo";
+import { say } from "../../ui/say";
+import { copies, titleOf } from "./words";
+
+export type Schemas = components["schemas"];
+export type Entry = Schemas["EntryRow"];
+export type EntryDetail = Schemas["EntryDetail"];
+export type EntryLine = Schemas["LineDetail"];
+export type EntryInput = Schemas["EntryInput"];
+export type RecordInput = Schemas["RecordInput"];
+export type Results = Schemas["ResultsOut"];
+export type ResultLine = Schemas["ResultLineOut"];
+export type Opening = Schemas["OpeningOut"];
+export type Product = Schemas["SealedProduct"];
+export type OldOrders = Schemas["OldOrdersOut"];
+export type Repair = Schemas["RepairOut"];
+
+/** The banner of every page says it already: the entries cannot be read, or a newer version wrote them. */
+export const isTold = (error: unknown): boolean => error instanceof ApiError && (error.code === "ledger_damaged" || error.code === "ledger_newer");
+/** Why something could not be loaded, without what only a programmer understands. */
+export const reasonOf = (error: unknown): string => (isTold(error) ? "Your purchases and sales cannot be read." : messageOf(error));
+
+export const SHOWS = ["buy", "sell", "expense", "adjust", "not_received", "unknown"] as const;
+export type Show = (typeof SHOWS)[number];
+export interface Filter {
+  show: Show | null;
+  platform: string | null;
+  from: string | null;
+  to: string | null;
+  q: string;
+}
+
+const PAGE = 50;
+/** `limit` for a single look at the totals. */
+export const entriesQuery = ({ show, platform, from, to, q }: Filter, limit = PAGE) => infiniteQueryOptions({
+  queryKey: ["purchases", "entries", show, platform, from, to, q, limit],
+  queryFn: ({ signal, pageParam }) => {
+    const only = show === "not_received" || show === "unknown" ? show : undefined;
+    const type = only || !show ? undefined : (show as Entry["type"]);
+    return take(api.GET("/api/v1/money/entries", { params: { query: { type, only, platform, from, to, q: q.trim() || undefined, limit, offset: pageParam } }, signal }));
+  },
+  initialPageParam: 0,
+  getNextPageParam: ({ total }, pages) => {
+    const there = pages.reduce((sum, { entries }) => sum + entries.length, 0);
+    return there < total ? there : undefined;
+  },
+  placeholderData: keepPreviousData,
+});
+
+const entryKey = (id: string) => ["purchases", "entry", id] as const;
+export const entryQuery = (id: string) => queryOptions({
+  queryKey: entryKey(id),
+  queryFn: ({ signal }) => take(api.GET("/api/v1/money/entries/{entry_id}", { params: { path: { entry_id: id } }, signal })),
+});
+
+export const documentAddress = (id: string, number: number): string => `/api/v1/money/entries/${encodeURIComponent(id)}/documents/${number}`;
+
+export type SaleQuestion = {
+  item: string; date: string; quantity: number; amount: string | null; costs: string | null; currency: string; fx_rate: string | null;
+  language: string | null; without: string | null; collection: string | null;
+};
+export const saleOptionsQuery = (question: SaleQuestion) => queryOptions({
+  queryKey: ["purchases", "sale-options", question],
+  queryFn: ({ signal }) => take(api.GET("/api/v1/money/sale-options", { params: { query: question }, signal })),
+  // While an amount is typed the choices stay. Those of another card or collection never do.
+  placeholderData: (before, query) => {
+    const asked = query?.queryKey[2] as SaleQuestion | undefined;
+    return asked?.item === question.item && asked.collection === question.collection && asked.date === question.date && asked.quantity === question.quantity && asked.language === question.language ? before : undefined;
+  },
+});
+
+export const productsQuery = queryOptions({
+  queryKey: ["sealed", "products"],
+  queryFn: async ({ signal }) => (await take(api.GET("/api/v1/sealed/products", { signal }))).products,
+});
+export const openingsQuery = queryOptions({
+  queryKey: ["sealed", "openings", "all"],
+  queryFn: async ({ signal }) => (await take(api.GET("/api/v1/openings", { params: { query: { status: "all" } }, signal }))).openings,
+});
+
+export const GROUPS = ["area", "product", "opening", "set", "item", "month"] as const;
+export type Group = (typeof GROUPS)[number];
+export interface ResultFilter {
+  from: string | null;
+  to: string | null;
+  collection: string | null;
+}
+export const resultsQuery = (by: Group, { from, to, collection }: ResultFilter, q = "", limit = 25) => queryOptions({
+  queryKey: ["purchases", "results", by, from, to, collection, q, limit],
+  queryFn: ({ signal }) => take(api.GET("/api/v1/ledger/results", {
+    params: { query: {
+      group_by: by, from, to, q: q.trim() || undefined, limit, ...(collection !== null && { collection: [collection], held_only: true }),
+      ...(by === "month" ? { sort: "key", direction: "desc" } : by !== "area" && { sort: collection !== null ? "held_value" : from || to ? "money_out" : "result", direction: "desc" }),
+    } },
+    signal,
+  })),
+  placeholderData: keepPreviousData,
+});
+export const valueHistoryQuery = (file: string) => queryOptions({
+  queryKey: ["collections", file, "value-history"],
+  queryFn: async ({ signal }) => (await take(api.GET("/api/v1/collections/{filename}/value-history", { params: { path: { filename: file } }, signal }))).points,
+});
+
+export const statusQuery = queryOptions({
+  queryKey: ["purchases", "status"],
+  queryFn: ({ signal }) => take(api.GET("/api/v1/ledger/status", { signal })),
+});
+export const pendingQuery = queryOptions({
+  queryKey: ["purchases", "pending"],
+  queryFn: async ({ signal }) => (await take(api.GET("/api/v1/operations/pending", { signal }))).operations.filter(({ problem }) => problem !== null),
+});
+export const balanceQuery = queryOptions({
+  queryKey: ["purchases", "balance"],
+  queryFn: ({ signal }) => take(api.GET("/api/v1/ledger/balance", { signal })),
+});
+export const oldOrdersQuery = queryOptions({
+  queryKey: ["purchases", "old-orders"],
+  queryFn: ({ signal }) => take(api.GET("/api/v1/ledger/old-orders", { signal })),
+});
+export type RepairChoice = { mode: Repair["mode"]; include_later: boolean; choose: string[] };
+export const repairQuery = (choice: RepairChoice) => queryOptions({
+  queryKey: ["purchases", "repair", choice],
+  queryFn: ({ signal }) => take(api.GET("/api/v1/ledger/repair", { params: { query: choice }, signal })),
+  placeholderData: keepPreviousData,
+});
+
+/** The entry was deleted elsewhere: trying again cannot help, and what the page shows is loaded anew. */
+export const isGone = (error: unknown): boolean => error instanceof ApiError && error.status === 404;
+async function ofEntry<T>(answer: Promise<T>): Promise<T> {
+  try {
+    return await answer;
+  } catch (error) {
+    if (!(error instanceof ApiError) || !isGone(error)) throw error;
+    throw new ApiError(404, { code: "item_changed", detail: GONE }, error.answersKey ? new Headers({ "Idempotency-Replayed": "true" }) : undefined);
+  }
+}
+export const GONE = "This entry was deleted in the meantime.";
+
+const MONEY = ["purchases", "sealed", "collections"] as const;
+
+type Done = { operation_id?: string | null; warnings?: string[] };
+/** The message with Undo, and what the owner should know besides. */
+export function sayMoney(client: QueryClient, text: string, done: Done | undefined): void {
+  sayDone(client, text, { undo_id: done?.operation_id ?? null });
+  done?.warnings?.forEach((warning) => say(warning, { stays: true }));
+}
+
+export function useRecord(onDone: () => void) {
+  const client = useQueryClient();
+  return useChange({
+    send: ({ body, again }: { body: RecordInput; again: boolean }, once) =>
+      take(api.POST("/api/v1/ledger/transactions", { params: { query: { allow_duplicate: again } }, body, headers: once })),
+    refreshes: MONEY,
+    onSaved: (done, { body }) => {
+      sayMoney(client, body.type === "sell" ? "Sale saved" : body.type === "buy" ? "Purchase saved. No cards were added." : "Expense saved", done);
+      onDone();
+    },
+  });
+}
+
+export function useCorrect(id: string, onDone: () => void) {
+  const client = useQueryClient();
+  return useChange({
+    send: ({ body, revision, again }: { body: EntryInput; revision: number | null; again: boolean }, once) =>
+      ofEntry(take(api.PUT("/api/v1/money/entries/{entry_id}", { params: { path: { entry_id: id }, query: { revision, allow_duplicate: again } }, body, headers: once }))),
+    refreshes: MONEY,
+    onSaved: (done) => {
+      if (done) client.setQueryData(entryKey(id), done.entry);
+      sayMoney(client, "Changes saved", done);
+      onDone();
+    },
+  });
+}
+
+export function useArrived(entry: Entry, onDone: () => void) {
+  const client = useQueryClient();
+  return useChange({
+    send: (body: { received_on: string; lines: Record<string, number> }, once) =>
+      ofEntry(take(api.POST("/api/v1/money/entries/{entry_id}/arrived", { params: { path: { entry_id: entry.id } }, body, headers: once }))),
+    refreshes: MONEY,
+    onSaved: (done, { lines }) => {
+      sayMoney(client, `${copies(Object.values(lines).reduce((sum, one) => sum + one, 0))} arrived`, done);
+      onDone();
+    },
+  });
+}
+
+/** Copies of a purchase that never came, were lost or were paid back. */
+export function useReport(onDone: () => void) {
+  const client = useQueryClient();
+  return useChange({
+    send: ({ body }: { body: RecordInput; words: string }, once) => ofEntry(take(api.POST("/api/v1/ledger/transactions", { body, headers: once }))),
+    refreshes: MONEY,
+    onSaved: (done, { words }) => {
+      sayMoney(client, words, done);
+      onDone();
+    },
+  });
+}
+
+export function useRemove(entry: Entry, onDone: () => void) {
+  const client = useQueryClient();
+  const isOrder = entry.type === "buy";
+  return useChange({
+    send: async ({ cards }: { cards: boolean }, once): Promise<Done> => ofEntry<Done>(isOrder
+      ? take(api.DELETE("/api/v1/purchases/{order_id}", { params: { path: { order_id: entry.id }, query: { remove_cards: cards, release_sales: true } }, headers: once }))
+      : take(api.DELETE("/api/v1/ledger/transactions/{transaction_id}", { params: { path: { transaction_id: entry.id } }, headers: once }))),
+    refreshes: MONEY,
+    onSaved: (done) => {
+      sayMoney(client, `Deleted: ${titleOf(entry)}`, done);
+      onDone();
+    },
+  });
+}
+
+/** The collection a sale takes its cards out of. */
+export const useSaleCollection = (): string | null => useOpenCollection().file ?? null;

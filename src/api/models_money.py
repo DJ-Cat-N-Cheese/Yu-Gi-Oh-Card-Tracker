@@ -1,0 +1,293 @@
+"""Typed requests and answers of ``/api/v1/money``: one list of everything that cost or brought in money.
+
+Money is a decimal string with its currency next to it; ``null`` means unknown, never zero.
+"""
+
+from __future__ import annotations
+
+from datetime import date as date_type
+from typing import Dict, List, Literal, Optional
+
+from pydantic import BaseModel, ConfigDict, Field
+
+from src.api.ledger_views import ChangeOut, eur
+from src.services.ledger.model import ItemRef
+from src.services.ledger.money import convert, format_amount
+from src.services.ledger.service import Amount, LineInput, TransactionInput
+from src.services.money_entries import Entry, EntryLine, EntryList, EntryType, SaleOptions, State, Taken, Totals, Use, mark_of, shown_name
+
+DESCRIBE_STATE = ("`counted`; `not_moved`: still in the old list, counted here but not in the results yet; `no_date`: only a note, its date or "
+                  "its items are missing; `undone`: its import was undone. The last two are in no sum")
+
+
+class FirstItem(BaseModel):
+    """What the row shows a picture and a name of."""
+
+    item: Optional[ItemRef]
+    label: str
+    quantity: int
+    image_id: Optional[int]
+    reason: Optional[str] = Field(description="Of an `adjust`: opening_balance, found, missing, not_sent, cancelled, lost, damaged, given_away, refund")
+
+
+class EntryRow(BaseModel):
+    id: str = Field(description="Of the order, or of the transaction where there is no order")
+    transaction_id: Optional[str] = Field(description="Its id in the ledger; null: the ledger does not count it")
+    type: EntryType
+    state: State = Field(description=DESCRIBE_STATE)
+    date: Optional[str]
+    platform: str
+    counterparty: str
+    currency: str
+    total: Optional[str] = Field(description="Paid, or received before the owner's own costs. The total somebody entered counts, "
+                                             "also if it is not the sum of the parts. null: a price is missing")
+    known: str = Field(description="Sum of the parts whose amount is known")
+    costs: str = Field(description="Postage, fees and other costs of the owner in it; of a purchase less discounts")
+    without_price: int = Field(description="Lines")
+    no_rate: bool = Field(description="Another currency than EUR and no exchange rate: it is missing in the results")
+    lines: int
+    copies: int
+    cards: int
+    first: Optional[FirstItem]
+    on_the_way: int = Field(description="Copies")
+    not_received: int = Field(description="Copies on their way, and those that never came as long as no money back is recorded")
+    taken_out: int = Field(description="Copies that arrived by a scan and whose card was taken out of the collection again. They still count as received")
+    cost: Optional[str] = Field(description="Sales and losses: what these copies had cost, EUR. null: not known for all of them")
+    result: Optional[str] = Field(description="Sales and losses, EUR, after fees")
+
+    @classmethod
+    def fields(cls, entry: Entry) -> dict:
+        def money(minor: Optional[int]) -> Optional[str]:
+            return format_amount(minor, entry.currency)
+
+        lead = entry.lines[0] if entry.lines else None
+        return dict(
+            id=entry.id, transaction_id=entry.transaction.id if entry.transaction else None, type=entry.type, state=entry.state, date=entry.date,
+            platform=entry.platform, counterparty=entry.counterparty, currency=entry.currency, total=money(entry.total), known=money(entry.known),
+            costs=money(entry.costs), without_price=entry.without_price, no_rate=entry.no_rate, lines=len(entry.lines), copies=entry.copies,
+            cards=sum(line.quantity for line in entry.lines if line.item and line.item.kind == "card"),
+            first=lead and FirstItem(item=lead.item, label=lead.label, quantity=lead.quantity, reason=lead.reason, image_id=_image(lead)),
+            on_the_way=sum(line.expected for line in entry.lines), not_received=entry.not_received,
+            taken_out=sum(line.taken_out for line in entry.lines), cost=eur(entry.cost), result=eur(entry.result))
+
+
+def _image(line: EntryLine) -> Optional[int]:
+    return line.item.info.get("image_id") if line.item else None
+
+
+class CurrencyTotals(BaseModel):
+    """Everything the filters leave, in one currency. Amounts of two currencies are never added up."""
+
+    currency: str
+    orders: int
+    copies: int
+    bought: str
+    expenses: str
+    sold: str = Field(description="Before fees and postage")
+    sale_costs: str
+    money_back: str = Field(description="Refunds, and money for copies that never came or were lost")
+    opening_amounts: str
+    stated_difference: str = Field(description="Part of the sums that is only in totals somebody entered, in no line: the results do not have it")
+    without_price: int = Field(description="Entries of which a price is missing: the sums hold the rest of them")
+
+    @classmethod
+    def of(cls, currency: str, totals: Totals) -> "CurrencyTotals":
+        def money(name: str) -> str:
+            return format_amount(totals.money[name], currency) or ""
+
+        return cls(currency=currency, orders=totals.entries["buy"], copies=totals.copies, bought=money("buy"), expenses=money("expense"), sold=money("sell"),
+                   sale_costs=money("sale_costs"), money_back=money("adjust"), opening_amounts=money("opening_amount"), stated_difference=money("stated_difference"),
+                   without_price=sum(totals.without_price.values()))
+
+
+class EntryCounts(BaseModel):
+    """Entries with the platform, dates and search of the request, whatever type was asked for."""
+
+    all: int
+    buy: int
+    sell: int
+    expense: int
+    adjust: int
+    not_received: int = Field(description="Purchases with copies that did not come and for which no money back is recorded")
+    unknown: int = Field(description="A date, a price or an exchange rate is missing")
+    not_moved: int = Field(description="In the old list, whatever the filters: `GET /ledger/old-orders` shows what moving them does")
+
+
+class EntriesOut(BaseModel):
+    entries: List[EntryRow]
+    total: int = Field(description="Entries that match")
+    totals: List[CurrencyTotals]
+    counts: EntryCounts
+    platforms: List[str] = Field(description="Those in use")
+    without_date: int = Field(description="Left out by `from` and `to` only because they have no date")
+
+    @classmethod
+    def of(cls, found: EntryList) -> "EntriesOut":
+        return cls(entries=[EntryRow(**EntryRow.fields(entry)) for entry in found.entries], total=found.total, platforms=found.platforms,
+                   totals=[CurrencyTotals.of(currency, totals) for currency, totals in sorted(found.totals.items(), key=lambda t: (t[0] != "EUR", t[0]))],
+                   counts=EntryCounts(**{name: found.counts[name] for name in EntryCounts.model_fields}), without_date=found.without_date)
+
+
+class TakenOut(BaseModel):
+    """Copies of a sale or loss and where they came from."""
+
+    lot_id: Optional[str]
+    entry_id: Optional[str] = Field(description="The purchase or opening. null: nobody recorded one")
+    origin: Optional[Literal["buy", "open", "adjust"]]
+    date: Optional[str]
+    quantity: int
+    cost: Optional[str]
+
+    @classmethod
+    def of(cls, taken: Taken) -> "TakenOut":
+        lot = taken.lot
+        return cls(lot_id=lot and lot.id, entry_id=lot and lot.transaction_id, origin=lot and lot.origin, date=lot and lot.date,
+                   quantity=taken.quantity, cost=eur(taken.cost))
+
+
+class LineDetail(BaseModel):
+    id: str
+    item: Optional[ItemRef]
+    label: str
+    image_id: Optional[int]
+    quantity: int
+    amount: Optional[str]
+    unit_amount: Optional[str] = Field(description="null: unknown, or the amount cannot be divided evenly")
+    share_of_extras: Optional[str] = Field(description="Postage and fees less discounts, EUR. null: cannot be shared yet")
+    reason: Optional[str]
+    expected: int
+    never_came: int
+    taken_out: int
+    link: Dict[str, str]
+    sources: List[TakenOut]
+    unknown_quantity: int
+    collection: Optional[str]
+    added_to_collection: bool
+
+    @classmethod
+    def of(cls, line: EntryLine, currency: str) -> "LineDetail":
+        even = line.amount is not None and line.quantity and line.amount % line.quantity == 0
+        return cls(id=line.id, item=line.item, label=line.label, image_id=_image(line), quantity=line.quantity, amount=format_amount(line.amount, currency),
+                   unit_amount=format_amount(line.amount // line.quantity, currency) if even else None, share_of_extras=eur(line.extras),
+                   reason=line.reason, expected=line.expected, never_came=line.never_came, taken_out=line.taken_out, link=line.link, sources=[TakenOut.of(s) for s in line.sources],
+                   unknown_quantity=line.unknown_quantity, collection=line.collection, added_to_collection=line.added)
+
+
+class UseOut(BaseModel):
+    id: str
+    type: Literal["sell", "adjust", "open"]
+    date: str
+    label: str
+    copies: int
+    reason: Optional[str]
+
+    @classmethod
+    def of(cls, use: Use) -> "UseOut":
+        return cls(**use._asdict())
+
+
+class ExtraDetail(BaseModel):
+    kind: Literal["shipping", "fee", "discount", "other"]
+    amount: str = Field(description="As the ledger holds it: positive costs you, negative brings in or saves money")
+    note: str
+
+
+class EntryDetail(EntryRow):
+    revision: Optional[int] = Field(description="Send it back with a change")
+    reference: Optional[str]
+    note: str
+    received_on: Optional[str]
+    fx_rate: Optional[str]
+    fx_source: Optional[Literal["ecb", "hand", "typed"]] = Field(description="Of the exchange rate: the list (ECB, or entered there by hand), or typed "
+                                                                             "for this entry. null: not known")
+    fx_day: Optional[str] = Field(description="Day of a rate from the list; it can be before the entry")
+    total_eur: Optional[str] = Field(description="With the rate of the day. null: no rate, or a price is missing")
+    items: str = Field(description="Sum of the lines with a known amount")
+    postage: str
+    fees: str
+    other_costs: str
+    discounts: str
+    postage_received: str
+    extras: List[ExtraDetail]
+    stated_total: Optional[str] = Field(description="The total somebody entered, if it is not `known`")
+    stated_difference: Optional[str] = Field(description="stated_total less `known`: in no line, so the results do not have it")
+    line_list: List[LineDetail]
+    collections: List[str]
+    documents: List[str] = Field(description="Names of the PDFs, in the order of `GET /money/entries/{id}/documents/{number}`, counted from 0")
+    used_by: List[UseOut] = Field(description="Sales, losses and openings with copies of this purchase")
+    taken_from: List[str] = Field(description="Sales and losses: what stays as it is if only this entry is changed or deleted")
+
+    @classmethod
+    def of(cls, entry: Entry, uses: List[Use], taken_from: List[str]) -> "EntryDetail":
+        def money(minor: Optional[int]) -> Optional[str]:
+            return format_amount(minor, entry.currency)
+
+        tx = entry.transaction
+        rate = tx.fx_rate if tx else None
+        return cls(
+            **EntryRow.fields(entry), revision=tx.revision if tx else mark_of(entry.order) if entry.order else None, reference=entry.reference, note=entry.note, received_on=entry.received_on,
+            fx_rate=rate, fx_source=tx.fx_source if tx else None, fx_day=tx.fx_day if tx else None, total_eur=None if entry.total is None else eur(convert(entry.total, entry.currency, rate)),
+            items=money(sum(line.amount or 0 for line in entry.lines)), postage=money(entry.postage), fees=money(entry.fees), other_costs=money(entry.other),
+            discounts=money(entry.discounts), postage_received=money(entry.postage_received),
+            extras=[ExtraDetail(kind=e.kind, amount=money(e.amount), note=e.note) for e in tx.extras] if tx else [
+                ExtraDetail(kind=kind, amount=money(amount), note="") for kind, amount in (("shipping", entry.postage), ("fee", entry.fees)) if amount],
+            stated_total=money(entry.stated), stated_difference=None if entry.stated is None else money(entry.stated - entry.known),
+            line_list=[LineDetail.of(line, entry.currency) for line in entry.lines], collections=entry.collections,
+            documents=[shown_name(name, entry.id) for name in entry.documents], used_by=[UseOut.of(use) for use in uses], taken_from=taken_from)
+
+
+class EntryChange(ChangeOut):
+    entry: EntryDetail
+
+
+class EntryInput(TransactionInput):
+    """The whole entry, as the page shows it."""
+
+    lines: List[LineInput] = Field(max_length=5000, description="At least one. Only an old order that never had items may stay without; "
+                                                                "it then stays a note that counts nowhere")
+    received_on: Optional[date_type] = Field(None, description="Purchases: when it arrived")
+    stated_total: Optional[Amount] = Field(None, description="Purchases: a total that is not the sum of the parts. Leave the field out if nobody "
+                                                             "touched it; null takes it away")
+
+
+class ArrivedInput(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    received_on: date_type
+    lines: Optional[Dict[str, int]] = Field(None, description="Line id -> copies that arrived; default: everything")
+
+
+class SaleChoiceOut(BaseModel):
+    lot_id: str
+    origin: Literal["buy", "open", "adjust"]
+    date: str
+    bought_from: str
+    available: int
+    cost: Optional[str] = Field(description="Of the copies asked for, or of as many as there are, EUR")
+    result: Optional[str] = Field(description="After fees and postage; null: the cost or the price is unknown, or there are too few copies")
+
+
+class StackOut(BaseModel):
+    """What `apply_to.entries` of a sale takes."""
+
+    quantity: int
+    condition: str
+    language: str
+    first_edition: bool
+    storage: Optional[str]
+    position: Optional[str]
+
+
+class SaleOptionsOut(BaseModel):
+    choices: List[SaleChoiceOut] = Field(description="Oldest first; without a choice the ledger takes them in this order")
+    on_the_way: int = Field(description="Copies that were ordered and have not arrived; they cannot be sold yet")
+    stacks: List[StackOut] = Field(description="Where such copies lie in `collection`")
+
+    @classmethod
+    def of(cls, found: SaleOptions) -> "SaleOptionsOut":
+        return cls(on_the_way=found.on_the_way, choices=[
+            SaleChoiceOut(lot_id=c.lot.id, origin=c.lot.origin, date=c.lot.date, bought_from=c.bought_from, available=c.available, cost=eur(c.cost), result=eur(c.result))
+            for c in found.choices], stacks=[StackOut(quantity=s.quantity, condition=s.condition, language=s.language, first_edition=s.first_edition,
+                                                      storage=s.storage_location, position=s.storage_position) for s in found.stacks])
+
+

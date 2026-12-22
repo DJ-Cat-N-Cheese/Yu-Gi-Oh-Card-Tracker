@@ -25,7 +25,7 @@ export function MenuChip({ label, on, entries, children }: { label: string; on: 
   const [anchor, setAnchor] = useState<HTMLElement | null>(null);
   return (
     <>
-      <button type="button" className={on ? "chip chip--on" : "chip"} aria-label={`${label}: ${children}`} aria-haspopup="menu" aria-expanded={anchor !== null} onClick={(event) => setAnchor(anchor ? null : event.currentTarget)}>
+      <button type="button" className={on ? "chip chip--on" : "chip"} aria-label={children === label ? label : `${label}: ${children}`} aria-haspopup="menu" aria-expanded={anchor !== null} onClick={(event) => setAnchor(anchor ? null : event.currentTarget)}>
         <span>{children}</span>
         <Icon name="down" />
       </button>

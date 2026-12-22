@@ -21,13 +21,14 @@ from src.services.ledger.book import Book, Lot, median_low
 from src.services.ledger.model import ESTIMATE, ItemRef, Pull, Transaction, Valuation
 from src.services.ledger.money import BASE_CURRENCY, format_amount, parse_amount, portion, split
 from src.services.ledger.results import (
-    Chosen, Extras, Fact, GroupBy, Holding, Key, Month, PackValue, Held, ResultLine, collect, extra_shares, group, held_in, identity, part_of, timeline,
+    Chosen, Extras, Fact, GroupBy, Holding, Key, Month, PackValue, Held, ResultLine, cards_held, collect, extra_shares, group, held_in, identity, part_of, timeline,
 )
 from src.services.ledger.service import (
     Amount, ConflictError, Draft, LedgerService, LineInput, NotFoundError, Outcome, TransactionInput, fingerprint, ledger_service,
 )
 from src.services.purchase_orders import KIND as ORDER, OrderRecord
 from src.services.sealed import prices
+from src.services.sealed.items import shown_label
 from src.services.sealed.openings import OpeningService
 from src.services.sealed.products import SealedProduct
 from src.services.sealed.yugioh import GAME, CardInput, set_prefix
@@ -239,7 +240,7 @@ class ResultsService:
         overlaps = _overlaps(files)
         for one in overlaps:
             first, second = one.collections
-            notes.append(f"{first} and {second} have {one.stacks} of the same stacks ({one.copies} copies). If one is a copy of the other, "
+            notes.append(f"{first} and {second} have {one.stacks} of the same stacks ({one.copies} {'copy' if one.copies == 1 else 'copies'}). If one is a copy of the other, "
                          "these cards and their value are counted twice here; choose only one of them.")
         return Owned([h for f in files.values() for h in f.holdings], list(files), overlaps,
                      None if names == there else _counts(everything, set(files)))
@@ -353,10 +354,10 @@ class ResultsService:
 
     # ------------------------------------------------------------------ answers
     def results(self, by: GroupBy = "total", *, since: Optional[str] = None, until: Optional[str] = None, query: str = "",
-                collections: Optional[Sequence[str]] = None) -> Results:
+                collections: Optional[Sequence[str]] = None, held_only: bool = False) -> Results:
         state = self.state(collections=collections)
-        facts = state.facts()
-        totals, lines = group(facts, by, transactions=state.transactions, since=since, until=until, set_of=state.set_of, query=query)
+        facts = cards_held(state.facts()) if held_only else state.facts()
+        totals, lines = group(facts, by, transactions=state.transactions, since=since, until=until, set_of=state.set_of, query=query, name_of=shown_label)
         return Results(state.day, _rule(state), totals, lines, timeline(facts, since=since, until=until), state.notes_about(),
                        state.collections, state.overlaps)
 
@@ -369,7 +370,7 @@ class ResultsService:
                 item.key == key or (kind == "card" and "/" not in key and item.key.startswith(f"{key}/")))
 
         facts = [f for f in state.facts() if mine(f.item)]
-        totals, lines = group(facts, "item", transactions=state.transactions)
+        totals, lines = group(facts, "item", transactions=state.transactions, name_of=shown_label)
         sold: Dict[str, int] = {}
         left, before = [], {}
         for move in state.book.movements:
@@ -429,7 +430,7 @@ class ResultsService:
                 tx = changed.get(row.lot.transaction_id) or draft.get("tx", row.lot.transaction_id, Transaction)
                 line = next(one for one in tx.lines if f"{tx.id}:{one.id}" == row.lot.id)
                 line.amount, line.link = row.amount, {**line.link, ESTIMATE: "opening_amount"}
-                tx.currency, tx.fx_rate = BASE_CURRENCY, None  # no other line has an amount, see _share()
+                tx.currency, tx.fx_rate, tx.fx_source, tx.fx_day = BASE_CURRENCY, None, None, None  # no other line has an amount, see _share()
                 changed[tx.id] = tx
             for tx in changed.values():
                 draft.put_transaction(tx)
@@ -466,7 +467,8 @@ class ResultsService:
                 continue
             tx = state.transactions[lot.transaction_id]
             copies = sum(stop - start for start, stop in here.get(lot.id, [(0, lot.on_hand)]))
-            reason = "These copies are not in a chosen collection." if not copies \
+            reason = "This belongs to no collection. Choose all collections for it." if state.held and lot.id not in state.held.in_a_file \
+                else "These copies are not in a chosen collection." if not copies \
                 else f"Only {copies} of these {lot.on_hand} copies are in the chosen collections. Choose the others too, or enter the cost in the entry." \
                 if copies < lot.on_hand else "Enter the price in the purchase instead." if lot.origin == "buy" \
                 else "Enter what the opened product cost instead." if lot.origin == "open" \
@@ -495,7 +497,7 @@ class ResultsService:
 
 
 def _counts(files: Dict[str, _File], names: Set[str]) -> Dict[Key, Dict[str, Tuple[int, int]]]:
-    """Copies per printing and file, for the printings the files ``names`` have; see :class:`Chosen`."""
+    """Copies per printing and file; see :class:`Chosen`."""
     counts: Dict[Key, Dict[str, List[int]]] = {}
     seen: Dict[Stack, int] = {}
     for name in sorted(files, key=lambda n: (n not in names, n)):  # what two files have in common belongs to the chosen one
@@ -505,7 +507,7 @@ def _counts(files: Dict[str, _File], names: Set[str]) -> Dict[Key, Dict[str, Tup
             both = counts.setdefault(("card", GAME, f"{stack[0]}/{stack[1]}"), {}).setdefault(name, [0, 0])
             both[0] += quantity
             both[1] += new
-    return {key: {name: (both[0], both[1]) for name, both in by_file.items()} for key, by_file in counts.items() if by_file.keys() & names}
+    return {key: {name: (both[0], both[1]) for name, both in by_file.items()} for key, by_file in counts.items()}
 
 
 def _overlaps(files: Dict[str, _File]) -> List[Overlap]:

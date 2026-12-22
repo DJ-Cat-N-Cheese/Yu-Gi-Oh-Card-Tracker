@@ -64,7 +64,7 @@ MAX_KEPT_ANSWER = 256 * 1024
 KEPT_HEADERS = ("content-type", "etag", "location", "x-openyugi-correlation-id", "x-openyugi-undo-id")
 # Their answers contain a secret that must not be kept, or belong to the browser's session.
 SKIPPED = ("/api/v1/keys", "/api/v1/session")
-OWN_RECORD = re.compile(r"/api/v1/(ledger|sealed|openings|imports|purchases|undo)(/|$)")
+OWN_RECORD = re.compile(r"/api/v1/(ledger|sealed|openings|imports|purchases|undo|money)(/|$)")
 # Below these, but without a record of their own.
 NO_OWN_RECORD = re.compile(r"PUT /api/v1/openings/scan-target|POST /api/v1/openings/suggest|DELETE /api/v1/imports/[^/]+"
                            r"|PUT /api/v1/purchases/[^/]+|POST /api/v1/ledger/(repair|missing/accept)")
@@ -215,7 +215,7 @@ class IdempotencyMiddleware:
                 if message["type"] == "http.response.start":
                     answered = MutableHeaders(scope=message)
                     if message["status"] < 500:
-                        answered[REPLAYED_HEADER] = "false"
+                        answered[REPLAYED_HEADER] = "true" if work.replayed else "false"
                     elif work.saved:  # a part of it was, so the route cannot say this
                         for name in NOTHING_SAVED:
                             del answered[name]

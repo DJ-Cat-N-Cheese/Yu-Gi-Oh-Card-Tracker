@@ -1,12 +1,13 @@
-import { useQuery } from "@tanstack/react-query";
+import { useQueries, useQuery } from "@tanstack/react-query";
 import { type FormEvent, useEffect, useId, useRef, useState } from "react";
 
-import { checkRate, rateOf, signOf } from "../../data/currency";
+import { checkRate, rateOf, rateText, signOf } from "../../data/currency";
 import { useFormStart } from "../../data/formStart";
 import type { Library } from "../../data/library";
 import { longDate } from "../../data/money";
 import { collectionName, collectionsQuery } from "../../data/openCollection";
 import { plain } from "../../data/reading";
+import { rateQuery } from "../../data/rates";
 import { Button } from "../../ui/Button";
 import { ChangedMeanwhile } from "../../ui/ChangedMeanwhile";
 import { CurrencySelect, RateField } from "../../ui/CurrencyField";
@@ -17,6 +18,7 @@ import { NotSavedNote } from "../../ui/NotSavedNote";
 import { Note } from "../../ui/Note";
 import { fieldsReady, useField } from "../../ui/useField";
 import { useAmount, useDay } from "../../ui/useReadField";
+import { isListed, useRate } from "../../ui/useRate";
 import { type Draft, type DraftChange, useDraftChange, useNewCollection } from "./data";
 import { amountOf, centsOf, isOrder, some, typedAmount } from "./words";
 
@@ -136,6 +138,8 @@ function Rates({ draft, currencies }: { draft: Draft; currencies: readonly strin
   const change = useDraftChange(draft.id);
   const [texts, setTexts] = useState<Record<string, string>>({});
   const [tried, setTried] = useState(false);
+  // The server fills in what it knows. What is asked here may have become known since.
+  const known = useQueries({ queries: currencies.map((currency) => rateQuery(currency, draft.order.date ?? "")) });
   const bad = (currency: string) => checkRate(texts[currency] ?? "");
   const submit = (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault();
@@ -144,8 +148,8 @@ function Rates({ draft, currencies }: { draft: Draft; currencies: readonly strin
   };
   return (
     <form className="import-form" onSubmit={submit} noValidate>
-      {currencies.map((currency) => (
-        <RateField key={currency} currency={currency} value={texts[currency] ?? ""} error={tried ? bad(currency) : undefined} onChange={({ target }) => setTexts({ ...texts, [currency]: target.value })} />
+      {currencies.map((currency, at) => (
+        <RateField key={currency} currency={currency} amount={null} known={known[at]?.data?.rate} onUse={() => setTexts({ ...texts, [currency]: known[at]?.data?.rate?.per_eur ?? "" })} value={texts[currency] ?? ""} error={tried ? bad(currency) : undefined} onChange={({ target }) => setTexts({ ...texts, [currency]: target.value })} />
       ))}
       <NotSavedNote change={change} />
       <div className="import-buttons">
@@ -267,12 +271,13 @@ export function OrderDetails({ draft }: { draft: Draft }) {
   const date = useDay({ past: true, optional: true, start: order.date ?? undefined });
   const shipping = useAmount({ currency: sign, ...amountStart("shipping") });
   const fees = useAmount({ currency: sign, ...amountStart("fees") });
-  const rate = useField(order.fx_rate ?? "", (text) => (text.trim() === "" ? undefined : checkRate(text)));
+  const rate = useRate({ currency, date: date.value, stored: { currency: order.currency, date: order.date, rate: order.fx_rate, source: order.fx_source, day: order.fx_day } });
+  const total = Number(order.stated_total ?? order.stated_articles ?? 0);
   const change = useDraftChange(draft.id);
   const cost = (name: "shipping" | "fees") => (unclear(name) ? "" : plain(centsOf(order[name])!));
   const form = useFormStart(
-    { seller: order.seller, reference: order.reference ?? "", currency: order.currency, date: order.date ?? "", shipping: cost("shipping"), fees: cost("fees"), rate: order.fx_rate ?? "" },
-    { seller: seller.trim(), reference: reference.trim(), currency, date: date.value ?? date.text.trim(), shipping: typedAmount(shipping), fees: typedAmount(fees), rate: rateOf(rate.value) ?? "" },
+    { seller: order.seller, reference: order.reference ?? "", currency: order.currency, date: order.date ?? "", shipping: cost("shipping"), fees: cost("fees"), rate: isListed(order.fx_source) ? "" : rateText(order.fx_rate) },
+    { seller: seller.trim(), reference: reference.trim(), currency, date: date.value ?? date.text.trim(), shipping: typedAmount(shipping), fees: typedAmount(fees), rate: rate.entered },
     (put) => {
       if (put.seller !== undefined) setSeller(put.seller);
       if (put.reference !== undefined) setReference(put.reference);
@@ -280,7 +285,7 @@ export function OrderDetails({ draft }: { draft: Draft }) {
       if (put.date !== undefined) date.set(put.date && longDate(put.date));
       if (put.shipping !== undefined) shipping.set(put.shipping);
       if (put.fees !== undefined) fees.set(put.fees);
-      if (put.rate !== undefined) rate.set(put.rate);
+      if (put.rate !== undefined) rate.enter(put.rate);
     },
   );
   const submit = (event: FormEvent<HTMLFormElement>) => {
@@ -290,7 +295,7 @@ export function OrderDetails({ draft }: { draft: Draft }) {
     if (!fieldsReady(event.currentTarget, [date, shipping, fees, rate])) return;
     change.run({ draft: { order: {
       seller: seller.trim(), reference: reference.trim() || null, date: date.value, currency, shipping: amountOf(shipping.value) ?? "0", fees: amountOf(fees.value) ?? "0",
-      ...(currency !== "EUR" && { fx_rate: rateOf(rate.value) }),
+      ...(currency !== "EUR" && { fx_rate: rate.typed }),
     } }, revision: draft.revision });
   };
   return (
@@ -306,7 +311,7 @@ export function OrderDetails({ draft }: { draft: Draft }) {
       </div>
       <div className="import-pair">
         <CurrencySelect value={currency} onChange={setCurrency} />
-        {currency !== "EUR" && <RateField currency={currency} {...rate.props} />}
+        {currency !== "EUR" && <RateField currency={currency} amount={currency === order.currency && total > 0 ? total : null} {...rate.props} />}
       </div>
       <ChangedMeanwhile
         form={form}

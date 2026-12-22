@@ -1,0 +1,159 @@
+import { type FormEvent, useId, useState } from "react";
+
+import type { useChange } from "../../data/change";
+import { today } from "../../data/money";
+import { Button } from "../../ui/Button";
+import { Dialog } from "../../ui/Dialog";
+import { AmountField, DateField, RadioList, Select, TextField } from "../../ui/Field";
+import { Link } from "../../ui/Link";
+import { Note } from "../../ui/Note";
+import { fieldsReady, useField } from "../../ui/useField";
+import { isListed } from "../../ui/useRate";
+import { useAmount, useDay } from "../../ui/useReadField";
+import { signOf } from "../../data/currency";
+import { type EntryDetail, useArrived, useReport } from "./data";
+import { MoneyNotSaved } from "./MoneyNotSaved";
+import { copies, lineWords, number, REASONS, textOf } from "./words";
+
+type Asked = { open: boolean; entry: EntryDetail; onClose: () => void };
+type Removal = Pick<ReturnType<typeof useChange<{ cards: boolean }, unknown>>, "run" | "busy" | "problem" | "again" | "settle" | "dismiss">;
+
+/** Asked, because there are two answers: what becomes of the cards. */
+export function Remove({ open, entry, change, onClose }: Asked & { change: Removal }) {
+  const [cards, setCards] = useState(false);
+  const all = entry.line_list.reduce((sum, { quantity }) => sum + quantity, 0);
+  const added = entry.line_list.reduce((sum, { quantity, added_to_collection: here }) => sum + (here ? quantity : 0), 0);
+  const gone = entry.used_by.filter(({ type }) => type !== "open").reduce((sum, { copies: some }) => sum + some, 0);
+  const openings = entry.used_by.filter(({ type }) => type === "open");
+  const isNote = entry.state === "undone" || entry.state === "no_date";
+  const blocked = openings.length > 0;
+  const away = gone > 0 && `${number(gone)} of ${number(all)} are gone already and stay in their entries`;
+  return (
+    <Dialog
+      open={open} onClose={onClose} title="Delete this order?"
+      actions={<>
+        <Button onClick={onClose}>{blocked ? "Close" : "Cancel"}</Button>
+        {!blocked && <Button look="confirm" busy={change.busy} onClick={() => change.run({ cards: cards && added > 0 })}>Delete order</Button>}
+      </>}
+    >
+      {blocked ? (
+        <Note kind="warn">
+          {openings.length === 1 ? "A product" : `${number(openings.length)} products`} of this order {openings.length === 1 ? "was" : "were"} opened: {openings.map(({ label }) => label).join(", ")}. The cards from it take their cost from this order. Undo the opening under <Link to="/sealed">Sealed products</Link> first.
+        </Note>
+      ) : isNote ? <p>{entry.state === "undone" ? "Its import was undone, so only the note goes." : "It counts nowhere, so no figure changes."}</p> : added === 0 ? (
+        <p>This order added no cards to a collection, so none are removed. {away ? `${away}, with an unknown cost.` : "What you paid is no longer counted."}</p>
+      ) : (
+        <div className="money-choice"><RadioList
+          label="What happens to the cards" value={cards ? "remove" : "keep"} onChange={(value) => setCards(value === "remove")}
+          options={[
+            { value: "keep", label: <><b>Keep the cards</b><small>{copies(all - gone)} stay, their cost becomes unknown</small></> },
+            { value: "remove", label: <><b>Remove the cards too</b><small>{away || `${copies(added)} leave the collection`}</small></> },
+          ]}
+        /></div>
+      )}
+      <MoneyNotSaved change={change} onClose={onClose} />
+    </Dialog>
+  );
+}
+
+export function Arrived({ open, entry, onClose }: Asked) {
+  const form = useId();
+  const change = useArrived(entry, onClose);
+  return (
+    <Dialog
+      open={open} onClose={onClose} title="What arrived?"
+      actions={<><Button onClick={onClose}>Cancel</Button><Button look="main" type="submit" form={form} busy={change.busy}>Save</Button></>}
+    >
+      <ArrivedForm id={form} entry={entry} change={change} onClose={onClose} />
+    </Dialog>
+  );
+}
+
+function ArrivedForm({ id, entry, change, onClose }: { onClose: () => void; id: string; entry: EntryDetail; change: ReturnType<typeof useArrived> }) {
+  const waiting = entry.line_list.filter(({ expected }) => expected > 0);
+  // Everything, until somebody says otherwise.
+  const [counts, setCounts] = useState<Record<string, string>>({});
+  const [tried, setTried] = useState(false);
+  const textFor = (line: { id: string; expected: number }) => counts[line.id] ?? `${line.expected}`;
+  const wrong = (line: { id: string; expected: number }) => (/^\d+$/.test(textFor(line).trim()) && Number(textFor(line)) <= line.expected ? undefined : `Enter a number up to ${number(line.expected)}`);
+  const [none, setNone] = useState(false);
+  const day = useDay({ past: true, start: today(), check: (one) => (entry.date && one < entry.date ? "This is before the order" : undefined) });
+  const submit = (event: FormEvent<HTMLFormElement>) => {
+    event.preventDefault();
+    setTried(true);
+    if (waiting.some(wrong)) return;
+    const lines = Object.fromEntries(waiting.map((line) => [line.id, Number(textFor(line))] as const).filter(([, count]) => count > 0));
+    setNone(Object.keys(lines).length === 0);
+    if (fieldsReady(event.currentTarget, [day]) && Object.keys(lines).length > 0) change.run({ received_on: day.value!, lines });
+  };
+  return (
+    <form id={id} className="money-form" noValidate onSubmit={submit}>
+      <DateField label="Received" {...day.props} />
+      <fieldset className="money-ticks">
+        <legend className="sr">Copies</legend>
+        {waiting.map((line) => (
+          <TextField key={line.id} label={`${lineWords(line).name}, of ${number(line.expected)}`} inputMode="numeric" autoComplete="off" value={textFor(line)} error={tried ? wrong(line) : undefined} onChange={({ target }) => setCounts({ ...counts, [line.id]: target.value })} />
+        ))}
+      </fieldset>
+      {none && <Note kind="bad">Enter how many arrived.</Note>}
+      <MoneyNotSaved change={change} onClose={onClose} />
+    </form>
+  );
+}
+
+const WRONG = ["not_sent", "missing", "cancelled", "lost", "damaged", "given_away", "refund"] as const;
+
+/** What can go wrong with a purchase. It becomes an entry of its own, so the order stays as it was. */
+export function Report({ open, entry, onClose }: Asked) {
+  const form = useId();
+  const change = useReport(onClose);
+  return (
+    <Dialog
+      open={open} onClose={onClose} title="Something went wrong"
+      actions={<><Button onClick={onClose}>Cancel</Button><Button look="main" type="submit" form={form} busy={change.busy}>Save</Button></>}
+    >
+      <ReportForm id={form} entry={entry} change={change} onClose={onClose} />
+    </Dialog>
+  );
+}
+
+function ReportForm({ id, entry, change, onClose }: { onClose: () => void; id: string; entry: EntryDetail; change: ReturnType<typeof useReport> }) {
+  const [reason, setReason] = useState<(typeof WRONG)[number]>("not_sent");
+  const lines = entry.line_list.filter(({ item, quantity }) => item !== null && quantity > 0);
+  const [at, setAt] = useState((lines.find(({ expected }) => expected > 0) ?? lines[0])?.id);
+  const line = lines.find((one) => one.id === at);
+  const most = line?.quantity ?? 1;
+  const isMoney = reason === "refund";
+  const count = useField("1", (text) => (/^[1-9]\d*$/.test(text.trim()) && Number(text) <= most ? undefined : `Enter a number up to ${most}`));
+  const back = useAmount({ currency: signOf(entry.currency), strict: true, optional: !isMoney, check: (cents) => (isMoney && cents === 0 ? "Enter what came back" : undefined) });
+  const day = useDay({ past: true, start: today() });
+  const submit = (event: FormEvent<HTMLFormElement>) => {
+    event.preventDefault();
+    if (!fieldsReady(event.currentTarget, [...(isMoney ? [] : [count]), back, day]) || !line?.item) return;
+    const quantity = isMoney ? 0 : Number(count.value);
+    change.run({
+      words: `${REASONS[reason]}: ${lineWords(line).name}`,
+      body: {
+        type: "adjust", date: day.value!, currency: entry.currency, fx_rate: isListed(entry.fx_source) ? null : entry.fx_rate, platform: entry.platform, counterparty: entry.counterparty, note: "",
+        lines: [{ item: line.item, label: line.label, quantity, amount: textOf(back.value), reason, sources: [{ lot: `${entry.transaction_id}:${line.id}`, quantity }] }],
+      },
+    });
+  };
+  return (
+    <form id={id} className="money-form" noValidate onSubmit={submit}>
+      <Select label="What happened" value={reason} onChange={({ target }) => setReason(target.value as typeof reason)}>
+        {WRONG.map((one) => <option key={one} value={one}>{REASONS[one]}</option>)}
+      </Select>
+      <Select label="Which item" value={at} onChange={({ target }) => setAt(target.value)}>
+        {lines.map((one) => <option key={one.id} value={one.id}>{[lineWords(one).name, lineWords(one).code].filter(Boolean).join(", ")}</option>)}
+      </Select>
+      <div className="money-pair">
+        {!isMoney && <TextField label={`Copies, of ${number(most)}`} inputMode="numeric" autoComplete="off" {...count.props} />}
+        <AmountField label={isMoney ? "Money back" : "Money back, if any"} {...back.props} />
+        <div className="money-day"><DateField label="Date" {...day.props} /></div>
+      </div>
+      {!isMoney && ["lost", "damaged", "given_away"].includes(reason) && <p className="small">Your collection stays as it is. Take the copies out on the card page.</p>}
+      <MoneyNotSaved change={change} onClose={onClose} />
+    </form>
+  );
+}

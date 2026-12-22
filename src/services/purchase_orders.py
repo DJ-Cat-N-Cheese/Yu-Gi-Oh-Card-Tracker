@@ -16,7 +16,7 @@ from typing import Any, Callable, Dict, Iterable, List, Literal, Mapping, NamedT
 
 from pydantic import BaseModel, ConfigDict, Field
 
-from src.services.ledger.model import Extra, ItemRef, Line, Transaction
+from src.services.ledger.model import Extra, ItemRef, Line, Source, Transaction
 from src.services.ledger.money import exponent
 from src.services.ledger.service import Draft, ExtraInput, LineInput, TransactionInput, fingerprint
 from src.services.purchase_models import PLATFORMS, PurchaseItem, PurchaseOrder, PurchaseOrderInput
@@ -160,7 +160,7 @@ def write(draft: Draft, products: ProductService, order: PurchaseOrder, record: 
         extras += [ExtraInput(kind=e.kind, amount=_text(e.amount, order.currency), note=e.note) for e in keep]
         tx = products.ledger.prepare(draft, TransactionInput(
             type="buy", date=order.order_date, currency=order.currency, lines=rows, extras=extras, reference=order.external_order_id,
-            fx_rate=old.fx_rate if old and same_currency else None, counterparty=order.seller or "", note=order.notes,
+            counterparty=order.seller or "", note=order.notes,
             platform=order.platform if old is None or platform_of(old) != order.platform else old.platform), old=old, allow_duplicate=True)
         if old is None:
             tx.id = order.id
@@ -259,6 +259,34 @@ def show(record: Optional[OrderRecord], tx: Optional[Transaction]) -> Optional[P
     return order
 
 
+def release(draft: Draft, order: Transaction) -> None:
+    """Before an order goes: its sold copies stay sold, at an unknown cost. What was reported missing, lost or refunded of
+    it goes with it. Opened copies cannot be let go; the ledger refuses then."""
+    def ours(source: Source) -> bool:
+        return source.lot.partition(":")[0] == order.id
+
+    for tx in draft.transactions().values():
+        if tx.type not in ("sell", "adjust") or not any(ours(source) for line in tx.lines for source in line.sources):
+            continue
+        tx = tx.model_copy(deep=True)
+        for line in tx.lines:
+            gone = [source for source in line.sources if ours(source)]
+            if not gone:
+                continue
+            line.sources = [source for source in line.sources if not ours(source)]
+            copies = sum(source.quantity for source in gone)
+            if tx.type == "sell":
+                line.unknown_quantity += copies
+            else:
+                line.quantity = 0 if not line.sources else line.quantity - copies
+        kept = [line for line in tx.lines if tx.type == "sell" or line.quantity or line.sources]
+        if kept:
+            tx.lines = kept
+            draft.put_transaction(tx)
+        else:
+            draft.remove("tx", tx.id)
+
+
 class Orders(NamedTuple):
     """Every order there is, by id, and the records behind them."""
 
@@ -271,18 +299,32 @@ class Orders(NamedTuple):
         return record, self.transactions.get(record.transaction_id or "" if record else order_id)
 
 
-def read(records: Mapping[str, OrderRecord], transactions: Mapping[str, Transaction], old: Mapping[str, PurchaseOrder]) -> Orders:
-    """``old``: orders of the old file. They count until they are moved."""
+Shown = Dict[str, Tuple[Optional[OrderRecord], Optional[Transaction], Optional[PurchaseOrder]]]
+
+
+def read(records: Mapping[str, OrderRecord], transactions: Mapping[str, Transaction], old: Mapping[str, PurchaseOrder],
+         before: Optional[Shown] = None) -> Orders:
+    """``old``: orders of the old file. They count until they are moved. ``before``: what an earlier call made; an order whose
+    records are still the same objects is taken from there, so the caller must not change it."""
+    def shown_as(record: Optional[OrderRecord], tx: Optional[Transaction]) -> Optional[PurchaseOrder]:
+        if before is None:
+            return show(record, tx)
+        key = record.id if record else tx.id
+        known = before.get(key)
+        if known is None or known[0] is not record or known[1] is not tx:
+            known = before[key] = (record, tx, show(record, tx))
+        return known[2]
+
     shown: Dict[str, PurchaseOrder] = {}
     claimed = set()
     for record in records.values():
-        order = show(record, transactions.get(record.transaction_id or ""))
+        order = shown_as(record, transactions.get(record.transaction_id or ""))
         if order is not None:
             shown[order.id] = order
             claimed.add(record.transaction_id)
     for tx in transactions.values():
         if tx.type == "buy" and tx.id not in claimed:
-            shown[tx.id] = show(None, tx)
+            shown[tx.id] = shown_as(None, tx)
     shown.update({i: order for i, order in old.items() if i not in records})
     return Orders(shown, dict(records), dict(transactions))
 

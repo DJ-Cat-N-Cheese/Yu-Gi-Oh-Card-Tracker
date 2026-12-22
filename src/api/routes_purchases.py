@@ -14,6 +14,7 @@ from pydantic import BaseModel, Field
 from src.api import common
 from src.api.common import make_router
 from src.api.ledger_common import REFUSALS, IdempotencyKey, change_fields, refusal
+from src.api.ledger_views import ChangeOut
 from src.api.routes_undo import guarded
 from src.core.audit import audit
 from src.services.async_utils import io_bound
@@ -171,17 +172,27 @@ async def update_purchase(order_id: str, data: PurchaseOrderInput) -> Dict[str, 
         raise _duplicate(error) from None
 
 
-def _delete(order_id: str, remove_cards: bool, key: Optional[str]) -> Dict[str, Any]:
+def _delete(order_id: str, remove_cards: bool, release_sales: bool, key: Optional[str]) -> Dict[str, Any]:
     try:
-        return delete_order_with_cards(purchases_service, order_id, remove_cards=remove_cards, history=pricing_service.history, request_id=key)
+        return delete_order_with_cards(purchases_service, order_id, remove_cards=remove_cards, history=pricing_service.history, request_id=key,
+                                       release_sales=release_sales)
     except KeyError:
         raise _not_found(order_id) from None
 
 
-@router.delete("/purchases/{order_id}")
+class PurchaseDeleted(ChangeOut):
+    deleted: str = Field(description="Id of the order")
+    cards_removed: Dict[str, int] = Field(description="Copies per collection file")
+    kept_cards: bool
+    price_points_removed: int
+
+
+@router.delete("/purchases/{order_id}", response_model=PurchaseDeleted)
 async def delete_purchase(order_id: str, remove_cards: bool = Query(..., description="Also remove the order's cards from their collections"),
+                          release_sales: bool = Query(False, description="Also if copies were sold or lost: those sales stay, their cost becomes "
+                                                                         "unknown, and losses reported for this order go. Default: 409"),
                           key: Optional[str] = IdempotencyKey) -> Dict[str, Any]:
     """Delete an order. ``remove_cards`` is required: true removes the cards it added, false keeps them. Only copies that are
     certainly of this order are removed; ``warnings`` names the others. ``POST /undo`` with the ``operation_id`` of the answer
     brings back all of it: order, cards and price points."""
-    return await guarded(_delete, order_id, remove_cards, key)
+    return await guarded(_delete, order_id, remove_cards, release_sales, key)

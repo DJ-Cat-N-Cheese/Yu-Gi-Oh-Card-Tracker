@@ -191,7 +191,7 @@ class PriceBook:
         parts = [price_rule.RULE, LINKS_VERSION, CURRENT_VERSION, catalog, self.changed_at(self.recorded_path),
                  self.changed_at(self.history().path), self.today().isoformat(),  # prices grow too old without any new file
                  *([len(d), self.changed_at(self.archive.path(source, d[-1]))] for source, d in days.items() if d),
-                 self.changed_at(self.archive.rates_path),
+                 self.changed_at(self.archive.rates_path), self.changed_at(self.archive.exchange.hand_path),
                  *(self.changed_at(self.sources.document_path(n)) for n in ("cardmarket_singles", "cardmarket_sealed", "tcgplayer_products"))]
         return hashlib.sha256(json.dumps(parts).encode()).hexdigest()[:20]
 
@@ -625,7 +625,8 @@ class PriceBook:
     def revision(self) -> str:
         """Changes when any chart may have changed."""
         parts = [price_rule.RULE, self.series.revision(), self.changed_at(self.links_path), self.changed_at(self.recorded_path),
-                 self.changed_at(self.archive.rates_path), self.changed_at(self.history().path)]
+                 self.changed_at(self.archive.rates_path), self.changed_at(self.archive.exchange.hand_path),
+                 self.changed_at(self.history().path)]
         return hashlib.sha256(json.dumps(parts).encode()).hexdigest()[:20]
 
 

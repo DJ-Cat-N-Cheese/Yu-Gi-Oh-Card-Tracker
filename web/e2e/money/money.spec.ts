@@ -1,0 +1,616 @@
+import { expect as plain, type Locator, type Page } from "@playwright/test";
+
+import type { components } from "../../src/api/schema";
+import { expectAccessible, expectNoSidewaysScroll, makeCollection, openSignedIn, ownPreferences, signIn } from "../app/helpers";
+import { test } from "../quiet";
+import { entriesOf, entryOf, line, list, message, ownName, product, record, row, send } from "./helpers";
+
+type Schemas = components["schemas"];
+/** All tests share one server. */
+const expect = plain.configure({ timeout: 15_000 });
+const button = (page: Page | Locator, name: string | RegExp) => page.getByRole("button", { name, exact: typeof name === "string" }).filter({ visible: true }).first();
+const dialog = (page: Page, name: string) => page.getByRole("dialog", { name });
+/** Only the entries of this test: the ledger is shared. */
+const open = (page: Page, name: string) => openSignedIn(page, `/money/purchases?q=${encodeURIComponent(name)}`);
+
+async function chooseCard(window: Locator, page: Page, name: string, printing: string): Promise<void> {
+  await window.getByRole("combobox", { name: "Card", exact: true }).fill(name);
+  await page.getByRole("option", { name, exact: true }).click();
+  await window.getByLabel("Printing").selectOption({ label: printing });
+}
+const kind = (window: Locator, name: string) => window.getByRole("radio", { name, exact: true }).check({ force: true });
+
+/** A collection with copies of the printing that `line(2, …)` names. */
+async function withCopies(page: Page, quantity: number): Promise<string> {
+  const file = await makeCollection(page, "Sale", [], ["Blue Binder"]);
+  await send(page, "POST", `/collections/${encodeURIComponent(file)}/batch`, { operations: [{ op: "add", card_id: 1002, variant_id: "v2-0", set_code: "DS12-EN002", rarity: "Super Rare", quantity, storage_location: "Blue Binder" }] });
+  await ownPreferences(page, { collection: file });
+  return file;
+}
+async function copiesIn(page: Page, file: string): Promise<number> {
+  const { cards } = await send<{ cards: { variants: { entries: { quantity: number }[] }[] }[] }>(page, "GET", `/collections/${encodeURIComponent(file)}`);
+  return cards.flatMap(({ variants }) => variants.flatMap(({ entries }) => entries)).reduce((sum, { quantity }) => sum + quantity, 0);
+}
+
+test("a purchase is written, opened, and taken back", async ({ page }) => {
+  const shop = ownName("Shop");
+  await open(page, shop);
+  await expect(page.getByRole("heading", { name: "Nothing matches" })).toBeVisible();
+  await button(page, "Add entry").click();
+  const window = dialog(page, "Add entry");
+  await kind(window, "Bought");
+  await button(window, "Save purchase").click(); // says what is missing, and saves nothing
+  await expect(window.getByText("Choose the card and its printing.")).toBeVisible();
+  await chooseCard(window, page, "Silent Dragon 2", "DS12-EN002, Super Rare");
+  await window.getByLabel("Copies").fill("2");
+  await window.getByLabel("Paid for all 2 copies").fill("52,40");
+  await button(window, "Add another item").click();
+  await kind(window, "Other");
+  await window.getByLabel("Name", { exact: true }).fill("Sleeves");
+  await window.getByLabel("Postage").fill("1.80");
+  await window.getByLabel("Seller").fill(shop);
+  await expectAccessible(page, "[role=dialog]");
+  await button(window, "Save purchase").click();
+  await expect(message(page).getByText("Purchase saved")).toBeVisible();
+  await expect(window).toBeHidden();
+  // A price nobody entered is not 0.
+  await expect(list(page)).toContainText("not known");
+  await expect(list(page)).toContainText("€54.20 is known");
+  await row(page, shop).focus();
+  await page.keyboard.press("Enter");
+  await expect(list(page).getByText("€26.20 each")).toBeVisible();
+  await expect(row(page, shop)).toHaveAttribute("aria-expanded", "true");
+  await expectNoSidewaysScroll(page);
+  await expectAccessible(page);
+  await message(page).getByRole("button", { name: "Undo", exact: true }).click();
+  await expect(page.getByRole("heading", { name: "Nothing matches" })).toBeVisible();
+  expect((await entriesOf(page, shop)).total).toBe(0);
+});
+
+test("an expense in another currency keeps it, and says that its rate is missing", async ({ page }) => {
+  const shop = ownName("Club");
+  await open(page, shop);
+  await button(page, "Add entry").click();
+  const window = dialog(page, "Add entry");
+  await kind(window, "Expense");
+  await window.getByLabel("What for").fill("Membership");
+  await window.getByLabel("Paid").fill("12");
+  await window.getByLabel("Seller").fill(shop);
+  await window.getByText("More", { exact: true }).click();
+  await window.getByLabel("Currency").selectOption("USD");
+  await button(window, "Save expense").click();
+  await expect(list(page)).toContainText("−$12.00");
+  await expect(list(page)).toContainText("no exchange rate");
+  await row(page, shop).click();
+  await button(list(page), "Edit").click();
+  await dialog(page, "Edit expense").getByLabel("USD for 1 €").fill("1,25");
+  await button(dialog(page, "Edit expense"), "Save").click();
+  await expect(message(page).getByText("Changes saved")).toBeVisible();
+  await expect(list(page).getByText("€9.60")).toBeVisible();
+  await expect(list(page)).not.toContainText("no exchange rate");
+});
+
+test("the exchange rate fills itself, follows the day until somebody types, and names one the wrong way round", async ({ page }) => {
+  const shop = ownName("Club");
+  const RATES: Record<string, string> = { "2026-11-02": "1.0412", "2026-11-03": "1.0823" };
+  await page.route("**/api/v1/exchange-rates/USD?*", (route) => {
+    const date = new URL(route.request().url()).searchParams.get("date")!;
+    const per_eur = RATES[date];
+    return route.fulfill({ json: { currency: "USD", date, rate: per_eur ? { day: date, per_eur, eur: (1 / Number(per_eur)).toFixed(12), source: "ecb" } : null } });
+  });
+  await open(page, shop);
+  await button(page, "Add entry").click();
+  const window = dialog(page, "Add entry");
+  await kind(window, "Expense");
+  await window.getByLabel("What for").fill("Membership");
+  await window.getByLabel("Paid").fill("35");
+  await window.getByLabel("Seller").fill(shop);
+  await window.getByLabel("Date", { exact: true }).fill("2.11.2026");
+  await window.getByText("More", { exact: true }).click();
+  await window.getByLabel("Currency").selectOption("USD");
+  const rate = window.getByLabel("USD for 1 €");
+  await expect(rate).toHaveValue("1.0412");
+  await expect(window).toContainText("European Central Bank, 2 November 2026");
+  await expect(window).toContainText("$35.00 becomes €33.62");
+  await window.getByLabel("Date", { exact: true }).fill("3.11.2026");
+  await expect(rate).toHaveValue("1.0823");
+  await rate.fill("0,92");
+  await expect(window).toContainText("Is this the wrong way round? $35.00 becomes €38.04, the other way round €32.20.");
+  await expect.poll(() => isFree(window.getByRole("button", { name: "Use 1.0823" }))).toBe(true);
+  await expectNoSidewaysScroll(page);
+  await expectAccessible(page, "[role=dialog]");
+  await window.getByLabel("Date", { exact: true }).fill("2.11.2026"); // what was typed stays
+  await expect(rate).toHaveValue("0,92");
+  await window.getByRole("button", { name: "Use 1.0412" }).click();
+  await expect(rate).toHaveValue("1.0412");
+  await rate.fill("");
+  await rate.blur();
+  await expect(rate).toHaveValue("1.0412");
+  await rate.fill("0,92"); // on purpose
+  await button(window, "Save expense").click();
+  await expect(list(page)).toContainText("−$35.00");
+  const { entries } = await entriesOf(page, shop);
+  expect(await entryOf(page, entries[0]!.id)).toMatchObject({ fx_rate: "1.0869565217", total_eur: "38.04" });
+});
+
+test("a saved entry has the rate of its day, which goes with the day; one that was typed stays", async ({ page }) => {
+  const shop = ownName("Club");
+  await send(page, "PUT", "/exchange-rates/SEK/2026-11-10", { per_eur: "11.25" });
+  await send(page, "PUT", "/exchange-rates/SEK/2026-11-11", { per_eur: "12.5" });
+  const id = await record(page, { type: "expense", counterparty: shop, currency: "SEK", date: "2026-11-10", lines: [{ label: "Entry fee", quantity: 1, amount: "100.00" }] });
+  expect(await entryOf(page, id)).toMatchObject({ fx_source: "hand", total_eur: "8.89" });
+  await page.goto(`/money/purchases/${id}`);
+  await expect(page.getByRole("main")).toContainText("1 € = 11.25 SEK, Entered by you");
+  const window = dialog(page, "Edit expense");
+  const rate = window.getByLabel("SEK for 1 €");
+  await button(page, "Edit").click();
+  await expect(rate).toHaveValue("11.25");
+  await window.getByLabel("Date", { exact: true }).fill("11.11.2026");
+  await expect(rate).toHaveValue("12.5");
+  await button(window, "Save").click();
+  await expect(page.getByRole("main")).toContainText("€8.00");
+  await button(page, "Edit").click();
+  await rate.fill("12");
+  await button(window, "Save").click();
+  await expect(page.getByRole("main")).toContainText("€8.33");
+  await button(page, "Edit").click();
+  await window.getByLabel("Date", { exact: true }).fill("10.11.2026");
+  await expect(rate).toHaveValue("12");
+  await rate.fill(""); // back to that of the day
+  await button(window, "Save").click();
+  await expect(page.getByRole("main")).toContainText("€8.89");
+  expect(await entryOf(page, id)).toMatchObject({ fx_source: "hand", fx_day: "2026-11-10" });
+});
+
+test("a sale names its copy, takes it out of the collection, and Undo brings both back", async ({ page }) => {
+  const seller = ownName("Seller");
+  const file = await withCopies(page, 2);
+  await record(page, { type: "buy", date: "2026-02-12", counterparty: seller, lines: [line(2, 1, "26.00")] });
+  const buyer = ownName("Buyer");
+  await open(page, buyer);
+  await button(page, "Add entry").click();
+  const window = dialog(page, "Add entry");
+  await kind(window, "Sold");
+  await chooseCard(window, page, "Silent Dragon 2", "DS12-EN002, Super Rare");
+  await window.getByLabel("Received", { exact: true }).fill("44");
+  await window.getByLabel("Postage you paid").fill("1.80");
+  await window.getByLabel("Fees", { exact: true }).fill("2.20");
+  const choice = window.getByRole("radio", { name: new RegExp(`bought 12 Feb 2026 from ${seller}`) });
+  await choice.check();
+  await expect(choice).toHaveAccessibleName(/\+€14\.00$/);
+  await expect(window.getByRole("checkbox", { name: /^Take the card out of Sale/ })).toBeChecked();
+  await window.getByLabel("Buyer", { exact: true }).fill(buyer);
+  await expectAccessible(page, "[role=dialog]");
+  await button(window, "Save sale").click();
+  await expect(list(page)).toContainText("Sold: Silent Dragon 2");
+  await expect(list(page)).toContainText("+€44.00");
+  await expect(list(page)).toContainText("fees and postage €4.00, bought for €26.00");
+  expect(await copiesIn(page, file)).toBe(1);
+  await message(page).getByRole("button", { name: "Undo", exact: true }).click();
+  await expect.poll(() => copiesIn(page, file)).toBe(2);
+  expect((await entriesOf(page, buyer)).total).toBe(0);
+});
+
+test("copies in two places: the one that is chosen leaves the collection", async ({ page }) => {
+  const file = await withCopies(page, 2);
+  await send(page, "POST", `/collections/${encodeURIComponent(file)}/batch`, { operations: [{ op: "add", card_id: 1002, variant_id: "v2-0", set_code: "DS12-EN002", rarity: "Super Rare", quantity: 1 }] });
+  const buyer = ownName("Buyer");
+  await record(page, { type: "buy", date: "2026-02-12", counterparty: ownName("Shop"), lines: [line(2, 1, "3.00")] });
+  await open(page, buyer);
+  await button(page, "Add entry").click();
+  const window = dialog(page, "Add entry");
+  await kind(window, "Sold");
+  await chooseCard(window, page, "Silent Dragon 2", "DS12-EN002, Super Rare");
+  await window.getByLabel("Received", { exact: true }).fill("5");
+  const place = window.getByRole("combobox", { name: "From" });
+  await expect(place.getByRole("option")).toHaveCount(2);
+  await place.selectOption({ label: (await place.getByRole("option", { name: /Blue Binder/ }).textContent())! });
+  await window.getByLabel("Buyer", { exact: true }).fill(buyer);
+  await expectAccessible(page, "[role=dialog]");
+  await button(window, "Save sale").click();
+  await expect(message(page).getByText("Sale saved")).toBeVisible();
+  const { cards } = await send<{ cards: { variants: { entries: { quantity: number; storage_location: string | null }[] }[] }[] }>(page, "GET", `/collections/${encodeURIComponent(file)}`);
+  const left = cards[0]!.variants[0]!.entries.map(({ quantity, storage_location: storage }) => `${quantity} ${storage ?? "nowhere"}`);
+  expect(left.toSorted()).toEqual(["1 Blue Binder", "1 nowhere"]);
+});
+
+test("a card that arrived with an order and was taken out again is named on the order", async ({ page }) => {
+  const shop = ownName("Shop");
+  const file = await makeCollection(page, "Scanned");
+  const id = await record(page, { type: "buy", counterparty: shop, lines: [line(21, 2, "4.00", { expected: 2 })] });
+  const scan = ownName("scan");
+  const { set_code, rarity } = { set_code: "DS15-EN021", rarity: "Rare" };
+  await send(page, "POST", "/openings/cards/scan", { source_ref: scan, collection: file, order_lot_id: `${id}:${(await entryOf(page, id)).line_list[0]!.id}`, card: { card_id: 1021, variant_id: "v21-0", name: "Card 21", set_code, rarity, language: "EN", condition: "Near Mint", first_edition: false } });
+  await open(page, shop);
+  await expect(list(page)).toContainText("1 on the way");
+  const out = await send<Schemas["ChangeOut"]>(page, "POST", "/openings/cards/take-out", { card: scan });
+  await expect(list(page)).toContainText("1 taken out again"); // without loading the page again
+  await row(page, shop).click();
+  await expect(list(page).getByText("1 taken out of the collection again")).toBeVisible();
+  await expect(list(page).getByText(/The order still counts it as received/)).toBeVisible();
+  await expectAccessible(page);
+  await send(page, "POST", "/undo", { operation_id: out.operation_id });
+  await expect(list(page)).not.toContainText("taken out");
+});
+
+test("Undo of a deleted order says that it was recorded again since", async ({ page }) => {
+  const shop = ownName("Shop");
+  const order = { type: "buy", counterparty: shop, reference: ownName("no"), lines: [line(13, 1, "5.00")] } as const;
+  await record(page, { ...order, lines: [...order.lines] });
+  await open(page, shop);
+  await row(page, shop).click();
+  await button(list(page), "Delete").click();
+  await button(dialog(page, "Delete this order?"), "Delete order").click();
+  await expect(message(page).getByText(`Deleted: ${shop}`)).toBeVisible();
+  await record(page, { ...order, lines: [...order.lines] }); // on another device
+  await message(page).getByRole("button", { name: "Undo", exact: true }).click();
+  await expect(message(page).getByText(/recorded again since, so it is there twice now/)).toBeVisible();
+  expect((await entriesOf(page, shop)).total).toBe(2);
+});
+
+test("deleting a sale says that its card stays out of the collection", async ({ page }) => {
+  const buyer = ownName("Buyer");
+  const file = await withCopies(page, 1);
+  await record(page, { type: "sell", counterparty: buyer, lines: [line(2, 1, "9.00", { unknown_quantity: 1 })], apply_to: { collection: file, entries: null } });
+  expect(await copiesIn(page, file)).toBe(0);
+  await open(page, buyer);
+  await row(page, /^Sold/).click();
+  await expect(list(page).getByText("cost not known").first()).toBeVisible();
+  await button(list(page), "Delete").click();
+  await expect(message(page).getByText(/the copies this entry took out do not come back/)).toBeVisible();
+  await message(page).getByRole("button", { name: "Undo", exact: true }).click();
+  await expect(row(page, /^Sold/)).toBeVisible();
+});
+
+test("an order is corrected, and never over a change from another device", async ({ page }) => {
+  const shop = ownName("Shop");
+  const id = await record(page, { type: "buy", counterparty: shop, lines: [line(3, 2, "14.40"), line(4, 1, "28.50")], extras: [{ kind: "fee", amount: "0.40", note: "trustee" }] });
+  await open(page, shop);
+  await row(page, shop).click();
+  await button(list(page), "Edit").click();
+  const window = dialog(page, "Edit order");
+  await window.getByRole("button", { name: "Change Hollow Dragon 4" }).click();
+  await window.getByLabel("Paid", { exact: true }).fill("20.00");
+  await window.getByText("More", { exact: true }).click();
+  await window.getByLabel("Notes").fill("Corrected");
+  await expectNoSidewaysScroll(page);
+  const elsewhere = await entryOf(page, id);
+  await send(page, "PUT", `/money/entries/${id}`, { type: "buy", date: "2026-11-02", counterparty: shop, platform: elsewhere.platform, lines: elsewhere.line_list.map((one) => ({ id: one.id, item: one.item, quantity: one.quantity, amount: one.amount })), extras: elsewhere.extras });
+  await expect(page.locator(".money-rows")).toContainText("2 Nov 2026"); // the page behind the form has the newer state already
+  await button(window, "Save").click();
+  const both = window.getByRole("alert").filter({ hasText: "changed on another device" });
+  await expect(both.getByRole("button", { name: "Save mine" })).toBeInViewport();
+  await expect(both.getByRole("listitem").filter({ hasText: "Items:" })).toContainText("€20.00");
+  await expect(both.getByRole("listitem").filter({ hasText: "Date:" })).toContainText(/now 2 Nov 2026.*yours 1 Nov 2026/);
+  await expect(both.getByRole("listitem").filter({ hasText: "Notes:" })).toContainText("yours Corrected");
+  await expectNoSidewaysScroll(page);
+  await expectAccessible(page, "[role=dialog]");
+  expect((await entryOf(page, id)).total).toBe("43.30");
+  await button(window, "Use the other one").click();
+  await expect(window.getByLabel("Ordered")).toHaveValue("2 November 2026");
+  await window.getByRole("button", { name: "Change Hollow Dragon 4" }).click();
+  await window.getByLabel("Paid", { exact: true }).fill("20.00");
+  await button(window, "Save").click();
+  await expect(list(page)).toContainText("−€34.80");
+  expect(await entryOf(page, id)).toMatchObject({ total: "34.80", date: "2026-11-02", extras: [{ kind: "fee", amount: "0.40", note: "trustee" }] });
+});
+
+test("of two changes to the same order, mine is saved only after both were shown", async ({ page }) => {
+  const shop = ownName("Shop");
+  const id = await record(page, { type: "buy", counterparty: shop, lines: [line(3, 2, "14.40")] });
+  await open(page, shop);
+  await row(page, shop).click();
+  await button(list(page), "Edit").click();
+  const window = dialog(page, "Edit order");
+  await window.getByText("More", { exact: true }).click();
+  await window.getByLabel("Notes").fill("Mine");
+  const { line_list: [first] } = await entryOf(page, id);
+  // Another device replaces the line, so the form has one that is gone.
+  await send(page, "PUT", `/money/entries/${id}`, { type: "buy", date: "2026-11-01", counterparty: shop, platform: "Cardmarket", note: "Theirs", lines: [{ item: first!.item, quantity: 1, amount: "5.00" }] });
+  await expect(page.locator(".money-rows")).toContainText("−€5.00");
+  await button(window, "Save").click();
+  await expect(window.getByRole("listitem").filter({ hasText: "Notes:" })).toContainText(/now Theirs.*yours Mine/);
+  await button(window, "Save mine").click();
+  await expect(window).toBeHidden();
+  expect(await entryOf(page, id)).toMatchObject({ total: "14.40", note: "Mine" });
+});
+
+/** Whether a press in its middle reaches the button, and not the bar at the end of the window. */
+const isFree = (place: Locator) => place.evaluate((one) => {
+  const { x, y, width, height } = one.getBoundingClientRect();
+  return [0.15, 0.5, 0.85].every((part) => one.contains(document.elementFromPoint(x + width / 2, y + height * part)));
+});
+
+test("the choice after a change from another device is free of the bar and has the focus, each time", async ({ page }) => {
+  const shop = ownName("Shop");
+  const id = await record(page, { type: "buy", counterparty: shop, reference: ownName("no"), lines: [line(3, 2, "14.40"), line(4, 1, "28.50")] });
+  await page.goto(`/money/purchases/${id}`);
+  await button(page, "Edit").click();
+  const window = dialog(page, "Edit order");
+  await window.getByLabel("Seller").fill("My name for it");
+  await window.getByLabel("Ordered").fill("30.10.2026");
+  await window.getByLabel("Postage", { exact: true }).fill("1,20");
+  await window.getByLabel("Fees", { exact: true }).fill("0,30");
+  await window.getByLabel("Notes").fill("Mine");
+  const seen = await entryOf(page, id);
+  const elsewhere = (note: string) => send(page, "PUT", `/money/entries/${id}`, { type: "buy", date: "2026-11-02", counterparty: `${shop} again`, platform: "eBay", note, lines: seen.line_list.map((one) => ({ id: one.id, item: one.item, quantity: one.quantity, amount: "5.00" })), extras: [] });
+  await elsewhere("Theirs");
+  const both = window.getByRole("alert").filter({ hasText: "changed on another device" });
+  for (const again of [false, true]) {
+    if (again) await window.evaluate((one) => { (one.closest(".dialog") ?? one).scrollTop = 0; });
+    await button(window, "Save").click();
+    await expect(both).toBeFocused();
+    expect(await both.getByRole("listitem").count()).toBeGreaterThanOrEqual(5);
+    for (const name of ["Use the other one", "Save mine"]) await expect.poll(() => isFree(both.getByRole("button", { name }))).toBe(true);
+  }
+  await both.getByRole("button", { name: "Save mine" }).click();
+  await expect(message(page).getByText("Changes saved")).toBeVisible();
+  expect(await entryOf(page, id)).toMatchObject({ note: "Mine", counterparty: "My name for it" });
+});
+
+test("why a form was not saved is in sight above the bar", async ({ page }) => {
+  await page.route("**/api/v1/ledger/transactions?*", (route) => route.fulfill({ status: 422, headers: { "Idempotency-Replayed": "false" }, json: { detail: "The file says no", code: "invalid" } }));
+  await open(page, ownName("Nobody"));
+  await button(page, "Add entry").click();
+  const window = dialog(page, "Add entry");
+  await kind(window, "Expense");
+  await window.getByLabel("What for").fill("Sleeves");
+  await window.getByLabel("Paid", { exact: true }).fill("5");
+  await window.getByText("More", { exact: true }).click();
+  await button(window, "Save expense").click();
+  await expect.poll(() => isFree(window.getByRole("button", { name: "Try again" }))).toBe(true);
+});
+
+for (const place of ["list", "page"] as const) {
+  test(`an entry that was deleted elsewhere is said to be gone, on its ${place}`, async ({ page }) => {
+    const shop = ownName("Shop");
+    const id = await record(page, { type: "buy", counterparty: shop, lines: [line(3, 1, "4.00", { expected: 1 })] });
+    if (place === "page") await openSignedIn(page, `/money/purchases/${id}`);
+    else {
+      await open(page, shop);
+      await row(page, shop).click();
+    }
+    await button(page.getByRole("main"), "Edit").click();
+    const window = dialog(page, "Edit order");
+    await window.getByLabel("Seller").fill("Mine");
+    await send(page, "DELETE", `/purchases/${id}?remove_cards=false&release_sales=true`);
+    await button(window, "Save").click();
+    const note = window.getByRole("alert").filter({ hasText: "This entry was deleted in the meantime. Nothing was changed." });
+    await expect(note).toBeVisible();
+    await expect(window.getByRole("button", { name: "Try again" })).toHaveCount(0);
+    await expect(window.getByLabel("Seller")).toHaveValue("Mine");
+    await note.getByRole("button", { name: "Close" }).click();
+    await expect(window).toHaveCount(0);
+    if (place === "page") {
+      await expect(page.getByRole("main")).toContainText("This entry was deleted in the meantime.");
+      await button(page.getByRole("main"), "OK").click();
+    }
+    await expect(page).toHaveURL(/\/money\/purchases(\?|$)/);
+    await expect(page.getByText("This entry was deleted in the meantime.")).toHaveCount(0);
+  });
+}
+
+test("the form says at its top that no cards are added, and what is missing at the field", async ({ page }) => {
+  await open(page, ownName("Nobody"));
+  await button(page, "Add entry").click();
+  const window = dialog(page, "Add entry");
+  await kind(window, "Bought");
+  await expect(window.getByText(/adds no cards/)).toBeInViewport();
+  await expect(window.getByRole("link", { name: "Add cards" })).toHaveAttribute("href", "/add");
+  await expect(window.getByRole("link", { name: "Import order" })).toHaveAttribute("href", "/import");
+  await kind(window, "Sold");
+  await expect(window.getByText("Empty: not known")).toHaveCount(0);
+  await kind(window, "Other");
+  await window.getByLabel("Name", { exact: true }).fill("Sleeves");
+  await button(window, "Save sale").click();
+  await expect(window.getByLabel("Received", { exact: true })).toHaveAttribute("aria-invalid", "true");
+});
+
+test("an order number that is already there leads to its entry", async ({ page }) => {
+  const shop = ownName("Shop");
+  const reference = ownName("9");
+  await record(page, { type: "buy", counterparty: shop, reference, lines: [line(5, 1, "3.00")] });
+  await open(page, shop);
+  await button(page, "Add entry").click();
+  const window = dialog(page, "Add entry");
+  await kind(window, "Bought");
+  await kind(window, "Other");
+  await window.getByLabel("Name", { exact: true }).fill("Binder");
+  await window.getByLabel("Seller").fill(shop);
+  await window.getByText("More", { exact: true }).click();
+  await window.getByLabel("Order number").fill(reference);
+  await button(window, "Save purchase").click();
+  await expect(window.getByText("This order number is already recorded.")).toBeVisible();
+  await expect(window.getByRole("link", { name: "Show it" })).toHaveAttribute("href", /\/money\/purchases\/.+/);
+  await button(window, "Save anyway").click();
+  await expect(window).toBeHidden();
+  expect((await entriesOf(page, shop)).total).toBe(2);
+});
+
+test("deleting an order: its sales stay, and an opened product is in the way", async ({ page }) => {
+  const [shop, buyer] = [ownName("Shop"), ownName("Buyer")];
+  const bought = await record(page, { type: "buy", counterparty: shop, lines: [line(6, 3, "9.00")] });
+  const sold = await record(page, { type: "sell", counterparty: buyer, date: "2026-11-05", lines: [line(6, 1, "5.00", { sources: [{ lot: `${bought}:${(await entryOf(page, bought)).line_list[0]!.id}`, quantity: 1 }] })] });
+  await open(page, shop);
+  await row(page, shop).click();
+  await list(page).getByText("Where these cards went (1)").click();
+  await expect(list(page).getByRole("link", { name: /^Sold/ })).toHaveAttribute("href", `/money/purchases/${sold}`);
+  await button(list(page), "Delete").click();
+  const window = dialog(page, "Delete this order?");
+  await expect(window).toContainText("1 of 3 are gone already and stay in their entries");
+  await expectAccessible(page, "[role=dialog]");
+  await button(window, "Delete order").click();
+  await expect(message(page).getByText(`Deleted: ${shop}`)).toBeVisible();
+  expect(await entryOf(page, sold)).toMatchObject({ total: "5.00", cost: null });
+  await message(page).getByRole("button", { name: "Undo", exact: true }).click();
+  await expect(row(page, shop)).toBeVisible();
+  expect(await entryOf(page, sold)).toMatchObject({ cost: "3.00" });
+
+  const box = await product(page, ownName("Box"));
+  const other = ownName("Store");
+  await record(page, { type: "buy", counterparty: other, lines: [{ item: { kind: "sealed", key: box, game: "yugioh", label: "" }, quantity: 1, amount: "50.00" }] });
+  await send(page, "POST", "/openings", { product_id: box });
+  await open(page, other);
+  await row(page, other).click();
+  await button(list(page), "Delete").click();
+  await expect(window).toContainText("was opened");
+  await expect(window.getByRole("button", { name: "Delete order" })).toHaveCount(0);
+});
+
+test("ordered copies arrive, and one that was not sent brings money back", async ({ page }) => {
+  const shop = ownName("Shop");
+  const id = await record(page, { type: "buy", counterparty: shop, lines: [line(7, 2, "8.00", { expected: 2 }), line(8, 1, "3.00", { expected: 1 })] });
+  await open(page, shop);
+  await expect(list(page)).toContainText("3 on the way");
+  await row(page, shop).click();
+  await button(list(page), "Arrived").click();
+  const arrived = dialog(page, "What arrived?");
+  await expectAccessible(page, "[role=dialog]");
+  await arrived.getByRole("textbox", { name: /7, of 2$/ }).fill("3");
+  await button(arrived, "Save").click();
+  await expect(arrived.getByText("Enter a number up to 2")).toBeVisible();
+  await arrived.getByRole("textbox", { name: /7, of 2$/ }).fill("1");
+  await arrived.getByRole("textbox", { name: /8, of 1$/ }).fill("0");
+  await button(arrived, "Save").click();
+  await expect(list(page)).toContainText("2 on the way");
+  await button(list(page), "Arrived").click();
+  await arrived.getByRole("textbox", { name: /8, of 1$/ }).fill("0"); // the other one is whole again
+  await button(arrived, "Save").click();
+  await expect(list(page)).toContainText("1 on the way");
+  await button(list(page), "More for this entry").click();
+  await page.getByRole("menuitem", { name: /Something went wrong/ }).click();
+  const wrong = dialog(page, "Something went wrong");
+  await wrong.getByLabel("Money back, if any").fill("3");
+  await button(wrong, "Save").click();
+  await expect(message(page).getByText(/^Not sent:/)).toBeVisible();
+  await expect.poll(async () => (await entryOf(page, id)).not_received).toBe(0);
+  expect((await entryOf(page, id)).on_the_way).toBe(0);
+});
+
+test("the filters stand in the address, and what they leave is said", async ({ page }) => {
+  const shop = ownName("Shop");
+  await record(page, { type: "buy", counterparty: shop, date: "2025-03-01", lines: [line(9, 1, "2.00")] });
+  await record(page, { type: "sell", counterparty: shop, date: "2026-03-01", platform: "eBay", lines: [line(9, 1, "5.00", { unknown_quantity: 1 })] });
+  await open(page, shop);
+  await expect(list(page).getByRole("button")).toHaveCount(2);
+  await button(page, "Sold").click();
+  await expect(list(page).getByRole("button")).toHaveCount(1);
+  await expect(page).toHaveURL(/show=sell/);
+  await page.reload();
+  await expect(button(page, "Sold")).toHaveAttribute("aria-pressed", "true");
+  await button(page, "Everything").click();
+  await button(page, "Platform").click();
+  await page.getByRole("menuitemcheckbox", { name: "Cardmarket" }).click();
+  await expect(list(page)).toContainText("−€2.00");
+  await expect(list(page).getByRole("button")).toHaveCount(1);
+  await button(page, "Date").click();
+  await dialog(page, "Date").getByLabel("From").fill("1.1.2026");
+  await button(dialog(page, "Date"), "Show").click();
+  await button(page, "Clear filters").click();
+  await expect(page).toHaveURL(/\/money\/purchases$/);
+});
+
+test("older links and the card page lead to the order", async ({ page }) => {
+  const shop = ownName("Shop");
+  const id = await record(page, { type: "buy", counterparty: shop, lines: [line(120, 2, "4.00")] });
+  await openSignedIn(page, `/purchases?order=${id}`);
+  await expect(page).toHaveURL(new RegExp(`/money/purchases/${id}$`));
+  await expect(page.locator("h1")).toHaveText(shop);
+  await expect(page.locator(".money-large")).toHaveText("−€4.00");
+  await expectNoSidewaysScroll(page);
+  await expectAccessible(page);
+  await page.goto("/cards/1120");
+  const paid = page.getByRole("region", { name: "What you paid" });
+  await expect(paid).toContainText("€4.00");
+  await expect(paid).toContainText("€2.00 each");
+  await paid.getByRole("link").first().click();
+  await expect(page.locator("h1")).toHaveText(shop);
+  await page.goto("/money/purchases/nothing-here");
+  await expect(page.getByRole("heading", { name: "This entry does not exist any more" })).toBeVisible();
+});
+
+test("a sum says what stands only in a total somebody entered, and Show them keeps the time", async ({ page }) => {
+  const shop = ownName("Shop");
+  const id = await record(page, { type: "buy", date: "2018-05-01", counterparty: shop, lines: [line(9, 1, "4.20"), line(10, 1, null)] });
+  const { line_list: lines } = await entryOf(page, id);
+  await send(page, "PUT", `/money/entries/${id}`, { type: "buy", date: "2018-05-01", counterparty: shop, platform: "card-market", stated_total: "9.99", lines: lines.map((one) => ({ id: one.id, item: one.item, quantity: 1, amount: one.amount })) });
+  await open(page, shop);
+  await expect(page.getByText(/€5\.79 of it stands only in totals that somebody entered/)).toBeVisible();
+  await page.goto(`/money/purchases?where=Cardmarket&q=${encodeURIComponent(shop)}`); // one platform, however it is written
+  await expect(list(page).getByRole("button")).toHaveCount(1);
+  await page.goto("/money?from=2018-12-31&to=2018-01-01"); // the wrong way round in the address
+  await expect(page.getByText(/^2018\. Prices of/)).toBeVisible();
+  await page.getByRole("link", { name: "Show them" }).click();
+  await expect(page).toHaveURL(/from=2018-01-01&to=2018-12-31/);
+  await expect(row(page, shop)).toBeVisible();
+});
+
+test("a lost answer is asked for again and saves only once; another device sees it at once", async ({ page, browser, baseURL }) => {
+  const shop = ownName("Shop");
+  const other = await browser.newContext({ baseURL: baseURL! });
+  const second = await other.newPage();
+  await signIn(second);
+  await second.goto(`/money/purchases?q=${encodeURIComponent(shop)}`);
+  await expect(second.getByRole("heading", { name: "Nothing matches" })).toBeVisible();
+  await open(page, shop);
+  let tries = 0;
+  await page.route("**/api/v1/ledger/transactions?*", async (route) => {
+    if (tries++ > 0) return route.continue();
+    await route.fetch(); // the server has it, the answer is lost
+    return route.abort();
+  });
+  await button(page, "Add entry").click();
+  const window = dialog(page, "Add entry");
+  await kind(window, "Expense");
+  await window.getByLabel("What for").fill("Storage boxes");
+  await window.getByLabel("Paid").fill("7.50");
+  await window.getByLabel("Seller").fill(shop);
+  await button(window, "Save expense").click();
+  await button(window, "Try again").click();
+  await expect(window).toBeHidden();
+  await expect(second.getByRole("list", { name: "Purchases and sales" })).toContainText("−€7.50");
+  expect((await entriesOf(page, shop)).total).toBe(1);
+  await other.close();
+});
+
+test("the list says when it cannot be loaded", async ({ page }) => {
+  await signIn(page);
+  let fails = true;
+  await page.route("**/api/v1/money/entries?*", (route) => (fails ? route.fulfill({ status: 500, json: { detail: "The server failed.", code: "internal" } }) : route.continue()));
+  await page.goto("/money/purchases");
+  await expect(page.getByRole("heading", { name: "Purchases and sales could not be loaded" })).toBeVisible();
+  fails = false;
+  await button(page, "Try again").click();
+  await expect(page.getByRole("heading", { name: "Purchases and sales could not be loaded" })).toBeHidden();
+});
+
+test("orders that are only a note stay in the list and say that they count nowhere", async ({ page }) => {
+  const shop = ownName("Shop");
+  const id = await record(page, { type: "buy", counterparty: shop, lines: [line(12, 1, "5.00")] });
+  const [answer, detail] = [await entriesOf(page, shop), await entryOf(page, id)];
+  const note = { state: "undone", documents: ["order.pdf"], stated_total: "6.00", stated_difference: "1.00" } as const;
+  await page.route("**/api/v1/money/entries?*", (route) => route.fulfill({ json: { ...answer, without_date: 2, entries: [{ ...answer.entries[0]!, state: "undone" }, { ...answer.entries[0]!, id: "undated", state: "no_date", date: null }] } }));
+  await page.route(`**/api/v1/money/entries/${id}`, (route) => route.fulfill({ json: { ...detail, ...note } }));
+  let isThere = false;
+  await page.route(`**/api/v1/money/entries/${id}/documents/0`, (route) => (!isThere ? route.fulfill({ status: 404, json: { detail: "Not found", code: "not_found" } }) : route.fulfill({ body: "%PDF-1.4", headers: { "content-type": "application/pdf", "content-disposition": "attachment; filename=order.pdf" } })));
+  await page.route("**/api/v1/undo", (route) => route.fulfill({ json: { operation_id: "op-2", replayed: false, warnings: ["One price could not be put back."], undone: "op-1" } }));
+  await openSignedIn(page, `/money/purchases?q=${encodeURIComponent(shop)}&from=2026-01-01`);
+  await expect(list(page)).toContainText("import undone");
+  await expect(list(page)).toContainText("No date");
+  await expect(page.getByText("2 entries without a date are not in this list.")).toBeVisible();
+  await row(page, shop).first().click();
+  await expect(list(page).getByText(/counts nowhere/)).toBeVisible();
+  await expect(list(page).getByText("€6.00, +€1.00 beside the items")).toBeVisible();
+  await button(list(page), "PDF: order.pdf").click();
+  await expect(message(page).getByText(/order\.pdf could not be opened/)).toBeVisible();
+  isThere = true;
+  const saved = page.waitForEvent("download");
+  await button(list(page), "PDF: order.pdf").click();
+  expect((await saved).suggestedFilename()).toBe("order.pdf");
+  await button(list(page), "Delete").click();
+  const window = dialog(page, "Delete this order?");
+  await expect(window).toContainText("only the note goes");
+  await button(window, "Delete order").click();
+  await message(page).getByRole("button", { name: "Undo", exact: true }).click();
+  await expect(message(page).getByText("One price could not be put back.")).toBeVisible();
+});

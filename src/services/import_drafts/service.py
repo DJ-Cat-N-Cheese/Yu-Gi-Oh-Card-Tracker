@@ -40,6 +40,7 @@ from src.services.importers.resolver import VariantResolver
 from src.services.ledger.model import Transaction
 from src.services.ledger.money import BASE_CURRENCY, MoneyError, exponent, parse_amount, parse_rate
 from src.core.process_lock import process_lock
+from src.core.work_done import note_replayed
 from src.services.ledger.service import Amount, ConflictError, LedgerService, NotFoundError, fingerprint, ledger_service, new_id
 from src.services.operations import Done, Operations, Parts
 from src.services.operations import operations as shared_operations
@@ -68,7 +69,7 @@ class OrderInput(_Input):
     seller: Optional[str] = Field(None, max_length=200)
     date: Optional[date_type] = None
     currency: Optional[str] = Field(None, pattern=r"^[A-Z]{3}$")
-    fx_rate: Optional[Amount] = Field(None, description="EUR for one unit of the currency on that day")
+    fx_rate: Optional[Amount] = Field(None, description="EUR for one unit of the currency. null: the rate of the order's day is used")
     rates: Optional[Dict[str, Optional[Amount]]] = Field(None, max_length=20, description="The same for each currency among the prices, "
                                                          "e.g. {\"USD\": \"0.92\"}; null: not known. Currencies left out stay as they are")
     shipping: Optional[Amount] = None
@@ -314,6 +315,7 @@ class ImportDraftService:
             if head.request_id == request_id:
                 if head.requests.get(request_id, mark) != mark:
                     raise ConflictError(f"request id {request_id!r} was already used for something else", head.id)
+                note_replayed()
                 return self._load(head.id)
         return None
 
@@ -490,6 +492,7 @@ class ImportDraftService:
             if request_id and request_id in before.requests:
                 if before.requests[request_id] != mark:
                     raise ConflictError(f"request id {request_id!r} was already used for something else", draft_id)
+                note_replayed()
                 return self._view(before)
             if before.state == "committed":
                 raise ConflictError("this import was already saved")

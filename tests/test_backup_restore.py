@@ -9,6 +9,7 @@ import pytest
 
 from src.core import data_swap, waiting_restore, work_done
 from src.services import backup_service as bs
+from src.services.exchange_rates import ExchangeRates
 
 
 def _write(path, content, mode="w"):
@@ -520,7 +521,7 @@ def test_replace_keeps_price_days_the_bundle_does_not_have(instance, tmp_path):
     report = bs.restore_bundle(str(bundle), str(instance))
     assert report["verified"] and report["kept_price_files"] == 1
     assert day(20).read_text() == "old" and day(21).read_text() == "new"
-    assert json.loads(rates.read_text())["usd_per_eur"] == {"2026-12-19": 1.1, "2026-12-21": 1.2}
+    assert ExchangeRates(str(instance / "prices")).series("USD") == {"2026-12-19": 1.1, "2026-12-21": 1.2}
     assert json.loads((instance / "sources" / "status.json").read_text()) == {
         "page:shop.example": {"not_before": "2026-12-23T00:00:00Z", "last_error": "refused"}}
     assert os.path.exists(os.path.join(report["pre_restore_backup"], "prices", "raw", "cardmarket", "2026-12-21.json.gz"))

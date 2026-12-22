@@ -28,7 +28,7 @@ CHANGES_WAIT_SECONDS = 0.25  # an import writes thousands of entries; pages hear
 # The areas of the web app (``web/src/data/keys.ts``) whose data an entry of the history changes. A collection's own
 # topic says it more exactly.
 _AREAS: Dict[str, str] = {
-    "storage_image": "collections", "deck": "decks", "deck_folder": "decks", "purchase": "purchases", "price": "app",
+    "storage_image": "collections", "deck": "decks", "deck_folder": "decks", "purchase": "purchases", "exchange_rate": "purchases", "price": "app",
     "card": "app", "catalog": "app", "catalog_overlay": "app", "banlist": "app", "images": "images",
     "settings": "settings", "api_key": "keys", "backup": "settings", "import_draft": "imports",
 }

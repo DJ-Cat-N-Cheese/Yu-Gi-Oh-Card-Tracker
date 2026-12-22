@@ -147,7 +147,7 @@ class PriceArchiveImport:
         except (ValueError, KeyError, IndexError, zipfile.BadZipFile) as exc:
             logger.warning("The older exchange rates have another form: %s", exc)
             return 0
-        return await io_bound(self.collection.keep_rates, found)
+        return await io_bound(self.archive.exchange.keep, {day: {"USD": rate} for day, rate in found.items()})
 
     def jobs(self) -> List[Job]:
         if not can_unpack():

@@ -28,6 +28,8 @@ interface RowProps {
   /** The whole row leads there, or does this. */
   to?: string;
   onOpen?: () => void;
+  /** `onOpen` shows more in place, below the row: whether it is there now. */
+  expanded?: boolean | undefined;
   /** In words what the marks of the row mean, for the keyboard. */
   tip?: string | undefined;
   /** With a tick box in front; `name` is what it is called. Without `to` and `onOpen` the whole row ticks it. */
@@ -37,7 +39,7 @@ interface RowProps {
 }
 
 /** One line of a list. The link is the title, but the whole row can be pressed. */
-export function Row({ title, detail, before, figure, actions, to, onOpen, tip, select, state }: RowProps) {
+export function Row({ title, detail, before, figure, actions, to, onOpen, expanded, tip, select, state }: RowProps) {
   const name = <b>{title}</b>;
   const ticks = select !== undefined && to === undefined && !onOpen;
   return (
@@ -47,7 +49,7 @@ export function Row({ title, detail, before, figure, actions, to, onOpen, tip, s
       {before}
       <span className="txt">
         {to !== undefined ? <Link className="row-link" to={to}>{name}</Link>
-          : onOpen ? <button type="button" className="row-link" onClick={onOpen}>{name}</button> : name}
+          : onOpen ? <button type="button" className="row-link" aria-expanded={expanded} onClick={onOpen}>{name}</button> : name}
         {detail && <small>{detail}</small>}
         {state === "new" && <span className="row-new">New</span>}
         {state === "marked" && <span className="sr">, will be removed</span>}

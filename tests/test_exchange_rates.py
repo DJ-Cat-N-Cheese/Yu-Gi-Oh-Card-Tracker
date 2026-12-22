@@ -1,0 +1,310 @@
+"""Exchange rates: those of the European Central Bank, those by hand, and what they do in the ledger. All rates and orders
+are invented, and nothing is fetched."""
+
+import asyncio
+import io
+import json
+import re
+import zipfile
+
+import pytest
+
+from src.api import routes_rates
+from src.api.auth import iter_routes
+from src.core.audit import audit
+from src.services import backup_service, exchange_rates as rates_module, order_rates
+from src.services.exchange_rates import ExchangeRates, RateChanged, merged, read_all, read_recent
+from src.services.import_drafts import model as drafts
+from src.services.ledger.model import Transaction
+from src.services.sources import SourceError, Unreadable
+from tests.ledger_helpers import card, line, tx, world  # noqa: F401
+from tests.test_ledger_api import api, ok  # noqa: F401
+from tests.test_price_collection import all_rates, make  # noqa: F401
+
+FRIDAY, SATURDAY, SUNDAY, MONDAY = "2026-10-02", "2026-10-03", "2026-10-04", "2026-10-05"
+SCOPES = {
+    ("GET", "/api/v1/exchange-rates"): "read",
+    ("GET", "/api/v1/exchange-rates/{currency}"): "read",
+    ("PUT", "/api/v1/exchange-rates/{currency}/{day}"): "write",
+    ("DELETE", "/api/v1/exchange-rates/{currency}/{day}"): "write",
+    ("POST", "/api/v1/exchange-rates/{currency}/{day}/undo"): "write",
+    ("POST", "/api/v1/exchange-rates/{currency}/{day}/entries"): "write",
+}
+
+
+@pytest.fixture
+def rates(tmp_path, monkeypatch, world):  # noqa: F811
+    store = ExchangeRates(str(tmp_path / "prices"))
+    monkeypatch.setattr(rates_module.exchange_rates, "_directory", store.directory)
+    store.keep({"2020-03-06": {"USD": 1.13, "JPY": 118.5}, FRIDAY: {"USD": 1.25, "JPY": 160.0, "GBP": 0.8}, MONDAY: {"USD": 1.28, "JPY": 161.0}}, complete=True)
+    world.ledger.rates = store.find
+    return store
+
+
+def said(rate):
+    return rate and (rate.day, rate.per_eur, rate.source)
+
+
+def one(world, number):  # noqa: F811
+    entry = world.ledger.get(number)
+    return entry.fx_rate, entry.fx_source, entry.fx_day
+
+
+def buy(world, currency="USD", date=FRIDAY, **more):  # noqa: F811
+    return world.ledger.record(tx("buy", line(amount="10.00"), date=date, currency=currency, **more)).result["id"]
+
+
+# --------------------------------------------------------------------------- the store
+
+
+def test_a_weekend_has_the_rate_of_the_last_day_before(rates):
+    assert said(rates.find("USD", FRIDAY)) == said(rates.find("USD", SUNDAY)) == (FRIDAY, "1.25", "ecb")
+    assert said(rates.find("USD", MONDAY)) == (MONDAY, "1.28", "ecb")
+    assert rates.find("USD", MONDAY).eur == "0.78125" and rates.find("JPY", FRIDAY).eur == "0.00625"
+    assert rates.find("USD", "2020-03-01") is None and rates.find("USD", "2020-03-20") is None  # not from another time
+    assert rates.find("XXX", FRIDAY) is None
+
+
+def test_when_nothing_can_be_fetched_the_newest_rate_stays_for_a_month(rates):
+    assert said(rates.find("USD", "2026-10-30")) == (MONDAY, "1.28", "ecb")
+    assert rates.find("USD", "2026-11-30") is None
+    assert rates.find("GBP", "2026-10-30") is None  # the ECB no longer publishes it, that is something else
+
+
+def test_a_rate_by_hand_wins_and_no_download_touches_it(rates):
+    assert rates.set_by_hand("USD", FRIDAY, "1.3") == (None, "1.3")
+    rates.keep({FRIDAY: {"USD": 1.25}, "2026-10-06": {"USD": 1.4}}, complete=True)
+    assert said(rates.find("USD", SATURDAY)) == (FRIDAY, "1.3", "hand") and rates.of_ecb("USD", FRIDAY) == "1.25"
+    assert said(rates.find("USD", "2026-10-06")) == ("2026-10-06", "1.4", "ecb")
+    rates.set_by_hand("USD", SATURDAY, 1.31)
+    assert said(rates.find("USD", SUNDAY)) == (SATURDAY, "1.31", "hand")
+    assert rates.series("USD")[FRIDAY] == 1.3
+    with pytest.raises(RateChanged):
+        rates.set_by_hand("USD", FRIDAY, None, expected="1.29", action="undo")
+    rates.set_by_hand("USD", FRIDAY, None, expected="1.3", action="undo")
+    assert said(rates.find("USD", FRIDAY)) == (FRIDAY, "1.25", "ecb")
+    found = audit.query(entity_type="exchange_rate")["items"]
+    assert [entry["action"] for entry in found] == ["undo", "create", "create"] and found[-1]["entity_id"] == f"USD/{FRIDAY}"
+
+
+def test_a_currency_the_ecb_does_not_have(rates):
+    rates.set_by_hand("TWD", FRIDAY, "36.5")
+    assert said(rates.find("TWD", "2026-10-20")) == (FRIDAY, "36.5", "hand")
+    assert rates.find("TWD", "2026-12-20") is None and rates.find("TWD", "2026-10-01") is None
+
+
+@pytest.mark.parametrize("currency, day, value", [
+    ("EUR", FRIDAY, "1"), ("US", FRIDAY, "1"), ("USD", "1998-12-31", "1"), ("USD", "2999-01-01", "1"), ("USD", FRIDAY, "0"), ("USD", FRIDAY, "-1"),
+    ("USD", FRIDAY, "nan"), ("USD", FRIDAY, "1e3"), ("USD", FRIDAY, "1,25"), ("USD", FRIDAY, "999999999")])
+def test_what_is_no_rate_is_refused(rates, currency, day, value):
+    with pytest.raises(ValueError):
+        rates.set_by_hand(currency, day, value)
+    assert rates.by_hand() == {}
+
+
+def test_a_damaged_file_by_hand_is_kept_and_no_rate_is_guessed(rates):
+    rates.set_by_hand("USD", FRIDAY, "1.3")
+    with open(rates.hand_path, "w") as handle:
+        handle.write('{"rates": {"USD"')
+    assert rates.find("USD", FRIDAY) is None  # the ECB's may be the wrong one
+    with pytest.raises(Unreadable):
+        rates.set_by_hand("USD", FRIDAY, "1.4")
+    assert open(rates.hand_path).read() == '{"rates": {"USD"'
+
+
+def test_a_damaged_download_is_fetched_again_and_an_old_file_is_read(rates, tmp_path):
+    with open(rates.path, "w") as handle:
+        handle.write('{"days": ["2026-10-02"], "per_eur": {"USD": []}}')
+    assert rates.find("USD", FRIDAY) is None and not rates.table().complete
+    with open(rates.path, "w") as handle:
+        json.dump({"schema_version": 1, "usd_per_eur": {FRIDAY: 1.25}}, handle)
+    assert said(rates.find("USD", SATURDAY)) == (FRIDAY, "1.25", "ecb") and not rates.table().complete
+    assert rates.keep({FRIDAY: {"USD": 9.0, "JPY": 160.0}}) == 0
+    assert said(rates.find("JPY", FRIDAY)) == (FRIDAY, "160", "ecb") and rates.of_ecb("USD", FRIDAY) == "1.25"
+
+
+def test_the_files_of_the_ecb():
+    found = read_all(all_rates())
+    assert found == {"2026-12-17": {"USD": 1.2, "JPY": 169.5}, "2004-02-06": {"USD": 1.25, "JPY": 130.0, "CYP": 0.58}}
+    held = io.BytesIO()
+    with zipfile.ZipFile(held, "w") as archive:
+        archive.writestr("x.csv", "Nothing\n1\n")
+    for body in (b"", b"<html>", held.getvalue(), all_rates("2026-12-17,9,1,1,")):
+        with pytest.raises(ValueError):
+            read_all(body)
+    for body in (b"", b"<html>", b'<Cube time="2026-12-18"><Cube currency="USD" rate="1.2.3"/></Cube>'):
+        with pytest.raises(ValueError):
+            read_recent(body)
+
+
+def test_the_daily_job_fetches_everything_once(make):  # noqa: F811
+    asyncio.run(make.c.rates())
+    assert make.site.calls == [rates_module.ECB_RATES, rates_module.ECB_ALL]
+    store = make.a.exchange
+    assert store.table().complete and said(store.find("CYP", "2004-02-07")) == ("2004-02-06", "0.58", "ecb")
+    asyncio.run(make.c.rates())
+    assert make.site.calls[2:] == [rates_module.ECB_RATES]
+    # Longer off than the small file reaches back: everything once more, so that there is no gap.
+    make.site.pages[rates_module.ECB_RATES] = '<Cube time="2027-06-01"><Cube currency="USD" rate="1.3"/></Cube>'
+    asyncio.run(make.c.rates())
+    assert make.site.calls[3:] == [rates_module.ECB_RATES, rates_module.ECB_ALL]
+
+
+def test_without_the_large_file_the_daily_one_is_kept_and_the_next_run_tries_again(make):  # noqa: F811
+    make.site.fail = {rates_module.ECB_ALL: 500}
+    assert asyncio.run(make.c.rates())["new_days"] == 2
+    assert not make.a.exchange.table().complete
+    make.site.fail = {rates_module.ECB_RATES: 500}
+    make.clock.now = make.clock.now.replace(day=24)
+    with pytest.raises(SourceError):
+        asyncio.run(make.c.rates())
+    assert said(make.a.exchange.find("USD", "2026-12-24")) == ("2026-12-18", "1.1", "ecb")  # the last good ones stay
+
+
+def test_a_restore_keeps_the_days_of_both(tmp_path):
+    here, there = tmp_path / "here", tmp_path / "there"
+    ExchangeRates(str(here / "prices")).keep({MONDAY: {"USD": 1.28}}, complete=True)
+    (there / "prices").mkdir(parents=True)
+    (there / "prices" / "rates.json").write_text(json.dumps({"usd_per_eur": {FRIDAY: 1.25}}))
+    assert backup_service._keep_price_days(str(here), str(there))[1] is True
+    both = ExchangeRates(str(there / "prices"))
+    assert both.series("USD") == {FRIDAY: 1.25, MONDAY: 1.28} and both.table().complete
+    assert merged({}, {"days": 3}) is None
+
+
+def test_rates_are_in_a_backup(tmp_path):
+    store = ExchangeRates(str(tmp_path / "prices"))
+    store.keep({FRIDAY: {"USD": 1.25}})
+    store.set_by_hand("USD", FRIDAY, "1.3")
+    assert [rel for rel, _ in backup_service.iter_data_files(str(tmp_path)) if rel.startswith("prices/")] == ["prices/rates-by-hand.json", "prices/rates.json"]
+
+
+# --------------------------------------------------------------------------- in the ledger
+
+
+def test_an_entry_without_a_rate_gets_that_of_its_day(world, rates):  # noqa: F811
+    assert one(world, buy(world, date=SUNDAY)) == ("0.8", "ecb", FRIDAY)
+    assert one(world, buy(world, "JPY", fx_rate="0.01")) == ("0.01", "typed", None)
+    assert one(world, buy(world, fx_rate="0.8000001")) == ("0.8", "ecb", FRIDAY)  # what a page shows of the listed rate
+    assert one(world, buy(world, "XXX")) == (None, None, None)
+    assert one(world, buy(world, "EUR")) == (None, None, None)
+    assert "fx_source" not in world.ledger.get(buy(world, "EUR")).model_dump()
+
+
+def test_a_saved_rate_stays_unless_the_day_changes(world, rates):  # noqa: F811
+    listed, typed = buy(world), buy(world, fx_rate="0.9")
+    rates.set_by_hand("USD", FRIDAY, "1.6")
+    change = lambda number, **more: world.ledger.update(number, tx("buy", {**line(amount="11.00"), "id": "1"}, **{"date": FRIDAY, "currency": "USD", **more}))  # noqa: E731
+    change(listed), change(typed)
+    assert one(world, listed) == ("0.8", "ecb", FRIDAY) and one(world, typed) == ("0.9", "typed", None)
+    change(listed, date=MONDAY), change(typed, date=MONDAY)
+    assert one(world, listed) == ("0.78125", "ecb", MONDAY) and one(world, typed) == ("0.9", "typed", None)
+    change(listed, date=MONDAY, fx_rate="0.5")
+    assert one(world, listed) == ("0.5", "typed", None)
+    change(listed, date=MONDAY, currency="JPY")
+    assert one(world, listed) == ("0.006211180124", "ecb", MONDAY)
+
+
+def test_orders_without_a_rate_are_filled_in_at_once_and_only_those(world, rates):  # noqa: F811
+    world.ledger.rates = lambda currency, day: None  # as an earlier version saved them
+    empty = [buy(world), buy(world, "JPY", SUNDAY), buy(world, date="2020-03-08")]
+    others = [buy(world, fx_rate="0.7"), buy(world, "EUR"), buy(world, "XXX"), buy(world, date="2019-01-01")]
+    before = {number: world.ledger.get(number) for number in others}
+    world.ledger.rates = rates.find
+    count = len(world.ledger.operations())
+    assert order_rates.without_rate(world.ledger) == 5
+    assert order_rates.fill_missing(world.ledger) == 3
+    assert [one(world, number) for number in empty] == [("0.8", "ecb", FRIDAY), ("0.00625", "ecb", FRIDAY), ("0.884955752212", "ecb", "2020-03-06")]
+    assert {number: world.ledger.get(number) for number in others} == before
+    done = world.ledger.operations()[0]
+    assert len(world.ledger.operations()) == count + 1 and "3 entries" in done["summary"]
+    assert any(entry["summary"] == done["summary"] for entry in audit.query(limit=5)["items"])
+    assert order_rates.fill_missing(world.ledger) == 0
+
+    world.ledger.undo(done["id"])
+    assert [one(world, number)[0] for number in empty] == [None] * 3
+    assert order_rates.fill_missing(world.ledger) == 0  # somebody did not want it
+    later = buy(world, "XXX")
+    rates.set_by_hand("XXX", FRIDAY, "2")
+    assert order_rates.fill_missing(world.ledger) == 2 and one(world, later) == ("0.5", "hand", FRIDAY)
+
+
+def test_a_changed_rate_reaches_saved_orders_only_when_asked(world, rates):  # noqa: F811
+    friday, sunday, typed, monday = buy(world), buy(world, date=SUNDAY), buy(world, fx_rate="0.9"), buy(world, date=MONDAY)
+    rates.set_by_hand("USD", FRIDAY, "1.6")
+    found = order_rates.affected(world.ledger, "USD", FRIDAY)
+    assert sorted(found.change) == sorted([friday, sunday]) and found.own == 1
+    assert one(world, friday)[0] == "0.8"
+    done = order_rates.apply(world.ledger, "USD", FRIDAY)
+    assert one(world, friday) == one(world, sunday) == ("0.625", "hand", FRIDAY)
+    assert one(world, typed)[0] == "0.9" and one(world, monday)[0] == "0.78125"
+    rates.set_by_hand("USD", FRIDAY, None)
+    assert len(order_rates.affected(world.ledger, "USD", FRIDAY).change) == 2  # those that had the rate by hand
+    world.ledger.undo(done.operation_id)
+    assert one(world, friday)[0] == "0.8" and order_rates.affected(world.ledger, "USD", FRIDAY).change == []
+
+
+def test_a_rate_by_hand_on_a_weekend_reaches_the_orders_of_that_day(world, rates):  # noqa: F811
+    friday, sunday = buy(world), buy(world, date=SUNDAY)
+    rates.set_by_hand("USD", SATURDAY, "1.6")
+    assert order_rates.affected(world.ledger, "USD", SATURDAY).change == [sunday]
+    order_rates.apply(world.ledger, "USD", SATURDAY)
+    rates.set_by_hand("USD", SATURDAY, None)
+    assert order_rates.affected(world.ledger, "USD", SATURDAY).change == [sunday]
+    order_rates.apply(world.ledger, "USD", SATURDAY)
+    assert one(world, sunday) == one(world, friday) == ("0.8", "ecb", FRIDAY)
+
+
+def test_an_import_uses_the_rate_of_the_order_until_one_is_typed(rates):
+    order = drafts.Order(currency="USD", date=SUNDAY, rates={"GBP": "1.1"})
+    assert (order.rate(None), order.rate("JPY"), order.rate("GBP"), order.rate("EUR"), order.rate("XXX")) == ("0.8", "0.00625", "1.1", "1", None)
+    order.fx_rate = "0.9"
+    assert order.rate("USD") == "0.9" and order.listed("USD") is None
+    assert drafts.Order(currency="EUR").rate(None) == "1"
+
+
+def test_entries_written_before_are_read_and_compared_as_they_are():
+    raw = tx("buy", line(), currency="USD")
+    entry = Transaction(id="t", type="buy", date=FRIDAY, currency="USD", lines=[{"id": "1", "item": raw.lines[0].item}])
+    assert not {"fx_source", "fx_day"} & entry.model_dump(mode="json").keys()
+
+
+# --------------------------------------------------------------------------- the API
+
+
+def test_every_route_enforces_its_scope(api):  # noqa: F811
+    assert {(method, route.path) for route in iter_routes(routes_rates.router.routes) for method in route.methods} == set(SCOPES)
+    for (method, path), needed in SCOPES.items():
+        path = re.sub(r"\{day\}", FRIDAY, path.removeprefix("/api/v1").replace("{currency}", "USD"))
+        assert api(method, path, scope=None).status_code == 401, path
+        if needed == "write":
+            assert api(method, path, {}, scope="read").status_code == 403, path
+
+
+def test_look_up_change_apply_and_undo_over_http(api, world, rates):  # noqa: F811
+    found = ok(api("GET", "/exchange-rates/USD", scope="read", date=SUNDAY))
+    assert found == {"currency": "USD", "date": SUNDAY, "ecb": None, "by_hand": None,
+                     "rate": {"currency": "USD", "day": FRIDAY, "per_eur": "1.25", "eur": "0.8", "source": "ecb"}}
+    assert ok(api("GET", "/exchange-rates/XXX", scope="read"))["rate"] is None
+    assert api("GET", "/exchange-rates/EUR", scope="read").status_code == 422
+    number = ok(api("POST", "/ledger/transactions", {
+        "type": "buy", "date": FRIDAY, "currency": "USD", "lines": [{"item": card(1).item().model_dump(mode="json"), "amount": "10.00"}]}), 201)["transaction"]["id"]
+
+    saved = ok(api("PUT", f"/exchange-rates/USD/{FRIDAY}", {"per_eur": "1.6"}))
+    assert saved == {"was": None, "now": "1.6", "entries": 1, "own": 0}
+    assert api("PUT", f"/exchange-rates/USD/{FRIDAY}", {"per_eur": "abc"}).status_code == 422
+    listed = ok(api("GET", "/exchange-rates", scope="read"))
+    assert listed["by_hand"] == [{"currency": "USD", "day": FRIDAY, "per_eur": "1.6", "ecb": "1.25"}]
+    assert (listed["used"], listed["first_day"], listed["newest_day"], listed["complete"], listed["without_rate"]) == (["USD"], "2020-03-06", MONDAY, True, 0)
+
+    applied = ok(api("POST", f"/exchange-rates/USD/{FRIDAY}/entries"))
+    assert applied["entries"] == 1 and one(world, number) == ("0.625", "hand", FRIDAY)
+    ok(api("POST", "/ledger/undo", {"operation_id": applied["operation_id"]}))
+    assert one(world, number)[0] == "0.8"
+
+    back = {"was": saved["was"], "now": saved["now"]}
+    assert ok(api("POST", f"/exchange-rates/USD/{FRIDAY}/undo", back))["now"] is None
+    assert api("POST", f"/exchange-rates/USD/{FRIDAY}/undo", back).status_code == 409
+    ok(api("PUT", f"/exchange-rates/TWD/{FRIDAY}", {"per_eur": "36.5"}))
+    assert ok(api("DELETE", f"/exchange-rates/TWD/{FRIDAY}")) == {"was": "36.5", "now": None, "entries": 0, "own": 0}
+    assert ok(api("POST", f"/exchange-rates/TWD/{FRIDAY}/entries")) == {"entries": 0, "operation_id": None}

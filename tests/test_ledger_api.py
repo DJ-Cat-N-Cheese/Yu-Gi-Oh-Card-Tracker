@@ -112,8 +112,11 @@ def api(world, tmp_path, monkeypatch):  # noqa: F811
             headers["Idempotency-Key"] = key
         if body is not None:
             headers["Content-Type"] = "application/json"
-        return client.request(method, f"/api/v1{path}", content=None if body is None else json.dumps(body), headers=headers,
-                              params=params or None)
+        answer = client.request(method, f"/api/v1{path}", content=None if body is None else json.dumps(body), headers=headers,
+                                params=params or None)
+        if key and answer.is_success and "replayed" in answer.json():  # the header says the same, for every route
+            assert answer.headers["Idempotency-Replayed"] == str(answer.json()["replayed"]).lower(), (method, path)
+        return answer
 
     yield send
     client.close()

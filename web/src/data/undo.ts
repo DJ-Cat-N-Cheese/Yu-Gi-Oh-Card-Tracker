@@ -156,6 +156,7 @@ async function takeBack(id: string, headers: Once): Promise<{ kept: number; back
     return { kept: 0 };
   }
   const done = await take(api.POST("/api/v1/undo", { body: { operation_id: nameNow(id) }, headers }));
+  done?.warnings?.forEach((warning) => say(warning, { stays: true })); // what did not come back with it
   return { kept: 0, back: done?.operation_id ?? undefined };
 }
 const isOfCatalog = (id: string): boolean => /^(ca-|ce-|merge:)/.test(id);

@@ -242,10 +242,10 @@ def _entry_stack(entry: CollectionEntry) -> Stack:
 
 
 def delete_order_with_cards(service: PurchasesService, order_id: str, *, remove_cards: bool, history: Any,
-                            request_id: Optional[str] = None) -> Dict[str, Any]:
+                            request_id: Optional[str] = None, release_sales: bool = False) -> Dict[str, Any]:
     """Delete an order with its price points and, when ``remove_cards``, its linked cards: one operation with one
     undo, which brings back all of it (``POST /undo`` with the ``operation_id``)."""
-    combined, payload = operations.operations, order_id
+    combined, payload = operations.operations, [order_id, "release sales"] if release_sales else order_id
     again = combined.answered(DELETE_ORDER[remove_cards], payload, request_id)
     if again is not None:
         return _deleted(again)
@@ -260,7 +260,7 @@ def delete_order_with_cards(service: PurchasesService, order_id: str, *, remove_
     files = [filename for filename in files if filename not in unread]
 
     def prepare(first: Optional[Collection], more: Optional[Dict[str, Collection]] = None) -> operations.Parts:
-        service.check_delete(order_id)  # copies that were sold or opened: refused before a card is touched
+        service.check_delete(order_id, release_sales)  # copies that were sold or opened: refused before a card is touched
         now = service.get_order(order_id)
         if remove_cards and _files_of(now) != sorted([*files, *unread]):
             raise ConflictError("the order was changed meanwhile; nothing was deleted, try again")
@@ -274,7 +274,7 @@ def delete_order_with_cards(service: PurchasesService, order_id: str, *, remove_
         name = f"order {now.external_order_id or now.id}"
         return operations.Parts(
             {"deleted": order_id, "cards_removed": removed, "kept_cards": not remove_cards, "price_points_removed": len(points), "warnings": warnings},
-            f"Deleted {name} and its cards" if sum(removed.values()) else f"Deleted {name}", lambda key: service.delete_order(order_id, key),
+            f"Deleted {name} and its cards" if sum(removed.values()) else f"Deleted {name}", lambda key: service.delete_order(order_id, key, release_sales=release_sales),
             [{"store": ORDER_STORE, "data": {"order_id": now.id}}], [{"store": ORDER_STORE, "data": {"order_id": now.id, "restore": points}}],
             history=("purchase", "delete"))
 

@@ -1,12 +1,15 @@
 """Daily price collection. All products and prices here are invented."""
 
 import asyncio
+import io
 import json
+import zipfile
 from datetime import datetime, timedelta, timezone
 from types import SimpleNamespace
 
 import pytest
 
+from src.services import exchange_rates
 from src.services import price_collection as pc
 from src.services.price_collection import PriceArchive, PriceCollection
 from src.services.sources import Response, SourceClient, SourceError, SourceStore, write_json
@@ -16,6 +19,14 @@ from tests.test_sources import settings
 START = datetime(2026, 12, 22, 3, tzinfo=timezone.utc)
 RATES = """<Cube><Cube time="2026-12-18"><Cube currency="JPY" rate="170.1"/><Cube currency="USD" rate="1.1"/></Cube>
 <Cube time="2026-12-17"><Cube currency="USD" rate="1.2"/></Cube></Cube>"""
+
+
+def all_rates(*rows):
+    """The file with every day since 1999, as the ECB sends it. The numbers are invented."""
+    held = io.BytesIO()
+    with zipfile.ZipFile(held, "w") as archive:
+        archive.writestr("eurofxref-hist.csv", "\n".join(["Date,USD,JPY,CYP,", *(rows or ("2026-12-17,1.2,169.5,N/A,", "2004-02-06,1.25,130,0.58,"))]) + "\n")
+    return held.getvalue()
 
 
 def guide(day="2026-12-22", products=40, trend=2.0, **extra):
@@ -34,7 +45,7 @@ class Site:
 
     def __init__(self):
         self.calls, self.fail = [], {}
-        self.pages = {pc.CARDMARKET_GUIDE: guide(), pc.ECB_RATES: RATES,
+        self.pages = {pc.CARDMARKET_GUIDE: guide(), exchange_rates.ECB_RATES: RATES, exchange_rates.ECB_ALL: all_rates(),
                       **{url: product_list() for url in pc.CARDMARKET_PRODUCTS.values()},
                       pc.TCGCSV + "last-updated.txt": "2026-12-21T20:06:23+0000",
                       pc.TCGCSV + "tcgplayer/2/groups": {"results": [{"groupId": g} for g in (7, 8, 9)]}}
@@ -51,7 +62,7 @@ class Site:
                 raise answer
             return Response(answer, {}, b"")
         page = self.pages[url]
-        body = page.encode() if isinstance(page, str) else json.dumps(page).encode()
+        body = page if isinstance(page, bytes) else page.encode() if isinstance(page, str) else json.dumps(page).encode()
         tag = str(hash(body))
         if headers.get("If-None-Match") == tag:
             return Response(304, {}, b"")
@@ -95,7 +106,7 @@ def test_everything_is_collected_in_one_go(make):
     assert usd["columns"]["product"] == [70, 70, 80, 80, 90, 90]
     assert usd["columns"]["edition"][:2] == ["1st Edition", "Unlimited"] and usd["columns"]["market"][0] is None
     assert not (make.tmp / "prices/raw/tcgplayer.partial.json.gz").exists()
-    assert make.a.rates() == {"2026-12-17": 1.2, "2026-12-18": 1.1}
+    assert make.a.rates() == {"2004-02-06": 1.25, "2026-12-17": 1.2, "2026-12-18": 1.1}
     assert make.c.client.store.read("cardmarket_singles")["products"]
 
 
@@ -330,7 +341,7 @@ def test_too_many_sets_without_prices_do_not_make_a_day(make):
 
 def test_rates_are_kept_and_carried_over_a_weekend_but_not_for_long(make):
     asyncio.run(make.c.rates())
-    make.site.pages[pc.ECB_RATES] = '<Cube time="2026-12-18"><Cube currency="USD" rate="9"/></Cube>'
+    make.site.pages[exchange_rates.ECB_RATES] = '<Cube time="2026-12-18"><Cube currency="USD" rate="9"/></Cube>'
     with pytest.raises(SourceError):
         asyncio.run(make.c.rates())
     assert make.a.rate("2026-12-20") == ("2026-12-18", 1.1) and make.a.rate("2026-12-17") == ("2026-12-17", 1.2)
@@ -356,6 +367,6 @@ def test_a_listener_hears_start_progress_and_end(make):
     heard = []
     make.s.listener = heard.append
     asyncio.run(make.s.run_job("exchange_rates"))
-    make.site.fail = {pc.ECB_RATES: 500}
+    make.site.fail = {exchange_rates.ECB_RATES: 500}
     asyncio.run(make.s.run_job("exchange_rates"))
-    assert [h["state"] for h in heard] == ["running", "done", "running", "failed"] and heard[-1]["error"]
+    assert [h["state"] for h in heard] == ["running", "running", "done", "running", "failed"] and heard[-1]["error"]

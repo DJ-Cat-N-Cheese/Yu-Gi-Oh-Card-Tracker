@@ -35,6 +35,7 @@ from src.core import data_swap, waiting_restore, work_done
 from src.core.file_locks import lock_for
 from src.core.persistence import exclusive_files
 from src.core.process_lock import LockTimeout, catalog_lock_file, lock_if_possible, one_turn, process_lock
+from src.services import exchange_rates
 
 logger = logging.getLogger(__name__)
 
@@ -707,10 +708,10 @@ def _keep_price_days(data_dir: str, staging: str) -> Tuple[int, bool]:
             json.dump(value, handle, indent=1, sort_keys=True)
 
     here, theirs = load(data_dir, PRICE_RATES), load(staging, PRICE_RATES)
-    known, bundled = here.get("usd_per_eur"), theirs.get("usd_per_eur") or {}
-    more_rates = isinstance(known, dict) and isinstance(bundled, dict) and bool(set(known) - set(bundled))
+    both = exchange_rates.merged(here, theirs)
+    more_rates = both is not None and both != exchange_rates.merged(theirs)
     if more_rates:
-        save(PRICE_RATES, {**here, **theirs, "usd_per_eur": {**known, **bundled}})
+        save(PRICE_RATES, both)
     resting = {name: {k: entry[k] for k in ("not_before", "last_error", "last_error_at", "failures") if k in entry}
                for name, entry in load(data_dir, SOURCE_STATUS).items() if isinstance(entry, dict) and entry.get("not_before")}
     if resting:
