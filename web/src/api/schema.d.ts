@@ -1387,7 +1387,8 @@ export interface paths {
         };
         /**
          * List Card Scans
-         * @description Own scans, newest first. ``state=open``: those whose printing somebody has to say.
+         * @description Own scans, newest first. ``state=open``: those whose printing somebody has to say. ``unclear=true``: those
+         *     that lost their copy, because nobody can say any more which one it is.
          */
         get: operations["list_card_scans_api_v1_card_scans_get"];
         put?: never;
@@ -1509,7 +1510,8 @@ export interface paths {
         put?: never;
         /**
          * Undo Scan Changes
-         * @description Take back everything one operation changed on scans, for example a run that matched old ones.
+         * @description Take back what one operation changed on scans, for example a run that matched old ones. A scan that somebody
+         *     changed again since stays as it is and is named in `left`; that its copy moved does not count.
          */
         post: operations["undo_scan_changes_api_v1_card_scans_undo_post"];
         delete?: never;
@@ -2746,6 +2748,12 @@ export interface components {
             printing?: components["schemas"]["ScanPrinting"] | null;
             link?: components["schemas"]["ScanLink"] | null;
             /**
+             * Link Unclear
+             * @description true: it was linked, but nobody can say any more to which copy it belongs. Offer to choose one
+             * @default false
+             */
+            link_unclear: boolean;
+            /**
              * Source File
              * @description Set for a picture of the old scan page. Such a file always stays; deleting only hides it
              */
@@ -2803,6 +2811,18 @@ export interface components {
             items: components["schemas"]["CardScan"][];
             /** Total */
             total: number;
+        };
+        /** CardScansUndone */
+        CardScansUndone: {
+            /** Items */
+            items: components["schemas"]["CardScan"][];
+            /** Total */
+            total: number;
+            /**
+             * Left
+             * @description Scans of the same operation that were changed again since, and stay
+             */
+            left: components["schemas"]["ScanLeft"][];
         };
         /** CardSearchHit */
         CardSearchHit: {
@@ -2955,6 +2975,14 @@ export interface components {
             page?: string | null;
             /** Credit */
             credit?: string | null;
+            /**
+             * Photo
+             * @description true: a photo or scan of one printed card, not a neutral picture
+             * @default false
+             */
+            photo: boolean;
+            /** @description The printing on the photo; null: not known, or no photo */
+            shows?: components["schemas"]["ExactPrinting"] | null;
         };
         /** CatalogPrices */
         CatalogPrices: {
@@ -3920,6 +3948,34 @@ export interface components {
              */
             current?: unknown | null;
         };
+        /**
+         * ExactPrinting
+         * @description Everything two printings can differ in. Pictures are shown for a printing only if all of it is the same.
+         */
+        ExactPrinting: {
+            /**
+             * Set Code
+             * @description With the letters of its region
+             */
+            set_code: string;
+            /** Rarity */
+            rarity: string;
+            /**
+             * Language
+             * @description null: not known
+             */
+            language?: string | null;
+            /**
+             * First Edition
+             * @description null: not known
+             */
+            first_edition?: boolean | null;
+            /**
+             * Image Id
+             * @description The artwork; null is the main one
+             */
+            image_id?: number | null;
+        };
         /** ExchangeRate */
         ExchangeRate: {
             /** Date */
@@ -4238,6 +4294,11 @@ export interface components {
             real: components["schemas"]["RealPicture"][];
             /** Confirmed */
             confirmed: components["schemas"]["ConfirmedArtwork"][];
+            /**
+             * Photos
+             * @description Pictures of the catalog that show one printed card. They stand for no other printing, also where the catalog names them as artwork
+             */
+            photos: number[];
             /** Scans */
             scans: components["schemas"]["ScanCount"][];
             /**
@@ -4245,6 +4306,12 @@ export interface components {
              * @description Own scans whose printing is not certain
              */
             open_scans: number;
+            /**
+             * Damaged Scans
+             * @description Own scans whose record cannot be read. They are kept, but not shown
+             * @default 0
+             */
+            damaged_scans: number;
         };
         /** PossibleDeletionsAction */
         PossibleDeletionsAction: {
@@ -4716,6 +4783,13 @@ export interface components {
              * @description How many of them are hard to read
              */
             poor: number;
+        };
+        /** ScanLeft */
+        ScanLeft: {
+            /** Scan Id */
+            scan_id: string;
+            /** Reason */
+            reason: string;
         };
         /**
          * ScanLink
@@ -9439,6 +9513,7 @@ export interface operations {
                 image_id?: number | null;
                 file?: string | null;
                 key?: string | null;
+                unclear?: boolean | null;
                 deleted?: boolean;
                 limit?: number;
                 offset?: number;
@@ -9768,7 +9843,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["CardScanList"];
+                    "application/json": components["schemas"]["CardScansUndone"];
                 };
             };
             /** @description The request was refused */

@@ -83,6 +83,18 @@ def test_a_real_picture_belongs_to_exactly_one_printing(client, pictures, monkey
         assert real[0]["card_id"] == 1 and real[0]["picture_id"] == 1001 and real[0]["rarity"] == "Ultra Rare"
 
 
+def test_a_photo_is_named_with_its_printing(client, pictures, monkeypatch):  # noqa: F811
+    """`web/src/data/query/pictures.test.ts` builds on this form."""
+    pictures.write({"1001.jpg": "BlueEyes-LOB-EN-UR-1E.png", "1002.jpg": "BlueEyes-SDK-EN-UR-1E.png", "1003.jpg": "BlueEyes.png"})
+    use_cards(monkeypatch, card_with(("LOB-EN001", "Ultra Rare", 1001), ("LOB-EN001", "Ultra Rare", 1002), ("LOB-EN001", "Ultra Rare", 1)))
+    body = client.get(f"{API}/card-pictures/1").json()
+    shows = {"set_code": "LOB-EN001", "rarity": "Ultra Rare", "language": "EN", "first_edition": True, "image_id": 1001}
+    assert {one["picture_id"]: (one["photo"], one["shows"]) for one in body["catalog"]} == {
+        1: (False, None), 1001: (True, shows), 1002: (True, None), 1003: (False, None)}
+    assert body["real"] == [{"card_id": 1, "picture_id": 1001, **shows}]
+    assert client.get(f"{API}/card-pictures").json()["photos"] == [1001, 1002]
+
+
 def test_a_real_picture_whose_file_is_gone_is_not_offered(client, pictures, monkeypatch):  # noqa: F811
     use_cards(monkeypatch, card_with(("LOB-EN001", "Ultra Rare", 1001)))
     pictures.write({"1001.jpg": "BlueEyes-LOB-EN-UR-1E.png"})
@@ -160,18 +172,6 @@ def test_what_does_not_fit_is_refused_and_nothing_is_kept(client, store, fields,
     assert store.all() == []
 
 
-def test_no_picture_and_too_large(client, store, monkeypatch):  # noqa: F811
-    assert client.post(f"{API}/card-scans", data={"card_id": "1"}, files={"x": b""}).json()["code"] == "picture_missing"
-    assert client.post(f"{API}/card-scans", json={}).status_code == 400
-    assert add(client, content=b"no picture").json()["code"] == "scan_refused"
-    monkeypatch.setattr(routes_pictures, "MAX_PICTURE_BYTES", 10)
-    assert add(client, content=b"x" * 70_000).status_code == 413
-
-
-def test_the_picture_is_private_and_can_be_downloaded(client, store):  # noqa: F811
-    scan_id = add(client).json()["scan_id"]
-    small = client.get(f"{API}/card-scans/{scan_id}/picture?size=small")
-    assert small.headers["content-type"] == "image/webp" and small.headers["cache-control"].startswith("private")
 @pytest.mark.parametrize("change", [{"set_code": "LOB-DE001"}, {"language": "JP"}, {"language": "Klingon"}, {"image_id": 424242}])
 def test_an_impossible_printing_is_refused(client, store, start, change):  # noqa: F811
     printing = {**PRINTING, **change}
@@ -193,6 +193,18 @@ def test_a_printing_the_owner_has_entered_is_never_refused(client, store, start)
     assert add(client, printing={**PRINTING, "language": "JP"}).status_code == 201
 
 
+def test_no_picture_and_too_large(client, store, monkeypatch):  # noqa: F811
+    assert client.post(f"{API}/card-scans", data={"card_id": "1"}, files={"x": b""}).json()["code"] == "picture_missing"
+    assert client.post(f"{API}/card-scans", json={}).status_code == 400
+    assert add(client, content=b"no picture").json()["code"] == "scan_refused"
+    monkeypatch.setattr(routes_pictures, "MAX_PICTURE_BYTES", 10)
+    assert add(client, content=b"x" * 70_000).status_code == 413
+
+
+def test_the_picture_is_private_and_can_be_downloaded(client, store):  # noqa: F811
+    scan_id = add(client).json()["scan_id"]
+    small = client.get(f"{API}/card-scans/{scan_id}/picture?size=small")
+    assert small.headers["content-type"] == "image/webp" and small.headers["cache-control"].startswith("private")
     full = client.get(f"{API}/card-scans/{scan_id}/picture?download=true")
     assert len(full.content) > len(small.content) and full.headers["content-disposition"].endswith('.webp"')
     assert client.get(f"{API}/card-scans/{'0' * 32}/picture").status_code == 404

@@ -15,12 +15,12 @@ const OTHERS: [string, Partial<ExactPrinting>][] = [
   ["unknown language", { language: null }],
 ];
 const scan = (id: string, printing: ExactPrinting | null, more: Partial<CardScan> = {}): CardScan => ({
-  scan_id: id, card_id: 1, state: printing ? "assigned" : "open", printing, sha256: id, decided_by: "scanner", reasons: [], suggestions: [], ...more,
+  scan_id: id, card_id: 1, state: printing ? "assigned" : "open", printing, sha256: id, decided_by: "scanner", reasons: [], suggestions: [], link_unclear: false, ...more,
 });
 const card = (more: Partial<CardPictures> = {}): CardPictures => ({
-  card_id: 1, catalog: [{ picture_id: 1, source: "ygoprodeck" }, { picture_id: 11 }], real: [], confirmed: [], scans: [], open_scans: 0, deleted_scans: [], ...more,
+  card_id: 1, catalog: [{ picture_id: 1, source: "ygoprodeck", photo: false }, { picture_id: 11, photo: false }], real: [], confirmed: [], scans: [], open_scans: 0, deleted_scans: [], ...more,
 });
-const overview = (more: Partial<PictureOverview>): PictureOverview => ({ real: [], confirmed: [], scans: [], open_scans: 0, ...more });
+const overview = (more: Partial<PictureOverview>): PictureOverview => ({ real: [], confirmed: [], photos: [], scans: [], open_scans: 0, damaged_scans: 0, ...more });
 
 describe("exactly the same printing", () => {
   test.each(OTHERS)("another %s is another printing", (_, change) => {
@@ -68,6 +68,35 @@ describe("the card page", () => {
     expect(openingPicture(corrected, ENGLISH)).toBe(11);
     expect(openingPicture(corrected, { ...ENGLISH, rarity: "Rare" })).toBe(1);
     expect(openingPicture(corrected)).toBe(1);
+  });
+});
+
+/** As the server sends it (`test_a_photo_is_named_with_its_printing` in tests/test_pictures_api.py): the photo has the
+ *  number of the artwork the catalog gives this printing. */
+describe("an artwork of the catalog that is a photo of one printing", () => {
+  const OF = { ...ENGLISH, image_id: 11 };
+  const photographed = card({
+    catalog: [{ picture_id: 1, photo: false }, { picture_id: 11, photo: true, shows: OF }],
+    real: [{ ...OF, card_id: 1, picture_id: 11 }],
+  });
+  const others = [{ ...OF, first_edition: false }, { ...OF, language: "DE", set_code: "AAA-DE001" }];
+
+  test("opens for its printing, and as a photo", () => {
+    expect(gallery(photographed, OF)).toEqual([{ kind: "real", picture: 11, printing: expect.objectContaining(OF) }]);
+  });
+  test.each(others)("stands for no other one: %o", (printing) => {
+    expect(openingPicture(photographed, printing)).toBe(1);
+    expect(gallery(photographed, printing).map((one) => one.kind)).toEqual(["catalog"]);
+    expect(tilePicture(overview({ real: photographed.real, photos: [11] }), 1, 11, 1, [printing])).toEqual({ picture: 1, real: false });
+  });
+  test("is there once in the view by card, and never opens it", () => {
+    expect(gallery(photographed).map((one) => one.kind !== "scan" && [one.kind, one.picture])).toEqual([["catalog", 1], ["real", 11]]);
+    const first = card({ ...photographed, catalog: photographed.catalog.toReversed() });
+    expect(openingPicture(first)).toBe(1);
+  });
+  test("says what it shows if there is nothing else", () => {
+    const alone = card({ catalog: [{ picture_id: 11, photo: true, shows: OF }], real: photographed.real });
+    expect(gallery(alone, others[0])[0]).toMatchObject({ kind: "catalog", picture: 11, photo: true, shows: OF });
   });
 });
 

@@ -119,6 +119,17 @@ def real_pictures(cards: Iterable[ApiCard]) -> List[Dict[str, Any]]:
     return found
 
 
+def photos(cards: Iterable[ApiCard]) -> List[int]:
+    """Every stored picture that shows one printed card, also if nobody knows which printing. It never stands in
+    for another printing."""
+    printed = _printed_cards()
+    if not printed:
+        return []
+    named = {image.id for card in cards for image in card.card_images}
+    named |= {printing.image_id for card in cards for printing in card.card_sets}
+    return sorted(named & printed.keys())
+
+
 def confirmed_artworks(cards: Iterable[ApiCard]) -> List[Dict[str, Any]]:
     """Printings whose artwork the official card database corrects (#621), if that picture is here."""
     corrected = {(card_id, code, rarity, image_id) for card_id, code, rarity, image_id
@@ -140,12 +151,16 @@ def catalog_pictures(card: ApiCard) -> List[Dict[str, Any]]:
     urls: Dict[int, Optional[str]] = {image.id: image.image_url for image in card.card_images}
     corrected = [row["picture_id"] for row in confirmed_artworks([card])]
     ids = [card.get_best_image_id(), *urls, *(p.image_id for p in card.card_sets if p.image_id), *corrected]
+    printed = _printed_cards()
+    shows = {row["picture_id"]: {name: row[name] for name in ("set_code", "rarity", "language", "first_edition", "image_id")}
+             for row in real_pictures([card])} if printed else {}
     found = []
     for image_id in dict.fromkeys(ids):
         source = image_sync.attribution_for(image_id, high=True, fallback_url=urls.get(image_id)) or {}
         own = not source and image_id in OWN_IDS
         found.append({"picture_id": image_id, "source": "own" if own else source.get("source"),
-                      "page": source.get("url"), "credit": source.get("attribution")})
+                      "page": source.get("url"), "credit": source.get("attribution"),
+                      "photo": image_id in printed, "shows": shows.get(image_id)})
     return found
 
 
@@ -193,13 +208,6 @@ def store_artwork(cards: Iterable[ApiCard], normal: bytes, large: bytes) -> int:
     return image_id
 
 
-def remove_artwork(image_id: int) -> None:
-    """Take back what :func:`store_artwork` wrote, when no printing got to use it."""
-    for high in (False, True):
-        try:
-            os.remove(image_manager.get_local_path(image_id, high))
-        except FileNotFoundError:
-            pass
 def is_noted(card_id: int, image_id: int) -> bool:
     """True if a local change of the catalog names this picture. Also if that cannot be read: a file too many does
     no harm, a printing without its picture does."""
@@ -213,3 +221,10 @@ def is_noted(card_id: int, image_id: int) -> bool:
         return True
 
 
+def remove_artwork(image_id: int) -> None:
+    """Take back what :func:`store_artwork` wrote, when no printing got to use it."""
+    for high in (False, True):
+        try:
+            os.remove(image_manager.get_local_path(image_id, high))
+        except FileNotFoundError:
+            pass

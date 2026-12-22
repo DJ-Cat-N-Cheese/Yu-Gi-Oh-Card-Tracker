@@ -43,8 +43,11 @@ class PictureOverview(BaseModel):
 
     real: List[RealPicture]
     confirmed: List[ConfirmedArtwork]
+    photos: List[int] = Field(..., description="Pictures of the catalog that show one printed card. They stand for no "
+                                               "other printing, also where the catalog names them as artwork")
     scans: List[ScanCount]
     open_scans: int = Field(..., description="Own scans whose printing is not certain")
+    damaged_scans: int = Field(0, description="Own scans whose record cannot be read. They are kept, but not shown")
 
 
 class CatalogPicture(BaseModel):
@@ -53,6 +56,8 @@ class CatalogPicture(BaseModel):
                                                     "file; null: not known")
     page: Optional[str] = Field(None, description="Where it comes from")
     credit: Optional[str] = None
+    photo: bool = Field(False, description="true: a photo or scan of one printed card, not a neutral picture")
+    shows: Optional[ExactPrinting] = Field(None, description="The printing on the photo; null: not known, or no photo")
 
 
 class ScanSuggestion(BaseModel):
@@ -81,13 +86,13 @@ class CardScan(BaseModel):
     state: Literal["assigned", "open"] = Field(..., description="open: its printing is not certain")
     printing: Optional[ScanPrinting] = Field(None, description="null: not known")
     link: Optional[ScanLink] = None
+    link_unclear: bool = Field(False, description="true: it was linked, but nobody can say any more to which copy it "
+                                                  "belongs. Offer to choose one")
     source_file: Optional[str] = Field(None, description="Set for a picture of the old scan page. Such a file always "
                                                          "stays; deleting only hides it")
     sha256: str = Field(..., description="Equal for doubles")
     captured_at: Optional[str] = None
     date_from: Optional[Literal["scan", "file"]] = Field(None, description="file: only the date of the file is known")
-    link_unclear: bool = Field(False, description="true: it was linked, but nobody can say any more to which copy it "
-                                                  "belongs. Offer to choose one")
     quality: Optional[Literal["ok", "poor"]] = Field(None, description="null: not judged")
     quality_reason: Optional[Literal["blurry", "cut_off", "too_bright"]] = None
     decided_by: Literal["scanner", "person"]
@@ -113,11 +118,6 @@ class CardScanList(BaseModel):
     total: int
 
 
-class ScanPrintingRequest(BaseModel):
-    """`printing: null`: not known."""
-
-    model_config = ConfigDict(extra="forbid")
-
 class ScanLeft(BaseModel):
     scan_id: str
     reason: str
@@ -126,6 +126,11 @@ class ScanLeft(BaseModel):
 class CardScansUndone(CardScanList):
     left: List[ScanLeft] = Field(..., description="Scans of the same operation that were changed again since, and stay")
 
+
+class ScanPrintingRequest(BaseModel):
+    """`printing: null`: not known."""
+
+    model_config = ConfigDict(extra="forbid")
 
     card_id: int = Field(..., ge=1)
     printing: Optional[ScanPrinting] = Field(...)

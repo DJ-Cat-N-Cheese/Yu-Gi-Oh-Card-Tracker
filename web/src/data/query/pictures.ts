@@ -12,6 +12,8 @@ export type CardScan = Schemas["CardScan"];
  * 1. An own scan is never the picture that opens, and never on a tile unless the owner chose "My scans".
  * 2. A card shows its catalog picture. A printing shows only pictures of exactly this printing: set code with its
  *    region, rarity, language, edition and artwork. Without one the catalog picture stands in, never a similar one.
+ * 3. Some pictures of the catalog are photos of one printed card, also where the catalog names them as artwork. They
+ *    stand for that printing only. If there is nothing but such a photo, `shows` says what it is of.
  */
 
 const isKnown = (value: unknown): boolean => value !== null && value !== undefined;
@@ -30,20 +32,36 @@ export function samePrinting(one: ExactPrinting, other: ExactPrinting, mainImage
 }
 
 export type Picture =
-  | { kind: "catalog"; picture: number; source: string | null; page: string | null; credit: string | null }
+  | {
+      kind: "catalog";
+      picture: number;
+      source: string | null;
+      page: string | null;
+      credit: string | null;
+      /** A photo that stands in because there is no neutral picture: say what it shows, or that nobody knows. */
+      photo: boolean;
+      shows: ExactPrinting | null;
+    }
   | { kind: "real"; picture: number; printing: ExactPrinting }
   | { kind: "scan"; scan: string; printing: ExactPrinting; poor: boolean };
 
-/** The large picture: of the printing if one is chosen, else of the card. Never a scan, never a real picture. */
+/** The large picture: of the printing if one is chosen, else of the card. Never a scan, and a photo of a printed card
+ *  only for exactly that printing or if there is nothing else. */
 export function openingPicture(pictures: CardPictures, printing?: ExactPrinting): number {
   const main = pictures.catalog[0]?.picture_id ?? pictures.card_id;
-  if (!printing) return main;
+  const neutral = pictures.catalog.find((one) => !one.photo)?.picture_id ?? main;
+  if (!printing) return neutral;
   const image = printing.image_id ?? main;
   const corrected = pictures.confirmed.find(
     (one) => sameLine(one, printing) && (one.image_id ?? main) === image,
   );
-  return corrected?.picture_id ?? image;
+  const wanted = corrected?.picture_id ?? image;
+  const known = pictures.catalog.find((one) => one.picture_id === wanted);
+  return !known?.photo || isOf(pictures, wanted, printing, main) ? wanted : neutral;
 }
+
+const isOf = (pictures: CardPictures, picture: number, printing: ExactPrinting, main: number): boolean =>
+  pictures.real.some((one) => one.picture_id === picture && samePrinting(one, printing, main));
 
 /** A correction of the artwork holds for all languages and editions of a printing in the catalog. */
 const sameLine = (one: { set_code: string; rarity: string }, printing: ExactPrinting): boolean =>
@@ -56,24 +74,26 @@ const sameLine = (one: { set_code: string; rarity: string }, printing: ExactPrin
 export function gallery(pictures: CardPictures, printing?: ExactPrinting): Picture[] {
   const opening = openingPicture(pictures, printing);
   const main = pictures.catalog[0]?.picture_id ?? pictures.card_id;
-  const known = pictures.catalog.map((one): Picture => ({
-    kind: "catalog",
-    picture: one.picture_id,
-    source: one.source ?? null,
-    page: one.page ?? null,
-    credit: one.credit ?? null,
-  }));
-  const first = known.find((one) => one.kind === "catalog" && one.picture === opening) ?? {
-    kind: "catalog" as const,
-    picture: opening,
-    source: null,
-    page: null,
-    credit: null,
-  };
   const wanted = (one: ExactPrinting): boolean => !printing || samePrinting(one, printing, main);
+  const inCatalog = (picture: number): Picture => {
+    const one = pictures.catalog.find((other) => other.picture_id === picture);
+    return {
+      kind: "catalog",
+      picture,
+      source: one?.source ?? null,
+      page: one?.page ?? null,
+      credit: one?.credit ?? null,
+      photo: one?.photo ?? false,
+      shows: one?.shows ?? null,
+    };
+  };
+  const exact = printing && pictures.real.find((one) => one.picture_id === opening && wanted(one));
+  const first: Picture = exact ? { kind: "real", picture: opening, printing: exact } : inCatalog(opening);
+  // A photo whose printing is known comes with the real pictures.
+  const artworks = pictures.catalog.filter((one) => one.picture_id !== opening && !(one.photo && one.shows));
   return [
     first,
-    ...(printing ? [] : known.filter((one) => one !== first)),
+    ...(printing ? [] : artworks.map((one) => inCatalog(one.picture_id))),
     ...pictures.real
       .filter((one) => wanted(one) && one.picture_id !== opening)
       .map((one): Picture => ({ kind: "real", picture: one.picture_id, printing: one })),
@@ -84,6 +104,10 @@ export function gallery(pictures: CardPictures, printing?: ExactPrinting): Pictu
     ),
   ];
 }
+
+/** A photo of one printing stands for no other one. */
+const neutral = (overview: PictureOverview | undefined, image: number, mainImage: number): number =>
+  overview?.photos.includes(image) ? mainImage : image;
 
 export interface TilePicture {
   picture: number;
@@ -97,7 +121,7 @@ export interface TilePicture {
  */
 export function tilePicture(overview: PictureOverview | undefined, card: number, image: number, mainImage: number, printings: readonly ExactPrinting[]): TilePicture {
   const [first] = printings;
-  if (!overview || !first) return { picture: image, real: false };
+  if (!overview || !first) return { picture: neutral(overview, image, mainImage), real: false };
   const real = overview.real.find(
     (one) => one.card_id === card && printings.every((printing) => samePrinting(one, printing, mainImage)),
   );
@@ -105,7 +129,8 @@ export function tilePicture(overview: PictureOverview | undefined, card: number,
   const confirmed = overview.confirmed.find(
     (one) => one.card_id === card && sameLine(one, first) && (one.image_id ?? mainImage) === image,
   );
-  return { picture: confirmed?.picture_id ?? image, real: false };
+  const wanted = confirmed?.picture_id ?? image;
+  return { picture: neutral(overview, wanted, mainImage), real: false };
 }
 
 /** Own scans of the printings on a tile, for its camera mark. */

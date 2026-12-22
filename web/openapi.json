@@ -7012,7 +7012,7 @@
           "pictures"
         ],
         "summary": "List Card Scans",
-        "description": "Own scans, newest first. ``state=open``: those whose printing somebody has to say.",
+        "description": "Own scans, newest first. ``state=open``: those whose printing somebody has to say. ``unclear=true``: those\nthat lost their copy, because nobody can say any more which one it is.",
         "operationId": "list_card_scans_api_v1_card_scans_get",
         "security": [
           {
@@ -7166,6 +7166,22 @@
                 }
               ],
               "title": "Key"
+            }
+          },
+          {
+            "name": "unclear",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "boolean"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Unclear"
             }
           },
           {
@@ -7669,7 +7685,7 @@
           "pictures"
         ],
         "summary": "Undo Scan Changes",
-        "description": "Take back everything one operation changed on scans, for example a run that matched old ones.",
+        "description": "Take back what one operation changed on scans, for example a run that matched old ones. A scan that somebody\nchanged again since stays as it is and is named in `left`; that its copy moved does not count.",
         "operationId": "undo_scan_changes_api_v1_card_scans_undo_post",
         "requestBody": {
           "content": {
@@ -7687,7 +7703,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/CardScanList"
+                  "$ref": "#/components/schemas/CardScansUndone"
                 }
               }
             }
@@ -12909,6 +12925,12 @@
               }
             ]
           },
+          "link_unclear": {
+            "type": "boolean",
+            "title": "Link Unclear",
+            "description": "true: it was linked, but nobody can say any more to which copy it belongs. Offer to choose one",
+            "default": false
+          },
           "source_file": {
             "anyOf": [
               {
@@ -13077,6 +13099,36 @@
           "total"
         ],
         "title": "CardScanList"
+      },
+      "CardScansUndone": {
+        "properties": {
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/CardScan"
+            },
+            "type": "array",
+            "title": "Items"
+          },
+          "total": {
+            "type": "integer",
+            "title": "Total"
+          },
+          "left": {
+            "items": {
+              "$ref": "#/components/schemas/ScanLeft"
+            },
+            "type": "array",
+            "title": "Left",
+            "description": "Scans of the same operation that were changed again since, and stay"
+          }
+        },
+        "type": "object",
+        "required": [
+          "items",
+          "total",
+          "left"
+        ],
+        "title": "CardScansUndone"
       },
       "CardSearchHit": {
         "properties": {
@@ -13533,6 +13585,23 @@
               }
             ],
             "title": "Credit"
+          },
+          "photo": {
+            "type": "boolean",
+            "title": "Photo",
+            "description": "true: a photo or scan of one printed card, not a neutral picture",
+            "default": false
+          },
+          "shows": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/ExactPrinting"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The printing on the photo; null: not known, or no photo"
           }
         },
         "type": "object",
@@ -16195,6 +16264,62 @@
         ],
         "title": "ErrorResponse"
       },
+      "ExactPrinting": {
+        "properties": {
+          "set_code": {
+            "type": "string",
+            "title": "Set Code",
+            "description": "With the letters of its region"
+          },
+          "rarity": {
+            "type": "string",
+            "title": "Rarity"
+          },
+          "language": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Language",
+            "description": "null: not known"
+          },
+          "first_edition": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "First Edition",
+            "description": "null: not known"
+          },
+          "image_id": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Image Id",
+            "description": "The artwork; null is the main one"
+          }
+        },
+        "type": "object",
+        "required": [
+          "set_code",
+          "rarity"
+        ],
+        "title": "ExactPrinting",
+        "description": "Everything two printings can differ in. Pictures are shown for a printing only if all of it is the same."
+      },
       "ExchangeRate": {
         "properties": {
           "date": {
@@ -16904,6 +17029,14 @@
             "type": "array",
             "title": "Confirmed"
           },
+          "photos": {
+            "items": {
+              "type": "integer"
+            },
+            "type": "array",
+            "title": "Photos",
+            "description": "Pictures of the catalog that show one printed card. They stand for no other printing, also where the catalog names them as artwork"
+          },
           "scans": {
             "items": {
               "$ref": "#/components/schemas/ScanCount"
@@ -16915,12 +17048,19 @@
             "type": "integer",
             "title": "Open Scans",
             "description": "Own scans whose printing is not certain"
+          },
+          "damaged_scans": {
+            "type": "integer",
+            "title": "Damaged Scans",
+            "description": "Own scans whose record cannot be read. They are kept, but not shown",
+            "default": 0
           }
         },
         "type": "object",
         "required": [
           "real",
           "confirmed",
+          "photos",
           "scans",
           "open_scans"
         ],
@@ -18081,6 +18221,24 @@
           "poor"
         ],
         "title": "ScanCount"
+      },
+      "ScanLeft": {
+        "properties": {
+          "scan_id": {
+            "type": "string",
+            "title": "Scan Id"
+          },
+          "reason": {
+            "type": "string",
+            "title": "Reason"
+          }
+        },
+        "type": "object",
+        "required": [
+          "scan_id",
+          "reason"
+        ],
+        "title": "ScanLeft"
       },
       "ScanLink": {
         "properties": {

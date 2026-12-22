@@ -73,7 +73,9 @@ async def get_picture_overview() -> Any:
     scans = await _scans(CardScans.all)
     return {"real": await _io_bound(card_pictures.real_pictures, cards),
             "confirmed": await _io_bound(card_pictures.confirmed_artworks, cards),
-            "scans": _counts(scans), "open_scans": sum(scan["state"] == "open" for scan in scans)}
+            "photos": await _io_bound(card_pictures.photos, cards),
+            "scans": _counts(scans), "open_scans": sum(scan["state"] == "open" for scan in scans),
+            "damaged_scans": len(await _scans(CardScans.damaged))}
 
 
 @router.get("/card-pictures/{card_id}", response_model=CardPictures)
@@ -112,9 +114,9 @@ async def list_card_scans(
 
     def wanted(scan: Dict[str, Any]) -> bool:
         return (card_id in (None, scan["card_id"]) and state in (None, scan["state"])
+                and unclear in (None, scan["link_unclear"])
                 and (not printing or bool(scan["printing"]) and all(
                     str(scan["printing"][name]).casefold() == str(value).casefold() for name, value in printing.items()))
-                and unclear in (None, scan["link_unclear"])
                 and all(value is None or bool(scan["link"]) and scan["link"][name] == value
                         for name, value in (("file", file), ("key", key))))
 
@@ -225,11 +227,11 @@ async def _check_printing(card_id: int, printing: ScanPrinting) -> None:
         raise ApiError(422, "This card has no such printing.", "unknown_printing", field="printing")
     if printing.language is None or printing.first_edition is None:
         raise ApiError(422, "Say the language and the edition too.", "printing_incomplete", field="printing")
-
-
     doubt = await _scans(CardScans.doubt, card_id, printing.model_dump(), card)
     if doubt:
         raise ApiError(422, doubt, "contradiction", field="printing")
+
+
 @router.put("/card-scans/{scan_id}/printing", response_model=CardScan)
 async def set_scan_printing(request: ScanPrintingRequest, scan_id: str = SCAN_ID) -> Any:
     """Say which exact printing a scan shows, or that it is not known. The scanner does not change it again."""
