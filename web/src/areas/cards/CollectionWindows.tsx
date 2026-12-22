@@ -6,15 +6,16 @@ import { type FormEvent, type ReactNode, useId, useState } from "react";
 import { api, take } from "../../api/client";
 import { ApiError, messageOf } from "../../api/errors";
 import type { components } from "../../api/schema";
-import { collectionQuery, useLibrary } from "../../data/catalog";
+import { useLibrary } from "../../data/catalog";
 import { type Once, useChange } from "../../data/change";
-import { collectionRenamed, fileNow, freeName, nameProblem, setCollections } from "../../data/collectionNames";
+import { collectionRenamed, fileNow, freeName, nameProblem, OF_A_COLLECTION, setCollections } from "../../data/collectionNames";
 import { collectionName, useOpenCollection } from "../../data/openCollection";
 import { evaluate } from "../../data/query/evaluate";
 import { EMPTY_FILTER } from "../../data/query/filter";
 import { timeWords } from "../../data/text";
 import { sayWithUndo } from "../../data/undo";
 import { Button } from "../../ui/Button";
+import { DeleteCollection, NowCalled } from "../../ui/DeleteCollection";
 import { Dialog } from "../../ui/Dialog";
 import { TextField } from "../../ui/Field";
 import { counted } from "../../ui/Figures";
@@ -28,10 +29,7 @@ import { fieldsReady, useField } from "../../ui/useField";
 import type { CollectionTask } from "./collectionTasks";
 import { asCsv, exportLines, saveFile } from "./exportList";
 
-/** What belongs to a collection and is loaded somewhere: it goes along with a new name, a deletion and its Undo. */
-const AFTER = ["collections", "images", "purchases", "decks", "sealed", "imports"] as const;
-
-const WINDOWS = { new: NewCollection, rename: Rename, export: Export, delete: Delete, deleted: DeletedCollections };
+const WINDOWS = { new: NewCollection, rename: Rename, export: Export, delete: DeleteCollection, deleted: DeletedCollections };
 
 /** The windows of the menu of the collection. `file`: the one that is open; a new one needs none. */
 export function CollectionWindow({ task, file, onClose }: { task: CollectionTask; file: string | null; onClose: () => void }) {
@@ -72,17 +70,15 @@ const rename = (from: string, to: string, headers: Once) =>
 const endingOf = (file: string) => file.slice(collectionName(file).length);
 
 /** Said while the window is open; what it does then is about the collection under its new name. */
-const NowCalled = ({ file, was }: Pick<Props, "file" | "was">) => (file === was ? null : <Note>{collectionName(was)} is now called {collectionName(file)}.</Note>);
-
 function Rename({ file, was, onClose }: Props) {
   const { files = [] } = useOpenCollection();
   const client = useQueryClient();
   const change = useChange({
     send: ({ from, to }: { from: string; to: string }, once) => rename(from, to, once),
-    refreshes: AFTER,
+    refreshes: OF_A_COLLECTION,
     onSaved: (_, { from, to }) => {
       collectionRenamed(client, from, to);
-      sayWithUndo(client, `${collectionName(from)} is now called ${collectionName(to)}`, AFTER, async (once) => {
+      sayWithUndo(client, `${collectionName(from)} is now called ${collectionName(to)}`, OF_A_COLLECTION, async (once) => {
         const now = fileNow(to); // it may have been renamed again
         await rename(now, from, once);
         collectionRenamed(client, now, from);
@@ -158,44 +154,6 @@ function Export({ file, onClose }: Props) {
   );
 }
 
-function Delete({ file, was, onClose }: Props) {
-  const client = useQueryClient();
-  const { data, error } = useQuery(collectionQuery(file));
-  const name = collectionName(file);
-  const change = useChange({
-    // Only the copies that were counted here: if there are others by now, the server refuses, and the window counts again.
-    send: ({ filename, revision }: { filename: string; revision: string | undefined }, once) =>
-      take(api.DELETE("/api/v1/collections/{filename}", { params: { path: { filename } }, headers: { ...once, ...(revision && { "If-Match": `"${revision}"` }) } })),
-    refreshes: AFTER,
-    onSaved: (gone, { filename }) => {
-      setCollections(client, (files) => files.filter((other) => other !== filename));
-      if (!gone) say(`Deleted ${collectionName(filename)}`);
-      else {
-        sayWithUndo(client, `Deleted ${collectionName(filename)}, ${counted(gone.copies, "copy")}`, AFTER, (once) =>
-          take(api.POST("/api/v1/collections/deleted/{deleted_id}/restore", { params: { path: { deleted_id: gone.deleted_id } }, headers: once })));
-      }
-      onClose();
-    },
-  });
-  const copies = data?.entries.quantity.reduce((all, one) => all + one, 0);
-  const what = [copies !== undefined && counted(copies, "copy"), data && data.storages.length > 0 && `${data.storages.length} ${data.storages.length === 1 ? "storage" : "storages"}`].filter(Boolean).join(" and ");
-  return (
-    <Dialog
-      open
-      onClose={onClose}
-      title={`Delete ${name}?`}
-      actions={<><Button onClick={onClose}>Cancel</Button><Button look="confirm" busy={change.busy} onClick={() => change.run({ filename: file, revision: data?.revision })}>{copies ? `Delete ${counted(copies, "copy")}` : "Delete"}</Button></>}
-    >
-      <div className="cards-merge">
-        <p>{data ? <>This takes <b>{what}</b> out of what you own.</> : error ? "How many copies it holds could not be loaded." : "Counting the copies …"}</p>
-        <p>Your scans and purchases stay. Undo brings everything back, and later “Deleted collections” in the same menu.</p>
-        {!change.busy && !change.problem && <NowCalled file={file} was={was} />}
-        {change.problem?.conflict ? <div role="alert"><Note kind="warn">It was changed just now on another device. Look at the number again.</Note></div> : <NotSavedNote change={change} />}
-      </div>
-    </Dialog>
-  );
-}
-
 type Kept = components["schemas"]["KeptCollection"];
 const deletedQuery = queryOptions({
   queryKey: ["collections", "deleted"],
@@ -211,7 +169,7 @@ function DeletedCollections({ onClose }: Props) {
   const change = useChange({
     send: ({ id, name }: { id: string; name?: string }, once) =>
       take(api.POST("/api/v1/collections/deleted/{deleted_id}/restore", { params: { path: { deleted_id: id } }, ...(name && { body: { name } }), headers: once })),
-    refreshes: AFTER,
+    refreshes: OF_A_COLLECTION,
     onSaved: (back) => {
       const file = back?.files[0];
       if (file) {

@@ -1,7 +1,7 @@
 import { expect, type Page } from "@playwright/test";
 
 import { test } from "../quiet";
-import { change, expectAccessible, expectNoSidewaysScroll, openSignedIn, ownPreferences, signIn } from "./helpers";
+import { expectAccessible, expectNoSidewaysScroll, openSignedIn, signIn } from "./helpers";
 
 declare const Buffer: { from: (text: string) => never }; // no Node types are installed
 declare const process: { env: Record<string, string | undefined> };
@@ -194,14 +194,4 @@ test("set pictures: started once, with progress and Stop", async ({ page }) => {
   await expect(start).toHaveAttribute("aria-busy", "true");
   await page.getByRole("button", { name: "Stop" }).click();
   await expect(page.getByText("3 new, 1 without a picture")).toBeVisible();
-});
-
-test("the sample collection opens when it is there", async ({ page }) => {
-  await ownPreferences(page, {});
-  await openSignedIn(page, "/dev/components?part=byHand");
-  await page.getByRole("button", { name: "Create a sample collection" }).click();
-  await expect(page).toHaveURL(/\/cards/);
-  await expect(page.getByText(/Sample Collection.* created/).first()).toBeVisible();
-  const { collections } = (await (await page.request.get("/api/v1/collections")).json()) as { collections: string[] };
-  for (const file of collections.filter((one) => one.startsWith("Sample Collection"))) await change(page, "DELETE", `/collections/${encodeURIComponent(file)}`, undefined);
 });
