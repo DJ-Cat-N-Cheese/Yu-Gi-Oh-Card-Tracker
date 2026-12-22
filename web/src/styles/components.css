@@ -32,7 +32,11 @@
 .btn:disabled, .btn[aria-disabled="true"] {
   background: var(--up); color: var(--mute); opacity: .6; cursor: not-allowed; transform: none;
 }
-.btn[aria-busy="true"] { cursor: progress; }
+.btn[aria-busy="true"] { position: relative; cursor: progress; }
+/* In the place of the icon, or over the middle of the label, so that the button keeps its width */
+.btn > .spin { position: absolute; left: calc(50% - 8px); }
+.btn > .spin:has(+ .icon) { position: static; margin-right: calc(-20px - var(--s2)); translate: 2px; }
+.btn > .spin + .icon { visibility: hidden; }
 @media (prefers-reduced-motion: reduce) { .btn:active { transform: none; } }
 
 .spin {

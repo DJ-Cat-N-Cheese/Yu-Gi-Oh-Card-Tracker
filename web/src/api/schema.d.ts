@@ -7132,6 +7132,11 @@ export interface components {
              * @description File name of the collection last opened
              */
             collection?: string | null;
+            /**
+             * Owned From
+             * @description What sets, decks and the list of cards count as owned: the open collection (also if unset), all collections together, or nothing
+             */
+            owned_from?: ("open" | "all" | "none") | null;
             cards?: components["schemas"]["CardListChoices"];
             decks?: components["schemas"]["DeckChoices"];
             /**

@@ -27593,6 +27593,23 @@
             "title": "Collection",
             "description": "File name of the collection last opened"
           },
+          "owned_from": {
+            "anyOf": [
+              {
+                "type": "string",
+                "enum": [
+                  "open",
+                  "all",
+                  "none"
+                ]
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Owned From",
+            "description": "What sets, decks and the list of cards count as owned: the open collection (also if unset), all collections together, or nothing"
+          },
           "cards": {
             "$ref": "#/components/schemas/CardListChoices"
           },

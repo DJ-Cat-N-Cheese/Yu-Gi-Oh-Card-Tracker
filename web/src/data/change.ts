@@ -1,11 +1,12 @@
 import { type QueryClient, useMutation, useQueryClient } from "@tanstack/react-query";
 import { useCallback, useEffect, useRef, useState } from "react";
 
+import { askAgainNow, isServerAway } from "../api/connection";
 import { ApiError } from "../api/errors";
 import { say } from "../ui/say";
 import type { QueryArea } from "./keys";
 import { refresh } from "./refresh";
-import { type Attempt, hasFile, LEFT, newKey, type NotSaved, Tries } from "./tries";
+import { type Attempt, hasFile, LEFT, newKey, NO_CONNECTION, type NotSaved, Tries } from "./tries";
 
 /** Add to the call of a change: `{ body, headers: once }`. */
 export type Once = {
@@ -110,6 +111,13 @@ export function useChange<Input, Output>(options: Options<Input, Output>) {
   const run = useCallback(
     (input: Input) => {
       if (running.current) return;
+      if (isServerAway() && !tries.isOpen(input)) {
+        askAgainNow(); // it may be back, and the next press then works
+        if (mounted.current) setLast({ input, problem: NO_CONNECTION });
+        else say(NO_CONNECTION.text, { bad: true });
+        latest.current.onNotSaved?.(NO_CONNECTION, input);
+        return;
+      }
       running.current = true;
       setLast(tries.unknown());
       mutate(tries.attempt(input, latest.current.send));
