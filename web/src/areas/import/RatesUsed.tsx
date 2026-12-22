@@ -17,16 +17,16 @@ export function RatesUsed({ draft }: { draft: Draft }) {
   const [forMissing, forAll] = [true, false].map((wanted) => typed.filter((currency) => currency in draft.order.missing_rates === wanted)) as [string[], string[]];
   const takeAway = (currencies: string[]) => change.run({ draft: { order: { rates: Object.fromEntries(currencies.map((currency) => [currency, null])) } } });
   const others = [...new Set(rates.filter(({ basis, currency }) => basis !== "typed" && !(currency in draft.saves.lost_prices)).map(({ currency }) => currency))];
-  // The form belongs to these currencies; with the rate they are typed ones, and it closes.
-  const key = others.join();
-  const [openFor, setOpenFor] = useState<string>();
+  // With the rate they are typed ones, and the form closes. If another device enters one of them, the others stay.
+  const [isOpen, setIsOpen] = useState(false);
+  if (isOpen && others.length === 0) setIsOpen(false);
   if (draft.state !== "ready" || rates.length === 0) return null;
   return (
     <Note kind={rates.some(({ basis }) => basis === "today") ? "warn" : undefined}>
       {rates.map((use) => <span key={`${use.currency} ${use.basis}`} className="import-rate">{ratesUsed(use, rateText(use.eur))}</span>)}
-      {others.length > 0 && openFor === key ? <Rates key={key} draft={draft} currencies={others} /> : (
+      {others.length > 0 && isOpen ? <Rates draft={draft} currencies={others} /> : (
         <div className="import-buttons">
-          {others.length > 0 && <Button small onClick={() => setOpenFor(key)}>Enter a rate</Button>}
+          {others.length > 0 && <Button small onClick={() => setIsOpen(true)}>Enter a rate</Button>}
           {forAll.length > 0 && <Button small busy={change.busy} onClick={() => takeAway(forAll)}>Use the rate of the day</Button>}
           {forMissing.length > 0 && <Button small busy={change.busy} onClick={() => takeAway(forMissing)}>Change the entered rate</Button>}
         </div>
