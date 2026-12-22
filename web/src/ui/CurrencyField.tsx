@@ -20,7 +20,7 @@ export function CurrencySelect({ label = "Currency", value, onChange, busy = fal
   );
 }
 
-/** What one unit of another currency was worth. Check the text with `checkRate` and send `rateOf(text)`, both in `data/currency.ts`. */
+/** What one euro was worth in another currency; start it with `rateText`. Check the text with `checkRate` and send `rateOf(text)`, both in `data/currency.ts`. */
 export function RateField({ currency, ...props }: { currency: string } & Omit<InputProps, "label">) {
-  return <TextField label={`Euro for 1 ${currency}`} inputMode="decimal" autoComplete="off" {...props} />;
+  return <TextField label={`${currency} for 1 €`} inputMode="decimal" autoComplete="off" {...props} />;
 }

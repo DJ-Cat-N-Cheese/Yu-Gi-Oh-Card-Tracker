@@ -336,17 +336,17 @@ test("prices in another currency are not lost without a word", async ({ page }) 
   await expect(page.getByText("1 price in USD. What was it worth?")).toBeVisible();
   await expect(page.getByRole("button", { name: /^Import \d/ })).toHaveCount(0);
   await page.getByRole("button", { name: "Use this rate" }).click();
-  await expect(page.getByText("Enter a rate, for example 0.92")).toBeVisible();
+  await expect(page.getByText("Enter a rate, for example 1.08")).toBeVisible();
   await expectNoSidewaysScroll(page);
   await page.getByRole("button", { name: "Leave empty" }).click();
   await expect(page.getByText("1 price in USD: will stay empty.")).toBeVisible();
   await expect(saveButton(page, "Import 2 copies")).toBeVisible();
-  await page.getByLabel("Euro for 1 USD").fill("0,9");
+  await page.getByLabel("USD for 1 €").fill("1,25");
   await page.keyboard.press("Enter");
-  await expect(page.getByLabel("Euro for 1 USD")).toBeHidden();
+  await expect(page.getByLabel("USD for 1 €")).toBeHidden();
   await saveButton(page, "Import 2 copies").click();
   await expect(message(page).getByText(/2 copies added/)).toBeVisible();
-  expect((await entriesIn(page, file)).map(({ purchase_price: price }) => price).toSorted()).toEqual([1.5, 2.7]);
+  expect((await entriesIn(page, file)).map(({ purchase_price: price }) => price).toSorted()).toEqual([1.5, 2.4]);
 });
 
 test("a backup brings back prices too, and the page says so", async ({ page }) => {

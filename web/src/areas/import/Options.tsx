@@ -1,7 +1,7 @@
 import { useQuery } from "@tanstack/react-query";
 import { type FormEvent, useId, useState } from "react";
 
-import { checkRate, rateOf, signOf } from "../../data/currency";
+import { checkRate, rateOf, rateText, signOf } from "../../data/currency";
 import type { Library } from "../../data/library";
 import { collectionName, collectionsQuery } from "../../data/openCollection";
 import { Button } from "../../ui/Button";
@@ -228,14 +228,14 @@ export function OrderDetails({ draft }: { draft: Draft }) {
   const date = useDay({ past: true, optional: true, start: order.date ?? undefined });
   const shipping = useAmount({ currency: sign, ...amountStart("shipping") });
   const fees = useAmount({ currency: sign, ...amountStart("fees") });
-  const rate = useField(order.fx_rate ?? "", (text) => (text.trim() === "" ? undefined : checkRate(text)));
+  const rate = useField(rateText(order.fx_rate), (text) => (text.trim() === "" ? undefined : checkRate(text)));
   const change = useDraftChange(draft.id);
   const submit = (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault();
     if (!fieldsReady(event.currentTarget, [date, shipping, fees, rate])) return;
     change.run({ draft: { order: {
       seller: seller.trim(), reference: reference.trim() || null, date: date.value, currency, shipping: amountOf(shipping.value) ?? "0", fees: amountOf(fees.value) ?? "0",
-      ...(currency !== "EUR" && { fx_rate: rateOf(rate.value) }),
+      ...(currency !== "EUR" && { fx_rate: rateOf(rate.value, order.fx_rate) }),
     } } });
   };
   return (
