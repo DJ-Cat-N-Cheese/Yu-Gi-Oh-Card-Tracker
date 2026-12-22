@@ -120,6 +120,28 @@ def test_a_closed_product_has_the_collected_price_of_its_number(world, quotes, t
     assert quotes.quote(other.item(), DAY).amount == 1200
 
 
+def test_a_price_entered_by_hand_counts_until_a_source_has_one(world, quotes, tmp_path):  # noqa: F811
+    run(world)
+    products = ProductService(LedgerService(str(tmp_path / "ledger.jsonl")))
+    tin = products.get(products.create(ProductInput(name="Old tin", type="tin")).result["id"])
+    world.book.sealed_number = lambda key: -1
+
+    def add(source, day, price):
+        done = world.history.add_points([{"subject": {"kind": "product", "name": tin.name}, "source": source, "currency": "EUR",
+                                          "price_type": "trend", "observed_at": day, "price": price}])
+        assert not done["rejected"], done
+
+    add("cardmarket-priceguide", "2026-03-01", 50.0)
+    assert quotes.quote(tin.item(), DAY).amount is None  # an old price of a source says nothing about today
+    add("manual", "2026-04-01", 30.0)
+    add("manual", "2026-06-01", 35.0)
+    found = quotes.quote(tin.item(), DAY)
+    assert (found.amount, found.price_date, found.confidence) == (3500, "2026-06-01", "low")
+    assert quotes.quote(tin.item(), "2026-08-01").amount is None  # what a past day was worth does not change
+    add("cardmarket-priceguide", "2026-12-20", 60.0)
+    assert quotes.quote(tin.item(), DAY).amount == 6000
+
+
 def test_broken_prices_never_stop_recording(quotes, shown, monkeypatch):  # noqa: F811
     def broken(of_cards):
         raise OSError("broken")

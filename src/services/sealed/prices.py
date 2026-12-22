@@ -81,6 +81,11 @@ class HistoryPrices:
             return Valuation(as_of=day, rule=RULE, notes=["The price history could not be read."])
         return Valuation(as_of=day, rule=RULE, notes=[f"No market price in the {MAX_AGE_DAYS} days up to {day}."])
 
+    def own(self, item: ItemRef, day: str) -> Valuation:
+        """The newest price somebody entered by hand, however old: it counts until a source has one."""
+        found = [one for key, _ in self._keys(item) for one in self._sources(key, "", day) if one["source"] == "manual"]
+        return self._combine(found, day, False) if found else Valuation(as_of=day, rule=RULE, notes=["No price is known."])
+
     def _sources(self, key: str, earliest: str, day: str) -> List[Dict[str, Any]]:
         best: Dict[str, Tuple[Tuple[str, int], Dict[str, Any]]] = {}
         for entry in self._series(key):
@@ -129,7 +134,7 @@ class CollectedPrices:
 
     Today: exactly what the lists show. A past day: the same rule with the prices of that day. The prices recorded
     before (:class:`HistoryPrices`) count only for a day before the collection of European prices began, and for a
-    closed product that Cardmarket's list does not answer for. Like in the totals of a collection, a card without a
+    closed product that Cardmarket's list does not answer for; for that one a price entered by hand counts today, however old. Like in the totals of a collection, a card without a
     sale counts with its cheapest offer, and a price of the card in general is not one of the printing.
     """
 
@@ -152,7 +157,10 @@ class CollectedPrices:
             number = book.sealed_number(item.key) if book else -1
             found = _valuation(shown.table({}).of_sealed(number) if now else of_value(book.values([f"cm-{number}"], day)[0]), day, False) \
                 if number >= 0 else None
-            return found if found and found.amount is not None else self._recorded.quote(item, day)
+            if found and found.amount is not None:
+                return found
+            recorded = self._recorded.quote(item, day)
+            return recorded if recorded.amount is not None or not now else self._recorded.own(item, day)
         info = item.info
         if not info.get("set_code"):
             return self._recorded.quote(item, day)
