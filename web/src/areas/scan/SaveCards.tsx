@@ -14,7 +14,7 @@ import type { Target } from "./useTarget";
 
 /** `save` belongs to the page: after a lost answer the cards may be gone from the list, and the way to find out has to stay. Saves the cards the page shows as ready, no others: one that comes in meanwhile waits for the next time. */
 export function SaveCards({ save, session, ready, target }: { save: ReturnType<typeof useSave>; session: ScanSession; ready: readonly Item[]; target: Target }) {
-  const { file, gone, files = [], library } = target;
+  const { file, gone, asks, files = [], library } = target;
   const changeSettings = useSettings();
   const waiting = useLateWaiting();
   const [placing, setPlacing] = useState<readonly Item[]>();
@@ -37,8 +37,8 @@ export function SaveCards({ save, session, ready, target }: { save: ReturnType<t
         </Note>
       )}
       {ready.length > 0 && file === null && <Note action={<ButtonLink small to="/">Home</ButtonLink>}>There is no collection yet. Create one to save these cards.</Note>}
-      {ready.length > 0 && gone && (
-        <Select label={`'${collectionName(gone)}' was deleted. Save these cards to`} value="" onChange={({ target: { value } }) => changeSettings({ collection: value, defaults: { storage: null } })}>
+      {ready.length > 0 && asks && (
+        <Select label={gone ? `'${collectionName(gone)}' was deleted. Save these cards to` : "Save these cards to"} value="" onChange={({ target: { value } }) => changeSettings({ collection: value, defaults: { storage: null } })}>
           <option value="" disabled>Choose</option>
           {files.map((one) => <option key={one} value={one}>{collectionName(one)}</option>)}
         </Select>
