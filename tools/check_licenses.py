@@ -13,7 +13,7 @@ import re
 import sys
 from importlib import metadata
 from pathlib import Path
-from typing import Dict, Iterable, Iterator, Set
+from typing import Dict, Iterable, Iterator, List, Set, Tuple
 
 ROOT = Path(__file__).resolve().parent.parent
 FAMILY = re.compile(r"\b[AL]?GPL|(GNU|Affero|Lesser) .*General Public License", re.IGNORECASE)
@@ -48,6 +48,32 @@ def files_of(build: Path) -> Set[str]:
         raise SystemExit(f"No lists of a build in {build}. Run python build.py first.")
     return {os.path.realpath(text) for path in lists for text in _strings(ast.literal_eval(path.read_text(encoding="utf-8")))
             if os.path.isabs(text) and os.path.isfile(text)}
+
+
+def needed_packages(requirements: Path = ROOT / "requirements.txt") -> List[str]:
+    """Every installed package that ``requirements.txt`` brings along, with what those need themselves."""
+    from packaging.requirements import Requirement  # comes with PyInstaller
+
+    lines = (line.split(" #")[0].strip() for line in requirements.read_text(encoding="utf-8").splitlines())
+    waiting = [Requirement(line) for line in lines if line and not line.startswith(("#", "-"))]
+    found: Dict[str, str] = {}
+    seen: Set[Tuple[str, str]] = set()
+    while waiting:
+        wanted = waiting.pop()
+        try:
+            package = metadata.distribution(wanted.name)
+        except metadata.PackageNotFoundError:
+            continue  # only for another system
+        name = package.metadata["Name"]
+        found[name.lower()] = name
+        for extra in {"", *wanted.extras}:
+            if (name, extra) in seen:
+                continue
+            seen.add((name, extra))
+            for needs in map(Requirement, package.requires or []):
+                if needs.marker is None or needs.marker.evaluate({"extra": extra}):
+                    waiting.append(needs)
+    return sorted(found.values(), key=str.lower)
 
 
 def _is_family(package: metadata.Distribution) -> bool:
