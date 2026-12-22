@@ -13,7 +13,7 @@ from src.services.review_queue import ReviewQueueService
 from src.services import scan_core
 from src.services.scan_core import Known, ScanCore
 from src.services.review_desk import Answer, ReviewDesk
-from src.services.scan_session import PictureKept, SessionError
+from src.services.scan_session import PictureKept, SessionError, acting_device
 from tests.scan_helpers import EngineError, ReaderUnavailable, Scanner, catalog, frame, in_threads, jpeg, seen, shows, value
 
 
@@ -88,7 +88,7 @@ def one(scanner):
 
 
 def test_nothing_is_the_same_for_all_cards_at_the_start(scanner):
-    assert scanner.session.state.settings.same_for_all.model_dump() == {"language": None, "first_edition": None}
+    assert scanner.session.state.settings.same_for_all.model_dump() == {"language": None, "first_edition": None, "mixed_editions": False}
     scanner.scan(shows(seen(card_id=2, **UNREAD)))
     assert (one(scanner).state, one(scanner).question, one(scanner).first_edition) == ("needs_review", "edition", None)
 
@@ -614,7 +614,43 @@ def test_undo_goes_back_step_by_step_and_never_over_a_later_change(scanner):
     session.undo()
     assert session.item("a").condition == "Near Mint"
     session.mark_saved(["a"], "op", "main.json")
-    assert "saving" in refused(session.undo, "cannot_undo").args[0]
+    assert "saving" in refused(lambda: session.undo(first["id"]), "cannot_undo").args[0]
+    assert refused(session.undo, "is_a_save").current == {"operation_id": "op"}  # the latest thing done is the save, nothing before it
+
+
+def test_each_device_is_offered_what_it_did_itself(scanner):
+    session = scanner.session
+    scanner.scan(shows(seen("a")))
+    acting_device.set("desk")
+    session.edit(["a"], {"condition": "Good"})
+    scanner.scan(shows(seen("b")))
+    assert [s["summary"].split()[0] for s in session.undo_list(device="desk")] == ["Changed"]
+    assert [(s["summary"].split()[0], s["possible"]) for s in session.undo_list(device="phone")] == [("Scanned", True), ("Scanned", False)]
+    assert session.undo_list(device="tablet") == [] and len(session.undo_list()) == 3
+    acting_device.set(None)
+
+
+def test_what_was_only_said_for_all_can_be_told_from_what_was_read(scanner):
+    session = scanner.session
+    scanner.scan(shows(seen("a", card_id=2, **UNREAD)))
+    session.update_settings({"same_for_all": {"first_edition": False}})
+    scanner.scan(shows(seen("b", card_id=2, **UNREAD)))
+    scanner.scan(shows(seen("c", card_id=2, first_edition=value(False))))
+    assert [item.for_all for item in scanner.items()] == [("edition",), ("edition",), ()]
+    session.edit(["a"], {"first_edition": True})
+    assert session.item("a").for_all == ()
+
+
+def test_mixed_editions_end_the_one_question_and_the_one_answer(scanner):
+    session = scanner.session
+    scanner.scan(shows(seen(card_id=2, **UNREAD)))
+    assert session.counts()["asks_edition"] == 1
+    session.update_settings({"same_for_all": {"mixed_editions": True}})
+    assert session.counts()["asks_edition"] == 0 and one(scanner).question == "edition"
+    session.update_settings(FIRST)
+    assert not session.state.settings.same_for_all.mixed_editions
+    session.update_settings({"same_for_all": {"mixed_editions": True}})
+    assert session.state.settings.same_for_all.first_edition is None
 
 
 def test_clearing_can_be_undone_however_many_cards_follow(scanner, monkeypatch):

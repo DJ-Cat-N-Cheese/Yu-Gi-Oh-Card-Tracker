@@ -62,6 +62,7 @@ class ScanSameForAll(BaseModel):
 
     language: Optional[str] = Field(..., description="null: off")
     first_edition: Optional[bool] = Field(..., description="null: off")
+    mixed_editions: bool = Field(..., description="Both occur: every card is asked about on its own")
 
 
 class ScanAutoSlot(BaseModel):
@@ -99,6 +100,7 @@ class ScanUndoStep(BaseModel):
     at: str
     scope: Literal["scan", "review"]
     summary: str
+    operation_id: Optional[str] = Field(None, description="It is a save: undo this operation instead")
     possible: bool
     reason: str = Field("", description="Why it is not possible")
 
@@ -111,7 +113,7 @@ class ScanSessionOut(BaseModel):
     camera: Optional[ScanCameraState] = Field(None, description="The device that sends pictures now")
     pictures: List[WaitingPicture]
     can_save: bool = Field(..., description="false: this version cannot save scanned cards yet")
-    undo: List[ScanUndoStep] = Field(..., description="Latest first")
+    undo: List[ScanUndoStep] = Field(..., description="Latest first. With `device_id` only what this device did")
     asks_about_older: bool = Field(..., description="The session was damaged. A person has to say whether cards of the older scan page are taken over")
     notice: Optional[str] = Field(None, description="Something about the stored session a person should know")
     undo_id: Optional[str] = Field(None, description="Only after a change of settings that answered waiting cards: its undo step")
@@ -130,6 +132,7 @@ class ScanSameForAllChange(Strict):
 
     language: Optional[str] = None
     first_edition: Optional[bool] = None
+    mixed_editions: Optional[bool] = Field(None, description="Ends an answer for all, and that ends this")
 
     _language = field_validator("language")(classmethod(lambda cls, value: check_language(value)))
 
@@ -245,6 +248,7 @@ class ScanItemOut(BaseModel):
     quantity: int = Field(..., description="1, except for a question of the older review queue")
     question: Optional[QuestionField] = Field(..., description="What is or was unclear first")
     open: List[CardPart] = Field(..., description="Everything that is not certain")
+    for_all: List[CardPart] = Field(..., description="Certain, but not read on this card: said about all of them")
     derived: List[CardPart] = Field(..., description="Certain, but not read: it follows from the rest, for example English from a set code without a region")
     evidence: List[str] = Field(..., description="What agreed: name, artwork, set_code")
     new_printing: bool = Field(..., description="A person chose a printing the catalog does not have. Saving adds it there, marked as known only from a scan")

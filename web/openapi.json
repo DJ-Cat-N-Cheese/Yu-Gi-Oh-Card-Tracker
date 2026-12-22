@@ -13783,6 +13783,25 @@
               "default": 0,
               "title": "Offset"
             }
+          },
+          {
+            "name": "x-device-id",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string",
+                  "maxLength": 64
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "The page's own `device_id`: what it does here is offered to it for the undo",
+              "title": "X-Device-Id"
+            },
+            "description": "The page's own `device_id`: what it does here is offered to it for the undo"
           }
         ],
         "responses": {
@@ -13827,6 +13846,32 @@
         "summary": "List Review Groups",
         "description": "Waiting cards with the same question, to answer them together. The largest group first.",
         "operationId": "list_review_groups_api_v1_review_groups_get",
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "x-device-id",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string",
+                  "maxLength": 64
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "The page's own `device_id`: what it does here is offered to it for the undo",
+              "title": "X-Device-Id"
+            },
+            "description": "The page's own `device_id`: what it does here is offered to it for the undo"
+          }
+        ],
         "responses": {
           "200": {
             "description": "Successful Response",
@@ -13858,12 +13903,7 @@
               }
             }
           }
-        },
-        "security": [
-          {
-            "HTTPBearer": []
-          }
-        ]
+        }
       }
     },
     "/api/v1/review/items/{item_id}": {
@@ -13889,6 +13929,25 @@
               "maxLength": 120,
               "title": "Item Id"
             }
+          },
+          {
+            "name": "x-device-id",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string",
+                  "maxLength": 64
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "The page's own `device_id`: what it does here is offered to it for the undo",
+              "title": "X-Device-Id"
+            },
+            "description": "The page's own `device_id`: what it does here is offered to it for the undo"
           }
         ],
         "responses": {
@@ -13948,6 +14007,25 @@
               "maxLength": 120,
               "title": "Item Id"
             }
+          },
+          {
+            "name": "x-device-id",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string",
+                  "maxLength": 64
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "The page's own `device_id`: what it does here is offered to it for the undo",
+              "title": "X-Device-Id"
+            },
+            "description": "The page's own `device_id`: what it does here is offered to it for the undo"
           }
         ],
         "responses": {
@@ -14008,6 +14086,25 @@
               "maxLength": 120,
               "title": "Item Id"
             }
+          },
+          {
+            "name": "x-device-id",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string",
+                  "maxLength": 64
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "The page's own `device_id`: what it does here is offered to it for the undo",
+              "title": "X-Device-Id"
+            },
+            "description": "The page's own `device_id`: what it does here is offered to it for the undo"
           }
         ],
         "requestBody": {
@@ -14077,6 +14174,25 @@
               "maxLength": 120,
               "title": "Item Id"
             }
+          },
+          {
+            "name": "x-device-id",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string",
+                  "maxLength": 64
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "The page's own `device_id`: what it does here is offered to it for the undo",
+              "title": "X-Device-Id"
+            },
+            "description": "The page's own `device_id`: what it does here is offered to it for the undo"
           }
         ],
         "responses": {
@@ -14136,6 +14252,25 @@
               "maxLength": 120,
               "title": "Item Id"
             }
+          },
+          {
+            "name": "x-device-id",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string",
+                  "maxLength": 64
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "The page's own `device_id`: what it does here is offered to it for the undo",
+              "title": "X-Device-Id"
+            },
+            "description": "The page's own `device_id`: what it does here is offered to it for the undo"
           }
         ],
         "requestBody": {
@@ -14205,6 +14340,25 @@
               "maxLength": 120,
               "title": "Item Id"
             }
+          },
+          {
+            "name": "x-device-id",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string",
+                  "maxLength": 64
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "The page's own `device_id`: what it does here is offered to it for the undo",
+              "title": "X-Device-Id"
+            },
+            "description": "The page's own `device_id`: what it does here is offered to it for the undo"
           }
         ],
         "responses": {
@@ -14249,15 +14403,41 @@
         "summary": "Change Review Items",
         "description": "Answer, accept or discard several cards: all or none, one undo step.",
         "operationId": "change_review_items_api_v1_review_batch_post",
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "x-device-id",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string",
+                  "maxLength": 64
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "The page's own `device_id`: what it does here is offered to it for the undo",
+              "title": "X-Device-Id"
+            },
+            "description": "The page's own `device_id`: what it does here is offered to it for the undo"
+          }
+        ],
         "requestBody": {
+          "required": true,
           "content": {
             "application/json": {
               "schema": {
                 "$ref": "#/components/schemas/ReviewBatch"
               }
             }
-          },
-          "required": true
+          }
         },
         "responses": {
           "200": {
@@ -14290,12 +14470,7 @@
               }
             }
           }
-        },
-        "security": [
-          {
-            "HTTPBearer": []
-          }
-        ]
+        }
       }
     },
     "/api/v1/review/frames": {
@@ -14322,6 +14497,25 @@
               "title": "Completed"
             },
             "description": "Has to be true: only those of answered questions can be deleted"
+          },
+          {
+            "name": "x-device-id",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string",
+                  "maxLength": 64
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "The page's own `device_id`: what it does here is offered to it for the undo",
+              "title": "X-Device-Id"
+            },
+            "description": "The page's own `device_id`: what it does here is offered to it for the undo"
           }
         ],
         "responses": {
@@ -14366,15 +14560,41 @@
         "summary": "Undo Review",
         "description": "Take back an answer, a skip or a discard; with an `id` any step, as `/scan/session/undo` does.",
         "operationId": "undo_review_api_v1_review_undo_post",
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "x-device-id",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string",
+                  "maxLength": 64
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "The page's own `device_id`: what it does here is offered to it for the undo",
+              "title": "X-Device-Id"
+            },
+            "description": "The page's own `device_id`: what it does here is offered to it for the undo"
+          }
+        ],
         "requestBody": {
+          "required": true,
           "content": {
             "application/json": {
               "schema": {
                 "$ref": "#/components/schemas/src__api__models_scan__ScanUndoRequest"
               }
             }
-          },
-          "required": true
+          }
         },
         "responses": {
           "200": {
@@ -14407,12 +14627,7 @@
               }
             }
           }
-        },
-        "security": [
-          {
-            "HTTPBearer": []
-          }
-        ]
+        }
       }
     },
     "/api/v1/scan/session": {
@@ -14447,6 +14662,25 @@
               "title": "Device Id"
             },
             "description": "The page's own `device_id`, to know whether it holds the camera"
+          },
+          {
+            "name": "x-device-id",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string",
+                  "maxLength": 64
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "The page's own `device_id`: what it does here is offered to it for the undo",
+              "title": "X-Device-Id"
+            },
+            "description": "The page's own `device_id`: what it does here is offered to it for the undo"
           }
         ],
         "responses": {
@@ -14513,6 +14747,25 @@
               "title": "Device Id"
             },
             "description": "The page's own `device_id`, to know whether it holds the camera"
+          },
+          {
+            "name": "x-device-id",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string",
+                  "maxLength": 64
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "The page's own `device_id`: what it does here is offered to it for the undo",
+              "title": "X-Device-Id"
+            },
+            "description": "The page's own `device_id`: what it does here is offered to it for the undo"
           }
         ],
         "requestBody": {
@@ -14570,6 +14823,27 @@
             "HTTPBearer": []
           }
         ],
+        "parameters": [
+          {
+            "name": "x-device-id",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string",
+                  "maxLength": 64
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "The page's own `device_id`: what it does here is offered to it for the undo",
+              "title": "X-Device-Id"
+            },
+            "description": "The page's own `device_id`: what it does here is offered to it for the undo"
+          }
+        ],
         "responses": {
           "200": {
             "description": "Successful Response",
@@ -14612,15 +14886,41 @@
         "summary": "Decide Older Cards",
         "description": "After a damaged session: take over what still stands on the older scan page and in its review queue, or leave it.",
         "operationId": "decide_older_cards_api_v1_scan_session_older_post",
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "x-device-id",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string",
+                  "maxLength": 64
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "The page's own `device_id`: what it does here is offered to it for the undo",
+              "title": "X-Device-Id"
+            },
+            "description": "The page's own `device_id`: what it does here is offered to it for the undo"
+          }
+        ],
         "requestBody": {
+          "required": true,
           "content": {
             "application/json": {
               "schema": {
                 "$ref": "#/components/schemas/OlderCards"
               }
             }
-          },
-          "required": true
+          }
         },
         "responses": {
           "200": {
@@ -14653,12 +14953,7 @@
               }
             }
           }
-        },
-        "security": [
-          {
-            "HTTPBearer": []
-          }
-        ]
+        }
       }
     },
     "/api/v1/scan/session/camera": {
@@ -14672,6 +14967,27 @@
         "security": [
           {
             "HTTPBearer": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "x-device-id",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string",
+                  "maxLength": 64
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "The page's own `device_id`: what it does here is offered to it for the undo",
+              "title": "X-Device-Id"
+            },
+            "description": "The page's own `device_id`: what it does here is offered to it for the undo"
           }
         ],
         "requestBody": {
@@ -14738,6 +15054,25 @@
               "type": "string",
               "title": "Device Id"
             }
+          },
+          {
+            "name": "x-device-id",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string",
+                  "maxLength": 64
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "The page's own `device_id`: what it does here is offered to it for the undo",
+              "title": "X-Device-Id"
+            },
+            "description": "The page's own `device_id`: what it does here is offered to it for the undo"
           }
         ],
         "responses": {
@@ -14775,15 +15110,41 @@
         "summary": "Save Session",
         "description": "Save the ready cards that were shown to a collection and take them off the list, as one step that can be undone as one.\n\n`409 session_changed` names the cards that are no longer as they were shown; then nothing is saved. Open questions\nstay. `503 operation_pending`: the save is certain or being checked and finishes by itself; the cards are locked\nuntil then, so nothing is counted twice.",
         "operationId": "save_session_api_v1_scan_session_commit_post",
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "x-device-id",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string",
+                  "maxLength": 64
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "The page's own `device_id`: what it does here is offered to it for the undo",
+              "title": "X-Device-Id"
+            },
+            "description": "The page's own `device_id`: what it does here is offered to it for the undo"
+          }
+        ],
         "requestBody": {
+          "required": true,
           "content": {
             "application/json": {
               "schema": {
                 "$ref": "#/components/schemas/ScanSaveRequest"
               }
             }
-          },
-          "required": true
+          }
         },
         "responses": {
           "200": {
@@ -14816,12 +15177,7 @@
               }
             }
           }
-        },
-        "security": [
-          {
-            "HTTPBearer": []
-          }
-        ]
+        }
       }
     },
     "/api/v1/scan/session/undo": {
@@ -14832,15 +15188,41 @@
         "summary": "Undo Session",
         "description": "Take back one step in the scan list. With an `id` also one made in Review. A save is undone with its\n`operation_id` instead.",
         "operationId": "undo_session_api_v1_scan_session_undo_post",
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "x-device-id",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string",
+                  "maxLength": 64
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "The page's own `device_id`: what it does here is offered to it for the undo",
+              "title": "X-Device-Id"
+            },
+            "description": "The page's own `device_id`: what it does here is offered to it for the undo"
+          }
+        ],
         "requestBody": {
+          "required": true,
           "content": {
             "application/json": {
               "schema": {
                 "$ref": "#/components/schemas/src__api__models_scan__ScanUndoRequest"
               }
             }
-          },
-          "required": true
+          }
         },
         "responses": {
           "200": {
@@ -14873,12 +15255,7 @@
               }
             }
           }
-        },
-        "security": [
-          {
-            "HTTPBearer": []
-          }
-        ]
+        }
       }
     },
     "/api/v1/scan/session/export": {
@@ -14889,6 +15266,32 @@
         "summary": "Export Session",
         "description": "The unsaved cards as a JSON file.",
         "operationId": "export_session_api_v1_scan_session_export_get",
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "x-device-id",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string",
+                  "maxLength": 64
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "The page's own `device_id`: what it does here is offered to it for the undo",
+              "title": "X-Device-Id"
+            },
+            "description": "The page's own `device_id`: what it does here is offered to it for the undo"
+          }
+        ],
         "responses": {
           "200": {
             "description": "Successful Response",
@@ -14920,12 +15323,7 @@
               }
             }
           }
-        },
-        "security": [
-          {
-            "HTTPBearer": []
-          }
-        ]
+        }
       }
     },
     "/api/v1/scan/captures": {
@@ -14936,31 +15334,32 @@
         "summary": "Send Capture",
         "description": "Take in one camera picture. `accepted` means it is stored and will be read; what it showed follows as the events\n`item.changed` and `capture.done`. Sending the same `capture_id` again changes nothing.",
         "operationId": "send_capture_api_v1_scan_captures_post",
-        "requestBody": {
-          "content": {
-            "multipart/form-data": {
-              "schema": {
-                "properties": {
-                  "frame": {
-                    "type": "string",
-                    "format": "binary",
-                    "description": "JPEG, PNG or WebP, at most 10 MB"
-                  },
-                  "meta": {
-                    "type": "string",
-                    "description": "JSON: `CaptureMeta`"
-                  }
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "x-device-id",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string",
+                  "maxLength": 64
                 },
-                "type": "object",
-                "required": [
-                  "frame",
-                  "meta"
-                ]
-              }
-            }
-          },
-          "required": true
-        },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "The page's own `device_id`: what it does here is offered to it for the undo",
+              "title": "X-Device-Id"
+            },
+            "description": "The page's own `device_id`: what it does here is offered to it for the undo"
+          }
+        ],
         "responses": {
           "202": {
             "description": "Successful Response",
@@ -14993,11 +15392,31 @@
             }
           }
         },
-        "security": [
-          {
-            "HTTPBearer": []
+        "requestBody": {
+          "required": true,
+          "content": {
+            "multipart/form-data": {
+              "schema": {
+                "type": "object",
+                "required": [
+                  "frame",
+                  "meta"
+                ],
+                "properties": {
+                  "frame": {
+                    "type": "string",
+                    "format": "binary",
+                    "description": "JPEG, PNG or WebP, at most 10 MB"
+                  },
+                  "meta": {
+                    "type": "string",
+                    "description": "JSON: `CaptureMeta`"
+                  }
+                }
+              }
+            }
           }
-        ]
+        }
       }
     },
     "/api/v1/scan/captures/{capture_id}": {
@@ -15023,6 +15442,25 @@
               "pattern": "^[A-Za-z0-9_.:-]{1,128}$",
               "title": "Capture Id"
             }
+          },
+          {
+            "name": "x-device-id",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string",
+                  "maxLength": 64
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "The page's own `device_id`: what it does here is offered to it for the undo",
+              "title": "X-Device-Id"
+            },
+            "description": "The page's own `device_id`: what it does here is offered to it for the undo"
           }
         ],
         "responses": {
@@ -15080,6 +15518,25 @@
               "pattern": "^[A-Za-z0-9_.:-]{1,128}$",
               "title": "Capture Id"
             }
+          },
+          {
+            "name": "x-device-id",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string",
+                  "maxLength": 64
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "The page's own `device_id`: what it does here is offered to it for the undo",
+              "title": "X-Device-Id"
+            },
+            "description": "The page's own `device_id`: what it does here is offered to it for the undo"
           }
         ],
         "requestBody": {
@@ -15149,6 +15606,25 @@
               "pattern": "^[A-Za-z0-9_.:-]{1,128}$",
               "title": "Capture Id"
             }
+          },
+          {
+            "name": "x-device-id",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string",
+                  "maxLength": 64
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "The page's own `device_id`: what it does here is offered to it for the undo",
+              "title": "X-Device-Id"
+            },
+            "description": "The page's own `device_id`: what it does here is offered to it for the undo"
           }
         ],
         "responses": {
@@ -15289,6 +15765,25 @@
               "default": 0,
               "title": "Offset"
             }
+          },
+          {
+            "name": "x-device-id",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string",
+                  "maxLength": 64
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "The page's own `device_id`: what it does here is offered to it for the undo",
+              "title": "X-Device-Id"
+            },
+            "description": "The page's own `device_id`: what it does here is offered to it for the undo"
           }
         ],
         "responses": {
@@ -15348,6 +15843,25 @@
               "exclusiveMinimum": 0,
               "title": "Card Id"
             }
+          },
+          {
+            "name": "x-device-id",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string",
+                  "maxLength": 64
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "The page's own `device_id`: what it does here is offered to it for the undo",
+              "title": "X-Device-Id"
+            },
+            "description": "The page's own `device_id`: what it does here is offered to it for the undo"
           }
         ],
         "responses": {
@@ -15407,6 +15921,25 @@
               "maxLength": 120,
               "title": "Item Id"
             }
+          },
+          {
+            "name": "x-device-id",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string",
+                  "maxLength": 64
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "The page's own `device_id`: what it does here is offered to it for the undo",
+              "title": "X-Device-Id"
+            },
+            "description": "The page's own `device_id`: what it does here is offered to it for the undo"
           }
         ],
         "requestBody": {
@@ -15461,15 +15994,41 @@
         "summary": "Change Items",
         "description": "Change or remove several cards: all or none, and one undo step.",
         "operationId": "change_items_api_v1_scan_items_batch_post",
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "x-device-id",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string",
+                  "maxLength": 64
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "The page's own `device_id`: what it does here is offered to it for the undo",
+              "title": "X-Device-Id"
+            },
+            "description": "The page's own `device_id`: what it does here is offered to it for the undo"
+          }
+        ],
         "requestBody": {
+          "required": true,
           "content": {
             "application/json": {
               "schema": {
                 "$ref": "#/components/schemas/ScanItemsBatch"
               }
             }
-          },
-          "required": true
+          }
         },
         "responses": {
           "200": {
@@ -15502,12 +16061,7 @@
               }
             }
           }
-        },
-        "security": [
-          {
-            "HTTPBearer": []
-          }
-        ]
+        }
       }
     },
     "/api/v1/scan/items/{item_id}/copy": {
@@ -15533,6 +16087,25 @@
               "maxLength": 120,
               "title": "Item Id"
             }
+          },
+          {
+            "name": "x-device-id",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string",
+                  "maxLength": 64
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "The page's own `device_id`: what it does here is offered to it for the undo",
+              "title": "X-Device-Id"
+            },
+            "description": "The page's own `device_id`: what it does here is offered to it for the undo"
           }
         ],
         "responses": {
@@ -15606,6 +16179,25 @@
               "default": "camera",
               "title": "View"
             }
+          },
+          {
+            "name": "x-device-id",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string",
+                  "maxLength": 64
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "The page's own `device_id`: what it does here is offered to it for the undo",
+              "title": "X-Device-Id"
+            },
+            "description": "The page's own `device_id`: what it does here is offered to it for the undo"
           }
         ],
         "responses": {
@@ -31376,6 +31968,12 @@
             "description": "The person says: this printing exists, the catalog lacks it",
             "default": false
           },
+          "edition_for_all": {
+            "type": "boolean",
+            "title": "Edition For All",
+            "description": "`first_edition` is the answer for the other cards of the session too, as `same_for_all.first_edition`. One undo step",
+            "default": false
+          },
           "revision": {
             "type": "integer",
             "title": "Revision",
@@ -31582,6 +32180,12 @@
             "type": "boolean",
             "title": "Not In Catalog",
             "description": "The person says: this printing exists, the catalog lacks it",
+            "default": false
+          },
+          "edition_for_all": {
+            "type": "boolean",
+            "title": "Edition For All",
+            "description": "`first_edition` is the answer for the other cards of the session too, as `same_for_all.first_edition`. One undo step",
             "default": false
           }
         },
@@ -31903,6 +32507,22 @@
             "title": "Open",
             "description": "Everything that is not certain"
           },
+          "for_all": {
+            "items": {
+              "type": "string",
+              "enum": [
+                "card",
+                "printing",
+                "rarity",
+                "artwork",
+                "language",
+                "edition"
+              ]
+            },
+            "type": "array",
+            "title": "For All",
+            "description": "Certain, but not read on this card: said about all of them"
+          },
           "derived": {
             "items": {
               "type": "string",
@@ -32132,6 +32752,7 @@
           "quantity",
           "question",
           "open",
+          "for_all",
           "derived",
           "evidence",
           "new_printing",
@@ -32473,6 +33094,22 @@
             "title": "Open",
             "description": "Everything that is not certain"
           },
+          "for_all": {
+            "items": {
+              "type": "string",
+              "enum": [
+                "card",
+                "printing",
+                "rarity",
+                "artwork",
+                "language",
+                "edition"
+              ]
+            },
+            "type": "array",
+            "title": "For All",
+            "description": "Certain, but not read on this card: said about all of them"
+          },
           "derived": {
             "items": {
               "type": "string",
@@ -32681,6 +33318,7 @@
           "quantity",
           "question",
           "open",
+          "for_all",
           "derived",
           "evidence",
           "new_printing",
@@ -34603,6 +35241,22 @@
             "title": "Open",
             "description": "Everything that is not certain"
           },
+          "for_all": {
+            "items": {
+              "type": "string",
+              "enum": [
+                "card",
+                "printing",
+                "rarity",
+                "artwork",
+                "language",
+                "edition"
+              ]
+            },
+            "type": "array",
+            "title": "For All",
+            "description": "Certain, but not read on this card: said about all of them"
+          },
           "derived": {
             "items": {
               "type": "string",
@@ -34755,6 +35409,7 @@
           "quantity",
           "question",
           "open",
+          "for_all",
           "derived",
           "evidence",
           "new_printing",
@@ -35115,12 +35770,18 @@
             ],
             "title": "First Edition",
             "description": "null: off"
+          },
+          "mixed_editions": {
+            "type": "boolean",
+            "title": "Mixed Editions",
+            "description": "Both occur: every card is asked about on its own"
           }
         },
         "type": "object",
         "required": [
           "language",
-          "first_edition"
+          "first_edition",
+          "mixed_editions"
         ],
         "title": "ScanSameForAll",
         "description": "Said by the owner about every card of this session. Fills only what the scanner could not read; a card on which\nit saw something else becomes a question. Off again when the list was saved or cleared."
@@ -35148,6 +35809,18 @@
               }
             ],
             "title": "First Edition"
+          },
+          "mixed_editions": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Mixed Editions",
+            "description": "Ends an answer for all, and that ends this"
           }
         },
         "additionalProperties": false,
@@ -35435,7 +36108,7 @@
             },
             "type": "array",
             "title": "Undo",
-            "description": "Latest first"
+            "description": "Latest first. With `device_id` only what this device did"
           },
           "asks_about_older": {
             "type": "boolean",
@@ -35668,6 +36341,18 @@
           "summary": {
             "type": "string",
             "title": "Summary"
+          },
+          "operation_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Operation Id",
+            "description": "It is a save: undo this operation instead"
           },
           "possible": {
             "type": "boolean",

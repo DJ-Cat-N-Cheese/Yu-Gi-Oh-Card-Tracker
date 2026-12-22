@@ -21,8 +21,8 @@ from typing import Any, Callable, Dict, List, Mapping, Optional, Sequence, Tuple
 from src.core.utils import language_of_code
 from src.services.review_catalog import recommended_edition, recommended_index, review_options
 from src.services.review_queue import ReviewItem, ReviewQueueService, has_unresolved_rarity_or_printing
-from src.services.scan_printings import Printing, Printings, code_of
-from src.services.scan_session import OF_ONE_SAVE, PARTS, ScanItem, ScanSession, SessionError, summary_of
+from src.services.scan_printings import Printing, Printings, code_of, printed_code
+from src.services.scan_session import OF_ONE_SAVE, PARTS, ScanItem, ScanSession, SessionError, edition_words, summary_of
 from src.services.scanner.finish_evidence import concrete_rarity
 
 MAX_CHOICES = 60
@@ -51,6 +51,7 @@ class Answer:
     storage_given: bool = False  # tells "no storage" from "nothing said"
     quantity: Optional[int] = None
     not_in_catalog: bool = False
+    edition_for_all: bool = False  # the edition is the answer for the other cards of the session too
 
 
 def status_of(item: ScanItem) -> Optional[str]:
@@ -184,7 +185,7 @@ class ReviewDesk:
         with self.session.lock:
             items = self._pending(item_ids, seen)
             planned = [(item, self._complete(item, answer, several=len(items) > 1)) for item in items]
-            return self._store(planned, answer.quantity)
+            return self._store(planned, answer.quantity, answer.first_edition if answer.edition_for_all else None)
 
     def accept_safe(self, item_ids: Optional[Sequence[str]], min_confidence: float, seen: Optional[Mapping[str, int]] = None) -> List[ScanItem]:
         with self.session.lock:
@@ -208,17 +209,25 @@ class ReviewDesk:
                                    current={"id": item.id, "revision": item.revision, "state": item.state})
         return self.session.open_items(item_ids, seen)
 
-    def _store(self, planned: List[Tuple[ScanItem, Dict[str, Any]]], quantity: Optional[int]) -> List[ScanItem]:
+    def _store(self, planned: List[Tuple[ScanItem, Dict[str, Any]]], quantity: Optional[int], for_all: Optional[bool] = None) -> List[ScanItem]:
+        """``for_all``: the edition that also counts for the other cards. One press is one step, so one undo takes back both."""
         items, done = [item for item, _ in planned], []
-        with self.session.change(summary_of("Answered", [item.model_copy(update=fields) for item, fields in planned]), undo="review") as draft:
+        own = {item.id for item in items}
+        others = {} if for_all is None else {i: fields for i, fields in self.session.edition_said(for_all).items() if i not in own}
+        summary = summary_of("Answered", [item.model_copy(update=fields) for item, fields in planned])
+        if for_all is not None and others:
+            summary += f", {edition_words(for_all, len(others))} more".replace("cards more", "more cards").replace("card more", "more card")
+        with self.session.change(summary, undo="review") as draft:
+            if for_all is not None:
+                self.session.say_edition(draft, for_all, others)
             for item, fields in planned:
-                fields = {**fields, "state": "ready", "certain": PARTS, "question": item.question, "skipped": False, "edited": True}
+                fields = {**fields, "state": "ready", "certain": PARTS, "question": item.question, "skipped": False, "edited": True, "for_all": ()}
                 answered = draft.change(item, **fields, quantity=1)
                 done.append(answered)
                 extra = answered.model_dump(exclude={"id", "order", "revision", "created_at", "changed_at", "position", *OF_ONE_SAVE})
                 for _ in range((quantity or item.quantity) - 1):  # each physical card is an item of its own
                     done.append(draft.add(uuid.uuid4().hex, **{**extra, "source": "copy", "copy_of": item.id, "position": draft.next_position()}))
-        self.session.done_with(item.id for item in items)
+        self.session.done_with([*own, *(i for i, fields in others.items() if fields.get("state") == "ready")])
         return done
 
     def _complete(self, item: ScanItem, answer: Answer, *, several: bool) -> Dict[str, Any]:
@@ -306,7 +315,11 @@ class ReviewDesk:
         if not answer.not_in_catalog:
             raise SessionError("printing_unknown", "The catalog does not have this printing. Choose another one, or say that it is missing there.",
                                status=422, field="printing", current={"item_id": item.id})
-        return Printing(full["card"], name, full["printing"], full["rarity"], source="said")
+        code = printed_code(full["printing"])
+        if code is None:  # it would stay in the collection and in the catalog like that, and never fit the real printing
+            raise SessionError("set_code_unclear", "Enter the set code as it is printed, for example LOB-EN001.", status=422, field="set_code",
+                               current={"item_id": item.id})
+        return Printing(full["card"], name, code, full["rarity"], source="said")
 
     def _check_older_rules(self, item: ScanItem, full: Dict[str, Any], printing: Printing, several: bool) -> None:
         """Questions of the older scanner keep its rules (``review_queue``), which know its evidence."""

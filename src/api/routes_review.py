@@ -10,12 +10,12 @@ from src.api import common
 from src.api import models_review as m
 from src.api.common import _io_bound, make_router
 from src.api.models_scan import PossiblePrinting, ScanUndone, ScanUndoRequest
-from src.api.routes_scan_session import PICTURE, answers, item_out, one_step, picture_response
+from src.api.routes_scan_session import PICTURE, answers, item_out, of_device, one_step, picture_response
 from src.services import scanning
 from src.services.review_desk import Answer, status_of
 from src.services.scan_session import ScanItem, SessionError
 
-router = make_router("review")
+router = make_router("review", of_device)
 ITEM_ID = Path(..., max_length=120)
 ASKS = {
     "card": "Which card is this?", "printing": "Which set code is printed on it?", "rarity": "Which rarity is it?",

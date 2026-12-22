@@ -64,6 +64,7 @@ class ReviewAnswer(Strict):
     condition: Optional[Condition] = None
     storage: Optional[Place] = None
     not_in_catalog: bool = Field(False, description="The person says: this printing exists, the catalog lacks it")
+    edition_for_all: bool = Field(False, description="`first_edition` is the answer for the other cards of the session too, as `same_for_all.first_edition`. One undo step")
 
     _language = field_validator("language")(classmethod(lambda cls, value: check_language(value)))
 
@@ -71,6 +72,8 @@ class ReviewAnswer(Strict):
     def _one_way(self) -> "ReviewAnswer":
         if self.choice_id and any((self.card_id, self.set_code, self.rarity, self.variant_id, self.not_in_catalog)):
             raise ValueError("send either choice_id, with image_id if the choice names no artwork, or the parts of a printing")
+        if self.edition_for_all and self.first_edition is None:
+            raise ValueError("edition_for_all needs first_edition")
         return self
 
 

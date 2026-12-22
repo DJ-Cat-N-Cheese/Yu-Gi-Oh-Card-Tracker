@@ -42,6 +42,21 @@ def code_of(text: Optional[str]) -> str:
     return (text or "").strip().upper()
 
 
+_PRINTED = re.compile(r"[A-Z0-9]{2,6}-(?=[A-Z0-9]*\d)[A-Z]{0,4}\d{1,4}[A-Z]?")
+_JOINED = re.compile(r"([A-Z0-9]*?[A-Z][A-Z0-9]*?)((?:AE|DE|EN|ES|FR|IT|JP|KR|PT|SC|SP|TC)\d{3,4}[A-Z]?)|([A-Z]{2,3})(\d{3}[A-Z]?)")
+
+
+def printed_code(typed: Optional[str]) -> Optional[str]:
+    """A set code the catalog does not have, written as on a card: ``ds99 en007`` and ``DS99EN007`` are DS99-EN007. ``None``:
+    it is not clear where the set ends, or it is no set code."""
+    code = re.sub(r"[\s\u2010-\u2015\u2212_-]+", "-", (typed or "").strip().upper())
+    code = re.sub(r"^([A-Z0-9]+-[A-Z]{1,2})-(?=\d)", r"\1", code)
+    if "-" not in code:
+        parts = _JOINED.fullmatch(code)
+        code = f"{parts[1] or parts[3]}-{parts[2] or parts[4]}" if parts else code
+    return code if _PRINTED.fullmatch(code) else None
+
+
 def _letters(text: Optional[str]) -> str:
     return re.sub(r"[^A-Z0-9]", "", (text or "").upper())
 

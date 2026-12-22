@@ -8305,6 +8305,12 @@ export interface components {
              */
             not_in_catalog: boolean;
             /**
+             * Edition For All
+             * @description `first_edition` is the answer for the other cards of the session too, as `same_for_all.first_edition`. One undo step
+             * @default false
+             */
+            edition_for_all: boolean;
+            /**
              * Revision
              * @description The one you saw; `409 item_changed` if a further picture changed the card since
              */
@@ -8370,6 +8376,12 @@ export interface components {
              * @default false
              */
             not_in_catalog: boolean;
+            /**
+             * Edition For All
+             * @description `first_edition` is the answer for the other cards of the session too, as `same_for_all.first_edition`. One undo step
+             * @default false
+             */
+            edition_for_all: boolean;
         };
         /** ReviewAnswered */
         ReviewAnswered: {
@@ -8481,6 +8493,11 @@ export interface components {
              * @description Everything that is not certain
              */
             open: ("card" | "printing" | "rarity" | "artwork" | "language" | "edition")[];
+            /**
+             * For All
+             * @description Certain, but not read on this card: said about all of them
+             */
+            for_all: ("card" | "printing" | "rarity" | "artwork" | "language" | "edition")[];
             /**
              * Derived
              * @description Certain, but not read: it follows from the rest, for example English from a set code without a region
@@ -8677,6 +8694,11 @@ export interface components {
              * @description Everything that is not certain
              */
             open: ("card" | "printing" | "rarity" | "artwork" | "language" | "edition")[];
+            /**
+             * For All
+             * @description Certain, but not read on this card: said about all of them
+             */
+            for_all: ("card" | "printing" | "rarity" | "artwork" | "language" | "edition")[];
             /**
              * Derived
              * @description Certain, but not read: it follows from the rest, for example English from a set code without a region
@@ -9397,6 +9419,11 @@ export interface components {
              */
             open: ("card" | "printing" | "rarity" | "artwork" | "language" | "edition")[];
             /**
+             * For All
+             * @description Certain, but not read on this card: said about all of them
+             */
+            for_all: ("card" | "printing" | "rarity" | "artwork" | "language" | "edition")[];
+            /**
              * Derived
              * @description Certain, but not read: it follows from the rest, for example English from a set code without a region
              */
@@ -9585,6 +9612,11 @@ export interface components {
              * @description null: off
              */
             first_edition: boolean | null;
+            /**
+             * Mixed Editions
+             * @description Both occur: every card is asked about on its own
+             */
+            mixed_editions: boolean;
         };
         /**
          * ScanSameForAllChange
@@ -9595,6 +9627,11 @@ export interface components {
             language?: string | null;
             /** First Edition */
             first_edition?: boolean | null;
+            /**
+             * Mixed Editions
+             * @description Ends an answer for all, and that ends this
+             */
+            mixed_editions?: boolean | null;
         };
         /** ScanSaveRequest */
         ScanSaveRequest: {
@@ -9686,7 +9723,7 @@ export interface components {
             can_save: boolean;
             /**
              * Undo
-             * @description Latest first
+             * @description Latest first. With `device_id` only what this device did
              */
             undo: components["schemas"]["ScanUndoStep"][];
             /**
@@ -9777,6 +9814,11 @@ export interface components {
             scope: "scan" | "review";
             /** Summary */
             summary: string;
+            /**
+             * Operation Id
+             * @description It is a save: undo this operation instead
+             */
+            operation_id?: string | null;
             /** Possible */
             possible: boolean;
             /**
@@ -18286,7 +18328,10 @@ export interface operations {
                 limit?: number;
                 offset?: number;
             };
-            header?: never;
+            header?: {
+                /** @description The page's own `device_id`: what it does here is offered to it for the undo */
+                "x-device-id"?: string | null;
+            };
             path?: never;
             cookie?: never;
         };
@@ -18324,7 +18369,10 @@ export interface operations {
     list_review_groups_api_v1_review_groups_get: {
         parameters: {
             query?: never;
-            header?: never;
+            header?: {
+                /** @description The page's own `device_id`: what it does here is offered to it for the undo */
+                "x-device-id"?: string | null;
+            };
             path?: never;
             cookie?: never;
         };
@@ -18362,7 +18410,10 @@ export interface operations {
     get_review_item_api_v1_review_items__item_id__get: {
         parameters: {
             query?: never;
-            header?: never;
+            header?: {
+                /** @description The page's own `device_id`: what it does here is offered to it for the undo */
+                "x-device-id"?: string | null;
+            };
             path: {
                 item_id: string;
             };
@@ -18402,7 +18453,10 @@ export interface operations {
     get_review_frame_api_v1_review_items__item_id__frame_get: {
         parameters: {
             query?: never;
-            header?: never;
+            header?: {
+                /** @description The page's own `device_id`: what it does here is offered to it for the undo */
+                "x-device-id"?: string | null;
+            };
             path: {
                 item_id: string;
             };
@@ -18442,7 +18496,10 @@ export interface operations {
     resolve_review_item_api_v1_review_items__item_id__resolve_post: {
         parameters: {
             query?: never;
-            header?: never;
+            header?: {
+                /** @description The page's own `device_id`: what it does here is offered to it for the undo */
+                "x-device-id"?: string | null;
+            };
             path: {
                 item_id: string;
             };
@@ -18486,7 +18543,10 @@ export interface operations {
     skip_review_item_api_v1_review_items__item_id__skip_post: {
         parameters: {
             query?: never;
-            header?: never;
+            header?: {
+                /** @description The page's own `device_id`: what it does here is offered to it for the undo */
+                "x-device-id"?: string | null;
+            };
             path: {
                 item_id: string;
             };
@@ -18526,7 +18586,10 @@ export interface operations {
     discard_review_item_api_v1_review_items__item_id__discard_post: {
         parameters: {
             query?: never;
-            header?: never;
+            header?: {
+                /** @description The page's own `device_id`: what it does here is offered to it for the undo */
+                "x-device-id"?: string | null;
+            };
             path: {
                 item_id: string;
             };
@@ -18570,7 +18633,10 @@ export interface operations {
     reopen_review_item_api_v1_review_items__item_id__reopen_post: {
         parameters: {
             query?: never;
-            header?: never;
+            header?: {
+                /** @description The page's own `device_id`: what it does here is offered to it for the undo */
+                "x-device-id"?: string | null;
+            };
             path: {
                 item_id: string;
             };
@@ -18610,7 +18676,10 @@ export interface operations {
     change_review_items_api_v1_review_batch_post: {
         parameters: {
             query?: never;
-            header?: never;
+            header?: {
+                /** @description The page's own `device_id`: what it does here is offered to it for the undo */
+                "x-device-id"?: string | null;
+            };
             path?: never;
             cookie?: never;
         };
@@ -18655,7 +18724,10 @@ export interface operations {
                 /** @description Has to be true: only those of answered questions can be deleted */
                 completed: boolean;
             };
-            header?: never;
+            header?: {
+                /** @description The page's own `device_id`: what it does here is offered to it for the undo */
+                "x-device-id"?: string | null;
+            };
             path?: never;
             cookie?: never;
         };
@@ -18693,7 +18765,10 @@ export interface operations {
     undo_review_api_v1_review_undo_post: {
         parameters: {
             query?: never;
-            header?: never;
+            header?: {
+                /** @description The page's own `device_id`: what it does here is offered to it for the undo */
+                "x-device-id"?: string | null;
+            };
             path?: never;
             cookie?: never;
         };
@@ -18738,7 +18813,10 @@ export interface operations {
                 /** @description The page's own `device_id`, to know whether it holds the camera */
                 device_id?: string | null;
             };
-            header?: never;
+            header?: {
+                /** @description The page's own `device_id`: what it does here is offered to it for the undo */
+                "x-device-id"?: string | null;
+            };
             path?: never;
             cookie?: never;
         };
@@ -18776,7 +18854,10 @@ export interface operations {
     clear_session_api_v1_scan_session_delete: {
         parameters: {
             query?: never;
-            header?: never;
+            header?: {
+                /** @description The page's own `device_id`: what it does here is offered to it for the undo */
+                "x-device-id"?: string | null;
+            };
             path?: never;
             cookie?: never;
         };
@@ -18817,7 +18898,10 @@ export interface operations {
                 /** @description The page's own `device_id`, to know whether it holds the camera */
                 device_id?: string | null;
             };
-            header?: never;
+            header?: {
+                /** @description The page's own `device_id`: what it does here is offered to it for the undo */
+                "x-device-id"?: string | null;
+            };
             path?: never;
             cookie?: never;
         };
@@ -18859,7 +18943,10 @@ export interface operations {
     decide_older_cards_api_v1_scan_session_older_post: {
         parameters: {
             query?: never;
-            header?: never;
+            header?: {
+                /** @description The page's own `device_id`: what it does here is offered to it for the undo */
+                "x-device-id"?: string | null;
+            };
             path?: never;
             cookie?: never;
         };
@@ -18901,7 +18988,10 @@ export interface operations {
     take_camera_api_v1_scan_session_camera_post: {
         parameters: {
             query?: never;
-            header?: never;
+            header?: {
+                /** @description The page's own `device_id`: what it does here is offered to it for the undo */
+                "x-device-id"?: string | null;
+            };
             path?: never;
             cookie?: never;
         };
@@ -18945,7 +19035,10 @@ export interface operations {
             query: {
                 device_id: string;
             };
-            header?: never;
+            header?: {
+                /** @description The page's own `device_id`: what it does here is offered to it for the undo */
+                "x-device-id"?: string | null;
+            };
             path?: never;
             cookie?: never;
         };
@@ -18981,7 +19074,10 @@ export interface operations {
     save_session_api_v1_scan_session_commit_post: {
         parameters: {
             query?: never;
-            header?: never;
+            header?: {
+                /** @description The page's own `device_id`: what it does here is offered to it for the undo */
+                "x-device-id"?: string | null;
+            };
             path?: never;
             cookie?: never;
         };
@@ -19023,7 +19119,10 @@ export interface operations {
     undo_session_api_v1_scan_session_undo_post: {
         parameters: {
             query?: never;
-            header?: never;
+            header?: {
+                /** @description The page's own `device_id`: what it does here is offered to it for the undo */
+                "x-device-id"?: string | null;
+            };
             path?: never;
             cookie?: never;
         };
@@ -19065,7 +19164,10 @@ export interface operations {
     export_session_api_v1_scan_session_export_get: {
         parameters: {
             query?: never;
-            header?: never;
+            header?: {
+                /** @description The page's own `device_id`: what it does here is offered to it for the undo */
+                "x-device-id"?: string | null;
+            };
             path?: never;
             cookie?: never;
         };
@@ -19103,7 +19205,10 @@ export interface operations {
     send_capture_api_v1_scan_captures_post: {
         parameters: {
             query?: never;
-            header?: never;
+            header?: {
+                /** @description The page's own `device_id`: what it does here is offered to it for the undo */
+                "x-device-id"?: string | null;
+            };
             path?: never;
             cookie?: never;
         };
@@ -19153,7 +19258,10 @@ export interface operations {
     get_capture_api_v1_scan_captures__capture_id__get: {
         parameters: {
             query?: never;
-            header?: never;
+            header?: {
+                /** @description The page's own `device_id`: what it does here is offered to it for the undo */
+                "x-device-id"?: string | null;
+            };
             path: {
                 capture_id: string;
             };
@@ -19193,7 +19301,10 @@ export interface operations {
     decide_capture_api_v1_scan_captures__capture_id__post: {
         parameters: {
             query?: never;
-            header?: never;
+            header?: {
+                /** @description The page's own `device_id`: what it does here is offered to it for the undo */
+                "x-device-id"?: string | null;
+            };
             path: {
                 capture_id: string;
             };
@@ -19237,7 +19348,10 @@ export interface operations {
     get_capture_picture_api_v1_scan_captures__capture_id__picture_get: {
         parameters: {
             query?: never;
-            header?: never;
+            header?: {
+                /** @description The page's own `device_id`: what it does here is offered to it for the undo */
+                "x-device-id"?: string | null;
+            };
             path: {
                 capture_id: string;
             };
@@ -19286,7 +19400,10 @@ export interface operations {
                 limit?: number;
                 offset?: number;
             };
-            header?: never;
+            header?: {
+                /** @description The page's own `device_id`: what it does here is offered to it for the undo */
+                "x-device-id"?: string | null;
+            };
             path?: never;
             cookie?: never;
         };
@@ -19326,7 +19443,10 @@ export interface operations {
             query: {
                 card_id: number;
             };
-            header?: never;
+            header?: {
+                /** @description The page's own `device_id`: what it does here is offered to it for the undo */
+                "x-device-id"?: string | null;
+            };
             path?: never;
             cookie?: never;
         };
@@ -19364,7 +19484,10 @@ export interface operations {
     change_item_api_v1_scan_items__item_id__patch: {
         parameters: {
             query?: never;
-            header?: never;
+            header?: {
+                /** @description The page's own `device_id`: what it does here is offered to it for the undo */
+                "x-device-id"?: string | null;
+            };
             path: {
                 item_id: string;
             };
@@ -19408,7 +19531,10 @@ export interface operations {
     change_items_api_v1_scan_items_batch_post: {
         parameters: {
             query?: never;
-            header?: never;
+            header?: {
+                /** @description The page's own `device_id`: what it does here is offered to it for the undo */
+                "x-device-id"?: string | null;
+            };
             path?: never;
             cookie?: never;
         };
@@ -19450,7 +19576,10 @@ export interface operations {
     copy_item_api_v1_scan_items__item_id__copy_post: {
         parameters: {
             query?: never;
-            header?: never;
+            header?: {
+                /** @description The page's own `device_id`: what it does here is offered to it for the undo */
+                "x-device-id"?: string | null;
+            };
             path: {
                 item_id: string;
             };
@@ -19492,7 +19621,10 @@ export interface operations {
             query?: {
                 view?: "camera" | "card";
             };
-            header?: never;
+            header?: {
+                /** @description The page's own `device_id`: what it does here is offered to it for the undo */
+                "x-device-id"?: string | null;
+            };
             path: {
                 item_id: string;
             };

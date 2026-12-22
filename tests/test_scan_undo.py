@@ -40,10 +40,10 @@ class Checked:
 
     def do(self, work: Any) -> None:
         """A step, whose cards the model compares before and after."""
-        known, before = {e["id"] for e in self.session.undo_list(limit=999)}, self.cards()
+        known, before = {e["id"] for e in self.session.undo_list(limit=999) if not e["operation_id"]}, self.cards()
         work()
         after = self.cards()
-        added = [e["id"] for e in self.session.undo_list(limit=999) if e["id"] not in known]
+        added = [e["id"] for e in self.session.undo_list(limit=999) if e["id"] not in known and not e["operation_id"]]
         changed = {i: (before.get(i), after.get(i)) for i in {**before, **after} if before.get(i) != after.get(i)
                    and (before.get(i) or [""])[0] != "saved"}  # clearing the list of a saved card is no step
         if changed:
@@ -119,7 +119,7 @@ class Checked:
         return not (self.steps[step].keys() & (later | saved))
 
     def undo(self) -> None:
-        listed = {e["id"]: e["possible"] for e in self.session.undo_list(limit=999)}
+        listed = {e["id"]: e["possible"] for e in self.session.undo_list(limit=999) if not e["operation_id"]}
         assert list(listed) == list(reversed(self.steps))
         assert listed == {step: self.possible(step) for step in self.steps}
         if not self.steps:

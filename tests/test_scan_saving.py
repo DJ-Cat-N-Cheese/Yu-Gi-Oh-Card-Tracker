@@ -87,6 +87,25 @@ def test_two_people_saving_at_once_count_every_card_once(desk):
     assert sorted(isinstance(result, SessionError) for result in results) == [False, True]
 
 
+def test_the_slower_of_two_pages_hears_that_the_cards_are_saved(desk):
+    desk.scan(shows(seen("a")))
+    shown = {"a": desk.session.item("a").revision}
+    desk.saver.save("main.json", seen=shown)
+    with pytest.raises(SessionError) as error:
+        desk.saver.save("main.json", seen=shown)
+    assert error.value.code == "already_saved" and sum(stacks(desk).values()) == 1
+
+
+def test_undoing_a_save_brings_back_what_was_said_about_its_cards(desk):
+    desk.session.update_settings({"same_for_all": {"first_edition": True}})
+    desk.scan(shows(seen("a", first_edition=value(True))))
+    done = desk.saver.save("main.json")
+    assert desk.session.state.settings.same_for_all.first_edition is None and desk.session.undo_list()[0]["operation_id"] == done.operation_id
+    desk.operations.undo(done.operation_id)
+    assert desk.session.state.settings.same_for_all.first_edition is True
+    assert [step["operation_id"] for step in desk.session.undo_list()] == [None]
+
+
 def test_a_changed_list_or_a_missing_storage_saves_nothing(desk):
     desk.scan(shows(seen("a")))
     shown = {"a": desk.session.item("a").revision}

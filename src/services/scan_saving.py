@@ -20,7 +20,7 @@ from src.core.audit_snapshots import _entry_key, entry_rows
 from src.core.models import ApiCard, Collection
 from src.core.utils import generate_variant_id
 from src.services.collection_editor import CollectionEditor
-from src.services.scan_session import PictureKept, ScanItem, ScanSession, SessionError, write_private
+from src.services.scan_session import PictureKept, ScanItem, ScanSession, SessionError, acting_device, write_private
 
 logger = logging.getLogger(__name__)
 
@@ -103,6 +103,8 @@ class ScanSaver:
 
         def prepare(collection: Collection) -> Any:
             items = self.session.ready()  # here, under every lock: a card that was saved meanwhile is not in it
+            if seen and all(self.session.is_saved(item_id) for item_id in seen):
+                raise SessionError("already_saved", "These cards were saved already, for example on another device.")
             if not items:
                 raise SessionError("nothing_to_save", "There is no card to save.")
             if seen is not None:
@@ -114,7 +116,7 @@ class ScanSaver:
             self._add(collection, items)
             summary = f"Saved {len(items)} scanned card{'' if len(items) == 1 else 's'}"
             return parts(summary=summary, result={"cards": len(items), "collection": filename},
-                               follow=[{"store": STORE, "data": {"item_ids": [item.id for item in items], "collection": filename}}],
+                               follow=[{"store": STORE, "data": {"item_ids": [item.id for item in items], "collection": filename, "device": acting_device.get()}}],
                                undo_follow=[{"store": STORE, "data": {"items": [item.model_dump(mode="json") for item in items]}}])
 
         return operations.run(NAME, prepare, collection=filename, subject=f"scan_session#{uuid.uuid4().hex}", request_id=request_id,
@@ -143,7 +145,7 @@ class ScanSaver:
         if data.get("undoes"):
             self.session.mark_unsaved([ScanItem.model_validate(item) for item in data["items"]], data["undoes"])
         else:
-            self.session.mark_saved(data["item_ids"], data["operation_id"], data["collection"])
+            self.session.mark_saved(data["item_ids"], data["operation_id"], data["collection"], data.get("device"))
 
     def store_pictures(self) -> bool:
         """The next few pictures that are due. Repeated after a crash, each is still stored once (``scan_id_of``). One that
