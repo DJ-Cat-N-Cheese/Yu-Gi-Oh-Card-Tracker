@@ -126,9 +126,9 @@ export function useItemsChange(onDone?: () => void, onNotSaved?: () => void) {
   return useChange({
     send: (body: Schemas["ScanItemsBatch"], once) => take(api.POST("/api/v1/scan/items/batch", { body, headers: once })),
     refreshes: REFRESHES,
-    onSaved: (saved, { action, item_ids: ids }) => {
+    onSaved: (saved, { action, items }) => {
       const word = action === "remove" ? "removed from the session" : "changed";
-      sayStep(client, `${cardsOf(ids.length)} ${word}`, saved?.undo_id);
+      sayStep(client, `${cardsOf(items.length)} ${word}`, saved?.undo_id);
       onDone?.();
     },
     onNotSaved: () => onNotSaved?.(),

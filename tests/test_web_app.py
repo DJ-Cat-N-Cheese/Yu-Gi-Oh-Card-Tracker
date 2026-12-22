@@ -12,7 +12,7 @@ from fastapi.testclient import TestClient
 
 import main
 from src.api.errors import error_body
-from src.services import storage
+from src.services import background, storage
 from src.services.image_manager import image_manager
 from src.services.ygo_api import ygo_service
 from src.web import app as web_app
@@ -65,16 +65,22 @@ def test_building_the_app_starts_nothing_and_the_lifespan_starts_and_stops_the_w
         return run
 
     monkeypatch.setattr(web_app.audit, "recover", lambda: calls.append("recover"))
+    monkeypatch.setattr(web_app.operations, "recover", lambda: calls.append("operations"))
     monkeypatch.setattr(web_app.audit, "start_retry_worker", lambda: calls.append("retry"))
     monkeypatch.setattr(web_app.audit, "stop_retry_worker", lambda: calls.append("stop"))
     monkeypatch.setattr(web_app, "migrate_all", lambda _persistence: None)
     monkeypatch.setattr(web_app.ygo_service, "start_overlay_migration", overlay)
     monkeypatch.setattr(web_app, "update_scheduler", SimpleNamespace(start=updates("start"), stop=updates("stop")))
+    monkeypatch.setattr(background, "_services", {})
+    background.register("first", lambda: calls.append("start first"), lambda: calls.append("stop first"))
+    background.register("second", updates("start second:"), updates("stop second:"))
+    background.register("broken", lambda: 1 / 0, lambda: 1 / 0)
     app = web_app.create_app()
     assert calls == [] and not (tmp_path / "data").exists()
     with TestClient(app):
-        assert calls == ["recover", "retry", "overlay", "start updates"] and (tmp_path / "data" / "images").is_dir()
-    assert calls[-2:] == ["stop updates", "stop"]
+        assert calls == ["recover", "operations", "retry", "overlay", "start updates", "start first",
+                         "start second: updates"] and (tmp_path / "data" / "images").is_dir()
+    assert calls[-4:] == ["stop updates", "stop second: updates", "stop first", "stop"]
 
 
 def test_a_failing_start_step_does_not_keep_the_server_down(monkeypatch, tmp_path, caplog):

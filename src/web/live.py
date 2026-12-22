@@ -30,8 +30,10 @@ CHANGES_WAIT_SECONDS = 0.25  # an import writes thousands of entries; pages hear
 _AREAS: Dict[str, str] = {
     "storage_image": "collections", "deck": "decks", "deck_folder": "decks", "purchase": "purchases", "price": "app",
     "card": "app", "catalog": "app", "catalog_overlay": "app", "banlist": "app", "images": "images",
-    "settings": "settings", "api_key": "keys", "backup": "settings",
+    "settings": "settings", "api_key": "keys", "backup": "settings", "import_draft": "imports",
 }
+# One entry of the ledger can be a purchase, products and what came out of them.
+_LEDGER = ("ledger", "sealed_product", "opening")
 
 
 class Event(NamedTuple):
@@ -94,10 +96,11 @@ class Channel:
                 pass
 
     def _history_entry(self, entry: Dict[str, Any]) -> None:
-        area = _AREAS.get(entry.get("entity_type", ""), "history")
+        entity = entry.get("entity_type", "")
+        areas = {"purchases", "sealed"} if entity in _LEDGER else {_AREAS.get(entity, "history")}
         with self._lock:
             first = not self._areas
-            self._areas.add(area)
+            self._areas.update(areas)
         if first:
             timer = threading.Timer(CHANGES_WAIT_SECONDS, self._tell_areas)
             timer.daemon = True

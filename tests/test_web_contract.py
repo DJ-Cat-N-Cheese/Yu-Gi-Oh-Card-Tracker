@@ -119,7 +119,10 @@ def test_new_routes_describe_their_answer(document):
 
 
 def test_the_open_parts_inside_typed_answers_are_known(document):
-    found = {name: parts for name, parts in _open_answers(document).items() if name not in UNTYPED | FILES}
+    # ``ItemRef.info`` of the ledger is open on purpose: each game names other things, and only people read it.
+    known = {name: {part for part in parts if not part.endswith("item.info")}
+             for name, parts in _open_answers(document).items() if name not in UNTYPED | FILES}
+    found = {name: parts for name, parts in known.items() if parts}
     assert found == OPEN_PARTS, "Describe new parts; remove from OPEN_PARTS what is described now"
 
 

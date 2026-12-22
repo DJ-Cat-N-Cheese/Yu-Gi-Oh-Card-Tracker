@@ -7,11 +7,10 @@ without a server.
 
 from __future__ import annotations
 
-import logging
 import os
 import threading
 from contextlib import asynccontextmanager
-from typing import Any, AsyncIterator, Awaitable, Callable, Dict
+from typing import Any, AsyncIterator, Dict
 
 from fastapi import FastAPI
 from starlette.middleware.gzip import GZipMiddleware
@@ -25,33 +24,23 @@ from src.api.routes_session import public_router as public_session_router
 from src.api.routes_session import router as session_router
 from src.core.audit import audit
 from src.core.persistence import persistence
-from src.services import collection_autosave
+from src.services import background, collection_autosave
 from src.services.app_shutdown import save_then_stop
-from src.services.async_utils import io_bound
 from src.services.auth_middleware import AuthenticationMiddleware
+from src.services.operations import operations
 from src.services.scan_timestamp_migration import migrate_all
 from src.services.updates import update_scheduler
 from src.services.ygo_api import ygo_service
-from src.web import live, media, pages
+from src.web import live, media, opening_news, pages  # noqa: F401  (opening_news registers itself)
 from src.web.idempotency import IdempotencyMiddleware
 from src.web.security import SecurityHeadersMiddleware
 from src.web.shutdown import RunningRequestsMiddleware
-
-logger = logging.getLogger(__name__)
 
 TITLE = "OpenYuGi API"
 API_VERSION = "1"
 DESCRIPTION = "Authenticate with a browser session or `Authorization: Bearer <api key>`. See docs/API.md."
 API_ROUTERS = (area_router, auth_router, backup_router, public_session_router, session_router)
 DATA_FOLDERS = ("data/images", "data/img", "data/sets", "data/flags", "data/collections/storage")
-
-
-async def _step(name: str, step: Callable[[], Awaitable[Any]]) -> None:
-    """One step of the start or the stop. If it fails, that is logged and the next one still runs."""
-    try:
-        await step()
-    except Exception:
-        logger.exception("Step failed: %s", name)
 
 
 def _migrate_scanner_timestamps() -> None:
@@ -61,23 +50,31 @@ def _migrate_scanner_timestamps() -> None:
 
 async def _stop() -> None:
     """Every request has ended by now (``src.web.server``). First the edits that wait for their
-    delayed save, then the updates, and last the history worker, so that it writes all their entries."""
-    await _step("edits and updates", lambda: save_then_stop(collection_autosave.flush_all, update_scheduler.stop))
-    await _step("history retry worker", lambda: io_bound(audit.stop_retry_worker))
+    delayed save, then the updates and the other services, and last the history worker, so that it writes all
+    their entries."""
+    async def edits_and_updates() -> None:
+        await save_then_stop(collection_autosave.flush_all, update_scheduler.stop)
+
+    await background.run("edits and updates", edits_and_updates)
+    await background.stop_all()
+    await background.run("history retry worker", audit.stop_retry_worker)
 
 
 @asynccontextmanager
 async def lifespan(_app: FastAPI) -> AsyncIterator[None]:
     for folder in DATA_FOLDERS:
         os.makedirs(folder, exist_ok=True)
-    # Write history entries that were spooled because a previous write failed, and keep retrying.
     live.channel.start()
-    await _step("history recovery", lambda: io_bound(audit.recover))
-    await _step("scanner timestamps", lambda: io_bound(_migrate_scanner_timestamps))
-    await _step("history retry worker", lambda: io_bound(audit.start_retry_worker))
+    # Write history entries that were spooled because a previous write failed, and keep retrying.
+    await background.run("history recovery", audit.recover)
+    # Finish changes of several files that a crash interrupted, before any request sees them.
+    await background.run("interrupted operations", operations.recover)
+    await background.run("scanner timestamps", _migrate_scanner_timestamps)
+    await background.run("history retry worker", audit.start_retry_worker)
     # Move catalog edits made before the overlay existed into it (retries while offline).
-    await _step("catalog overlay migration", ygo_service.start_overlay_migration)
-    await _step("automatic updates", update_scheduler.start)
+    await background.run("catalog overlay migration", ygo_service.start_overlay_migration)
+    await background.run("automatic updates", update_scheduler.start)
+    await background.start_all()
     try:
         yield
     finally:

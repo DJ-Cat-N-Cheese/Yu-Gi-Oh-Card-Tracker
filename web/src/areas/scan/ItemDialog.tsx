@@ -131,7 +131,7 @@ function SeveralForm({ id, items, library, onBusy, onDone }: FormProps & { items
     };
     if (Object.keys(what).length === 0) return onDone();
     onBusy(true);
-    change.run({ action: "change", item_ids: items.map((item) => item.id), ...what });
+    change.run({ action: "change", items: items.map(({ id, revision }) => ({ id, revision })), ...what });
   };
   const keep = <option value={KEEP}>Leave as it is</option>;
   return (

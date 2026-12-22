@@ -20,6 +20,11 @@ An answer with ``Idempotency-Replayed`` (``true`` or ``false``) is the result
 for its key. One without it was refused before the key was looked at, so it says
 nothing about an earlier try.
 
+The ledger, opened products, import drafts and Undo keep their keys themselves,
+together with what they save (``OWN_RECORD``), so nothing here repeats that. What
+they answer below 500 is the result; after a 5xx the same key may be sent again,
+and they finish the change or repeat its answer.
+
 One small private file per key under ``data/idempotency``; never in a backup.
 """
 
@@ -58,8 +63,16 @@ MAX_KEPT_ANSWER = 256 * 1024
 KEPT_HEADERS = ("content-type", "etag", "location", "x-openyugi-correlation-id")
 # Their answers contain a secret that must not be kept, or belong to the browser's session.
 SKIPPED = ("/api/v1/keys", "/api/v1/session")
+OWN_RECORD = re.compile(r"/api/v1/(ledger|sealed|openings|imports|undo)(/|$)")
+# Below these, but without a record of their own.
+NO_OWN_RECORD = re.compile(r"PUT /api/v1/openings/scan-target|POST /api/v1/openings/suggest|DELETE /api/v1/imports/[^/]+"
+                           r"|POST /api/v1/ledger/(repair|missing/accept)")
 _KEY = re.compile(r"[\x21-\x7e]{8,128}")
 _BOUNDARY = re.compile(r';\s*boundary=(?:"([^"]+)"|([^;\s]+))', re.IGNORECASE)
+
+
+def keeps_own_record(method: str, path: str) -> bool:
+    return bool(OWN_RECORD.match(path)) and not NO_OWN_RECORD.fullmatch(f"{method} {path}")
 
 
 class IdempotencyStore:
@@ -195,6 +208,14 @@ class IdempotencyMiddleware:
         principal = scope.get("state", {}).get(PRINCIPAL_STATE_ATTR)
         if key is None or principal is None or any(path == skip or path.startswith(f"{skip}/") for skip in SKIPPED):
             await self.app(scope, receive, send)
+            return
+        if keeps_own_record(scope["method"], path):
+            async def send_marked(message: Message) -> None:
+                if message["type"] == "http.response.start" and message["status"] < 500:
+                    MutableHeaders(scope=message)[REPLAYED_HEADER] = "false"
+                await send(message)
+
+            await self.app(scope, receive, send_marked)
             return
         if not _KEY.fullmatch(key):
             await _error(400, "invalid_idempotency_key", f"{HEADER} must have 8 to 128 visible characters")(
