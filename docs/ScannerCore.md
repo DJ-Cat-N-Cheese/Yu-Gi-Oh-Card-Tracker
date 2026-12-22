@@ -103,7 +103,7 @@ Readable set letters only change the order. They would settle more codes, but a 
 | Apple Vision (`text_reader.swift`) | macOS, built in | part of macOS |
 | docTR | Windows and Linux; on a Mac only when asked for by name | code Apache-2.0; **licence of the weights not stated by the project** |
 
-docTR is slower and is loaded only when scanning starts, the first time after a download of 165 MB (`db_resnet50` and `crnn_vgg16_bn`, from their makers, compared with their full checksums before they are opened). Pictures of that time keep their card open and may be sent again. If the package is missing, `create_reader()` raises `ReaderUnavailable` with a message for the user.
+docTR is slower (about 3 seconds per picture on the test Mac with two threads) and needs about 3 GB of memory. Its package brings torch: 132 MB on Windows, and about 3.3 GB on Linux with the graphics card libraries, or 260 MB when torch is installed first from `https://download.pytorch.org/whl/cpu`. It is loaded only when scanning starts, the first time after a download of 165 MB (`db_resnet50` and `crnn_vgg16_bn`, from their makers, compared with their full checksums before they are opened). Pictures of that time keep their card open and may be sent again. If the package is missing, `create_reader()` raises `ReaderUnavailable` with a message for the user.
 
 **The server calls `engine.forget(id)` after an item was saved, corrected or removed.** An open item holds about 155 kB in the process and in both copies of its memory; `forget` frees it. `picture`, `forget` and `stop` never wait for a picture that is being read. `confirm_copy` waits a second at most and then returns `True`: accepted, the item comes with the events of that picture.
 
