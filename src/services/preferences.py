@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import re
 import logging
 import os
 from typing import Any, Dict, List, NamedTuple, Optional
@@ -62,6 +63,9 @@ def _former(stored: Dict[str, Any]) -> List[str]:
     return [name for name in former if isinstance(name, str)] if isinstance(former, list) else []
 
 
+_SAMPLE = re.compile(r"Sample Collection( \(\d+\))?\.json")  # not renamed; ``isSample`` in web/src/data/whichOpen.ts
+
+
 class Target(NamedTuple):
     """Where new cards go. Neither: there is no collection."""
 
@@ -110,7 +114,18 @@ def collection_deleted(gone: str, _change: Any = None) -> None:
         stored, files = _to_change(), _files()
         if open_collection(stored, sorted({*files, gone}, key=collection_order)) == gone:
             now = open_collection({**stored, "collection": None}, files)
-            _store({**stored, "collection": now, "former_collections": [name for name in _former(stored) if name != now], "replaced_collection": gone})
+            clear = _SAMPLE.fullmatch(gone) and len(files) == 1  # it was only to try things out, and one other is left
+            _store({**stored, "collection": now, "former_collections": [name for name in _former(stored) if name != now],
+                    "replaced_collection": None if clear else gone})
+
+
+def collection_back(was: str, filename: str, _change: Any = None) -> None:
+    """The open collection was deleted, nobody chose another one since, and now it is there again: it is the open one, as
+    if nothing had happened."""
+    with lock_for(preferences_path()):
+        stored = load_preferences()
+        if stored.get("replaced_collection") == was:
+            update_preferences({"collection": filename})
 
 
 def add_older(found: Dict[str, Any]) -> bool:
@@ -161,4 +176,5 @@ def _store(stored: Dict[str, Any]) -> None:
 
 persistence.rename_listeners.append(collection_renamed)
 persistence.delete_listeners.append(collection_deleted)
+persistence.back_listeners.append(collection_back)
 persistence.merge_listeners.append(merge_undone)

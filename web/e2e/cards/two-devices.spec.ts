@@ -219,6 +219,7 @@ for (const way of ["a tap on the card", "the button on the page of the card"]) {
       await expect(where).toBeVisible();
       await page.getByRole("button", { name: `2 in ${nameOf(other)}` }).click();
     }
+    await page.getByRole("tab", { name: /^My copies/ }).click(); // slow WebKit may stay on "Printings"
     // The other tests may have this card in more collections, so the first one shown need not be `other`.
     await expect(where).toBeVisible();
     const shown = ((await where.locator("b").textContent()) ?? "").trim();

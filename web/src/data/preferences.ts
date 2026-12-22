@@ -11,7 +11,9 @@ export type Preferences = components["schemas"]["Preferences"];
 
 /** Choices without an answer yet. They hold here whatever the server says meanwhile, and go to it as soon as it answers. */
 let unsaved: Preferences | undefined;
-let sending = false;
+let sending: Promise<void> | undefined;
+/** Of the latest choice, for sending it again. */
+let chooser: QueryClient | undefined;
 /** Answers that are on their way may be from before a choice that was saved meanwhile. */
 let asking = 0;
 let savedMeanwhile: Preferences | undefined;
@@ -56,10 +58,13 @@ function changed(old: Preferences, changes: Preferences, files: readonly string[
 }
 
 /** One after the other, so the last choice wins. What is lost on the way goes along with the next one. */
-async function send(client: QueryClient): Promise<void> {
-  if (sending || !unsaved) return;
+function send(client: QueryClient): Promise<void> {
+  if (!sending && unsaved) sending = sendAll(client).finally(() => (sending = undefined));
+  return sending ?? Promise.resolve();
+}
+async function sendAll(client: QueryClient): Promise<void> {
   const now = unsaved;
-  sending = true;
+  if (!now) return;
   let isDone = true;
   try {
     await take(api.PATCH("/api/v1/preferences", { body: now, keepalive: true })); // also if the page is left right after it
@@ -69,11 +74,17 @@ async function send(client: QueryClient): Promise<void> {
     // If the server refuses, the choice still holds on this page and is only not remembered: no reason to interrupt anyone.
     isDone = error instanceof ApiError && error.status < 500 && error.status !== 401; // after signing in again it is sent
     if (error instanceof ApiError && error.status === 401) sessionExpired(client);
-  } finally {
-    sending = false;
   }
-  if (unsaved !== now) return send(client);
+  if (unsaved !== now) return sendAll(client);
   if (isDone) unsaved = undefined;
+}
+
+/** Before a scan is sent: the server has to know which collection was opened on this page, or the card goes to another
+ * one. Fails as long as it does not; what waits is tried again. */
+export async function collectionIsSaved(): Promise<void> {
+  if (!unsaved?.collection || !chooser) return;
+  await send(chooser);
+  if (unsaved?.collection) throw new Error("The collection is not saved yet");
 }
 
 /** The storages used last, with this one in front; for `remember({ recent_storages: ... })`. */
@@ -83,6 +94,7 @@ export const withStorage = (before: Preferences | undefined, storage: string): s
 /** Remembers a choice: `rememberChoice(client, { cards: { owned: true } })`. Shown at once. */
 export function rememberChoice(client: QueryClient, changes: Preferences): void {
   if (changes.collection) page.chosen = changes.collection;
+  chooser = client;
   client.setQueryData(preferencesQuery.queryKey, (old) => old && changed(old, changes, client.getQueryData<string[]>(LIST)));
   unsaved = unsaved ? merged(unsaved, changes) : changes;
   void send(client);

@@ -53,4 +53,7 @@ test("a choice remembers the one before, and a deletion goes back to it", () => 
   expect(replacedBy(after, ["A.json", "C.json"])).toBe("B.json");
   expect(replacedBy(second, ["A.json", "C.json"])).toBe("B.json"); // before the server has said so
   expect(replacedBy(second, files)).toBeUndefined();
+  const sample = { collection: "Sample Collection.json" };
+  expect(without(sample, "Sample Collection.json", ["A.json", "Sample Collection.json"])).toMatchObject({ collection: "A.json", replaced_collection: null });
+  expect(without(sample, "Sample Collection.json", ["A.json", "B.json", "Sample Collection.json"])).toMatchObject({ replaced_collection: "Sample Collection.json" });
 });

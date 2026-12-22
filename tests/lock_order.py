@@ -11,7 +11,11 @@ SESSION = 4
 _RANKS = ((1, r"/db/\.catalog\.lock$"), (2, r"/operations/\.lock$"), (3, r"/imports/\.lock$"), (5, r"/collections/[^/]+$|/(main|other|all)[^/]*\.json$"),
           (6, r"/db/[^/]+\.json$"), (7, r"/journal\.jsonl$"), (8, r"/decks/"))
 _mine = threading.local()
-wrong = []  # also of threads whose errors nobody sees
+wrong = []  # all of them, also of threads whose errors nobody sees
+
+
+class WrongOrder(BaseException):
+    """No ``Exception``: what follows an operation may fail without anybody hearing of it, but not this."""
 
 
 def _rank(path):
@@ -30,8 +34,8 @@ class Watched:
         if self not in held:
             for other in held:
                 if SESSION in (self.rank, other.rank) and other.rank > self.rank:
-                    wrong.append(f"{self.name} is taken while {other.name} is held")
-                    raise AssertionError(f"{wrong[-1]}, see src/core/file_locks.py")
+                    wrong.append(f"{self.name} is taken while {other.name} is held, see src/core/file_locks.py")
+                    raise WrongOrder(wrong[-1])
         got = self.lock.acquire(*args, **kwargs)
         if got:
             held.append(self)

@@ -17,6 +17,7 @@ def web(server, tmp_path, monkeypatch):  # noqa: F811
     files.rename_listeners.append(preferences.collection_renamed)
     files.delete_listeners.append(preferences.collection_deleted)
     files.merge_listeners.append(preferences.merge_undone)
+    files.back_listeners.append(preferences.collection_back)
     scan = Scanner(tmp_path / "scan").session
     monkeypatch.setattr(scanning, "scan_session", scan)
     scan.open_collection = lambda: preferences.where_cards_go().collection
@@ -227,3 +228,35 @@ def test_a_change_for_a_collection_that_is_gone_is_refused(web, method, path, bo
     detail = web(method, f"/collections/beta.json{path}", body, 404)["detail"]
     assert "The collection 'beta' was deleted or renamed." in str(detail)
     assert before == {name: web("GET", f"/collections/{name}.json") for name in ("Alpha", "Gamma")}
+
+
+def test_new_cards_go_to_the_deleted_collection_again_once_it_is_back(web):
+    choose(web, "Gamma")
+    choose(web, "beta")
+    deleted = web("DELETE", "/collections/beta.json")["deleted_id"]
+    assert target(web) == (None, "beta.json")
+    web("POST", f"/collections/deleted/{deleted}/restore")  # any device or another program
+    assert target(web) == ("beta.json", None) and opened(web) == ("beta.json", None)
+    deleted = web("DELETE", "/collections/beta.json")["deleted_id"]
+    choose(web, "Gamma")
+    web("POST", f"/collections/deleted/{deleted}/restore")
+    assert target(web) == ("Gamma.json", None), "somebody chose this one since"
+
+
+def test_a_new_collection_of_the_same_name_is_not_the_deleted_one(web):
+    choose(web, "beta")
+    web("DELETE", "/collections/beta.json")
+    web("POST", "/collections", {"name": "beta"}, 201)
+    assert target(web) == (None, "beta.json")
+
+
+def test_a_deleted_sample_collection_leaves_no_question_if_one_other_is_left(web):
+    web("POST", "/collections", {"name": "Sample Collection"}, 201)
+    choose(web, "Sample Collection")
+    web("DELETE", "/collections/Alpha.json")
+    deleted = web("DELETE", "/collections/Sample Collection.json")["deleted_id"]
+    assert target(web) == (None, "Sample Collection.json"), "two are left and nobody chose one of them"
+    web("POST", f"/collections/deleted/{deleted}/restore")
+    web("DELETE", "/collections/beta.json")
+    web("DELETE", "/collections/Sample Collection.json")
+    assert target(web) == ("Gamma.json", None)
