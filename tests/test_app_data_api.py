@@ -15,7 +15,9 @@ from src.core.models import (ApiCard, Collection, CollectionCard, CollectionEntr
 from src.core.persistence import PersistenceManager
 from src.core.utils import LANGUAGE_COUNTRY_MAP, normalize_set_code
 from src.services import app_data, ygo_api
+from src.services.price_rule import cents as cents_of
 from src.services.pricing_service import PricingService
+from src.services.shown_price import ShownPrices
 from tests.web_helpers import WEB, server  # noqa: F401
 
 SET_LIST = [{"code": "AAA", "name": "Alpha Set", "date": "2024-05-01"}, {"code": "BBB", "name": "Beta", "date": None}]
@@ -73,7 +75,7 @@ def app(server, tmp_path, monkeypatch, cards):  # noqa: F811
     server.catalog = FakeCatalog(cards, tmp_path)
     server.pricing = PricingService(str(tmp_path / "prices" / "daily.json"), str(tmp_path / "prices" / "offers.json"))
     server.pricing.daily_pricing = {"1": {"AAA-EN001Ultra Rare": {"cardmarket": {"2026-01-01": 9, "2026-01-02": 12.345}}}}
-    server.data = app_data.AppData(server.catalog, server.pricing)
+    server.data = app_data.AppData(server.catalog, ShownPrices(server.pricing))
     monkeypatch.setattr(routes_app, "data", server.data)
     server.client = server.browser()
     return server
@@ -151,7 +153,7 @@ def test_a_corrected_card_text_changes_the_version(app, cards):
 
 def test_the_same_catalog_keeps_its_version_after_a_restart(app):
     old = _get(app, "/app/manifest").json()["catalog"]["version"]
-    routes_app.data = app_data.AppData(app.catalog, app.pricing)
+    routes_app.data = app_data.AppData(app.catalog, ShownPrices(app.pricing))
     assert _get(app, "/app/manifest").json()["catalog"]["version"] == old
 
 
@@ -176,7 +178,7 @@ def test_prices_are_cents_and_a_missing_price_is_never_zero(app):
 @pytest.mark.parametrize("price, cents", [(0, None), ("0.00", None), (None, None), ("n/a", None), (float("inf"), None),
                                           (float("nan"), None), ("12345.00", 1234500), (0.05, 5)])
 def test_cents(price, cents):
-    assert app_data._cents(price) == cents
+    assert cents_of(price) == cents
 
 
 def test_vocabulary_writes_everything_out(app):

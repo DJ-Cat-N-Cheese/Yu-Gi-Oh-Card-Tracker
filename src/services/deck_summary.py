@@ -8,7 +8,7 @@ from __future__ import annotations
 
 from collections import Counter
 from dataclasses import dataclass
-from decimal import Decimal, InvalidOperation
+from decimal import Decimal
 from typing import Any, Dict, Iterable, List, Mapping, Optional, Tuple
 
 from src.core import vocabulary
@@ -16,6 +16,8 @@ from src.core.models import ApiCard, Deck
 from src.services import deck_export, deck_rules
 from src.services.deck_analytics import is_hand_trap_card, opening_hand_probability
 from src.services.deck_rules import SECTIONS, BanList
+from src.services.market_values import references
+from src.services.shown_price import ShownPrices
 
 KEY_CARDS = 6
 HAND = 5
@@ -49,13 +51,14 @@ def catalog_of(cards: Iterable[ApiCard]) -> Catalog:
 class Price:
     amount: Decimal
     exact: bool  # False: only a price of the card is known, not of one of its printings
+    state: str = "normal"  # as in every list (``shown_price``)
 
 
 class Prices:
     """The cheapest printing of each card, in EUR. Keep it for one request only."""
 
-    def __init__(self, pricing: Any, catalog: Catalog) -> None:
-        self._pricing, self._catalog = pricing, catalog
+    def __init__(self, prices: ShownPrices, catalog: Catalog) -> None:
+        self._table, self._catalog = prices.table(), catalog
         self._known: Dict[int, Optional[Price]] = {}
 
     def of(self, card_id: int) -> Optional[Price]:
@@ -64,18 +67,14 @@ class Prices:
         return self._known[card_id]
 
     def _cheapest(self, card_id: int) -> Optional[Price]:
+        """Of the printings with a value; a mere offer or a price of the card counts only if there is none."""
         card = self._catalog.cards.get(card_id)
-        variants = [printing.variant_id for printing in card.card_sets] if card else []
-        exact, general = [], []
-        for variant in variants or [None]:
-            info = self._pricing.market_price_info(card_id, variant)
-            try:
-                amount = Decimal(str((info or {}).get("price"))).quantize(CENT)
-            except InvalidOperation:  # no number, "None" included
-                continue
-            if amount.is_finite() and amount > 0:
-                (general if (info or {}).get("card_level") else exact).append(amount)
-        return Price(min(exact or general), bool(exact)) if exact or general else None
+        found = [self._table.of(ref) for ref in references([card])] if card and card.card_sets else [self._table.of_card(card_id)]
+        priced = [shown for shown in found if shown.cents is not None]
+        if not priced:
+            return None
+        best = min(priced, key=lambda shown: (shown.of_card, shown.state == "offer_only", shown.cents))
+        return Price(Decimal(best.cents or 0) / 100, not best.of_card, best.state)
 
 
 def _sum(copies: Mapping[int, int], prices: Prices) -> Dict[str, Any]:
@@ -92,7 +91,7 @@ def _sum(copies: Mapping[int, int], prices: Prices) -> Dict[str, Any]:
 
 
 def _price(price: Optional[Price]) -> Optional[Dict[str, Any]]:
-    return {"amount": str(price.amount), "currency": CURRENCY, "exact": price.exact} if price else None
+    return {"amount": f"{price.amount:.2f}", "currency": CURRENCY, "exact": price.exact, "state": price.state} if price else None
 
 
 def _archetypes(main: List[int], extra: List[int], catalog: Catalog) -> List[Dict[str, Any]]:

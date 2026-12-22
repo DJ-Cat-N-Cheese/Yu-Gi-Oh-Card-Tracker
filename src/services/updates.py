@@ -8,6 +8,7 @@ They have their own schedule (``/api/v1/updates``); what they do right now is al
 
 from typing import Any, Dict
 
+from src.core import live
 from src.core.persistence import persistence
 from src.services.catalog_updates import CatalogUpdates
 from src.services.collection_values import CollectionTotals
@@ -16,6 +17,8 @@ from src.services.market_values import PriceBook
 from src.services.jobs import JobRun, jobs
 from src.services.price_collection import PriceArchive, PriceCollection
 from src.services.price_thinning import PriceThinning
+from src.services.pricing_service import pricing_service
+from src.services.shown_price import ShownPrices
 from src.services.sources import SourceClient
 from src.services.update_scheduler import UpdateScheduler
 from src.services.value_job import ValueJob
@@ -36,6 +39,8 @@ def _tell_jobs(news: Dict[str, Any]) -> None:
     numbers = {name: value for name, value in (news["result"] or {}).items() if isinstance(value, int) and not isinstance(value, bool)}
     run.counts.update(numbers)
     jobs.end(run, news["state"], news["error"])
+    if key == "values":  # calculated, so nothing in the history says it
+        live.publish("changes", "changed", {"areas": ["app", "decks", "sealed"]})
 
 
 def _history() -> Any:
@@ -53,6 +58,7 @@ def _catalog() -> Any:
 source_client = SourceClient()
 price_archive = PriceArchive()
 price_book = PriceBook(price_archive, source_client.store, _history)
+shown_prices = ShownPrices(pricing_service, price_book)
 collection_totals = CollectionTotals(price_book, lambda: persistence)
 persistence.rename_listeners.append(collection_totals.rename)
 persistence.delete_listeners.append(collection_totals.close)

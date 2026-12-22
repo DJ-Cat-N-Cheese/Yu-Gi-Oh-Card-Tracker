@@ -2458,8 +2458,8 @@ export interface paths {
          * Get Price Chart
          * @description The prices of one printing over time, one value a day, and what was paid. Empty if nothing is known.
          *
-         *     The newest euro price is the one every list shows. A price that is only known for the card, not for this
-         *     printing, has low confidence.
+         *     The newest euro price is the one every list shows. While it is not known which version the source means, a
+         *     line has only a range (`link_confirmed`); without market prices it shows the recorded ones.
          */
         get: operations["get_price_chart_api_v1_prices_chart_get"];
         put?: never;
@@ -4729,6 +4729,12 @@ export interface components {
              * @description False: only a price of the card is known, not of one of its printings
              */
             exact: boolean;
+            /**
+             * State
+             * @description How sure the price is, as in every list
+             * @enum {string}
+             */
+            state: "normal" | "medium" | "low" | "none" | "offer_only" | "converted";
         };
         /** CardSearchHit */
         CardSearchHit: {
@@ -5257,9 +5263,9 @@ export interface components {
             high: number | null;
             /**
              * Confidence
-             * @enum {string}
+             * @description null: the source's own price
              */
-            confidence: "high" | "medium" | "low" | "none";
+            confidence: ("high" | "medium" | "low" | "none") | null;
             /**
              * Raw
              * @description What the source itself said, where `value` is a corrected one

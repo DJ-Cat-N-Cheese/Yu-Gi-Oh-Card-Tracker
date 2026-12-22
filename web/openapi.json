@@ -12778,7 +12778,7 @@
           "prices"
         ],
         "summary": "Get Price Chart",
-        "description": "The prices of one printing over time, one value a day, and what was paid. Empty if nothing is known.\n\nThe newest euro price is the one every list shows. A price that is only known for the card, not for this\nprinting, has low confidence.",
+        "description": "The prices of one printing over time, one value a day, and what was paid. Empty if nothing is known.\n\nThe newest euro price is the one every list shows. While it is not known which version the source means, a\nline has only a range (`link_confirmed`); without market prices it shows the recorded ones.",
         "operationId": "get_price_chart_api_v1_prices_chart_get",
         "security": [
           {
@@ -21878,13 +21878,27 @@
             "type": "boolean",
             "title": "Exact",
             "description": "False: only a price of the card is known, not of one of its printings"
+          },
+          "state": {
+            "type": "string",
+            "enum": [
+              "normal",
+              "medium",
+              "low",
+              "none",
+              "offer_only",
+              "converted"
+            ],
+            "title": "State",
+            "description": "How sure the price is, as in every list"
           }
         },
         "type": "object",
         "required": [
           "amount",
           "currency",
-          "exact"
+          "exact",
+          "state"
         ],
         "title": "CardPrice"
       },
@@ -23463,14 +23477,22 @@
             "title": "High"
           },
           "confidence": {
-            "type": "string",
-            "enum": [
-              "high",
-              "medium",
-              "low",
-              "none"
+            "anyOf": [
+              {
+                "type": "string",
+                "enum": [
+                  "high",
+                  "medium",
+                  "low",
+                  "none"
+                ]
+              },
+              {
+                "type": "null"
+              }
             ],
-            "title": "Confidence"
+            "title": "Confidence",
+            "description": "null: the source's own price"
           },
           "raw": {
             "anyOf": [

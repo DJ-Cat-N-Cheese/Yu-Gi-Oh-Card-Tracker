@@ -11,7 +11,8 @@ from src.api import routes_decks
 from src.core.audit import audit
 from src.core.models import (ApiCard, ApiCardImage, ApiCardSet, Collection, CollectionCard, CollectionEntry,
                              CollectionVariant, Deck)
-from src.services import banlist_service, deck_rules, deck_summary
+from src.services import banlist_service, deck_rules, deck_summary, updates
+from src.services.shown_price import ShownPrices
 from tests.api_coverage_helpers import client, env, history  # noqa: F401
 
 
@@ -234,7 +235,7 @@ def test_key_cards_keep_the_artwork_of_the_deck():
 
 
 def test_owned_and_missing_with_prices():
-    prices = deck_summary.Prices(Pricing({(1, "a1"): 12.5, (1, "b1"): 3.999, (2, None): "0.10", (4, "v4"): "nan"}), CATALOG)
+    prices = deck_summary.Prices(ShownPrices(Pricing({(1, "a1"): 12.5, (1, "b1"): 3.999, (2, None): "0.10", (4, "v4"): "nan"})), CATALOG)
     deck = Deck(main=[1, 1001, 2, 2], extra=[4], side=[1])
     result = summarize(deck, owned_map={1: 1, 2: 5}, prices=prices, with_cards=True)
     assert result["owned"] == {"needed": 6, "owned": 3, "missing": 3, "share": 0.5}
@@ -242,12 +243,12 @@ def test_owned_and_missing_with_prices():
     assert result["missing_cost"] == {"amount": "8.00", "currency": "EUR", "unpriced": 1}  # the cheaper printing, twice
     lines = {entry["card_id"]: entry for entry in result["cards"]}
     assert lines[2]["owned"] == 5 and lines[2]["missing"] == 0
-    assert lines[2]["price"] == {"amount": "0.10", "currency": "EUR", "exact": False}
+    assert lines[2]["price"] == {"amount": "0.10", "currency": "EUR", "exact": False, "state": "low"}
     assert lines[4]["price"] is None and lines[1]["main"] == 2 and lines[1]["side"] == 1
 
 
 def test_an_unknown_price_is_unknown_and_nothing_missing_costs_nothing():
-    prices = deck_summary.Prices(Pricing({}), CATALOG)
+    prices = deck_summary.Prices(ShownPrices(Pricing({})), CATALOG)
     assert summarize(Deck(main=[1]), owned_map={}, prices=prices)["missing_cost"]["amount"] is None
     assert summarize(Deck(main=[1]), owned_map={1: 1}, prices=prices)["missing_cost"] == {
         "amount": "0.00", "currency": "EUR", "unpriced": 0}
@@ -274,7 +275,7 @@ def test_an_empty_deck_has_no_chances_and_no_share():
 @pytest.fixture
 def decks(client, env, lists, monkeypatch):
     monkeypatch.setattr(deck_rules, "ban_lists", deck_rules.BanLists())
-    monkeypatch.setattr(routes_decks, "pricing_service", Pricing({(1, None): 2}))
+    monkeypatch.setattr(updates, "shown_prices", ShownPrices(Pricing({(1, None): 2})))
     stack = CollectionEntry(quantity=1, storage_location="Binder", storage_position="P1-S1")
     collection = Collection(name="Mine", cards=[CollectionCard(card_id=1, name="Blue-Eyes White Dragon", variants=[
         CollectionVariant(variant_id="v", set_code="LOB-001", rarity="Ultra Rare", entries=[stack])])])

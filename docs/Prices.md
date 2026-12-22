@@ -49,6 +49,13 @@ in the history, and `DELETE` takes it back.
 German, French and other printings use the price of the printing with the same number. Cardmarket has no price per
 language.
 
+## Where it is shown
+
+Lists, decks and charts take their price from `updates.shown_prices` (`src/services/shown_price.py`), so they never
+disagree with the page of a card. As long as no market prices were collected, and for a printing that is newer than the
+last calculation, it gives the recorded price. A deck counts the cheapest printing that has a value; a mere offer counts
+only if no printing has one.
+
 ## API
 
 | Call | Answer |
