@@ -2508,16 +2508,21 @@ class YugiohService:
         cards = await self.load_card_database(language)
         await self.fetch_all_sets()
         named = catalog_sets.name_key(name)
-        its = [s for card in cards for s in card.card_sets or [] if (s.set_code or "").split("-")[0] == prefix and catalog_sets.name_key(s.set_name) == named]
+        coded = [s for card in cards for s in card.card_sets or [] if (s.set_code or "").split("-")[0] == prefix]
+        names = {catalog_sets.name_key(s.set_name) for s in coded}
+        its = [s for s in coded if catalog_sets.name_key(s.set_name) == named]
         if not its:
             return 0
         same = [entry for entry in self._all_sets if entry["code"] == prefix]
-        entry = next((e for e in same if named in map(catalog_sets.name_key, [e["name"], *e["names"]])), same[0] if len(same) == 1 else None)
+        entry = next((e for e in same if named in map(catalog_sets.name_key, [e["name"], *e["names"]])), None)
+        if entry is None and len(same) == 1 and names == {named}:  # one set, which the list calls something else
+            entry = same[0]
+        if entry is not None and catalog_sets.name_key(entry["name"]) != named:
+            data = {"name": its[0].set_name, **data}  # list and printings have one name from now on, so that they are found together
         if entry is None and set(data) - {"name"}:
             raise LookupError(name)
         if "name" in data and catalog_sets.name_key(data["name"]) != named:
-            wanted = catalog_sets.name_key(data["name"])
-            if any((s.set_code or "").split("-")[0] == prefix and catalog_sets.name_key(s.set_name) == wanted for card in cards for s in card.card_sets or []):
+            if catalog_sets.name_key(data["name"]) in names:
                 raise ValueError(f"There is a set {prefix} with this name already.")
         await self._record_overlay(language, lambda doc: catalog_overlay.record_set_edit(doc, prefix, name, entry and entry["id"], data),
                                    summary=f"Corrected the set {name}")

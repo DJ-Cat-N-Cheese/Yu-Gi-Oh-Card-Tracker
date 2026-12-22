@@ -347,6 +347,31 @@ def test_name_day_and_picture_of_one_set_are_corrected_and_stay_after_an_update(
     assert _names(service, "ALP") == {"Alpha"} and shown()["Alpha"] == {**shown()["Alpha"], "released": "2002-03-08", "picture": None}
 
 
+def _only_listed(service, name):
+    """The list of sets has nothing but this one."""
+    run(service.store_set_list([{"set_name": name, "set_code": "ALP", "tcg_date": "2002-03-08", "num_of_cards": 3}]))
+    service._set_registry = {sid: {**entry, "names": []} for sid, entry in service._set_registry.items() if entry["name"] == name}
+    service._refresh_set_views()
+
+
+def test_a_correction_never_goes_to_another_set_with_the_code(api, hand):
+    service, path = hand.service, "/api/v1/db/sets/ALP"
+    entries = lambda: [(s["name"], s["date"]) for s in run(service.get_all_sets_info()) if s["code"] == "ALP"]  # noqa: E731
+    _only_listed(service, "Alpha")
+    first = run(service.load_card_database("en"))[0]
+    _ok(api.post(f"/api/v1/db/cards/{first.id}/variants", json={"set_code": "ALP-SE009", "set_rarity": "Common", "set_name": "Alpha: Special Edition"}))
+    assert api.patch(path, json={"set_name": "Alpha: Special Edition", "date": "2023-07-13"}).status_code == 409
+    _ok(api.patch(path, json={"set_name": "Alpha: Special Edition", "name": "Party"}))
+    assert entries() == [("Alpha", "2002-03-08")] and "Party" in _names(service, "ALP")
+
+
+def test_one_set_that_the_list_calls_something_else_is_still_found(api, hand):
+    service = hand.service
+    _only_listed(service, "The Alpha")
+    _ok(api.patch("/api/v1/db/sets/ALP", json={"set_name": "Alpha", "date": "2002-03-09"}))
+    assert [(s["name"], s["date"]) for s in run(service.get_all_sets_info()) if s["code"] == "ALP"] == [("Alpha", "2002-03-09")]
+
+
 def test_a_correction_of_a_set_that_cannot_be_is_refused(api, hand):
     view, path = _view(hand.service), "/api/v1/db/sets/ALP"
     assert api.patch(path, json={"set_name": "Nobody", "name": "x"}).status_code == 404
