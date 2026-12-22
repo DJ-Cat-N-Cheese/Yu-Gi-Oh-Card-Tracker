@@ -115,7 +115,7 @@ for (const [choice, entries] of [["Keep it", 1], ["Take it back", 0]] as const) 
     await expect(page.getByText("A change was interrupted:")).toBeVisible();
     await button(page, "Decide").click();
     const window = page.getByRole("dialog", { name: "Keep this change?" });
-    await expect(window).toContainText("changed in");
+    await expect(window).toContainText("changed in the meantime");
     await expectAccessible(page, "[role=dialog]");
     await window.getByRole("button", { name: choice }).click();
     await expect(message(page).getByText("Decided")).toBeVisible();

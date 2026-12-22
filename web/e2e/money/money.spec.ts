@@ -83,10 +83,10 @@ test("an expense in another currency keeps it, and says that its rate is missing
   await expect(list(page)).toContainText("no exchange rate");
   await row(page, shop).click();
   await button(list(page), "Edit").click();
-  await dialog(page, "Edit expense").getByLabel("Euro for 1 USD").fill("0,92");
+  await dialog(page, "Edit expense").getByLabel("USD for 1 €").fill("1,25");
   await button(dialog(page, "Edit expense"), "Save").click();
   await expect(message(page).getByText("Changes saved")).toBeVisible();
-  await expect(list(page).getByText("€11.04")).toBeVisible();
+  await expect(list(page).getByText("€9.60")).toBeVisible();
   await expect(list(page)).not.toContainText("no exchange rate");
 });
 
@@ -204,16 +204,59 @@ test("an order is corrected, and never over a change from another device", async
   await expectNoSidewaysScroll(page);
   const elsewhere = await entryOf(page, id);
   await send(page, "PUT", `/money/entries/${id}`, { type: "buy", date: "2026-11-02", counterparty: shop, platform: elsewhere.platform, lines: elsewhere.line_list.map((one) => ({ id: one.id, item: one.item, quantity: one.quantity, amount: one.amount })), extras: elsewhere.extras });
+  await expect(page.locator(".money-rows")).toContainText("2 Nov 2026"); // the page behind the form has the newer state already
   await button(window, "Save").click();
-  await expect(window.getByRole("alert").filter({ hasText: "changed" })).toBeVisible();
+  const both = window.getByRole("alert").filter({ hasText: "changed on another device" });
+  await expect(both.getByRole("button", { name: "Save mine" })).toBeInViewport();
+  await expect(both.getByRole("listitem").filter({ hasText: "Items:" })).toContainText("€20.00");
+  await expect(both.getByRole("listitem").filter({ hasText: "Date:" })).toContainText(/now 2 Nov 2026.*yours 1 Nov 2026/);
+  await expect(both.getByRole("listitem").filter({ hasText: "Notes:" })).toContainText("yours Corrected");
+  await expectNoSidewaysScroll(page);
+  await expectAccessible(page, "[role=dialog]");
   expect((await entryOf(page, id)).total).toBe("43.30");
-  await page.keyboard.press("Escape");
-  await button(list(page), "Edit").click();
+  await button(window, "Use the other one").click();
+  await expect(window.getByLabel("Ordered")).toHaveValue("2 November 2026");
   await window.getByRole("button", { name: "Change Hollow Dragon 4" }).click();
   await window.getByLabel("Paid", { exact: true }).fill("20.00");
   await button(window, "Save").click();
   await expect(list(page)).toContainText("−€34.80");
   expect(await entryOf(page, id)).toMatchObject({ total: "34.80", date: "2026-11-02", extras: [{ kind: "fee", amount: "0.40", note: "trustee" }] });
+});
+
+test("of two changes to the same order, mine is saved only after both were shown", async ({ page }) => {
+  const shop = ownName("Shop");
+  const id = await record(page, { type: "buy", counterparty: shop, lines: [line(3, 2, "14.40")] });
+  await open(page, shop);
+  await row(page, shop).click();
+  await button(list(page), "Edit").click();
+  const window = dialog(page, "Edit order");
+  await window.getByText("More", { exact: true }).click();
+  await window.getByLabel("Notes").fill("Mine");
+  const { line_list: [first] } = await entryOf(page, id);
+  // Another device replaces the line, so the form has one that is gone.
+  await send(page, "PUT", `/money/entries/${id}`, { type: "buy", date: "2026-11-01", counterparty: shop, platform: "Cardmarket", note: "Theirs", lines: [{ item: first!.item, quantity: 1, amount: "5.00" }] });
+  await expect(page.locator(".money-rows")).toContainText("−€5.00");
+  await button(window, "Save").click();
+  await expect(window.getByRole("listitem").filter({ hasText: "Notes:" })).toContainText(/now Theirs.*yours Mine/);
+  await button(window, "Save mine").click();
+  await expect(window).toBeHidden();
+  expect(await entryOf(page, id)).toMatchObject({ total: "14.40", note: "Mine" });
+});
+
+test("the form says at its top that no cards are added, and what is missing at the field", async ({ page }) => {
+  await open(page, ownName("Nobody"));
+  await button(page, "Add entry").click();
+  const window = dialog(page, "Add entry");
+  await kind(window, "Bought");
+  await expect(window.getByText(/adds no cards/)).toBeInViewport();
+  await expect(window.getByRole("link", { name: "Add cards" })).toHaveAttribute("href", "/add");
+  await expect(window.getByRole("link", { name: "Import order" })).toHaveAttribute("href", "/import");
+  await kind(window, "Sold");
+  await expect(window.getByText("Empty: not known")).toHaveCount(0);
+  await kind(window, "Other");
+  await window.getByLabel("Name", { exact: true }).fill("Sleeves");
+  await button(window, "Save sale").click();
+  await expect(window.getByLabel("Received", { exact: true })).toHaveAttribute("aria-invalid", "true");
 });
 
 test("an order number that is already there leads to its entry", async ({ page }) => {
@@ -275,7 +318,16 @@ test("ordered copies arrive, and one that was not sent brings money back", async
   await row(page, shop).click();
   await button(list(page), "Arrived").click();
   const arrived = dialog(page, "What arrived?");
-  await arrived.getByRole("checkbox", { name: /8$/ }).uncheck({ force: true });
+  await expectAccessible(page, "[role=dialog]");
+  await arrived.getByRole("textbox", { name: /7, of 2$/ }).fill("3");
+  await button(arrived, "Save").click();
+  await expect(arrived.getByText("Enter a number up to 2")).toBeVisible();
+  await arrived.getByRole("textbox", { name: /7, of 2$/ }).fill("1");
+  await arrived.getByRole("textbox", { name: /8, of 1$/ }).fill("0");
+  await button(arrived, "Save").click();
+  await expect(list(page)).toContainText("2 on the way");
+  await button(list(page), "Arrived").click();
+  await arrived.getByRole("textbox", { name: /8, of 1$/ }).fill("0"); // the other one is whole again
   await button(arrived, "Save").click();
   await expect(list(page)).toContainText("1 on the way");
   await button(list(page), "More for this entry").click();
@@ -300,7 +352,7 @@ test("the filters stand in the address, and what they leave is said", async ({ p
   await page.reload();
   await expect(button(page, "Sold")).toHaveAttribute("aria-pressed", "true");
   await button(page, "Everything").click();
-  await button(page, "Platform: Platform").click();
+  await button(page, "Platform").click();
   await page.getByRole("menuitemcheckbox", { name: "Cardmarket" }).click();
   await expect(list(page)).toContainText("−€2.00");
   await expect(list(page).getByRole("button")).toHaveCount(1);
@@ -328,6 +380,22 @@ test("older links and the card page lead to the order", async ({ page }) => {
   await expect(page.locator("h1")).toHaveText(shop);
   await page.goto("/money/purchases/nothing-here");
   await expect(page.getByRole("heading", { name: "This entry does not exist any more" })).toBeVisible();
+});
+
+test("a sum says what stands only in a total somebody entered, and Show them keeps the time", async ({ page }) => {
+  const shop = ownName("Shop");
+  const id = await record(page, { type: "buy", date: "2018-05-01", counterparty: shop, lines: [line(9, 1, "4.20"), line(10, 1, null)] });
+  const { line_list: lines } = await entryOf(page, id);
+  await send(page, "PUT", `/money/entries/${id}`, { type: "buy", date: "2018-05-01", counterparty: shop, platform: "card-market", stated_total: "9.99", lines: lines.map((one) => ({ id: one.id, item: one.item, quantity: 1, amount: one.amount })) });
+  await open(page, shop);
+  await expect(page.getByText(/€5\.79 of it stands only in totals that somebody entered/)).toBeVisible();
+  await page.goto(`/money/purchases?where=Cardmarket&q=${encodeURIComponent(shop)}`); // one platform, however it is written
+  await expect(list(page).getByRole("button")).toHaveCount(1);
+  await page.goto("/money?from=2018-12-31&to=2018-01-01"); // the wrong way round in the address
+  await expect(page.getByText(/^2018\. Prices of/)).toBeVisible();
+  await page.getByRole("link", { name: "Show them" }).click();
+  await expect(page).toHaveURL(/from=2018-01-01&to=2018-12-31/);
+  await expect(row(page, shop)).toBeVisible();
 });
 
 test("a lost answer is asked for again and saves only once; another device sees it at once", async ({ page, browser, baseURL }) => {

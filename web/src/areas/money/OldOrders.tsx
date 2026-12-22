@@ -2,7 +2,6 @@ import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useState } from "react";
 
 import { api, take } from "../../api/client";
-import { messageOf } from "../../api/errors";
 import { useChange } from "../../data/change";
 import { Button } from "../../ui/Button";
 import { Dialog } from "../../ui/Dialog";
@@ -11,7 +10,7 @@ import { Loading } from "../../ui/Loading";
 import { Note } from "../../ui/Note";
 import { NotSavedNote } from "../../ui/NotSavedNote";
 import { List, Row } from "../../ui/Row";
-import { type OldOrders as Preview, oldOrdersQuery, type Schemas, sayMoney } from "./data";
+import { type OldOrders as Preview, oldOrdersQuery, reasonOf, sayMoney, type Schemas } from "./data";
 import { amount, copies, dayWords, isZero, platformName, signed, some } from "./words";
 
 /** Orders of the older purchase list that are not in Profit and loss yet. */
@@ -46,7 +45,7 @@ function OldOrders({ open, onClose }: { open: boolean; onClose: () => void }) {
         <Button look="main" busy={change.busy} onClick={() => data && change.run({ token: data.token })}>{data ? `Take over ${some(data.orders.length, "order")}` : "Take over"}</Button>
       </>}
     >
-      {data ? <Shown preview={data} /> : error ? <Note kind="bad" action={<Button small onClick={() => void refetch()}>Try again</Button>}>The older orders could not be loaded. {messageOf(error)}</Note> : <Loading lines={6} label="Loading the older orders" />}
+      {data ? <Shown preview={data} /> : error ? <Note kind="bad" action={<Button small onClick={() => void refetch()}>Try again</Button>}>The older orders could not be loaded. {reasonOf(error)}</Note> : <Loading lines={6} label="Loading the older orders" />}
       <NotSavedNote change={change} />
     </Dialog>
   );

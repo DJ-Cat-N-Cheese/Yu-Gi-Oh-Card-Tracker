@@ -47,7 +47,7 @@
 .money-editing { display: grid; gap: 14px; }
 .money-editing:not(:only-child):has(+ *, .money-buttons) { padding-bottom: 12px; border-bottom: 1px solid var(--line); }
 .money-total { display: flex; justify-content: space-between; margin: 0; color: var(--ink); }
-.money-ticks { display: grid; gap: 4px; margin: 0; padding: 0; border: 0; }
+.money-ticks { display: grid; gap: 12px; margin: 0; padding: 0; border: 0; }
 .money-bullets { display: grid; gap: 6px; margin: 0; padding: 0 0 0 18px; overflow-wrap: anywhere; }
 .money-bullets small { display: block; }
 .money-choice .radios { display: grid; gap: 10px; }
@@ -63,6 +63,8 @@
 .money-panels dl { display: grid; gap: 6px; margin: 0; font-size: var(--t-ui); }
 .money-panels dl > div { display: flex; justify-content: space-between; gap: 16px; }
 .money-panels dt { color: var(--mute); }
+.money-panels dt small { display: block; }
+.money-panels:not(:has(> :nth-child(2))) { grid-template-columns: minmax(0, 1fr); }
 .money-panels dd { margin: 0; color: var(--ink); font-weight: 600; font-variant-numeric: tabular-nums; white-space: nowrap; }
 .money-columns { display: grid; grid-template-columns: minmax(0, 1fr); gap: 32px 28px; }
 @media (min-width: 1200px) { .money-columns:has(> :nth-child(2)) { grid-template-columns: repeat(2, minmax(0, 1fr)); } }

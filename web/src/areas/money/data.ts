@@ -1,6 +1,7 @@
 import { infiniteQueryOptions, keepPreviousData, type QueryClient, queryOptions, useQueryClient } from "@tanstack/react-query";
 
 import { api, take } from "../../api/client";
+import { ApiError, messageOf } from "../../api/errors";
 import type { components } from "../../api/schema";
 import { useChange } from "../../data/change";
 import { useOpenCollection } from "../../data/openCollection";
@@ -20,6 +21,11 @@ export type Opening = Schemas["OpeningOut"];
 export type Product = Schemas["SealedProduct"];
 export type OldOrders = Schemas["OldOrdersOut"];
 export type Repair = Schemas["RepairOut"];
+
+/** The banner of every page says it already: the entries cannot be read, or a newer version wrote them. */
+export const isTold = (error: unknown): boolean => error instanceof ApiError && (error.code === "ledger_damaged" || error.code === "ledger_newer");
+/** Why something could not be loaded, without what only a programmer understands. */
+export const reasonOf = (error: unknown): string => (isTold(error) ? "Your purchases and sales cannot be read." : messageOf(error));
 
 export const SHOWS = ["buy", "sell", "expense", "adjust", "not_received", "unknown"] as const;
 export type Show = (typeof SHOWS)[number];
@@ -90,8 +96,8 @@ export const resultsQuery = (by: Group, { from, to, collection }: ResultFilter, 
   queryKey: ["purchases", "results", by, from, to, collection, q, limit],
   queryFn: ({ signal }) => take(api.GET("/api/v1/ledger/results", {
     params: { query: {
-      group_by: by, from, to, q: q.trim() || undefined, limit, ...(collection !== null && { collection: [collection] }),
-      ...(by === "month" ? { sort: "key", direction: "desc" } : by !== "area" && { sort: from || to ? "money_out" : "result", direction: "desc" }),
+      group_by: by, from, to, q: q.trim() || undefined, limit, ...(collection !== null && { collection: [collection], held_only: true }),
+      ...(by === "month" ? { sort: "key", direction: "desc" } : by !== "area" && { sort: collection !== null ? "held_value" : from || to ? "money_out" : "result", direction: "desc" }),
     } },
     signal,
   })),
@@ -141,7 +147,7 @@ export function useRecord(onDone: () => void) {
       take(api.POST("/api/v1/ledger/transactions", { params: { query: { allow_duplicate: again } }, body, headers: once })),
     refreshes: MONEY,
     onSaved: (done, { body }) => {
-      sayMoney(client, body.type === "sell" ? "Sale saved" : body.type === "buy" ? "Purchase saved" : "Expense saved", done);
+      sayMoney(client, body.type === "sell" ? "Sale saved" : body.type === "buy" ? "Purchase saved. No cards were added." : "Expense saved", done);
       onDone();
     },
   });

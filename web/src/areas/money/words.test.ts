@@ -1,7 +1,7 @@
 import { expect, test } from "vitest";
 
 import type { components } from "../../api/schema";
-import { costsOf, dayIn, detailOf, extrasOf, figureOf, lineWords, periodWords, putInByMonth, signed, sum, textOf, titleOf, valueByDay, yearPeriod } from "./words";
+import { besides, costsOf, dayIn, detailOf, extrasOf, figureOf, figuresOf, lineWords, periodWords, putInByMonth, signed, sum, textOf, timeIn, titleOf, valueByDay, yearPeriod } from "./words";
 
 type Entry = components["schemas"]["EntryRow"];
 const card = { kind: "card", key: "1001/v1-0", game: "yugioh", label: "Azure Dragon 1 DS10-EN001", facets: { language: "DE" }, info: { set_code: "DS10-EN001", rarity: "Rare" } };
@@ -64,4 +64,47 @@ test("values of several collections are added day by day, and money at the end o
   const days = putInByMonth([{ month: "2026-11", net_so_far: "5.00" }, { month: "2026-12", net_so_far: null }], "2026-12-22");
   expect(days).toHaveLength(1);
   expect(days[0]!.cents).toBe(500);
+});
+
+type Line = components["schemas"]["ResultLineOut"];
+const NONE = { money_out: 0, money_in: 0, copies_sold: 0, copies_gone: 0, copies_opened: 0, copies_held: 0, value_held: 0 };
+const lineOf = ({ unknown, ...more }: Partial<Omit<Line, "unknown">> & { unknown?: Partial<Line["unknown"]> }): Line => ({
+  ...Object.fromEntries(["money_out", "money_in", "of_which_refunds", "cost", "sold_cost", "realized", "lost_cost", "lost_result", "held_cost", "held_cost_unpriced", "held_value", "held_value_unknown_cost", "unrealized", "on_the_way_cost", "unassigned_cost", "result"].map((name) => [name, "0.00"])),
+  copies_sold: 0, copies_held: 0, packs_left: 0, provisional: false, estimated: false, unknown: { ...NONE, ...unknown }, ...more,
+} as unknown as Line);
+const values = (line: Line, scope: Parameters<typeof figuresOf>[1]) => figuresOf(line, scope).map(({ value }) => value);
+
+test("a result without a price for what is held is not known, and has no other look", () => {
+  const box = lineOf({ cost: "25.00", held_value: null, held_cost: "20.00", unrealized: null, copies_held: 1, result: "-5.00", unknown: { value_held: 1 } });
+  expect(values(box, "all")).toEqual(["25.00", null, null]);
+  expect(values(lineOf({ ...box, money_in: "4.00" }), "all")).toEqual(["25.00", "4.00", null]);
+  const free = lineOf({ held_value: "7.00", held_value_unknown_cost: "7.00", copies_held: 1, unknown: { copies_held: 1 } });
+  expect(values(free, "all")).toEqual([null, "7.00", null]);
+  expect(values(free, "held")).toEqual([null, "7.00", null]);
+});
+
+test("a figure of which a part is missing says so", () => {
+  const sold = lineOf({ cost: "2.00", money_in: null, held_value: "4.00", copies_held: 1, copies_sold: 1, result: "1.79", unknown: { money_in: 1 } });
+  const [, now, result] = figuresOf(sold, "all");
+  expect(now).toEqual({ value: "4.00", marks: ["an exchange rate is missing"] });
+  expect(result.marks).toContain("not complete");
+  expect(values(sold, "time")[1]).toBeNull();
+  const expenses = figuresOf(lineOf({ money_out: "8.00", unknown: { money_out: 1 } }), "time")[0];
+  expect(expenses).toEqual({ value: "8.00", marks: ["1 without a price"] });
+});
+
+test("a time: nothing sold, sold without a known cost, and a part of it", () => {
+  expect(values(lineOf({}), "time")[2]).toBeUndefined();
+  expect(values(lineOf({ copies_sold: 1, realized: null, unknown: { copies_sold: 1 } }), "time")[2]).toBeNull();
+  expect(figuresOf(lineOf({ copies_sold: 2, realized: "1.00", unknown: { copies_sold: 1 } }), "time")[2]).toEqual({ value: "1.00", marks: ["1 without a known cost"] });
+});
+
+test("paid, now and result add up with what is named beside them, or nothing is named", () => {
+  const line = lineOf({ cost: "72.50", money_in: "7.00", of_which_refunds: "5.00", lost_result: "0.00", lost_cost: "5.00", sold_cost: "1.00", realized: "1.00", held_value: "75.00", held_value_unknown_cost: "2.79", on_the_way_cost: "10.00", result: "16.71", copies_held: 9 });
+  expect(besides(line)).toEqual([{ cents: 500, words: "money back for lost copies" }, { cents: 1000, words: "on the way" }, { cents: -279, words: "without a known cost" }]);
+  expect(besides({ ...line, result: "16.70" })).toEqual([]);
+});
+
+test("the time in an address is put the right way round", () => {
+  expect(timeIn("2026-12-31", "2026-01-01")).toEqual({ from: "2026-01-01", to: "2026-12-31" });
 });

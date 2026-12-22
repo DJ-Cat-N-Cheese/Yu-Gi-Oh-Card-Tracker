@@ -13,8 +13,7 @@ import { PrintingPicker } from "../../ui/PrintingPicker";
 import { Segmented } from "../../ui/Segmented";
 import { useField } from "../../ui/useField";
 import { useAmount } from "../../ui/useReadField";
-import { messageOf } from "../../api/errors";
-import { productsQuery, type SaleQuestion, saleOptionsQuery, type Schemas } from "./data";
+import { productsQuery, reasonOf, saleOptionsQuery, type SaleQuestion, type Schemas } from "./data";
 import { type Copy, type EntryType, type FormLine, type Stack, sourcesFor, takeFrom } from "./formLines";
 import { amount, copies, dayWords, lineWords, lookOf, signed, textOf } from "./words";
 
@@ -68,7 +67,7 @@ export function LineEditor({ line, type, library, about, collection, ref }: Edit
 
   const name = useField(isText ? lineWords(line).name.replace("Not named", "") : "", (text) => (text.trim() ? undefined : "Enter what it was"));
   const count = useField(`${line.quantity}`, (text) => (/^[1-9]\d{0,5}$/.test(text.trim()) ? undefined : "Enter how many"));
-  const paid = useAmount({ currency: signOf(about.currency), strict: true, optional: true, start: line.cents ?? undefined });
+  const paid = useAmount({ currency: signOf(about.currency), strict: true, optional: !isSale, start: line.cents ?? undefined });
   const quantity = Number(count.value) || 0;
 
   const chosen = products.data?.find(({ product: one }) => one.id === product)?.product;
@@ -109,7 +108,7 @@ export function LineEditor({ line, type, library, about, collection, ref }: Edit
         ) : library ? <PrintingPicker library={library} start={start} onChoose={(one) => { setPrinting(one); setProblem(undefined); }} /> : <Loading lines={2} label="Loading the cards" />}
       <div className="money-pair">
         {line.reason !== "refund" && <TextField label="Copies" inputMode="numeric" autoComplete="off" {...count.props} />}
-        <AmountField label={quantity > 1 ? `${words} for all ${copies(quantity)}` : words} hint={type === "adjust" ? undefined : "Empty: not known"} {...paid.props} />
+        <AmountField label={quantity > 1 ? `${words} for all ${copies(quantity)}` : words} hint={type === "adjust" || isSale ? undefined : "Empty: not known"} {...paid.props} />
       </div>
       {type === "buy" && kind === "card" && library && (
         <div className="money-three">
@@ -155,7 +154,7 @@ function useSale({ line, item, quantity, cents, about, collection }: { line: For
   const untouched = line.id !== null && item === line.item && quantity === line.quantity;
   const kept = { sources: line.sources, unknown: line.unknown, takes: line.takes };
   if (!enabled || !data) {
-    return { result: untouched ? kept : { sources: undefined, unknown: undefined, takes: [] }, problem: enabled && !untouched ? (error ? `The purchases could not be loaded. ${messageOf(error)}` : "The purchases are still loading.") : undefined, part: !enabled ? null : error ? null : <Loading lines={1} label="Loading the purchases" /> };
+    return { result: untouched ? kept : { sources: undefined, unknown: undefined, takes: [] }, problem: enabled && !untouched ? (error ? `The purchases could not be loaded. ${reasonOf(error)}` : "The purchases are still loading.") : undefined, part: !enabled ? null : error ? null : <Loading lines={1} label="Loading the purchases" /> };
   }
   const { choices, stacks } = data;
   const available = choices.reduce((sum, one) => sum + one.available, 0);

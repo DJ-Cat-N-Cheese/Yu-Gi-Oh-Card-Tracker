@@ -4,7 +4,6 @@ import { useInfiniteQuery, useQueryClient } from "@tanstack/react-query";
 import { type FormEvent, useId, useState } from "react";
 import { useSearchParams } from "react-router";
 
-import { messageOf } from "../../api/errors";
 import { Button, ButtonLink } from "../../ui/Button";
 import { Chip, Chips, FilterChip, MenuChip } from "../../ui/Chip";
 import { Dialog } from "../../ui/Dialog";
@@ -18,11 +17,11 @@ import { useAddressText } from "../../ui/useAddressText";
 import { fieldsReady } from "../../ui/useField";
 import { useDay } from "../../ui/useReadField";
 import { Banners } from "./Banners";
-import { entriesQuery, type Filter, type Schemas, type Show, SHOWS } from "./data";
+import { entriesQuery, type Filter, isTold, reasonOf, type Schemas, type Show, SHOWS } from "./data";
 import { EntryForm } from "./EntryForm";
 import { EntryItem } from "./EntryItem";
 import { OldOrdersNote } from "./OldOrders";
-import { amount, dayIn, isZero, number, type Period, periodWords, platformName, some } from "./words";
+import { amount, isZero, number, type Period, periodWords, platformName, signed, some, timeIn } from "./words";
 
 const WORDS: Record<Show, string> = { buy: "Bought", sell: "Sold", expense: "Expenses", adjust: "Losses and corrections", not_received: "Not received", unknown: "Something missing" };
 
@@ -34,7 +33,7 @@ export function Component() {
   const [asks, setAsks] = useState<"add" | "date">();
   const client = useQueryClient();
   const show = SHOWS.find((one) => one === params.get("show")) ?? null;
-  const filter: Filter = { show, platform: params.get("where"), from: dayIn(params.get("from")), to: dayIn(params.get("to")), q: params.get("q") ?? "" };
+  const filter: Filter = { show, platform: params.get("where"), ...timeIn(params.get("from"), params.get("to")), q: params.get("q") ?? "" };
   const { data, error, refetch, hasNextPage, fetchNextPage, isFetchingNextPage, isPlaceholderData } = useInfiniteQuery(entriesQuery(filter));
   const set = (changes: Record<string, string | null>) => setParams((before) => {
     const next = new URLSearchParams(before);
@@ -82,9 +81,12 @@ export function Component() {
           <div className="money-search"><SearchInput label="Search seller, order or card" value={typed} onChange={setTyped} /></div>
         </>
       )}
+      {first?.totals.filter(({ stated_difference: more }) => !isZero(more)).map(({ currency, stated_difference: more }) => (
+        <p key={currency} className="small">{signed(more, currency)} of it stands only in totals that somebody entered, in no item. Profit and loss counts the items.</p>
+      ))}
       {(first?.without_date ?? 0) > 0 && <p className="small">{some(first!.without_date, "entry", "entries")} without a date {first!.without_date === 1 ? "is" : "are"} not in this list.</p>}
-      {error && !data ? (
-        <Empty icon="warning" title="Purchases and sales could not be loaded" action={<Button look="main" onClick={() => void refetch()}>Try again</Button>}>Nothing is lost. {messageOf(error)}</Empty>
+      {error && !data ? !isTold(error) && (
+        <Empty icon="warning" title="Purchases and sales could not be loaded" action={<Button look="main" onClick={() => void refetch()}>Try again</Button>}>Nothing is lost. {reasonOf(error)}</Empty>
       ) : !data ? <LoadingRows label="Loading purchases and sales" /> : isEmpty ? (
         isFiltered ? <Empty icon="search" title="Nothing matches" action={<Button look="main" onClick={clear}>Clear filters</Button>} /> : (
           <Empty icon="money" title="No purchases yet" action={<div className="money-buttons"><ButtonLink to="/import">Import order</ButtonLink>{add}</div>}>An order from Cardmarket brings its cards along.</Empty>
@@ -94,7 +96,7 @@ export function Component() {
           <List label="Purchases and sales">
             {entries.map((entry) => <EntryItem key={entry.id} entry={entry} open={open === entry.id} onToggle={() => setOpen(open === entry.id ? null : entry.id)} />)}
           </List>
-          {error && <Note kind="bad" action={<Button small onClick={() => void refetch()}>Try again</Button>}>This may not be the newest state. {messageOf(error)}</Note>}
+          {error && <Note kind="bad" action={<Button small onClick={() => void refetch()}>Try again</Button>}>This may not be the newest state. {reasonOf(error)}</Note>}
           {hasNextPage && <div className="money-more money-flush"><Button look="quiet" busy={isFetchingNextPage} onClick={() => void fetchNextPage()}>Show {some(Math.min(50, first!.total - entries.length), "older entry", "older entries")}</Button></div>}
         </div>
       )}

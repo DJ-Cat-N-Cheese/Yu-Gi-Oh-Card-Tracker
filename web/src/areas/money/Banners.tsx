@@ -49,7 +49,7 @@ function Pending({ operation }: { operation: Schemas["PendingOperation"] }) {
         </>}
       >
         <p>{operation.summary}, {timeWords(operation.at)}.</p>
-        <p className="small">{operation.problem}</p>
+        <p className="small">The same cards were changed in the meantime, or the notes about it are damaged, so the app cannot finish it by itself. Keep it: your collection stays as it is now and the entry counts. Take it back: the entry goes, and what is still unchanged in the collection too.</p>
         <NotSavedNote change={change} />
       </Dialog>
     </>

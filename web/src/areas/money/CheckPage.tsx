@@ -5,7 +5,6 @@ import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useState } from "react";
 
 import { api, take } from "../../api/client";
-import { messageOf } from "../../api/errors";
 import { useChange } from "../../data/change";
 import { timeWords } from "../../data/text";
 import { Button, ButtonLink } from "../../ui/Button";
@@ -17,7 +16,7 @@ import { NotSavedNote } from "../../ui/NotSavedNote";
 import { Empty, Page } from "../../ui/Page";
 import { say } from "../../ui/say";
 import { Banners } from "./Banners";
-import { balanceQuery, type RepairChoice, repairQuery, type Schemas, statusQuery } from "./data";
+import { balanceQuery, reasonOf, type RepairChoice, repairQuery, type Schemas, statusQuery } from "./data";
 import { amount, copies, isZero, some } from "./words";
 
 const EVERYTHING = ["purchases", "sealed", "collections"] as const;
@@ -28,7 +27,7 @@ export function Component() {
   return (
     <Page title="Check purchases and sales" intro="Whether every entry is there and every cent is accounted for." actions={<ButtonLink to="/settings">Backup</ButtonLink>}>
       <Banners hasCheck />
-      {error && !data ? <Empty icon="warning" title="The check could not be loaded" action={<Button look="main" onClick={() => void refetch()}>Try again</Button>}>Nothing is lost. {messageOf(error)}</Empty>
+      {error && !data ? <Empty icon="warning" title="The check could not be loaded" action={<Button look="main" onClick={() => void refetch()}>Try again</Button>}>Nothing is lost. {reasonOf(error)}</Empty>
         : !data ? <Loading lines={4} label="Checking" />
           : data.state === "damaged" ? <Damaged /> : data.state === "missing_entries" ? <Missing status={data} /> : data.state === "ok" ? <Balance entries={data.entries} /> : null}
     </Page>
@@ -37,10 +36,10 @@ export function Component() {
 
 function Balance({ entries }: { entries: number }) {
   const { data, error, refetch } = useQuery(balanceQuery);
-  if (!data) return error ? <Note kind="bad" action={<Button small onClick={() => void refetch()}>Try again</Button>}>The balance could not be loaded. {messageOf(error)}</Note> : <Loading lines={6} label="Loading the balance" />;
+  if (!data) return error ? <Note kind="bad" action={<Button small onClick={() => void refetch()}>Try again</Button>}>The balance could not be loaded. {reasonOf(error)}</Note> : <Loading lines={6} label="Loading the balance" />;
   const right = isZero(data.difference);
   const parts: [string, string][] = [
-    ["In your collection and sealed products", data.in_stock], ["On the way", data.on_the_way], ["Sold", data.sold], ["Lost, damaged or given away", data.lost], ["Paid back", data.refunded],
+    ["In your collection and sealed products", data.in_stock], ["On the way", data.on_the_way], ["Sold", data.sold], ["Lost, given away or never arrived", data.lost], ["Paid back", data.refunded],
     ["In closed packs", data.unopened_packs], ["In cards of openings that are not recorded", data.unrecorded_cards], ["Opened products without a pack size", data.not_shared], ["Postage and fees waiting for a price", data.not_spread],
   ];
   return (
@@ -52,7 +51,7 @@ function Balance({ entries }: { entries: number }) {
         <tfoot><tr><th scope="row">Paid in all</th><td className="num">{amount(data.acquired)}</td></tr></tfoot>
       </table>
       {!isZero(data.discounts_waiting) && <p className="small">Discounts of {amount(data.discounts_waiting.replace("-", ""))} wait for a missing price and are not in it.</p>}
-      {data.unknown_cost_copies > 0 && <p className="small">{copies(data.unknown_cost_copies)} have no known cost and are not in it.</p>}
+      {data.unknown_cost_copies > 0 && <p className="small">{copies(data.unknown_cost_copies)} {data.unknown_cost_copies === 1 ? "has no known cost and is" : "have no known cost and are"} not in it.</p>}
     </div>
   );
 }
@@ -78,7 +77,7 @@ function Missing({ status }: { status: Schemas["LedgerStatus"] }) {
   return (
     <div className="money-check">
       <Entries lines={status.missing} />
-      {error && <Note kind="bad">They cannot be brought back now. {messageOf(error)}</Note>}
+      {error && <Note kind="bad">They cannot be brought back now. {reasonOf(error)}</Note>}
       {data?.problems.map((problem) => <Note key={problem} kind="warn">{problem}</Note>)}
       <div className="money-buttons">
         <Button busy={accept.busy} onClick={() => accept.run({ token: status.missing_token ?? "" })}>Leave them out</Button>
@@ -108,7 +107,7 @@ function Damaged() {
   const choice: RepairChoice = { mode, include_later: later, choose: Object.entries(picks).map(([line, operation]) => `${line}:${operation}`) };
   const { data, error, refetch } = useQuery(repairQuery(choice));
   const change = useRepair(() => say("Purchases and sales repaired"));
-  if (!data) return error ? <Note kind="bad" action={<Button small onClick={() => void refetch()}>Try again</Button>}>The repair could not be prepared. {messageOf(error)}</Note> : <Loading lines={5} label="Preparing the repair" />;
+  if (!data) return error ? <Note kind="bad" action={<Button small onClick={() => void refetch()}>Try again</Button>}>The repair could not be prepared. {reasonOf(error)}</Note> : <Loading lines={5} label="Preparing the repair" />;
   const open = data.changed.filter(({ candidates }) => candidates.length > 0);
   const save = () => {
     setAsked(true);

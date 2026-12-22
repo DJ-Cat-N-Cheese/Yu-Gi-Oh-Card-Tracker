@@ -12,7 +12,7 @@ export const dayWords = (day: string): string => dayFormat.format(new Date(`${da
 
 const PLATFORMS: Record<string, string> = { cardmarket: "Cardmarket", ebay: "eBay", tcgplayer: "TCGplayer", whatnot: "Whatnot" };
 /** The ledger keeps the names of platforms in small letters. */
-export const platformName = (platform: string): string => PLATFORMS[platform.toLowerCase()] ?? `${platform.charAt(0).toUpperCase()}${platform.slice(1)}`;
+export const platformName = (platform: string): string => PLATFORMS[platform.toLowerCase()] ?? `${platform.charAt(0).toUpperCase()}${platform.slice(1)}`.replace(/[-_]+/g, " ");
 
 export const number = (value: number): string => value.toLocaleString("en-US");
 export const some = (count: number, one: string, many = `${one}s`): string => `${number(count)} ${count === 1 ? one : many}`;
@@ -124,6 +124,12 @@ export function extrasOf(costs: Costs, before: readonly Extra[] = []): Extra[] {
   });
 }
 
+/** Both ends the right way round, also from an address that somebody typed. */
+export const timeIn = (from: string | null, to: string | null): Period => {
+  const [first, last] = [dayIn(from), dayIn(to)];
+  return first && last && first > last ? { from: last, to: first } : { from: first, to: last };
+};
+
 /** The time a page counts: everything, one year, or two dates. */
 export type Period = { from: string | null; to: string | null };
 export const ALL_TIME: Period = { from: null, to: null };
@@ -162,5 +168,72 @@ export function putInByMonth(months: readonly { month: string; net_so_far: strin
   });
 }
 
-/** Sealed products belong to no collection. Under a chosen one they are not missing; All collections names them. */
-export const heldWithoutCost = ({ unknown }: components["schemas"]["ResultLineOut"]): number => unknown.copies_held - unknown.copies_held_no_collection;
+type Result = Schemas["ResultLineOut"];
+/** `all`: everything so far. `time`: the money of some months. `held`: the cards that lie in one collection now. */
+export type Scope = "all" | "time" | "held";
+/** One figure. `null`: not known; `undefined`: there is nothing to say. `marks`: what is missing in it, or what else belongs to it. */
+export interface Figure { value: string | null | undefined; marks: string[] }
+
+/**
+ * What a result (all time) holds besides "now or sold, less paid", with its sign: money back for copies that are gone,
+ * what is on the way or waits for a price, and what has no known cost and so earned nothing yet. With these every line
+ * adds up. Empty if a figure is not known.
+ */
+export function besides(line: Result): { cents: number; words: string }[] {
+  const names = ["cost", "money_in", "of_which_refunds", "lost_result", "lost_cost", "sold_cost", "realized", "held_value", "held_cost_unpriced", "held_value_unknown_cost", "on_the_way_cost", "unassigned_cost"] as const;
+  const cents = Object.fromEntries(names.map((name) => [name, centsOf(line[name]) ?? 0])) as Record<(typeof names)[number], number>;
+  const result = centsOf(line.result);
+  if (result === undefined) return [];
+  const sold = cents.money_in - cents.of_which_refunds;
+  const parts = [
+    { cents: cents.lost_result + cents.lost_cost, words: "money back for lost copies" },
+    { cents: cents.on_the_way_cost, words: "on the way" },
+    { cents: cents.unassigned_cost, words: "waiting for a price" },
+    { cents: cents.held_cost_unpriced, words: "paid for what has no price today" },
+    { cents: -(cents.held_value_unknown_cost + sold - cents.sold_cost - cents.realized), words: "without a known cost" },
+  ].filter((part) => part.cents !== 0);
+  const whole = sold + cents.held_value - cents.cost + parts.reduce((all, part) => all + part.cents, 0);
+  return whole === result ? parts : []; // never an addition that is wrong
+}
+
+const mark = (count: number, words: string) => (count > 0 ? [`${number(count)} ${words}`] : []);
+const figure = (value: string | null | undefined, marks: string[]): Figure => ({ value, marks: value === null ? [] : marks });
+
+/**
+ * The three figures of a line, for rows, totals and sentences alike: paid, now or received, result. Nothing that is
+ * unknown looks like 0 here, and nothing looks like a profit while no price is known for what is held.
+ */
+export function figuresOf(line: Result, scope: Scope): [Figure, Figure, Figure] {
+  const { unknown, held_value: held } = line;
+  const known = (value: string | null, missing: number) => (missing > 0 && (value === null || isZero(value)) ? null : value);
+  const rate = unknown.money_in > 0 ? ["an exchange rate is missing"] : [];
+  const isUnpriced = held === null && line.copies_held + line.packs_left > 0;
+  if (scope === "time") {
+    const isSold = line.copies_sold > 0;
+    return [
+      figure(known(line.money_out, unknown.money_out), mark(unknown.money_out, "without a price")),
+      figure(known(line.money_in, unknown.money_in), rate),
+      figure(!isSold ? undefined : unknown.copies_sold >= line.copies_sold ? null : line.realized, [...mark(unknown.copies_sold, "without a known cost"), ...rate]),
+    ];
+  }
+  const estimated = line.estimated ? ["estimated"] : [];
+  if (scope === "held") {
+    const cost = known(line.held_cost, unknown.copies_held);
+    return [
+      figure(cost, mark(unknown.copies_held, "without a cost")),
+      figure(held, mark(unknown.value_held, "without a price today")),
+      figure(cost === null || isUnpriced ? null : line.unrealized, [...(unknown.copies_held + unknown.value_held > 0 ? ["not complete"] : []), ...estimated]),
+    ];
+  }
+  const costless = Math.max(unknown.money_out, unknown.copies_held + unknown.copies_sold + unknown.copies_gone);
+  const paid = known(line.cost, costless);
+  const sold = known(line.money_in === null ? null : sum([line.money_in, textOf(-(centsOf(line.of_which_refunds) ?? 0))]), unknown.money_in);
+  const parts = [sold, isUnpriced && (sold === null || isZero(sold)) ? null : held].filter((part) => part !== null);
+  const now = parts.length === 0 || (isUnpriced && parts.every(isZero)) ? null : sum(parts);
+  const isPartial = costless + unknown.value_held + unknown.money_in > 0;
+  return [
+    figure(paid, mark(costless, "without a cost")),
+    figure(now, [...mark(unknown.value_held, "without a price today"), ...rate]),
+    figure(isUnpriced || paid === null || now === null ? null : line.result, [...(line.provisional ? ["so far"] : []), ...(isPartial ? ["not complete"] : []), ...estimated, ...besides(line).map((part) => `${signed(textOf(part.cents))} ${part.words}`)]),
+  ];
+}

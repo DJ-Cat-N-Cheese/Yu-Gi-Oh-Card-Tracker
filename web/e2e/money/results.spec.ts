@@ -3,7 +3,7 @@ import { expect as plain, type Page } from "@playwright/test";
 import type { components } from "../../src/api/schema";
 import { expectAccessible, expectNoSidewaysScroll, isPhone, makeCollection, openSignedIn, ownPreferences, signIn } from "../app/helpers";
 import { test } from "../quiet";
-import { message, ownName, product, record, send } from "./helpers";
+import { line, message, ownName, record, send } from "./helpers";
 
 type Schemas = components["schemas"];
 const expect = plain.configure({ timeout: 15_000 });
@@ -76,9 +76,8 @@ test("copies without a cost get one amount together, and Undo takes it back", as
   const owned = [number, number + 1].map((one, at) => ({ op: "add", card_id: 1000 + one, variant_id: `v${one}-0`, set_code: `DS${10 + (one % 16)}-EN${`${one % 1000}`.padStart(3, "0")}`, rarity: "Rare", quantity: 2 - at }));
   await send(page, "POST", `/collections/${encodeURIComponent(file)}/batch`, { operations: owned });
   await ownPreferences(page, { collection: file });
-  const query = `group_by=total&collection=${encodeURIComponent(file)}`;
-  // Something of another test without a price lies in no collection.
-  const without = async () => (({ copies_held: all, copies_held_no_collection: elsewhere }) => all - elsewhere)((await results(page, query)).totals.unknown);
+  const query = `group_by=total&held_only=true&collection=${encodeURIComponent(file)}`;
+  const without = async () => (await results(page, query)).totals.unknown.copies_held;
   expect(await without()).toBe(3);
   await openSignedIn(page, `/money?collection=${encodeURIComponent(file)}`);
   await button(page, "Add opening amount").click();
@@ -94,19 +93,34 @@ test("copies without a cost get one amount together, and Undo takes it back", as
   await expect.poll(without).toBe(3);
 });
 
-test("what has no price and no collection is named there, and shown under all collections", async ({ page }) => {
-  const file = await makeCollection(page, "Empty");
-  const box = await product(page, ownName("Box"));
-  await record(page, { type: "buy", counterparty: ownName("Shop"), lines: [{ item: { kind: "sealed", key: box, game: "yugioh", label: "" }, quantity: 2, amount: null }] });
-  await openSignedIn(page, `/money?collection=${encodeURIComponent(file)}`);
-  await expect(page.getByText("Something without a price belongs to no collection.")).toBeVisible();
-  await expect(page.getByText(/not counted because nobody recorded/)).toHaveCount(0);
-  await expect(page.getByText(/or exchange rates are missing/)).toHaveCount(0);
+test("one collection shows its own cards only, and never money of all beside them", async ({ page }) => {
+  const file = await makeCollection(page, "Own", [], ["Box"]);
+  await send(page, "POST", `/collections/${encodeURIComponent(file)}/batch`, { operations: [{ op: "add", card_id: 1005, variant_id: "v5-0", set_code: "DS15-EN005", rarity: "Rare", quantity: 2, storage_location: "Box" }] });
+  await makeCollection(page, "Empty"); // so that there is something to choose
+  await record(page, { type: "expense", date: "2019-05-01", lines: [{ label: ownName("Club fee"), quantity: 1, amount: "12.34" }] });
+  await openSignedIn(page, `/money?from=2019-01-01&to=2019-12-31&collection=${encodeURIComponent(file)}`);
+  await expect(page.getByRole("heading", { name: "Value of these cards" })).toBeVisible();
+  await expect(page.getByText(/belong to no collection\. They stand under All collections\./)).toBeVisible();
+  for (const other of [/^Money in and out/, "Was it worth opening?", /money put in/]) await expect(page.getByRole("heading", { name: other })).toHaveCount(0);
+  await expect(page.getByRole("button", { name: /^Time:/ })).toHaveCount(0);
+  const table = page.getByRole("table", { name: "What lies in it" });
+  await expect(table).not.toContainText("Other expenses");
+  await expect(table.getByRole("columnheader")).toHaveText(["Cards", "Cost", "Worth today", "Difference"]);
+  await expectNoSidewaysScroll(page);
   await expectAccessible(page);
   await page.getByRole("main").getByRole("button", { name: "All collections", exact: true }).click();
-  await expect(page.getByText(/not counted because nobody recorded/)).toBeVisible();
-  await expect(page.getByText(/or exchange rates are missing/)).toBeVisible();
-  await expect(page.getByText("Something without a price belongs to no collection.")).toHaveCount(0);
+  await expect(page.getByRole("heading", { name: /^Money in and out/ })).toBeVisible();
+  await expect(page.getByRole("table", { name: "Where the money went" })).toContainText("Other expenses");
+});
+
+test("a time in which nothing earned money says so instead of 0", async ({ page }) => {
+  await record(page, { type: "sell", date: "2017-05-01", counterparty: ownName("Buyer"), lines: [line(140, 1, "7.00", { unknown_quantity: 1 })] });
+  await openSignedIn(page, "/money?from=2017-01-01&to=2017-12-31");
+  await expect(page.getByText(/What the sales of this time earned is not known/)).toBeVisible();
+  await expect(page.getByRole("table", { name: "Where the money went" })).toContainText("not known");
+  await expect(page.getByText("No value was recorded in this time.")).toBeVisible();
+  await page.goto("/money?from=1995-01-01&to=1995-12-31");
+  await expect(page.getByText(/Nothing was sold in this time/)).toBeVisible();
 });
 
 test("the check: everything adds up, and a damaged file is repaired only after a look", async ({ page }) => {

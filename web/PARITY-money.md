@@ -40,8 +40,8 @@ Addresses: `/money` profit and loss, `/money/purchases` purchases and sales, `/m
 ## The rest of the old order (`/purchases`, `purchases_service`)
 | Older function | New place | Route | Status |
 |---|---|---|---|
-| Enter an order (only by program) | Add entry, Bought | `POST /ledger/transactions` | page |
-| Change an order (only by program) | Edit | `PUT /money/entries/{id}` with its revision; a change from elsewhere is never written over | page |
+| Enter an order (only by program) | Add entry, Bought; says at its top and after saving that no cards are added | `POST /ledger/transactions` | page |
+| Change an order (only by program) | Edit | `PUT /money/entries/{id}` with its revision from when the form was opened; after a change from elsewhere both states are shown, with "Use the other one" and "Save mine" | page |
 | Change an order that is only a note, not moved or without a date | Edit; with a date it counts from then on | the same | page |
 | Delete a sale, an expense or a loss | Delete, without a question, with Undo; says that cards taken out do not come back | `DELETE /ledger/transactions/{id}`, `warnings` | page |
 | Order number recorded twice is refused | message with a link to the entry that is there, and "Save anyway" | `409`, `existing_id`, `allow_duplicate` | page |
@@ -57,11 +57,12 @@ Addresses: `/money` profit and loss, `/money/purchases` purchases and sales, `/m
 | Take the sold card out of the collection | tick in the same form; asks which stack if there are several; the chosen collection of the page | `apply_to` | page |
 | Expenses | Add entry, Expense | the same | page |
 | Not received, lost, damaged, given away, money back | menu of an entry | `type=adjust` | page |
-| Ordered copies arrive | "Arrived": all, or the ones that came | `POST /money/entries/{id}/arrived` | page |
-| Another currency and its rate | field in the form, entry shows paid, rate, euro | `fx_rate` | page |
+| Ordered copies arrive | "Arrived": a number for each line, at first all of them | `POST /money/entries/{id}/arrived` | page |
+| Another currency and its rate | field in the form, as other money for one euro; entry shows paid, rate with its day, euro | `fx_rate` | page |
 | Opening amount for copies without a cost, with preview | button in the note on Profit and loss | `/ledger/opening-amount` | page |
 | Profit and loss: in all, by month, product, single opening, set, card, collection | Profit and loss | `/ledger/results` | page |
-| Without a price and in no collection (sealed products, for example) | under a chosen collection one line that leads to All collections; listed there | `unknown.*_no_collection` | page |
+| One collection | only the cards that lie in it: cost, value, difference, value over time; one line leads to All collections, where money, sealed products and openings are | `held_only=true` | page |
+| What a result holds besides its columns (on the way, money back, no known cost) | small under each result, and once under the table | `on_the_way_cost`, `lost_result` and others | page |
 | Collections that hold the same stacks: counted twice | note next to the figures | `overlaps` | built |
 | Take back a change | message, History, Ctrl+Z | `POST /undo` | page |
 | `ledger check` | banner on every money page if something is wrong; `/money/check` | `GET /ledger/status`, `/ledger/balance` | page |

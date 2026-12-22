@@ -5,7 +5,6 @@ import { useQueries, useQuery } from "@tanstack/react-query";
 import { useMemo, useState } from "react";
 import { useSearchParams } from "react-router";
 
-import { messageOf } from "../../api/errors";
 import { setPicture } from "../../data/addresses";
 import { dayNumber, today } from "../../data/money";
 import { collectionName, collectionsQuery } from "../../data/openCollection";
@@ -20,13 +19,13 @@ import { Empty, Page } from "../../ui/Page";
 import { Thumb } from "../../ui/Row";
 import { useAddressText } from "../../ui/useAddressText";
 import { Banners } from "./Banners";
-import { type Group, GROUPS, openingsQuery, type Opening, type ResultFilter, type ResultLine, type Results, resultsQuery, valueHistoryQuery } from "./data";
+import { type Group, GROUPS, isTold, type Opening, openingsQuery, reasonOf, type ResultFilter, type ResultLine, type Results, resultsQuery, valueHistoryQuery } from "./data";
 import { EntryForm } from "./EntryForm";
 import { OldOrdersNote } from "./OldOrders";
 import { OpeningAmount } from "./OpeningAmount";
 import { Dates } from "./PurchasesPage";
 import { ValueChart } from "./ValueChart";
-import { ALL_TIME, amount, centsOf, copies, dayIn, dayWords, heldWithoutCost, isZero, lineWords, lookOf, number, periodWords, putInByMonth, signed, some, sum, textOf, valueByDay, yearPeriod } from "./words";
+import { ALL_TIME, amount, besides, centsOf, copies, dayWords, type Figure, figuresOf, isZero, lineWords, lookOf, number, periodWords, putInByMonth, type Scope, signed, some, sum, textOf, timeIn, valueByDay, yearPeriod } from "./words";
 
 const negative = (value: string | null): string | null => (value === null ? null : textOf(-centsOf(value)!));
 
@@ -36,7 +35,10 @@ export function Component() {
   const [asks, setAsks] = useState<"add" | "date" | "opening">();
   const { data: files = [] } = useQuery(collectionsQuery);
   const chosen = params.get("collection");
-  const filter: ResultFilter = { from: dayIn(params.get("from")), to: dayIn(params.get("to")), collection: chosen !== null && (files.length === 0 || files.includes(chosen)) ? chosen : null };
+  const collection = chosen !== null && (files.length === 0 || files.includes(chosen)) ? chosen : null;
+  // Money, sealed products and openings belong to no collection, and what lies in one now to no time. So one collection
+  // shows only its own cards, and nothing beside them that is counted for all.
+  const filter: ResultFilter = { ...(collection === null ? timeIn(params.get("from"), params.get("to")) : ALL_TIME), collection };
   const { data, error, refetch, isPlaceholderData } = useQuery(resultsQuery("area", filter));
   const set = (changes: Record<string, string | null>) => setParams((before) => {
     const next = new URLSearchParams(before);
@@ -45,6 +47,7 @@ export function Component() {
   }, { replace: true, preventScrollReset: true });
   const time = { from: filter.from, to: filter.to };
   const isAll = time.from === null && time.to === null;
+  const scope: Scope = collection !== null ? "held" : isAll ? "all" : "time";
   const close = () => setAsks(undefined);
   const thisYear = Number(today().slice(0, 4));
   const firstYear = Number(data?.timeline[0]?.month.slice(0, 4) ?? thisYear);
@@ -56,99 +59,136 @@ export function Component() {
       {files.length > 1 && (
         <MenuButton
           label={`Collection: ${filter.collection ? collectionName(filter.collection) : "All collections"}`}
-          entries={[{ label: "All collections", checked: filter.collection === null, onSelect: () => set({ collection: null }) }, "line", ...files.map((file) => ({ label: collectionName(file), checked: file === filter.collection, onSelect: () => set({ collection: file }) }))]}
+          entries={[{ label: "All collections", checked: filter.collection === null, onSelect: () => set({ collection: null }) }, "line", ...files.map((file) => ({ label: collectionName(file), checked: file === filter.collection, onSelect: () => set({ collection: file, from: null, to: null, by: null, q: null }) }))]}
         >{filter.collection ? collectionName(filter.collection) : "All collections"}</MenuButton>
       )}
-      <MenuButton
+      {collection === null && <MenuButton
         label={`Time: ${words}`}
         entries={[
           { label: "All time", checked: isAll, onSelect: () => set(ALL_TIME) }, "line",
           ...years.map((year) => ({ label: `${year}`, checked: words === `${year}`, onSelect: () => set(yearPeriod(year)) })), "line",
           { label: "Other dates", icon: "calendar", onSelect: () => setAsks("date") },
         ]}
-      >{words}</MenuButton>
+      >{words}</MenuButton>}
       {add}
     </div>
   );
-  const isNothing = data !== undefined && isAll && data.lines.length === 0;
+  const isNothing = data !== undefined && scope === "all" && data.lines.length === 0;
   return (
-    <Page title="Profit and loss" isOld={isPlaceholderData} intro={data && `${isAll ? "All years" : words}. Prices of ${dayWords(data.as_of)}.`} actions={actions}>
+    <Page title="Profit and loss" isOld={isPlaceholderData} intro={data && `${collection !== null ? collectionName(collection) : isAll ? "All years" : words}. Prices of ${dayWords(data.as_of)}.`} actions={actions}>
       <Banners />
-      {error && !data ? (
-        <Empty icon="warning" title="Profit and loss could not be loaded" action={<Button look="main" onClick={() => void refetch()}>Try again</Button>}>Nothing is lost. {messageOf(error)}</Empty>
+      {error && !data ? !isTold(error) && (
+        <Empty icon="warning" title="Profit and loss could not be loaded" action={<Button look="main" onClick={() => void refetch()}>Try again</Button>}>Nothing is lost. {reasonOf(error)}</Empty>
       ) : !data ? <Loading lines={8} label="Loading profit and loss" /> : isNothing ? (
         <Empty icon="money" title="No purchases or sales yet" action={<div className="money-buttons"><ButtonLink to="/import">Import order</ButtonLink>{add}</div>}>With them you see here whether your cards earned money.</Empty>
       ) : (
         <>
-          <Panels results={data} isAll={isAll} />
-          <Notes results={data} isAll={isAll} onOpening={() => setAsks("opening")} onEverything={() => set({ collection: null })} />
+          {collection !== null && <Note action={<Button look="quiet" small onClick={() => set({ collection: null })}>All collections</Button>}>Money paid and received, sealed products and openings belong to no collection. They stand under All collections.</Note>}
+          <Panels results={data} scope={scope} />
+          <Notes results={data} scope={scope} time={time} onOpening={() => setAsks("opening")} />
           <Course results={data} filter={filter} files={files} title={isAll ? "" : `, ${words}`} />
           <div className="money-columns">
-            <Lines filter={filter} areas={data} isAll={isAll} />
-            <Openings filter={filter} />
+            <Lines filter={filter} areas={data} scope={scope} />
+            {collection === null && <Openings filter={filter} />}
           </div>
-          {heldWithoutCost(data.totals) > 0 && <OpeningAmount open={asks === "opening"} totals={data.totals} collection={filter.collection} onClose={close} />}
+          {data.totals.unknown.copies_held > 0 && <OpeningAmount open={asks === "opening"} totals={data.totals} collection={filter.collection} onClose={close} />}
         </>
       )}
-      {error && data && <Note kind="bad" action={<Button small onClick={() => void refetch()}>Try again</Button>}>This may not be the newest state. {messageOf(error)}</Note>}
+      {error && data && <Note kind="bad" action={<Button small onClick={() => void refetch()}>Try again</Button>}>This may not be the newest state. {reasonOf(error)}</Note>}
       <EntryForm open={asks === "add"} onClose={close} />
       <Dates open={asks === "date"} time={time} onClose={close} onChoose={(next) => { set(next); close(); }} />
     </Page>
   );
 }
 
-function Panels({ results: { totals, lines }, isAll }: { results: Results; isAll: boolean }) {
-  const net = sum([totals.money_in, negative(totals.money_out)]);
-  const sealed = lines.find(({ key }) => key === "sealed")?.held_value ?? null;
-  const cards = lines.filter(({ key }) => key === "single" || key === "opened").map(({ held_value: value }) => value);
-  const knownCards = cards.filter((value) => value !== null);
+/** What is missing in a figure stands at the figure. */
+const Marks = ({ of: { marks } }: { of: Figure }) => marks.map((mark) => <small key={mark}>{mark}</small>);
+
+function Panels({ results: { totals, lines }, scope }: { results: Results; scope: Scope }) {
+  if (scope === "held") {
+    const [cost, value, result] = figuresOf(totals, scope);
+    return (
+      <div className="money-panels">
+        <section aria-labelledby="money-held">
+          <h2 id="money-held">Value of these cards</h2>
+          <p className={value.value === null ? "money-big money-unknown" : "money-big"}>{amount(value.value)}</p>
+          <dl>
+            <div><dt>{copies(totals.copies_held)} cost<Marks of={cost} /></dt><dd>{amount(cost.value)}</dd></div>
+            <div><dt>Worth more or less than that<Marks of={result} /></dt><dd className={lookOf(result.value)}>{signed(result.value)}</dd></div>
+          </dl>
+        </section>
+      </div>
+    );
+  }
+  const [paid, received] = figuresOf(totals, "time");
+  const net = paid.value === null || received.value === null ? null : sum([received.value ?? null, negative(paid.value ?? null)]);
+  const sealed = lines.find(({ key }) => key === "sealed");
+  const cards = lines.filter(({ key }) => key === "single" || key === "opened").filter(({ copies_held: held }) => held > 0);
+  const known = cards.flatMap(({ held_value: value }) => (value === null ? [] : [value]));
   const fees = totals.sale_fees;
   return (
     <div className="money-panels">
       <section aria-labelledby="money-flow">
-        <h2 id="money-flow">{isAll ? "Money in and out so far" : "Money in and out"}</h2>
+        <h2 id="money-flow">{scope === "all" ? "Money in and out so far" : "Money in and out"}</h2>
         <p className={net === null ? "money-big money-unknown" : "money-big"}>{amount(net)}</p>
         <dl>
-          <div><dt>Sold{fees !== null && !isZero(fees) && `, after ${amount(fees)} fees and postage`}</dt><dd>{signed(totals.money_in)}</dd></div>
-          <div><dt>Paid{totals.of_which_opening_amount !== null && !isZero(totals.of_which_opening_amount) && `, of it ${amount(totals.of_which_opening_amount)} estimated`}</dt><dd>{amount(negative(totals.money_out))}</dd></div>
+          <div><dt>Sold and paid back{fees !== null && !isZero(fees) && `, after ${amount(fees)} fees and postage`}<Marks of={received} /></dt><dd>{signed(received.value)}</dd></div>
+          <div><dt>Paid{totals.of_which_opening_amount !== null && !isZero(totals.of_which_opening_amount) && `, of it ${amount(totals.of_which_opening_amount)} estimated`}<Marks of={paid} /></dt><dd>{amount(negative(paid.value ?? null))}</dd></div>
         </dl>
       </section>
       <section aria-labelledby="money-held">
         <h2 id="money-held">Value you still hold</h2>
         <p className={totals.held_value === null ? "money-big money-unknown" : "money-big"}>{amount(totals.held_value)}</p>
         <dl>
-          <div><dt>Cards</dt><dd>{amount(knownCards.length < cards.length && isZero(sum(knownCards)) ? null : sum(knownCards))}</dd></div>
-          {sealed !== null && <div><dt>Sealed products and closed packs</dt><dd>{amount(sealed)}</dd></div>}
+          <div><dt>Cards</dt><dd>{amount(cards.length > 0 && known.length === 0 ? null : sum(known))}</dd></div>
+          {sealed && sealed.copies_held + sealed.packs_left > 0 && <div><dt>Sealed products and closed packs</dt><dd>{amount(sealed.held_value)}</dd></div>}
         </dl>
       </section>
     </div>
   );
 }
 
-function Notes({ results, isAll, onOpening, onEverything }: { results: Results; isAll: boolean; onOpening: () => void; onEverything: () => void }) {
-  const { totals, notes } = results;
-  const { unknown, result, provisional } = totals;
-  const held = heldWithoutCost(totals);
-  const missing = unknown.money_out - unknown.money_out_no_collection + unknown.money_in;
-  const elsewhere = unknown.copies_held_no_collection + unknown.money_out_no_collection > 0;
+/** Whether it was worth it, in one sentence. The figures come from the same place as the table. */
+function Sentence({ totals, scope }: { totals: ResultLine; scope: Scope }) {
+  const { value: result, marks } = figuresOf(totals, scope)[2];
+  if (scope === "all") {
+    if (result === null || result === undefined) {
+      return <p>Whether you are ahead is not known yet: {totals.held_value === null && totals.copies_held + totals.packs_left > 0 ? "there are no prices for what you hold" : "nobody recorded what these cards had cost"}.</p>;
+    }
+    const isBehind = Number(result) < 0;
+    return <p>If you sold everything at today’s prices, you would be {isBehind ? "behind" : "ahead"} by <b className={lookOf(result)}>{amount(textOf(Math.abs(centsOf(result)!)))}</b>{totals.provisional && " so far"}, before selling fees{marks.includes("not complete") && ". What is not known is not counted"}.</p>;
+  }
+  const lost = totals.lost_result;
+  return (
+    <p>
+      {result === undefined ? "Nothing was sold in this time." : result === null ? "What the sales of this time earned is not known: nobody recorded what these cards had cost." : isZero(result) ? "Sales of this time brought in exactly what these cards had cost." : (
+        <>Sales of this time earned <b className={lookOf(result)}>{amount(textOf(Math.abs(centsOf(result)!)))} {Number(result) > 0 ? "more" : "less"}</b> than these cards had cost{marks.length > 0 && ", as far as both are known"}.</>
+      )}
+      {lost === null ? " What was lost or damaged had no known cost." : !isZero(lost) && <> Lost, damaged or never arrived: <b className={lookOf(lost)}>{signed(lost)}</b>.</>}
+      {" "}What you still hold belongs to no time.
+    </p>
+  );
+}
+
+function Notes({ results: { totals, notes }, scope, time, onOpening }: { results: Results; scope: Scope; time: { from: string | null; to: string | null }; onOpening: () => void }) {
+  const { unknown, provisional } = totals;
+  const missing = unknown.money_out + unknown.money_in;
   const running = useQuery(openingsQuery).data?.filter(({ status }) => status === "running").length ?? 0;
-  const ahead = result === null ? undefined : Number(result) < 0 ? "behind" : "ahead";
+  const held = unknown.copies_held;
+  const address = new URLSearchParams({ show: "unknown", ...(time.from && { from: time.from }), ...(time.to && { to: time.to }) });
   return (
     <div className="money-form">
-      {isAll ? (totals.held_value === null ? <p>Whether you are ahead is not known yet: there are no prices for what you hold.</p> : result === null ? <p>Whether you are ahead is not known yet: the costs of these cards are missing.</p> : (
-        <p>If you sold everything at today’s prices, you would be {ahead} by <b className={lookOf(result)}>{amount(textOf(Math.abs(centsOf(result)!)))}</b>{provisional && " so far"}, before selling fees.</p>
-      )) : <p>Sales of this time earned <b className={lookOf(totals.realized)}>{signed(totals.realized ?? "0.00")}</b> more than these cards had cost. What you still hold belongs to no time.</p>}
-      {isAll && provisional && totals.held_value !== null && running > 0 && <p className="small">So far, because {some(running, "opening")} {running === 1 ? "is" : "are"} not finished. Cards that are recorded later can only add value.</p>}
-      {held > 0 && (
+      {scope !== "held" && <Sentence totals={totals} scope={scope} />}
+      {scope === "all" && provisional && totals.held_value !== null && running > 0 && <p className="small">So far, because {some(running, "opening")} {running === 1 ? "is" : "are"} not finished. Cards that are recorded later can only add value.</p>}
+      {held > 0 && scope !== "time" && (
         <Note action={<Button look="quiet" small onClick={onOpening}>Add opening amount</Button>}>
-          <b>{copies(held)}{totals.held_value_unknown_cost !== null && held === unknown.copies_held && ` worth ${amount(totals.held_value_unknown_cost)}`} {held === 1 ? "is" : "are"} not counted</b> because nobody recorded what they cost.
+          <b>{copies(held)}{totals.held_value_unknown_cost !== null && ` worth ${amount(totals.held_value_unknown_cost)}`} {held === 1 ? "is" : "are"} not counted</b> because nobody recorded what {held === 1 ? "it" : "they"} cost.
         </Note>
       )}
-      {missing > 0 && <Note kind="warn" action={<ButtonLink small to="/money/purchases?show=unknown">Show them</ButtonLink>}><b>{some(missing, "price")} or exchange rates are missing.</b> The figures hold only what is known.</Note>}
-      {elsewhere && <Note action={<Button look="quiet" small onClick={onEverything}>All collections</Button>}>Something without a price belongs to no collection.</Note>}
-      {unknown.value_held > 0 && <p className="small">{copies(unknown.value_held)} without a price today {unknown.value_held === 1 ? "is" : "are"} not in the value.</p>}
+      {missing > 0 && <Note kind="warn" action={<ButtonLink small to={`/money/purchases?${address}`}>Show them</ButtonLink>}><b>{missing === 1 ? "1 price or exchange rate is" : `${number(missing)} prices or exchange rates are`} missing.</b> The figures hold only what is known.</Note>}
+      {unknown.value_held > 0 && scope !== "time" && <p className="small">{copies(unknown.value_held)} without a price today {unknown.value_held === 1 ? "is" : "are"} not in the value.</p>}
       {notes.filter((note) => !/older orders? (is|are)/.test(note)).map((note) => <Note key={note}>{note.replaceAll(".json", "")}</Note>)}
-      <OldOrdersNote count={Number(/^(\d+) older orders? /.exec(notes.find((note) => /older orders? (is|are)/.test(note)) ?? "")?.[1] ?? 0)} />
+      {scope !== "held" && <OldOrdersNote count={Number(/^(\d+) older orders? /.exec(notes.find((note) => /older orders? (is|are)/.test(note)) ?? "")?.[1] ?? 0)} />}
     </div>
   );
 }
@@ -158,22 +198,23 @@ function Course({ results, filter, files, title }: { results: Results; filter: R
   const shown = filter.collection === null ? files : [filter.collection];
   const histories = useQueries({ queries: shown.map((file) => valueHistoryQuery(file)) });
   const loaded = histories.every(({ data }) => data !== undefined);
+  const isOne = filter.collection !== null;
   const { timeline } = results;
   const [first, last] = [filter.from ? dayNumber(filter.from) : -Infinity, Math.min(filter.to ? dayNumber(filter.to) : Infinity, dayNumber(today()))];
   const inTime = <P extends { day: number }>(points: P[]) => points.filter(({ day }) => day >= first && day <= last);
   const value = inTime(valueByDay(histories.map(({ data = [] }) => data)));
-  const putIn = inTime(putInByMonth(timeline));
+  const putIn = isOne ? [] : inTime(putInByMonth(timeline));
   const days = [...value, ...putIn].map(({ day }) => day);
   const failed = histories.some(({ error, data }) => error && !data);
   return (
     <section className="money-form" aria-labelledby="money-course">
       <div>
-        <h2 id="money-course">Value and money put in{title}</h2>
-        <small>Cards at the prices of each day, without sealed products. Put in: paid less received, by month.</small>
+        <h2 id="money-course">{isOne ? "Value over time" : `Value and money put in${title}`}</h2>
+        <small>Cards at the prices of each day, without sealed products.{!isOne && " Put in: paid less received, by month."}</small>
       </div>
       {failed ? <Note kind="bad" action={<Button small onClick={() => histories.forEach((one) => void one.refetch())}>Try again</Button>}>The value over time could not be loaded.</Note>
         : !loaded ? <span className="money-chart-place bone" aria-hidden="true" />
-          : days.length < 2 ? <p className="small">The value is recorded once a day. The line starts tomorrow.</p>
+          : days.length < 2 ? <p className="small">{last < dayNumber(today()) ? "No value was recorded in this time." : "The value is recorded once a day. The line starts tomorrow."}</p>
             : <ValueChart value={value} putIn={putIn} from={Math.min(...days)} to={Math.max(...days)} />}
     </section>
   );
@@ -186,9 +227,17 @@ const month = new Intl.DateTimeFormat("en-GB", { month: "long", year: "numeric",
 const labelOf = (by: Group, line: ResultLine): string =>
   AREA[line.key] ?? (by === "month" ? (line.key === "today" ? "Held today" : month.format(new Date(`${line.key}-01T00:00:00Z`))) : line.item ? lineWords({ item: line.item, label: line.label }).name : line.label);
 
-function Lines({ filter, areas, isAll }: { filter: ResultFilter; areas: Results; isAll: boolean }) {
+/** What can be asked of the cards in one collection. */
+const OF_CARDS: readonly Group[] = ["area", "set", "item"];
+
+const HEADINGS: Record<Scope, readonly string[]> = {
+  all: ["Paid for", "Paid", "Now or sold", "Result"], time: ["Paid for", "Paid", "Received", "Profit from sales"], held: ["Cards", "Cost", "Worth today", "Difference"],
+};
+
+function Lines({ filter, areas, scope }: { filter: ResultFilter; areas: Results; scope: Scope }) {
   const [params, setParams] = useSearchParams();
-  const by = GROUPS.find((one) => one === params.get("by")) ?? "area";
+  const groups = scope === "held" ? OF_CARDS : GROUPS;
+  const by = groups.find((one) => one === params.get("by")) ?? "area";
   const [typed, setTyped] = useAddressText();
   const [limit, setLimit] = useState(25);
   const q = by === "area" || by === "month" ? "" : (params.get("q") ?? "");
@@ -204,43 +253,42 @@ function Lines({ filter, areas, isAll }: { filter: ResultFilter; areas: Results;
     }, { replace: true, preventScrollReset: true });
   };
   // What is held now belongs to no month and to no other time, so there only the money of that time is compared.
-  const isWhole = isAll && by !== "month";
+  const compared: Scope = scope === "all" && by === "month" ? "time" : scope;
   const rows = (data?.lines ?? []).filter((line) => by !== "month" || line.key !== "today");
   if (by === "area") rows.sort((a, b) => ORDER.indexOf(a.key) - ORDER.indexOf(b.key));
-  const cells = (line: ResultLine) => {
-    const sold = sum([line.money_in ?? "0.00", negative(line.of_which_refunds ?? "0.00")]);
-    const isUnpriced = line.held_value === null && line.copies_held + line.packs_left > 0;
-    const parts = isWhole ? [line.cost, isUnpriced && isZero(sold) ? null : sum([sold, line.held_value ?? "0.00"]), line.result] : [line.money_out, line.money_in, line.realized];
-    const marks = [line.provisional && isWhole && line.result !== null && "so far", line.estimated && "estimated"].filter(Boolean).join(", ");
-    return parts.map((value, at) => (
-      <td key={at} className={`num ${at === 2 ? (lookOf(value) ?? "") : ""}`}>
-        {value === null ? <span className="money-unknown">{at === 2 && !isWhole ? "" : "not known"}</span> : at === 2 ? signed(value) : amount(value)}
-        {at === 2 && marks && <small>{marks}</small>}
-        {at === 1 && isWhole && isUnpriced && value !== null && <small>no price today</small>}
-        {at === 1 && isWhole && line.held_value_unknown_cost !== null && !isZero(line.held_value_unknown_cost) && <small>{amount(line.held_value_unknown_cost)} of it without a cost</small>}
-      </td>
-    ));
-  };
+  const cells = (line: ResultLine) => figuresOf(line, compared).map((figure, at) => (
+    <td key={at} className={`num ${at === 2 ? (lookOf(figure.value) ?? "") : ""}`}>
+      {figure.value === null ? <span className="money-unknown">not known</span> : figure.value !== undefined && (at === 2 ? signed(figure.value) : amount(figure.value))}
+      <Marks of={figure} />
+    </td>
+  ));
   const totals = data?.totals;
   const inside = areas.totals.of_which_shipping_fees;
   return (
     <section className="money-form" aria-labelledby="money-where">
       <div className="money-line-head">
-        <h2 id="money-where">Where the money went</h2>
-        <MenuButton small label={`Group: ${BY[by]}`} entries={GROUPS.map((one) => ({ label: BY[one], checked: one === by, onSelect: () => choose(one) }))}>{BY[by]}</MenuButton>
+        <h2 id="money-where">{scope === "held" ? "What lies in it" : "Where the money went"}</h2>
+        <MenuButton small label={`Group: ${BY[by]}`} entries={groups.map((one) => ({ label: BY[one], checked: one === by, onSelect: () => choose(one) }))}>{BY[by]}</MenuButton>
       </div>
       {by !== "area" && by !== "month" && <SearchInput label="Search in this list" value={typed} onChange={(text) => { setLimit(25); setTyped(text); }} />}
-      {!data ? (grouped.error ? <Note kind="bad" action={<Button small onClick={() => void grouped.refetch()}>Try again</Button>}>This list could not be loaded. {messageOf(grouped.error)}</Note> : <Loading lines={5} label="Loading the list" />) : rows.length === 0 ? <p className="small">{q ? "Nothing matches." : "Nothing in this time."}</p> : (
+      {!data ? (grouped.error ? <Note kind="bad" action={<Button small onClick={() => void grouped.refetch()}>Try again</Button>}>This list could not be loaded. {reasonOf(grouped.error)}</Note> : <Loading lines={5} label="Loading the list" />) : rows.length === 0 ? <p className="small">{q ? "Nothing matches." : "Nothing in this time."}</p> : (
         <table className="money-table" aria-labelledby="money-where">
-          <thead><tr>{(isWhole ? ["Paid for", "Paid", "Now or sold", "Result"] : ["Paid for", "Paid", "Received", "Profit from sales"]).map((heading, at) => <th key={heading} scope="col" className={at > 0 ? "num" : undefined}>{by === "month" && at === 0 ? "Month" : heading}</th>)}</tr></thead>
+          <thead><tr>{HEADINGS[compared].map((heading, at) => <th key={heading} scope="col" className={at > 0 ? "num" : undefined}>{by === "month" && at === 0 ? "Month" : heading}</th>)}</tr></thead>
           <tbody>{rows.map((line) => <tr key={line.key}><th scope="row">{line.item?.kind === "card" ? <Link to={`/cards/${line.item.key.split("/")[0]}`}>{labelOf(by, line)}</Link> : labelOf(by, line)}{line.item?.kind === "card" && <small>{lineWords({ item: line.item, label: line.label }).code}</small>}</th>{cells(line)}</tr>)}</tbody>
           {totals && <tfoot><tr><th scope="row">Total</th>{cells(totals)}</tr></tfoot>}
         </table>
       )}
       {data && data.total > data.lines.length && <div className="money-flush"><Button look="quiet" small busy={grouped.isFetching} onClick={() => setLimit(limit + 50)}>Show {number(Math.min(50, data.total - data.lines.length))} more</Button></div>}
-      {inside !== null && !isZero(inside) && <p className="small">Postage and fees of {amount(inside)} are inside these costs, shared by the value of each item. Selling fees and postage are taken off the sales.</p>}
+      {scope === "all" && data && <Adds totals={data.totals} />}
+      {scope !== "held" && inside !== null && !isZero(inside) && <p className="small">Postage and fees of {amount(inside)} are inside these costs, shared by the value of each item. Selling fees and postage are taken off the sales.</p>}
     </section>
   );
+}
+
+/** What the total needs besides its columns, so that everybody can add it up. */
+function Adds({ totals }: { totals: ResultLine }) {
+  const parts = figuresOf(totals, "all")[2].value === null ? [] : besides(totals);
+  return parts.length > 0 && <p className="small">Result: now or sold, less paid. Also in it: {parts.map((part) => `${signed(textOf(part.cents))} ${part.words}`).join(", ")}.</p>;
 }
 
 const OPENINGS = 5;
@@ -249,7 +297,7 @@ function Openings({ filter: { from, to } }: { filter: ResultFilter }) {
   const { data, error, refetch } = useQuery(openingsQuery);
   const [all, setAll] = useState(false);
   const shown = useMemo(() => (data ?? []).filter(({ opened_on: day }) => (!from || day >= from) && (!to || day <= to)).toSorted((a, b) => (a.opened_on < b.opened_on ? 1 : -1)), [data, from, to]);
-  if (error && !data) return <Note kind="bad" action={<Button small onClick={() => void refetch()}>Try again</Button>}>The openings could not be loaded. {messageOf(error)}</Note>;
+  if (error && !data) return <Note kind="bad" action={<Button small onClick={() => void refetch()}>Try again</Button>}>The openings could not be loaded. {reasonOf(error)}</Note>;
   if (shown.length === 0) return null;
   const seen = all ? shown : shown.slice(0, OPENINGS);
   const most = Math.max(1, ...seen.flatMap((one) => [centsOf(paidOf(one)) ?? 0, centsOf(one.result.pulled_value) ?? 0]));

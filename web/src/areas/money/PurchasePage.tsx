@@ -3,12 +3,12 @@ import "./money.css";
 import { useQuery } from "@tanstack/react-query";
 import { useNavigate, useParams } from "react-router";
 
-import { ApiError, messageOf } from "../../api/errors";
+import { ApiError } from "../../api/errors";
 import { Button, ButtonLink } from "../../ui/Button";
 import { Icon } from "../../ui/Icon";
 import { Loading } from "../../ui/Loading";
 import { Empty, Page } from "../../ui/Page";
-import { entryQuery } from "./data";
+import { entryQuery, reasonOf } from "./data";
 import { EntryBody } from "./EntryBody";
 import { detailOf, figureOf, titleOf } from "./words";
 
@@ -23,7 +23,7 @@ export function Component() {
     return (
       <Page title="Purchase" actions={all}>
         <Empty icon={gone ? "search" : "warning"} title={gone ? "This entry does not exist any more" : "This entry could not be loaded"} action={!gone && <Button look="main" onClick={() => void refetch()}>Try again</Button>}>
-          {gone ? "It was deleted, or the link is not complete." : `Nothing is lost. ${messageOf(error)}`}
+          {gone ? "It was deleted, or the link is not complete." : `Nothing is lost. ${reasonOf(error)}`}
         </Empty>
       </Page>
     );

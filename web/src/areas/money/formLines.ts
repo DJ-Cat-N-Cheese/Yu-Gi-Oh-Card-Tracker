@@ -1,5 +1,6 @@
+import { rateText } from "../../data/currency";
 import type { Schemas, EntryDetail, EntryInput } from "./data";
-import { centsOf, textOf } from "./words";
+import { amount, centsOf, copies, costsOf, dayWords, lineWords, platformName, textOf } from "./words";
 
 export type EntryType = "buy" | "sell" | "expense" | "adjust";
 type Item = Schemas["ItemRef"];
@@ -73,3 +74,27 @@ export function sourcesFor(copy: Copy, quantity: number, available: number): Pic
 
 export const totalOf = (lines: readonly FormLine[]): number | null => (lines.some(({ cents }) => cents === null) ? null : lines.reduce((sum, { cents }) => sum + cents!, 0));
 export type { EntryInput };
+
+type Given = string | number | null | undefined;
+type Both = Pick<EntryInput, "currency"> & { date: string | null; platform?: string; counterparty?: string; reference?: string | null; note?: string; received_on?: string | null; fx_rate?: Given; stated_total?: Given; extras?: EntryInput["extras"]; lines: readonly { item?: Item | null; label?: string; quantity: number; amount?: Given }[] };
+
+const day = (value: string | null | undefined): string => (value ? dayWords(value) : "");
+
+function says(one: Both): Record<string, string> {
+  const money = (value: Given) => (value === null || value === undefined ? "" : amount(`${value}`, one.currency));
+  const costs = costsOf((one.extras ?? []).map(({ kind, amount: of, note = "" }) => ({ kind, amount: `${of}`, note })));
+  const cost = (value: number) => (value === 0 ? "" : money(textOf(value)));
+  return {
+    Date: day(one.date), Received: day(one.received_on), Where: platformName((one.platform ?? "").toLowerCase()), "Seller or buyer": one.counterparty ?? "", "Order number": one.reference ?? "",
+    Items: one.lines.map((line) => `${copies(line.quantity)}, ${lineWords({ item: line.item ?? null, label: line.label ?? "" }).name}, ${money(line.amount) || "price not known"}`).join("; "),
+    Postage: cost(costs.postage), Fees: cost(costs.fees), "Other costs": cost(costs.other), Discount: cost(costs.discount), "Postage from the buyer": cost(costs.received),
+    Currency: one.currency ?? "EUR", "Exchange rate": rateText(one.fx_rate === undefined || one.fx_rate === null ? null : `${one.fx_rate}`), Total: money(one.stated_total), Notes: one.note ?? "",
+  };
+}
+
+/** What the entry says now beside what somebody was about to save, only where the two differ. */
+export function differences(now: EntryDetail, mine: EntryInput): { label: string; now: string; mine: string }[] {
+  // A total that nobody touched is not sent, and then it stays.
+  const [there, here] = [says({ ...now, lines: now.line_list }), says({ ...mine, stated_total: mine.stated_total === undefined ? now.stated_total : mine.stated_total })];
+  return Object.keys(there).filter((label) => there[label] !== here[label]).map((label) => ({ label, now: there[label]!, mine: here[label]! }));
+}

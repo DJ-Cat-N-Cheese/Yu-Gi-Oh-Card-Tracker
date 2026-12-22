@@ -4,7 +4,7 @@ import type { useChange } from "../../data/change";
 import { today } from "../../data/money";
 import { Button } from "../../ui/Button";
 import { Dialog } from "../../ui/Dialog";
-import { AmountField, CheckBox, DateField, RadioList, Select, TextField } from "../../ui/Field";
+import { AmountField, DateField, RadioList, Select, TextField } from "../../ui/Field";
 import { Link } from "../../ui/Link";
 import { Note } from "../../ui/Note";
 import { NotSavedNote } from "../../ui/NotSavedNote";
@@ -40,7 +40,7 @@ export function Remove({ open, entry, change, onClose }: Asked & { change: Remov
           {openings.length === 1 ? "A product" : `${number(openings.length)} products`} of this order {openings.length === 1 ? "was" : "were"} opened: {openings.map(({ label }) => label).join(", ")}. The cards from it take their cost from this order. Undo the opening under <Link to="/sealed">Sealed products</Link> first.
         </Note>
       ) : isNote ? <p>{entry.state === "undone" ? "Its import was undone, so only the note goes." : "It counts nowhere, so no figure changes."}</p> : added === 0 ? (
-        <p>{gone < all && <>{copies(all - gone)} stay as they are, only their cost becomes unknown. </>}{away && `${away}.`}</p>
+        <p>This order added no cards to a collection, so none are removed. {away ? `${away}, with an unknown cost.` : "What you paid is no longer counted."}</p>
       ) : (
         <div className="money-choice"><RadioList
           label="What happens to the cards" value={cards ? "remove" : "keep"} onChange={(value) => setCards(value === "remove")}
@@ -50,7 +50,6 @@ export function Remove({ open, entry, change, onClose }: Asked & { change: Remov
           ]}
         /></div>
       )}
-      {!blocked && !isNote && added === 0 && <p className="small">This order added no cards to a collection, so there are none to remove.</p>}
       <NotSavedNote change={change} />
     </Dialog>
   );
@@ -71,12 +70,18 @@ export function Arrived({ open, entry, onClose }: Asked) {
 
 function ArrivedForm({ id, entry, change }: { id: string; entry: EntryDetail; change: ReturnType<typeof useArrived> }) {
   const waiting = entry.line_list.filter(({ expected }) => expected > 0);
-  const [out, setOut] = useState<readonly string[]>([]);
+  // Everything, until somebody says otherwise.
+  const [counts, setCounts] = useState<Record<string, string>>({});
+  const [tried, setTried] = useState(false);
+  const textFor = (line: { id: string; expected: number }) => counts[line.id] ?? `${line.expected}`;
+  const wrong = (line: { id: string; expected: number }) => (/^\d+$/.test(textFor(line).trim()) && Number(textFor(line)) <= line.expected ? undefined : `Enter a number up to ${number(line.expected)}`);
   const [none, setNone] = useState(false);
-  const day = useDay({ past: true, start: today() });
+  const day = useDay({ past: true, start: today(), check: (one) => (entry.date && one < entry.date ? "This is before the order" : undefined) });
   const submit = (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault();
-    const lines = Object.fromEntries(waiting.filter((line) => !out.includes(line.id)).map((line) => [line.id, line.expected]));
+    setTried(true);
+    if (waiting.some(wrong)) return;
+    const lines = Object.fromEntries(waiting.map((line) => [line.id, Number(textFor(line))] as const).filter(([, count]) => count > 0));
     setNone(Object.keys(lines).length === 0);
     if (fieldsReady(event.currentTarget, [day]) && Object.keys(lines).length > 0) change.run({ received_on: day.value!, lines });
   };
@@ -86,10 +91,10 @@ function ArrivedForm({ id, entry, change }: { id: string; entry: EntryDetail; ch
       <fieldset className="money-ticks">
         <legend className="sr">Copies</legend>
         {waiting.map((line) => (
-          <CheckBox key={line.id} label={`${lineWords(line).name}${line.expected > 1 ? ` ×${number(line.expected)}` : ""}`} checked={!out.includes(line.id)} onChange={({ target }) => setOut(target.checked ? out.filter((one) => one !== line.id) : [...out, line.id])} />
+          <TextField key={line.id} label={`${lineWords(line).name}, of ${number(line.expected)}`} inputMode="numeric" autoComplete="off" value={textFor(line)} error={tried ? wrong(line) : undefined} onChange={({ target }) => setCounts({ ...counts, [line.id]: target.value })} />
         ))}
       </fieldset>
-      {none && <Note kind="bad">Choose what arrived.</Note>}
+      {none && <Note kind="bad">Enter how many arrived.</Note>}
       <NotSavedNote change={change} />
     </form>
   );
