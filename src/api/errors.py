@@ -26,6 +26,7 @@ from starlette.types import ASGIApp, Message, Receive, Scope, Send
 
 from src.core.persistence import CollectionBusyError
 from src.core.seen import ChangedMeanwhile
+from src.services.catalog_overlay import OverlayDamaged
 
 logger = logging.getLogger(__name__)
 
@@ -183,8 +184,18 @@ async def _changed_meanwhile(_request: Request, exc: ChangedMeanwhile) -> Respon
     return JSONResponse(error_body(409, str(exc), "revision_changed", current=exc.current), status_code=409)
 
 
+async def _own_changes_damaged(_request: Request, exc: OverlayDamaged) -> Response:
+    return JSONResponse(error_body(409, own_changes_damaged(exc), "own_changes_damaged"), status_code=409)
+
+
+def own_changes_damaged(exc: Exception) -> str:
+    """As the note on the pages Updates and Card catalog says it, which also has the way out."""
+    return f"The file with your own catalog changes is damaged. Go to Updates to repair it. (data/db/overlay.json: {exc})"
+
+
 def install_error_handlers(app: FastAPI) -> None:
     app.add_exception_handler(ChangedMeanwhile, _changed_meanwhile)
+    app.add_exception_handler(OverlayDamaged, _own_changes_damaged)
     app.add_exception_handler(CollectionBusyError, _collection_busy)
     app.add_exception_handler(StarletteHTTPException, _http_error)
     app.add_exception_handler(RequestValidationError, _validation_error)

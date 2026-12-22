@@ -135,3 +135,7 @@ export function keptWords({ kind, set_code, set_rarity, fields }: Kept): string 
     return kind === "missing_locally" || here.length + there.length > LONG ? name : `${name} ${here}, the source has ${there}`;
   }).join(" · ");
 }
+
+/** "Use the source" gives up every own value of the card, also those that did not come from the old version. */
+export const alsoGivenUp = ({ card_id, fields }: Kept, own: readonly OwnCard[] | undefined): string[] =>
+  (own?.find((card) => card.card_id === card_id)?.fields ?? []).filter((name) => !fields.some(({ field }) => field === name)).map((name) => capital(WORDS[name] ?? name));

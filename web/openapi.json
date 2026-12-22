@@ -28877,6 +28877,18 @@
             "description": "Include the card image cache (large)"
           },
           {
+            "name": "photos",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "boolean",
+              "description": "Include the photos of scanned cards that wait for a look",
+              "default": true,
+              "title": "Photos"
+            },
+            "description": "Include the photos of scanned cards that wait for a look"
+          },
+          {
             "name": "allow_pending_migration",
             "in": "query",
             "required": false,
@@ -29069,13 +29081,118 @@
         ]
       }
     },
+    "/api/v1/backup/kept": {
+      "get": {
+        "tags": [
+          "backup"
+        ],
+        "summary": "List Kept Data",
+        "description": "The data from before each restore that is still there, and how much space it takes.",
+        "operationId": "list_kept_data_api_v1_backup_kept_get",
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/KeptFolders"
+                }
+              }
+            }
+          },
+          "4XX": {
+            "description": "The request was refused",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "5XX": {
+            "description": "The server failed",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          }
+        }
+      },
+      "delete": {
+        "tags": [
+          "backup"
+        ],
+        "summary": "Delete Kept Data",
+        "description": "Delete the data from before one restore for good. The answer is what is left.",
+        "operationId": "delete_kept_data_api_v1_backup_kept_delete",
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "folder",
+            "in": "query",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "description": "From `GET /backup/kept`",
+              "title": "Folder"
+            },
+            "description": "From `GET /backup/kept`"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/KeptFolders"
+                }
+              }
+            }
+          },
+          "4XX": {
+            "description": "The request was refused",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "5XX": {
+            "description": "The server failed",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/v1/backup/go-back": {
       "post": {
         "tags": [
           "backup"
         ],
         "summary": "Go Back",
-        "description": "Uses the data from before the last restore again, in the same way as a restore: OpenYuGi starts again by itself.\nThe data of now is kept in a folder in its turn, so this can be taken back as well.",
+        "description": "Uses the data from before a restore again, in the same way as a restore: OpenYuGi starts again by itself.\nThe data of now is kept in a folder in its turn, so this can be taken back as well.",
         "operationId": "go_back_api_v1_backup_go_back_post",
         "requestBody": {
           "content": {
@@ -31418,7 +31535,7 @@
           "photos": {
             "type": "integer",
             "title": "Photos",
-            "description": "Photos of scanned cards that wait for a look; they are in it",
+            "description": "Photos of scanned cards that wait for a look; they are in it unless you leave them out. They can show the surroundings",
             "default": 0
           },
           "photo_bytes": {
@@ -44542,15 +44659,15 @@
       },
       "GoBack": {
         "properties": {
-          "id": {
+          "folder": {
             "type": "string",
-            "title": "Id",
-            "description": "Of the last restore, from `GET /backup/restored`"
+            "title": "Folder",
+            "description": "From `GET /backup/kept`, or `kept_in` of the last restore"
           }
         },
         "type": "object",
         "required": [
-          "id"
+          "folder"
         ],
         "title": "GoBack"
       },
@@ -44571,7 +44688,7 @@
           "missing": {
             "type": "integer",
             "title": "Missing",
-            "description": "Changes in the history that are not in it, at most 200"
+            "description": "Changes in the history that are not in it"
           },
           "cards": {
             "type": "integer",
@@ -46824,6 +46941,32 @@
         ],
         "title": "KeptCollections"
       },
+      "KeptData": {
+        "properties": {
+          "folder": {
+            "type": "string",
+            "title": "Folder",
+            "description": "As in `kept_in` of `GET /backup/restored`"
+          },
+          "at": {
+            "type": "string",
+            "title": "At",
+            "description": "When it was replaced"
+          },
+          "bytes": {
+            "type": "integer",
+            "title": "Bytes"
+          }
+        },
+        "type": "object",
+        "required": [
+          "folder",
+          "at",
+          "bytes"
+        ],
+        "title": "KeptData",
+        "description": "The data from before a restore, in a folder beside the data (or in it, if that is a volume of its own)."
+      },
       "KeptEdits": {
         "properties": {
           "name": {
@@ -46906,6 +47049,23 @@
           "files"
         ],
         "title": "KeptEditsList"
+      },
+      "KeptFolders": {
+        "properties": {
+          "folders": {
+            "items": {
+              "$ref": "#/components/schemas/KeptData"
+            },
+            "type": "array",
+            "title": "Folders",
+            "description": "The newest first. OpenYuGi never deletes one by itself"
+          }
+        },
+        "type": "object",
+        "required": [
+          "folders"
+        ],
+        "title": "KeptFolders"
       },
       "KeptStack": {
         "properties": {

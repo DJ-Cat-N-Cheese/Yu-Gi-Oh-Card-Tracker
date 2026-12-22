@@ -12,12 +12,14 @@ from __future__ import annotations
 
 import json
 import os
+import re
 import shutil
 import sys
 import uuid
-from typing import Any, Dict, Iterable, List, Optional
+from typing import Any, Dict, Iterable, List, Optional, Tuple
 
 INNER = ".restore"  # in a data folder that is a volume of its own
+KEPT = re.compile(r"(\d{8}-\d{6})(-\d{6})?(-\d+)?")
 READY, HALF, SWAPPED = "ready", "half", "swapped"
 
 
@@ -87,6 +89,22 @@ def folder_for_old(data_dir: str, stamp: str) -> str:
         number += 1
         found = f"{base}-{number}"
     return found
+
+
+def kept(data_dir: str) -> List[Tuple[str, str]]:
+    """The folders of :func:`folder_for_old` that are there, the newest first: path and time (``20261222-100000``)."""
+    folder, prefix = os.path.split(folder_for_old(data_dir, ""))
+    try:
+        names = os.listdir(folder)
+    except OSError:
+        return []
+    found = []
+    for name in names:
+        time = KEPT.fullmatch(name[len(prefix):]) if name.startswith(prefix) else None
+        path = os.path.join(folder, name)
+        if time and os.path.isdir(path) and not os.path.islink(path):
+            found.append((path, time[1]))
+    return sorted(found, reverse=True)
 
 
 def shown(data_dir: str, folder: str) -> str:

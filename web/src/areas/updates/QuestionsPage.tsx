@@ -58,9 +58,13 @@ function GroupOf({ group, onAnswer }: { group: Group; onAnswer: OnAnswer }) {
   const { id, title, reason, questions } = group;
   const picked = new Set(questions.map((question) => question.id).filter((one) => ticked.has(one))); // answered ones are gone
   const { all, none } = picked.size > 0 ? group.some(picked) : group;
+  // Somebody else answered what was ticked. The buttons must not mean all the others then.
+  const gone = ticked.size - picked.size;
+  const isLost = gone > 0 && picked.size === 0;
   const words = (label: string) => (picked.size > 0 ? someText(label, picked.size) : label);
   const heading = `questions-${id}`;
   const press = ({ label, send }: Choice) => {
+    setTicked(new Set());
     onAnswer(send, label);
     document.querySelector<HTMLElement>("h1")?.focus();
   };
@@ -71,7 +75,12 @@ function GroupOf({ group, onAnswer }: { group: Group; onAnswer: OnAnswer }) {
           <h2 id={heading}>{title} <small>{questions.length.toLocaleString("en-US")}</small></h2>
           {reason && <p className="small">{capital(reason)}</p>}
         </div>
-        {questions.length > 1 && (
+        {gone > 0 && (
+          <p className="small" role="status">
+            {gone === 1 ? "1 that you ticked was" : `${gone} that you ticked were`} answered elsewhere. {isLost && <Button small onClick={() => setTicked(new Set())}>OK</Button>}
+          </p>
+        )}
+        {questions.length > 1 && !isLost && (
           <div className="updates-questions-all">
             {all && <Button small onClick={() => press(all)}>{words(all.label)}</Button>}
             <Button small look="quiet" onClick={() => press(none)}>{words(none.label)}</Button>
@@ -83,7 +92,10 @@ function GroupOf({ group, onAnswer }: { group: Group; onAnswer: OnAnswer }) {
           <QuestionRow
             key={question.id}
             question={question}
-            onAnswer={onAnswer}
+            onAnswer={(...given) => {
+              setTicked(new Set([...picked].filter((one) => one !== question.id)));
+              onAnswer(...given);
+            }}
             tick={questions.length > 1 ? { checked: picked.has(question.id), onChange: (isOn) => setTicked(new Set(isOn ? [...picked, question.id] : [...picked].filter((one) => one !== question.id))) } : undefined}
           />
         ))}

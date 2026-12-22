@@ -14,6 +14,7 @@ export type Key = Schemas["ApiKeyInfo"];
 export type Scope = Schemas["ApiKeyCreateRequest"]["scope"];
 export type Checked = Schemas["CheckedBackup"];
 export type Waiting = Schemas["WaitingRestore"];
+export type Kept = Schemas["KeptData"];
 export type Mode = Checked["mode"];
 
 export const settingsQuery = queryOptions({
@@ -36,6 +37,12 @@ export const madeQuery = queryOptions({
 export const restoredQuery = queryOptions({
   queryKey: ["settings", "restored"],
   queryFn: ({ signal }) => take(api.GET("/api/v1/backup/restored", { signal })),
+});
+
+/** The data from before each restore. Nothing deletes it by itself. */
+export const keptQuery = queryOptions({
+  queryKey: ["settings", "kept"],
+  queryFn: async ({ signal }) => (await take(api.GET("/api/v1/backup/kept", { signal }))).folders,
 });
 
 /** Said before a backup is made: the photos of scanned cards that wait for a look are private, and in it. */

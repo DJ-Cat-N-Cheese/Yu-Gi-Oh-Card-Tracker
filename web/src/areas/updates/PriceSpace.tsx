@@ -4,6 +4,7 @@ import { useState } from "react";
 import { api, take } from "../../api/client";
 import { useChange } from "../../data/change";
 import { shortDate } from "../../data/money";
+import { sizeWords } from "../../data/text";
 import { Button } from "../../ui/Button";
 import { Dialog } from "../../ui/Dialog";
 import { Select } from "../../ui/Field";
@@ -12,7 +13,6 @@ import { Note } from "../../ui/Note";
 import { NotSavedNote } from "../../ui/NotSavedNote";
 import { List, Row } from "../../ui/Row";
 import { say } from "../../ui/say";
-import { sizeWords } from "./words";
 
 const NAMES = { cardmarket: "Cardmarket", tcgplayer: "TCGplayer" };
 const AGES = [90, 180, 365, 730];

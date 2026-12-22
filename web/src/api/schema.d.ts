@@ -6022,6 +6022,30 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/backup/kept": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * List Kept Data
+         * @description The data from before each restore that is still there, and how much space it takes.
+         */
+        get: operations["list_kept_data_api_v1_backup_kept_get"];
+        put?: never;
+        post?: never;
+        /**
+         * Delete Kept Data
+         * @description Delete the data from before one restore for good. The answer is what is left.
+         */
+        delete: operations["delete_kept_data_api_v1_backup_kept_delete"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/backup/go-back": {
         parameters: {
             query?: never;
@@ -6033,7 +6057,7 @@ export interface paths {
         put?: never;
         /**
          * Go Back
-         * @description Uses the data from before the last restore again, in the same way as a restore: OpenYuGi starts again by itself.
+         * @description Uses the data from before a restore again, in the same way as a restore: OpenYuGi starts again by itself.
          *     The data of now is kept in a folder in its turn, so this can be taken back as well.
          */
         post: operations["go_back_api_v1_backup_go_back_post"];
@@ -6839,7 +6863,7 @@ export interface components {
             problems: string[];
             /**
              * Photos
-             * @description Photos of scanned cards that wait for a look; they are in it
+             * @description Photos of scanned cards that wait for a look; they are in it unless you leave them out. They can show the surroundings
              * @default 0
              */
             photos: number;
@@ -11826,10 +11850,10 @@ export interface components {
         /** GoBack */
         GoBack: {
             /**
-             * Id
-             * @description Of the last restore, from `GET /backup/restored`
+             * Folder
+             * @description From `GET /backup/kept`, or `kept_in` of the last restore
              */
-            id: string;
+            folder: string;
         };
         /**
          * GoodCopy
@@ -11843,7 +11867,7 @@ export interface components {
             at: string | null;
             /**
              * Missing
-             * @description Changes in the history that are not in it, at most 200
+             * @description Changes in the history that are not in it
              */
             missing: number;
             /**
@@ -12743,6 +12767,24 @@ export interface components {
             /** Collections */
             collections: components["schemas"]["KeptCollection"][];
         };
+        /**
+         * KeptData
+         * @description The data from before a restore, in a folder beside the data (or in it, if that is a volume of its own).
+         */
+        KeptData: {
+            /**
+             * Folder
+             * @description As in `kept_in` of `GET /backup/restored`
+             */
+            folder: string;
+            /**
+             * At
+             * @description When it was replaced
+             */
+            at: string;
+            /** Bytes */
+            bytes: number;
+        };
         /** KeptEdits */
         KeptEdits: {
             /**
@@ -12779,6 +12821,14 @@ export interface components {
         KeptEditsList: {
             /** Files */
             files: components["schemas"]["KeptEdits"][];
+        };
+        /** KeptFolders */
+        KeptFolders: {
+            /**
+             * Folders
+             * @description The newest first. OpenYuGi never deletes one by itself
+             */
+            folders: components["schemas"]["KeptData"][];
         };
         /**
          * KeptStack
@@ -37210,6 +37260,8 @@ export interface operations {
             query?: {
                 /** @description Include the card image cache (large) */
                 images?: boolean;
+                /** @description Include the photos of scanned cards that wait for a look */
+                photos?: boolean;
                 /** @description Export even though the catalog overlay migration is not done; the instance the bundle is restored on runs it */
                 allow_pending_migration?: boolean;
             };
@@ -37312,6 +37364,85 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["LastRestore"];
+                };
+            };
+            /** @description The request was refused */
+            "4XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description The server failed */
+            "5XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
+    list_kept_data_api_v1_backup_kept_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["KeptFolders"];
+                };
+            };
+            /** @description The request was refused */
+            "4XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description The server failed */
+            "5XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
+    delete_kept_data_api_v1_backup_kept_delete: {
+        parameters: {
+            query: {
+                /** @description From `GET /backup/kept` */
+                folder: string;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["KeptFolders"];
                 };
             };
             /** @description The request was refused */

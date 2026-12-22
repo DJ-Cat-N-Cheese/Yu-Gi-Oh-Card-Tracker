@@ -86,7 +86,7 @@ class BackupCheck(BaseModel):
     """What stands in the way of a backup, before it is made."""
 
     problems: List[str] = Field(description="While there is one, `/backup/export` is refused")
-    photos: int = Field(0, description="Photos of scanned cards that wait for a look; they are in it")
+    photos: int = Field(0, description="Photos of scanned cards that wait for a look; they are in it unless you leave them out. They can show the surroundings")
     photo_bytes: int = 0
     left_out: List[LeftOutFile] = Field(description="Files whose names a restore would refuse, so they are not in it")
 
@@ -148,13 +148,13 @@ def _remove(path: str) -> None:
 
 
 def export_to_temp(include_images: bool, data_dir: str | None = None,
-                   allow_pending_migration: bool = False) -> tuple[str, Dict[str, Any]]:
+                   allow_pending_migration: bool = False, include_photos: bool = True) -> tuple[str, Dict[str, Any]]:
     """Write a bundle to a temporary file (outside ``data/``) and record the export."""
     fd, path = tempfile.mkstemp(prefix="openyugi-backup-", suffix=".zip")
     os.close(fd)
     try:
         manifest = backup_service.export_bundle(path, data_dir or DATA_DIR, include_images=include_images,
-                                                allow_pending_migration=allow_pending_migration)
+                                                allow_pending_migration=allow_pending_migration, include_photos=include_photos)
     except BaseException:
         _remove(path)
         raise
@@ -182,6 +182,7 @@ async def check_backup(images: bool = Query(True, description="With the card ima
 @router.get("/backup/export", dependencies=ADMIN, response_class=FileResponse,
             responses={200: {"content": {"application/zip": {}}}})
 async def export_backup(images: bool = Query(True, description="Include the card image cache (large)"),
+                        photos: bool = Query(True, description="Include the photos of scanned cards that wait for a look"),
                         allow_pending_migration: bool = Query(
                             False, description="Export even though the catalog overlay migration is not done; "
                                                "the instance the bundle is restored on runs it")):
@@ -192,7 +193,7 @@ async def export_backup(images: bool = Query(True, description="Include the card
     ``allow_pending_migration=true``: the manifest's ``overlay_migration`` then lists each
     language's status and the restored instance migrates with the same result."""
     try:
-        path, manifest = await io_bound(export_to_temp, images, None, allow_pending_migration)
+        path, manifest = await io_bound(export_to_temp, images, None, allow_pending_migration, photos)
     except backup_service.BackupError as exc:
         raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail=str(exc)) from exc
     name = f"openyugi-backup-{manifest['created_at'][:19].replace(':', '').replace('-', '')}.zip"
@@ -256,8 +257,44 @@ async def last_restore() -> LastRestore:
     return await io_bound(read)
 
 
+class KeptData(BaseModel):
+    """The data from before a restore, in a folder beside the data (or in it, if that is a volume of its own)."""
+
+    folder: str = Field(description="As in `kept_in` of `GET /backup/restored`")
+    at: str = Field(description="When it was replaced")
+    bytes: int
+
+
+class KeptFolders(BaseModel):
+    folders: List[KeptData] = Field(description="The newest first. OpenYuGi never deletes one by itself")
+
+
+@router.get("/backup/kept", dependencies=ADMIN, response_model=KeptFolders)
+async def list_kept_data() -> KeptFolders:
+    """The data from before each restore that is still there, and how much space it takes."""
+    return KeptFolders(folders=[KeptData(**one) for one in await io_bound(backup_service.kept_folders, DATA_DIR)])
+
+
+GONE = "This data from before is not there any more"
+
+
+@router.delete("/backup/kept", dependencies=ADMIN, response_model=KeptFolders)
+async def delete_kept_data(folder: str = Query(description="From `GET /backup/kept`")) -> KeptFolders:
+    """Delete the data from before one restore for good. The answer is what is left."""
+    if data_guard.closed:
+        raise ApiError(503, "Another backup is being restored", "restarting")
+    try:
+        await io_bound(backup_service.delete_kept, DATA_DIR, folder)
+    except LookupError as exc:
+        raise ApiError(404, GONE, "gone") from exc
+    except waiting_restore.Busy as exc:
+        raise ApiError(503, str(exc), "restarting") from exc
+    audit.record("backup", folder, "delete", summary=f"Deleted the data from before a restore ({folder})")
+    return await list_kept_data()
+
+
 class GoBack(BaseModel):
-    id: str = Field(description="Of the last restore, from `GET /backup/restored`")
+    folder: str = Field(description="From `GET /backup/kept`, or `kept_in` of the last restore")
 
 
 class WaitingGoBack(BaseModel):
@@ -269,12 +306,11 @@ class WaitingGoBack(BaseModel):
 
 @router.post("/backup/go-back", dependencies=ADMIN, response_model=WaitingGoBack, status_code=status.HTTP_202_ACCEPTED)
 async def go_back(body: GoBack) -> WaitingGoBack:
-    """Uses the data from before the last restore again, in the same way as a restore: OpenYuGi starts again by itself.
+    """Uses the data from before a restore again, in the same way as a restore: OpenYuGi starts again by itself.
     The data of now is kept in a folder in its turn, so this can be taken back as well."""
-    last = await io_bound(waiting_restore.result, DATA_DIR)
-    if last is None or last["id"] != body.id or await io_bound(backup_service.kept_folder, DATA_DIR, last.get("kept_in")) is None:
-        raise ApiError(409, "The data from before is not there any more", "gone")
-    restore = await _wait_for_restart(last["kept_in"], "back", False)
+    if await io_bound(backup_service.kept_folder, DATA_DIR, body.folder) is None:
+        raise ApiError(409, GONE, "gone")
+    restore = await _wait_for_restart(body.folder, "back", False)
     return WaitingGoBack(id=restore, restarts=data_guard.close())
 
 

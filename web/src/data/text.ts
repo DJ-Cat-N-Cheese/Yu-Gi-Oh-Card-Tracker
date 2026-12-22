@@ -18,3 +18,8 @@ const moment = new Intl.DateTimeFormat("en-GB", { day: "numeric", month: "short"
 
 /** `on 21 Dec 2026, 22:10`, in the time of this device. */
 export const timeWords = (iso: string): string => `on ${moment.format(new Date(iso))}`;
+
+export function sizeWords(bytes: number): string {
+  if (bytes < 1_000_000) return `${Math.ceil(bytes / 1000)} KB`;
+  return bytes < 1_000_000_000 ? `${Math.round(bytes / 1_000_000)} MB` : `${(bytes / 1_000_000_000).toFixed(1)} GB`;
+}

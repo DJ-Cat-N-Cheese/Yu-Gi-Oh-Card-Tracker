@@ -69,7 +69,7 @@ class GoodCopy(_Answer):
     """The last good copy of the own changes, for a damaged ``overlay.json``."""
 
     at: Optional[str] = Field(description="Of the last change in it")
-    missing: int = Field(description="Changes in the history that are not in it, at most 200")
+    missing: int = Field(description="Changes in the history that are not in it")
     cards: int = Field(description="Cards with own changes")
 
 

@@ -53,7 +53,7 @@ import os
 import re
 import shutil
 import tempfile
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from typing import Any, Dict, Iterable, List, Mapping, Optional, Set, Tuple
 
 from src.core.file_locks import lock_for
@@ -66,6 +66,8 @@ logger = logging.getLogger(__name__)
 SCHEMA_VERSION = 1
 OVERLAY_FILENAME = "overlay.json"
 KEPT_DAMAGED = re.compile(r"overlay\.damaged-[0-9-]{22}\.json")
+FORMER_GOOD = re.compile(r"overlay\.last-good-[0-9-]{22}\.json")
+FORMER_KEPT = 5
 
 # Card fields an overlay may override. Images, sets and prices are not text
 # edits: variants have their own operations and prices come from the sources.
@@ -82,6 +84,10 @@ _MODEL_ATTR = {"def": "def_", "card_image_id": "image_id"}
 
 class OverlayError(ValueError):
     """The overlay document is invalid (wrong schema or shape)."""
+
+
+class OverlayDamaged(OverlayError):
+    """``overlay.json`` cannot be used as it is. The text is for the page that offers the last good copy."""
 
 
 def utc_now() -> str:
@@ -101,6 +107,8 @@ def empty_language() -> Dict[str, Any]:
 
 _CARD_STUB = {"id": 1, "name": "x", "type": "x", "frameType": "x", "desc": ""}
 _VARIANT_STUB = {"set_name": "x", "set_code": "x", "set_rarity": "x"}
+_KEYS = frozenset({"schema_version", "updated_at", "languages"})
+_LANGUAGE_KEYS = frozenset({"migrated_at", "migration", "set_rules", "cards"})
 _CARD_ENTRY_KEYS = frozenset({"fields", "card", "deleted", "variants"})
 _MIGRATION_STATES = ("pending", "deferred", "done", "failed")
 
@@ -116,6 +124,7 @@ def validate_overlay(doc: Any) -> Dict[str, Any]:
     version = doc.get("schema_version")
     if type(version) is not int or version != SCHEMA_VERSION:
         raise OverlayError(f"Unsupported overlay schema_version {version!r} (expected {SCHEMA_VERSION})")
+    _known(doc, _KEYS, "Overlay")
     languages = doc.get("languages")
     if not isinstance(languages, Mapping):
         raise OverlayError("Overlay 'languages' must be an object")
@@ -130,7 +139,15 @@ def validate_overlay(doc: Any) -> Dict[str, Any]:
     return out
 
 
+def _known(value: Mapping[str, Any], keys: frozenset, where: str) -> None:
+    """A misspelt key would hide everything under it."""
+    unknown = sorted(str(key) for key in set(value) - keys)
+    if unknown:
+        raise OverlayError(f"{where}: unknown keys {unknown}")
+
+
 def _validate_language(lang: str, lang_doc: Mapping[str, Any]) -> Dict[str, Any]:
+    _known(lang_doc, _LANGUAGE_KEYS, f"Language {lang!r}")
     norm = empty_language()
     migrated_at = lang_doc.get("migrated_at")
     if migrated_at is not None and not isinstance(migrated_at, str):
@@ -141,7 +158,7 @@ def _validate_language(lang: str, lang_doc: Mapping[str, Any]) -> Dict[str, Any]
         if not isinstance(migration, Mapping) or migration.get("status") not in _MIGRATION_STATES:
             raise OverlayError(f"{lang}: invalid 'migration' status")
         norm["migration"] = copy.deepcopy(dict(migration))
-    rules = lang_doc.get("set_rules") or []
+    rules = lang_doc.get("set_rules", [])
     if not isinstance(rules, list):
         raise OverlayError("'set_rules' must be a list")
     for rule in rules:
@@ -152,7 +169,7 @@ def _validate_language(lang: str, lang_doc: Mapping[str, Any]) -> Dict[str, Any]
         if rule["op"] == "delete" and not _prefix_str(rule.get("prefix")):
             raise OverlayError(f"Delete rule needs a set prefix 'prefix': {rule!r}")
         norm["set_rules"].append(dict(rule))
-    cards = lang_doc.get("cards") or {}
+    cards = lang_doc.get("cards", {})
     if not isinstance(cards, Mapping):
         raise OverlayError("'cards' must be an object")
     for cid, entry in cards.items():
@@ -162,12 +179,10 @@ def _validate_language(lang: str, lang_doc: Mapping[str, Any]) -> Dict[str, Any]
             raise OverlayError(f"Card key {cid!r} is not a card id") from None
         if not isinstance(entry, Mapping):
             raise OverlayError(f"Card {cid} entry must be an object")
-        unknown = set(entry) - _CARD_ENTRY_KEYS
-        if unknown:
-            raise OverlayError(f"Card {cid}: unknown keys {sorted(unknown)}")
+        _known(entry, _CARD_ENTRY_KEYS, f"Card {cid}")
         if "deleted" in entry and not isinstance(entry["deleted"], bool):
             raise OverlayError(f"Card {cid}: 'deleted' must be true or false")
-        fields = entry.get("fields") or {}
+        fields = entry.get("fields", {})
         if not isinstance(fields, Mapping) or any(k not in EDITABLE_CARD_FIELDS for k in fields):
             raise OverlayError(f"Card {cid}: invalid 'fields'")
         if fields:
@@ -182,7 +197,7 @@ def _validate_language(lang: str, lang_doc: Mapping[str, Any]) -> Dict[str, Any]
                 raise OverlayError(f"Card {cid}: invalid 'card': {exc}") from None
             if parsed.id != card_id:
                 raise OverlayError(f"Card {cid}: 'card.id' differs from its key")
-        variants = entry.get("variants") or {}
+        variants = entry.get("variants", {})
         if not isinstance(variants, Mapping):
             raise OverlayError(f"Card {cid}: 'variants' must be an object")
         for vid, op in variants.items():
@@ -280,17 +295,35 @@ class OverlayStore:
         return lock_for(self.path)
 
     def load(self) -> Dict[str, Any]:
+        """The document, empty if there never was one. ``OverlayDamaged``: it cannot be used as it is."""
         path = self.path
-        if not os.path.exists(path):
+        try:
+            stat = os.stat(path)
+            with open(path, "r", encoding="utf-8") as handle:
+                doc = validate_overlay(json.load(handle))
+        except FileNotFoundError:
+            if _own(self._read_good()):
+                with self.lock():
+                    if not os.path.exists(path):
+                        raise OverlayDamaged("The file is gone") from None
+                return self.load()
             return empty_overlay()
-        stat = os.stat(path)
-        with open(path, "r", encoding="utf-8") as handle:
-            doc = validate_overlay(json.load(handle))
+        except UnicodeDecodeError:
+            raise OverlayDamaged("It is not a text file") from None
+        except json.JSONDecodeError as exc:
+            raise OverlayDamaged("It is empty" if not exc.doc.strip() else
+                                 f"It is not complete JSON (line {exc.lineno}, column {exc.colno})") from None
+        except OverlayError as exc:
+            raise OverlayDamaged(str(exc)) from None
+        except RecursionError:
+            raise OverlayDamaged("It is nested too deeply") from None
         self._keep_good(doc, (path, stat.st_mtime_ns, stat.st_size))
         return doc
 
     def _keep_good(self, doc: Dict[str, Any], version: Tuple[str, int, int]) -> None:
-        """A file that came another way, for example with a backup, gets its copy when it is first read."""
+        """A file that came another way, for example with a backup, gets its copy when it is first read. If something
+        is gone that the copy still has, the copy stays as it is: only a change that OpenYuGi made itself may take
+        away what is in it. If all own changes of a language are gone, the file counts as damaged."""
         if version == self._kept:
             return
         with self.lock():
@@ -298,15 +331,88 @@ class OverlayStore:
                 stat = os.stat(self.path)
                 if version != (self.path, stat.st_mtime_ns, stat.st_size):
                     return  # changed meanwhile; whoever did that has kept a copy
-                if self._read_good() != doc:
-                    _atomic_write_json(self.last_good_path, doc)
+                good = self._read_good()
+                info = self._read_info()
+                old, new = _own(good), _own(doc)
+                if set(old) - set(new) and not (info.get("saving") and info["saving"] == doc["updated_at"]):
+                    for lang in sorted({key[0] for key in old}):
+                        lost = {key[1] for key in old if key[0] == lang}
+                        if lost and not any(key[0] == lang for key in new):
+                            raise OverlayDamaged(f"None of the own changes of {len(lost)} cards or sets ({lang}) is in it any more")
+                    logger.warning("overlay.json has less in it than its last good copy, which stays as it is")
+                elif good != doc:
+                    self._write_good(doc, good)
+                    self._write_info({"history": _last_entry()})
+                elif "history" not in info:
+                    self._write_info({"history": _last_entry()})
                 self._kept = version
             except OSError as exc:
                 logger.warning("Could not keep a copy of the catalog overlay: %s", exc)
 
-    def _read_good(self) -> Optional[Dict[str, Any]]:
+    def _write_good(self, doc: Dict[str, Any], good: Optional[Dict[str, Any]]) -> None:
+        """The former copy stays under a name of its own if it has something that ``doc`` has not."""
+        old, new = _own(good), _own(doc)
+        if any(new.get(key) != value for key, value in old.items()):
+            base, ext = os.path.splitext(self.last_good_path)
+            _atomic_write_json(f"{base}-{datetime.now(timezone.utc):%Y%m%d-%H%M%S-%f}{ext}", good)
+            for path in self._former()[FORMER_KEPT:]:
+                os.remove(path)
+        _atomic_write_json(self.last_good_path, doc)
+
+    def _former(self) -> List[str]:
+        """Earlier good copies, the newest first."""
+        folder = os.path.dirname(os.path.abspath(self.path))
         try:
-            with open(self.last_good_path, "r", encoding="utf-8") as handle:
+            return [os.path.join(folder, name) for name in sorted(os.listdir(folder), reverse=True) if FORMER_GOOD.fullmatch(name)]
+        except OSError:
+            return []
+
+    @property
+    def _info_path(self) -> str:
+        return f"{os.path.splitext(self.last_good_path)[0]}.info.json"
+
+    def _read_info(self) -> Dict[str, Any]:
+        """``history``: the id of the last history entry that is in the good copy. ``saving``: ``updated_at`` of a
+        document that OpenYuGi has begun to write, so what it takes away is meant."""
+        try:
+            with open(self._info_path, "r", encoding="utf-8") as handle:
+                info = json.load(handle)
+            return info if isinstance(info, dict) else {}
+        except (OSError, ValueError):
+            return {}
+
+    def _write_info(self, info: Dict[str, Any]) -> None:
+        _atomic_write_json(self._info_path, info)
+
+    def missing_in_good(self, doc: Mapping[str, Any]) -> int:
+        """How many changes in the history came after the good copy ``doc``."""
+        from src.core.audit import audit
+
+        info, count = self._read_info(), 0
+        if self._read_copy(self.last_good_path) is None:
+            info = {}  # it says nothing about an earlier copy
+        if "history" not in info:  # from an older version: its entry was written a moment after it
+            at = doc.get("updated_at")
+            since = datetime.fromisoformat(at.replace("Z", "+00:00")) + timedelta(seconds=2) if at else None
+        for entry in audit.iter_entries():
+            if entry.get("entity_type") != "catalog_overlay":
+                continue
+            if "history" in info:
+                if entry["id"] == info["history"]:
+                    break
+            elif since is None or datetime.fromisoformat(entry["timestamp"].replace("Z", "+00:00")) <= since:
+                break
+            count += 1
+        return count
+
+    def _read_good(self) -> Optional[Dict[str, Any]]:
+        """The last good copy, or an earlier one if that is damaged itself."""
+        return next((doc for doc in map(self._read_copy, (self.last_good_path, *self._former())) if doc is not None), None)
+
+    @staticmethod
+    def _read_copy(path: str) -> Optional[Dict[str, Any]]:
+        try:
+            with open(path, "r", encoding="utf-8") as handle:
                 return validate_overlay(json.load(handle))
         except Exception:
             return None
@@ -317,7 +423,7 @@ class OverlayStore:
             self.load()
             return None
         except Exception as exc:
-            return f"{type(exc).__name__}: {exc}"
+            return _reason(exc)
 
     def good_copy(self) -> Optional[Dict[str, Any]]:
         """The document that :meth:`put_good_back` would use."""
@@ -332,7 +438,10 @@ class OverlayStore:
                 raise LookupError("The file with your own changes can be read" if doc else "There is no good copy")
             base, ext = os.path.splitext(self.path)
             kept = f"{base}.damaged-{datetime.now(timezone.utc):%Y%m%d-%H%M%S-%f}{ext}"
-            shutil.copy2(self.path, kept)
+            if os.path.exists(self.path):
+                shutil.copy2(self.path, kept)
+            else:
+                open(kept, "wb").close()
             waiting = dict(self.unsaved)
             self.save(doc, summary="Last good copy of the own card changes used", action="import")
             self.unsaved = waiting  # the cards show this copy already, so nothing about them changes
@@ -360,12 +469,7 @@ class OverlayStore:
         try:
             return self.load(), None
         except Exception as exc:
-            error = f"{type(exc).__name__}: {exc}"
-        try:
-            with open(self.last_good_path, "r", encoding="utf-8") as handle:
-                return validate_overlay(json.load(handle)), error
-        except Exception:
-            return empty_overlay(), error
+            return self._read_good() or empty_overlay(), _reason(exc)
 
     def exists(self) -> bool:
         return os.path.exists(self.path)
@@ -384,20 +488,25 @@ class OverlayStore:
         doc["schema_version"] = SCHEMA_VERSION
         doc["updated_at"] = updated_at or utc_now()
         validate_overlay(doc)  # never write a document that cannot be loaded again
+        good, info = self._read_good(), self._read_info()
+        if set(_own(good)) - set(_own(doc)):
+            self._write_info({**info, "saving": doc["updated_at"]})
         _atomic_write_json(path, doc)
         old_languages = (before.get("languages") or {}) if isinstance(before, Mapping) else {}
         for lang in set(old_languages) | set(doc["languages"]):
             old = old_languages.get(lang)
             if old != doc["languages"].get(lang):
                 self.unsaved.setdefault(lang, old or empty_language())
+        entry = None
         try:
-            _atomic_write_json(self.last_good_path, doc)
-        except OSError as exc:
-            logger.warning("Could not keep a copy of the catalog overlay: %s", exc)
-        try:
-            record_overlay_change(before, doc, summary=summary, action=action)
+            entry = record_overlay_change(before, doc, summary=summary, action=action)
         except Exception as exc:  # auditing must never fail a completed save
             logger.error("Failed to audit catalog overlay save: %s", exc)
+        try:
+            self._write_good(doc, good)
+            self._write_info({"history": entry["id"] if entry else _last_entry()})
+        except OSError as exc:
+            logger.warning("Could not keep a copy of the catalog overlay: %s", exc)
 
     def update(self, language: str, mutate, *, summary: Optional[str] = None) -> Dict[str, Any]:
         """Load, change one language with ``mutate(lang_doc)`` and save, under the lock."""
@@ -408,6 +517,32 @@ class OverlayStore:
             _prune_language(lang_doc)
             self.save(doc, summary=summary)
             return lang_doc
+
+
+def _reason(exc: Exception) -> str:
+    return str(exc) if isinstance(exc, OverlayDamaged) else f"{type(exc).__name__}: {exc}"
+
+
+def _own(doc: Optional[Mapping[str, Any]]) -> Dict[Tuple[str, ...], Any]:
+    """Each single own change of a document: by language, card and field or printing; or set rule."""
+    found: Dict[Tuple[str, ...], Any] = {}
+    for lang, one in ((doc or {}).get("languages") or {}).items():
+        for rule in one.get("set_rules") or []:
+            found[(lang, "set", json.dumps(rule, sort_keys=True))] = True
+        for cid, entry in (one.get("cards") or {}).items():
+            for what, value in entry.items():
+                if what in ("fields", "variants"):
+                    found.update({(lang, cid, what, key): item for key, item in value.items()})
+                elif value:
+                    found[(lang, cid, what)] = value
+    return found
+
+
+def _last_entry() -> Optional[str]:
+    """The id of the newest history entry about own changes."""
+    from src.core.audit import audit
+
+    return next((entry["id"] for entry in audit.iter_entries() if entry.get("entity_type") == "catalog_overlay"), None)
 
 
 def _atomic_write_json(path: str, data: Any) -> None:
@@ -427,22 +562,24 @@ def _atomic_write_json(path: str, data: Any) -> None:
 
 
 def record_overlay_change(before: Any, after: Any, *, summary: Optional[str] = None,
-                          action: Optional[str] = None) -> None:
-    """One history entry per changed language: which cards / rules changed."""
+                          action: Optional[str] = None) -> Optional[Dict[str, Any]]:
+    """One history entry per changed language: which cards / rules changed. Returns the last one."""
     from src.core import audit_snapshots
 
     before_langs = (before or {}).get("languages") or {} if isinstance(before, Mapping) else {}
     after_langs = (after or {}).get("languages") or {} if isinstance(after, Mapping) else {}
+    last = None
     for lang in sorted(set(before_langs) | set(after_langs)):
         old = before_langs.get(lang)
         new = after_langs.get(lang)
         if old == new:
             continue
-        audit_snapshots.record_document_change(
+        last = audit_snapshots.record_document_change(
             "catalog_overlay", lang, _overlay_view(old), _overlay_view(new), depth=2,
             summary=summary or f"Catalog overlay ({lang}) updated",
             action=action,
-        )
+        ) or last
+    return last
 
 
 def _overlay_view(lang_doc: Optional[Mapping[str, Any]]) -> Optional[Dict[str, Any]]:

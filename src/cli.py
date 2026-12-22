@@ -5,7 +5,7 @@ Run from the OpenYuGi root directory (where ``data/`` lives)::
     python -m src.cli api-key create --name mac-agent --scope write [--expires-days 90]
     python -m src.cli api-key list
     python -m src.cli api-key revoke <key-id>
-    python -m src.cli backup export [--output FILE] [--no-images] [--allow-pending-migration]
+    python -m src.cli backup export [--output FILE] [--no-images] [--no-photos] [--allow-pending-migration]
     python -m src.cli backup verify FILE
     python -m src.cli backup restore FILE [--mode replace|merge] [--yes]   (dry run without --yes)
     python -m src.cli history import-legacy [--dry-run]
@@ -94,7 +94,7 @@ def _cmd_backup_export(_service, args: argparse.Namespace) -> int:
     output = args.output or backup_service.default_export_path(args.data_dir)
     try:
         manifest = backup_service.export_bundle(output, args.data_dir, include_images=not args.no_images,
-                                                allow_pending_migration=args.allow_pending_migration)
+                                                allow_pending_migration=args.allow_pending_migration, include_photos=not args.no_photos)
     except backup_service.BackupError as error:
         print(f"error: {error}", file=sys.stderr)
         return 1
@@ -217,6 +217,7 @@ def build_parser() -> argparse.ArgumentParser:
     export = backup_actions.add_parser("export", help="Write a backup bundle (default: data/backups/)")
     export.add_argument("--output", help="Bundle path (.zip)")
     export.add_argument("--no-images", action="store_true", help="Leave out the card image cache")
+    export.add_argument("--no-photos", action="store_true", help="Leave out the photos of scanned cards that wait for a look")
     export.add_argument("--allow-pending-migration", action="store_true",
                         help="Export although the catalog overlay migration is not done; "
                              "the instance it is restored on runs it")

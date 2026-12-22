@@ -33,8 +33,3 @@ export function everyWords(hours: number): string {
   if (hours < 20) return `every ${hours} hours`;
   return hours < 160 ? "daily" : "weekly";
 }
-
-export function sizeWords(bytes: number): string {
-  if (bytes < 1_000_000) return `${Math.ceil(bytes / 1000)} KB`;
-  return bytes < 1_000_000_000 ? `${Math.round(bytes / 1_000_000)} MB` : `${(bytes / 1_000_000_000).toFixed(1)} GB`;
-}

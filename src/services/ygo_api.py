@@ -225,8 +225,6 @@ class YugiohService:
     def _strict_overlay(self) -> Dict[str, Any]:
         """The overlay for a refresh: raises ``OverlayError`` if ``overlay.json`` is damaged,
         so a refresh never silently drops local edits."""
-        if not self.overlay.exists():
-            return catalog_overlay.empty_overlay()
         try:
             return self.overlay.load()
         except Exception as exc:
@@ -244,14 +242,11 @@ class YugiohService:
         doc = self.overlay.good_copy()
         if doc is None:
             return None
-        at = doc["updated_at"]
-        try:  # the copy is written with every change, so usually there is none
-            written = datetime.fromisoformat(at.replace("Z", "+00:00")) + timedelta(seconds=2) if at else None  # and its entry
-            missing = {entry["timestamp"] for entry in audit.query(entity_type="catalog_overlay", since=at, limit=200)["items"]
-                       if datetime.fromisoformat(entry["timestamp"].replace("Z", "+00:00")) > written} if written else set()
+        try:
+            missing = self.overlay.missing_in_good(doc)
         except (OSError, ValueError):
-            missing = set()
-        return {"at": at, "missing": len(missing), "cards": sum(len(one["cards"]) for one in doc["languages"].values())}
+            missing = 0
+        return {"at": doc["updated_at"], "missing": missing, "cards": sum(len(one["cards"]) for one in doc["languages"].values())}
 
     async def use_good_overlay(self) -> Dict[str, str]:
         """The last good copy takes the place of a damaged ``overlay.json``. ``LookupError``: it is not damaged, or there

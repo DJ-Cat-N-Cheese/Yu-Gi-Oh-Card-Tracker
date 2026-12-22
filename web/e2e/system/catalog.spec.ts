@@ -312,6 +312,7 @@ test("a value taken over from the old version is given up for that of the source
   await expect(window).toContainText("DS10-EN777, Rare");
   await window.getByText("Your texts and values (1)").click();
   await expect(window).toContainText("ATK 1200, the source has 1300");
+  await expect(window).toContainText("“Use the source” also gives up: Text"); // corrected later, by hand
   await expectNoSidewaysScroll(page);
   await expectAccessible(page, "[role=dialog]");
   await shot(page, "taken-over");

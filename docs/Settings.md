@@ -27,7 +27,7 @@ The table shows each key's prefix, scope, creation, last-used and expiry times. 
 
 - **Language of card texts**: English, German, French, Italian or Portuguese. It takes effect at once. If the card
   database of that language is not here yet, the page says so and **Download** fetches it. Names in lists stay English.
-- **Cardmadillo visits**: whether the mascot walks across the start page now and then.
+- **Cardmadillo**: whether the mascot walks across the start page now and then.
 - **Scan lab**: single pictures through the scanner, step by step.
 
 Lists load on while you scroll, so there is no page size to set any more. `deck_builder_page_size` and
@@ -128,10 +128,10 @@ run (`0`: cached answers only); the rest are reported as pending. API and MCP: `
 - **Download backup**: one zip with `manifest.json` (format version, app version, every file with
   size and sha256, counts per entity) and everything under `data/`: collections and storage
   photos, decks and folders, card databases and `overlay.json`, prices, banlists, sets, flags,
-  scans, the photos of scanned cards that wait for a look, history and legacy changelogs. Card images are optional (on by default). Never included:
+  scans, the photos of scanned cards that wait for a look (they can show what is around the card; untick them to leave them out), history and legacy changelogs. Card images are optional (on by default). Never included:
   `config.json`, `data/sessions.json`, `data/api_keys.json` and its lock, `data/.storage_secret` and
   `.nicegui/` of earlier versions,
-  `data/backups/` and the local overlay safety copies (`overlay.last-good.json`, `db/pre_overlay/`).
+  `data/backups/` and the local overlay safety copies (`overlay.last-good*.json`, `db/pre_overlay/`).
   When the catalog overlay exists, export waits until its migration is `done` for every language,
   unless `allow_pending_migration` is set (see `docs/Catalog.md`, "Small servers"): the restored
   instance then runs the migration itself.
@@ -166,12 +166,17 @@ run (`0`: cached answers only); the rest are reported as pending. API and MCP: `
   data is then all from before or all from the backup, never a mixture (*Only add missing files* adds the rest).
   **Go back to the data from before**, beside the result, swaps the two again in the same way, as often as you like: the
   data you leave is kept in a folder each time. Sessions, keys, pictures and prices recorded meanwhile stay.
+  *Data from before* lists every such folder with its time and size. Each is a whole copy of the data, without the card
+  pictures if the backup had none, so they add up: with a large collection several hundred MB each. Any of them can be
+  used again or deleted there, one at a time and after a question. OpenYuGi never deletes one by itself.
+  If a restore stands still for five minutes, the page names the process to end; the next start goes on with it.
   If `data/` is a volume of its own, as with Docker, the old data is kept inside it, in `data/.restore/before-<time>/`.
   On Windows the restart is not tested.
 - API (admin key): `GET /api/v1/backup/check?images=true|false` (whether one can be made, and what it would leave out),
-  `GET /api/v1/backup/export?images=true|false&allow_pending_migration=false|true`,
+  `GET /api/v1/backup/export?images=true|false&photos=true|false&allow_pending_migration=false|true`,
   `POST /api/v1/backup/restore?mode=replace|merge&dry_run=true|false` with the zip as the body
-  (without a dry run: 202, and `GET /api/v1/backup/restored` has the result after the restart).
-- CLI: `python -m src.cli backup export [--output FILE] [--no-images] [--allow-pending-migration]`, `backup verify FILE`,
+  (without a dry run: 202, and `GET /api/v1/backup/restored` has the result after the restart),
+  `GET /api/v1/backup/kept` and `DELETE /api/v1/backup/kept?folder=` (the data from before), `POST /api/v1/backup/go-back`.
+- CLI: `python -m src.cli backup export [--output FILE] [--no-images] [--no-photos] [--allow-pending-migration]`, `backup verify FILE`,
   `backup restore FILE [--mode merge] [--yes]` (a dry run without `--yes`; stop the server first. One that runs
   notices it with the next request and starts again; edits it had not saved are offered on Home).

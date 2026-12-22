@@ -336,7 +336,7 @@ def test_after_a_restore_nobody_sees_or_saves_old_data(process):
 
     for there, gone in (("Later", "\n"), ("Old", "Later")):  # back, and forward again
         name = headers["X-OpenYuGi-Data"]
-        status, waiting, _ = _ask(process, "POST", "/api/v1/backup/go-back", json.dumps({"id": last["id"]}).encode())
+        status, waiting, _ = _ask(process, "POST", "/api/v1/backup/go-back", json.dumps({"folder": last["kept_in"]}).encode())
         assert status == 202 and waiting["restarts"], waiting
         _, _, headers = _until(process, lambda status, _, headers: status == 200 and headers["X-OpenYuGi-Data"] != name)
         names = json.dumps(_ask(process, "GET", "/api/v1/collections")[1])
@@ -478,3 +478,55 @@ def test_a_server_killed_while_it_restores_and_started_again_has_all_or_nothing(
         for server in servers:
             server.kill()
             server.wait()
+
+
+def test_a_restore_that_stands_still_names_its_process_and_goes_on_once_that_is_ended(tmp_path):
+    from src.core import waiting_restore
+    from src.services import backup_service
+
+    data, files = tmp_path / "data", 3000
+    (data / "collections").mkdir(parents=True)
+    for number in range(files):
+        (data / "collections" / f"C{number}.json").write_text(json.dumps({"name": f"C{number}", "cards": []}))
+    backup_service.export_bundle(str(tmp_path / "b.zip"), str(data), check_overlay=False)
+    waiting_restore.put(str(tmp_path / "b.zip"), str(data), "replace", False, {"kind": "user", "name": "admin"})
+    waiting_restore.let_go()
+    progress = Path(waiting_restore.folder_of(str(data))) / waiting_restore.PROGRESS
+    with socket.socket() as probe:
+        probe.bind(("127.0.0.1", 0))
+        port = probe.getsockname()[1]
+
+    def ask():
+        connection = http.client.HTTPConnection("127.0.0.1", port, timeout=5)
+        connection.request("GET", SESSION)
+        answer = connection.getresponse()
+        return answer.status, json.loads(answer.read())
+
+    environment = {name: value for name, value in os.environ.items() if not name.startswith("OPENYUGI_")}
+    with open(tmp_path / "output.txt", "w") as output:
+        server = subprocess.Popen([sys.executable, "-B", str(ROOT / "main.py"), "--host", "127.0.0.1", "--port", str(port), "--no-browser"],
+                                  cwd=tmp_path, env={**environment, "OPENYUGI_AUTO_UPDATES": "off"}, stdout=output, stderr=output)
+    try:
+        for _ in range(3000):
+            now = json.loads(progress.read_text())
+            if now["done"]:
+                break
+            time.sleep(0.01)
+        child = now["process"]
+        assert str(child) in subprocess.run(["pgrep", "-P", str(server.pid)], capture_output=True, text=True).stdout.split()
+        os.kill(child, signal.SIGSTOP)
+        time.sleep(0.2)
+        assert "minutes" not in ask()[1]["detail"]
+        os.utime(progress, (time.time() - 6 * 60,) * 2)
+        status, body = ask()
+        assert status == 503 and "Nothing has moved for 6 minutes" in body["detail"] and f"process {child} " in body["detail"]
+        os.kill(child, signal.SIGKILL)
+        for _ in range(600):
+            with contextlib.suppress(OSError):
+                if ask()[0] == 200:
+                    break
+            time.sleep(0.05)
+        assert waiting_restore.result(str(data))["ok"] and len(list((data / "collections").glob("*.json"))) == files
+    finally:
+        server.kill()
+        server.wait()

@@ -5,6 +5,7 @@ import io
 import json
 import os
 import random
+import re
 import shutil
 import threading
 import time
@@ -36,6 +37,8 @@ from tests.test_catalog_auto import _codes, _restore_rows, env  # noqa: F401 (fi
 from tests.test_catalog_base import run
 
 CARD = "First Dragon"
+# Beside the good copy of the own changes: its former versions by time, and its place in the history of this device.
+NOTES = re.compile(r"overlay\.last-good(-[0-9-]{22}|\.info)\.json")
 
 
 def _lists(env, *rows):  # noqa: F811
@@ -82,7 +85,8 @@ def world(env):  # noqa: F811
     env.own, env.owned = own, owned
     env.files = lambda: {str(p.relative_to(env.tmp)): p.read_bytes() for p in env.tmp.rglob("*") if p.is_file()
                          and p.parts[len(env.tmp.parts)] in ("data", "db") and "collections" in p.parts + ("collections",) and
-                         (p.parent.name == "collections" or p.name.startswith(("card_db", "overlay"))) and not p.name.endswith(".lock")}
+                         (p.parent.name == "collections" or p.name.startswith(("card_db", "overlay"))) and not p.name.endswith(".lock")
+                         and not NOTES.fullmatch(p.name)}
     env.topics = lambda: {g["topic"]: [q["current"] for q in g["entries"]] for g in env.repair.status()["groups"]}
     return env
 
@@ -765,6 +769,7 @@ def _one_folder(world):
     world.updates.repair = world.repair = CatalogRepair(world.updates, world.persistence, world.operations, data_dir=str(data))
     return lambda: {str(p.relative_to(data)): p.read_bytes() for folder in ("db", "catalog", "collections", "changelogs", "operations")
                     for p in (data / folder).rglob("*") if p.is_file() and not p.name.endswith((".lock", ".part")) and p.name != "overlay.last-good.json"
+                    and not NOTES.fullmatch(p.name)
                     and "backup" not in p.parts and "pre_overlay" not in p.parts}
 
 

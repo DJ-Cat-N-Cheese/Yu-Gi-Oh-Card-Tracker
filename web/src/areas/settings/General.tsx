@@ -27,7 +27,7 @@ export function General() {
   return (
     <>
       <CardLanguage />
-      <Switch label="Cardmadillo visits" checked={preferences?.guest !== false} disabled={!preferences} onChange={({ target }) => remember({ guest: target.checked })} />
+      <Switch label={<>Cardmadillo<br /><small>Walks by now and then</small></>} checked={preferences?.guest !== false} disabled={!preferences} onChange={({ target }) => remember({ guest: target.checked })} />
       <div><ButtonLink to="/scan/lab"><Icon name="camera" />Scan lab</ButtonLink></div>
     </>
   );
