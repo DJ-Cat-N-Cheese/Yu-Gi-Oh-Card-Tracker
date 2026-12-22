@@ -31,7 +31,7 @@ from typing import Any, Callable, Dict, Iterable, Iterator, List, Optional, Tupl
 
 from src.core.file_locks import lock_for
 from src.core.persistence import exclusive_files
-from src.core.process_lock import LockTimeout, process_lock
+from src.core.process_lock import LockTimeout, lock_if_possible
 
 logger = logging.getLogger(__name__)
 
@@ -252,7 +252,8 @@ def _belongs_together(rel: str) -> bool:
 
 @contextmanager
 def _nothing_saves(data_dir: str) -> Iterator[None]:
-    """Hold back every change of collections and purchases, also by other processes."""
+    """Hold back every change of collections and purchases, also by other processes, as far as the drive allows it:
+    a backup is made wherever the files can be read."""
     def at(*parts: str) -> str:
         return os.path.join(data_dir, *parts)
 
@@ -260,13 +261,13 @@ def _nothing_saves(data_dir: str) -> Iterator[None]:
     names = os.listdir(collections) if os.path.isdir(collections) else []
     with ExitStack() as held:  # in the order of ``services/operations.py``
         for folder, path in (("operations", at("operations", ".lock")), ("imports", at("imports", ".lock"))):
-            if folder == "operations" or os.path.isdir(at(folder)):
+            if os.path.isdir(at(folder)):  # without it there is nothing to hold back; collections are locked below
                 held.enter_context(lock_for(path))
-                held.enter_context(process_lock(path))
+                held.enter_context(lock_if_possible(path))
         held.enter_context(exclusive_files(*(os.path.join(collections, n) for n in names if n.endswith((".json", ".yaml", ".yml")))))
         if os.path.isdir(at("ledger")):
             held.enter_context(lock_for(at("ledger", "journal.jsonl")))
-            held.enter_context(process_lock(at("ledger", "journal.jsonl.lock")))
+            held.enter_context(lock_if_possible(at("ledger", "journal.jsonl.lock")))
         yield
 
 

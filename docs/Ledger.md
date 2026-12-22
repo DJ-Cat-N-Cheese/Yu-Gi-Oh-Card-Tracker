@@ -27,7 +27,7 @@ If something else changed the same stacks in between, nothing is overwritten. Th
 
 There is one undo for all of it, however it is started: `POST /undo`, `POST /ledger/undo` or the undo of the collection page. `data/operations/log.jsonl` keeps what was done, with the changed stacks. An older change can be undone only while no later one touched the same stacks; the answer names the one to undo first (`undo_first`). Otherwise the later one could never be undone.
 
-Collection files are locked between OpenYuGi processes too. Whoever finds one busy waits three seconds at most, then gets "try again in a moment" (API: `503`); reading never waits. If another program that knows no locks writes the collection file while an operation is being saved, the operation is refused.
+Collection files are locked between OpenYuGi processes too. Whoever finds one busy waits three seconds at most, then gets "try again in a moment" (API: `503`); reading never waits. On a drive that refuses locks, or in a read-only folder, collections are saved and backups made without this protection, and the log says so once. An older OpenYuGi running on the same data does not know the locks. If another program that knows no locks writes the collection file while an operation is being saved, the operation is refused.
 
 ### Transactions
 

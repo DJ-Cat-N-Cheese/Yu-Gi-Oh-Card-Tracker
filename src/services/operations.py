@@ -612,7 +612,7 @@ class Operations:
                 try:
                     _change(collection, _inverse(old))
                 except UndoError as exc:
-                    raise ConflictError(f"{exc}{_purchase_alone(old)}", operation_id) from None
+                    raise ConflictError(f"{str(exc).rstrip('.')}{_purchase_alone(old)}", operation_id) from None
             entry = self._entry(old) if old["ledger"] else None
             if old["ledger"] and entry is None:
                 raise ConflictError("its ledger entry was taken back already", operation_id)

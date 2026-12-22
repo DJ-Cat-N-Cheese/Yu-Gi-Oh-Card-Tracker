@@ -10,12 +10,12 @@ import logging
 import unicodedata
 from urllib.parse import unquote
 from contextlib import ExitStack, contextmanager
-from typing import Any, Callable, Dict, Iterable, Iterator, List, NamedTuple, Optional, Set, Tuple
+from typing import Any, Callable, Dict, Iterable, Iterator, List, NamedTuple, Optional, Tuple
 from src.core.models import Collection, Deck
 from src.core.audit import audit
 from src.core import audit_snapshots
 from src.core.file_locks import deck_files_under, lock_for, locks_for
-from src.core.process_lock import LockTimeout, process_lock
+from src.core.process_lock import LockTimeout, lock_if_possible
 from src.core.save_merge import SaveConflictError, merge_collection_snapshots, merge_deck_sections  # noqa: F401
 
 DATA_DIR = "data"
@@ -110,7 +110,6 @@ class CollectionBusyError(LockTimeout):
 
 
 _held: Dict[str, Tuple[int, int]] = {}  # lock file: (thread, how often it entered)
-_no_locks: Set[str] = set()  # folders on a file system without locks, reported once
 
 
 @contextmanager
@@ -138,23 +137,17 @@ def _process_lock(lock_file: str, filename: str, deadline: float) -> Iterator[No
         finally:
             _held[lock_file] = (me, depth)
         return
-    lock: Any = process_lock(lock_file, max(0.05, deadline - time.monotonic()))
+    lock: Any = lock_if_possible(lock_file, max(0.05, deadline - time.monotonic()))
     try:
         lock.__enter__()
     except LockTimeout:
         raise CollectionBusyError(filename) from None
-    except OSError as exc:
-        folder, lock = os.path.dirname(lock_file), None
-        if folder not in _no_locks:
-            _no_locks.add(folder)
-            logger.warning("Collections in %s cannot be locked against other processes: %s", os.path.dirname(folder), exc)
     _held[lock_file] = (me, 1)
     try:
         yield
     finally:
         _held.pop(lock_file, None)
-        if lock is not None:
-            lock.__exit__(None, None, None)
+        lock.__exit__(None, None, None)
 
 
 class PersistenceManager:
@@ -424,13 +417,12 @@ class PersistenceManager:
             yield
 
     def load_with_revision(self, filename: str) -> Tuple[Collection, Optional[str]]:
-        """A collection and the revision it has. Only reads, so it never waits for another process."""
-        with lock_for(os.path.join(self.data_dir, sanitize_collection_filename(filename))):
-            while True:
-                revision = self.collection_revision(filename)
-                collection = self.load_collection(filename)
-                if self.collection_revision(filename) == revision:
-                    return collection, revision
+        """A collection and the revision it has. Only reads, so it never waits for a save, here or in another process."""
+        while True:
+            revision = self.collection_revision(filename)
+            collection = self.load_collection(filename)
+            if self.collection_revision(filename) == revision:
+                return collection, revision
 
     def collection_revision(self, filename: str) -> Optional[str]:
         """Short id of the stored content; it changes with every change of the
