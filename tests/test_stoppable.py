@@ -11,7 +11,6 @@ from pathlib import Path
 import pytest
 
 from src.services import value_job
-from src.services.app_shutdown import save_then_stop
 from src.services.offload import Stopped, stoppable
 from src.services.sources import SourceStore
 from src.services.update_scheduler import SCHEDULER_OFF_ENV, Job, UpdateScheduler
@@ -40,17 +39,14 @@ def test_shutdown_waits_for_the_thread_and_the_job_is_due_again(tmp_path, monkey
     scheduler = UpdateScheduler([Job("values", "Values", None, timedelta(days=1), job)], SourceStore(str(tmp_path)),
                                 settings(), start_delay=(0, 0))
 
-    async def save():
-        log.append("edits saved")
-
     async def app():
         await scheduler.start()
         await asyncio.to_thread(working.wait, 5)
-        await save_then_stop(save, scheduler.stop)
+        await scheduler.stop()
         log.append("stopped")
 
     asyncio.run(app())
-    assert log == ["edits saved", "thread ended", "stopped"]
+    assert log == ["thread ended", "stopped"]
     entry = scheduler.status()["jobs"][0]
     assert entry["state"] == "due" and not entry["last_error"] and not entry["retry_at"]
 

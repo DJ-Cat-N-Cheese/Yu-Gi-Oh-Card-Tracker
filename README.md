@@ -395,7 +395,6 @@ OpenYuGi has a **FastAPI** server in Python with **Pydantic** models and local f
 | `src/services/scanner/` | Computer-vision models, pipeline, worker manager, and scan events |
 | `src/web/` | The server around the API: start, sessions, protection against other sites, card pictures, the built web app |
 | `web/` | The web app in TypeScript and React |
-| `src/ui/` | The former NiceGUI pages; no longer used, kept as reference until the web app has all their functions |
 | `src/api/` | Authenticated FastAPI request models and `/api/v1` routes |
 | `tests/` | Automated test suite |
 | `docs/` | Feature guides and screenshots |
@@ -445,7 +444,7 @@ Build output is written beneath `dist/OpenYuGi/`. Platform-specific binaries sho
 
 1. Fork the repository and create a focused branch from `main`.
 2. Read [`AGENTS.md`](AGENTS.md) and the [`docs/`](docs/Home.md) guide for the subsystem you intend to change.
-3. Keep domain logic in `src/core/` or `src/services/`; keep presentation in `src/ui/`.
+3. Keep domain logic in `src/core/` or `src/services/`; keep presentation in `web/`.
 4. Add or update isolated tests for behavioral changes.
 5. Run `python -m pytest tests/` from the repository root.
 6. Check `git diff` for generated images, logs, caches, local data, and credentials before committing.

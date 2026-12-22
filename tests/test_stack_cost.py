@@ -10,7 +10,7 @@ from src.core.models import CollectionEntry
 from src.core.stack_cost import Cost, entry_cost, merge_stack, take_copies
 from src.services.collection_editor import CollectionEditor
 from src.services.undo_service import UndoError, UndoService, record_change
-from tests.page_env import CODE, VARIANT, api_card, copies, known_cost, make, owned, pages, stacks  # noqa: F401
+from tests.collection_env import CODE, VARIANT, api_card, copies, known_cost, make, owned, env, stacks  # noqa: F401
 
 ARGS = dict(set_code=CODE, rarity="Common", image_id=1, variant_id=VARIANT)
 
@@ -151,13 +151,13 @@ def test_undo_of_an_entry_of_an_older_version_leaves_the_price_unknown():
     assert (entry.quantity, entry.purchase_price) == (2, None)
 
 
-def test_undo_through_the_file_restores_the_price_and_reverts_only_once(pages):  # noqa: F811
-    pages.pm.save_collection(make("A", owned(1, {"quantity": 2, "purchase_price": 7.5})), "a.json")
-    col = pages.pm.load_collection("a.json")
+def test_undo_through_the_file_restores_the_price_and_reverts_only_once(env):  # noqa: F811
+    env.pm.save_collection(make("A", owned(1, {"quantity": 2, "purchase_price": 7.5})), "a.json")
+    col = env.pm.load_collection("a.json")
     _, (record,) = record_change(col, [1], lambda: add(col, 0, mode="SET"))
-    pages.pm.save_collection(col, "a.json")
-    pages.log.log_change("a.json", record["action"], record["card_data"], record["quantity"], record["stacks"])
-    assert UndoService.undo_last(pages.pm, pages.log, "a.json")
-    assert known_cost(pages.on_disk("a.json")) == 15.0
-    assert UndoService.undo_last(pages.pm, pages.log, "a.json") is None
-    assert copies(pages.on_disk("a.json")) == 2
+    env.pm.save_collection(col, "a.json")
+    env.log.log_change("a.json", record["action"], record["card_data"], record["quantity"], record["stacks"])
+    assert UndoService.undo_last(env.pm, env.log, "a.json")
+    assert known_cost(env.on_disk("a.json")) == 15.0
+    assert UndoService.undo_last(env.pm, env.log, "a.json") is None
+    assert copies(env.on_disk("a.json")) == 2

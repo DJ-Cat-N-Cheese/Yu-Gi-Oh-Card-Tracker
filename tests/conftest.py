@@ -1,6 +1,4 @@
-import importlib
 import os
-import pkgutil
 import shutil
 import socket
 import sys
@@ -20,7 +18,6 @@ def pytest_configure(config):
     os.chdir(config._openyugi_isolated_cwd)
     os.environ["OPENYUGI_AUTO_UPDATES"] = "off"  # a test that starts the app must not fetch anything
     _stay_at_home()
-    _load_old_pages()
 
 
 def _stay_at_home():
@@ -34,16 +31,6 @@ def _stay_at_home():
         return look_up(host, *args, **kwargs)
 
     socket.getaddrinfo = only_here
-
-
-def _load_old_pages():
-    """Several tests of the old pages replace NiceGUI while they are collected. The pages loaded
-    before that hold the real one, in any order of the tests, as when main.py still loaded them.
-    Goes away together with the old pages."""
-    import src.ui
-
-    for module in pkgutil.walk_packages(src.ui.__path__, "src.ui."):
-        importlib.import_module(module.name)
 
 
 def pytest_unconfigure(config):
@@ -67,20 +54,3 @@ def no_waiting_between_requests(monkeypatch, request):
 @pytest.fixture
 def real_spacing():
     """The spacing of requests as in the app."""
-
-
-@pytest.fixture
-def review_ui(monkeypatch):
-    """Render real review widgets despite other tests replacing NiceGUI during collection."""
-    from types import ModuleType
-
-    for name in ("nicegui", "nicegui.ui", "nicegui.run", "nicegui.events"):
-        if name in sys.modules and not isinstance(sys.modules[name], ModuleType):
-            monkeypatch.delitem(sys.modules, name)
-
-    from nicegui import run, ui
-    from src.ui.components import uncertainty_review
-
-    monkeypatch.setattr(uncertainty_review, "ui", ui)
-    monkeypatch.setattr(uncertainty_review, "run", run)
-    return ui

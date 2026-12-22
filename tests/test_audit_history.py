@@ -598,27 +598,6 @@ def test_query_pagination_is_newest_first(seeded):
     assert ids == sorted(ids, reverse=True)
 
 
-def test_history_page_drops_invalid_url_filters():
-    """R1-11: an invalid address filter is reported instead of silently showing everything."""
-    from src.ui.history import validate_initial_filters
-
-    filters, problems = validate_initial_filters({"source": "bogus", "until": "nope", "entity_type": "deck"})
-    assert filters["source"] is None and filters["until"] is None and filters["entity_type"] == "deck"
-    assert any("bogus" in p for p in problems) and any("nope" in p for p in problems)
-    assert validate_initial_filters({"source": "mcp"}) == ({**{k: None for k in filters}, "source": "mcp"}, [])
-
-
-def test_history_page_query_mapping():
-    from src.ui.history import build_query
-
-    query = build_query({"entity_type": "deck", "entity_id": " ", "q": "blue", "since": "2026-01-01"}, offset=50)
-    assert query["entity_type"] == "deck"
-    assert query["entity_id"] is None
-    assert query["text"] == "blue"
-    assert query["since"] == "2026-01-01"
-    assert query["offset"] == 50
-
-
 # --------------------------------------------------------------------------- API
 
 

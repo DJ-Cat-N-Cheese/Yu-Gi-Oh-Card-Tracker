@@ -1,11 +1,8 @@
 """Private, item-bound review evidence without OpenCV or a live camera."""
 
-import asyncio
-import base64
 from io import BytesIO
 import os
 from pathlib import Path
-from unittest.mock import patch
 
 from PIL import Image
 import pytest
@@ -13,7 +10,6 @@ import pytest
 from src.services.backup_service import iter_data_files
 from src.services.review_queue import ReviewItem, ReviewQueueService
 from src.services.review_frames import MAX_FRAME_BYTES
-from src.ui.components.uncertainty_review import UncertaintyReviewPanel, _thumbnail_data_uri
 
 
 def jpeg(value=63):
@@ -22,7 +18,7 @@ def jpeg(value=63):
     return out.getvalue()
 
 
-def test_review_survives_eviction_reload_and_latest_jump(tmp_path, monkeypatch, review_ui):
+def test_pictures_survive_eviction_and_reload(tmp_path):
     file = tmp_path / "review_queue.json"
     queue = ReviewQueueService(file)
     items = [queue.enqueue_scan_result(dict(name=f"Card {i}"), source_detail="hands_free",
@@ -44,23 +40,6 @@ def test_review_survives_eviction_reload_and_latest_jump(tmp_path, monkeypatch, 
     assert queue.in_memory_thumbnail_count() == 0
     assert queue.read_scan_frame(items[0].id) == jpeg(0)
     assert queue.read_scan_frame(items[-1].id) == jpeg(195)
-    panel = UncertaintyReviewPanel(queue)
-    panel.search_text = "No matching results"
-    panel.group_mode = True
-
-    async def inline(fn, *args):
-        return fn(*args)
-
-    monkeypatch.setattr("src.ui.components.uncertainty_review.run.io_bound", inline)
-    with patch.object(queue._frames, "read", wraps=queue._frames.read) as disk:
-        asyncio.run(panel._jump_to_latest_frame())
-        assert disk.call_count == 2  # Skip upload/import, try missing then first available.
-    assert panel.get_focused_item().id == items[-1].id
-    assert panel.current_page == 2 and not panel.search_text and not panel.group_mode
-    assert panel.get_visible_items()[0].id == items[0].id
-    asyncio.run(panel._load_thumbnail_async(items[0].id))
-    assert _thumbnail_data_uri(items[0], panel._thumb_uri_cache) == (
-        "data:image/jpeg;base64," + base64.b64encode(jpeg(0)).decode("ascii"))
 
 
 def test_private_recovery_only_from_owned_regular_frame(tmp_path):
@@ -72,7 +51,6 @@ def test_private_recovery_only_from_owned_regular_frame(tmp_path):
     item = queue.enqueue(thumbnail_path=str(external), raw_metadata={"scan_image_path": str(external)})
     for path in (str(external), "https://invalid.example/photo", "data:image/png;base64,abc"):
         item.thumbnail_path = path
-        assert _thumbnail_data_uri(item) is None
         assert queue.read_scan_frame(item.id) is None
     queue.enqueue(ReviewItem(id="../unrelated"))
     assert not queue.read_scan_frame("../unrelated")
@@ -146,33 +124,3 @@ def test_large_jpeg_and_mismatched_sidecar(tmp_path):
     assert ReviewQueueService(path).read_scan_frame(item.id) == data
     (queue._frames.directory / (item.id + ".jpg")).write_bytes(jpeg())
     assert not ReviewQueueService(path).read_scan_frame(item.id)
-
-
-def test_frame_is_single_keyboard_accessible_inspection_control(tmp_path, review_ui):
-
-    queue = ReviewQueueService(tmp_path / "review_queue.json")
-    item = queue.enqueue_scan_result({"name": "Original"}, thumbnail_bytes=jpeg())
-    source = "data:image/jpeg;base64," + base64.b64encode(jpeg()).decode("ascii")
-    panel = UncertaintyReviewPanel(queue)
-    panel._thumb_uri_cache[item.id] = source
-    with review_ui.column() as root:
-        panel._render_focused_inspector(item)
-    try:
-        children = list(root.descendants())
-        button, = [e for e in children if "oy-review-frame" in e.classes]
-        assert button.tag == button.props["type"] == "button"
-        assert button.props["aria-haspopup"] == "dialog"
-        assert button.props["aria-label"] == "View full camera frame"
-        image, = list(button)
-        assert image.tag == "img" and image.props["src"] == source
-        with patch.object(panel, "_inspect_frame") as inspect:
-            click, = [event for event in button._event_listeners.values() if event.type == "click"]
-            asyncio.run(click.handler())
-            inspect.assert_awaited_once_with(source, "Camera frame")
-        labels = [element.props.get("label") for element in children]
-        assert "Inspect frame" not in labels
-        assert "Discard [Del]" in labels
-        assert sum(e.props.get("icon") == "delete" for e in children) == 1
-        assert all(e.props.get("icon") != "delete_outline" for e in children)
-    finally:
-        root.delete()

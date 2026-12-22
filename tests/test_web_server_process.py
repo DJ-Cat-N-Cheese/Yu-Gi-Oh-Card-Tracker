@@ -158,17 +158,6 @@ def test_a_long_change_is_finished_before_the_server_stops(process):
     assert "cut off" not in process.log()
 
 
-def test_an_edit_waiting_for_its_save_is_written_at_the_end(process):
-    """Also if the request that makes the edit is still running when the server is told to stop."""
-    thread, answer = _in_background(process.connect(), "POST", "/api/v1/test/edit?seconds=2", None, process.user)
-    time.sleep(0.5)
-    process.server.send_signal(signal.SIGTERM)
-    thread.join()
-    assert answer["status"] == 200 and not (process.folder / "edit.txt").exists()
-    process.server.wait(timeout=20)
-    assert (process.folder / "edit.txt").read_text() == "edited"
-
-
 def test_idle_and_live_connections_do_not_hold_up_the_server(process):
     from websockets.sync.client import connect
 
@@ -261,17 +250,3 @@ def test_a_second_signal_ends_a_change_that_hangs(process, first, second):
     thread.join()
     assert "Stopped at once. Not finished, probably lost: POST /api/v1/test/save" in process.log()
     assert "Traceback" not in process.log() and not (process.folder / "saved.txt").exists()
-
-
-def test_a_second_signal_names_edits_that_are_not_saved(process):
-    connection = process.connect()
-    connection.request("POST", "/api/v1/test/edit?seconds=0", None, process.user)
-    connection.getresponse().read()
-    thread, _ = _in_background(process.connect(), "POST", "/api/v1/test/save?seconds=60", None, process.user)
-    process.wait_for("saving.txt")
-    process.server.send_signal(signal.SIGTERM)
-    time.sleep(0.7)
-    process.server.send_signal(signal.SIGTERM)
-    process.server.wait(timeout=5)
-    thread.join()
-    assert "edits of x.json" in process.log()

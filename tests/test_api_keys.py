@@ -521,23 +521,6 @@ def test_read_key_cannot_mutate_through_a_router_without_declared_scope(api):
 # --------------------------------------------------------------------------- Settings helpers (R1-05, R1-06)
 
 
-@pytest.mark.asyncio
-async def test_settings_loads_api_keys_off_the_event_loop(monkeypatch):
-    import threading
-
-    from src.ui import settings
-
-    threads = []
-
-    def list_keys():
-        threads.append(threading.current_thread())
-        return ['record']
-
-    monkeypatch.setattr(settings.api_key_service, 'list_keys', list_keys)
-    assert await settings.load_api_keys() == ['record']
-    assert threads and threads[0] is not threading.main_thread()
-
-
 def test_scope_guard_audit_reports_mounted_apps_and_raw_routes():
     from fastapi import FastAPI
     from starlette.responses import PlainTextResponse

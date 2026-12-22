@@ -331,129 +331,6 @@ def test_detach_material_logs_host_and_destination():
     assert engine.state.log[0].message == "Detached Monster 100 from Link Boss 500 to GY."
 
 
-# ---------------------------------------------------------------------------
-# Page controller: new client actions, robustness, artwork download
-# ---------------------------------------------------------------------------
-
-import asyncio  # noqa: E402
-from types import SimpleNamespace  # noqa: E402
-from unittest.mock import AsyncMock, patch  # noqa: E402
-
-from src.ui.components.playtest_board_assets import PLAYTEST_BOARD_CSS, PLAYTEST_BOARD_JS  # noqa: E402
-from src.ui.playtest import PlaytestPage, collect_missing_card_images  # noqa: E402
-
-
-def _page(p2=True) -> PlaytestPage:
-    page = PlaytestPage()
-    page.api_card_map = _meta()
-    p2_deck = _deck([100, 101, 102, 103, 104, 105], name="Rival") if p2 else None
-    page.engine.start_duel(
-        _deck([100, 101, 102, 110, 111, 112, 113, 103, 104, 105]),
-        p2_deck,
-        seed=5,
-        reshuffle=False,
-        card_metadata=page.api_card_map,
-    )
-    page.duel_started = True
-    page.refresh_all = lambda: setattr(page, "last_serialized_state", page.build_view_payload())
-    return page
-
-
-def test_controller_play_attack_new_hand_actions():
-    page = _page()
-    eng = page.engine
-    mon = _hand(eng, 100)
-    with patch("src.ui.playtest.ui.notify"):
-        assert page.handle_board_action({
-            "action": "play", "instance_id": mon.instance_id, "verb": "normal_summon",
-            "target_zone": "MMZ", "target_slot": 3, "target_player": "p1",
-        }) is True
-        assert eng.state.players["p1"].mmz[3] is mon
-        assert page.last_serialized_state["log"][0]["message"] == "Normal Summoned Monster 100 to M4."
-
-        assert page.handle_board_action({"action": "attack", "instance_id": mon.instance_id}) is True
-        assert eng.state.log[0].message == "Monster 100 attacks directly."
-
-        assert page.handle_board_action({"action": "new_hand", "player": "p1"}) is True
-        assert len(eng.state.players["p1"].hand) == 5
-
-        # Occupied zone: rejected with a notification, state unchanged
-        other = eng.state.players["p1"].hand[0]
-        assert page.handle_board_action({
-            "action": "play", "instance_id": other.instance_id, "verb": "normal_summon", "target_slot": 3,
-        }) is False
-        assert other.zone == Zone.HAND
-
-
-def test_controller_rejects_malformed_payloads_without_raising():
-    page = _page()
-    with patch("src.ui.playtest.ui.notify") as notify:
-        assert page.handle_board_action({"action": "adjust_lp", "player": "p1", "delta": "abc"}) is False
-        assert page.handle_board_action({"action": "draw", "player": "p9"}) is False
-        assert page.handle_board_action({"action": "play", "instance_id": "c1", "verb": "fly"}) is False
-        assert page.handle_board_action({"action": "play", "instance_id": "c1", "verb": "to_gy", "target_slot": "x"}) is False
-        assert page.handle_board_action({"action": "adjust_lp", "player": "p1", "delta": 0}) is False
-        assert notify.called
-    assert page.engine.state.players["p1"].lp == 8000
-
-
-def test_controller_select_card_does_not_rerender_and_shortcut_uses_play_verbs():
-    page = _page()
-    calls = []
-    page.refresh_all = lambda: calls.append(1)
-    card = _hand(page.engine, 100)
-    assert page.handle_board_action({"action": "select_card", "instance_id": card.instance_id}) is True
-    assert calls == []
-    page.handle_shortcut("g")
-    assert page.engine.state.players["p1"].gy[0] is card
-    assert page.engine.state.log[0].message == "Sent Monster 100 from hand to the GY."
-    assert page.selected_id is None
-
-
-def test_collect_missing_card_images_uses_first_image_and_skips_cached():
-    lookup = {
-        1: SimpleNamespace(card_images=[SimpleNamespace(id=11, image_url_small="https://img.example/11.jpg")]),
-        2: SimpleNamespace(card_images=[SimpleNamespace(id=22, image_url_small="https://img.example/22.jpg")]),
-        3: SimpleNamespace(card_images=[]),
-    }
-    got = collect_missing_card_images([1, 2, 3, 4], lookup, image_exists=lambda iid: iid == 22)
-    assert got == {11: "https://img.example/11.jpg"}
-
-
-def test_ensure_card_images_downloads_then_rerenders_and_survives_errors():
-    page = _page()
-    page.api_card_map = {
-        100: SimpleNamespace(card_images=[SimpleNamespace(id=100, image_url_small="https://img.example/100.jpg")]),
-    }
-    renders = []
-    page.refresh_all = lambda: renders.append(1)
-    with patch("src.ui.playtest.image_manager") as im:
-        im.image_exists.return_value = False
-        im.download_batch = AsyncMock(return_value=None)
-        assert asyncio.run(page.ensure_card_images([100])) == 1
-        im.download_batch.assert_awaited_once()
-        assert renders == [1]
-
-        im.download_batch = AsyncMock(side_effect=OSError("offline"))
-        assert asyncio.run(page.ensure_card_images([100])) == 0
-        assert renders == [1]
-
-        im.image_exists.return_value = True
-        im.download_batch = AsyncMock()
-        assert asyncio.run(page.ensure_card_images([100])) == 0
-        im.download_batch.assert_not_awaited()
-
-
-def test_board_js_has_context_menus_zone_choice_and_controls():
-    for needle in (
-        "Normal Summon", "Special Summon ATK", "Special Summon DEF", "Activate", "Send to GY",
-        "Banish face-down", "To top of Deck", "To bottom of Deck", "Change to DEF Position",
-        "Attack", "Direct attack", "View Deck", "New hand", "Next phase", "End turn",
-        "oy-vp-lp-input-", "oy-vp-target", "oy-vp-preview",
-    ):
-        assert needle in PLAYTEST_BOARD_JS, needle
-
-
 def test_alternate_art_passcode_keeps_metadata_and_its_own_artwork():
     from src.core.models import ApiCard, ApiCardImage
 
@@ -471,8 +348,6 @@ def test_alternate_art_passcode_keeps_metadata_and_its_own_artwork():
     card = engine.state.players["p1"].hand[0]
     assert card.name == "Ash Blossom & Joyous Spring"
     assert card.image_id == 14558128
-    got = collect_missing_card_images([14558128, 14558127], lookup, image_exists=lambda _i: False)
-    assert got == {14558128: "https://img.example/b_s.jpg", 14558127: "https://img.example/a_s.jpg"}
 
 
 # ---------------------------------------------------------------------------
@@ -553,66 +428,32 @@ def test_r1_05_engine_validates_destinations_like_the_menus():
         engine.declare_attack(mon.instance_id)
 
 
-def test_r1_02_r1_07_r1_09_layout_banner_and_confirm_assets():
-    from src.ui.components.playtest_board_assets import PLAYTEST_BOARD_CSS
-
-    two_col = PLAYTEST_BOARD_CSS.split("@media (max-width: 1500px)")[1].split("@media")[0]
-    assert ".oy-vp-shell .oy-vp-preview { position: static; }" in two_col  # R1-02: no sticky overlap (selector must out-rank the base rule)
-    banner = PLAYTEST_BOARD_CSS.split(".oy-vp-banner {")[1].split("}")[0]
-    assert "bottom: 6px" in banner and "top:" not in banner  # R1-07: over own hand
-    assert "window.confirm" not in PLAYTEST_BOARD_JS  # R1-09: in-app dialog
-    assert "oy-vp-confirm" in PLAYTEST_BOARD_JS and "confirm_reset" in PLAYTEST_BOARD_JS
-
-
-def test_r1_03_r1_04_r1_06_menu_and_refresh_rules_in_js():
-    assert "if (!fd) add(card.is_def ? 'Change to ATK Position'" in PLAYTEST_BOARD_JS
-    assert "add('Activate', { verb: 'activate' });" in PLAYTEST_BOARD_JS
-    assert "function refreshPending(" in PLAYTEST_BOARD_JS
-    assert "mc.zone !== S.menu.zone" in PLAYTEST_BOARD_JS
-
-
-def test_shortcut_p_does_not_create_face_down_attack_position():
-    page = _page()
-    card = _hand(page.engine, 100)
-    page.engine.play(card.instance_id, "set_monster", target_slot=0)
-    page.selected_id = card.instance_id
-    with patch("src.ui.playtest.ui.notify") as notify:
-        page.handle_shortcut("p")
-    assert card.position == Position.FACE_DOWN_DEF
-    assert notify.called
-
-
 # ---------------------------------------------------------------------------
 # Review round 2 regression tests
 # ---------------------------------------------------------------------------
 
 
-def _two_player_page():
-    page = _page()
-    return page, page.engine
+def _two_players():
+    engine = PlaytestEngine()
+    engine.start_duel(_deck([100, 101, 102, 110, 111, 112, 113, 103, 104, 105]),
+                      _deck([100, 101, 102, 103, 104, 105], name="Rival"), seed=5, reshuffle=False, card_metadata=_meta())
+    return engine
 
 
 def test_r2_01_field_to_field_drag_keeps_face_down_state_and_redacts_log(tmp_path):
-    page, eng = _two_player_page()
+    eng = _two_players()
     st_card = next(c for c in eng.state.players["p2"].hand)
     mon = eng.state.players["p2"].hand[1]
     eng.play(st_card.instance_id, "set_monster", target_slot=0)  # face-down DEF monster
     eng.move_card(mon.instance_id, "p2", "STZ", target_slot=0, face_down=True)  # Set S/T
-    with patch("src.ui.playtest.ui.notify"):
-        # Exactly what the drop handler sends: no position / face_down
-        assert page.handle_board_action({
-            "action": "move", "instance_id": st_card.instance_id,
-            "target_player": "p2", "target_zone": "MMZ", "target_slot": 3,
-        }) is True
-        assert page.handle_board_action({
-            "action": "move", "instance_id": mon.instance_id,
-            "target_player": "p2", "target_zone": "STZ", "target_slot": 2,
-        }) is True
+    # What a drop sends: no position / face_down
+    eng.move_card(st_card.instance_id, "p2", "MMZ", target_slot=3)
+    eng.move_card(mon.instance_id, "p2", "STZ", target_slot=2)
     assert eng.state.players["p2"].mmz[3] is st_card
     assert st_card.face_down and st_card.position == Position.FACE_DOWN_DEF
     assert eng.state.players["p2"].stz[2] is mon
     assert mon.face_down and mon.position == Position.FACE_DOWN_ST
-    kw = dict(card_lookup=page.api_card_map, images_dir=str(tmp_path), alt_img_dir=str(tmp_path))
+    kw = dict(card_lookup=_meta(), images_dir=str(tmp_path), alt_img_dir=str(tmp_path))
     as_p1 = serialize_playtest_state(eng, perspective="p1", **kw)
     assert as_p1["log"][0]["message"] == "Moved a card from S1 to S3."
     assert as_p1["log"][1]["message"] == "Moved a card from M1 to M4."
@@ -637,7 +478,7 @@ def test_r2_01_field_drag_keeps_face_up_position_and_explicit_position_still_win
 
 
 def test_r2_01_other_drag_paths_never_name_hidden_cards_for_the_opponent(tmp_path):
-    page, eng = _two_player_page()
+    eng = _two_players()
     p2 = eng.state.players["p2"]
     a, b, c = p2.hand[0], p2.hand[1], p2.hand[2]
     deck_top = p2.main_deck[0]
@@ -647,7 +488,7 @@ def test_r2_01_other_drag_paths_never_name_hidden_cards_for_the_opponent(tmp_pat
     eng.move_card(b.instance_id, "p2", "MAIN_DECK")  # hand -> Deck
     eng.move_card(c.instance_id, "p2", "BANISHED", face_down=True)  # hand -> banished face-down
     eng.move_card(c.instance_id, "p2", "HAND")  # face-down banished -> hand
-    kw = dict(card_lookup=page.api_card_map, images_dir=str(tmp_path), alt_img_dir=str(tmp_path))
+    kw = dict(card_lookup=_meta(), images_dir=str(tmp_path), alt_img_dir=str(tmp_path))
     log = serialize_playtest_state(eng, perspective="p1", **kw)["log"]
     text = " ".join(e["message"] for e in log[:6])
     for card in (a, b, c, deck_top):
@@ -668,44 +509,3 @@ def test_r2_02_counter_type_is_plain_text_and_invalid_types_are_rejected():
     assert c.counters == {} and len(eng._undo_stack) == depth
     assert eng.adjust_counters(c.instance_id, "Spell Counter", 2) == 2
     assert eng.state.log[0].message == "Counters (Spell Counter) on Monster 100: +2 → 2."
-
-    page = _page()
-    card = _hand(page.engine, 100)
-    page.engine.play(card.instance_id, "normal_summon", target_slot=0)
-    with patch("src.ui.playtest.ui.notify") as notify:
-        assert page.handle_board_action({
-            "action": "adjust_counters", "instance_id": card.instance_id, "counter_type": "x{", "delta": 1,
-        }) is False
-    assert notify.called and card.counters == {}
-
-
-def test_r2_03_zone_choice_targets_are_recomputed_from_the_new_state():
-    body = PLAYTEST_BOARD_JS.split("function refreshPending(")[1].split("function startPlacement(")[0]
-    assert "p.targets = free;" in body  # freed zones come back, not only filtered out
-    assert "p.pendulum" in body and "pendulum: !!it.pendulum" in PLAYTEST_BOARD_JS
-
-
-def test_issue_598_large_screens_scale_hand_preview_and_controls():
-    css, js = PLAYTEST_BOARD_CSS, PLAYTEST_BOARD_JS
-    # Wider preview/controls columns on large screens, zoomed by --pz (set by fitBoard)
-    assert "@media (min-width: 1600px) and (min-height: 760px)" in css
-    assert "clamp(290px, 22vw, 600px)" in css and "clamp(300px, 22vw, 600px)" in css
-    assert ".oy-vp-preview { grid-area: preview; position: sticky; top: 8px; zoom: var(--pz); }" in css
-    assert "zoom: var(--pz);" in css.split("\n.oy-vp-side {")[1].split("}")[0]
-    assert "max-height: calc(var(--board-h) / var(--pz));" in css
-    # Bottom hand cards use --hand-scale instead of a fixed 0.82
-    assert "calc(var(--cw) * var(--hand-scale))" in css and "--hand-scale: 0.82;" in css
-    assert "calc(12px * var(--pz))" in css  # card menu text scales too
-    fit = js.split("function fitBoard()")[1].split("function renderAll()")[0]
-    assert "LARGE_W = 1600" in js and "LARGE_H = 760" in js
-    assert "large ? 1.5 : 0.82" in fit and "large ? 220 : 118" in fit
-    assert "(large ? 0 : Math.min(topOffset, 260))" in fit  # laptops keep the old fit
-    assert "240 * pz" in js  # menu clamp uses the scaled size
-    # R1-02: scroll to the board when the viewport size changes while large, not on every render
-    assert "S.fitViewport !== vpKey" in fit and "requestAnimationFrame" not in fit
-    # Short large screens (1920x880): the zoomed preview is capped to the viewport
-    assert ".oy-vp-shell .oy-vp-preview { max-height: calc((100vh - 16px) / var(--pz)); overflow-y: auto; }" in css
-    # R1-03: viewer, confirm dialog and zone prompt scale with the side panels
-    for sel in (".oy-vp-modal {", ".oy-vp-confirm {"):
-        assert "zoom: var(--pz);" in css.split("\n" + sel)[1].split("}")[0]
-    assert "transform: translateX(-50%) scale(var(--pz));" in css

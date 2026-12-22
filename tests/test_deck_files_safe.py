@@ -428,18 +428,11 @@ def test_a_partly_damaged_file_on_a_full_disk_is_kept_once(client, env, monkeypa
     assert len(list((env.tmp / "decks").glob(".deck_library.damaged-*.json"))) == 1
 
 
-def test_missing_details_are_explained_on_the_page_and_in_the_answer(client, env):  # noqa: F811
-    from src.api import common
-    from src.ui.components.deck_library_view import DeckLibraryController
-
+def test_missing_details_are_explained_in_the_answer(client, env):  # noqa: F811
     make(client, "A", notes="mine")
-    page = DeckLibraryController(common.deck_library())
-    page.refresh()
-    assert page.details_problem is None
     assert client.get(f"{API}/decks/tree").json()[0]["problem"] is None
     sidecar(env).write_text("cut off {")
-    page.refresh()
-    for told in (page.details_problem, client.get(f"{API}/decks/tree").json()[0]["problem"],
+    for told in (client.get(f"{API}/decks/tree").json()[0]["problem"],
                  client.get(f"{API}/deck-folders").json()[0]["problem"]):
         assert "damaged" in told and next((env.tmp / "decks").glob(".deck_library.damaged-*")).name in told
 

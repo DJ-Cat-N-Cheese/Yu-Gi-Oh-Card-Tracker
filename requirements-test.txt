@@ -7,7 +7,6 @@ websockets==17.4
 httptools==0.9.0
 python-multipart==0.0.36
 pydantic==2.14.4
-nicegui==3.13.0  # only for the tests of the old pages in src/ui, until those are removed
 pyyaml
 requests
 aiohttp>=3.12

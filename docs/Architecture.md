@@ -17,7 +17,6 @@ The server is a Python application built with **FastAPI**, **Pydantic**, and loc
 | `src/services/scanner/` | Computer-vision models, pipeline, worker manager, and scan events |
 | `src/web/` | The server around the API: application and start steps, sessions, protection against other sites, card pictures, the built web app |
 | `web/` | The web app; see [Web app](#web-app) |
-| `src/ui/` | The former NiceGUI pages; not used at run time, kept as reference until the web app has all their functions |
 | `src/api/` | Authenticated FastAPI request models and `/api/v1` routes |
 | `tests/` | Automated test suite |
 | `docs/` | Feature guides and screenshots |
@@ -33,7 +32,7 @@ The server is a Python application built with **FastAPI**, **Pydantic**, and loc
 6. **Background threads report through queued events.** They never touch a request or a connection directly.
 
 7. **Change purchase cost only through `src/core/stack_cost.py`.** Adding, moving, merging and undoing conserve the number of copies and the known cost; an unknown price stays unknown. Copies without a known price leave a stack first.
-8. **Take the collection and its file name together, once, before the first `await`.** The user can switch collections while a handler waits. Pages use `CollectionSaving` (`src/ui/collection_saving.py`): `editing()`, `record(...)`, `schedule_collection_save(...)`.
+8. **Take the collection and its file name together, once, before the first `await`.** The user can switch collections while a handler waits.
 
 ## Collection transaction flow
 

@@ -25,8 +25,7 @@ from src.api.routes_session import public_router as public_session_router
 from src.api.routes_session import router as session_router
 from src.core.audit import audit
 from src.core.persistence import persistence
-from src.services import automatic_backup, background, collection_autosave
-from src.services.app_shutdown import save_then_stop
+from src.services import automatic_backup, background
 from src.services.auth_middleware import AuthenticationMiddleware
 from src.services.deleted_collections import DeletedCollections
 from src.services.deck_proposals import finish_interrupted
@@ -54,13 +53,9 @@ def _migrate_scanner_timestamps() -> None:
 
 
 async def _stop() -> None:
-    """Every request has ended by now (``src.web.server``). First the edits that wait for their
-    delayed save, then the updates and the other services, and last the history worker, so that it writes all
-    their entries."""
-    async def edits_and_updates() -> None:
-        await save_then_stop(collection_autosave.flush_all, update_scheduler.stop)
-
-    await background.run("edits and updates", edits_and_updates)
+    """Every request has ended by now (``src.web.server``), and with it every change is saved. The updates and the other
+    services stop, and last the history worker, so that it writes all their entries."""
+    await background.run("stop of the automatic updates", update_scheduler.stop)
     await background.stop_all()
     await background.run("unfinished operations", lambda: catalog_updates.repair.operations.stop())
     await background.run("history retry worker", audit.stop_retry_worker)
