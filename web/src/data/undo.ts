@@ -12,7 +12,7 @@ import { Tries } from "./tries";
  * Says what was saved and offers to take it back: `sayDone(client, "2 copies added", change)`. This stands in the
  * place of "Are you sure?". Works after the page was left. Without an answer from the server there is nothing to undo.
  */
-export function sayDone(client: QueryClient, text: string, change: CollectionChange | undefined): void {
+export function sayDone(client: QueryClient, text: string, change: Pick<CollectionChange, "undo_id"> | undefined): void {
   const id = change?.undo_id;
   if (!id) {
     say(text);
@@ -24,7 +24,7 @@ export function sayDone(client: QueryClient, text: string, change: CollectionCha
 }
 
 /** For a change that needs no message, such as a number: only Ctrl+Z takes it back. */
-export function rememberDone(client: QueryClient, change: CollectionChange | undefined): void {
+export function rememberDone(client: QueryClient, change: Pick<CollectionChange, "undo_id"> | undefined): void {
   if (change?.undo_id) setLastUndo(undoOnce(client, change.undo_id));
 }
 

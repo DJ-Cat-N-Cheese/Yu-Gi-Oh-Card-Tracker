@@ -22,18 +22,18 @@ export function newKey(): string {
   return Array.from(crypto.getRandomValues(new Uint8Array(16)), (byte) => byte.toString(16).padStart(2, "0")).join("");
 }
 
-const CONFLICTS = new Set(["stack_changed", "revision_changed"]);
+const CONFLICTS = new Set(["stack_changed", "revision_changed", "session_changed", "item_changed"]);
 
 const blobs = new WeakMap<Blob, number>();
 let blobCount = 0;
 
 /**
  * Two inputs with the same text are the same change. A file counts by what names it; other binary data by itself.
- * What the page showed (`expected_quantity`) is no part of the change: it is newer after the first try was saved.
+ * What the page showed (`expected_quantity`, `revision`) is no part of the change: it is newer after the first try was saved.
  */
 export function contentOf(input: unknown): string {
   return JSON.stringify(input, (name, value: unknown) => {
-    if (name === "expected_quantity") return undefined;
+    if (name === "expected_quantity" || name === "revision") return undefined;
     if (value instanceof File) return ["file", value.name, value.type, value.size, value.lastModified];
     if (value instanceof Blob) {
       if (!blobs.has(value)) blobs.set(value, ++blobCount);
@@ -92,7 +92,8 @@ export class Tries<Input, Send = undefined> {
   private judge(before: NotSaved | undefined, error: unknown): NotSaved {
     if (error instanceof ConnectionError) return { saved: "unknown", look: false, text: LOST, error };
     if (!(error instanceof ApiError)) return { saved: "unknown", look: false, text: `${OPEN} (${messageOf(error)})`, error };
-    if (error.code === "outcome_unknown") return { saved: "unknown", look: true, text: error.reason ? `${LOOK} ${error.message}` : LOOK, error };
+    // operation_pending: the server finishes it by itself, or takes it back.
+    if (error.code === "outcome_unknown" || error.code === "operation_pending") return { saved: "unknown", look: true, text: error.reason ? `${LOOK} ${error.message}` : LOOK, error };
     // The key was used, but not for this: the first one may have been saved.
     if (error.code === "idempotency_key_reused") return { saved: "unknown", look: true, text: LOOK, error };
     const refused = error.answersKey && [502, 503].includes(error.status); // on purpose: a source is away

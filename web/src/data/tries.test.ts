@@ -27,6 +27,11 @@ test("a lost answer and a failing server leave it open", () => {
   }
 });
 
+test("a change the server still finishes is not called refused", () => {
+  const { problem } = failOnce(new ApiError(503, { code: "operation_pending", detail: "It finishes by itself." }, RESULT));
+  expect(problem).toMatchObject({ saved: "unknown", look: true, text: expect.stringContaining("It finishes by itself.") });
+});
+
 test("a refusal on the way says nothing about the earlier try", () => {
   const { tries, key } = failOnce(new ConnectionError());
   for (const status of [401, 403, 408, 413, 429]) {

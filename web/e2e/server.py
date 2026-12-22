@@ -34,6 +34,9 @@ def main() -> None:
         from src.web import pages, sessions, shutdown
         from src.web.server import GracefulServer, server_config
         from src.web.app import create_app
+        from scan.stand_in import install
+
+        install()  # recognises the drawn cards of the scan tests, without the scanner and its models
 
         pages.DIST_DIR = WEB / ".e2e-dist"
         ygo_service.start_overlay_migration = _offline

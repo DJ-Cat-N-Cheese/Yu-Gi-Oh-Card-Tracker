@@ -41,7 +41,7 @@ export function Combobox({ label, options, value, onChange, placeholder = "Any" 
       <div className="field">
         <Base.Label>{label}</Base.Label>
         <Base.InputGroup className="input">
-          <Base.Input placeholder={placeholder} autoCorrect="off" spellCheck={false} />
+          <Base.Input aria-label={label} placeholder={placeholder} autoCorrect="off" spellCheck={false} />
           {value !== null && <Base.Clear className="btn btn--quiet btn--icon" aria-label={`Clear ${label.toLowerCase()}`}><Icon name="close" /></Base.Clear>}
           <Base.Trigger className="btn btn--quiet btn--icon" aria-label={`Open ${label.toLowerCase()}`}><Icon name="down" /></Base.Trigger>
         </Base.InputGroup>
