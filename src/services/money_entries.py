@@ -53,6 +53,10 @@ class EntryLine:
     added: bool = False  # the order put the copies into that collection
 
 
+class EntryChanged(ConflictError):
+    """Somebody else changed the entry since it was looked at."""
+
+
 class Taken(NamedTuple):
     lot: Optional[Lot]  # None: copies nobody recorded a purchase for
     quantity: int
@@ -310,8 +314,11 @@ class MoneyEntries:
             nonlocal entry
             orders = self.purchases._all(draft)
             order_id = self._order_id(orders, entry_id)
+            now = orders.parts(order_id)[1] if order_id else orders.transactions.get(entry_id)
+            if revision is not None and now is not None and now.revision != revision:
+                raise EntryChanged("This entry was changed elsewhere. Look at it again.")
             if order_id is None:  # a sale, an expense, a loss
-                entry = self.ledger.correct(draft, entry_id, data, revision=revision, allow_duplicate=allow_duplicate, complete=complete)
+                entry = self.ledger.correct(draft, entry_id, data, allow_duplicate=allow_duplicate, complete=complete)
                 return {"id": entry_id}
             if data.type != "buy":
                 raise ConflictError("this is a purchase; delete it and record the other entry instead")
@@ -329,8 +336,7 @@ class MoneyEntries:
                 tx.id = order.id
                 draft.put_transaction(tx)
             else:
-                entry = self.ledger.correct(draft, tx.id, sent, revision=None if tx.id not in orders.transactions else revision,
-                                            allow_duplicate=allow_duplicate, complete=complete)
+                entry = self.ledger.correct(draft, tx.id, sent, allow_duplicate=allow_duplicate, complete=complete)
                 tx = draft.get("tx", tx.id, Transaction)
             record = record.model_copy(deep=True) if record else OrderRecord(id=order.id, source="ledger", created_at=tx.created_at)
             if keep_total:  # one that was only the sum goes with the sum

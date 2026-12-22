@@ -38,7 +38,7 @@ def refusal(exc: Exception) -> HTTPException:
     if isinstance(exc, NotFoundError):
         return _error(404, "not_found", str(exc))
     if isinstance(exc, ConflictError):
-        return _error(409, "conflict", str(exc), existing_id=exc.existing_id)
+        return _error(409, "conflict", str(exc), existing_id=exc.existing_id, **({"current": {"existing_id": exc.existing_id}} if exc.existing_id else {}))
     if isinstance(exc, LedgerError):
         return _error(409, "does_not_add_up", str(exc), problems=exc.problems)
     if isinstance(exc, IncompleteOpening):

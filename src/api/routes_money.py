@@ -7,7 +7,7 @@ other entry through ``DELETE /ledger/transactions/{id}``. Here an entry is read 
 from __future__ import annotations
 
 from datetime import date as date_type
-from typing import List, Literal, Optional
+from typing import Any, List, Literal, Optional
 from urllib.parse import quote
 
 from fastapi import Query, Response
@@ -21,7 +21,7 @@ from src.services import purchases_service as purchases
 from src.services import sales
 from src.services.ledger.model import ItemRef
 from src.services.ledger.service import Outcome, TransactionInput
-from src.services.money_entries import EntryType, MoneyEntries, Only
+from src.services.money_entries import EntryChanged, EntryType, MoneyEntries, Only
 from src.services.results_service import find_item
 from src.services.sealed.items import complete
 
@@ -59,6 +59,13 @@ async def get_entry(entry_id: str) -> EntryDetail:
     return await call(_detail, entry_id)
 
 
+def _update(*args: Any, **kwargs: Any) -> Outcome:
+    try:
+        return _service().update(*args, **kwargs)
+    except EntryChanged as exc:
+        raise _error(409, "revision_changed", str(exc)) from None
+
+
 async def _changed(outcome: Outcome) -> EntryChange:
     detail = await call(_detail, outcome.result["id"])
     fields = change_fields(outcome)
@@ -72,7 +79,7 @@ async def correct_entry(entry_id: str, data: EntryInput, revision: Optional[int]
     then counts. 409 if it was changed since ``revision``, if the order number is already recorded, or if copies would not add up."""
     entry = TransactionInput(**{name: getattr(data, name) for name in TransactionInput.model_fields})
     await _load_cards(entry)
-    outcome = await call(_service().update, entry_id, entry, received_on=data.received_on and data.received_on.isoformat(),
+    outcome = await call(_update, entry_id, entry, received_on=data.received_on and data.received_on.isoformat(),
                          stated_total=data.stated_total, keep_total="stated_total" not in data.model_fields_set, revision=revision,
                          allow_duplicate=allow_duplicate, request_id=key, complete=complete)
     return await _changed(outcome)

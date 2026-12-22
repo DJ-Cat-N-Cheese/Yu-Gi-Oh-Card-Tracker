@@ -137,7 +137,7 @@ def test_correcting_keeps_what_belongs_to_the_order_and_can_be_undone(service, a
     changed = sent(before, received_on="2026-10-09", counterparty="Other Shop", reference="78")
     changed["lines"][0].update(quantity=2, amount="0.80")
     stale = api("PUT", "/money/entries/plain", changed, revision=before["revision"] + 1)
-    assert stale.status_code == 409 and entry(api, "plain") == before
+    assert stale.status_code == 409 and stale.json()["detail"]["code"] == "revision_changed" and entry(api, "plain") == before
     done = ok(api("PUT", "/money/entries/plain", changed, key="edit-plain", revision=before["revision"]))
     after = done["entry"]
     assert (after["received_on"], after["counterparty"], after["documents"], after["collections"]) == ("2026-10-09", "Other Shop", ["a.pdf"], ["main.json"])
@@ -148,7 +148,7 @@ def test_correcting_keeps_what_belongs_to_the_order_and_can_be_undone(service, a
     back = entry(api, "plain")
     assert {k: v for k, v in back.items() if k != "revision"} == {k: v for k, v in before.items() if k != "revision"}
     taken = api("PUT", "/money/entries/plain", sent(back, reference="77sealed"))
-    assert taken.status_code == 409 and taken.json()["detail"]["existing_id"]
+    assert taken.status_code == 409 and taken.json()["detail"]["current"]["existing_id"]
     balanced(api)
 
 
