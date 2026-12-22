@@ -5,7 +5,7 @@ import { useNavigate } from "react-router";
 import { messageOf } from "../api/errors";
 import { useLibrary, useServerHits } from "../data/catalog";
 import { deckAddress, deckNamesQuery, deckPlace, findDecks } from "../data/deckNames";
-import { usePreferences } from "../data/preferences";
+import { useOpenCollection } from "../data/openCollection";
 import { quickResults } from "../data/query/quick";
 import { forgetRecent, recent, rememberSearch } from "../data/recent";
 import { cardAddress, cardPicture, setAddress } from "../data/addresses";
@@ -18,7 +18,7 @@ const MOST_DECKS = 4;
 /** The results of the quick search. Loaded ahead when the browser is idle, together with the menus. */
 export function QuickSearchList({ label, text, onText, onDone }: { label: string; text: string; onText: (text: string) => void; onDone: () => void }) {
   const navigate = useNavigate();
-  const { library, error } = useLibrary(usePreferences()?.collection ?? undefined);
+  const { library, error } = useLibrary(useOpenCollection().file ?? undefined);
   const serverHits = useServerHits(text);
   const decks = useQuery(deckNamesQuery);
   const [last, setLast] = useState(recent);

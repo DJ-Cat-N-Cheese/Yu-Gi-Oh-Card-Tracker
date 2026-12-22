@@ -5,6 +5,7 @@ import { api, take } from "../../api/client";
 import { takeChange, useCollectionChange } from "../../data/collectionChange";
 import { stacksOfCard } from "../../data/copies";
 import { entryOf, groupOf, type Library } from "../../data/library";
+import { useFormCollection } from "../../data/openCollection";
 import { sayDone } from "../../data/undo";
 import { Button } from "../../ui/Button";
 import { Dialog } from "../../ui/Dialog";
@@ -65,11 +66,12 @@ interface EditFormProps extends EditProps {
   onDone: () => void;
 }
 
-/** Works with the library as it was when the window opened: positions in a newer one can be other copies. */
+/** Works with the library and the collection as they were when the window opened: positions in a newer one can be other copies. */
 function Edited({ library, copy, ...rest }: Omit<EditFormProps, "stack"> & { copy: string }) {
   const [start] = useState(() => ({ library, stack: stackWithKey(library, rest.card, copy) }));
+  const { file } = useFormCollection(rest.file);
   if (start.stack === undefined) return <p>These copies are not in the collection any more.</p>;
-  return <EditForm {...rest} library={start.library} stack={start.stack} />;
+  return <EditForm {...rest} file={file!} library={start.library} stack={start.stack} />;
 }
 
 function EditForm({ library, file, card, stack, id, merges, onMerges, onBusy, onDone }: EditFormProps) {

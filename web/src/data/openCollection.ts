@@ -6,7 +6,7 @@ import { api, take } from "../api/client";
 import { preferencesQuery, useRememberChoice } from "./preferences";
 import { SHOWN } from "./recent";
 import { fileNow } from "./renames";
-import { openFile, replacedBy } from "./whichOpen";
+import { openFile, openHere, page as onPage, replacedBy } from "./whichOpen";
 
 export const collectionsQuery = queryOptions({
   queryKey: ["collections", "list"],
@@ -60,10 +60,9 @@ const listen = (listener: () => void) => {
   return () => void listeners.delete(listener);
 };
 
-let shown: string | null | undefined;
 /** What this page showed last; before it has shown any, what this browser did. */
 export function lastShown(): string | undefined {
-  if (shown !== undefined) return shown ?? undefined;
+  if (onPage.shown !== undefined) return onPage.shown ?? undefined;
   try {
     return localStorage.getItem(SHOWN) ?? undefined;
   } catch {
@@ -71,7 +70,8 @@ export function lastShown(): string | undefined {
   }
 }
 function setShown(file: string | null): void {
-  shown = file;
+  onPage.shown = file;
+  if (file === onPage.chosen) onPage.chosen = undefined; // from now on it is what the page shows
   try {
     if (file === null) localStorage.removeItem(SHOWN);
     else localStorage.setItem(SHOWN, file);
@@ -87,7 +87,7 @@ let replacedBefore: string | null | undefined; // undefined: nothing was shown y
 
 /** For code outside a page: the collection that is open. */
 export const openNow = (client: QueryClient): string | null | undefined =>
-  openFile(client.getQueryData(preferencesQuery.queryKey), client.getQueryData(collectionsQuery.queryKey), lastShown());
+  openHere(client.getQueryData(preferencesQuery.queryKey), client.getQueryData(collectionsQuery.queryKey), lastShown());
 
 /** Once for the whole app: `say` when the open collection is gone and another one is open instead, whoever deleted it. */
 export function useCollectionGone(say: (gone: string, next: string | null, isDeleted: boolean) => void): void {
@@ -108,7 +108,7 @@ export function useCollectionGone(say: (gone: string, next: string | null, isDel
 
 /**
  * The collection that is open. The only way to ask for it. The choice is remembered for all devices, but a page that is
- * open elsewhere takes it over only when it asks again, not at once.
+ * open elsewhere stays with its own until it is loaded again, see `openHere`.
  */
 export function useOpenCollection(): OpenCollection {
   const preferences = useQuery(preferencesQuery);
@@ -117,11 +117,12 @@ export function useOpenCollection(): OpenCollection {
   const page = useLocation().pathname;
   const ofPage = useSyncExternalStore(listen, () => (here?.page === page ? here.file : undefined));
   const known = preferences.data !== undefined || preferences.isError; // without the last choice, the first one is open
+  const opened = known ? openHere(preferences.data, list.data, lastShown()) : undefined;
   return {
-    file: ofPage && list.data?.includes(ofPage) ? ofPage : known ? openFile(preferences.data, list.data, lastShown()) : undefined,
+    file: ofPage && list.data?.includes(ofPage) ? ofPage : opened,
     files: list.data,
     error: list.data ? null : list.error,
-    replaced: replacedBy(preferences.data, list.data),
+    replaced: opened === openFile(preferences.data, list.data, lastShown()) ? replacedBy(preferences.data, list.data) : undefined,
     from: preferences.data?.owned_from ?? "open",
     choose: (collection) => {
       setHere(undefined);
@@ -139,4 +140,18 @@ export function useOtherCollection(file: string | null | undefined, close: () =>
   if (before === file) return;
   setBefore(file);
   if (before && fileNow(before) !== file) close();
+}
+
+/**
+ * For every form that changes a collection or names what lies in it: the one that it was opened for, `start`, or else the
+ * one that was open then; null is none. The form keeps it whatever is opened behind it, also under a new name, and saves only there.
+ * `isGone`: it was deleted. The server refuses it; no other one is taken. `scripts/form-collection.test.mjs` finds a
+ * form that asks for the open collection instead.
+ */
+export function useFormCollection(start?: string | null): { file: string | null | undefined; isGone: boolean } {
+  const { file: opened, files } = useOpenCollection();
+  const [first, setFirst] = useState(start === undefined ? opened : start);
+  if (first === undefined && opened !== undefined) setFirst(opened);
+  const file = first && fileNow(first);
+  return { file, isGone: Boolean(file && files && !files.includes(file)) };
 }

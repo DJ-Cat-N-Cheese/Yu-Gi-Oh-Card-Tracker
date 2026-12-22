@@ -11,7 +11,7 @@ import { lastChangesQuery } from "../../data/history";
 import { useUndoEntry } from "../../data/lastUndo";
 import { entryOf, type Library } from "../../data/library";
 import { copiesIn } from "../../data/move";
-import { collectionName } from "../../data/openCollection";
+import { collectionName, useFormCollection } from "../../data/openCollection";
 import { useOpenLibrary } from "../../data/openLibrary";
 import { evaluate, SORT_LABELS } from "../../data/query/evaluate";
 import { activeFilters, type Filter } from "../../data/query/filter";
@@ -121,7 +121,8 @@ const EDITIONS = [KEEP, "1st", "unlimited"];
 /** So that a storage can be called "keep" too. */
 const placeOf = (name: string) => `=${name}`;
 
-function ChangeAll({ library, file, stacks, isFiltered }: { library: Library; file: string; stacks: number[]; isFiltered: boolean }) {
+function ChangeAll({ library, file: opened, stacks, isFiltered }: { library: Library; file: string; stacks: number[]; isFiltered: boolean }) {
+  const file = useFormCollection(opened).file!;
   const { vocabulary } = library;
   // As chosen last. The button says how many copies change and whether they move, and nothing happens before it is pressed.
   const [language, setLanguage] = useChoice("add_change.language", KEEP, [KEEP, ...vocabulary.languages.map(({ id }) => id)]);
