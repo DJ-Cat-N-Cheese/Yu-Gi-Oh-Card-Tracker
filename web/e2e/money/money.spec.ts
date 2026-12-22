@@ -1,4 +1,4 @@
-import { expect as plain, type Locator, type Page } from "@playwright/test";
+import { expect as plain, type Locator, type Page, type Route } from "@playwright/test";
 
 import type { components } from "../../src/api/schema";
 import { expectAccessible, expectNoSidewaysScroll, makeCollection, openSignedIn, ownPreferences, signIn } from "../app/helpers";
@@ -272,6 +272,16 @@ test("a sale names its copy, takes it out of the collection, and Undo brings bot
   expect((await entriesOf(page, buyer)).total).toBe(0);
 });
 
+/** The server has the first new entry, but its answer is lost. */
+async function loseFirstAnswer(page: Page): Promise<void> {
+  let tries = 0;
+  await page.route("**/api/v1/ledger/transactions?*", async (route) => {
+    if (tries++ > 0) return route.continue();
+    await route.fetch();
+    return route.abort();
+  });
+}
+
 /** The only copy, in a new sale that is ready to be saved, and what sells it on another device. */
 async function onlyCopy(page: Page, card: Card) {
   const [seller, buyer] = [ownName("Seller"), ownName("Buyer")];
@@ -315,6 +325,21 @@ test("the only copy is sold on another device: the open sale asks before it is s
   await expect(window).toBeHidden();
   expect((await entriesOf(page, buyer)).total).toBe(2);
 });
+
+for (const next of ["Try again", "Save sale"]) {
+  test(`a sale whose answer was lost is not taken for one of another device, and ${next} saves it once`, async ({ page }) => {
+    const { file, buyer, window } = await onlyCopy(page);
+    await loseFirstAnswer(page);
+    await button(window, "Save sale").click();
+    await expect(button(window, "Try again")).toBeVisible();
+    expect(await copiesIn(page, file)).toBe(0);
+    await page.waitForTimeout(1000); // what is left is loaded again
+    await expect(window).not.toContainText("on another device");
+    await button(window, next).click();
+    await expect(window).toBeHidden();
+    expect((await entriesOf(page, buyer)).total).toBe(1);
+  });
+}
 
 test("a line of a sale that was closed asks too when it is opened again", async ({ page }) => {
   const { buyer, window, sellElsewhere } = await onlyCopy(page, CARDS.again);
@@ -728,6 +753,41 @@ test("the item that somebody chose stays, whatever arrives meanwhile", async ({ 
   await expect(chosen(wrong)).toContainText(/7$/);
 });
 
+const refuse = (route: Route) => (route.request().method() === "POST" ? route.fulfill({ status: 422, headers: { "Idempotency-Replayed": "false" }, json: { detail: "The file says no", code: "invalid" } }) : route.continue());
+
+test("a refusal that was cancelled is not shown when the window is opened again", async ({ page }) => {
+  await twoOrdered(page);
+  for (const address of ["**/api/v1/ledger/transactions?*", "**/api/v1/money/entries/*/arrived?*"]) await page.route(address, refuse);
+  const arrived = async () => {
+    await button(list(page), "Arrived").click();
+    return dialog(page, "What arrived?");
+  };
+  for (const ask of [() => somethingWrong(page), arrived]) {
+    const window = await ask();
+    await button(window, "Save").click();
+    await expect(window).toContainText("The file says no");
+    await button(window, "Cancel").click();
+    await expect(window).toBeHidden();
+    await expect(button(await ask(), "Save")).toBeVisible();
+    await expect(window).not.toContainText("The file says no");
+    await button(window, "Cancel").click();
+    await expect(window).toBeHidden();
+  }
+});
+
+test("a lost answer stays when the window is closed, so the same report is not saved twice", async ({ page }) => {
+  const { id } = await twoOrdered(page);
+  await loseFirstAnswer(page);
+  const wrong = await somethingWrong(page);
+  await button(wrong, "Save").click();
+  await expect(button(wrong, "Try again")).toBeVisible();
+  await button(wrong, "Cancel").click();
+  await expect(wrong).toBeHidden();
+  await button(await somethingWrong(page), "Try again").click();
+  await expect(wrong).toBeHidden();
+  expect((await neverCame(page, id)).toSorted()).toEqual([0, 1]);
+});
+
 test("the filters stand in the address, and what they leave is said", async ({ page }) => {
   const shop = ownName("Shop");
   await record(page, { type: "buy", counterparty: shop, date: "2025-03-01", lines: [line(9, 1, "2.00")] });
@@ -780,7 +840,7 @@ test("a sum says what stands only in a total somebody entered, and Show them kee
   await page.goto(`/money/purchases?where=Cardmarket&q=${encodeURIComponent(shop)}`); // one platform, however it is written
   await expect(list(page).getByRole("button")).toHaveCount(1);
   await page.goto("/money?from=2018-12-31&to=2018-01-01"); // the wrong way round in the address
-  await expect(page.getByText(/^2018\. Prices of/)).toBeVisible();
+  await expect(page.getByText(/^2018\. Prices from|^2018\. No prices/)).toBeVisible();
   await page.getByRole("link", { name: "Show them" }).click();
   await expect(page).toHaveURL(/from=2018-01-01&to=2018-12-31/);
   await expect(row(page, shop)).toBeVisible();
@@ -794,12 +854,7 @@ test("a lost answer is asked for again and saves only once; another device sees 
   await second.goto(`/money/purchases?q=${encodeURIComponent(shop)}`);
   await expect(second.getByRole("heading", { name: "Nothing matches" })).toBeVisible();
   await open(page, shop);
-  let tries = 0;
-  await page.route("**/api/v1/ledger/transactions?*", async (route) => {
-    if (tries++ > 0) return route.continue();
-    await route.fetch(); // the server has it, the answer is lost
-    return route.abort();
-  });
+  await loseFirstAnswer(page);
   await button(page, "Add entry").click();
   const window = dialog(page, "Add entry");
   await kind(window, "Expense");
@@ -855,6 +910,25 @@ test("orders that are only a note stay in the list and say that they count nowhe
   await button(window, "Delete order").click();
   await message(page).getByRole("button", { name: "Undo", exact: true }).click();
   await expect(message(page).getByText("One price could not be put back.")).toBeVisible();
+});
+
+test("the focus stays in the window when the item that had it goes", async ({ page }) => {
+  await openSignedIn(page, "/money/purchases");
+  await page.getByRole("button", { name: "Add entry" }).first().click();
+  const window = page.getByRole("dialog", { name: "Add entry" });
+  const isInside = () => window.evaluate((popup) => popup.contains(document.activeElement));
+  await window.getByRole("radio", { name: "Other", exact: true }).check({ force: true });
+  await window.getByLabel("Name", { exact: true }).fill("Sleeves");
+  await window.getByLabel("Paid", { exact: true }).fill("5");
+  await button(window, "Add another item").click();
+  await expect(window.getByRole("combobox", { name: "Card", exact: true })).toBeVisible();
+  await expect.poll(isInside).toBe(true);
+  await button(window, "Remove").focus();
+  await page.keyboard.press("Enter");
+  await expect(button(window, "Change Sleeves")).toBeVisible();
+  await expect.poll(isInside).toBe(true);
+  await page.keyboard.press("Tab");
+  expect(await isInside()).toBe(true);
 });
 
 test("what is typed right after Add another item stays", async ({ page }) => {

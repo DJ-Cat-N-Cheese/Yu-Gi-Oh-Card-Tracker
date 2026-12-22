@@ -19,6 +19,7 @@ from src.api import common
 from src.api.common import bad_request, make_router, not_found, safe_collection_filename
 from src.api.errors import NOTHING_SAVED
 from src.services import offload, price_rule, updates
+from src.services.collection_values import with_offers
 from src.services.market_values import ITEM, CardRef, PriceBook, Value
 from src.services.sources import Unreadable
 
@@ -197,11 +198,11 @@ class CollectionDay(BaseModel):
     value: str
     low: str = Field(description="If every card is worth the lower end of its range")
     high: str
-    unpriced_copies: int = Field(description="Copies without a price; not part of the value")
-    unpriced_offers: str = Field(description="Lowest offers for the unpriced copies; asking prices, not part of the value")
-    uncertain_copies: int
+    unpriced_copies: int = Field(description="Copies without a price and without an offer; not part of the value")
+    unpriced_offers: str = Field(description="Part of the value: copies without a price count with their lowest offer, an asking price")
+    uncertain_copies: int = Field(description="Also those with only an offer")
     uncertain_value: str
-    kinds: Dict[str, Part] = Field(description="By mark, or exact. A copy with two marks is in both")
+    kinds: Dict[str, Part] = Field(description="By mark, or exact. A copy with two marks is in both, one with only an offer in none")
     states: Dict[State, Part] = Field(description="By state; each copy once")
     price_date: Optional[str] = Field(description="Newest price used")
     oldest_price_date: Optional[str]
@@ -412,4 +413,4 @@ async def value_history(filename: str) -> Any:
     return {"collection": name, "points": [
         {**total, "date": day, **{name: _cents(total[name]) for name in ("value", "low", "high", "unpriced_offers", "uncertain_value")},
          **{group: {name: {**part, "value": _cents(part["value"])} for name, part in total[group].items()} for group in ("kinds", "states")}}
-        for day, total in sorted(days.items())]}
+        for day, total in ((day, with_offers(stored)) for day, stored in sorted(days.items()))]}

@@ -8,7 +8,7 @@ import { cardAddress, cardPicture } from "../../data/addresses";
 import { summarise } from "../../data/copies";
 import { homeQuery } from "../../data/home";
 import { type Library, printingName, printingPrice } from "../../data/library";
-import { money, type TotalValue } from "../../data/money";
+import { money, pricesWords, type TotalValue } from "../../data/money";
 import { collectionName, type OpenCollection } from "../../data/openCollection";
 import { useOwnedLibrary } from "../../data/openLibrary";
 import { evaluate, type Result, sortBy, type Totals } from "../../data/query/evaluate";
@@ -24,7 +24,7 @@ import { Bone, Loading, LoadingWall } from "../../ui/Loading";
 import { Note } from "../../ui/Note";
 import { Empty, Page } from "../../ui/Page";
 import { useAddress } from "../../ui/useAddress";
-import { addedHere, addedQuery, percent, type Status, sumsOf } from "./data";
+import { addedHere, addedQuery, percent, priceDays, type Status, sumsOf } from "./data";
 import { Waiting } from "./Waiting";
 import { WhatYouOwn } from "./WhatYouOwn";
 
@@ -59,7 +59,7 @@ export function Component() {
           <>
             {!totals ? <Bone className="home-value-bone" /> : isEmpty ? (
               <p className="home-start"><b>{open.file === null && open.from === "open" ? "There is no collection yet" : "No cards yet"}</b> Scan your first cards, or add them by hand.</p>
-            ) : <Value totals={totals} open={open} pricesFailed={pricesError !== null} spent={status.data?.money} />}
+            ) : <Value totals={totals} days={priceDays(library!, top!.printing)} open={open} pricesFailed={pricesError !== null} spent={status.data?.money} />}
             <div className="home-start-buttons">
               <ButtonLink look="main" to="/scan"><Icon name="camera" />Scan cards</ButtonLink>
               <ButtonLink to="/add"><Icon name="plus" />Add by hand</ButtonLink>
@@ -113,7 +113,7 @@ function Fan({ library, top }: { library: Library | undefined; top: Result | und
   );
 }
 
-function Value({ totals: { value, copies }, open, pricesFailed, spent }: { totals: Pick<Totals, "value" | "copies">; open: OpenCollection; pricesFailed: boolean; spent: Status["money"] | undefined }) {
+function Value({ totals: { value, copies }, days, open, pricesFailed, spent }: { totals: Pick<Totals, "value" | "copies">; days: ReturnType<typeof priceDays>; open: OpenCollection; pricesFailed: boolean; spent: Status["money"] | undefined }) {
   const where = open.from === "all" ? "all collections" : collectionName(open.file ?? "");
   const bought = Object.entries(spent?.this_month ?? {}).filter(([, amount]) => amount !== 0);
   const none = pricesFailed || value.copiesWithoutPrice + value.copiesGeneral === copies;
@@ -124,6 +124,7 @@ function Value({ totals: { value, copies }, open, pricesFailed, spent }: { total
         {none ? <span className="home-value-none">No prices</span> : <>{value.uncertain > 0 && <><span aria-hidden="true">≈ </span><span className="sr">about </span></>}{money(value.amount, value.currency)}</>}
       </p>
       <ul className="home-facts">
+        {!none && days && <li>{pricesWords(...days)}</li>}
         {!pricesFailed && value.copiesGeneral > 0 && <li><b>≈ {money(value.general, value.currency)}</b> for {counted(value.copiesGeneral, "copy")} with only a card price</li>}
         {bought.length > 0 && <li><b>{sumsOf(Object.fromEntries(bought))}</b> bought this month{open.files && open.files.length > 1 && open.from !== "all" && ", all collections"}</li>}
         {!pricesFailed && value.copiesWithoutPrice > 0 && value.copiesWithoutPrice < copies && <li><b>{value.copiesWithoutPrice.toLocaleString("en-US")}</b> without price</li>}

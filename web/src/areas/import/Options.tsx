@@ -126,7 +126,7 @@ export function MoneyQuestions({ draft }: { draft: Draft }) {
   return (
     <Note kind="warn">
       {lost.map(([currency, count]) => `${some(count, "price")} in ${currency}`).join(", ")}{options.without_prices ? ": will stay empty." : ". What was it worth?"}
-      <Rates key={lost.map(([currency]) => currency).join()} isMissing draft={draft} currencies={lost.map(([currency]) => currency)} />
+      <Rates isMissing draft={draft} currencies={lost.map(([currency]) => currency)} />
     </Note>
   );
 }

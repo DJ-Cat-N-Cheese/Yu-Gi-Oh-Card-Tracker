@@ -1,7 +1,8 @@
 import "./money.css";
 
-import { useInfiniteQuery, useQueryClient } from "@tanstack/react-query";
+import { useInfiniteQuery, useQuery, useQueryClient } from "@tanstack/react-query";
 import { type FormEvent, useId, useState } from "react";
+import { useNavigate } from "react-router";
 
 import { Button, ButtonLink } from "../../ui/Button";
 import { Chip, Chips, FilterChip, MenuChip } from "../../ui/Chip";
@@ -17,7 +18,7 @@ import { useAddressText } from "../../ui/useAddressText";
 import { fieldsReady } from "../../ui/useField";
 import { useDay } from "../../ui/useReadField";
 import { Banners } from "./Banners";
-import { entriesQuery, type Entry, type Filter, isTold, reasonOf, type Schemas, type Show, SHOWS } from "./data";
+import { entriesQuery, type Entry, type Filter, isTold, productsQuery, reasonOf, type Schemas, type Show, SHOWS } from "./data";
 import { EntryForm } from "./EntryForm";
 import { EntryItem } from "./EntryItem";
 import { OldOrdersNote } from "./OldOrders";
@@ -33,6 +34,10 @@ export function Component() {
   const [hasForm, setHasForm] = useState(false);
   const [asks, setAsks] = useState<"add" | "date">();
   const client = useQueryClient();
+  // Sealed products lead here with the one that was sold, and get the reader back afterwards.
+  const navigate = useNavigate();
+  const sell = params.get("sell");
+  const sold = useQuery({ ...productsQuery, enabled: sell !== null }).data?.find(({ product }) => product.id === sell)?.product;
   const show = SHOWS.find((one) => one === params.get("show")) ?? null;
   const filter: Filter = { show, platform: params.get("where"), ...timeIn(params.get("from"), params.get("to")), q: params.get("q") ?? "" };
   const { data, error, refetch, hasNextPage, fetchNextPage, isFetchingNextPage, isPlaceholderData } = useInfiniteQuery(entriesQuery(filter));
@@ -105,6 +110,7 @@ export function Component() {
         </div>
       )}
       <EntryForm open={asks === "add"} onClose={() => { setAsks(undefined); void client.invalidateQueries({ queryKey: ["purchases", "sale-options"], refetchType: "none" }); }} platforms={first?.platforms ?? []} />
+      {sold && <EntryForm open sells={{ kind: "sealed", key: sold.id, game: "yugioh", label: sold.name }} onClose={() => void navigate(`/sealed?product=${encodeURIComponent(sold.id)}`, { replace: true })} platforms={first?.platforms ?? []} />}
       <Dates open={asks === "date"} time={time} onClose={() => setAsks(undefined)} onChoose={(next) => { set(next); setAsks(undefined); }} />
     </Page>
   );

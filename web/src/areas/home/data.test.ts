@@ -1,6 +1,8 @@
 import { expect, test } from "vitest";
 
-import { percent } from "./data";
+import type { Library } from "../../data/library";
+import { pricesWords } from "../../data/money";
+import { percent, priceDays } from "./data";
 import { linesOf } from "./Waiting";
 
 test("a small part never becomes nothing", () => {
@@ -36,4 +38,13 @@ test("what waits says what to do; what is not known is not a line", () => {
   expect(own(1, false)).toEqual([["1 of your changes to cards is missing", "/updates"]]);
   expect(own(0, true)).toEqual([["The file with your changes to cards is damaged", "/updates"]]);
   expect(own(0, false)).toEqual([]);
+});
+
+test("the value says from which days its prices are", () => {
+  const library = { printings: { cents: Int32Array.of(100, 200, -1, 300, 400), priceState: ["normal", "low", "none", "card", "normal"], priceDate: ["2026-03-02", "2026-12-22", null, "2025-01-01", "2024-01-01"] } } as unknown as Library;
+  expect(priceDays(library, [0, 1, 2, 3])).toEqual(["2026-03-02", "2026-12-22"]);
+  expect(priceDays(library, [2, 3])).toBeNull();
+  expect(pricesWords("2026-03-02", "2026-12-22")).toBe("Prices from 2 March 2026 to 22 December 2026");
+  expect(pricesWords("2026-12-22", "2026-12-22")).toBe("Prices from 22 December 2026");
+  expect(pricesWords(null, null)).toBeNull();
 });

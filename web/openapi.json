@@ -37883,16 +37883,17 @@
           "unpriced_copies": {
             "type": "integer",
             "title": "Unpriced Copies",
-            "description": "Copies without a price; not part of the value"
+            "description": "Copies without a price and without an offer; not part of the value"
           },
           "unpriced_offers": {
             "type": "string",
             "title": "Unpriced Offers",
-            "description": "Lowest offers for the unpriced copies; asking prices, not part of the value"
+            "description": "Part of the value: copies without a price count with their lowest offer, an asking price"
           },
           "uncertain_copies": {
             "type": "integer",
-            "title": "Uncertain Copies"
+            "title": "Uncertain Copies",
+            "description": "Also those with only an offer"
           },
           "uncertain_value": {
             "type": "string",
@@ -37904,7 +37905,7 @@
             },
             "type": "object",
             "title": "Kinds",
-            "description": "By mark, or exact. A copy with two marks is in both"
+            "description": "By mark, or exact. A copy with two marks is in both, one with only an offer in none"
           },
           "states": {
             "additionalProperties": {
@@ -60497,6 +60498,30 @@
             },
             "type": "array",
             "title": "Notes"
+          },
+          "prices_from": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Prices From",
+            "description": "Day of the oldest price in the value of what is held; null: nothing held has a price"
+          },
+          "prices_to": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Prices To",
+            "description": "Day of the newest one"
           }
         },
         "type": "object",
@@ -60509,7 +60534,9 @@
           "lines",
           "total",
           "timeline",
-          "notes"
+          "notes",
+          "prices_from",
+          "prices_to"
         ],
         "title": "ResultsOut"
       },

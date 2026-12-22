@@ -57,6 +57,13 @@ export function kindsOf({ cards, printings, stacks }: Library): Record<Kind, num
   return sums;
 }
 
+/** The oldest and the newest day of the prices that are in the value; a price of the card in general is not. */
+export function priceDays({ printings }: Library, shown: ArrayLike<number>): [oldest: string, newest: string] | null {
+  const days = Array.from(shown).filter((printing) => printings.cents[printing]! >= 0 && printings.priceState[printing] !== "card")
+    .flatMap((printing) => printings.priceDate[printing] ?? []).toSorted();
+  return days.length > 0 ? [days[0]!, days.at(-1)!] : null;
+}
+
 /** `0.7 %`; something that is there never becomes 0. */
 export function percent(part: number, whole: number): string {
   if (whole <= 0) return "0 %";

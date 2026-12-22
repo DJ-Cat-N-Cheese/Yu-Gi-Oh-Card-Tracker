@@ -83,6 +83,7 @@ class State:
     chosen: Optional[Chosen] = None  # None: every file counts
     rules: set = field(default_factory=set)
     _quotes: Dict[Key, Valuation] = field(default_factory=dict)
+    _packs: List[Valuation] = field(default_factory=list)
 
     @cached_property
     def held(self) -> Optional[Held]:
@@ -101,7 +102,14 @@ class State:
 
     def pack_value(self, tx: Transaction, left: int) -> PackValue:
         """What the packs still closed would bring: loose packs if they have a price, else a share of the closed product."""
-        return OpeningService.pack_value(self.products, tx, left, self.day, lambda item: prices.price_adapter.quote(item, self.day))
+        found = OpeningService.pack_value(self.products, tx, left, self.day, lambda item: prices.price_adapter.quote(item, self.day))
+        self._packs.append(found.value)
+        return found
+
+    def price_days(self, cards_only: bool) -> List[str]:
+        """The days of the prices behind the value of what is held, once :meth:`facts` has asked for them."""
+        asked = [value for (kind, *_), value in self._quotes.items() if kind == "card" or not cards_only] + ([] if cards_only else self._packs)
+        return sorted(value.price_date for value in asked if value.amount is not None and value.price_date)
 
     def set_of(self, item: ItemRef) -> Tuple[str, str]:
         if item.kind == "card":
@@ -127,6 +135,8 @@ class Results:
     notes: List[str]
     collections: List[str]
     overlaps: List[Overlap]
+    prices_from: Optional[str] = None  # the oldest price in the value of what is held
+    prices_to: Optional[str] = None  # the newest
 
 
 @dataclass
@@ -361,8 +371,9 @@ class ResultsService:
         state = self.state(collections=collections)
         facts = cards_held(state.facts()) if held_only else state.facts()
         totals, lines = group(facts, by, transactions=state.transactions, since=since, until=until, set_of=state.set_of, query=query, name_of=shown_label)
+        days = state.price_days(held_only)
         return Results(state.day, _rule(state), totals, lines, timeline(facts, since=since, until=until), state.notes_about(),
-                       state.collections, state.overlaps)
+                       state.collections, state.overlaps, days[0] if days else None, days[-1] if days else None)
 
     def item(self, kind: str, key: str, collections: Optional[Sequence[str]] = None) -> ItemResults:
         """One printing, one sealed product, or (``key`` without a printing) all printings of a card."""

@@ -9085,21 +9085,24 @@ export interface components {
             high: string;
             /**
              * Unpriced Copies
-             * @description Copies without a price; not part of the value
+             * @description Copies without a price and without an offer; not part of the value
              */
             unpriced_copies: number;
             /**
              * Unpriced Offers
-             * @description Lowest offers for the unpriced copies; asking prices, not part of the value
+             * @description Part of the value: copies without a price count with their lowest offer, an asking price
              */
             unpriced_offers: string;
-            /** Uncertain Copies */
+            /**
+             * Uncertain Copies
+             * @description Also those with only an offer
+             */
             uncertain_copies: number;
             /** Uncertain Value */
             uncertain_value: string;
             /**
              * Kinds
-             * @description By mark, or exact. A copy with two marks is in both
+             * @description By mark, or exact. A copy with two marks is in both, one with only an offer in none
              */
             kinds: {
                 [key: string]: components["schemas"]["Part"];
@@ -17656,6 +17659,16 @@ export interface components {
             timeline: components["schemas"]["MonthOut"][];
             /** Notes */
             notes: string[];
+            /**
+             * Prices From
+             * @description Day of the oldest price in the value of what is held; null: nothing held has a price
+             */
+            prices_from: string | null;
+            /**
+             * Prices To
+             * @description Day of the newest one
+             */
+            prices_to: string | null;
         };
         /** Revealed */
         Revealed: {

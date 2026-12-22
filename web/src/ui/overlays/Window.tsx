@@ -3,7 +3,7 @@ import { Drawer } from "@base-ui/react/drawer";
 import { type ReactNode, type RefObject, useCallback, useRef, useState } from "react";
 
 import { Icon } from "../Icon";
-import { useKeepFocus, yieldFocus } from "./keepFocus";
+import { catchFocus, useKeepFocus, yieldFocus } from "./keepFocus";
 import { focusAfter } from "./opener";
 
 export interface WindowProps {
@@ -31,7 +31,9 @@ export function Window(props: WindowProps) {
   useKeepFocus(popup);
   const place = useCallback((element: HTMLDivElement | null) => {
     popup.current = element;
-    if (element) yieldFocus(element);
+    if (!element) return;
+    yieldFocus(element);
+    catchFocus(element);
   }, []);
   const Parts = sheet ? Drawer : Dialog;
   const { open, onClose, onClosed, wide, opener } = props;

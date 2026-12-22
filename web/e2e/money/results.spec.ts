@@ -52,13 +52,27 @@ test("profit and loss: what is known, what is not, and a table that adds up", as
   await expectAccessible(page);
 });
 
+test("Home and Profit and loss say the same value for the same cards, and from which day the prices are", async ({ page }) => {
+  const file = await makeCollection(page, "Old prices", [{ card_id: 1002, set_code: "DS12-EN002", rarity: "Super Rare", quantity: 2 }]);
+  await ownPreferences(page, { collection: file });
+  await openSignedIn(page, "/");
+  const value = page.locator(".home-value");
+  await expect(value).toContainText("€");
+  await expect(page.locator(".home-facts")).toContainText("Prices from 2 January 2026");
+  const amount = (await value.innerText()).match(/€[\d.,]+/)![0];
+  await page.goto(`/money?collection=${encodeURIComponent(file)}`);
+  await expect(page.getByText(/\. Prices from 2 January 2026\.$/)).toBeVisible();
+  await expect(page.getByRole("region", { name: "Value of these cards" })).toContainText(amount);
+  await expectNoSidewaysScroll(page);
+});
+
 test("a year counts only its own money, and the grouping stands in the address", async ({ page }) => {
   const file = await makeCollection(page, "Year");
   await ownPreferences(page, { collection: file });
   const name = ownName("Club fee");
   await record(page, { type: "expense", date: "2019-05-01", lines: [{ label: name, quantity: 1, amount: "12.34" }] });
   await openSignedIn(page, "/money?from=2019-01-01&to=2019-12-31");
-  await expect(page.getByText(/^2019\. Prices of/)).toBeVisible();
+  await expect(page.getByText(/^2019\. Prices from|^2019\. No prices/)).toBeVisible();
   await expect(page.getByRole("columnheader", { name: "Profit from sales" })).toBeVisible();
   await expect(page.getByRole("table", { name: "Where the money went" })).toContainText("Other expenses");
   await button(page, /^Group: By kind/).click();

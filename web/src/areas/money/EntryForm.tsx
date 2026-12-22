@@ -36,12 +36,14 @@ interface Props {
   /** The entry that is changed; without it a new one is written. */
   entry?: EntryDetail;
   platforms?: readonly string[];
+  /** A new sale begins with it. */
+  sells?: FormLine["item"];
 }
 
 /** One form for everything that costs or brings in money. */
-export function EntryForm({ open, onClose, entry, platforms = [] }: Props) {
+export function EntryForm({ open, onClose, entry, platforms = [], sells = null }: Props) {
   const form = useId();
-  const [type, setType] = useState<EntryType>(entry?.type ?? "buy");
+  const [type, setType] = useState<EntryType>(entry?.type ?? (sells ? "sell" : "buy"));
   const [busy, setBusy] = useState(false);
   const [time, setTime] = useState(0);
   const title = !entry ? "Add entry" : entry.type === "buy" ? "Edit order" : entry.type === "sell" ? "Edit sale" : entry.type === "expense" ? "Edit expense" : "Edit entry";
@@ -51,7 +53,7 @@ export function EntryForm({ open, onClose, entry, platforms = [] }: Props) {
       actions={<><Button onClick={onClose}>Cancel</Button><Button look="main" type="submit" form={form} busy={busy}>{entry ? "Save" : SAVE[type]}</Button></>}
     >
       {!entry && <Segmented label="Kind of entry" value={type} options={TYPES} onChange={setType} />}
-      <Fields key={entry ? `edit ${time}` : type} id={form} type={type} now={entry} onAgain={() => setTime(time + 1)} platforms={platforms} onBusy={setBusy} onClose={onClose} />
+      <Fields key={entry ? `edit ${time}` : type} id={form} type={type} now={entry} onAgain={() => setTime(time + 1)} platforms={platforms} sells={type === "sell" ? sells : null} onBusy={setBusy} onClose={onClose} />
     </Dialog>
   );
 }
@@ -59,14 +61,14 @@ export function EntryForm({ open, onClose, entry, platforms = [] }: Props) {
 const cents = (text: string | undefined) => (text === undefined ? undefined : centsOf(text) || undefined);
 
 /** `now` follows what other devices do. The fields, and what they are compared with, belong to the moment the form was opened. */
-function Fields({ id, type, now, platforms, onBusy, onClose, onAgain }: { id: string; type: EntryType; now: EntryDetail | undefined; onAgain: () => void; platforms: readonly string[]; onBusy: (busy: boolean) => void; onClose: () => void }) {
+function Fields({ id, type, now, platforms, sells, onBusy, onClose, onAgain }: { id: string; type: EntryType; now: EntryDetail | undefined; onAgain: () => void; platforms: readonly string[]; sells: FormLine["item"]; onBusy: (busy: boolean) => void; onClose: () => void }) {
   const [entry] = useState(now);
   const { library } = useOpenLibrary();
   const { file, isGone } = useFormCollection();
   const from = isGone ? null : (file ?? null);
   const [without, setWithout] = useState(false); // it is gone, and the sale is recorded without taking cards out
   const [stopped, setStopped] = useState(0);
-  const [lines, setLines] = useState<FormLine[]>(() => (entry ? linesOf(entry) : [newLine()]));
+  const [lines, setLines] = useState<FormLine[]>(() => (entry ? linesOf(entry) : [{ ...newLine(), item: sells }]));
   const [editing, setEditing] = useState<string | null>(entry && entry.line_list.length > 0 ? null : (lines[0]?.key ?? null));
   const [typing, setTyping] = useState<number | null>(null);
   const [all, setAll] = useState(false);
@@ -191,7 +193,7 @@ function Fields({ id, type, now, platforms, onBusy, onClose, onAgain }: { id: st
       <div className="money-items">
         {shown.map((line) => (line.key === editing ? (
           <div key={line.key} className="money-editing">
-            <LineEditor ref={editor} line={line} type={type} library={library} about={about} collection={entry ? null : from} isSaving={busy} onCents={setTyping} />
+            <LineEditor ref={editor} line={line} type={type} library={library} about={about} collection={entry ? null : from} isSaving={busy} isUnknown={change.problem?.saved === "unknown"} onCents={setTyping} />
             {(lines.length > 1 || hadNone) && (
               <div className="money-buttons">
                 <Button look="danger" small onClick={() => { setLines(lines.filter((one) => one !== line)); setEditing(null); }}>Remove</Button>

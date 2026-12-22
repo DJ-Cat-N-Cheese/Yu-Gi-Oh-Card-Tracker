@@ -99,5 +99,10 @@ const shortDay = new Intl.DateTimeFormat("en-GB", { day: "numeric", month: "shor
 
 /** `22 December 2026` */
 export const longDate = (day: string): string => longDay.format(new Date(`${day.slice(0, 10)}T00:00:00Z`));
+/** From when the prices of a sum are: `Prices from 22 December 2026`, or from the oldest to the newest. */
+export function pricesWords(oldest: string | null | undefined, newest: string | null | undefined): string | null {
+  if (!oldest || !newest) return null;
+  return oldest.slice(0, 10) === newest.slice(0, 10) ? `Prices from ${longDate(newest)}` : `Prices from ${longDate(oldest)} to ${longDate(newest)}`;
+}
 /** `22 Dec` */
 export const shortDate = (day: string): string => shortDay.format(new Date(`${day.slice(0, 10)}T00:00:00Z`));
