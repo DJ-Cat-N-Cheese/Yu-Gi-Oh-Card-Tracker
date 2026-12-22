@@ -14,7 +14,12 @@ test("every place opens at its address, without errors or requests to other site
   const problems: string[] = [];
   // WebKit says this of a request that the next page cut off. Requests to other sites are seen below.
   const cutOff = /^Fetch API cannot load [^]* due to access control checks/;
-  page.on("console", (message) => message.type() === "error" && !cutOff.test(message.text()) && problems.push(message.text()));
+  // Home asks for the large picture first and takes the normal one if there is none, as in the demo data.
+  const noLargeOne = /\/media\/cards\/\d+\?size=large$/;
+  page.on("console", (message) => {
+    const { url } = message.location();
+    if (message.type() === "error" && !cutOff.test(message.text()) && !noLargeOne.test(url)) problems.push(`${message.text()} ${url}`);
+  });
   page.on("pageerror", (error) => !cutOff.test(String(error)) && problems.push(String(error)));
   page.on("request", (request) => !/^(data|blob):/.test(request.url()) && !request.url().startsWith(baseURL ?? "?") && problems.push(request.url()));
   await openSignedIn(page, "/");
