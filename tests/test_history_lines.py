@@ -4,10 +4,12 @@ import time
 
 from src.core import audit_snapshots
 from src.core.audit import AuditLog, audit
-from src.services import catalog_repair, history_events, printing_correction
+from src.services import catalog_repair, history_events, printing_correction, scan_into_opening
 from src.services.history_events import CARDS_KEPT, HistoryEvents
 from src.services.history_lines import joined, lines_between, lines_of_old
+from src.services.sealed.openings import Assignment
 from tests.api_coverage_helpers import client, env  # noqa: F401
+from tests.ledger_helpers import card, collection_with, correct_catalog, line, tx, world  # noqa: F401
 from tests.test_history_events import add, entry, newest, web, write  # noqa: F401
 
 
@@ -31,6 +33,9 @@ def test_the_same_copies_are_found_again():
     assert told([stack()], [stack(variant="w", set_code="DS-2")]) == [("added", 1), ("removed", 1)], "another printing is another copy"
     assert told([stack()], [stack(variant="w", set_code="DS-2")], True) == [("changed", 1)], "unless it was corrected"
     assert told([stack()], [stack(variant="w", place="Binder", condition="Played")]) == [("added", 1), ("removed", 1)]
+    both = [stack(variant="w", set_code="DS-DE2", language="DE")]
+    assert told([stack()], both, True) == told([stack(place="Binder")], both, True) == [("changed", 1)], "the language was corrected too"
+    assert told([stack(1)], [stack(2)], True) == [("added", 1), ("removed", 1)], "another card stays another card"
     assert told([stack(1)], [stack(2)]) == [("added", 1), ("removed", 1)], "another card is no change"
     assert told([stack(copies=2, purchase_price=1)], [stack(copies=2, purchase_price=2)]) == []
 
@@ -111,7 +116,7 @@ def test_a_changed_copy_and_its_undo_are_about_cards_and_a_new_price_is_not(web)
 
 
 def test_a_corrected_printing_is_a_change_and_so_is_its_undo(web):
-    assert history_events._CORRECTIONS == {printing_correction.NAME, catalog_repair.NAME}
+    assert history_events._CORRECTIONS == {printing_correction.NAME, catalog_repair.NAME, scan_into_opening.NAMES[1]}
     add(web, (1, 2))
     was, now = {"card_id": 1, "set_code": "LOB-001", "rarity": "Ultra Rare"}, {"set_code": "SDK-001", "rarity": "Ultra Rare"}
     send = lambda *operations: web("POST", "/collections/Main.json/batch", {"operations": operations})  # noqa: E731
@@ -165,3 +170,23 @@ def test_a_large_import_is_told_quickly_and_equal_lines_are_one(tmp_path):
     lines = events.lines(event)
     assert time.perf_counter() - started < 2 and len(lines) == 2 * CARDS_KEPT
     assert [(line.kind, line.copies) for line in joined(lines_between({}, {"a": stack(), "b": stack(copies=2)}), 5)] == [("added", 3)]
+
+
+def test_a_corrected_card_was_not_bought_again(world):  # noqa: F811
+    one = card(1)
+    collection_with(world, {one: 2})
+    world.ledger.record(tx("buy", line(f"{one.card_id}/{one.variant_id}", 2, "3.00"), counterparty="Example Card Shop"))
+    correct_catalog(world, one, "TDE-DE001")
+    event, bought = HistoryEvents(audit).page().events[:2]
+    assert (event.kind, event.altered, event.deals) == ("edited", 2, []) and event.ledger_ids
+    assert HistoryEvents(audit).page(kind="bought").events[0].id == bought.id
+
+
+def test_a_corrected_scan_of_an_opened_product_is_a_change(world):  # noqa: F811
+    collection_with(world, {})
+    scanner = scan_into_opening.OpeningScanner(world.operations, world.openings)
+    world.running_box()
+    scanner.record(Assignment(card=card(1, first_edition=False, condition="Near Mint"), source_ref="s"), scan_into_opening.Place("main.json", None))
+    scanner.correct("s", card(1, rarity="Rare", first_edition=False, condition="Near Mint"))
+    event = HistoryEvents(audit).page().events[0]
+    assert (event.added, event.removed, event.altered) == (0, 0, 1)
