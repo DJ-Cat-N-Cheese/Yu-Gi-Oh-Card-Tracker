@@ -43,7 +43,7 @@ export function Remove({ open, entry, change, onClose }: Asked & { change: Remov
           {openings.length === 1 ? "A product" : `${number(openings.length)} products`} of this order {openings.length === 1 ? "was" : "were"} opened: {openings.map(({ label }) => label).join(", ")}. The cards from it take their cost from this order. Undo the opening under <Link to="/sealed">Sealed products</Link> first.
         </Note>
       ) : isNote ? <p>{entry.state === "undone" ? "Its import was undone, so only the note goes." : "It counts nowhere, so no figure changes."}</p> : added === 0 ? (
-        <p>This order added no cards to a collection, so none are removed. {away ? `${away}, with an unknown cost.` : "What you paid is no longer counted."}</p>
+        <p>Only the order goes. Cards of it that are in a collection stay there. {away ? `${away}, with an unknown cost.` : "What you paid is no longer counted."}</p>
       ) : (
         <div className="money-choice"><RadioList
           label="What happens to the cards" value={cards ? "remove" : "keep"} onChange={(value) => setCards(value === "remove")}
