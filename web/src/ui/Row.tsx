@@ -29,7 +29,7 @@ interface RowProps {
   onOpen?: () => void;
   /** With a tick box in front; `name` is what it is called. */
   select?: { name: string; checked: boolean; onChange: (checked: boolean) => void } | undefined;
-  /** marked: will be removed. new: just came in. */
+  /** marked: will be removed. new: just came in; the word stays. */
   state?: "marked" | "new" | undefined;
 }
 
@@ -45,6 +45,7 @@ export function Row({ title, detail, before, figure, actions, to, onOpen, select
         {to !== undefined ? <Link className="row-link" to={to}>{name}</Link>
           : onOpen ? <button type="button" className="row-link" onClick={onOpen}>{name}</button> : name}
         {detail && <small>{detail}</small>}
+        {state === "new" && <span className="row-new">New</span>}
         {state === "marked" && <span className="sr">, will be removed</span>}
       </span>
       {figure && <span className="num">{figure}</span>}

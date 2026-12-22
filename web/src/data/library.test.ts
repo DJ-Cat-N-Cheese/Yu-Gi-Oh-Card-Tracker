@@ -1,6 +1,6 @@
 import { expect, test } from "vitest";
 
-import { buildLibrary, copiesOf } from "./library";
+import { buildLibrary, copiesOf, printingPrice } from "./library";
 import { type TestStack, testLibrary, testSources } from "./testLibrary";
 
 const DRAGON = {
@@ -62,7 +62,14 @@ test("sets that share a code keep apart", () => {
 test("prices of another catalog are not used", () => {
   const sources = testSources([{ ...DRAGON, printings: [{ code: "A-1", rarity: "Rare", cents: 500 }] }]);
   expect(buildLibrary(sources).printings.cents[0]).toBe(500);
-  expect(buildLibrary({ ...sources, prices: { ...sources.prices!, catalog: "2" } }).printings.cents[0]).toBe(-1);
+  expect(buildLibrary({ ...sources, prices: { ...sources.prices, catalog: "2" } }).printings.cents[0]).toBe(-1);
+});
+
+test("a price that is on its way is not a missing price", () => {
+  const sources = testSources([{ ...DRAGON, printings: [{ code: "A-1", rarity: "Rare", cents: 1240 }] }]);
+  expect(printingPrice(buildLibrary(sources), 0)).toMatchObject({ amount: 12.4, currency: "EUR", state: "normal" });
+  expect(printingPrice(buildLibrary({ ...sources, prices: undefined }), 0)).toBeUndefined();
+  expect(printingPrice(buildLibrary({ ...sources, prices: "failed" }), 0)).toMatchObject({ amount: null });
 });
 
 test("a language in small letters is the same language", () => {

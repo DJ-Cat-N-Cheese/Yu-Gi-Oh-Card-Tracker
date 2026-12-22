@@ -1,6 +1,6 @@
 import "./Price.css";
 
-import { type PriceValue, dayNumber, longDate, money, shortDate, today } from "../data/money";
+import { type PriceValue, dayNumber, longDate, money, shortDate, today, type TotalValue } from "../data/money";
 
 const OLD_AFTER_DAYS = 2;
 
@@ -8,17 +8,18 @@ const OLD_AFTER_DAYS = 2;
 export function priceText(price: PriceValue): string {
   if (price.amount === null || price.state === "none") return "No price";
   const amount = money(price.amount, price.currency);
-  if (price.state === "medium") return `about ${amount}, sources differ`;
-  if (price.state === "low") return `about ${amount}, uncertain`;
+  const from = price.from ? "from " : "";
+  if (price.state === "medium") return `${from}about ${amount}, sources differ`;
+  if (price.state === "low") return `${from}about ${amount}, uncertain`;
   if (price.state === "offer_only") return `from ${amount}, cheapest offer`;
-  if (price.state === "converted") return `${amount}, converted US price`;
-  return amount;
+  if (price.state === "converted") return `${from}${amount}, converted US price`;
+  return from + amount;
 }
 
 interface PriceProps {
   /** Undefined while prices are still loading. */
   price: PriceValue | undefined;
-  /** In a narrow tile: the short sign `~` instead of `about`. */
+  /** In a narrow tile: always the short sign `≈`, never `about`. */
   narrow?: boolean;
 }
 
@@ -28,7 +29,9 @@ export function Price({ price, narrow = false }: PriceProps) {
   const { amount, currency, state, date } = price;
   if (amount === null || state === "none") return <span className="price price--none">No price</span>;
   const old = date && dayNumber(today()) - dayNumber(date) > OLD_AFTER_DAYS ? date : undefined;
-  const before = state === "medium" ? "≈ " : state === "low" ? (narrow ? "~" : "about ") : state === "offer_only" ? "from " : "";
+  const from = price.from || state === "offer_only" ? "from " : "";
+  const sign = state === "medium" || (state === "low" && narrow) ? "≈ " : state === "low" ? "about " : "";
+  const before = from + sign;
   return (
     <span className={`price price--${state}`} data-tip={state === "normal" ? undefined : signOf(state)}>
       <span aria-hidden="true">
@@ -50,14 +53,14 @@ function signOf(state: PriceValue["state"]): string {
 }
 
 /** A sum, and what is not sure or not in it. */
-export function PriceTotal({ total, currency = "EUR", uncertain, missing }: { total: number; currency?: string; uncertain: number; missing: number }) {
+export function PriceTotal({ total: { amount, currency, uncertain, copiesWithoutPrice } }: { total: TotalValue }) {
   const notes = [
     uncertain > 0 && `${money(uncertain, currency)} of it uncertain`,
-    missing > 0 && `${missing === 1 ? "1 card" : `${missing} cards`} without a price`,
+    copiesWithoutPrice > 0 && `${copiesWithoutPrice === 1 ? "1 copy" : `${copiesWithoutPrice.toLocaleString("en-US")} copies`} without a price`,
   ].filter(Boolean);
   return (
     <span className="price-total">
-      <span className="price">{money(total, currency)}</span>
+      <span className="price">{money(amount, currency)}</span>
       {notes.length > 0 && <small>{notes.join(" · ")}</small>}
     </span>
   );

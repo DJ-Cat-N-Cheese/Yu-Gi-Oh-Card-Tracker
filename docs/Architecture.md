@@ -82,9 +82,11 @@ web/e2e/    browser tests against the real server with fictional data (WEB_TEST_
 
 Everything that changes something on the server goes through `useChange` (`data/change.ts`); its comment and *A change that can fail* on `/dev/components?part=saving` show the pattern.
 
-- One change at a time: further presses do nothing while it runs. Each change carries an `Idempotency-Key` (`docs/API.md`); after a lost connection the same input keeps its key, so it is done once.
-- `<NotSavedNote change={...} />` stands at the form. It says either *not saved* and why, or that it is not certain, and offers to try again. What was typed stays. If the page was left meanwhile, the failure shows as a message.
-- Query keys are `[area, ...]`; the areas are the type `QueryArea`. A change names the areas it touches, and the history always belongs to them:
+- One change at a time: further presses do nothing while it runs. Each change carries an `Idempotency-Key` (`docs/API.md`), and a key belongs to exactly one input, files included (`data/tries.ts`).
+- As long as it is unknown whether a change was saved, its key and its note stay, whatever is sent in between and however often a repeat is refused on the way (session ended, too many requests). They go when the server gives the result for this key.
+- If the server cannot say either (`outcome_unknown`), the note asks to look, and offers *Do it again* and *It is saved*.
+- `<NotSavedNote change={...} />` stands at the form. It says either *not saved* and why, or that it is not certain, and offers to try again. What was typed stays. If the page is left, the frame says that it may already be saved.
+- Query keys are `[area, ...]`; the areas are the type `QueryArea` (`data/keys.ts`), and a key that starts with anything else does not compile. A change names the areas it touches, and the history always belongs to them:
 
 | Change | `refreshes` |
 | --- | --- |
@@ -95,6 +97,7 @@ Everything that changes something on the server goes through `useChange` (`data/
 | Settings, keys, pictures, background jobs | `settings`, `keys`, `images`, `jobs` |
 
 - When the session ends, the page and its open windows stay as they are and signing in is asked above them (`SignInAgain`). If somebody signs in under another name, or signs out on purpose in any tab, every tab loads the page anew: no data and no typed text of the person before stays (`data/session.ts`).
+- The window for signing in again covers the page; it does not lock it. What was already loaded can still be read on that device with developer tools. Signing out removes it.
 
 ### Data in the browser
 
@@ -103,6 +106,12 @@ Lists, filters, search and totals are worked out in the browser, without a reque
 1. `GET /app/manifest` names the current versions. Catalog, prices and vocabulary have their version in the address, so the browser keeps them until they change. `version_changed` means: ask for the manifest again.
 2. `data/library.ts` joins them with the collection (`GET /collections/{file}/compact`) into columns; a card, printing or stack is a position in them. Copies unknown to the catalog get rows of their own, so nothing owned is missing.
 3. `data/query/evaluate.ts` is the only place that filters, sorts and sums. One physical copy has to pass all copy filters by itself. Pages call `useLibrary(file)` and `evaluate(library, question)` and never filter on their own.
+
+What a row is, is part of the question (`view`): a card, a printing, or a stack of equal copies (one language, condition, edition and storage). The result has one column each for card, printing, stack, copies and price.
+
+A card the owner has shows the price of the cheapest printing they own among those that pass the filters, with "from" if their prices differ. Only a card without such a copy shows the cheapest printing there is. It is shown, sorted and filtered by this one number. Prices come from `rowPrice(library, result, row)` or `printingPrice(library, printing)`, never from the cents themselves; sums from `result.totals.value`, which also says how much of it is uncertain and how many copies have no price.
+
+How something looks is decided in one place each: prices and sums in `ui/Price.tsx`, language, condition, edition and storage of a copy in `ui/CopyMarks.tsx`, figures and counts in `ui/Figures.tsx`, rarities in `ui/Rarity.tsx`.
 
 Spelling mistakes, names in other languages and card texts are found by the server (`GET /app/search`); these hits come behind the browser's own.
 

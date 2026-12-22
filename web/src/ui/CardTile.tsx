@@ -3,9 +3,11 @@ import "./CardTile.css";
 import { type ReactNode, useState } from "react";
 import { Link } from "react-router";
 
-import type { Rarity } from "../data/library";
+import type { CopyTraits, Rarity } from "../data/library";
 import type { PriceValue } from "../data/money";
+import { CopyMarks } from "./CopyMarks";
 import { Tick } from "./Field";
+import { counted } from "./Figures";
 import { Price } from "./Price";
 import { RarityStamp } from "./Rarity";
 import { useHold } from "./useHold";
@@ -19,15 +21,15 @@ export interface CardTileProps {
   name: string;
   to: string;
   picture: string | undefined;
-  /** Copies owned. Undefined where that is no question, 0 shows the card in grey. */
+  /** Copies owned. Undefined where that is no question, 0 shows the card in grey, from 2 on there is a badge. */
   count?: number | undefined;
   rarity?: Rarity | undefined;
   price?: PriceValue | undefined;
   showPrice?: boolean;
   /** Set code. */
   code?: string | undefined;
-  /** Only what is unusual: another language than English, not near mint, first edition. */
-  remarks?: string | undefined;
+  /** Of copies that are all alike; the tile says what is unusual about them. */
+  traits?: CopyTraits | undefined;
   /** In select mode a press ticks the card instead of opening it. */
   select?: { checked: boolean; onChange: (checked: boolean) => void } | undefined;
   onHold?: ((element: HTMLElement) => void) | undefined;
@@ -36,7 +38,7 @@ export interface CardTileProps {
 }
 
 /** A card. The card itself is the tile; there is no box around it. */
-export function CardTile({ name, to, picture, count, rarity, price, showPrice = true, code, remarks, select, onHold, first = false }: CardTileProps) {
+export function CardTile({ name, to, picture, count, rarity, price, showPrice = true, code, traits, select, onHold, first = false }: CardTileProps) {
   const [failed, setFailed] = useState<string>();
   const shown = picture !== undefined && picture !== failed;
   const hold = useHold(onHold);
@@ -45,7 +47,9 @@ export function CardTile({ name, to, picture, count, rarity, price, showPrice = 
       <span className={shown ? "art" : "art art--none"}>
         {shown ? <img src={picture} alt="" loading={first ? "eager" : "lazy"} decoding="async" draggable={false} onError={() => setFailed(picture)} /> : <span aria-hidden="true">{name}</span>}
       </span>
-      {count !== undefined && count > 0 && <span className="count"><span aria-hidden="true">{count}</span><span className="sr">{count === 1 ? "1 copy" : `${count} copies`}</span></span>}
+      {count !== undefined && count > 0 && (
+        <span className={count > 1 ? "count" : "sr"}>{count > 1 && <span aria-hidden="true">{count}</span>}<span className="sr">{counted(count, "copy")}</span></span>
+      )}
       <span className="name">{name}</span>
     </>
   );
@@ -65,7 +69,8 @@ export function CardTile({ name, to, picture, count, rarity, price, showPrice = 
         {rarity && <RarityStamp rarity={rarity} />}
         {showPrice && <Price price={price} narrow />}
       </span>
-      {(code || remarks) && <span className="code">{[code, remarks].filter(Boolean).join(" · ")}</span>}
+      {code && <span className="code">{code}</span>}
+      {traits && <span className="code"><CopyMarks traits={traits} unusualOnly /></span>}
     </li>
   );
 }

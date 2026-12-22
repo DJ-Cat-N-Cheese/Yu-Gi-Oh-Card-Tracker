@@ -1,4 +1,5 @@
 import type { components } from "../api/schema";
+import { NO_PRICE, type PriceValue } from "./money";
 import { type Regions, withoutRegion } from "./setCodes";
 import { fold } from "./text";
 
@@ -86,6 +87,8 @@ export interface Library {
     /** As stored; the printing may be listed under another region. */
     code: string[];
   };
+  /** loading and failed: `printings` has no prices, which says nothing about them. */
+  prices: "loading" | "there" | "failed";
   printingsOfCard: Groups;
   stacksOfPrinting: Groups;
   /** The card with this passcode. Alternate artworks have passcodes of their own and mean the same card. */
@@ -112,7 +115,7 @@ export interface Sources {
   cards: Schemas["CatalogCards"];
   printings: Schemas["CatalogPrintings"];
   vocabulary: Vocabulary;
-  prices?: Schemas["CatalogPrices"] | undefined;
+  prices?: Schemas["CatalogPrices"] | "failed" | undefined;
   collection?: Schemas["CompactCollection"] | undefined;
 }
 
@@ -243,7 +246,7 @@ function keptCatalogPart(sources: Sources): CatalogPart {
 export function buildLibrary(sources: Sources): Library {
   const { cards, printings, vocabulary, collection } = sources;
   // Prices are listed by printing, so those of another catalog would land on the wrong cards.
-  const prices = sources.prices?.catalog === printings.version ? sources.prices : undefined;
+  const prices = sources.prices !== "failed" && sources.prices?.catalog === printings.version ? sources.prices : undefined;
   const part = keptCatalogPart(sources);
   const rarities = part.rarities.copy(vocabulary);
   const sets = [...part.sets];
@@ -341,6 +344,7 @@ export function buildLibrary(sources: Sources): Library {
       added: entries?.added ?? [],
       code: entries?.set_code ?? [],
     },
+    prices: prices ? "there" : sources.prices === "failed" ? "failed" : "loading",
     printingsOfCard: groupBy(cardColumn, cards.id.length + extraCards.length),
     stacksOfPrinting: groupBy(stackPrinting, printings.card.length + extraPrintings),
     cardOf,
@@ -376,4 +380,34 @@ export function copiesOf(library: Library, printing: number): number {
   let copies = 0;
   for (const stack of groupOf(library.stacksOfPrinting, printing)) copies += library.stacks.quantity[stack]!;
   return copies;
+}
+
+/** The price of a printing as every part of the app shows it; undefined while prices are loading. -1: no printing. */
+export function printingPrice({ prices, printings }: Library, printing: number): PriceValue | undefined {
+  if (prices === "loading") return undefined;
+  const cents = printings.cents[printing] ?? -1;
+  if (cents < 0) return NO_PRICE;
+  return { amount: cents / 100, currency: "EUR", state: printings.priceState[printing]!, date: printings.priceDate[printing]! };
+}
+
+/** What makes some copies different from others of the same printing. */
+export interface CopyTraits {
+  language: { id: string; label: string };
+  condition: { id: string; label: string; short: string };
+  firstEdition: boolean;
+  /** Undefined where it was not asked for, null for a copy in no storage. */
+  storage?: string | null;
+  position?: string | null;
+}
+
+export function traitsOf({ stacks, vocabulary, languages, conditions, storages }: Library, stack: number): CopyTraits {
+  const language = languages[stacks.language[stack]!]!;
+  const condition = conditions[stacks.condition[stack]!]!;
+  return {
+    language: vocabulary.languages.find(({ id }) => id === language) ?? { id: language, label: language },
+    condition: vocabulary.conditions.find(({ id }) => id === condition) ?? { id: condition, label: condition, short: condition },
+    firstEdition: stacks.firstEdition[stack]!,
+    storage: storages[stacks.storage[stack]!]?.name ?? null,
+    position: stacks.position[stack]!,
+  };
 }

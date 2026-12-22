@@ -9,6 +9,19 @@ export interface PriceValue {
   state: PriceState;
   /** Day of the price, `2026-12-22`. */
   date?: string | null;
+  /** The lowest of several different prices. */
+  from?: boolean;
+}
+
+/** What copies are worth together. Both limits belong to the number, so they travel with it. */
+export interface TotalValue {
+  /** In the main unit, over the copies with a price. */
+  amount: number;
+  currency: string;
+  /** The part of `amount` that comes from uncertain prices and from single offers. */
+  uncertain: number;
+  /** Copies without any price. They are not in `amount`. */
+  copiesWithoutPrice: number;
 }
 
 export const NO_PRICE: PriceValue = { amount: null, currency: "EUR", state: "none" };

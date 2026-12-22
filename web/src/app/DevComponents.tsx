@@ -4,13 +4,15 @@ import { type ReactNode, useMemo, useState } from "react";
 import { useSearchParams } from "react-router";
 
 import { api, take } from "../api/client";
+import type { components } from "../api/schema";
 import { messageOf } from "../api/errors";
 import { cardAddress, cardPicture } from "../data/addresses";
+import { type CopyTraits, groupOf, traitsOf } from "../data/library";
 import { useLibrary } from "../data/catalog";
 import { useChange } from "../data/change";
-import { dayNumber, dayOf, NO_PRICE, type PriceValue, today } from "../data/money";
+import { dayNumber, dayOf, type PriceValue, today } from "../data/money";
 import { usePreferences } from "../data/preferences";
-import { evaluate, sortBy } from "../data/query/evaluate";
+import { evaluate, rowPrice, sortBy, type View } from "../data/query/evaluate";
 import { EMPTY_FILTER } from "../data/query/filter";
 import { Button, ButtonLink, IconButton } from "../ui/Button";
 import { CardTile, Wall } from "../ui/CardTile";
@@ -19,8 +21,10 @@ import { SAMPLE_TODAY, SAMPLES } from "../ui/chart/samples";
 import { Chip, Chips, FilterChip } from "../ui/Chip";
 import { Combobox } from "../ui/Combobox";
 import { Dialog } from "../ui/Dialog";
+import { CopyMarks } from "../ui/CopyMarks";
 import { SortableList } from "../ui/dnd/Sortable";
 import { AmountField, CheckBox, DateField, PasswordField, RadioList, readAmount, SearchInput, Select, Switch, TextArea, TextField } from "../ui/Field";
+import { Figures } from "../ui/Figures";
 import { FileDrop } from "../ui/FileDrop";
 import { Fold } from "../ui/Fold";
 import { Loading } from "../ui/Loading";
@@ -42,14 +46,18 @@ import { type Column, type Sort, Table } from "../ui/Table";
 import { Tabs } from "../ui/Tabs";
 import { VirtualList, VirtualWall } from "../ui/Virtual";
 
+type Schemas = components["schemas"];
+
 const LONG_NAME = "Magicians' Souls of the Forgotten Sky Temple Archfiend-Synchro-Fusion-Pendulum-Dragon Summoned by the Unbreakable Spirit";
 const picture = (number: number) => `/media/cards/${1000 + number}`;
 const RARITIES = [["Common", "C"], ["Rare", "R"], ["Super Rare", "SR"], ["Ultra Rare", "UR"], ["Quarter Century Secret Rare", "QCScR"]].map(([label, short]) => ({ label: label!, short: short!, known: true }));
 const eur = (amount: number, state: PriceValue["state"] = "normal", date?: string): PriceValue => ({ amount, currency: "EUR", state, date: date ?? null });
 const PRICES: [string, PriceValue | undefined][] = [
   ["Normal", eur(12.4)], ["Sources differ", eur(12.4, "medium")], ["Uncertain", eur(12.4, "low")], ["Cheapest offer", eur(12.4, "offer_only")],
-  ["Converted", eur(12.4, "converted")], ["None", eur(0, "none")], ["Old", eur(12.4, "normal", dayOf(dayNumber(today()) - 9))], ["Loading", undefined],
+  ["Converted", eur(12.4, "converted")], ["Several prices", { ...eur(12.4), from: true }], ["None", eur(0, "none")], ["Old", eur(12.4, "normal", dayOf(dayNumber(today()) - 9))], ["Loading", undefined],
 ];
+
+const UNUSUAL: CopyTraits = { language: { id: "DE", label: "German" }, condition: { id: "Played", label: "Played", short: "PL" }, firstEdition: true, storage: "Blue Binder", position: "Page 3" };
 
 /**
  * Every part of src/ui once, with invented content, for builders and for the browser tests. Not in the release
@@ -232,8 +240,8 @@ function Cards() {
     <>
       <Section title="Card tiles">
         <Wall label="Cards">
-          <CardTile name="Azure Dragon" to="/cards/1001" picture={picture(1)} count={3} rarity={RARITIES[3]} price={eur(12345)} code="DS10-EN001" />
-          <CardTile name={LONG_NAME} to="/cards/1002" picture={picture(2)} count={1} rarity={RARITIES[4]} price={eur(12345, "low")} code="DS10-EN002" remarks="German, played, 1st edition" />
+          <CardTile name="Azure Dragon" to="/cards/1001" picture={picture(1)} count={3} rarity={RARITIES[3]} price={{ ...eur(12345), from: true }} code="DS10-EN001" />
+          <CardTile name={LONG_NAME} to="/cards/1002" picture={picture(2)} count={1} rarity={RARITIES[4]} price={eur(12345, "low")} code="DS10-EN002" traits={UNUSUAL} />
           <CardTile name="Without a picture" to="/cards/1003" picture={undefined} count={12} rarity={RARITIES[0]} price={eur(0.02, "medium")} code="DS10-EN003" />
           <CardTile name="Picture that fails" to="/cards/1004" picture="/media/cards/999999" rarity={RARITIES[1]} price={eur(3, "offer_only")} />
           <CardTile name="Not owned" to="/cards/1005" picture={picture(5)} count={0} rarity={RARITIES[2]} price={eur(0, "none")} />
@@ -248,11 +256,12 @@ function Cards() {
       </Section>
       <Section title="Prices">
         <List label="Prices">{PRICES.map(([name, price]) => <Row key={name} title={name} figure={<Price price={price} />} />)}</List>
-        <PriceTotal total={1240.5} uncertain={80} missing={3} />
+        <PriceTotal total={{ amount: 1240.5, currency: "EUR", uncertain: 80, copiesWithoutPrice: 3 }} />
       </Section>
       <Section title="Rarities">
         <Chips label="Rarities">{RARITIES.map((rarity) => <RarityStamp key={rarity.label} rarity={rarity} />)}</Chips>
         <p>{RARITIES.map(rarityName).join(", ")}</p>
+        <p><CopyMarks traits={UNUSUAL} /></p>
       </Section>
     </>
   );
@@ -326,6 +335,7 @@ function LongLists() {
   const [look, setLook] = useState<"rows" | "cards">("rows");
   return (
     <Section title="Long lists">
+      <Fold title="Opens above the list"><div className="dev-tall">700 px</div></Fold>
       <Segmented label="List" value={look} onChange={setLook} options={[{ value: "rows", label: "2,000 rows" }, { value: "cards", label: "2,000 cards" }]} />
       {look === "rows"
         ? <VirtualList id="dev-rows" label="Rows" count={2000} render={(index) => <Row key={index} title={index % 7 ? `Row ${index + 1}` : `Row ${index + 1}: ${LONG_NAME}`} detail="DS10-EN001" to="/cards" />} />
@@ -334,36 +344,64 @@ function LongLists() {
   );
 }
 
-/** The real way from the server to the tiles: catalog, prices and collection joined, sorted and drawn. */
+/** The real way from the server to the list: catalog, prices and collection joined, sorted and drawn. */
 function LibraryWall() {
-  const { library, error, pricesError } = useLibrary(usePreferences()?.collection ?? undefined);
-  const result = useMemo(() => library && evaluate(library, { filter: EMPTY_FILTER, sort: sortBy("name"), view: "cards" }), [library]);
+  const file = usePreferences()?.collection ?? undefined;
+  const { library, error, pricesError } = useLibrary(file);
+  const [view, setView] = useState<View>("cards");
+  const result = useMemo(() => library && evaluate(library, { filter: EMPTY_FILTER, sort: sortBy("name"), view }), [library, view]);
+  const add = useChange({
+    send: (body: Schemas["CardAddRequest"], once) => take(api.POST("/api/v1/collections/{filename}/cards", { params: { path: { filename: file! } }, headers: once, body })),
+    refreshes: ["collections"],
+  });
   if (error) return <Note kind="bad">{messageOf(error)}</Note>;
   if (!library || !result) return <Loading lines={6} label="Loading the cards" />;
-  const { cards, printings } = library;
+  const { cards, printings, rarities } = library;
+  const { card, printing, stack, copies, totals } = result;
+  const first = groupOf(library.printingsOfCard, card[0]!)[0]!;
+  const copy = { card_id: cards.id[card[0]!]!, set_code: printings.code[first]!, rarity: rarities[printings.rarity[first]!]!.label, quantity: 1, language: "EN", condition: "Near Mint", first_edition: false };
   return (
     <Section title="Cards of the server">
-      <p data-testid="totals">{result.rows.length} cards, {result.totals.copies} copies</p>
-      <VirtualWall
-        id="dev-library"
-        label="Library"
-        count={result.rows.length}
-        render={(index) => {
-          const card = result.rows[index]!;
-          const printing = result.priceOf[index]!;
-          const price = printing < 0 ? NO_PRICE : { amount: printings.cents[printing]! / 100, currency: "EUR", state: printings.priceState[printing] ?? "normal" };
-          return (
-            <CardTile
-              key={card}
-              name={cards.name[card]!}
-              to={cardAddress(cards.id[card]!)}
-              picture={cardPicture(cards.images[card]![0]!)}
-              count={result.copies[index]!}
-              price={pricesError ? NO_PRICE : price}
-            />
-          );
-        }}
-      />
+      <Figures totals={totals} />
+      {pricesError && <Note kind="warn">{messageOf(pricesError)}</Note>}
+      <Segmented label="A row is" value={view} onChange={setView} options={[{ value: "cards", label: "A card" }, { value: "printings", label: "A printing" }, { value: "stacks", label: "Equal copies" }]} />
+      <Button busy={add.busy} onClick={() => add.run(copy)}>Add a copy of the first card</Button>
+      <NotSavedNote change={add} />
+      {view === "stacks"
+        ? (
+          <VirtualList
+            id="dev-stacks"
+            label="Library"
+            count={totals.rows}
+            render={(row) => (
+              <Row
+                key={`${stack[row]}-${printing[row]}`}
+                title={cards.name[card[row]!]!}
+                detail={<>{printings.code[printing[row]!]}{stack[row]! >= 0 && <> · <CopyMarks traits={traitsOf(library, stack[row]!)} /></>}</>}
+                before={copies[row]}
+                figure={<Price price={rowPrice(library, result, row)} />}
+                to={cardAddress(cards.id[card[row]!]!)}
+              />
+            )}
+          />
+        ) : (
+          <VirtualWall
+            id="dev-library"
+            label="Library"
+            count={totals.rows}
+            render={(row) => (
+              <CardTile
+                key={view === "cards" ? card[row] : printing[row]}
+                name={cards.name[card[row]!]!}
+                to={cardAddress(cards.id[card[row]!]!)}
+                picture={cardPicture(cards.images[card[row]!]![0]!)}
+                count={copies[row]!}
+                price={rowPrice(library, result, row)}
+                {...(view === "printings" && { code: printings.code[printing[row]!], rarity: rarities[printings.rarity[printing[row]!]!] })}
+              />
+            )}
+          />
+        )}
     </Section>
   );
 }

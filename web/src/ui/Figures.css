@@ -1,0 +1,2 @@
+/* Figures above a list */
+.figures { display: flex; flex-wrap: wrap; gap: 4px var(--s4); margin: 0; padding: 0; list-style: none; }

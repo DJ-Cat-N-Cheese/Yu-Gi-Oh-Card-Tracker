@@ -1,8 +1,10 @@
-import type { Library } from "../library";
+import { type Library, printingPrice } from "../library";
+import type { PriceValue, TotalValue } from "../money";
 import { type Filter, isOpen, type Range } from "./filter";
 import { searchText, type ServerHits } from "./search";
 
-export type View = "cards" | "printings";
+/** What a row is: a card, a printing, or a stack of equal copies (one language, condition, edition and storage). */
+export type View = "cards" | "printings" | "stacks";
 export type SortKey = "relevance" | "name" | "newest" | "price" | "copies" | "attack" | "defense" | "level" | "rarity" | "set_code" | "added";
 
 export interface Sort {
@@ -33,22 +35,21 @@ export interface Totals {
   cards: number;
   printings: number;
   copies: number;
-  /** Euro cents, over copies with a price. */
-  valueCents: number;
-  /** Copies whose price is uncertain or only an offer; they are in the value. */
-  uncertainCopies: number;
-  /** Copies without any price; they are not in the value. */
-  unpricedCopies: number;
+  value: TotalValue;
 }
 
 export interface Result {
   view: View;
-  /** Positions of cards or printings, in order. */
-  rows: Int32Array;
-  /** Copies that pass the filters, for each row. */
+  /** The rows in order. Each column below has one place per row. */
+  card: Int32Array;
+  /** The printing of the row. In the view of cards the one whose price is shown; -1 if there is no price. */
+  printing: Int32Array;
+  /** The stack of the row in the view of stacks; -1 for a printing without copies, and in the other views. */
+  stack: Int32Array;
+  /** Copies that pass the filters. */
   copies: Int32Array;
-  /** The printing whose price stands for the row: the cheapest that passes; -1 if none has a price. */
-  priceOf: Int32Array;
+  /** 1 if the price is the lowest of several different ones. */
+  from: Uint8Array;
   totals: Totals;
 }
 
@@ -58,6 +59,8 @@ export interface Question {
   view: View;
   serverHits?: ServerHits | undefined;
 }
+
+const euros = (cents: number): number | null => (cents < 0 ? null : cents / 100);
 
 const passes = (value: number | null, { min, max }: Range): boolean =>
   value !== null && (min === undefined || value >= min) && (max === undefined || value <= max);
@@ -94,7 +97,7 @@ function cardTest({ cards }: Library, filter: Filter): Test {
   ]);
 }
 
-function printingTest({ printings, sets, rarities }: Library, filter: Filter): Test {
+function printingTest({ printings, sets, rarities }: Library, filter: Filter, withPrice: boolean): Test {
   // A set is meant by its id. An address from before another set got the same code still has the bare code.
   const known = new Set(sets.map((set) => set.id));
   const wanted = new Set(filter.sets);
@@ -102,7 +105,7 @@ function printingTest({ printings, sets, rarities }: Library, filter: Filter): T
   return all([
     filter.sets.length > 0 ? (printing) => setWanted[printings.set[printing]!]! : undefined,
     oneOf(filter.rarities, (printing) => rarities[printings.rarity[printing]!]!.label),
-    inRange(filter.price, (printing) => (printings.cents[printing]! < 0 ? null : printings.cents[printing]! / 100)),
+    withPrice ? inRange(filter.price, (printing) => euros(printings.cents[printing]!)) : undefined,
   ]);
 }
 
@@ -117,23 +120,33 @@ function stackTest({ stacks, storages, conditions, languages }: Library, filter:
   return tests.some((test) => test !== undefined) ? all(tests) : undefined;
 }
 
-/** Filters, sorts and adds up. The only place with these rules; every list of cards in the app asks here. */
+/**
+ * Filters, sorts and adds up. The only place with these rules; every list of cards in the app asks here.
+ *
+ * The price of a card: the cheapest printing the owner has, of those that pass the filters. Only a card without
+ * such a copy shows the cheapest printing there is. It is shown, sorted and filtered by this one number.
+ */
 export function evaluate(library: Library, { filter, sort, view, serverHits }: Question): Result {
   const { cards, printings, stacks } = library;
   const cardCount = cards.id.length;
   const printingCount = printings.card.length;
+  const byCard = view === "cards";
   const text = searchText(library, filter.text, serverHits);
   const testCard = cardTest(library, filter);
-  const testPrinting = printingTest(library, filter);
+  const testPrinting = printingTest(library, filter, !byCard);
   const testStack = stackTest(library, filter);
 
   // Copies that pass, per printing. One copy has to pass all copy filters by itself.
+  const passesStack = new Uint8Array(stacks.printing.length);
   const copiesOfPrinting = new Int32Array(printingCount);
   const ownedPrinting = new Uint8Array(printingCount); // whatever the copy filters say
   stacks.printing.forEach((printing, stack) => {
     const quantity = stacks.quantity[stack]!;
-    if (quantity > 0) ownedPrinting[printing] = 1;
-    if (!testStack || testStack(stack)) copiesOfPrinting[printing]! += quantity;
+    if (quantity <= 0) return;
+    ownedPrinting[printing] = 1;
+    if (testStack && !testStack(stack)) return;
+    passesStack[stack] = 1;
+    copiesOfPrinting[printing]! += quantity;
   });
 
   // Printings that pass; a card passes if one of its printings does.
@@ -141,7 +154,6 @@ export function evaluate(library: Library, { filter, sort, view, serverHits }: Q
   const copiesOfCard = new Int32Array(cardCount);
   const ownedCard = new Uint8Array(cardCount);
   const passesCard = new Uint8Array(cardCount);
-  const priceOfCard = new Int32Array(cardCount).fill(-1);
   const cardOk = new Uint8Array(cardCount);
   for (let card = 0; card < cardCount; card++) {
     cardOk[card] = (!text || text.score[card]! > 0) && testCard(card) ? 1 : 0;
@@ -154,76 +166,149 @@ export function evaluate(library: Library, { filter, sort, view, serverHits }: Q
     passesCard[card] = 1;
     copiesOfCard[card]! += copiesOfPrinting[printing]!;
     if (ownedPrinting[printing]) ownedCard[card] = 1;
-    const cents = printings.cents[printing]!;
-    const best = priceOfCard[card]!;
-    if (cents >= 0 && (best < 0 || cents < printings.cents[best]!)) priceOfCard[card] = printing;
   }
   // A card without any printing in the catalog still is a card, unless a printing or a copy is asked for.
-  const asksForPrinting = filter.sets.length > 0 || filter.rarities.length > 0 || !isOpen(filter.price) || testStack !== undefined;
-  if (!asksForPrinting) {
+  const asksForPrinting = filter.sets.length > 0 || filter.rarities.length > 0 || testStack !== undefined;
+  if (byCard && !asksForPrinting) {
     for (let card = 0; card < cardCount; card++) if (cardOk[card] && (!text || text.wholeCard[card])) passesCard[card] = 1;
   }
 
-  const byCard = view === "cards";
-  const copiesOf = byCard ? copiesOfCard : copiesOfPrinting;
-  const passesRow = byCard ? passesCard : passesPrinting;
-  const owned = byCard ? ownedCard : ownedPrinting;
+  const prices = byCard ? cardPrices(library, passesPrinting, copiesOfPrinting, copiesOfCard) : undefined;
+  const rows = byCard ? cardRows(cardCount) : view === "printings" ? printingRows(library) : stackRows(library);
+  const copiesOf = byCard ? copiesOfCard : view === "printings" ? copiesOfPrinting : stacks.quantity;
+  const { cardOfRow, printingOfRow } = rows;
   const kept: number[] = [];
-  for (let row = 0; row < passesRow.length; row++) {
-    if (!passesRow[row]) continue;
-    if (filter.owned === "owned" && !owned[row]) continue;
-    if (filter.owned === "missing" && owned[row]) continue;
-    if (!isOpen(filter.copies) && !passes(copiesOf[row]!, filter.copies)) continue;
+  for (let row = 0; row < rows.count; row++) {
+    if (byCard ? !passesCard[row] : !passesPrinting[printingOfRow(row)]) continue;
+    const owned = byCard ? ownedCard[row] : ownedPrinting[printingOfRow(row)];
+    if (rows.stackOfRow(row) >= 0 ? !passesStack[row] : view === "stacks" && owned) continue;
+    if (filter.owned === "owned" && !owned) continue;
+    if (filter.owned === "missing" && owned) continue;
+    if (!isOpen(filter.copies) && !passes(copiesOf[row] ?? 0, filter.copies)) continue;
+    if (prices && !isOpen(filter.price) && !passes(euros(printings.cents[prices.printing[row]!] ?? -1), filter.price)) continue;
     kept.push(row);
   }
 
-  const rows = Int32Array.from(kept.toSorted(comparison(library, sort, view, { passesPrinting, copiesOf, priceOfCard, score: text?.score })));
-  const listed = new Uint8Array(passesRow.length);
-  for (const row of rows) listed[row] = 1;
+  const order = Int32Array.from(kept.toSorted(comparison(library, sort, { rows, passesPrinting, copiesOf, prices, score: text?.score })));
+  // The copies of the rows, per printing.
+  const listed = new Uint8Array(printingCount);
+  let copies = copiesOfPrinting;
+  if (byCard) {
+    const listedCard = new Uint8Array(cardCount);
+    for (const card of order) listedCard[card] = 1;
+    printings.card.forEach((card, printing) => (listed[printing] = passesPrinting[printing]! & listedCard[card]!));
+  } else {
+    copies = new Int32Array(printingCount);
+    for (const row of order) {
+      listed[printingOfRow(row)] = 1;
+      copies[printingOfRow(row)]! += copiesOf[row] ?? 0;
+    }
+  }
   return {
     view,
-    rows,
-    copies: rows.map((row) => copiesOf[row]!),
-    priceOf: rows.map((row) => (byCard ? priceOfCard[row]! : printings.cents[row]! < 0 ? -1 : row)),
-    totals: totalsOf(library, rows.length, copiesOfPrinting, (printing) =>
-      passesPrinting[printing] === 1 && listed[byCard ? printings.card[printing]! : printing] === 1),
+    card: order.map(cardOfRow),
+    printing: order.map((row) => prices?.printing[row] ?? printingOfRow(row)),
+    stack: order.map(rows.stackOfRow),
+    copies: order.map((row) => copiesOf[row] ?? 0),
+    from: Uint8Array.from(order, (row) => prices?.differ[row] ?? 0),
+    totals: totalsOf(library, order.length, copies, listed),
   };
 }
 
-function totalsOf({ printings }: Library, rows: number, copiesOfPrinting: Int32Array, isListed: Test): Totals {
-  const totals: Totals = { rows, cards: 0, printings: 0, copies: 0, valueCents: 0, uncertainCopies: 0, unpricedCopies: 0 };
-  const seen = new Set<number>();
-  copiesOfPrinting.forEach((copies, printing) => {
-    if (!isListed(printing)) return;
-    totals.printings++;
-    seen.add(printings.card[printing]!);
-    totals.copies += copies;
+/** The price a row shows; undefined while prices are loading. */
+export function rowPrice(library: Library, { printing, from }: Result, row: number): PriceValue | undefined {
+  const price = printingPrice(library, printing[row]!);
+  return price && from[row] ? { ...price, from: true } : price;
+}
+
+interface CardPrices {
+  /** Whose price stands for the card; -1 if there is none. */
+  printing: Int32Array;
+  /** 1 if there are several prices. */
+  differ: Uint8Array;
+}
+
+function cardPrices({ cards, printings }: Library, passesPrinting: Uint8Array, copiesOfPrinting: Int32Array, copiesOfCard: Int32Array): CardPrices {
+  const best = new Int32Array(cards.id.length).fill(-1);
+  const differ = new Uint8Array(cards.id.length);
+  printings.card.forEach((card, printing) => {
+    if (!passesPrinting[printing] || (copiesOfCard[card]! > 0 && copiesOfPrinting[printing] === 0)) return;
     const cents = printings.cents[printing]!;
-    if (cents < 0) totals.unpricedCopies += copies;
+    if (cents < 0) return;
+    const now = best[card]!;
+    if (now >= 0 && cents !== printings.cents[now]) differ[card] = 1;
+    if (now < 0 || cents < printings.cents[now]!) best[card] = printing;
+  });
+  return { printing: best, differ };
+}
+
+/** Numbers everything that can be a row of a view. */
+interface Rows {
+  count: number;
+  cardOfRow: (row: number) => number;
+  /** -1 for a card. */
+  printingOfRow: (row: number) => number;
+  stackOfRow: (row: number) => number;
+}
+
+const cardRows = (count: number): Rows => ({ count, cardOfRow: (row) => row, printingOfRow: () => -1, stackOfRow: () => -1 });
+
+const printingRows = ({ printings }: Library): Rows => ({
+  count: printings.card.length,
+  cardOfRow: (row) => printings.card[row]!,
+  printingOfRow: (row) => row,
+  stackOfRow: () => -1,
+});
+
+/** First the stacks, then every printing, for those without copies. */
+function stackRows({ printings, stacks }: Library): Rows {
+  const count = stacks.printing.length;
+  const printingOfRow = (row: number) => (row < count ? stacks.printing[row]! : row - count);
+  return {
+    count: count + printings.card.length,
+    cardOfRow: (row) => printings.card[printingOfRow(row)]!,
+    printingOfRow,
+    stackOfRow: (row) => (row < count ? row : -1),
+  };
+}
+
+function totalsOf({ printings }: Library, rows: number, copiesOfPrinting: Int32Array, listed: Uint8Array): Totals {
+  const seen = new Set<number>();
+  let [listedPrintings, copies, cents, uncertain, copiesWithoutPrice] = [0, 0, 0, 0, 0];
+  listed.forEach((isListed, printing) => {
+    if (!isListed) return;
+    const own = copiesOfPrinting[printing]!;
+    const price = printings.cents[printing]!;
+    listedPrintings++;
+    seen.add(printings.card[printing]!);
+    copies += own;
+    if (price < 0) copiesWithoutPrice += own;
     else {
-      totals.valueCents += cents * copies;
-      if (["low", "offer_only"].includes(printings.priceState[printing]!)) totals.uncertainCopies += copies;
+      cents += price * own;
+      if (["low", "offer_only"].includes(printings.priceState[printing]!)) uncertain += price * own;
     }
   });
-  totals.cards = seen.size;
-  return totals;
+  const value = { amount: cents / 100, currency: "EUR", uncertain: uncertain / 100, copiesWithoutPrice };
+  return { rows, cards: seen.size, printings: listedPrintings, copies, value };
 }
 
 interface Columns {
+  rows: Rows;
   passesPrinting: Uint8Array;
   copiesOf: Int32Array;
-  priceOfCard: Int32Array;
+  /** Only in the view of cards. */
+  prices: CardPrices | undefined;
   score: Float32Array | undefined;
 }
 
 /** Rows without a value come last in both directions; equal ones by name, then in the order of the catalog. */
-function comparison(library: Library, { key, descending }: Sort, view: View, columns: Columns): (a: number, b: number) => number {
-  const { cards, printings } = library;
-  const cardOfRow = view === "cards" ? (row: number) => row : (row: number) => printings.card[row]!;
+function comparison(library: Library, { key, descending }: Sort, columns: Columns): (a: number, b: number) => number {
+  const { cards } = library;
+  const { cardOfRow } = columns.rows;
   const byName = (a: number, b: number) => cards.nameRank[cardOfRow(a)]! - cards.nameRank[cardOfRow(b)]! || a - b;
   const direction = descending ? -1 : 1;
   if (key === "name") return (a, b) => direction * (cards.nameRank[cardOfRow(a)]! - cards.nameRank[cardOfRow(b)]!) || a - b;
-  const value = sortValues(library, key, view, columns);
+  const value = sortValues(library, key, columns);
   return (a, b) => {
     const left = value(a);
     const right = value(b);
@@ -235,14 +320,15 @@ function comparison(library: Library, { key, descending }: Sort, view: View, col
 
 type SortValue = number | string | null;
 
-function sortValues(library: Library, key: Exclude<SortKey, "name">, view: View, columns: Columns): (row: number) => SortValue {
+function sortValues(library: Library, key: Exclude<SortKey, "name">, columns: Columns): (row: number) => SortValue {
   const { cards, printings, sets, stacks } = library;
-  const { passesPrinting, copiesOf, priceOfCard, score } = columns;
-  const ofCard = (column: (number | null)[]) => (view === "cards" ? (card: number) => column[card]! : (row: number) => column[printings.card[row]!]!);
+  const { passesPrinting, copiesOf, prices, score } = columns;
+  const { cardOfRow, printingOfRow, stackOfRow } = columns.rows;
+  const ofCard = (column: (number | null)[]) => (row: number) => column[cardOfRow(row)]!;
 
   /** The value of a printing; for a card the best of those that pass. */
   function best(value: (printing: number) => SortValue, better: (a: string | number, b: string | number) => boolean): (row: number) => SortValue {
-    if (view === "printings") return value;
+    if (!prices) return (row) => value(printingOfRow(row));
     const ofCards: SortValue[] = Array.from(cards.id, () => null);
     printings.card.forEach((card, printing) => {
       if (!passesPrinting[printing]) return;
@@ -255,9 +341,9 @@ function sortValues(library: Library, key: Exclude<SortKey, "name">, view: View,
 
   switch (key) {
     case "relevance":
-      return (row) => score?.[view === "cards" ? row : printings.card[row]!] ?? null;
+      return (row) => score?.[cardOfRow(row)] ?? null;
     case "copies":
-      return (row) => copiesOf[row]!;
+      return (row) => copiesOf[row] ?? 0;
     case "attack":
       return ofCard(cards.attack);
     case "defense":
@@ -265,10 +351,7 @@ function sortValues(library: Library, key: Exclude<SortKey, "name">, view: View,
     case "level":
       return ofCard(cards.level);
     case "price":
-      return (row) => {
-        const printing = view === "cards" ? priceOfCard[row]! : row;
-        return printing < 0 || printings.cents[printing]! < 0 ? null : printings.cents[printing]!;
-      };
+      return (row) => euros(printings.cents[prices ? prices.printing[row]! : printingOfRow(row)] ?? -1);
     case "newest":
       return best((printing) => {
         const set = sets[printings.set[printing]!]!;
@@ -284,7 +367,8 @@ function sortValues(library: Library, key: Exclude<SortKey, "name">, view: View,
         const added = stacks.added[stack];
         if (added && added > (latest.get(printing) ?? "")) latest.set(printing, added);
       });
-      return best((printing) => latest.get(printing) ?? null, (a, b) => a > b);
+      const ofPrinting = best((printing) => latest.get(printing) ?? null, (a, b) => a > b);
+      return (row) => (stackOfRow(row) >= 0 ? stacks.added[row]! : ofPrinting(row));
     }
   }
 }

@@ -1,9 +1,10 @@
 /** The rules every list of cards follows. The names in brackets are the proven bugs of the old pages. */
 import { describe, expect, test } from "vitest";
 
+import { traitsOf } from "../library";
 import { type TestCard, type TestStack, testLibrary } from "../testLibrary";
 import { countCards, deckPoints, missingCards, ownedCopies } from "./decks";
-import { evaluate, keepPage, positionText, type Question, type Sort, sortBy } from "./evaluate";
+import { evaluate, keepPage, positionText, type Question, rowPrice, type Sort, sortBy } from "./evaluate";
 import { activeFilters, clearFilter, EMPTY_FILTER, type Filter, filterFromParams, filterOptions, filterToParams, resetFilters } from "./filter";
 import { newestSets, setProgress } from "./sets";
 
@@ -13,10 +14,12 @@ type Ask = Partial<Filter> & Partial<Omit<Question, "filter">>;
 function ask(library: ReturnType<typeof testLibrary>, { sort = NAME, view = "cards", serverHits, ...filter }: Ask) {
   const result = evaluate(library, { filter: { ...EMPTY_FILTER, ...filter }, sort, view, serverHits });
   const { cards, printings, rarities } = library;
-  const names = [...result.rows].map((row) =>
-    view === "cards" ? cards.name[row]! : `${printings.code[row]} ${rarities[printings.rarity[row]!]!.short}`,
-  );
-  return { ...result, names, copies: [...result.copies] };
+  const names = Array.from(result.card, (card, row) => {
+    const printing = result.printing[row]!;
+    return view === "cards" ? cards.name[card]! : `${printings.code[printing]} ${rarities[printings.rarity[printing]!]!.short}`;
+  });
+  const prices = names.map((_, row) => rowPrice(library, result, row));
+  return { ...result, names, copies: [...result.copies], prices };
 }
 
 const CARDS: TestCard[] = [
@@ -103,10 +106,10 @@ describe("copies", () => {
   });
 
   test("[C8] totals follow every filter", () => {
-    expect(ask(library, { owned: "owned" }).totals).toMatchObject({ rows: 2, cards: 2, copies: 155, valueCents: 5 * 100 + 150 * 5 });
-    expect(ask(library, { rarities: ["Rare"] }).totals).toMatchObject({ copies: 5, valueCents: 500 });
-    expect(ask(library, { languages: ["DE"] }).totals).toMatchObject({ copies: 2, valueCents: 200 });
-    expect(ask(library, { sets: ["SD10"] }).totals).toMatchObject({ rows: 3, copies: 0, valueCents: 0 });
+    expect(ask(library, { owned: "owned" }).totals).toMatchObject({ rows: 2, cards: 2, copies: 155, value: { amount: 12.5 } });
+    expect(ask(library, { rarities: ["Rare"] }).totals).toMatchObject({ copies: 5, value: { amount: 5 } });
+    expect(ask(library, { languages: ["DE"] }).totals).toMatchObject({ copies: 2, value: { amount: 2 } });
+    expect(ask(library, { sets: ["SD10"] }).totals).toMatchObject({ rows: 3, copies: 0, value: { amount: 0 } });
   });
 });
 
@@ -115,7 +118,67 @@ test("the value says which copies are uncertain and which have no price", () => 
     [{ id: 1, name: "A", printings: [{ code: "A-1", rarity: "Rare", cents: 300, state: "low" }, { code: "A-2", rarity: "Rare" }] }],
     [own(1, "A-1", "Rare", { quantity: 2 }), own(1, "A-2", "Rare", { quantity: 4 })],
   );
-  expect(ask(library, {}).totals).toMatchObject({ valueCents: 600, uncertainCopies: 2, unpricedCopies: 4 });
+  expect(ask(library, {}).totals).toMatchObject({ value: { amount: 6, currency: "EUR", uncertain: 6, copiesWithoutPrice: 4 } });
+});
+
+describe("the price of a card", () => {
+  const cards: TestCard[] = [
+    { id: 1, name: "Owned", printings: [{ code: "OLD-1", rarity: "Rare", cents: 20_000 }, { code: "OLD-2", rarity: "Rare", cents: 30_000 }, { code: "NEW-1", rarity: "Common", cents: 5 }] },
+    { id: 2, name: "Missing", printings: [{ code: "OLD-3", rarity: "Rare", cents: 900 }, { code: "NEW-2", rarity: "Common", cents: 100 }] },
+    { id: 3, name: "Unpriced", printings: [{ code: "OLD-4", rarity: "Rare" }, { code: "NEW-3", rarity: "Common", cents: 700 }] },
+  ];
+  const library = testLibrary(cards, [own(1, "OLD-1", "Rare"), own(1, "OLD-2", "Rare"), own(3, "OLD-4", "Rare")]);
+
+  test("is that of the cheapest printing the owner has, not of the cheapest there is", () => {
+    const { names, prices } = ask(library, {});
+    expect(names).toEqual(["Missing", "Owned", "Unpriced"]);
+    expect(prices).toMatchObject([{ amount: 1, from: true }, { amount: 200, from: true }, { amount: null }]);
+    expect(prices[2]).not.toHaveProperty("from");
+  });
+
+  test("is sorted and filtered by the same number", () => {
+    expect(ask(library, { sort: sortBy("price") }).names).toEqual(["Owned", "Missing", "Unpriced"]);
+    expect(ask(library, { price: { max: 5 } }).names).toEqual(["Missing"]);
+    expect(ask(library, { price: { min: 250 } }).names).toEqual([]);
+    expect(ask(library, { price: { min: 100 } }).totals).toMatchObject({ copies: 2, value: { amount: 500 } });
+  });
+
+  test("one price for all is not a lowest price", () => {
+    expect(ask(library, { sets: ["NEW"], text: "missing" }).prices[0]).not.toHaveProperty("from");
+  });
+});
+
+describe("a row for each stack", () => {
+  const library = testLibrary(
+    CARDS,
+    [
+      own(1, "SD1-EN001", "Rare", { storage: "Box", quantity: 2 }),
+      own(1, "SD1-EN001", "Rare", { language: "DE", quantity: 1 }),
+      own(1, "SD1-EN001", "Rare", { condition: "Played", first: true, quantity: 4 }),
+    ],
+    {},
+    ["Box"],
+  );
+  const stacks = (more: Ask) => ask(library, { view: "stacks", ...more });
+
+  test("keeps language, condition, edition and storage apart", () => {
+    const { names, copies, stack, totals } = stacks({ owned: "owned" });
+    expect(names).toEqual(["SD1-EN001 R", "SD1-EN001 R", "SD1-EN001 R"]);
+    expect(copies).toEqual([2, 1, 4]);
+    expect(traitsOf(library, stack[0]!)).toMatchObject({ language: { label: "English" }, storage: "Box", firstEdition: false });
+    expect(traitsOf(library, stack[2]!)).toMatchObject({ condition: { short: "PL" }, storage: null, firstEdition: true });
+    expect(totals).toMatchObject({ rows: 3, cards: 1, printings: 1, copies: 7, value: { amount: 7 } });
+  });
+
+  test("filters and counts each stack by itself", () => {
+    expect(stacks({ languages: ["DE"] }).copies).toEqual([1]);
+    expect(stacks({ copies: { min: 2 }, sort: sortBy("copies") })).toMatchObject({ copies: [4, 2], totals: { copies: 6, value: { amount: 6 } } });
+  });
+
+  test("a printing without copies has one row", () => {
+    expect(stacks({ owned: "missing" }).names).toEqual(["SD10-EN001 ScR", "SD1-EN002 C", "SD10-EN002 R", "SD10-EN003 C"]);
+    expect(stacks({ sets: ["SD1"] })).toMatchObject({ copies: [2, 1, 4, 0] });
+  });
 });
 
 describe("limits", () => {
@@ -123,7 +186,7 @@ describe("limits", () => {
 
   test("[C6] nothing is hidden for being expensive, and there is no fixed top", () => {
     expect(ask(library, { view: "printings" }).names).toContain("SD10-EN001 ScR");
-    expect(ask(library, { price: { min: 1500 } }).names).toEqual(["Alpha Dragon"]);
+    expect(ask(library, { price: { min: 1500 }, view: "printings" }).names).toEqual(["SD10-EN001 ScR"]);
   });
 
   test("a price limit does not find what has no price", () => {
@@ -226,7 +289,7 @@ describe("order", () => {
   });
 
   test("every order, without a value last", () => {
-    expect(order("price")).toEqual(["Old", "New", "Undated"]); // the cheapest printing stands for the card
+    expect(order("price")).toEqual(["Old", "New", "Undated"]); // New: €1.00, its cheapest owned one
     expect(order("price", false)).toEqual(["New", "Old", "Undated"]);
     expect(order("copies")).toEqual(["New", "Old", "Undated"]);
     expect(order("rarity", false)).toEqual(["Undated", "Old", "New"]);
@@ -237,9 +300,9 @@ describe("order", () => {
   });
 
   test("[S3] list, order and totals use the same price", () => {
-    const { rows, priceOf, totals } = ask(library, { owned: "owned", view: "printings", sort: sortBy("price") });
-    expect([...rows].map((_, at) => library.printings.cents[priceOf[at]!])).toEqual([300, 100]);
-    expect(totals.valueCents).toBe(300 + 2 * 100);
+    const { prices, totals } = ask(library, { owned: "owned", view: "printings", sort: sortBy("price") });
+    expect(prices.map((price) => price?.amount)).toEqual([3, 1]);
+    expect(totals.value.amount).toBe(3 + 2 * 1);
   });
 });
 
@@ -320,7 +383,7 @@ describe("sets", () => {
   });
 
   test("[A1] every artwork of a printing is shown", () => {
-    expect(ask(library, { sets: ["ART"], rarities: ["Rare"], view: "printings" }).rows).toHaveLength(2);
+    expect(ask(library, { sets: ["ART"], rarities: ["Rare"], view: "printings" }).names).toHaveLength(2);
   });
 });
 

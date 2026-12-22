@@ -29,7 +29,21 @@ test("a long price has room in a tile at every width (N-06), and only the mark i
   }
   const uncertain = page.locator(".tile .price--low");
   await expect(uncertain.locator(".sr")).toHaveText("about €12,345.00, uncertain");
+  await expect(uncertain.locator(".price-sign")).toHaveText("≈ ");
   await expect(page.locator(".wall").first()).not.toContainText("source lists");
+});
+
+test("a tile shows its number from two copies on, and says one", async ({ page }) => {
+  await open(page, "cards");
+  await expect(page.locator(".tile", { hasText: "Azure Dragon" }).locator(".count")).toHaveText("33 copies");
+  const single = page.locator(".tile", { hasText: "Magicians' Souls" });
+  await expect(single.locator(".count")).toHaveCount(0);
+  await expect(single).toContainText("1 copy");
+});
+
+test("a new row stays marked", async ({ page }) => {
+  await open(page, "rows");
+  await expect(page.getByRole("listitem").filter({ hasText: "Just came in" }).getByText("New", { exact: true })).toBeVisible();
 });
 
 test("a choice whose words do not fit scrolls inside itself (N-03)", async ({ page }) => {
@@ -213,6 +227,24 @@ test("a long list keeps few rows in the page and its place when coming back", as
   await expect(page).toHaveURL(/\/cards$/);
   await page.goBack();
   await expect(page.getByRole("listitem").filter({ hasText: first! })).toBeInViewport();
+});
+
+test("a long list has no holes when something opens above it", async ({ page }) => {
+  await open(page, "long");
+  await expect(page.locator(".virtual .row").first()).toBeVisible();
+  await page.getByText("Opens above the list").click();
+  await expect(page.getByText("700 px")).toBeVisible();
+  for (const from of [5_000, 20_000]) {
+    await page.evaluate((top) => window.scrollTo(0, top), from);
+    await expect(async () => {
+      const gaps = await page.evaluate(() => {
+        const boxes = [...document.querySelectorAll(".virtual .row")].map((row) => row.getBoundingClientRect());
+        return { above: Math.min(...boxes.map((box) => box.top)), below: window.innerHeight - Math.max(...boxes.map((box) => box.bottom)) };
+      });
+      expect(gaps.above).toBeLessThanOrEqual(0);
+      expect(gaps.below).toBeLessThanOrEqual(0);
+    }).toPass({ timeout: 2_000 });
+  }
 });
 
 test("a long wall fills its columns", async ({ page }) => {

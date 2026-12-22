@@ -97,7 +97,7 @@ export function testSources(
   stacks: TestStack[] = [],
   days: Record<string, string> = {},
   storages: string[] = [],
-): Sources {
+): Omit<Sources, "prices"> & { prices: Schemas["CatalogPrices"] } {
   const types = new Words();
   const kinds: string[] = [];
   const [races, attributes, archetypes, rarities] = [new Words(), new Words(), new Words(), new Words()];

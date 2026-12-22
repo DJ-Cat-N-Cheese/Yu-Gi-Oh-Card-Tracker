@@ -96,7 +96,7 @@ export function useLibrary(file?: string): LibraryState {
     cards: cards.data,
     printings: printings.data,
     vocabulary: vocabulary.data,
-    prices: prices.data,
+    prices: prices.data ?? (prices.error ? "failed" : undefined),
     collection: collection.data,
     complete: file === undefined || collection.data !== undefined,
   });
