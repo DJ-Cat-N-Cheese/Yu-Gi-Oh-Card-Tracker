@@ -45,6 +45,7 @@ def linked(cards: List[Any]) -> List[Page]:
 
 def _last_price(card_id: str, variant_id: str) -> Optional[str]:
     """The day of the last price, if it is still fresh."""
+    variant_id = pricing_service.history.printing(card_id, variant_id)
     days = ((pricing_service.daily_pricing.get(card_id) or {}).get(variant_id) or {}).get("cardmarket") or {}
     last = max(days, default="")
     return last if last >= (date.today() - timedelta(days=FRESH_DAYS)).isoformat() else None
