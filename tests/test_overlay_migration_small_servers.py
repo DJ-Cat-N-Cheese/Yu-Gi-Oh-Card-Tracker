@@ -81,6 +81,30 @@ def test_defer_setting_skips_the_startup_migration_and_builds_nothing(tmp_path, 
     assert service.migration_status("en")["status"] == "done"
 
 
+def test_the_status_says_running_while_a_migration_works(tmp_path, monkeypatch):
+    """#615: also with the setting that defers the one at startup."""
+    _, service = _instance(tmp_path, monkeypatch)
+    monkeypatch.setenv("OPENYUGI_OVERLAY_MIGRATION", "defer")
+    seen = []
+
+    def download(answer):
+        def get(*_, **__):
+            seen.append(service.migration_status("en"))
+            if isinstance(answer, Exception):
+                raise answer
+            return answer
+
+        with patch.object(ygo_api.requests, "get", side_effect=get):
+            return asyncio.run(service.migrate_language("en"))
+
+    with pytest.raises(ygo_api.CatalogMigrationDeferred):
+        download(ygo_api.requests.ConnectionError("offline"))
+    assert service.migration_status("en")["status"] == "deferred"
+    assert download(_Response(UPSTREAM))["status"] == "done"
+    assert {one["status"] for one in seen} == {"running"} and "deferred_by" not in seen[0]
+    assert service.migration_status("en")["status"] == "done"
+
+
 def test_startup_migrates_languages_one_at_a_time(tmp_path, monkeypatch):
     data, service = _instance(tmp_path, monkeypatch)
     (data / "db" / "card_db_de.json").write_text(json.dumps(_local_db()))
@@ -131,7 +155,7 @@ def test_unmigrated_export_restored_elsewhere_migrates_to_the_same_result(tmp_pa
     assert expected[1]["counts"]["possible_deletions"] and expected[0]["cards"]
 
 
-def test_api_and_cli_export_flag(tmp_path, monkeypatch):
+def test_api_and_cli_export_flag(tmp_path, monkeypatch, capsys):
     from fastapi import FastAPI
     from fastapi.testclient import TestClient
 
@@ -157,4 +181,5 @@ def test_api_and_cli_export_flag(tmp_path, monkeypatch):
     out = tmp_path / "cli.zip"
     base = ["backup", "export", "--output", str(out), "--no-images", "--data-dir", str(data)]
     assert cli.main(base) == 1 and not out.exists()
+    assert "--allow-pending-migration" in capsys.readouterr().err
     assert cli.main(base + ["--allow-pending-migration"]) == 0 and out.exists()

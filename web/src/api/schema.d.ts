@@ -285,7 +285,7 @@ export interface paths {
         };
         /**
          * Get Migration Status
-         * @description Whether the one-time overlay migration ran (``status``: pending, deferred, done).
+         * @description Whether the one-time overlay migration ran (``status``: pending, deferred, running, failed, done).
          *     Backups (#572) should only export an overlay whose status is ``done``.
          */
         get: operations["get_migration_status_api_v1_db_overlay_migration_get"];
@@ -14071,7 +14071,7 @@ export interface components {
             language: string;
             /**
              * Status
-             * @description pending, deferred, failed or done
+             * @description pending, deferred, running, failed or done
              */
             status: string;
             /** Migrated At */

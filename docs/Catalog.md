@@ -373,7 +373,7 @@ Before writing anything it keeps a one-time copy of the database in
 `data/db/pre_overlay/migration_report_<lang>.json` with every derived entry grouped by
 kind. **Card catalog → Changed** shows what is left to look at;
 `GET /api/v1/db/overlay/migration/report` (admin) returns the report and
-`GET /api/v1/db/overlay/migration` the status (`pending`, `deferred`, `done`, `failed`, counts, and
+`GET /api/v1/db/overlay/migration` the status (`pending`, `deferred`, `running`, `done`, `failed`, counts, and
 `needs_review` / `review`: what is still undecided, counted against the current overlay).
 To undo a kept text edit that was really an errata, use **Use upstream text** in the report
 or `DELETE /api/v1/db/cards/{id}/edits` (the source's text shows again).

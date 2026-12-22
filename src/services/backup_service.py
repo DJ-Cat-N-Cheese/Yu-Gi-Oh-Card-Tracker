@@ -500,7 +500,7 @@ def export_bundle(output_path: str, data_dir: str = "data", include_images: bool
     if problems and not allow_pending_migration:
         raise BackupError("Run the catalog overlay migration before exporting "
                           "(POST /api/v1/db/overlay/migration), or export with "
-                          "allow_pending_migration: " + "; ".join(problems))
+                          "--allow-pending-migration (API: allow_pending_migration=true): " + "; ".join(problems))
     os.makedirs(os.path.dirname(os.path.abspath(output_path)), exist_ok=True)
     tmp = output_path + ".tmp"
     entries: List[Dict[str, Any]] = []
