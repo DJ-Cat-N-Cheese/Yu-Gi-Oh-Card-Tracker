@@ -1,3 +1,4 @@
+import hashlib
 import os
 import json
 import time
@@ -88,6 +89,36 @@ class ChangelogManager:
             if raise_errors:
                 raise
         return entry_data['id']
+
+    def _deleted(self) -> List[str]:
+        folder = os.path.join(self.data_dir, "deleted")
+        return [os.path.join(folder, name) for name in sorted(os.listdir(folder))] if os.path.isdir(folder) else []
+
+    def put_aside(self, collection_name: str, content: Any = None) -> None:
+        """The collection was deleted: a new one of its name must not get its changes. ``content``: what it held."""
+        path = self._get_filepath(collection_name)
+        if os.path.exists(path):
+            folder = os.path.join(self.data_dir, "deleted")
+            os.makedirs(folder, exist_ok=True)
+            os.replace(path, os.path.join(folder, f"{os.path.basename(collection_name)}.{_mark(content)}.{time.time_ns()}.log"))
+
+    def follow_new_file(self, collection_name: str, content: Any) -> None:
+        """A file of this name was made. If it holds what a deleted one of the name held, the deletion was undone and
+        its changes are back; else it has none yet."""
+        start = f"{os.path.basename(collection_name)}.{_mark(content)}."
+        old = [path for path in self._deleted() if os.path.basename(path).startswith(start)] if content else []
+        self.put_aside(collection_name)
+        if old:
+            os.replace(old[-1], self._get_filepath(collection_name))
+
+    def was_deleted_with(self, operation_id: str) -> bool:
+        """Whether a deleted collection holds the changes of this operation."""
+        wanted = json.dumps(operation_id).encode()
+        for path in self._deleted():
+            with open(path, "rb") as handle:
+                if any(wanted in line for line in handle):
+                    return True
+        return False
 
     @staticmethod
     def _ends_with_newline(filepath: str) -> bool:
@@ -191,6 +222,10 @@ class ChangelogManager:
             metadata={"undoes_changelog_id": last_item.get('id')},
         )
         return last_item
+
+
+def _mark(content: Any) -> str:
+    return hashlib.sha256(json.dumps(content, sort_keys=True, default=str).encode("utf-8")).hexdigest()[:16] if content else "0" * 16
 
 
 def _inverse_change(change: Dict[str, Any]) -> Dict[str, Any]:

@@ -149,6 +149,11 @@ can only check that copies it takes out are there. Undo
 works on the current file under its lock (`UndoService.undo_last`), so two pages cannot undo the
 same change twice.
 
+The changelog follows a rename. When a collection is deleted, it is put into `data/changelogs/deleted/`, so a new
+collection of the same name starts without it; it comes back when a collection with the same name and the same cards
+is made again. An undo finds its collection by the changelog that knows the change; the file name counts only if
+none does.
+
 ## Legacy changelogs
 
 Changes made before the audit log exist only in `data/changelogs/*.log` and

@@ -13,13 +13,16 @@ from src.services import catalog_repair, printing_moves
 from src.services.catalog_repair import CatalogRepair
 from src.services.import_drafts.service import DraftChange, ImportDraftService, OptionsInput, OrderInput
 from src.services.ledger.service import ConflictError, LedgerService, TransactionInput
+from src.services.market_values import CardRef, PriceBook
 from src.services.operations import Operations
+from src.services.price_collection import PriceArchive
 from src.services.price_history import PriceHistoryStore
 from src.services.purchases_service import PurchaseItem, PurchaseOrderInput, PurchasesService, order_fingerprint
 from src.services.review_queue import ReviewQueueService
 from src.services.sealed.openings import Assignment, OpeningService, StartOpening
 from src.services.sealed.products import ProductInput, ProductService
 from src.services.sealed.yugioh import CardInput
+from src.services.sources import SourceStore
 from tests.test_catalog_auto import _codes, _restore_rows, env  # noqa: F401 (fixtures)
 from tests.test_catalog_base import run
 from tests.test_catalog_repair import _add, _lists, _overlay, _printings, _regions, _stack, _update_only, world  # noqa: F401
@@ -51,7 +54,11 @@ def shop(world, monkeypatch):  # noqa: F811
     _lists(world, *_regions((50, 51)))
     world.own(_stack(*WRONG, 3, vid=OLD))
     _update_only(world, monkeypatch)
-    return start(world)
+    world.no_stack = set()  # printings that a test buys without a collection having them
+    yield start(world)
+    names = {name for name in world.persistence.list_collections()}
+    bought = {lot.item.info["variant_id"] for lot in world.ledger.book().lots.values() if lot.item.kind == "card" and lot.remaining}
+    assert bought - world.no_stack <= {vid for name in names for vid in owned(world, name)}, "a purchase lost its copies"
 
 
 def card(vid=OLD, code=WRONG[0], rarity=WRONG[1]):
@@ -94,6 +101,22 @@ def money(shop):
     """Everything but the names: amounts, dates, numbers and which copy comes from where."""
     return printing_moves._bare(dict(shop.ledger.journal.records)), shop.ledger.book().balance(), [
         (lot.id, lot.cost, lot.remaining, lot.remaining_cost) for lot in shop.ledger.book().lots.values()]
+
+
+def book(shop):
+    prices = shop.data / "prices"
+    return PriceBook(PriceArchive(str(prices)), SourceStore(str(shop.data / "sources")),
+                     lambda: PriceHistoryStore(str(prices / "price_history.json"), "none", "none"))
+
+
+def state(shop, vid, printing, product, image=1):
+    key = CardRef(1, *printing, image).key
+    book(shop).record_link(key, {"item": f"card:1/{vid}", "cardmarket": product}, "Stated")
+    return key
+
+
+def stated(shop):
+    return book(shop).recorded()
 
 
 def fix(shop):
@@ -176,7 +199,8 @@ def test_a_double_that_another_collection_has_too_is_not_joined_if_it_was_bought
 
 
 STEPS = {"note": (Operations, "_write_note"), "ledger": (LedgerService, "_audit"), "before the files": (printing_moves, "files_follow"),
-         "price": (PriceHistoryStore, "_write"), "log": (Operations, "_log"), "back": (printing_moves, "files_back")}
+         "price": (PriceHistoryStore, "_write"), "log": (Operations, "_log"), "back": (printing_moves, "files_back"),
+         "kept": (printing_moves, "write_json"), "links": (printing_moves, "_edit_links")}
 
 
 @pytest.mark.parametrize("step", STEPS)
@@ -188,10 +212,12 @@ def test_a_stop_at_any_step_never_separates_cards_and_purchases(shop, monkeypatc
     store = PriceHistoryStore(str(shop.data / "prices" / "price_history.json"), "none", "none")
     store.add_points([{"subject": {"kind": "variant", "card_id": 1, "variant_id": OLD}, "source": "manual", "currency": "EUR",
                        "price": 2.5, "observed_at": "2026-11-01"}])
+    state(shop, OLD, WRONG, 111)
 
     def names():
         prices = {s["subject"]["variant_id"] for s in json.loads((shop.data / "prices" / "price_history.json").read_text())["series"].values()}
-        return set(owned(shop)), set(owned(shop, "Other.json")), set(booked(shop)), prices
+        links = {link["item"].split("/")[1] for link in stated(shop).values()}
+        return set(owned(shop)), set(owned(shop, "Other.json")), set(booked(shop)), prices, links
 
     def stopped(work):
         owner, name = STEPS[step]
@@ -207,7 +233,7 @@ def test_a_stop_at_any_step_never_separates_cards_and_purchases(shop, monkeypatc
 
         with monkeypatch.context() as patch:
             patch.setattr(owner, name, stop)
-            if owner is printing_moves:
+            if name.startswith("files"):
                 patch.setattr(catalog_repair, name, stop)
             try:
                 work()
@@ -219,14 +245,14 @@ def test_a_stop_at_any_step_never_separates_cards_and_purchases(shop, monkeypatc
     assert set(booked(shop)) <= set(owned(shop)) | set(owned(shop, "Other.json"))
     shop.repair.repairs()
     run(shop.repair.run(["en"]))
-    assert names() == ({RIGHT},) * 4
+    assert names() == ({RIGHT},) * 5
     repairs = [r["id"] for r in shop.repair.repairs()]
     for repair in repairs:
         stopped(lambda: run(shop.repair.undo(repair)))
         shop.repair.repairs()  # the next start or look finishes what began
         assert len(set(map(frozenset, names()))) == 1
     undo(shop)
-    assert names() == ({OLD},) * 4
+    assert names() == ({OLD},) * 5
 
 
 def test_the_undo_waits_for_the_drafts_before_it_holds_anything_else(shop, monkeypatch):
@@ -288,6 +314,7 @@ def test_a_sale_since_keeps_the_whole_repair(shop):
 
 def test_a_printing_without_copies_is_still_found_by_its_purchase(shop):
     _overlay(shop, 1, variants={DOUBLE: _add("GAM-G051")})
+    shop.no_stack = {DOUBLE}
     deal(shop, vid=DOUBLE, code="GAM-G051")
     fix(shop)
     assert _printings(shop)[("GAM-DE051", "Super Rare")] == DOUBLE and DOUBLE in booked(shop)
@@ -369,6 +396,162 @@ def test_old_orders_and_prices_follow(shop):
     assert [s for s in back.values() if s["subject"]["variant_id"] == OLD] == [s for s in before.values() if s["subject"]["variant_id"] == OLD]
 
 
+@pytest.mark.parametrize("image", [1, None])
+def test_a_stated_product_follows_its_card(shop, image):
+    state(shop, OLD, WRONG, 111, image)
+    state(shop, DOUBLE, ("GAM-G051", WRONG[1]), 5, image)  # another card's number: not part of the repair
+    before = stated(shop)
+    fix(shop)
+    (link,) = book(shop)._products(CardRef(1, *REAL, 1)).link.products
+    assert link == 111 and stated(shop)[CardRef(1, *REAL, image).key]["item"] == f"card:1/{RIGHT}"
+    assert book(shop)._products(CardRef(1, *WRONG, 1)) is None and len(stated(shop)) == 2
+    undo(shop)
+    assert stated(shop) == before
+
+
+@pytest.mark.parametrize("old_image, new_image", [(1, 1), (None, None), (1, None), (None, 1)])
+def test_the_product_stated_for_the_right_name_counts(shop, old_image, new_image):
+    old, new = state(shop, OLD, WRONG, 111, old_image), state(shop, RIGHT, REAL, 222, new_image)
+    before = stated(shop)
+    fix(shop)
+    assert book(shop)._products(CardRef(1, *REAL, 1)).link.products == (222,) and old not in stated(shop)
+    if old_image == new_image:
+        (note,) = shop.tmp.rglob("moved-*.json")
+        assert json.loads(note.read_text())["links"][old] == {"link": before[old], "to": None} and set(stated(shop)) == {new}
+    undo(shop)
+    assert stated(shop) == before
+
+
+def test_a_product_stated_again_or_taken_back_since_is_kept_by_the_undo(shop):
+    old = state(shop, OLD, WRONG, 111)
+    fix(shop)
+    new = state(shop, RIGHT, REAL, 333)
+    undo(shop)
+    assert {key: link["cardmarket"] for key, link in stated(shop).items()} == {old: 333}
+    book(shop).record_link(old, None, "Taken back")
+    assert new != old and stated(shop) == {}
+
+
+def test_a_product_taken_back_since_does_not_return(shop):
+    state(shop, OLD, WRONG, 111)
+    fix(shop)
+    book(shop).record_link(CardRef(1, *REAL, 1).key, None, "Taken back")
+    undo(shop)
+    assert stated(shop) == {}
+
+
+def test_damaged_links_stay_as_they_are_and_stop_nothing(shop):
+    state(shop, OLD, WRONG, 111)
+    path = shop.data / "prices" / "recorded_links.json"
+    path.write_text("{")
+    fix(shop)
+    assert set(owned(shop)) == {RIGHT} and path.read_text() == "{"
+
+
+def test_a_purchase_of_another_printing_with_the_same_inner_id_keeps_its_name(shop):
+    shop.own(_stack("GAM-DE051", "Super Rare", 2, vid=OLD), name="Other.json")
+    deal(shop, quantity=3)
+    other = deal(shop, quantity=2, code="GAM-DE051", amount="7.00")
+    figures = money(shop)
+    fix(shop)
+    assert booked(shop) == {RIGHT: (*REAL, 3), OLD: ("GAM-DE051", "Super Rare", 2)} == {**owned(shop), **owned(shop, "Other.json")}
+    assert shop.ledger.book().lots and money(shop)[1:] == figures[1:] and other
+    undo(shop)
+    assert owned(shop) == {OLD: (*WRONG, 3)} and money(shop)[1:] == figures[1:]
+
+
+@pytest.mark.parametrize("named", [REAL, ("GAM-DE050", "Common"), ("GAM-FR050", "Super Rare"), ("gam-g050", "super rare")])
+def test_a_purchase_of_the_corrected_stack_follows_whatever_it_calls_it(shop, named):
+    deal(shop, quantity=2)
+    deal(shop, quantity=1, code=named[0], rarity=named[1])
+    before, figures = dict(shop.ledger.journal.records), money(shop)
+    fix(shop)
+    assert set(booked(shop)) == {RIGHT} and booked(shop) == owned(shop) and money(shop) == figures
+    undo(shop)
+    assert set(booked(shop)) == {OLD} and {k: {**v, "revision": 0} for k, v in shop.ledger.journal.records.items()} == {
+        k: {**v, "revision": 0} for k, v in before.items()}
+
+
+def test_an_import_after_the_owner_put_the_code_right_in_the_card_database(shop):
+    """The card database keeps the inner id, so the purchase has it too, but with the right code."""
+    _overlay(shop, 1, variants={OLD: _add(WRONG[0])})
+    run(shop.service.load_card_database("en"))
+    assert run(shop.service.update_card_variant(1, OLD, *REAL, 1))
+    cards = run(shop.service.load_card_database("en"))
+    drafts = ImportDraftService(str(shop.data / "imports"), ledger=shop.ledger, store=shop.persistence, catalog=_StubYgoService(cards),
+                                operations=shop.operations, products=ProductService(shop.ledger), duplicate_order=lambda *_: None)
+    text = f"Name,Set Code,Rarity,Quantity,Language,Condition\nFirst Dragon,{REAL[0]},{REAL[1]},2,DE,Near Mint\n"
+    draft = drafts.create(text.encode(), "cards.csv", options=OptionsInput(collection="Main.json", record_purchase=True))[0].draft
+    drafts.change(draft.id, DraftChange(order=OrderInput(date="2026-12-01", platform="Fictional", reference="R1", seller="Test")))
+    view = drafts.get(draft.id)
+    drafts.commit(draft.id, revision=view.draft.revision, base=view.plan.base, request_id="r1")
+    assert booked(shop) == {OLD: (*REAL, 2)} and owned(shop)[OLD][2] == 5
+    fix(shop)
+    assert owned(shop) == {RIGHT: (*REAL, 5)} and booked(shop) == {RIGHT: (*REAL, 2)}
+
+
+def test_two_corrected_printings_with_one_inner_id_part(shop):
+    """Each purchase goes with the collection whose code it names, also if both codes are wrong."""
+    shop.own(_stack("GAM-G051", "Super Rare", 2, vid=OLD), name="Other.json")
+    deal(shop, quantity=3)
+    deal(shop, quantity=2, code="GAM-G051")
+    fix(shop)
+    assert booked(shop) == {**owned(shop), **owned(shop, "Other.json")} == {
+        RIGHT: (*REAL, 3), generate_variant_id(1, "GAM-DE051", "Super Rare", 1): ("GAM-DE051", "Super Rare", 2)}
+
+
+def test_what_names_the_right_code_always_follows(shop):
+    """Also the stack that has the right code already, but shares the inner id."""
+    shop.own(_stack(*REAL, 2, vid=OLD), name="Other.json")
+    deal(shop, quantity=3)
+    other = deal(shop, quantity=2, code=REAL[0], amount="7.00")
+    before, figures = booked(shop), money(shop)
+    fix(shop)
+    assert booked(shop) == {RIGHT: (*REAL, 5)} and owned(shop) == {RIGHT: (*REAL, 3)} and owned(shop, "Other.json") == {RIGHT: (*REAL, 2)}
+    assert money(shop) == figures and other
+    sold = shop.ledger.record(TransactionInput(type="sell", date="2026-12-01", lines=[{"item": card(RIGHT, REAL[0]).item(), "quantity": 1, "amount": "9.00"}]))
+    assert not sold.warnings and booked(shop) == {RIGHT: (*REAL, 4)}
+    shop.ledger.undo(sold.operation_id)
+    assert undo(shop) == [] and owned(shop, "Other.json") == {OLD: (*REAL, 2)} and owned(shop) == {OLD: (*WRONG, 3)}
+    assert money(shop) == figures and set(booked(shop)) == set(before)
+
+
+def test_a_stop_between_two_collections_with_one_inner_id_is_made_good(shop, monkeypatch):
+    shop.own(_stack(*REAL, 2, vid=OLD), name="Other.json")
+    deal(shop, quantity=3)
+    deal(shop, quantity=2, code=REAL[0])
+    real, seen = CatalogRepair._collection, []
+
+    def once(self, filename, *more):
+        if seen:
+            raise Stop()
+        seen.append(filename)
+        return real(self, filename, *more)
+
+    monkeypatch.setattr(CatalogRepair, "_collection", once)
+    with pytest.raises(Stop):
+        fix(shop)
+    assert seen == ["Other.json"]
+    monkeypatch.setattr(CatalogRepair, "_collection", real)
+    start(shop)
+    fix(shop)
+    assert owned(shop) == {RIGHT: (*REAL, 3)} and owned(shop, "Other.json") == {RIGHT: (*REAL, 2)} and booked(shop) == {RIGHT: (*REAL, 5)}
+
+
+def test_an_open_scan_page_does_not_bring_the_old_names_back(shop):
+    from src.ui.scan import ScanPage
+
+    page = ScanPage.__new__(ScanPage)
+    page.temp_scans_path = str(shop.data / "scans" / "scans_temp.json")
+    page.recent_collection = shop.persistence.load_collection("Main.json")
+    page.save_recent_scans()
+    page.load_recent_scans()
+    for change, name in ((fix, RIGHT), (undo, OLD)):
+        change(shop)
+        page.save_recent_scans()
+        assert {v["variant_id"] for c in json.loads((shop.data / "scans" / "scans_temp.json").read_text())["cards"] for v in c["variants"]} == {name}
+
+
 def test_only_names_change_in_a_record():
     move = printing_moves.Move(1, OLD, RIGHT, *REAL, *WRONG)
     record = {"lines": {"1": {"key": f"1/{OLD}", "amount": 5}, "2": {"key": "1", "amount": 6}}, "entered": {"items": [
@@ -383,8 +566,12 @@ def test_only_names_change_in_a_record():
     assert not printing_moves.put_back(new, places)
 
 
-def test_figures_that_would_not_add_up_stop_the_correction(shop, monkeypatch):
+@pytest.mark.parametrize("bare, message", [(None, "more than the name"), (lambda _: None, "not add up")])
+def test_figures_that_would_not_add_up_stop_the_correction(shop, monkeypatch, bare, message):
+    """Two guards: the entry itself, and the sums of all entries."""
     deal(shop)
+    if bare:
+        monkeypatch.setattr(printing_moves, "_bare", bare)
     real = printing_moves.Moves.apply
 
     def wrong(self, node, *more, **options):
@@ -394,6 +581,6 @@ def test_figures_that_would_not_add_up_stop_the_correction(shop, monkeypatch):
         return changed
 
     monkeypatch.setattr(printing_moves.Moves, "apply", wrong)
-    with pytest.raises(RuntimeError, match="more than the name"):
+    with pytest.raises(RuntimeError, match=message):
         run(shop.repair.run(["en"]))
     assert owned(shop) == booked(shop) == {OLD: (*WRONG, 3)}

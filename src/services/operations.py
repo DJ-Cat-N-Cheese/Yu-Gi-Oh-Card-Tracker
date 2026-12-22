@@ -22,6 +22,7 @@ order that ``src/core/file_locks.py`` describes.
 
 from __future__ import annotations
 
+import copy
 import json
 import logging
 import os
@@ -46,6 +47,8 @@ from src.core.persistence import PersistenceManager, persistence
 from src.core.process_lock import LockTimeout, process_lock
 from src.services.ledger.journal import JournalFault
 from src.services.ledger.service import COMBINED, ConflictError, LedgerService, NotFoundError, Outcome, fingerprint, ledger_service
+from src.services.printing_moves import Moves, ledger_entry, printings
+from src.services.stack_history import moment_of
 from src.services.undo_service import (
     UndoError, UndoService, _stack_key, _values, change_records, stack_rows, touched_stacks,
 )
@@ -110,7 +113,9 @@ class Operations:
         self._may_undo: Dict[str, Callable[[Record], None]] = {}
         self._applied: set = set()  # their collection is saved; a later step failed in this process
         self._retry: Optional[threading.Timer] = None
+        self._holds = threading.local()
         self._reset_log()
+        ledger.hold_corrections, ledger.corrections = self._exclusive, self.corrections_since
 
     def add_store(self, name: str, apply: Callable[[Any], None], lock: Optional[Callable[[], ContextManager[Any]]] = None,
                   may_undo: Optional[Callable[[Record], None]] = None) -> None:
@@ -128,8 +133,15 @@ class Operations:
     @contextmanager
     def _exclusive(self) -> Iterator[None]:
         path = os.path.join(self.directory, ".lock")
-        with lock_for(path), process_lock(path):
+        if getattr(self._holds, "lock", False):
             yield
+            return
+        with lock_for(path), process_lock(path):
+            self._holds.lock = True
+            try:
+                yield
+            finally:
+                self._holds.lock = False
 
     def _note(self, operation_id: str) -> str:
         return os.path.join(self.directory, f"{operation_id}.json")
@@ -683,13 +695,35 @@ class Operations:
                 more = f" and {len(names) - 3} more" if len(names) > 3 else ""
                 return f"changed since: {', '.join(list(names)[:3])}{more}"
         entry = self._entry(old) if old["ledger"] else None
-        return self.ledger.blocks_undo(entry.id) if entry else None
+        try:
+            back = self.ledger.names_back(operation_id) if _moves(old) else {}
+        except ConflictError as exc:
+            return str(exc)
+        return (self.ledger.blocks_undo(entry.id, back) if entry else None) or self._entered_since(old)
+
+    def _entered_since(self, repair: Record) -> Optional[str]:
+        """A purchase that was entered under a corrected name would keep it when the cards get their old one back."""
+        moves = _moves(repair)
+        if moves is None:
+            return None
+        with lock_for(os.path.join(self.directory, ".lock")):
+            self._refresh_log()
+            repairs = {row["id"] for row in self._index.values() if _moves(row) is not None}
+        op = self.ledger.entered_since(repair["at"], {(str(m.card_id), m.new_id) for m in moves.all}, repairs, printings)
+        return op and f"a purchase or sale of a corrected card was entered since ({op.summary or op.name}); undo that first"
 
     def undo(self, operation_id: str, *, filename: Optional[str] = None, request_id: Optional[str] = None) -> Done:
         """Take back every part of an operation, or none if one of them refuses."""
         with lock_for(os.path.join(self.directory, ".lock")):
             old = self._full(operation_id)
+            corrections = self.corrections_since(old["at"], operation_id)
         parts = [{**old, **part} for part in old.get("more") or ()]
+        # A printing whose cards come back keeps the name they have; the next repair corrects both.
+        stay = {(s["card_data"]["card_id"], s["card_data"]["variant_id"]) for part in (old, *parts) for s in part["stacks"]
+                if (s["before"] or {"quantity": 0})["quantity"] > (s["after"] or {"quantity": 0})["quantity"]}
+        repair, undo_follow = _moves(old) is not None, copy.deepcopy(old["undo_follow"])
+        for _, moves in corrections:
+            moves.without(stay).sure().apply(undo_follow)
         target, *files = self._files_now([old, *parts]) if parts else [self.where_now(old, filename)]
         others = list(zip(parts, files))
         stores = dict.fromkeys(step["store"] for step in old["undo_follow"])
@@ -713,27 +747,53 @@ class Operations:
                     _change(now, _inverse(part))
                 except UndoError as exc:
                     raise ConflictError(f"{str(exc).rstrip('.')}{_purchase_alone(old)}", operation_id) from None
-            entry = self._entry(old) if old["ledger"] else None
+            entry, newer = self._entry(old) if old["ledger"] else None, self._entered_since(old)
+            if newer:
+                raise ConflictError(newer, operation_id)
             if old["ledger"] and entry is None:
                 raise ConflictError("its ledger entry was taken back already", operation_id)
-            return Parts({"id": operation_id, "undone": old["summary"]}, f"Undo: {old['summary']}",
-                         (lambda key: self.ledger.undo(entry.id, request_id=key)) if entry else None,
-                         old["undo_follow"], undoes=operation_id)
+            back, summary = self.ledger.names_back(operation_id) if repair else {}, f"Undo: {old['summary']}"
+            change = ledger_entry(self.ledger, back, summary) if back else None
+            if entry:
+                def change(key: str) -> Outcome:
+                    return self.ledger.undo(entry.id, request_id=key, stay=stay, also=back)
+            return Parts({"id": operation_id, "undone": old["summary"]}, summary, change, undo_follow, undoes=operation_id)
 
-        return self.run("undo", prepare, collection=target, request_id=request_id, payload=operation_id, uses_ledger=old["ledger"],
+        return self.run("undo", prepare, collection=target, request_id=request_id, payload=operation_id, uses_ledger=old["ledger"] or repair,
                         locks=[self._store_locks[name] for name in stores if name in self._store_locks], more=[file for _, file in others])
 
     def where_now(self, record: Record, filename: Optional[str] = None) -> Optional[str]:
-        """The file of the operation's collection; it can have another name since."""
-        if filename or not record["collection"]:
+        """The file of the operation's collection; it can have another name since, and its old name another file.
+        So the changelogs say which it is. The name counts only if none of them knows the operation."""
+        own = record["collection"]
+        if filename or not own:
             return filename
         files = self.store.list_collections()
-        if record["collection"] in files:
-            return record["collection"]
-        for name in files:
-            if self._logged(name, record["id"]) is not None:
+        for name in sorted(files, key=lambda name: name != own):
+            if self._logged(name, record["id"], self.changelog.load_raw_history(name)) is not None:
                 return name
+        if own in files and not self.changelog.was_deleted_with(record["id"]):
+            return own
         raise ConflictError(f"the collection {record['collection']} does not exist any more{_purchase_alone(record)}", record["id"])
+
+    def corrections_since(self, at: str, own: Optional[str] = None) -> List[Tuple[str, Moves]]:
+        """``[(operation, printings it renamed)]``: what the catalog repair corrected since then and still holds, and
+        what an undo of an earlier repair took back since. None for a repair itself (``own``): its undo brings the old names."""
+        with lock_for(os.path.join(self.directory, ".lock")):
+            self._refresh_log()
+            moved = {row["id"]: moves for row in self._index.values() if row["state"] == "done" and (moves := _moves(row)) is not None}
+            if own in moved:
+                return []
+            since = {row["id"] for row in self._index.values() if moment_of(row["at"]) >= moment_of(at)} if moved else set()
+            out = []
+            for row in self._index.values():
+                if row["id"] not in since:
+                    continue
+                if row["id"] in moved and row["id"] not in self._undone:
+                    out.append((row["id"], moved[row["id"]]))
+                elif row["undoes"] in moved and row["undoes"] not in since and row["state"] == "done":
+                    out.append((row["id"], moved[row["undoes"]].backwards(self._index[row["undoes"]]["at"])))
+            return out
 
     def _files_now(self, parts: List[Record]) -> List[Optional[str]]:
         """The present file of every part of an operation over several collections: each its own, or none of them."""
@@ -749,7 +809,8 @@ class Operations:
                     found[number] = name
         for number, part in enumerate(parts):
             if part["collection"] and number not in found:
-                if part["collection"] not in there or part["collection"] in found.values() or part["collection"] in logged and logged[part["collection"]]:
+                if part["collection"] not in there or part["collection"] in found.values() or part["collection"] in logged and logged[part["collection"]] \
+                        or self.changelog.was_deleted_with(part["id"]):
                     raise ConflictError(f"the collection {part['collection']} does not exist any more{_purchase_alone(part)}", part["id"])
                 found[number] = part["collection"]  # its changelog was cleared; the cards decide
         return [found.get(number) for number in range(len(parts))]
@@ -794,6 +855,11 @@ def _inverse(record: Record) -> Record:
     return {**record, "stacks": [{**s, "before": s["after"], "after": s["before"]} for s in reversed(record["stacks"])],
             "new_storages": [], "gone_storages": [s for s in record["new_storages"]],
             "changed_storages": [{**s, "before": s["after"], "after": s["before"]} for s in record.get("changed_storages") or ()]}
+
+
+def _moves(record: Record) -> Optional[Moves]:
+    """The printings that this operation renamed, if it is one of the catalog repair."""
+    return next((Moves.load(step["data"]["moves"]) for step in record["follow"] if step["data"].get("moves")), None)
 
 
 def _files(record: Record) -> set:
