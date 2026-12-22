@@ -96,6 +96,13 @@ def _apply_request(
     )
 
 
+async def _refuse_if_gone(filename: str) -> None:
+    """Before cards are loaded for a change, or even fetched. The check under the lock stays: it can go in between."""
+    safe_name = _safe_filename(filename)
+    if safe_name not in await _io_bound(common.persistence_manager().list_collections):
+        raise common.collection_gone(safe_name)
+
+
 class _TypedCodes:
     """What typed set codes without letters mean, for the requests of one change. See ``exact_code``."""
 
@@ -331,7 +338,7 @@ async def get_collection_card(filename: str, card_id: int) -> CollectionCard:
 @router.post("/collections/{filename}/cards", **common.changes_collection(MutationResponse),
              status_code=status.HTTP_201_CREATED)
 async def add_collection_card(filename: str, request: CardAddRequest) -> Any:
-    _safe_filename(filename)
+    await _refuse_if_gone(filename)
     api_card, codes = await _resolve_api_card(request.card_id), await _TypedCodes.of([request])
     collection = await _io_bound(
         _locked_apply, filename, lambda col: _apply_request(col, api_card, codes.meant(col, request), mode="ADD")
@@ -347,7 +354,7 @@ async def set_collection_card_quantity(
 ) -> Any:
     if request.card_id != card_id:
         raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="Path card_id and body card_id differ")
-    _safe_filename(filename)
+    await _refuse_if_gone(filename)
     api_card, codes = await _resolve_api_card(card_id), await _TypedCodes.of([request])
     collection = await _io_bound(
         _locked_apply, filename, lambda col: _apply_request(col, api_card, codes.meant(col, request), mode="SET")
@@ -367,7 +374,7 @@ async def delete_collection_card(
     first_edition: Optional[bool] = None,
     storage_location: Optional[str] = None,
 ) -> Any:
-    _safe_filename(filename)
+    await _refuse_if_gone(filename)
     await _resolve_api_card(card_id)
 
     def remove_matching(collection: Collection) -> ops.OperationResult:
@@ -611,6 +618,7 @@ async def edit_collection_entry(filename: str, request: EntryEditRequest) -> Any
 
     An entry whose new identity matches another entry is merged into it.
     """
+    await _refuse_if_gone(filename)
     codes = await _TypedCodes.of([request])
     collection = await _apply_edits(filename, lambda col: _edit(col, codes.meant(col, request)), "API entry edit", request.printing is not None)
     return common.saved_summary() or collection
@@ -638,7 +646,7 @@ async def batch_collection_operations(filename: str, request: BatchRequest) -> A
     ``/entries`` and ``/entries/move``). An error names the card, and in ``field`` the
     operation (``operations.0``). ``new_storage`` is made first and is undone together with the operations.
     """
-    _safe_filename(filename)
+    await _refuse_if_gone(filename)
     needed = {op.card_id for op in request.operations if isinstance(op, (BatchAdd, BatchSet))}
     api_cards: Dict[int, ApiCard] = {}
     if needed:
