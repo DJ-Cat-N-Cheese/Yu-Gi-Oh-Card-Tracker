@@ -81,7 +81,7 @@ test("the storage chosen for new copies is deleted on another device: the page s
   const place = main(page).locator(".add-new-place");
   await expect(place).toHaveText("Blue");
   await change(page, "DELETE", `/collections/${encodeURIComponent(file)}/storage/Blue`, undefined);
-  await expect(page.getByText("'Blue' was deleted. New copies now go to no storage.")).toBeVisible();
+  await expect(toast(page, "'Blue' was deleted. New copies now go to no storage.")).toBeVisible();
   await expect(place).toHaveText("No storage");
 });
 
