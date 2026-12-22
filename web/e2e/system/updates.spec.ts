@@ -1,7 +1,7 @@
 import { expect, type Page } from "@playwright/test";
 
 import { test } from "../quiet";
-import { expectAccessible, expectNoSidewaysScroll, isPhone, openSignedIn } from "../app/helpers";
+import { expectAccessible, expectNoSidewaysScroll, isPhone, later, openSignedIn } from "../app/helpers";
 
 declare const process: { env: Record<string, string | undefined> }; // no Node types are installed
 
@@ -16,6 +16,7 @@ const STATUS = {
   jobs: [
     job("set_lists", "Set lists, regional codes and release dates"), job("catalog", "New sets, cards, artworks and rarities"), job("prices_cardmarket", "Cardmarket prices"),
     job("prices_tcgplayer", "TCGplayer prices", { last_success: at(30), last_error: "The source did not answer", retry_at: at(-1), every_hours: 6 }), job("values", "Values", { state: "running", progress: "120 of 340" }),
+    job("ban_lists", "Ban lists", { result: { TCG: "2026-11-01" } }),
   ],
   sources: [source("ygoprodeck", "YGOPRODeck", "Cards, prices"), source("yugipedia", "Yugipedia", "Set lists"), source("tcgcsv", "TCGCSV", "TCGplayer prices", { last_error: "The source did not answer", last_success: at(30) })],
 };
@@ -26,7 +27,9 @@ const REPAIR = { id: "p1", at: at(50), corrected: 312, copies: 40, kinds: { owne
 /** The updates of the test server are off, so what they did is made up; the routes themselves are tested in Python. */
 async function withUpdates(page: Page, status: object = STATUS): Promise<void> {
   await page.route("**/api/v1/updates", (route) => (route.request().method() === "GET" ? route.fulfill({ json: status }) : route.fallback()));
-  await page.route("**/api/v1/updates/catalog/runs", (route) => route.fulfill({ json: [RUN, { ...RUN, id: "u2", language: "de" }] }));
+  await page.route("**/api/v1/updates/catalog/runs", (route) => route.fulfill({ json: [{ ...RUN, id: "u2", language: "de", counts: { ...COUNTS, printings: 1609 } }, RUN] }));
+  await page.route("**/api/v1/updates/catalog", (route) => route.fulfill({ json: { on: true, questions: 0, announced: 0, last_update: RUN, languages: ["en", "de"], left_out: [{ card_id: 1005, name: "Harbor Owl", set_code: "DS15-EN005", set_name: "Demo", rarity: "2" }] } }));
+  await page.route("**/api/v1/updates/catalog/runs/u2?*", (route) => route.fulfill({ json: { ...RUN, id: "u2", language: "de", total: 1, changes: [{ kind: "printing", card_id: 1004, name: "Eisengolem", set_code: "DS12-DE004", rarity: "Rare" }] } }));
   await page.route("**/api/v1/updates/catalog/repairs", (route) => route.fulfill({ json: [REPAIR] }));
   await page.route("**/api/v1/updates/catalog/runs/u1?*", (route) => route.fulfill({ json: { ...RUN, total: 2, changes: [
     { kind: "printing", card_id: 1002, name: "Lantern Oracle", set_code: "DS12-EN002", rarity: "Super Rare" }, { kind: "field", card_id: 1003, name: "Iron Golem", field: "atk", current: 1200, proposed: 1300 }] } }));
@@ -39,9 +42,17 @@ test("says what runs, what failed and what changed, and passes the checks", asyn
   await expect(page.getByText("Current, except Prices, TCGplayer.")).toBeVisible();
   await expect(page.getByRole("list", { name: "Kept current" })).toContainText("120 of 340");
   await expect(page.getByRole("list", { name: "What changed" })).toContainText("3 cards, 12 printings new, 1 value changed");
+  const kept = page.getByRole("list", { name: "Kept current" }).getByRole("listitem");
+  await expect(kept.filter({ hasText: "Cards and printings" })).toContainText("3 cards, 12 printings new"); // the same number in both places
+  await expect(kept.filter({ hasText: "Ban lists" })).toContainText("TCG from 1 November 2026");
+  await expect(kept.filter({ hasText: "Card pictures" })).toBeVisible();
+  await expect(kept.filter({ hasText: "Old scans" })).toBeVisible();
   await expectNoSidewaysScroll(page);
   await expectAccessible(page);
   await shot(page, "updates");
+  await page.getByRole("button", { name: "1 printing left out, without a rarity" }).click();
+  await expect(page.locator(".dialog")).toContainText("DS15-EN005 · “2”");
+  await page.keyboard.press("Escape");
   for (const fold of ["Do it by hand", "Switches", "Price history"]) await page.getByText(fold, { exact: true }).click();
   await expect(page.getByRole("switch", { name: "Yugipedia" })).toBeChecked();
   await expect(page.getByRole("button", { name: "Download missing" })).toBeVisible();
@@ -58,6 +69,9 @@ test("an update shows what it did, and Undo says what stayed", async ({ page }) 
   await page.getByRole("button", { name: /3 cards, 12 printings new/ }).click();
   const window = page.locator(".dialog");
   await expect(window).toContainText("1200 → 1300");
+  await window.getByRole("button", { name: "Show more" }).click();
+  await expect(window).toContainText("German · New · DS12-DE004 · Rare");
+  await expect(window).toContainText("These changes will not come back.");
   await expectAccessible(page, "[role=dialog]");
   await shot(page, "updates-detail");
   await window.getByRole("button", { name: "Undo" }).click();
@@ -65,6 +79,17 @@ test("an update shows what it did, and Undo says what stayed", async ({ page }) 
   await expect(window).toBeHidden();
   await page.getByRole("button", { name: "312 entries corrected" }).click();
   await expect(window).toContainText("DS12-E002 New → DS12-EN002 Super Rare");
+  await page.unroute("**/repairs/p1/undo");
+  const gate = later();
+  await page.route("**/repairs/p1/undo", async (route) => {
+    await gate.promise;
+    return route.fulfill({ status: 409, json: { detail: "The catalog is being checked at the moment", code: "conflict" } });
+  });
+  await window.getByRole("button", { name: "Undo" }).click();
+  await expect(window.getByText("Undoing. This can take a minute.")).toBeVisible();
+  gate.resolve();
+  await expect(window.getByText("Not undone. The catalog is being checked at the moment", { exact: false })).toBeVisible();
+  await page.route("**/repairs/p1/undo", (route) => route.fulfill({ json: { id: "p1", kept: [] } }));
   await window.getByRole("button", { name: "Undo" }).click();
   await expect(page.getByText("Undone", { exact: true })).toBeVisible();
 });

@@ -56,7 +56,6 @@ const KINDS: Record<Kind, Words> = {
   unlisted: { title: "Printings in doubt", yes: "Remove", no: "Keep", all: "Remove all", none: "Keep all" },
   printing: { title: "New printings", yes: "Add", no: "Leave out", all: "Add all", none: "Leave out all" },
   artwork: { title: "Which artwork?", yes: "Add", no: "Keep mine", none: "Keep all mine" },
-  rarity: { title: "Unknown rarity", no: "Leave out", none: "Leave out all" },
 };
 const LONG = 90;
 
@@ -140,6 +139,16 @@ export function groupQuestions(updates: readonly CatalogQuestion[], repairs: rea
 export function withImages(answers: Answers, images: readonly number[]): Answers {
   return answers.about === "updates" ? { ...answers, answers: answers.answers.map((answer) => ({ ...answer, image_ids: [...images] })) } : answers;
 }
+
+const DONE: Record<string, string> = {
+  "Take over": "Taken over", "Leave out": "Left out", "Leave out all": "Left out", "Same card": "Same card", "Another card": "Another card", "All are other cards": "Other cards",
+  "Use new": "New value taken", "Use all new": "New values taken", "Keep mine": "Kept", "Keep all mine": "Kept", Remove: "Removed", "Remove all": "Removed", Keep: "Kept", "Keep all": "Kept", Add: "Added", "Add all": "Added",
+};
+/** What an answer did, for the message: `Added: Oracle`, `Added 42`. A button with a set code or rarity corrects. */
+export const doneText = (label: string, count: number, name?: string): string => {
+  const done = DONE[label] ?? "Corrected";
+  return name ? `${done}: ${name}` : `${done} ${count.toLocaleString("en-US")}`;
+};
 
 /** Whose questions these answers are about. */
 export const idsOf = (sent: Answers): string[] => (sent.about === "updates" ? sent.answers.map(({ id }) => id) : sent.answers.flatMap(({ ids }) => ids ?? []));

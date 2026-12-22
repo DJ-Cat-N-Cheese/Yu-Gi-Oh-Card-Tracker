@@ -2,6 +2,7 @@ import { queryOptions } from "@tanstack/react-query";
 
 import { api, take } from "../../api/client";
 import type { components } from "../../api/schema";
+import type { Once } from "../../data/change";
 
 export type UpdateStatus = components["schemas"]["UpdateStatus"];
 export type UpdateJob = components["schemas"]["UpdateJob"];
@@ -21,3 +22,20 @@ export const questionsQuery = queryOptions({
 export const repairQuery = queryOptions({ queryKey: ["updates", "repair"], queryFn: ({ signal }) => take(api.GET("/api/v1/updates/catalog/repair", { signal })) });
 export const runsQuery = queryOptions({ queryKey: ["updates", "runs"], queryFn: ({ signal }) => take(api.GET("/api/v1/updates/catalog/runs", { signal })) });
 export const repairsQuery = queryOptions({ queryKey: ["updates", "repairs"], queryFn: ({ signal }) => take(api.GET("/api/v1/updates/catalog/repairs", { signal })) });
+/** The last look for card pictures; `ended` makes it new after each run. */
+export const picturesQuery = (ended: string | null | undefined) =>
+  queryOptions({ queryKey: ["images", "sync", ended ?? null], queryFn: ({ signal }) => take(api.GET("/api/v1/images/sync", { signal })) });
+export const LOOK_FOR_PICTURES = {
+  send: (body: { dry_run: boolean; high_res: boolean }, once: Once) => take(api.POST("/api/v1/images/sync", { body: { ...body, yugipedia: true, konami: true, wait: false }, headers: once })),
+  refreshes: ["jobs"] as const,
+};
+/** How many scans there are, and how many of them nobody could match to a printing. */
+export const scansQuery = (ended: string | null | undefined) =>
+  queryOptions({
+    queryKey: ["updates", "scans", ended ?? null],
+    queryFn: async ({ signal }) => {
+      const count = async (query: { state?: "open"; limit: number }) => (await take(api.GET("/api/v1/card-scans", { params: { query }, signal }))).total;
+      const [all, open] = await Promise.all([count({ limit: 1 }), count({ state: "open", limit: 1 })]);
+      return { all, open };
+    },
+  });

@@ -261,6 +261,20 @@ class PrintingStore:
             known = (read_json(self.path("doubts")) or {}).get("languages") or {}
             write_json(self.path("doubts"), {"schema_version": SCHEMA_VERSION, "languages": {**known, language: doubts}})
 
+    def left_out(self) -> List[Dict[str, Any]]:
+        """Printings of a source without a real rarity, once for all languages. They are no questions: nobody can decide them."""
+        found: Dict[Any, Dict[str, Any]] = {}
+        for items in ((read_json(self.path("left_out")) or {}).get("languages") or {}).values():
+            for item in items:
+                found.setdefault((item["card_id"], item["set_code"], item["rarity"]), item)
+        return sorted(found.values(), key=lambda item: (item["name"], item["set_code"] or "", item["rarity"] or ""))
+
+    def save_left_out(self, language: str, items: Sequence[Mapping[str, Any]]) -> None:
+        with lock_for(self.path("left_out")):
+            known = (read_json(self.path("left_out")) or {}).get("languages") or {}
+            if known.get(language, []) != items:
+                write_json(self.path("left_out"), {"schema_version": SCHEMA_VERSION, "languages": {**known, language: items}})
+
     def review(self) -> Dict[str, Any]:
         data = read_original(self.path("review")) or {}
         return {"items": data.get("items") or [], "decided": data.get("decided") or {}}

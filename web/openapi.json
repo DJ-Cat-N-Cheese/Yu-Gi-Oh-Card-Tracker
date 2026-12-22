@@ -18766,7 +18766,6 @@
                     "printing",
                     "artwork",
                     "field",
-                    "rarity",
                     "unlisted",
                     "renumbered",
                     "many_changes"
@@ -25787,13 +25786,12 @@
               "printing",
               "artwork",
               "field",
-              "rarity",
               "unlisted",
               "renumbered",
               "many_changes"
             ],
             "title": "Kind",
-            "description": "rarity: an unknown name, can only be dismissed; unlisted: a printing from one source that is now in doubt, accept removes it; renumbered: accept if it is the same card (field id: current and proposed number); many_changes: a download with far more changes than usual, accept takes it over"
+            "description": "unlisted: a printing from one source that is now in doubt, accept removes it; renumbered: accept if it is the same card (field id: current and proposed number); many_changes: a download with far more changes than usual, accept takes it over"
           },
           "card_id": {
             "type": "integer",
@@ -26077,6 +26075,14 @@
             "type": "integer",
             "title": "Announced"
           },
+          "left_out": {
+            "items": {
+              "$ref": "#/components/schemas/LeftOut"
+            },
+            "type": "array",
+            "title": "Left Out",
+            "description": "Not taken over by themselves, and no questions: nobody can decide them"
+          },
           "last_update": {
             "anyOf": [
               {
@@ -26101,6 +26107,7 @@
           "on",
           "questions",
           "announced",
+          "left_out",
           "last_update",
           "languages"
         ],
@@ -29713,13 +29720,19 @@
             "type": "integer",
             "title": "Unpriced",
             "description": "Copies without a known price. They are not in `amount`"
+          },
+          "general": {
+            "type": "boolean",
+            "title": "General",
+            "description": "`amount` contains prices that are known only for a card and not for one of its printings: show it as 'from \u20ac8.14', like such a price of a single card"
           }
         },
         "type": "object",
         "required": [
           "amount",
           "currency",
-          "unpriced"
+          "unpriced",
+          "general"
         ],
         "title": "DeckMoney"
       },
@@ -33471,6 +33484,62 @@
           "provisional"
         ],
         "title": "LeftCopiesOut"
+      },
+      "LeftOut": {
+        "properties": {
+          "card_id": {
+            "type": "integer",
+            "title": "Card Id"
+          },
+          "name": {
+            "type": "string",
+            "title": "Name"
+          },
+          "set_code": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Set Code"
+          },
+          "set_name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Set Name"
+          },
+          "rarity": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Rarity",
+            "description": "What stands there"
+          }
+        },
+        "type": "object",
+        "required": [
+          "card_id",
+          "name",
+          "set_code",
+          "set_name",
+          "rarity"
+        ],
+        "title": "LeftOut",
+        "description": "A printing of a source that has something else where the rarity belongs, such as a number."
       },
       "LeftOutOut": {
         "properties": {
@@ -39961,6 +40030,11 @@
             "type": "integer",
             "title": "Corrected"
           },
+          "waiting": {
+            "type": "boolean",
+            "title": "Waiting",
+            "description": "The answer is saved; its entries are corrected with the next check, which comes at once if it can"
+          },
           "undo_id": {
             "anyOf": [
               {
@@ -39986,6 +40060,7 @@
         "required": [
           "answered",
           "corrected",
+          "waiting",
           "undo_id",
           "skipped"
         ],
@@ -45756,6 +45831,17 @@
           "dry_run": {
             "type": "boolean",
             "title": "Dry Run"
+          },
+          "finished_at": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Finished At"
           },
           "images": {
             "$ref": "#/components/schemas/SyncImages"

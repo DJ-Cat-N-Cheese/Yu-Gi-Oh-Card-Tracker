@@ -194,6 +194,7 @@ class SyncPrintings(SyncCounts):
 
 class SyncReport(_Answer):
     dry_run: bool
+    finished_at: Optional[str] = None
     images: SyncImages
     printings: SyncPrintings
     missing: List[SyncEntry] = []

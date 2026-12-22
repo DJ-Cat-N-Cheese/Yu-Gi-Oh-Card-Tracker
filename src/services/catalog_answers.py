@@ -1,8 +1,10 @@
 """Answers to the questions of the card database, and the way back: the questions are open again and everything their
 answer changed is as before.
 
-``answers.json`` in the catalog store keeps the last ones. An undo is noted before it begins and marked as done after
-everything else: if the app was stopped in between, :meth:`CatalogAnswers.resume` does the rest.
+``answers.json`` in the catalog store keeps the last ones. An answer is noted with its questions before its first write
+and marked as done at the end. If the app was stopped in between, :meth:`CatalogAnswers.resume` takes a half answer
+about an update back, so its questions are open again; one about existing entries is ended by the next check, or by the
+same answer. An undo is noted before it begins, and ended there too.
 """
 
 from __future__ import annotations
@@ -13,7 +15,8 @@ import uuid
 from typing import Any, Dict, Iterable, List, Mapping, Sequence
 
 from src.core.file_locks import lock_for
-from src.services.catalog_repair import RepairRefused
+from src.services.catalog_auto import MANY
+from src.services.catalog_repair import NOT_COUNTED, RepairRefused
 from src.services.offload import io_bound
 from src.services.sources import Unreadable, iso, now, read_original, write_json
 
@@ -38,18 +41,38 @@ class CatalogAnswers:
     def path(self) -> str:
         return self.store.path("answers")
 
-    def _decided(self) -> Dict[str, Any]:
-        return {key: value for key, value in self.store.review()["decided"].items() if value.get("decision") in ("applied", "dismissed")}
+    def _records(self) -> List[Dict[str, Any]]:
+        return read_original(self.path, list) or []
 
-    def _keep(self, before: Mapping[str, Any], questions: Sequence[Mapping[str, Any]], **more: Any) -> Dict[str, Any]:
-        """Notes what was decided since ``before``. ``questions`` were open then."""
-        keys = [key for key, value in self._decided().items() if before.get(key) != value]
-        gone = [q for q in questions if q["id"] in keys or q.get("group") in keys]
-        if not keys:
-            return {"undo_id": None, "answered": 0}
-        record = {"id": f"ca-{uuid.uuid4().hex}", "at": iso(now()), "keys": keys, "questions": gone, **more}
+    def _save(self, record: Mapping[str, Any]) -> None:
         with lock_for(self.path):
-            write_json(self.path, [*(read_original(self.path, list) or []), record][-KEEP:])
+            others = [r for r in self._records() if r["id"] != record["id"]]
+            write_json(self.path, [*others, record][-KEEP:])
+
+    def _begin(self, about: str, questions: Sequence[Mapping[str, Any]], **more: Any) -> Dict[str, Any]:
+        """Noted before the first write: whatever happens then, there is a way back."""
+        decided = self.store.review()["decided"]
+        keys = {q["id"] for q in questions} | {q["group"] for q in questions if q.get("group")}
+        keys |= {f"{MANY}:{q['since']}" for q in questions if q.get("kind") == MANY}
+        record = {"id": f"ca-{uuid.uuid4().hex}", "at": iso(now()), "about": about, "done": None, "questions": list(questions),
+                  "decided_before": {key: decided.get(key) for key in keys}, **more}
+        self._save(record)
+        return record
+
+    def _keys(self, record: Mapping[str, Any]) -> List[str]:
+        """What this answer has decided."""
+        decided = self.store.review()["decided"]
+        return [key for key, before in record["decided_before"].items()
+                if decided.get(key) != before and (decided.get(key) or {}).get("decision") in ("applied", "dismissed")]
+
+    def _finish(self, record: Dict[str, Any]) -> Dict[str, Any]:
+        keys = self._keys(record)
+        gone = [q for q in record["questions"] if q["id"] in keys or q.get("group") in keys]
+        if not (keys or record.get("parts")):  # nothing was done, so nothing can be taken back
+            with lock_for(self.path):
+                write_json(self.path, [r for r in self._records() if r["id"] != record["id"]])
+            return {"undo_id": None, "answered": 0}
+        self._save({**{k: v for k, v in record.items() if k != "entries_before"}, "keys": keys, "questions": gone, "done": iso(now())})
         return {"undo_id": record["id"], "answered": len({q.get("group") or q["id"] for q in gone})}
 
     # answers -------------------------------------------------------------------------
@@ -59,35 +82,88 @@ class CatalogAnswers:
         answers = list(answers)
         accept = [a for a in answers if a.decision == "accept"]
         async with self._turn:
+            await self._tidy()
             open_ = (await io_bound(self.store.review))["items"]
-            done_before = [u["id"] for u in await io_bound(self.updates.updates)]
-            before, parts = await io_bound(self._decided), []  # type: Dict[str, Any], List[Dict[str, Any]]
+
+            def named(some: Iterable[Any]) -> List[Dict[str, Any]]:
+                ids = {a.id for a in some}
+                return [q for q in open_ if q["id"] in ids or q["group"] in ids]
+
+            record = await io_bound(lambda: self._begin(
+                "updates", named(answers), parts=[], updates=[u["id"] for u in self.updates.updates()]))
+            record["entries_before"] = await self._entries(named(accept))
+            await io_bound(self._save, record)
+
+            async def note(part: Dict[str, Any]) -> None:
+                record["parts"].append(part)
+                await io_bound(self._save, record)
+
             try:
-                done = await self.updates.accept([a.id for a in accept], {a.id: a.image_ids for a in accept}, parts)
+                done = await self.updates.accept([a.id for a in accept], {a.id: a.image_ids for a in accept}, note)
                 gone = await io_bound(self.store.decide, [a.id for a in answers if a.decision == "dismiss"], "dismissed", iso(now()))
-            finally:  # also what was done before an error can be taken back
-                kept = await io_bound(lambda: self._keep(before, open_, about="updates", parts=parts, updates=done_before))
+            except Exception:  # not half of it
+                await self._tidy()
+                raise
+            kept = await io_bound(self._finish, record)
         run_again = done.pop("run_again", False) or any(item["kind"] == "renumbered" for item in gone)
         return {**done, **kept, "dismissed": len({item["group"] for item in gone}), "run_again": run_again}
 
     async def about_repair(self, answers: Iterable[Mapping[str, Any]]) -> Dict[str, Any]:
+        """``waiting``: saved, and corrected with the next check."""
+        answers, repair = [dict(a) for a in answers], self.updates.repair
         async with self._turn:
-            open_ = (await io_bound(self.updates.repair.state)).get("questions") or []
-            before = await io_bound(self._decided)
+            decisions, skipped, questions = await io_bound(repair.chosen, answers)
+            # The same once more after the app was stopped: everything both do is one answer.
+            before = next((r for r in reversed(await io_bound(self._records)) if r.get("answers") == answers and not r["done"]
+                           and not r.get("undone")), None)
+            if before is None and not decisions:
+                return {"answered": 0, "corrected": 0, "skipped": skipped, "undo_id": None, "waiting": False}
+            record = before or await io_bound(lambda: self._begin("repair", questions, answers=answers, decisions=decisions, repairs=[]))
+
+            def note(repair_id: str) -> None:
+                record["repairs"].append(repair_id)
+                self._save(record)
+
             try:
-                done = await self.updates.repair.answer(answers)
+                done = await repair.carry_out(record["decisions"], note, again=before is not None)
             except (Unreadable, RepairRefused) as exc:
-                if (await io_bound(lambda: self._keep(before, open_, about="repair")))["answered"]:
+                if (await io_bound(self._finish, record))["answered"]:
                     raise type(exc)(f"Your answer is saved, but the correction could not be made: {exc}") from exc
                 raise
-            repair = done.pop("repair", None)
-            kept = await io_bound(lambda: self._keep(before, open_, about="repair", repair=repair))
-        return {**done, "undo_id": kept["undo_id"]}
+            kept = await io_bound(self._finish, record)
+        return {**kept, "corrected": done["corrected"], "waiting": done["waiting"], "skipped": skipped}
+
+    async def _entries(self, questions: Sequence[Mapping[str, Any]]) -> Dict[str, Any]:
+        """The cards that an answer may change, as they are now."""
+        found: Dict[str, Any] = {}
+        for language in sorted({q["language"] for q in questions if q["kind"] not in (MANY, "renumbered")}):
+            ids = {q["card_id"] for q in questions if q["language"] == language}
+            cards = await self.updates.service.load_card_database(language)
+            entries = (await io_bound(self.updates.service.overlay.language, language)).get("cards") or {}
+            found[language] = {"entries": {str(cid): entries.get(str(cid)) for cid in ids},
+                               "cards": {str(c.id): c.model_dump(mode="json", by_alias=True, exclude_unset=True) for c in cards if c.id in ids}}
+        return found
+
+    async def _unnoted(self, record: Mapping[str, Any]) -> List[Dict[str, Any]]:
+        """What was written when the app stopped before it could be noted."""
+        found = []
+        for language, before in (record.get("entries_before") or {}).items():
+            known = dict(before["entries"])
+            for part in record["parts"]:
+                if part["language"] == language:
+                    known.update(part["overlay_after"])
+            entries = (await io_bound(self.updates.service.overlay.language, language)).get("cards") or {}
+            ids = [cid for cid, entry in known.items() if entries.get(cid) != entry]
+            if ids:
+                found.append({"language": language, "summary": "an answer that was interrupted", "added_cards": [],
+                              "cards_before": {cid: before["cards"][cid] for cid in ids if cid in before["cards"]},
+                              "overlay_before": {cid: known[cid] for cid in ids}, "overlay_after": {cid: entries.get(cid) for cid in ids}})
+        return found
 
     # the way back --------------------------------------------------------------------
 
     def _record(self, answer_id: str) -> Dict[str, Any]:
-        found = next((r for r in read_original(self.path, list) or [] if r["id"] == answer_id), None)
+        found = next((r for r in self._records() if r["id"] == answer_id), None)
         if found is None:
             raise LookupError("This answer is not known any more")
         return found
@@ -104,18 +180,22 @@ class CatalogAnswers:
             return {"id": answer_id, "kept": await self._take_back(record)}
 
     async def resume(self) -> None:
-        """Ends an undo that a stop of the app interrupted."""
-        def waiting() -> List[Dict[str, Any]]:
-            return [r for r in read_original(self.path, list) or [] if r.get("begun") and not r.get("undone")]
+        """Ends what a stop of the app interrupted."""
+        if not self._turn.locked() and await io_bound(self._interrupted):
+            async with self._turn:
+                await self._tidy()
 
-        if self._turn.locked() or not await io_bound(waiting):
-            return
-        async with self._turn:
-            for record in await io_bound(waiting):
-                try:
-                    await self._take_back(record)
-                except Exception:  # the page still opens, and the next look tries again
-                    logger.exception("An answer could not be taken back completely")
+    def _interrupted(self) -> List[Dict[str, Any]]:
+        return [r for r in self._records() if not r.get("undone") and (r.get("begun") or r["about"] == "updates" and not r["done"])]
+
+    async def _tidy(self) -> None:
+        for record in reversed(await io_bound(self._interrupted)):
+            try:
+                if not record.get("begun"):  # half an answer
+                    record = {**record, "keys": await io_bound(self._keys, record), "parts": [*record["parts"], *await self._unnoted(record)]}
+                await self._take_back(record)
+            except Exception:  # the page still opens, and the next look tries again
+                logger.exception("An answer could not be taken back completely")
 
     async def _take_back(self, record: Mapping[str, Any]) -> int:
         kept = await (self._undo_repair(record) if record["about"] == "repair" else self._undo_updates(record))
@@ -124,27 +204,33 @@ class CatalogAnswers:
 
     def _note(self, answer_id: str, what: str) -> None:
         with lock_for(self.path):
-            write_json(self.path, [{**r, what: iso(now())} if r["id"] == answer_id else r for r in read_original(self.path, list) or []])
+            write_json(self.path, [{**r, what: iso(now())} if r["id"] == answer_id else r for r in self._records()])
 
     def _still_possible(self, record: Mapping[str, Any]) -> None:
         """An answer that the next run carries out can only go back before that run."""
         if record["about"] == "repair":
-            if record.get("repair"):
-                return
-            keys = {key for key, value in self._decided().items() if key in set(record["keys"]) and value["decision"] == "applied"}
-            if keys and any(c["id"] in keys for r in self.updates.repair._records() if r["state"] == "done" for c in r["changes"]):
-                raise RepairRefused("the entries are corrected already; undo that correction instead")
+            keys = set(record["keys"])
+            for repair in self.updates.repair._records():
+                ids = {c["id"] for c in repair["changes"] if c["kind"] not in NOT_COUNTED}
+                if repair["state"] != "done" or repair["id"] in record["repairs"] or not ids & keys:
+                    continue
+                if ids - keys:
+                    raise RepairRefused("The entries were corrected later, together with others. Undo that correction under What changed")
+                record["repairs"].append(repair["id"])  # it was waiting, and nothing else was corrected with it
+            self._save(record)
         elif any(q["kind"] in ("many_changes", "renumbered") for q in record["questions"]) and any(
                 u["id"] not in record["updates"] and not u.get("undone") for u in self.updates.updates()):
             raise RepairRefused("the next update has used this answer already; undo that update instead")
 
     async def _undo_repair(self, record: Mapping[str, Any]) -> int:
-        if not record.get("repair"):
-            return 0
-        repair = self.updates.repair
-        if (await io_bound(repair.record, record["repair"]))["state"] == "undone":
-            return 0  # by an undo that was interrupted, or on the page of the corrections
-        return len((await repair.undo(record["repair"]))["kept"])
+        repair, kept = self.updates.repair, 0
+        for repair_id in reversed(record["repairs"]):
+            try:
+                if (await io_bound(repair.record, repair_id))["state"] != "undone":  # by an interrupted undo, or on the page
+                    kept += len((await repair.undo(repair_id))["kept"])
+            except LookupError:  # it had nothing to correct
+                continue
+        return kept
 
     async def _undo_updates(self, record: Mapping[str, Any]) -> int:
         kept = set()

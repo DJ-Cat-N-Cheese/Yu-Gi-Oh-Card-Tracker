@@ -23,7 +23,7 @@ import shutil
 import uuid
 from dataclasses import dataclass
 from datetime import timedelta
-from typing import IO, Any, AsyncIterator, Callable, Dict, Iterable, Iterator, List, Mapping, Optional, Set, Tuple
+from typing import IO, Any, AsyncIterator, Awaitable, Callable, Dict, Iterable, Iterator, List, Mapping, Optional, Set, Tuple
 
 from src.core.audit import audit
 from src.core.file_locks import lock_for
@@ -181,6 +181,7 @@ class CatalogUpdates:
     async def run(self, progress: Callable[[str], None] = lambda _: None, dry_run: bool = False) -> Dict[str, Any]:
         """The daily job. Downloads only what changed, then updates every language on disk."""
         service = self.service
+        await self.answers.resume()  # an update must not build on half an answer
         if not service.database_languages():
             await service.load_card_database("en")  # first start: the full download
         languages = sorted(service.database_languages(), key=lambda lang: (lang != "en", lang))
@@ -480,6 +481,7 @@ class CatalogUpdates:
             self.store.save_announced(plan.announced)
         self.store.save_review(language, plan.review)
         self.store.save_doubts(language, plan.doubts)
+        self.store.save_left_out(language, plan.left_out)
 
     # backup and undo -----------------------------------------------------
 
@@ -719,12 +721,12 @@ class CatalogUpdates:
     # review list ---------------------------------------------------------
 
     async def accept(self, ids: Iterable[str], artworks: Optional[Mapping[str, List[int]]] = None,
-                     parts: Optional[List[Dict[str, Any]]] = None) -> Dict[str, Any]:
+                     note: Optional[Callable[[Dict[str, Any]], Awaitable[None]]] = None) -> Dict[str, Any]:
         """Apply review items the owner chose. That is the owner's decision, so it goes into the overlay.
 
         An id may be that of a group: the same question in several languages. ``artworks``: for a question about
-        artworks, by its id, the pictures that were printed under this code. ``parts`` gets what
-        ``undo_reviewed_update`` needs to take it back."""
+        artworks, by its id, the pictures that were printed under this code. ``note`` gets each part as soon
+        as it is made: what ``undo_reviewed_update`` needs to take it back."""
         from src.core.models import ApiCardSet
         from src.core.utils import generate_variant_id
         from src.services.catalog_update import _now, normalize_rarity, update_job
@@ -732,7 +734,11 @@ class CatalogUpdates:
         wanted, artworks = set(ids), artworks or {}
         items = [i for i in (await io_bound(self.store.review))["items"] if i["id"] in wanted or i["group"] in wanted]
         result: Dict[str, Any] = {"applied": 0, "skipped": []}
-        parts = parts if parts is not None else []
+
+        async def noted(part: Dict[str, Any]) -> None:
+            if note:
+                await note(part)
+
         answered: List[Dict[str, Any]] = []
         used = (await io_bound(self._references))[1] if any(i["kind"] == "unlisted" for i in items) else set()
         for language in sorted({i["language"] for i in items}):
@@ -747,7 +753,7 @@ class CatalogUpdates:
                     if item["variant_id"] in used:
                         result["skipped"].append({"id": item["id"], "reason": "a collection has copies of it"})
                     elif part := await self.service.delete_reviewed_printing(item["card_id"], item["variant_id"], language):
-                        parts.append(part)
+                        await noted(part)
                         answered.append(item)
                         result["applied"] += 1
                     continue
@@ -772,7 +778,7 @@ class CatalogUpdates:
                 chosen.append(item)
             done = await self.service.apply_reviewed_update(fields, [], printings, language=language, expected=expected)
             if done.get("undo"):
-                parts.append(done["undo"])
+                await noted(done["undo"])
                 await io_bound(update_job._save_undo, {"id": done["undo"]["id"], "at": _now(), "parts": [done["undo"]]})
             result["applied"] += done["fields"] + done["printings"]
             result["skipped"] += done["skipped"]
@@ -791,6 +797,8 @@ class CatalogUpdates:
         """The review list with one entry per question, whatever number of languages it concerns."""
         found: Dict[str, Dict[str, Any]] = {}
         for item in sorted(self.store.review()["items"], key=lambda i: i["language"] != "en"):
+            if item["kind"] == "rarity":  # from an older version, see ``PrintingStore.left_out``
+                continue
             entry = found.setdefault(item["group"], {**item, "id": item["group"], "languages": []})
             entry["languages"].append(item["language"])
         return list(found.values())

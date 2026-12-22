@@ -55,6 +55,10 @@ J = `tests/test_catalog_job.py`, R = `tests/test_catalog_repair.py`. "Foundation
 | Function | Where | Test |
 |---|---|---|
 | Schedule, next try, last result and error of every update | Updates | U |
+| Ban lists: date of the TCG list, weekly by themselves, Check now | Updates, Kept current | U, `tests/test_honest_requests.py` |
+| Card pictures: how many are missing, Check now, Download missing | Updates, Kept current | U (shown) |
+| Old scans: how many have no printing | Updates, Kept current | U (shown); the job `scan_match` that matches them is not in this branch: scan builder |
+| Printings left out because they have no rarity | Updates, What changed | U, `tests/test_catalog_auto.py` |
 | Switch for everything, for the card database, for each source | Updates, Switches | U |
 | Everything an update changed, with undo | Updates, What changed | J, U |
 | What was corrected, with undo | Updates, What changed | R, U |

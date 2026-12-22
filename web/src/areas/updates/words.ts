@@ -26,6 +26,9 @@ export function whenShort(iso: string): string {
   return ago === 0 ? clock.format(time) : ago === 1 ? "yesterday" : shortDate(day);
 }
 
+/** What the server says about an error, as a sentence. */
+export const sentence = (text: string): string => text.charAt(0).toUpperCase() + text.slice(1);
+
 export function everyWords(hours: number): string {
   if (hours < 20) return `every ${hours} hours`;
   return hours < 160 ? "daily" : "weekly";

@@ -78,16 +78,18 @@ class Prices:
 
 
 def _sum(copies: Mapping[int, int], prices: Prices) -> Dict[str, Any]:
-    """What these copies cost at the cheapest printing. ``unpriced`` copies are not in the amount."""
-    amount, unpriced = Decimal(0), 0
+    """What these copies cost at the cheapest printing. ``unpriced`` copies are not in the amount.
+    ``general``: it contains a price that is only known for the card, so it is shown as "from"."""
+    amount, unpriced, general = Decimal(0), 0, False
     for card_id, count in copies.items():
         price = prices.of(card_id)
         if price is None:
             unpriced += count
         else:
             amount += price.amount * count
+            general = general or not price.exact
     nothing_known = unpriced > 0 and unpriced == sum(copies.values())
-    return {"amount": None if nothing_known else str(amount.quantize(CENT)), "currency": CURRENCY, "unpriced": unpriced}
+    return {"amount": None if nothing_known else str(amount.quantize(CENT)), "currency": CURRENCY, "unpriced": unpriced, "general": general}
 
 
 def _price(price: Optional[Price]) -> Optional[Dict[str, Any]]:

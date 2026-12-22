@@ -2,7 +2,7 @@ import { expect, test } from "vitest";
 
 import { allChanges, linesOfRepair } from "./changes";
 import type { CatalogQuestion, RepairQuestion } from "./data";
-import { groupQuestions, idsOf, withImages } from "./questions";
+import { doneText, groupQuestions, idsOf, withImages } from "./questions";
 
 const ask = (id: string, more: Partial<CatalogQuestion>): CatalogQuestion => ({ id, kind: "printing", card_id: 1, name: "Oracle", languages: ["en"], reason: "one source", seen: "2026-12-22", ...more }) as CatalogQuestion;
 const entry = (id: string, more: object) => ({ id, card_id: 2, name: "Golem", copies: 3, reason: "other rarity", language: null, field: null, current: { set_code: "A-E1", rarity: "New" }, proposed: null, options: [], ...more });
@@ -30,11 +30,20 @@ test("chosen artworks go with the answer, long texts are for reading side by sid
   expect(texts!.questions[0]).toMatchObject({ detail: "Text", texts: { mine: "a".repeat(80) } });
 });
 
-test("the languages of one update are one line, and corrections stand between them by time", () => {
-  const counts = { cards: 1, printings: 2, fields: 0, prices: 0, review: 0, announced: 0 };
+test("the languages of one update are one line with the English numbers, and corrections stand between them by time", () => {
+  const counts = { cards: 37, printings: 258, fields: 0, prices: 0, review: 0, announced: 0 };
   const run = (id: string, language: string, at: string, more = {}) => ({ id, language, at, summary: "", counts, run: "r", ...more });
-  const changes = allChanges([run("u1", "de", "2026-12-22T06:00:01Z", { undone: "x" }), run("u2", "en", "2026-12-22T06:00:00Z")], [{ id: "p", at: "2026-12-23T06:00:00Z", corrected: 1, copies: 1, kinds: {}, undone: false, kept: 0 }]);
-  expect(changes.map(({ id, title, isUndone }) => [id, title, isUndone])).toEqual([["p", "1 entry corrected", false], ["u2", "1 card, 2 printings new", false]]);
+  const none = { ...counts, cards: 0, printings: 0 };
+  const changes = allChanges([run("u1", "de", "2026-12-22T06:00:01Z", { undone: "x", counts: { ...counts, cards: 0, printings: 1609 } }), run("u3", "fr", "2026-12-22T06:00:02Z", { counts: none }), run("u2", "en", "2026-12-22T06:00:00Z")],
+    [{ id: "p", at: "2026-12-23T06:00:00Z", corrected: 1, copies: 1, kinds: {}, undone: false, kept: 0 }]);
+  expect(changes.map(({ id, title, isUndone }) => [id, title, isUndone])).toEqual([["p", "1 entry corrected", false], ["u2", "37 cards, 258 printings new", false]]);
+  expect(changes[1]!.parts).toEqual([{ id: "u2", language: "en" }, { id: "u1", language: "de" }]);
+  // Without English news, the language that has some.
+  expect(allChanges([run("u2", "en", "2026-12-22T06:00:00Z", { counts: none }), run("u1", "de", "2026-12-22T06:00:01Z", { counts: { ...none, printings: 4 } })], [])[0]!.title).toBe("4 printings new");
+});
+
+test("a message says what was done", () => {
+  expect([doneText("Add all", 42), doneText("Leave out", 1, "Oracle"), doneText("A-EN1 Super Rare", 1, "Golem")]).toEqual(["Added 42", "Left out: Oracle", "Corrected: Golem"]);
 });
 
 test("a correction says what stood there before", () => {

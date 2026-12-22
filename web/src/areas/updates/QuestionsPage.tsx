@@ -23,7 +23,7 @@ import { useAnswers } from "./useAnswers";
 const FIRST = 8;
 const MORE = 30;
 
-type OnAnswer = (answers: Answers, label: string) => void;
+type OnAnswer = (answers: Answers, label: string, name?: string) => void;
 
 /** What the sources do not agree on. Nothing is changed before somebody has answered. */
 export function Component() {
@@ -91,9 +91,9 @@ function QuestionRow({ question, onAnswer }: { question: Question; onAnswer: OnA
   const { card, name, detail, texts, copies, reason, images, yes, no } = question;
   const [chosen, setChosen] = useState<readonly number[]>(images.length === 1 ? images : []);
   const [comparing, setComparing] = useState(false);
-  const answer = ({ label, send }: Choice, about = `${name}: ${label}`) => (event: MouseEvent<HTMLElement>) => {
+  const answer = ({ label, send }: Choice) => (event: MouseEvent<HTMLElement>) => {
     nextFocus(event.currentTarget);
-    onAnswer(images.length > 0 ? withImages(send, chosen) : send, about);
+    onAnswer(images.length > 0 ? withImages(send, chosen) : send, label, name);
   };
   const buttons = (
     <>

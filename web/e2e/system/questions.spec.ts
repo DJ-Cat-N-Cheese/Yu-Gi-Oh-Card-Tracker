@@ -37,9 +37,9 @@ test("an answer is saved, and Undo asks the question again", async ({ page }) =>
   await shot(page, "questions");
   await press(page, "Add", `${name} 1`);
   await expect(row(page, `${name} 1`)).toHaveCount(0);
-  await expect(page.getByText(`${name} 1: Add`, { exact: true })).toBeVisible();
+  await expect(page.getByText(`Added: ${name} 1`, { exact: true })).toBeVisible();
   await press(page, "Leave out", `${name} 2`);
-  await expect(page.getByText(`${name} 2: Leave out`, { exact: true })).toBeVisible();
+  await expect(page.getByText(`Left out: ${name} 2`, { exact: true })).toBeVisible();
   await undo(page).first().click();
   await expect(row(page, `${name} 2`)).toBeVisible();
   await expect(row(page, `${name} 1`)).toHaveCount(0); // only the last one
@@ -52,7 +52,7 @@ test("artworks are chosen by their pictures, long texts are compared", async ({ 
   await expect(row(page, `${name} 1`).getByRole("button", { name: "Add" })).toBeDisabled();
   await row(page, `${name} 1`).getByRole("button", { name: "Artwork 2" }).click();
   await press(page, "Add", `${name} 1`);
-  await expect(page.getByText(`${name} 1: Add`, { exact: true })).toBeVisible();
+  await expect(page.getByText(`Added: ${name} 1`, { exact: true })).toBeVisible();
   await press(page, "Compare", `${name} 2`);
   const window = page.getByRole("dialog", { name: `${name} 2` });
   await expect(window).toContainText("Fictional text");
@@ -80,7 +80,7 @@ test("on a slow line the question is gone at once, and the next answers wait for
   }
   expect(sent).toEqual([`${name}-0`]);
   gate.resolve();
-  await expect(page.getByText(`${name} 3: Leave out`, { exact: true })).toBeVisible();
+  await expect(page.getByText(`Left out: ${name} 3`, { exact: true })).toBeVisible();
   expect(sent).toEqual([`${name}-0`, `${name}-1`, `${name}-2`]);
   await undo(page).first().click();
   await expect(row(page, `${name} 3`)).toBeVisible();
@@ -99,7 +99,7 @@ test("without a connection the questions come back, and trying again saves the a
   await press(page, "Leave out", name);
   await expect(page.getByRole("alert").getByText(/Trying again is safe/)).toBeVisible();
   await page.getByRole("button", { name: "Try again" }).click();
-  await expect(page.getByText(/: Leave out$/)).toBeVisible();
+  await expect(page.locator(".toast-text").getByText(/^Left out: /)).toBeVisible();
   await expect(row(page, name)).toHaveCount(0);
   await undo(page).first().click();
   await expect(row(page, name)).toBeVisible();
@@ -116,7 +116,7 @@ test("a second device sees the answer, and one that comes late is told so", asyn
   // The news does not reach this page in time.
   await page.route("**/api/v1/updates/catalog/questions?*", (route) => route.abort());
   await press(other, "Leave out", `${name} 2`);
-  await expect(other.getByText(`${name} 2: Leave out`, { exact: true })).toBeVisible();
+  await expect(other.getByText(`Left out: ${name} 2`, { exact: true })).toBeVisible();
   await press(page, "Add", `${name} 2`);
   await expect(page.getByText("Already answered on another device", { exact: true })).toBeVisible();
   await other.context().close();
@@ -124,7 +124,7 @@ test("a second device sees the answer, and one that comes late is told so", asyn
 
 test("one answer for a whole group, and its Undo", async ({ page }) => {
   // Each project has a kind of its own, so that no other test's questions are answered.
-  const [kind, title, none] = { "chromium-390": ["rarity", "Unknown rarity", "Leave out all"], "chromium-1440": ["unlisted", "Printings in doubt", "Keep all"], "webkit-1440": ["renumbered", "New card number", "All are other cards"] }[test.info().project.name] ?? [];
+  const [kind, title, none, said] = { "chromium-390": ["many_changes", "Unusual download", "Leave out all", "Left out 3"], "chromium-1440": ["unlisted", "Printings in doubt", "Keep all", "Kept 3"], "webkit-1440": ["renumbered", "New card number", "All are other cards", "Other cards 3"] }[test.info().project.name] ?? [];
   test.skip(!kind, "one kind for each");
   const name = await ask(page, `${kind},${kind},${kind}`);
   await open(page);
@@ -132,7 +132,21 @@ test("one answer for a whole group, and its Undo", async ({ page }) => {
   await expect(group.getByRole("listitem")).toHaveCount(3);
   await group.getByRole("button", { name: none! }).click();
   await expect(group).toHaveCount(0);
-  await expect(page.getByText(`${none}: 3 questions`, { exact: true })).toBeVisible();
+  await expect(page.getByText(said!, { exact: true })).toBeVisible();
   await undo(page).first().click();
   await expect(group.getByRole("listitem").filter({ hasText: name })).toHaveCount(3);
+});
+
+test("an answer that has to wait for a check says so, and its question is gone", async ({ page }) => {
+  let answered = false;
+  const entry = { id: "own", card_id: 1002, name: "Lantern Oracle", copies: 2, reason: "the list of this set has another rarity", language: null, field: null, current: { set_code: "DS12-EN002", rarity: "Common" }, proposed: null, options: [{ set_code: "DS12-EN002", rarity: "Short Print" }] };
+  await page.route("**/api/v1/updates/catalog/repair", (route) => route.fulfill({ json: { last: null, groups: answered ? [] : [{ topic: "stock", title: "Common or Short Print", copies: 2, entries: [entry] }] } }));
+  await page.route("**/api/v1/updates/catalog/repair/answers", (route) => {
+    answered = true;
+    return route.fulfill({ json: { answered: 1, corrected: 0, waiting: true, undo_id: "ca-1", skipped: [] } });
+  });
+  await open(page);
+  await page.getByRole("region", { name: "Common or Short Print" }).getByRole("button", { name: /^Short Print/ }).click();
+  await expect(page.getByText("Saved. Corrected with the next check", { exact: true })).toBeVisible();
+  await expect(page.getByRole("region", { name: "Common or Short Print" })).toHaveCount(0);
 });

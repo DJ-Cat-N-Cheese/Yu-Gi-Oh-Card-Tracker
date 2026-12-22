@@ -5895,10 +5895,10 @@ export interface components {
             id: string;
             /**
              * Kind
-             * @description rarity: an unknown name, can only be dismissed; unlisted: a printing from one source that is now in doubt, accept removes it; renumbered: accept if it is the same card (field id: current and proposed number); many_changes: a download with far more changes than usual, accept takes it over
+             * @description unlisted: a printing from one source that is now in doubt, accept removes it; renumbered: accept if it is the same card (field id: current and proposed number); many_changes: a download with far more changes than usual, accept takes it over
              * @enum {string}
              */
-            kind: "printing" | "artwork" | "field" | "rarity" | "unlisted" | "renumbered" | "many_changes";
+            kind: "printing" | "artwork" | "field" | "unlisted" | "renumbered" | "many_changes";
             /** Card Id */
             card_id: number;
             /** Name */
@@ -5979,6 +5979,11 @@ export interface components {
             questions: number;
             /** Announced */
             announced: number;
+            /**
+             * Left Out
+             * @description Not taken over by themselves, and no questions: nobody can decide them
+             */
+            left_out: components["schemas"]["LeftOut"][];
             /** @description Last one that changed cards */
             last_update: components["schemas"]["CatalogUpdate"] | null;
             /** Languages */
@@ -7411,6 +7416,11 @@ export interface components {
              * @description Copies without a known price. They are not in `amount`
              */
             unpriced: number;
+            /**
+             * General
+             * @description `amount` contains prices that are known only for a card and not for one of its printings: show it as 'from €8.14', like such a price of a single card
+             */
+            general: boolean;
         };
         /** DeckMoveRequest */
         DeckMoveRequest: {
@@ -8803,6 +8813,25 @@ export interface components {
             result: string | null;
             /** Provisional */
             provisional: boolean;
+        };
+        /**
+         * LeftOut
+         * @description A printing of a source that has something else where the rarity belongs, such as a number.
+         */
+        LeftOut: {
+            /** Card Id */
+            card_id: number;
+            /** Name */
+            name: string;
+            /** Set Code */
+            set_code: string | null;
+            /** Set Name */
+            set_name: string | null;
+            /**
+             * Rarity
+             * @description What stands there
+             */
+            rarity: string | null;
         };
         /** LeftOutOut */
         LeftOutOut: {
@@ -11133,6 +11162,11 @@ export interface components {
             /** Corrected */
             corrected: number;
             /**
+             * Waiting
+             * @description The answer is saved; its entries are corrected with the next check, which comes at once if it can
+             */
+            waiting: boolean;
+            /**
              * Undo Id
              * @description For POST /updates/catalog/answers/{id}/undo
              */
@@ -13018,6 +13052,8 @@ export interface components {
         SyncReport: {
             /** Dry Run */
             dry_run: boolean;
+            /** Finished At */
+            finished_at?: string | null;
             images: components["schemas"]["SyncImages"];
             printings: components["schemas"]["SyncPrintings"];
             /**
@@ -24011,7 +24047,7 @@ export interface operations {
     catalog_questions_api_v1_updates_catalog_questions_get: {
         parameters: {
             query?: {
-                kind?: ("printing" | "artwork" | "field" | "rarity" | "unlisted" | "renumbered" | "many_changes") | null;
+                kind?: ("printing" | "artwork" | "field" | "unlisted" | "renumbered" | "many_changes") | null;
                 offset?: number;
                 limit?: number;
             };

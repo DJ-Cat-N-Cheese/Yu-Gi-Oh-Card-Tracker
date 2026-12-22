@@ -31,7 +31,7 @@ from src.services import catalog_overlay, deck_rules
 from src.services.catalog_base import CatalogGuardError
 from src.services.banlist_service import banlist_service
 from src.services.catalog_edits import AlreadyUndone, EditRefused, edited_parts
-from src.services.sources import Unreadable
+from src.services.sources import Unreadable, reason
 from src.services import card_pictures, catalog_migration, updates
 from src.services.image_sync import MAX_IMAGE_BYTES
 from src.services.remote_picture import TIMEOUT_SECONDS
@@ -508,7 +508,7 @@ async def refresh_database(request: RefreshRequest = Body(RefreshRequest())) -> 
     except CatalogGuardError as exc:
         raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail=str(exc)) from exc
     except Exception as exc:
-        raise HTTPException(status_code=status.HTTP_502_BAD_GATEWAY, detail=f"Refresh failed: {exc}") from exc
+        raise HTTPException(status_code=status.HTTP_502_BAD_GATEWAY, detail=f"Refresh failed: {reason(exc)}") from exc
     cards, variants = await ygo_service.get_database_counts(request.language)
     return RefreshResponse(language=request.language, cards=cards, variants=variants)
 
@@ -918,7 +918,7 @@ async def refresh_banlists() -> List[str]:
     try:
         await banlist_service.fetch_default_banlists()
     except Exception as exc:
-        raise HTTPException(status_code=status.HTTP_502_BAD_GATEWAY, detail=f"Refresh failed: {exc}") from exc
+        raise HTTPException(status_code=status.HTTP_502_BAD_GATEWAY, detail=f"Refresh failed: {reason(exc)}") from exc
     if banlist_service.problems:
         raise HTTPException(status_code=status.HTTP_502_BAD_GATEWAY,
                             detail=f"Not everything was refreshed: {'; '.join(banlist_service.problems)}")

@@ -10,6 +10,7 @@ from typing import Any, Dict
 
 from src.core import live
 from src.core.persistence import persistence
+from src.services.banlist_service import banlist_service
 from src.services.catalog_updates import CatalogUpdates
 from src.services.collection_values import CollectionTotals
 from src.services.market_products import MarketProducts
@@ -72,4 +73,4 @@ value_job = ValueJob(price_book, collection_totals, _catalog)
 catalog_updates = CatalogUpdates(source_client)
 price_thinning = PriceThinning(price_book.series)
 update_scheduler = UpdateScheduler([*PriceCollection(source_client, price_archive).jobs(),
-                                    *MarketProducts(source_client).jobs(), *catalog_updates.jobs(), *value_job.jobs(), *price_thinning.jobs()], listener=_tell_jobs)
+                                    *MarketProducts(source_client).jobs(), *catalog_updates.jobs(), *banlist_service.jobs(), *value_job.jobs(), *price_thinning.jobs()], listener=_tell_jobs)

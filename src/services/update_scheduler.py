@@ -22,7 +22,7 @@ from src.core.audit import audit
 from src.core.file_locks import lock_for
 from src.services.offload import io_bound
 from src.services.update_lock import UpdateLock
-from src.services.sources import SOURCES, SourceError, SourceStore, UpdateSettings, iso, now, parse_iso, read_json, write_json
+from src.services.sources import SOURCES, SourceError, SourceStore, UpdateSettings, iso, now, parse_iso, read_json, reason, write_json
 
 logger = logging.getLogger(__name__)
 
@@ -194,7 +194,7 @@ class UpdateScheduler:
             if isinstance(exc, SourceError) and exc.retry_at:
                 retry = exc.retry_at  # the source layer already backs off
             logger.warning("Automatic update %s failed: %s", job.key, exc, exc_info=not isinstance(exc, SourceError))
-            return {"last_error": str(exc)[:500] or type(exc).__name__, "retry_at": iso(retry), "failures": failures}
+            return {"last_error": reason(exc), "retry_at": iso(retry), "failures": failures}
 
     def _next_try(self, entry: Dict[str, Any]) -> Tuple[int, datetime]:
         failures = int(entry.get("failures") or 0) + 1

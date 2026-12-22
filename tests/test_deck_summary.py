@@ -240,7 +240,8 @@ def test_owned_and_missing_with_prices():
     result = summarize(deck, owned_map={1: 1, 2: 5}, prices=prices, with_cards=True)
     assert result["owned"] == {"needed": 6, "owned": 3, "missing": 3, "share": 0.5}
     assert {entry["card_id"]: entry["quantity"] for entry in result["missing"]} == {1: 2, 4: 1}
-    assert result["missing_cost"] == {"amount": "8.00", "currency": "EUR", "unpriced": 1}  # the cheaper printing, twice
+    assert result["missing_cost"] == {"amount": "8.00", "currency": "EUR", "unpriced": 1, "general": False}  # the cheaper printing, twice
+    assert result["value"]["general"]  # card 2 has only a price of the card: "from"
     lines = {entry["card_id"]: entry for entry in result["cards"]}
     assert lines[2]["owned"] == 5 and lines[2]["missing"] == 0
     assert lines[2]["price"] == {"amount": "0.10", "currency": "EUR", "exact": False, "state": "card"}
@@ -251,7 +252,7 @@ def test_an_unknown_price_is_unknown_and_nothing_missing_costs_nothing():
     prices = deck_summary.Prices(ShownPrices(Pricing({})), CATALOG)
     assert summarize(Deck(main=[1]), owned_map={}, prices=prices)["missing_cost"]["amount"] is None
     assert summarize(Deck(main=[1]), owned_map={1: 1}, prices=prices)["missing_cost"] == {
-        "amount": "0.00", "currency": "EUR", "unpriced": 0}
+        "amount": "0.00", "currency": "EUR", "unpriced": 0, "general": False}
 
 
 @pytest.mark.parametrize("deck, text", [
@@ -291,7 +292,7 @@ def test_the_list_with_and_without_summary(decks):
     listed = decks.get("/api/v1/decks", params={"summary": True, "collection": "mine.json", "banlist": "TCG", "sort": "name"}).json()
     dragons = listed[0]["summary"]
     assert listed[0]["owned_count"] == dragons["owned"]["owned"] == 1  # both ways count alike
-    assert dragons["missing_cost"] == {"amount": "2.00", "currency": "EUR", "unpriced": 1}
+    assert dragons["missing_cost"] == {"amount": "2.00", "currency": "EUR", "unpriced": 1, "general": False}
     assert dragons["legality"]["banlist"] == "TCG_2026-10-19" and dragons["legality"]["state"] == "not_legal"
     assert dragons["cards"] is None and dragons["card_ids"] == [1, 2]
 
@@ -365,7 +366,7 @@ def test_the_summary_of_a_deck_saved_and_unsaved(decks):
     query = {"collection": "mine.json", "banlist": "Genesys"}
     saved = decks.get("/api/v1/decks/Dragons/summary", params=query).json()
     assert saved["legality"]["genesys"] == {"points": 60, "limit": 100} and saved["cards"][0]["points"] == 30
-    assert saved["value"] == {"amount": "4.00", "currency": "EUR", "unpriced": 1}
+    assert saved["value"] == {"amount": "4.00", "currency": "EUR", "unpriced": 1, "general": False}
     before = len(history())
     unsaved = decks.post("/api/v1/decks/summary", json={"main": [1, 1001, 2], **query}).json()
     assert unsaved == saved and len(history()) == before

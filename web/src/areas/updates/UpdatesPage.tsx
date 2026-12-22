@@ -6,8 +6,9 @@ import { useState } from "react";
 import { api, take } from "../../api/client";
 import { messageOf } from "../../api/errors";
 import { useChange } from "../../data/change";
+import { isRunning, jobsQuery } from "../../data/jobs";
 import { useUndoEntry } from "../../data/lastUndo";
-import { dayNumber, today } from "../../data/money";
+import { dayNumber, longDate, today } from "../../data/money";
 import { Button, ButtonLink } from "../../ui/Button";
 import { Switch } from "../../ui/Field";
 import { counted } from "../../ui/Figures";
@@ -21,15 +22,16 @@ import { Page } from "../../ui/Page";
 import { List, Row } from "../../ui/Row";
 import { say } from "../../ui/say";
 import { ByHand } from "./ByHand";
-import { catalogQuery, QUESTIONS, questionsQuery, repairQuery, statusQuery, type UpdateJob, type UpdateStatus } from "./data";
+import { allChanges, ONLY_PRICES } from "./changes";
+import { LOOK_FOR_PICTURES, picturesQuery, QUESTIONS, questionsQuery, repairQuery, runsQuery, scansQuery, statusQuery, type UpdateJob, type UpdateStatus } from "./data";
 import { PriceSpace } from "./PriceSpace";
 import { WhatChanged } from "./WhatChanged";
-import { everyWords, whenShort } from "./words";
+import { everyWords, sentence, whenShort } from "./words";
 
 /** Short names; a job that is newer than this page has the server's. */
 const TITLES: Record<string, string> = {
   set_lists: "Set lists", catalog: "Cards and printings", prices_cardmarket: "Prices, Cardmarket", exchange_rates: "Exchange rates",
-  prices_tcgplayer: "Prices, TCGplayer", products_tcgplayer: "Products, TCGplayer", thin_prices: "Old price files", values: "Values",
+  prices_tcgplayer: "Prices, TCGplayer", products_tcgplayer: "Products, TCGplayer", thin_prices: "Old price files", values: "Values", ban_lists: "Ban lists",
 };
 
 export function Component() {
@@ -66,7 +68,7 @@ function Loaded({ status, onRun }: { status: UpdateStatus; onRun: (key: string) 
       <div className="updates">
         <section aria-labelledby="kept-current">
           <h2 id="kept-current">Kept current</h2>
-          <List label="Kept current">{status.jobs.filter(({ key, state }) => key !== "thin_prices" || state !== "off").map((job) => <JobRow key={job.key} job={job} onRun={onRun} />)}</List>
+          <List label="Kept current">{status.jobs.filter(({ key, state }) => key !== "thin_prices" || state !== "off").map((job) => <JobRow key={job.key} job={job} onRun={onRun} />)}<PicturesRow /><OldScansRow /></List>
         </section>
         <section aria-labelledby="sources">
           <h2 id="sources">Sources</h2>
@@ -104,7 +106,7 @@ function Questions() {
 }
 
 function JobRow({ job, onRun }: { job: UpdateJob; onRun: (key: string) => void }) {
-  const { key, state, last_success, last_error, progress } = job;
+  const { key, state, last_success, last_error, progress, retry_at, result } = job;
   const title = TITLES[key] ?? job.title;
   const isBusy = state === "running" || state === "queued";
   const lamp = isBusy ? "busy" : state === "off" ? "off" : last_error ? "warn" : last_success ? "good" : "off";
@@ -112,19 +114,58 @@ function JobRow({ job, onRun }: { job: UpdateJob; onRun: (key: string) => void }
     <Row
       before={<span className={`updates-lamp updates-lamp--${lamp}`} aria-hidden="true" />}
       title={title}
-      detail={state === "running" ? progress || "Running" : state === "queued" ? "Next" : state === "off" ? "Off" : last_error ?? (key === "catalog" ? <NewCards /> : everyWords(job.every_hours))}
+      detail={state === "running" ? progress || "Running" : state === "queued" ? "Next" : state === "off" ? "Off" : last_error ? `${last_error}${retry_at ? `. Next try: ${whenShort(retry_at)}` : ""}` : key === "catalog" ? <NewCards /> : key === "ban_lists" && typeof result?.TCG === "string" ? `TCG from ${longDate(result.TCG)}` : everyWords(job.every_hours)}
       figure={<span data-tip={last_success ? "Last time" : undefined}>{last_success ? whenShort(last_success) : "not yet"}</span>}
       actions={state !== "off" && !isBusy && <MenuButton small label={`More for ${title}`} entries={[{ label: "Check now", icon: "refresh", onSelect: () => onRun(key) }]} />}
     />
   );
 }
 
+/** The same numbers as under "What changed". */
 function NewCards() {
-  const last = useQuery(catalogQuery).data?.last_update;
-  if (!last || last.undone) return "daily";
-  const { cards, printings } = last.counts;
-  const news = [cards > 0 && counted(cards, "card"), printings > 0 && counted(printings, "printing")].filter(Boolean).join(", ");
-  return news ? `${news} new, ${whenShort(last.at)}` : "daily";
+  const runs = useQuery(runsQuery).data;
+  const last = runs && allChanges(runs, [])[0];
+  return last && !last.isUndone && last.title !== ONLY_PRICES ? `${last.title}, ${whenShort(last.at)}` : "daily";
+}
+
+function PicturesRow() {
+  const job = useQuery(jobsQuery).data?.jobs.find(({ kind }) => kind === "image_sync");
+  const { data } = useQuery(picturesQuery(job?.ended_at));
+  const start = useChange({ ...LOOK_FOR_PICTURES, onNotSaved: ({ text }) => say(text, { bad: true }) });
+  const isBusy = start.busy || (job !== undefined && isRunning(job));
+  const report = data?.report;
+  const missing = report ? report.images.files_to_fetch - (report.dry_run ? 0 : (job?.counts.downloaded ?? 0)) : 0;
+  const words = isBusy ? [job?.step, job?.total && `${job.done.toLocaleString("en-US")} of ${job.total.toLocaleString("en-US")}`].filter(Boolean).join(", ") || "Running"
+    : job?.state === "failed" ? job.error : report ? (missing > 0 ? `${counted(missing, "picture")} missing` : "All here") : "On demand";
+  return (
+    <Row
+      before={<span className={`updates-lamp updates-lamp--${isBusy ? "busy" : job?.state === "failed" ? "warn" : report ? "good" : "off"}`} aria-hidden="true" />}
+      title="Card pictures"
+      detail={words}
+      figure={report?.finished_at ? whenShort(report.finished_at) : "not yet"}
+      actions={!isBusy && <MenuButton small label="More for Card pictures" entries={[
+        { label: "Check now", icon: "refresh", onSelect: () => start.run({ dry_run: true, high_res: true }) },
+        { label: "Download missing", icon: "download", onSelect: () => start.run({ dry_run: false, high_res: true }) },
+      ]} />}
+    />
+  );
+}
+
+/** Scans that were made before a scan belonged to a printing. They are matched once, by themselves. */
+function OldScansRow() {
+  const job = useQuery(jobsQuery).data?.jobs.find(({ kind }) => kind === "scan_match");
+  const { data } = useQuery(scansQuery(job?.ended_at));
+  const isBusy = job !== undefined && isRunning(job);
+  const words = isBusy && job.total ? `${job.done.toLocaleString("en-US")} of ${job.total.toLocaleString("en-US")}` : isBusy ? "Running" : job?.state === "failed" ? job.error
+    : !data ? "" : data.all === 0 ? "None" : data.open === 0 ? "All matched to their printing" : `${data.open.toLocaleString("en-US")} of ${data.all.toLocaleString("en-US")} without a printing`;
+  return (
+    <Row
+      before={<span className={`updates-lamp updates-lamp--${isBusy ? "busy" : job?.state === "failed" ? "warn" : data && data.open > 0 ? "warn" : data?.all ? "good" : "off"}`} aria-hidden="true" />}
+      title="Old scans"
+      detail={words}
+      figure={job?.ended_at ? whenShort(job.ended_at) : undefined}
+    />
+  );
 }
 
 function SourceRow({ source }: { source: UpdateStatus["sources"][number] }) {
@@ -134,7 +175,7 @@ function SourceRow({ source }: { source: UpdateStatus["sources"][number] }) {
     <Row
       before={<span className={`updates-lamp updates-lamp--${!on ? "off" : last_error ? "warn" : last_success ? "good" : "off"}`} aria-hidden="true" />}
       title={title}
-      detail={!on ? "Off" : last_error ? last_error : smaller && smaller.length > 0 ? `${smaller[0]!.name} is smaller than usual, so the old one stays for now` : note}
+      detail={!on ? "Off" : last_error ? sentence(last_error) : smaller && smaller.length > 0 ? `${smaller[0]!.name} is smaller than usual, so the old one stays for now` : note}
       figure={last_success ? (old === 0 ? "today" : whenShort(last_success)) : "not yet"}
     />
   );

@@ -1,15 +1,19 @@
 """An answer about the card database can be taken back: its question is open again, and nothing else changed."""
 
+import copy
+
 import pytest
 
+from src.api.routes_updates import Answer
+from src.core.models import CollectionVariant
 from src.services import catalog_answers
 from src.services.catalog_repair import RepairRefused
 from src.services.sources import Unreadable
 from tests.test_catalog_auto import _add, _changed, _codes, _marks, _restore_rows, _rows, _view, env  # noqa: F401 (fixtures)
 from tests.test_catalog_auto import UPSTREAM, _card
-from tests.test_catalog_base import _base, run
+from tests.test_catalog_base import _base, _normal, run
 from tests.test_catalog_job import api  # noqa: F401 (fixtures)
-from tests.test_catalog_repair import _faulty, world  # noqa: F401 (fixtures)
+from tests.test_catalog_repair import _faulty, _lists, _regions, _stack, world  # noqa: F401 (fixtures)
 
 
 def _answer(api, decision, *questions, **more):  # noqa: F811
@@ -133,7 +137,7 @@ def test_an_answer_that_was_saved_before_a_failure_is_not_called_unsaved(world, 
     async def broken(*_, **__):
         raise Unreadable("a record is damaged")
 
-    monkeypatch.setattr(world.repair, "run", broken)
+    monkeypatch.setattr(world.repair, "_run", broken)
     with pytest.raises(Unreadable, match="Your answer is saved.*a record is damaged"):
         run(world.updates.answers.about_repair([{"topic": "stock", "decision": "fix"}]))
     assert saved  # the server then does not say "nothing saved"
@@ -147,3 +151,116 @@ def test_a_correction_undone_on_its_own_page_first(world):  # noqa: F811
     assert run(world.updates.answers.undo(done["undo_id"]))["kept"] == 0 and "stock" in world.topics()
     with pytest.raises(RepairRefused):
         run(world.updates.answers.undo(done["undo_id"]))
+
+
+def _two_faults(world):  # noqa: F811
+    """Two kinds of fault that only the owner can decide."""
+    _lists(world, *_regions((50, 51), ("Short Print",)), *_regions((52,), ("Rare", "Ultra Rare")))
+    world.own(*[_stack(f"GAM-DE05{n}", "Common", 1) for n in (0, 1)], _stack("GAM-DE052", "New", 1))
+    world.go()
+
+
+FIRST, SECOND = [{"topic": "stock", "decision": "fix"}], [{"topic": "no_rarity", "decision": "fix", "choice": 1}]
+
+
+def test_undo_takes_back_only_its_own_answer_not_one_that_was_waiting(world):  # noqa: F811
+    _two_faults(world)
+    answers = world.updates.answers
+    with world.repair._busy:  # the catalog is being checked
+        first = run(answers.about_repair(FIRST))
+    assert (first["answered"], first["corrected"], first["waiting"]) == (2, 0, True)
+    assert list(world.topics()) == ["no_rarity"]  # gone at once, and it stays gone
+    second = run(answers.about_repair(SECOND))
+    assert (second["corrected"], second["waiting"], world.topics()) == (1, False, {})
+    run(answers.undo(second["undo_id"]))
+    assert world.owned() == {("GAM-DE050", "Short Print", 1), ("GAM-DE051", "Short Print", 1), ("GAM-DE052", "New", 1)}
+    assert list(world.topics()) == ["no_rarity"]
+    run(answers.undo(first["undo_id"]))  # and this one on its own as well
+    assert {rarity for _, rarity, _ in world.owned()} == {"Common", "New"} and set(world.topics()) == {"stock", "no_rarity"}
+
+
+def test_undo_leaves_what_the_same_check_found_by_itself(world):  # noqa: F811
+    _two_faults(world)
+    collection = world.persistence.load_collection("Main.json")
+    collection.cards[0].variants.append(CollectionVariant(**_stack("GAM-G050", "Short Print")[1]))  # a new fault that is certain
+    world.persistence.save_collection(collection, "Main.json")
+    done = run(world.updates.answers.about_repair(SECOND))
+    assert ("GAM-DE050", "Short Print", 1) in world.owned() and done["corrected"] == 1
+    run(world.updates.answers.undo(done["undo_id"]))
+    assert ("GAM-DE050", "Short Print", 1) in world.owned() and ("GAM-DE052", "New", 1) in world.owned()
+
+
+def test_an_answer_that_waited_cannot_go_back_alone_if_the_next_check_corrected_more(world):  # noqa: F811
+    _two_faults(world)
+    with world.repair._busy:
+        first, second = (run(world.updates.answers.about_repair(answer)) for answer in (FIRST, SECOND))
+    world.go()
+    with pytest.raises(RepairRefused, match="together with others"):
+        run(world.updates.answers.undo(first["undo_id"]))
+    assert second["waiting"] and ("GAM-DE050", "Short Print", 1) in world.owned()
+
+
+def _state(env):  # noqa: F811
+    cards = [_normal({c.id: c.model_dump(mode="json", by_alias=True) for c in run(env.service.load_card_database(lang))}) for lang in ("en", "de")]
+    return [env.service.overlay.load()["languages"], cards, sorted(env.updates.store.review()["items"], key=str)]
+
+
+def _killed(monkeypatch, where, step, call, after=0):
+    """The app dies at the ``after``th call of a step, before it does anything."""
+    real, calls = getattr(where, step), []
+
+    def stop(*args, **more):
+        calls.append(1)
+        if len(calls) > after:
+            raise KeyboardInterrupt
+        return real(*args, **more)
+
+    with monkeypatch.context() as broken:
+        broken.setattr(where, step, stop)
+        with pytest.raises(KeyboardInterrupt):
+            call()
+
+
+@pytest.mark.parametrize("step", ["repair.decide", "repair._run", "repair._write", "repair._finish", "answers._finish"])
+def test_a_killed_correction_that_is_done_again_goes_back_completely(world, monkeypatch, step):  # noqa: F811
+    _two_faults(world)
+    before, topics, answers = world.owned(), world.topics(), world.updates.answers
+    part, name = step.split(".")
+    after = {"_run": 1}.get(name, 0)
+    _killed(monkeypatch, getattr(world.updates, part), name, lambda: run(answers.about_repair(FIRST)), after)
+    done = run(answers.about_repair(FIRST))
+    assert done["answered"] == 2 and "stock" not in world.topics() and ("GAM-DE050", "Short Print", 1) in world.owned()
+    run(answers.undo(done["undo_id"]))
+    assert world.owned() == before and world.topics() == topics
+
+
+@pytest.fixture
+def both(api):  # noqa: F811
+    """The same two questions in the English and the German database."""
+    env, cards = api.env, _changed(c2=_add("Undated", "UND-EN001", "Common"), c3=_add("Undated", "UND-EN003", "Common"))  # noqa: F811
+    env.web.cards["de"] = copy.deepcopy(UPSTREAM)
+    run(env.service.fetch_card_database("de"))
+    env.web.cards["de"] = copy.deepcopy(cards)
+    env.go(cards)
+    assert [q["languages"] for q in env.updates.questions()] == [["en", "de"]] * 2
+    return api
+
+
+@pytest.mark.parametrize("step,after", [("service.apply_reviewed_update", 0), ("service.apply_reviewed_update", 1), ("service.save_card_database", 0),
+                                        ("service.save_card_database", 1), ("store.decide", 0), ("store.decide", 1), ("answers._finish", 0)])
+@pytest.mark.parametrize("decision", ["accept", "dismiss"])
+def test_an_answer_killed_between_the_languages_leaves_nothing_and_can_be_done_again(both, monkeypatch, step, after, decision):
+    env, api = both.env, both  # noqa: F811
+    part, name = step.split(".")
+    if decision == "dismiss" and (part == "service" or after):
+        pytest.skip("one write")
+    questions = env.updates.questions()
+    before = _state(env)
+    answers = [Answer(id=q["id"], decision=decision) for q in questions]
+    _killed(monkeypatch, getattr(env.updates, part), name, lambda: run(env.updates.answers.about_updates(answers)), after)
+    assert api.get("/api/v1/updates/catalog/questions").json()["total"] == len(questions)
+
+    assert _state(env) == before  # not half of it
+    done = _answer(api, decision, *questions)
+    assert done["answered"] == len(questions) and _state(env) != before
+    assert _back(api, done).json()["kept"] == 0 and _state(env) == before

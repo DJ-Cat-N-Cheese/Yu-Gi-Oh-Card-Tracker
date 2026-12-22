@@ -219,14 +219,14 @@ class CatalogUpdateDetail(CatalogUpdate):
     changes: List[CatalogChange]
 
 
-QuestionKind = Literal["printing", "artwork", "field", "rarity", "unlisted", "renumbered", "many_changes"]
+QuestionKind = Literal["printing", "artwork", "field", "unlisted", "renumbered", "many_changes"]
 
 
 class CatalogQuestion(BaseModel):
     """Something the sources disagree on or do not say. Nothing was changed; the answer becomes a local edit."""
 
     id: str
-    kind: QuestionKind = Field(description="rarity: an unknown name, can only be dismissed; unlisted: a printing from one source "
+    kind: QuestionKind = Field(description="unlisted: a printing from one source "
                                            "that is now in doubt, accept removes it; renumbered: accept if it is the same card (field id: "
                                            "current and proposed number); many_changes: a download with far more changes than usual, "
                                            "accept takes it over")
@@ -273,10 +273,21 @@ class Announced(BaseModel):
     released: Optional[str] = Field(description="null: date unknown")
 
 
+class LeftOut(BaseModel):
+    """A printing of a source that has something else where the rarity belongs, such as a number."""
+
+    card_id: int
+    name: str
+    set_code: Optional[str]
+    set_name: Optional[str]
+    rarity: Optional[str] = Field(description="What stands there")
+
+
 class CatalogStatus(BaseModel):
     on: bool
     questions: int
     announced: int
+    left_out: List[LeftOut] = Field(description="Not taken over by themselves, and no questions: nobody can decide them")
     last_update: Optional[CatalogUpdate] = Field(description="Last one that changed cards")
     languages: List[str]
 
@@ -390,6 +401,7 @@ class RepairAnswersIn(BaseModel):
 class RepairAnswered(BaseModel):
     answered: int
     corrected: int
+    waiting: bool = Field(description="The answer is saved; its entries are corrected with the next check, which comes at once if it can")
     undo_id: Optional[str] = Field(description="For POST /updates/catalog/answers/{id}/undo")
     skipped: List[SkippedAnswer] = Field(description="Still open, with the reason")
 
@@ -426,7 +438,17 @@ async def _catalog(work: Any, *args: Any) -> Any:
     except AlreadyTakenBack as exc:
         raise ApiError(409, str(exc), "already_undone") from exc
     except (UpdateRefused, RepairRefused, CatalogGuardError, OverlayError) as exc:
-        raise conflict(str(exc)) from exc
+        raise conflict(_sentence(exc)) from exc
+
+
+def _sentence(exc: Exception) -> str:
+    text = str(exc)
+    return text[:1].upper() + text[1:]
+
+
+def _check_again() -> None:
+    with contextlib.suppress(LookupError, ValueError, UpdatesOff):  # else the next daily run does it
+        updates.update_scheduler.run_now(["catalog"])
 
 
 @router.get("/updates/catalog", response_model=CatalogStatus)
@@ -435,7 +457,7 @@ async def catalog_update_status() -> Any:
 
     def read() -> Dict[str, Any]:
         return {"on": updates.update_scheduler.settings.get()["catalog"], "questions": len(catalog.questions()),
-                "announced": len(catalog.store.announced()), "last_update": next(reversed(catalog.updates()), None),
+                "announced": len(catalog.store.announced()), "left_out": catalog.store.left_out(), "last_update": next(reversed(catalog.updates()), None),
                 "languages": catalog.service.database_languages()}
 
     return await _catalog(read)
@@ -458,8 +480,7 @@ async def answer_catalog_questions(body: AnswersIn) -> Any:
     catalog = updates.catalog_updates
     done = await _change(catalog.answers.about_updates, body.answers)
     if done.pop("run_again"):
-        with contextlib.suppress(LookupError, ValueError, UpdatesOff):  # else the next daily run does it
-            updates.update_scheduler.run_now(["catalog"])
+        _check_again()
     return {**done, "open": len(await _catalog(catalog.questions))}
 
 
@@ -509,7 +530,10 @@ async def catalog_repair_status() -> Any:
 
 @router.post("/updates/catalog/repair/answers", response_model=RepairAnswered, dependencies=ADMIN)
 async def answer_catalog_repair(body: RepairAnswersIn) -> Any:
-    return await _change(updates.catalog_updates.answers.about_repair, [a.model_dump() for a in body.answers])
+    done = await _change(updates.catalog_updates.answers.about_repair, [a.model_dump() for a in body.answers])
+    if done["waiting"]:
+        _check_again()
+    return done
 
 
 @router.get("/updates/catalog/repairs", response_model=List[RepairResult])

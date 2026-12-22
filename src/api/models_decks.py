@@ -17,6 +17,8 @@ class DeckMoney(BaseModel):
     amount: Optional[str] = Field(..., description="Decimal text; null: no price is known at all")
     currency: str
     unpriced: int = Field(..., description="Copies without a known price. They are not in `amount`")
+    general: bool = Field(..., description="`amount` contains prices that are known only for a card and not for one of its "
+                                           "printings: show it as 'from €8.14', like such a price of a single card")
 
 
 class CardPrice(BaseModel):

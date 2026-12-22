@@ -33,7 +33,7 @@ import uuid
 from collections import Counter, defaultdict
 from contextlib import contextmanager
 from dataclasses import dataclass, field
-from typing import Any, Callable, Dict, Iterable, Iterator, List, Mapping, Optional, Set, Tuple
+from typing import Any, Callable, Dict, FrozenSet, Iterable, Iterator, List, Mapping, Optional, Set, Tuple
 
 from src.core import rarities
 from src.core.audit import audit
@@ -66,6 +66,7 @@ NOT_REFERENCES = {"db", "catalog", "catalog_update", "sources", "collections", "
                   "backups", "operations", "sets", "banlists", "flags", "image_cache", "img",
                   "ledger"}
 _ID = re.compile(rb"\b(?:[0-9a-f]{32}|[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})\b")
+NOT_COUNTED = {"id", "missing", "confirmed"}  # inner ids and additions: nothing that people see as a correction
 UNTIL = "The undo works until one of the corrected cards is changed"
 
 
@@ -517,8 +518,9 @@ class CatalogRepair:
             found.update(m.decode() for m in _ID.findall(json.dumps(record).encode()))
         return found
 
-    def _look(self, check: Check) -> Findings:
-        lists, decided = Lists(self.store), self.store.review()["decided"]
+    def _look(self, without: FrozenSet[str], check: Check) -> Findings:
+        lists = Lists(self.store)
+        decided = {key: value for key, value in self.store.review()["decided"].items() if key not in without}
         loaded = {f: self.collections.load_collection(f) for f in sorted(self.collections.list_collections())}
         uses: Dict[Key, Use] = defaultdict(Use)
         for collection in loaded.values():
@@ -622,22 +624,27 @@ class CatalogRepair:
         finally:
             self._busy.release()
 
-    async def _run(self, languages: List[str], progress: Callable[[str], None]) -> Dict[str, Any]:
+    async def _run(self, languages: List[str], progress: Callable[[str], None] = lambda _: None,
+                   begun: Optional[Callable[[str], None]] = None, without: Iterable[str] = ()) -> Dict[str, Any]:
+        """``begun`` hears the id of the correction before its first write. ``without``: decisions that do not count yet."""
         await io_bound(self._settle_all)
         state = await io_bound(self.state)
         stamp = await io_bound(self._stamp, languages)
         if state.get("stamp") == stamp:
-            return {"corrected": 0, "questions": len(self.groups(state))}
+            return {"corrected": 0, "questions": len(self.open_groups(state))}
         progress("checking existing entries")
-        found = await stoppable(self._look)
+        found = await stoppable(self._look, frozenset(without))
         upstream = {lang: await io_bound(self._upstream, lang) for lang in languages}
         records, all_asked = await self._ask(languages, upstream)
         record = {"id": str(uuid.uuid4()), "at": iso(now()), "order": time.time_ns(), "state": "started", "files": {}, "changes": [],
                   "languages": []}
         questions = list(found.questions)
         problems: List[str] = []
+        if begun:
+            await io_bound(begun, record["id"])
         async with self.updates.whole(RepairRefused):
-            await self._apply(languages, progress, found, upstream, records, all_asked, record, questions, problems, state, stamp)
+            await self._apply(languages, progress, found, upstream, records, all_asked, record, questions, problems, state,
+                              None if without else stamp)
         if problems:
             raise RepairRefused("; ".join(problems))
         done = {"corrected": self.count(record["changes"]), "questions": len({q["topic"] for q in questions})}
@@ -722,7 +729,7 @@ class CatalogRepair:
     @staticmethod
     def count(changes: Iterable[Mapping[str, Any]]) -> int:
         """Corrected entries as people count them: once for all languages and copies, without inner ids and additions."""
-        return len({c["id"] for c in changes if c["kind"] not in ("id", "missing", "confirmed")})
+        return len({c["id"] for c in changes if c["kind"] not in NOT_COUNTED})
 
     def _finish(self, record: Dict[str, Any], questions: List[Dict[str, Any]], state: Dict[str, Any],
                 stamp: Optional[Dict[str, Optional[str]]]) -> None:
@@ -939,18 +946,24 @@ class CatalogRepair:
                         "entries": sorted(entries, key=lambda q: (-q["copies"], q["name"], q["id"]))} for topic, entries in found.items()),
                       key=lambda g: (-g["copies"], g["topic"]))
 
+    def open_groups(self, state: Mapping[str, Any]) -> List[Dict[str, Any]]:
+        """Without what is decided already and waits for the next check."""
+        decided = self.store.review()["decided"]
+        return self.groups({"questions": [q for q in state.get("questions") or () if q["id"] not in decided]})
+
     def status(self) -> Dict[str, Any]:
         state = self.state()
-        return {"last": state.get("last"), "groups": self.groups(state)}
+        return {"last": state.get("last"), "groups": self.open_groups(state)}
 
-    async def answer(self, answers: Iterable[Mapping[str, Any]]) -> Dict[str, Any]:
-        """``fix`` or ``keep`` a whole topic or single entries. An entry with several options needs a ``choice``."""
-        state = await io_bound(self.state)
+    def chosen(self, answers: Iterable[Mapping[str, Any]]) -> Tuple[Dict[str, Dict[str, Any]], List[Dict[str, Any]], List[Dict[str, Any]]]:
+        """What the answers decide, what they cannot, and the questions that are decided. ``fix`` or ``keep`` a whole
+        topic or single entries; an entry with several options needs a ``choice``."""
+        questions = [q for group in self.open_groups(self.state()) for q in group["entries"]]
         decisions: Dict[str, Dict[str, Any]] = {}
         skipped = []
         for answer in answers:
             ids = set(answer.get("ids") or ())
-            for question in state.get("questions") or ():
+            for question in questions:
                 if question["topic"] != answer["topic"] or ids and question["id"] not in ids:
                     continue
                 options, choice = question["options"], answer.get("choice")
@@ -963,15 +976,39 @@ class CatalogRepair:
                     decisions[question["id"]] = {"decision": "applied", "to": [chosen["set_code"], chosen["rarity"]]}
                 else:
                     skipped.append({"id": question["id"], "reason": "choose one of the options"})
-        if decisions:
+        return decisions, skipped, [q for q in questions if q["id"] in decisions]
+
+    async def carry_out(self, decisions: Mapping[str, Mapping[str, Any]], begun: Optional[Callable[[str], None]] = None,
+                        again: bool = False) -> Dict[str, Any]:
+        """Save the decisions and correct what they are about, as a correction of its own: whatever else waits is done
+        before it, so that an undo of this one takes back nothing else. ``waiting``: the next check corrects it.
+        ``again``: an earlier try may have saved the decisions."""
+        if not any(d["decision"] == "applied" for d in decisions.values()):
             await io_bound(self.decide, decisions)
-        done = {"corrected": 0}
-        if decisions:
+            return {"corrected": 0, "waiting": False}
+        try:
+            if not self._busy.acquire(blocking=False):
+                raise RepairRefused("the catalog is being checked at the moment")
             try:
-                done = await self.run(self.service.database_languages())
-            except RepairRefused as exc:
-                logger.info("The answers are saved and applied with the next update: %s", exc)
-        return {"answered": len(decisions), "corrected": done["corrected"], "skipped": skipped, "repair": done.get("repair")}
+                with without_collector():
+                    languages = [lang for lang in self.service.database_languages() if await io_bound(self.service._is_migrated, lang)]
+                    await self._run(languages, without=decisions if again else ())
+                    await io_bound(self.decide, decisions)
+                    return {"corrected": (await self._run(languages, begun=begun))["corrected"], "waiting": False}
+            finally:
+                self._busy.release()
+        except Exception as exc:
+            await io_bound(self.decide, decisions)  # the answer counts in any case
+            if not isinstance(exc, RepairRefused):
+                raise
+            logger.info("The answers are saved and applied with the next check: %s", exc)
+            return {"corrected": 0, "waiting": True}
+
+    async def answer(self, answers: Iterable[Mapping[str, Any]]) -> Dict[str, Any]:
+        """:meth:`chosen` and :meth:`carry_out` in one; without a way back (:class:`CatalogAnswers` has it)."""
+        decisions, skipped, questions = await io_bound(self.chosen, answers)
+        done = await self.carry_out(decisions) if decisions else {"corrected": 0, "waiting": False}
+        return {"answered": len(questions), "skipped": skipped, **done}
 
     def ask_again(self, questions: Iterable[Mapping[str, Any]]) -> None:
         """After an answer was taken back. The next run looks at everything again."""
@@ -1008,7 +1045,13 @@ class CatalogRepair:
         for change in record["changes"]:
             if change["kind"] != "id":
                 seen.setdefault((change["kind"], change["id"], change.get("collection")), {**change, "before": change["from"], "after": change["to"]})
-        return {**self._listed(record), "changes": sorted(seen.values(), key=lambda c: (c["kind"] != "owned", c["kind"], c["name"] or ""))}
+        mine = {card.card_id for name in self.collections.list_collections() for card in self.collections.load_collection(name).cards}
+
+        def place(change: Mapping[str, Any]) -> Tuple[Any, ...]:
+            """What concerns the owner first; a local copy without any difference last."""
+            return change["kind"] != "owned", change["card_id"] not in mine, change["kind"] == "card", change["kind"], change["name"] or ""
+
+        return {**self._listed(record), "changes": sorted(seen.values(), key=place)}
 
     def record(self, repair_id: str) -> Dict[str, Any]:
         record = read_original(self._record_path(repair_id))

@@ -8,13 +8,15 @@ import { sayDone } from "../../data/undo";
 import { counted } from "../../ui/Figures";
 import { say } from "../../ui/say";
 import { questionsQuery, repairQuery } from "./data";
-import { type Answers, idsOf } from "./questions";
+import { type Answers, doneText, idsOf } from "./questions";
 
-type Answered = Pick<components["schemas"]["RepairAnswered"], "answered" | "skipped" | "undo_id">;
+type Answered = Pick<components["schemas"]["RepairAnswered"], "answered" | "skipped" | "undo_id"> & { waiting?: boolean };
 interface Sent {
   answers: Answers;
-  /** What the message says: "Added", "Kept". */
+  /** Of the button. */
   label: string;
+  /** Of the card, unless it was a whole group. */
+  name?: string | undefined;
 }
 
 /**
@@ -39,7 +41,7 @@ export function useAnswers() {
         client.setQueryData(repairQuery.queryKey, (old) => old && { ...old, groups: old.groups.map((group) => ({ ...group, entries: group.entries.filter(({ id }) => !ids.has(id)) })).filter(({ entries }) => entries.length > 0) });
       }
       setWaiting((old) => old.filter((one) => one !== sent));
-      if (output?.answered) sayDone(client, output.answered === 1 ? sent.label : `${sent.label}: ${counted(output.answered, "question")}`, output);
+      if (output?.answered) sayDone(client, output.waiting ? "Saved. Corrected with the next check" : doneText(sent.label, output.answered, sent.name), output);
       else if (output && skipped.length === 0) say("Already answered on another device");
       if (skipped.length > 0) say(`${counted(skipped.length, "question")} still open: ${skipped[0]!.reason}`, { bad: true });
     },
@@ -63,7 +65,7 @@ export function useAnswers() {
 
   return {
     change,
-    answer: (answers: Answers, label: string) => setWaiting((old) => [...old, { answers, label }]),
+    answer: (answers: Answers, label: string, name?: string) => setWaiting((old) => [...old, { answers, label, name }]),
     /** Answered here, but the server does not know it yet. */
     hidden: useMemo(() => new Set(waiting.flatMap(({ answers }) => idsOf(answers))), [waiting]),
   };

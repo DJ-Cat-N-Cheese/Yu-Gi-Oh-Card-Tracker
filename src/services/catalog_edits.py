@@ -65,6 +65,7 @@ class CatalogEdits:
     async def change(self, language: str, summary: str, work: Callable[[], Awaitable[T]]) -> Tuple[T, Optional[str]]:
         """Do ``work`` and note how to take it back. The name of the change is None if nothing changed."""
         service = self.service
+        await self.updates.answers.resume()
         async with service._catalog_write(language):
             await service.load_card_database(language)  # may still write to the overlay itself
             before = copy.deepcopy(await io_bound(service.overlay.language, language))
