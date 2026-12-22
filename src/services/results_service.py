@@ -413,6 +413,7 @@ class ResultsService:
         """One printing, one sealed product, or (``key`` without a printing) all printings of a card."""
         state = self.state(collections=collections)
 
+        everything = state.facts()  # first: it says which printing an id means that the catalog does not have
         wanted = identity(ItemRef(kind=kind, game=GAME, key=key))
 
         def is_mine(one: Key) -> bool:
@@ -421,7 +422,7 @@ class ResultsService:
         def mine(item: Optional[ItemRef]) -> bool:
             return item is not None and is_mine(identity(item))
 
-        facts = [f for f in state.facts() if mine(f.item)]
+        facts = [f for f in everything if mine(f.item)]
         totals, lines = group(facts, "item", transactions=state.transactions, name_of=shown_label)
         sold: Dict[str, int] = {}
         left, before = [], {}

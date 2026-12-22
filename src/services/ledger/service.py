@@ -861,8 +861,10 @@ class LedgerService:
 
     def lots(self, *, kind: Optional[str] = None, key: Optional[str] = None, only_open: bool = False) -> List[Lot]:
         """Lots, oldest first. ``key``: of this item, also under another key; see :meth:`ItemRef.same_item`."""
-        wanted = ItemRef(kind=kind or "card", key=key) if key is not None else None
-        return sorted((lot for lot in self.book().lots.values()
+        lots = self.book().lots.values()
+        named = next((lot.item for lot in lots if lot.item.key == key), None)  # it says more than the key alone
+        wanted = None if key is None else named or ItemRef(kind=kind or "card", key=key)
+        return sorted((lot for lot in lots
                        if (kind is None or lot.item.kind == kind) and (wanted is None or lot.item.key == key or lot.item.same_item(wanted))
                        and (not only_open or lot.remaining > 0)), key=lambda l: (l.date, l.seq, l.order))
 

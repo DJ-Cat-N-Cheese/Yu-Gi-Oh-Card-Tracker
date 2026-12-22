@@ -11,6 +11,7 @@ from src.services.printing_correction import follow
 from src.services.collection_operations import Correction
 from src.services.results_service import ResultsService
 from src.services.sales import ApplyTo, SaleService
+from src.services.money_entries import MoneyEntries
 from src.services.operations import Operations
 from src.services.sealed.yugioh import CardInput
 from tests.ledger_helpers import check_results, tx, world  # noqa: F401
@@ -118,6 +119,15 @@ def test_a_sale_from_the_collection_finds_its_purchase_and_leaves_the_file(world
         assert sum(v.total_quantity for c in world.store.load_collection("main.json").cards for v in c.variants) == left
     found, count = copies(world)
     assert count == {"copies_bought": 2, "copies_sold": 2} and found.totals.money["realized"] == 1000
+
+
+def test_the_sale_window_offers_the_purchase_under_the_id_of_the_file(world):  # noqa: F811
+    buy(world, GERMAN)
+    put(world, (GERMAN_IN_FILE, 2))
+    file = world.store.load_collection("main.json")
+    offered = MoneyEntries(SimpleNamespace(ledger=world.ledger)).sale_options(ItemRef(kind="card", key="1/german-in-file"), quantity=1, amount="15.00", costs=None,
+                                                            currency="EUR", fx_rate=None, date="2026-10-05", collection=file)
+    assert [(one.available, one.cost, one.result) for one in offered.choices] == [(2, 1000, 500)] and len(offered.stacks) == 1
 
 
 def test_a_sale_cannot_name_the_purchase_of_another_printing(world):  # noqa: F811
