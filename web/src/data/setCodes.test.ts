@@ -1,7 +1,7 @@
 import { expect, test } from "vitest";
 
 import cases from "./setCodes.cases.json"; // the server's own answers, see tests/test_app_data_api.py
-import { anySetCodeIn, knownCodes, printedCode, splitSetCode, withoutRegion } from "./setCodes";
+import { anySetCodeIn, codeOnCard, knownCodes, onCard, printedCode, splitSetCode, withoutRegion } from "./setCodes";
 
 test.each(Object.entries(cases.stripped))("%s without its region is %s", (code, stripped) => {
   expect(withoutRegion(code, cases.regions)).toBe(stripped);
@@ -22,6 +22,19 @@ test("a code the catalog lacks is written as on a card, or not accepted; the sam
   expect(anySetCodeIn("lob001", none).is).toBe("ask"); // the catalog has it in two languages
   expect(anySetCodeIn("LOB-001", none)).toMatchObject({ is: "read", value: "LOB-001" });
   expect(anySetCodeIn("lob", none).is).toBe("wrong");
+});
+
+const one = (id: string, set_code: string, more = {}) => ({ id, set_code, rarity: "Common", image_id: 1, source: "catalog", ...more });
+test("a printing of the catalog is shown as it is on a card of this language, and once", () => {
+  const regions = { E: "EN", G: "DE", EN: "EN", AE: "EN", DE: "DE", TC: "ZH" };
+  const as = { "LOB-EN001": "LOB-DE001", "LOB-E001": "LOB-G001", "LOB-DE001": "LOB-DE001", "SDK-001": "SDK-001" };
+  for (const [code, german] of Object.entries(as)) expect(codeOnCard(code, "DE", regions)).toBe(german);
+  expect(codeOnCard("LOB-AE001", "EN", regions)).toBe("LOB-AE001");
+  expect(codeOnCard("LOB-DE001", null, regions)).toBe("LOB-DE001");
+  const printings = [one("en", "LOB-EN001"), one("de", "LOB-DE001"), one("rare", "LOB-EN001", { rarity: "Rare" }), one("read", "LOB-FR001", { source: "region" })];
+  expect(onCard(printings, "DE", regions).map(({ id, code }) => [id, code])).toEqual([["de", "LOB-DE001"], ["rare", "LOB-DE001"], ["read", "LOB-FR001"]]);
+  expect(onCard(printings, "EN", regions).map(({ id }) => id)).toEqual(["en", "rare", "read"]);
+  expect(onCard(printings, null, regions)).toHaveLength(4);
 });
 
 test("the letter O for a zero is asked, also in a code written in full; the same on the server", () => {

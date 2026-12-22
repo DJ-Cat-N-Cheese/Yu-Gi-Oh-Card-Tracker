@@ -147,21 +147,19 @@ test("the same card again with an open edition: first whether it counts, then th
   expect(await items(page)).toMatchObject([{ state: "ready" }, { state: "ready", first_edition: false }]);
 });
 
-test("a set code that says another language, and a language it excludes", async ({ page }) => {
+test("a card said to be German keeps its language when its printing is chosen", async ({ page }) => {
   await emptySession(page, "Language");
   await scanned(page, { number: 4, shows: "rarityUnclear" });
   await page.goto("/review");
+  await expect(choices(page).first()).toContainText("-EN004");
   await page.getByRole("button", { name: "Change" }).click();
   await page.getByLabel("Language", { exact: true }).selectOption({ label: "German" });
   await expectNoSidewaysScroll(page);
-  await choices(page).first().getByRole("button").click();
-  await expect(page.getByRole("heading", { name: "In which language is it printed?" })).toBeVisible();
-  expect(await items(page)).toMatchObject([{ state: "needs_review" }]);
-  await expect(page.locator(".review-words").getByRole("button").first()).toHaveText(/^English/);
+  await expect(choices(page).first()).toContainText("-DE004"); // as it is printed on the card
   await expectAccessible(page);
-  await page.locator(".review-words").getByRole("button").first().click();
+  await choices(page).first().getByRole("button").click();
   await expect(page.getByRole("heading", { name: "Nothing to review" })).toBeVisible();
-  expect(await items(page)).toMatchObject([{ state: "ready", language: "EN" }]);
+  expect(await items(page)).toMatchObject([{ state: "ready", language: "DE", set_code: expect.stringContaining("-DE004") as unknown }]);
 });
 
 test("an answer to a card that changed meanwhile does nothing", async ({ page }) => {

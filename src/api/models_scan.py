@@ -340,7 +340,7 @@ class ScanItemChange(Strict):
     position: Optional[Place] = None
     language: Optional[str] = None
     first_edition: Optional[bool] = None
-    printing_id: Optional[str] = Field(None, max_length=64, description="From GET /scan/printings")
+    printing_id: Optional[str] = Field(None, max_length=64, description="From GET /scan/printings. The card keeps its language, if none is sent: the set code is written in it")
     card_id: Optional[int] = Field(None, gt=0, description="With printing_id, if it is another card")
     image_id: Optional[int] = Field(None, gt=0, description="With a printing, if the catalog does not know its artwork")
     set_code: Optional[Annotated[str, StringConstraints(strip_whitespace=True, min_length=2, max_length=40)]] = Field(

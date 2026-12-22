@@ -6,6 +6,8 @@ export type Question = Schemas["ReviewItem"];
 export type Details = Schemas["ReviewDetails"];
 export type Group = Schemas["ReviewGroup"];
 export type Printing = Schemas["PossiblePrinting"];
+/** `code`: the set code as it is on a card in the language of this one, see `onCard`. */
+export type Shown = Printing & { code?: string };
 export type Asked = Question["asks"]["field"];
 export type Answer = Partial<Schemas["ReviewAnswer"]> & { quantity?: number };
 

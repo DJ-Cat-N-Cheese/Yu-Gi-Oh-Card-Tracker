@@ -218,7 +218,11 @@ def test_correcting_and_removing(app):
         app.scanner.scan(shows(seen(name)))
     printings = app.client.get(f"{API}/scan/printings?card_id=2").json()["printings"]
     other = {"printing_id": printings[0]["id"], "card_id": 2, "revision": 1}
-    refused = app.client.patch(f"{API}/scan/items/a", json={**other, "language": "de"})
+    german = app.client.patch(f"{API}/scan/items/b", json={**other, "language": "de"}).json()
+    assert (german["set_code"], german["language"]) == ("AAA-DE002", "DE")
+    german = app.client.patch(f"{API}/scan/items/b", json={"printing_id": printings[0]["id"], "revision": german["revision"], "condition": "Good"}).json()
+    assert (german["set_code"], german["language"], german["condition"]) == ("AAA-DE002", "DE", "Good")
+    refused = app.client.patch(f"{API}/scan/items/b", json={"set_code": "AAA-EN002", "rarity": "Common", "language": "DE", "revision": german["revision"]})
     assert (refused.status_code, refused.json()["code"], refused.json()["field"]) == (422, "contradiction", "language")
     changed = app.client.patch(f"{API}/scan/items/a", json=other).json()
     assert (changed["name"], changed["set_code"], changed["language"], changed["image_id"]) == ("Test Trap", "AAA-EN002", "EN", 2)
