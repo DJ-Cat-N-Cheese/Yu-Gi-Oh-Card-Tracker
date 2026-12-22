@@ -181,6 +181,23 @@ test("an answer of 401 during work shows why", async ({ page }) => {
   await expect(page.getByText("Your session has ended.")).toBeVisible();
 });
 
+/** The server goes away before the page has loaded its later files, and does not know the browser when it is back. */
+test("the sign-in form is there after a restart, also if later files were never loaded", async ({ page }) => {
+  await signIn(page);
+  let away = false;
+  await page.route("**/*", (route) => (away ? route.abort("connectionrefused") : route.continue()));
+  await page.addInitScript(() => (window.requestIdleCallback = () => 0)); // nothing is fetched ahead
+  await page.goto("/dev/components?part=fields");
+  await page.getByLabel("Notes").fill("Two pictures wait");
+  away = true;
+  await page.evaluate(() => window.dispatchEvent(new Event("offline")));
+  await expect(page.getByText("Connection lost, trying again")).toBeVisible();
+  await page.context().clearCookies();
+  away = false;
+  await signInAgain(page);
+  await expect(page.getByLabel("Notes")).toHaveValue("Two pictures wait");
+});
+
 test("the old sign-in address never leads to another site", async ({ page }) => {
   await openSignedIn(page, "/login?next=//evil.example/x");
   expect(new URL(page.url()).pathname).toBe("/");

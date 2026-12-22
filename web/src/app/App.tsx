@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useState } from "react";
 import { RouterProvider } from "react-router/dom";
 
 import { ConnectionError, messageOf } from "../api/errors";
@@ -7,11 +7,9 @@ import { Button } from "../ui/Button";
 import { Logo } from "../ui/Logo";
 import { Messages } from "../ui/Messages";
 import { Empty } from "../ui/Page";
-import { say } from "../ui/say";
-import { reloadPage } from "../ui/reloadPage";
 import { ConnectionLine } from "./ConnectionLine";
 import { appRouter } from "./router";
-import { useSignInPage } from "./signIn";
+import { SignInAgain, SignInPage } from "./SignInPage"; // in the first load: it is needed when the server was away
 
 export function App() {
   return (
@@ -34,7 +32,7 @@ function Gate() {
     return (
       <>
         {keep && <RouterProvider router={appRouter()} />}
-        {!signedIn && <SignIn again={keep} />}
+        {!signedIn && (keep ? <SignInAgain /> : <SignInPage />)}
       </>
     );
   }
@@ -49,23 +47,6 @@ function Gate() {
         action={!offline && <Button onClick={() => void session.refetch()}>Try again</Button>}
       >
         {offline && "Check that it is running and that this device is in the same network. This page opens by itself as soon as it answers."}
-      </Empty>
-    </main>
-  );
-}
-
-/** The form in place of the page, or in front of it when the session has ended. */
-function SignIn({ again }: { again: boolean }) {
-  const { module: parts, failed } = useSignInPage(true);
-  useEffect(() => {
-    if (failed && again) say("Your session has ended. Copy what you typed, then reload the page to sign in again.", { bad: true });
-  }, [failed, again]);
-  if (parts) return again ? <parts.SignInAgain /> : <parts.SignInPage />;
-  if (!failed || again) return null;
-  return (
-    <main className="alone">
-      <Empty icon="warning" title="The sign-in page could not be loaded" action={<Button look="main" onClick={() => void reloadPage()}>Reload the page</Button>}>
-        OpenYuGi was updated, or the connection was lost.
       </Empty>
     </main>
   );

@@ -19,7 +19,6 @@ import { HistoryWarning } from "./HistoryWarning";
 import { whenQuiet } from "./idle";
 import { AREAS, DOCUMENTATION_URL, type Here, isAt, MORE, whereIs } from "./nav";
 import { loadQuickSearch, QuickSearch } from "./QuickSearch";
-import { loadSignIn } from "./signIn";
 
 /** Only for a new installation, so nobody else loads it. */
 const DefaultPassword = lazy(() => import("./DefaultPassword"));
@@ -139,14 +138,13 @@ function useBackCloses(): void {
   }, [blocker]);
 }
 
-/** Menus, windows, messages, the search and the sign-in window, while nothing else is going on. */
+/** Menus, windows, messages and the search, while nothing else is going on. */
 function useLoadAhead(): void {
   const client = useQueryClient();
   useEffect(
     () =>
       whenQuiet(client, () => {
         void loadOverlays();
-        void loadSignIn();
         void loadQuickSearch();
       }),
     [client],

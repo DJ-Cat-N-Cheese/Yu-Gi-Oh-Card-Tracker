@@ -41,7 +41,9 @@ function set(next: readonly Message[]): void {
 
 export function say(text: string, { bad = false, brief = false, undo, action = undo && { label: "Undo", run: undo } }: Options = {}): number {
   const id = nextId++;
-  set([...messages, { id, text, bad, brief, undo: undo !== undefined, action }]);
+  // The same failure once more takes the place of the one before: one to close, and it is still read out.
+  const others = bad && !action ? messages.filter((one) => !(one.bad && !one.action && one.text === text)) : messages;
+  set([...others, { id, text, bad, brief, undo: undo !== undefined, action }]);
   return id;
 }
 

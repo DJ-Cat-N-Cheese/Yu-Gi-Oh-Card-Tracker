@@ -295,7 +295,10 @@ test.describe("Card", () => {
     await expect(page.getByText("Connection lost, trying again")).toBeVisible();
     await form.getByRole("button", { name: "One more" }).click();
     await add.click();
-    await expect(page.getByText("No connection. This was not sent.").first()).toBeVisible();
+    const notSent = page.locator(".toast").filter({ hasText: "No connection. This was not sent." });
+    await expect(notSent).toBeVisible();
+    await add.click();
+    await expect(notSent).toHaveCount(1); // however often somebody presses
     await expect(form.getByText("Trying again is safe")).toBeVisible();
     await expect(page.getByText("Nothing was changed")).toHaveCount(0);
     await context.setOffline(false);
