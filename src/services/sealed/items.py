@@ -24,6 +24,17 @@ class UnknownItem(ValueError):
     pass
 
 
+def shown_label(item: ItemRef) -> str:
+    """Its name. A card that was recorded with its number alone gets the name the catalog has for it."""
+    label, card_id = item.label.strip(), item.key.partition("/")[0]
+    if item.kind != "card" or (label and label != item.key and label.split()[0] != card_id) or not (card_id.isascii() and card_id.isdigit()):
+        return label or item.key
+    from src.services.ygo_api import ygo_service
+
+    card = ygo_service.get_card(int(card_id))
+    return " ".join(part for part in (card.name, item.info.get("set_code")) if part) if card else label or item.key
+
+
 def complete(data: TransactionInput, draft: Draft) -> TransactionInput:
     """The same entry with complete items. Raises :class:`UnknownItem` for one that does not exist."""
     known = _Known(draft)
@@ -88,7 +99,7 @@ class _Known:
         named = {"language": check_language(given.facets.get("language")), "condition": condition, "edition": edition}
         facets = {name: value for name, value in named.items() if value}
         if found is None:
-            return given.model_copy(update={"game": GAME, "key": key, "facets": facets})
+            return given.model_copy(update={"game": GAME, "key": key, "facets": facets, "label": shown_label(given)})
         return CardInput(**{"card_id": int(card_id), "variant_id": variant_id, **found}).item().model_copy(update={"facets": facets})
 
     def _details(self, key: str, given: ItemRef) -> Optional[Dict[str, Any]]:

@@ -10,6 +10,8 @@ An entry goes by the id of its order or of its transaction. Amounts are minor un
 from __future__ import annotations
 
 import os
+import re
+import zlib
 from collections import Counter, defaultdict
 from dataclasses import dataclass, field
 from typing import Any, Container, Dict, Iterable, List, Literal, Mapping, NamedTuple, Optional, Sequence, Set, Tuple
@@ -26,6 +28,7 @@ from src.services.purchase_orders import KIND, OrderRecord, Orders, card_ref, st
 from src.services.purchases_service import PurchasesService
 from src.services.sales import _stacks
 from src.services.scan_into_opening import taken_out
+from src.services.sealed.items import shown_label
 
 EntryType = Literal["buy", "sell", "expense", "adjust"]
 # ``no_date``: only a note, it lacks the date or the items. ``undone``: its import was undone. ``not_moved``: still in the
@@ -216,7 +219,7 @@ class MoneyEntries:
     # ------------------------------------------------------------------ reading
     def _all(self) -> Tuple[List[Entry], Orders, Book]:
         with self.ledger.journal.lock:  # all from one moment
-            book, orders = self.ledger.book(), self.purchases._all()
+            book, orders = self.ledger.book(), self.purchases._all(to_look=True)
         moves: Dict[str, List[Movement]] = defaultdict(list)
         for move in book.movements:
             moves[move.transaction_id].append(move)
@@ -245,7 +248,7 @@ class MoneyEntries:
              since: Optional[str] = None, until: Optional[str] = None, query: str = "", limit: int = 50, offset: int = 0) -> EntryList:
         everything, *_ = self._all()
         needle = " ".join(query.lower().split())
-        fits = [e for e in everything if (platform is None or e.platform == platform) and (not needle or needle in _text(e))]
+        fits = [e for e in everything if (platform is None or _same(e.platform) == _same(platform)) and (not needle or needle in _text(e))]
         dated = [e for e in fits if _in_time(e, since, until)] if since or until else fits
         counts: Counter = Counter(e.type for e in dated)
         counts.update({"all": len(dated), "not_received": sum(e.not_received > 0 for e in dated), "unknown": sum(e.unknown for e in dated),
@@ -260,10 +263,12 @@ class MoneyEntries:
                 kind = "opening_amount" if entry.type == "adjust" and any(line.reason in ("opening_balance", "found") for line in entry.lines) else entry.type
                 of.money[kind] += entry.known if entry.total is None else entry.total
                 of.without_price[entry.type] += entry.total is None
+                if entry.total is not None and entry.stated is not None:
+                    of.money["stated_difference"] += entry.stated - entry.known
                 if entry.type == "sell":
                     of.money["sale_costs"] += entry.costs
                 of.copies += entry.copies if entry.type == "buy" else 0
-        return EntryList(shown[offset:offset + limit], len(shown), dict(totals), counts, sorted({e.platform for e in everything if e.platform}),
+        return EntryList(shown[offset:offset + limit], len(shown), dict(totals), counts, sorted({_same(e.platform): e.platform for e in everything if e.platform}.values()),
                          sum(e.date is None for e in fits) if since or until else 0)
 
     def _find(self, entry_id: str) -> Tuple[Entry, Book]:
@@ -319,13 +324,15 @@ class MoneyEntries:
         """Correct an entry with everything around it, as one operation. An order that was only a note, or that is still in
         the old list, becomes a purchase of the ledger. ``keep_total``: nobody touched the total that was entered."""
         entry = data
+        if received_on and data.date and received_on < str(data.date):
+            raise ValueError("it cannot have arrived before it was ordered")
 
         def change(draft: Draft) -> Dict[str, Any]:
             nonlocal entry
-            orders = self.purchases._all(draft)
+            orders = self.purchases._all(draft, to_look=True)
             order_id = self._order_id(orders, entry_id)
             now = orders.parts(order_id)[1] if order_id else orders.transactions.get(entry_id)
-            if revision is not None and now is not None and now.revision != revision:
+            if revision is not None and (now.revision if now else mark_of(orders.shown[order_id]) if order_id else revision) != revision:
                 raise EntryChanged("This entry was changed elsewhere. Look at it again.")
             if order_id is None:  # a sale, an expense, a loss
                 entry = self.ledger.correct(draft, entry_id, data, allow_duplicate=allow_duplicate, complete=complete)
@@ -385,7 +392,7 @@ class MoneyEntries:
     def receive(self, entry_id: str, lines: Optional[Dict[str, int]], received_on: str, *, request_id: Optional[str] = None) -> Outcome:
         """Ordered copies arrived. The day is kept with the order as soon as nothing of it is on its way."""
         def change(draft: Draft) -> Dict[str, Any]:
-            orders = self.purchases._all(draft)
+            orders = self.purchases._all(draft, to_look=True)
             order_id = self._order_id(orders, entry_id)
             record, tx = orders.parts(order_id) if order_id else (None, None)
             if tx is None:
@@ -444,6 +451,16 @@ def shown_name(stored: str, order_id: str) -> str:
     return stored.removeprefix(f"{order_id}-") or "order.pdf"
 
 
+def mark_of(order: PurchaseOrder) -> int:
+    """Changes with an order that is only a note, as the revision does with an entry of the ledger."""
+    return zlib.crc32(order.model_dump_json().encode())
+
+
+def _same(platform: str) -> str:
+    """One name for "Card Market", "cardmarket" and "card-market"."""
+    return re.sub(r"[\s_-]+", "", platform.casefold()) or platform
+
+
 def _in_time(entry: Entry, since: Optional[str], until: Optional[str]) -> bool:
     return entry.date is not None and (since is None or entry.date >= since) and (until is None or entry.date <= until)
 
@@ -472,7 +489,7 @@ def _extras(entry: Entry, tx: Transaction) -> None:
 
 
 def _line(line: Line) -> EntryLine:
-    return EntryLine(line.id, line.item, line.label or (line.item.label if line.item else ""), line.quantity, line.amount, line.reason, link=dict(line.link),
+    return EntryLine(line.id, line.item, line.label or (shown_label(line.item) if line.item else ""), line.quantity, line.amount, line.reason, link=dict(line.link),
                      unknown_quantity=line.unknown_quantity)
 
 

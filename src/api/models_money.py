@@ -14,7 +14,7 @@ from src.api.ledger_views import ChangeOut, eur
 from src.services.ledger.model import ItemRef
 from src.services.ledger.money import convert, format_amount
 from src.services.ledger.service import Amount, TransactionInput
-from src.services.money_entries import Entry, EntryLine, EntryList, EntryType, SaleOptions, State, Taken, Totals, Use, shown_name
+from src.services.money_entries import Entry, EntryLine, EntryList, EntryType, SaleOptions, State, Taken, Totals, Use, mark_of, shown_name
 
 DESCRIBE_STATE = ("`counted`; `not_moved`: still in the old list, counted here but not in the results yet; `no_date`: only a note, its date or "
                   "its items are missing; `undone`: its import was undone. The last two are in no sum")
@@ -87,6 +87,7 @@ class CurrencyTotals(BaseModel):
     sale_costs: str
     money_back: str = Field(description="Refunds, and money for copies that never came or were lost")
     opening_amounts: str
+    stated_difference: str = Field(description="Part of the sums that is only in totals somebody entered, in no line: the results do not have it")
     without_price: int = Field(description="Entries of which a price is missing: the sums hold the rest of them")
 
     @classmethod
@@ -95,7 +96,7 @@ class CurrencyTotals(BaseModel):
             return format_amount(totals.money[name], currency) or ""
 
         return cls(currency=currency, orders=totals.entries["buy"], copies=totals.copies, bought=money("buy"), expenses=money("expense"), sold=money("sell"),
-                   sale_costs=money("sale_costs"), money_back=money("adjust"), opening_amounts=money("opening_amount"),
+                   sale_costs=money("sale_costs"), money_back=money("adjust"), opening_amounts=money("opening_amount"), stated_difference=money("stated_difference"),
                    without_price=sum(totals.without_price.values()))
 
 
@@ -221,7 +222,7 @@ class EntryDetail(EntryRow):
         tx = entry.transaction
         rate = tx.fx_rate if tx else None
         return cls(
-            **EntryRow.fields(entry), revision=tx.revision if tx else None, reference=entry.reference, note=entry.note, received_on=entry.received_on,
+            **EntryRow.fields(entry), revision=tx.revision if tx else mark_of(entry.order) if entry.order else None, reference=entry.reference, note=entry.note, received_on=entry.received_on,
             fx_rate=rate, total_eur=None if entry.total is None else eur(convert(entry.total, entry.currency, rate)),
             items=money(sum(line.amount or 0 for line in entry.lines)), postage=money(entry.postage), fees=money(entry.fees), other_costs=money(entry.other),
             discounts=money(entry.discounts), postage_received=money(entry.postage_received),

@@ -44,8 +44,7 @@ COPIES = ("copies_bought", "copies_sold", "copies_opened", "copies_gone", "copie
           "packs_left", "copies_not_in_collection")
 # What a cent of ``cost`` became. The parts add up to it (without a period).
 COST_PARTS = ("sold_cost", "lost_cost", "expenses", "held_cost", "on_the_way_cost", "not_recorded_cost", "unassigned_cost")
-UNKNOWN = ("money_out", "money_in", "copies_sold", "copies_gone", "copies_opened", "copies_held", "value_held",
-           "money_out_no_collection", "copies_held_no_collection")
+UNKNOWN = ("money_out", "money_in", "copies_sold", "copies_gone", "copies_opened", "copies_held", "value_held")
 
 Key = Tuple[str, str, str]
 
@@ -267,8 +266,6 @@ def collect(transactions: Mapping[str, Transaction], book: Book, *, quote: Calla
             fact.money = {"money_out": paid, "cost": paid, "of_which_shipping_fees": extra.fees, "purchase_discounts": extra.discounts}
             if paid is None:
                 fact.unknown["money_out"] = lot.quantity
-                if held and lot.id not in held.in_a_file:
-                    fact.unknown["money_out_no_collection"] = lot.quantity
         elif paid is not None:  # what the owner says earlier copies cost
             fact.money = {"money_out": paid, "cost": paid, "of_which_opening_amount": paid}
     for tx in transactions.values():
@@ -373,10 +370,12 @@ def collect(transactions: Mapping[str, Transaction], book: Book, *, quote: Calla
                 fact.money, fact.unknown = _held_at(difference, None, quote(item))
             elif difference < 0 and item.kind == "card":
                 about(item, None, None).copies["copies_not_in_collection"] = -difference
-    for fact in facts if held else ():  # sealed products, packs and accessories lie in no file
-        if fact.place in ("sealed", "accessory") and "copies_held" in fact.unknown:
-            fact.unknown["copies_held_no_collection"] = fact.unknown["copies_held"]
     return facts
+
+
+def cards_held(facts: Iterable[Fact]) -> List[Fact]:
+    """Only the cards that are there today: all that can be said about one collection. Money and sealed products lie in none."""
+    return [fact for fact in facts if fact.date is None and fact.place in ("single", "opened") and fact.copies.get("copies_held")]
 
 
 class _Sum:
@@ -417,7 +416,7 @@ AREAS = {"single": "Single cards", "opened": "Cards from opened products", "seal
 
 def group(facts: Iterable[Fact], by: GroupBy, *, transactions: Mapping[str, Transaction], since: Optional[str] = None,
           until: Optional[str] = None, set_of: Callable[[ItemRef], Tuple[str, str]] = lambda item: ("none", "No set"),
-          query: str = "") -> Tuple[ResultLine, List[ResultLine]]:
+          query: str = "", name_of: Callable[[ItemRef], str] = lambda item: item.label or item.key) -> Tuple[ResultLine, List[ResultLine]]:
     """Totals and lines. With ``query`` only the lines whose name contains it, and the totals of those."""
     opened = {tx.id: tx.lines[0].item for tx in transactions.values() if tx.type == "open"}
     whole = since is None and until is None
@@ -435,8 +434,8 @@ def group(facts: Iterable[Fact], by: GroupBy, *, transactions: Mapping[str, Tran
                 return fact.place, AREAS[fact.place], None
             item = opened[fact.opening]
             if by == "opening":
-                return fact.opening, item.label or item.key, item
-        return f"{item.kind}:{item.key}", item.label or item.key, item
+                return fact.opening, name_of(item), item
+        return f"{item.kind}:{item.key}", name_of(item), item
 
     sums: Dict[str, _Sum] = {}
     total, needle = _Sum("total", "Total"), query.strip().lower()

@@ -251,20 +251,22 @@ def test_only_the_chosen_collections_count(world, results, api):  # noqa: F811
     assert ok(api("POST", "/ledger/opening-amount", {**everything, "collections": ["trade.json"]}))["copies"] == 5
 
 
-def test_what_lies_in_no_collection_is_told_apart(world, results, api):  # noqa: F811
-    world.prices.cents = {"1001": 100}
+def test_one_collection_can_be_asked_for_its_cards_alone(world, results, api):  # noqa: F811
+    world.prices.cents = {"1001": 100, "1003": 50}
     collection_with(world, {card(1): 1}, "main.json")
     collection_with(world, {card(2): 1}, "trade.json")
     world.stock(world.product(), quantity=3, total=None)
     buy(world, (card(1).item(), 1, None), (card(3).item(), 2, None))
 
-    def unknown(*names):
-        found = ok(api("GET", "/ledger/results" + "?" + "&".join(f"collection={name}" for name in names)))["totals"]["unknown"]
-        return [found[k] for k in ("copies_held", "copies_held_no_collection", "money_out", "money_out_no_collection")]
+    def held(name, group="item"):
+        return ok(api("GET", f"/ledger/results?held_only=true&group_by={group}&collection={name}"))
 
-    assert unknown() == unknown("main.json", "trade.json") == [7, 0, 3, 0]  # everything is there, so nothing is somewhere else
-    assert unknown("main.json") == [4, 3, 3, 2]
-    assert unknown("trade.json") == [4, 3, 3, 2]
+    found = held("main.json")
+    assert [(one["item"]["key"], one["copies_held"], one["held_value"]) for one in found["lines"]] == [(card(1).item().key, 1, "1.00")]
+    totals = found["totals"]
+    assert (totals["copies_held"], totals["unknown"]["copies_held"], totals["unknown"]["money_out"], totals["copies_bought"]) == (1, 1, 0, 0)
+    assert (totals["money_out"], totals["money_in"], totals["cost"], found["timeline"]) == ("0.00", "0.00", "0.00", [])
+    assert [one["key"] for one in held("trade.json", "area")["lines"]] == ["single"]  # no sealed product
     ask = {"amount": "9.00", "date": "2026-12-01"}
     whole, part = (ok(api("POST", "/ledger/opening-amount", {**ask, **more})) for more in ({}, {"collections": ["trade.json"]}))
     assert sorted(row["quantity"] for row in whole["rows"]) == [1, 3]

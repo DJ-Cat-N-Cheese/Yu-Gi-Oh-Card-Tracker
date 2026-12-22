@@ -7724,6 +7724,11 @@ export interface components {
             /** Opening Amounts */
             opening_amounts: string;
             /**
+             * Stated Difference
+             * @description Part of the sums that is only in totals somebody entered, in no line: the results do not have it
+             */
+            stated_difference: string;
+            /**
              * Without Price
              * @description Entries of which a price is missing: the sums hold the rest of them
              */
@@ -16118,16 +16123,6 @@ export interface components {
             copies_held: number;
             /** Value Held */
             value_held: number;
-            /**
-             * Money Out No Collection
-             * @description With chosen collections: part of `money_out` that lies in no collection, so in none of them is it missing
-             */
-            money_out_no_collection: number;
-            /**
-             * Copies Held No Collection
-             * @description With chosen collections: part of `copies_held` that lies in no collection, such as sealed products
-             */
-            copies_held_no_collection: number;
         };
         /** UnpackInput */
         UnpackInput: {
@@ -25778,6 +25773,8 @@ export interface operations {
                 offset?: number;
                 /** @description Collection file to count; can be given several times. Default: all */
                 collection?: string[] | null;
+                /** @description Only the cards held today, without money, sealed products and the past */
+                held_only?: boolean;
                 /** @description If the ledger is damaged: answer with what comes before the damaged line. The header X-Ledger-Incomplete then names that line; figures are incomplete. */
                 allow_incomplete?: boolean;
             };

@@ -17180,6 +17180,18 @@
             "description": "Collection file to count; can be given several times. Default: all"
           },
           {
+            "name": "held_only",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "boolean",
+              "description": "Only the cards held today, without money, sealed products and the past",
+              "default": false,
+              "title": "Held Only"
+            },
+            "description": "Only the cards held today, without money, sealed products and the past"
+          },
+          {
             "name": "allow_incomplete",
             "in": "query",
             "required": false,
@@ -32277,6 +32289,11 @@
             "type": "string",
             "title": "Opening Amounts"
           },
+          "stated_difference": {
+            "type": "string",
+            "title": "Stated Difference",
+            "description": "Part of the sums that is only in totals somebody entered, in no line: the results do not have it"
+          },
           "without_price": {
             "type": "integer",
             "title": "Without Price",
@@ -32294,6 +32311,7 @@
           "sale_costs",
           "money_back",
           "opening_amounts",
+          "stated_difference",
           "without_price"
         ],
         "title": "CurrencyTotals",
@@ -55516,16 +55534,6 @@
           "value_held": {
             "type": "integer",
             "title": "Value Held"
-          },
-          "money_out_no_collection": {
-            "type": "integer",
-            "title": "Money Out No Collection",
-            "description": "With chosen collections: part of `money_out` that lies in no collection, so in none of them is it missing"
-          },
-          "copies_held_no_collection": {
-            "type": "integer",
-            "title": "Copies Held No Collection",
-            "description": "With chosen collections: part of `copies_held` that lies in no collection, such as sealed products"
           }
         },
         "type": "object",
@@ -55536,9 +55544,7 @@
           "copies_gone",
           "copies_opened",
           "copies_held",
-          "value_held",
-          "money_out_no_collection",
-          "copies_held_no_collection"
+          "value_held"
         ],
         "title": "UnknownOut",
         "description": "Copies whose figure is missing in the sums next to it (expenses count as one)."

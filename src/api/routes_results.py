@@ -27,7 +27,8 @@ async def get_results(group_by: GroupBy = "total", since: Optional[date_type] = 
                       until: Optional[date_type] = Query(None, alias="to"), q: str = Query("", max_length=200),
                       sort: Sort = "label", direction: Literal["asc", "desc"] = "asc",
                       limit: int = Query(200, ge=1, le=5000), offset: int = Query(0, ge=0),
-                      collection: Optional[List[CollectionFile]] = Collections) -> ResultsOut:
+                      collection: Optional[List[CollectionFile]] = Collections,
+                      held_only: bool = Query(False, description="Only the cards held today, without money, sealed products and the past")) -> ResultsOut:
     """Bought, sold, opened and held, with the result.
 
     `from` and `to` (both included) choose what came in and went out; what is held is always as of today.
@@ -37,7 +38,7 @@ async def get_results(group_by: GroupBy = "total", since: Optional[date_type] = 
     if since and until and since > until:
         raise _error(422, "invalid", "`from` is after `to`")
     found = await call(results.results_service.results, group_by, since=since and since.isoformat(),
-                       until=until and until.isoformat(), query=q, collections=collection)
+                       until=until and until.isoformat(), query=q, collections=collection, held_only=held_only)
 
     def value(line: ResultLine) -> Union[int, str, None]:
         return line.key if sort == "key" else line.label.lower() if sort == "label" \

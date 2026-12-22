@@ -1,6 +1,9 @@
 """The list of purchases, sales, expenses and losses: ``/api/v1/money``. All orders and prices are invented."""
 
 import os
+import threading
+
+import pytest
 
 from src.api import routes_money
 from src.api.auth import iter_routes
@@ -9,6 +12,7 @@ from tests.ledger_helpers import card, world  # noqa: F401
 from tests.test_ledger_api import api, ok  # noqa: F401
 from tests.test_scan_into_opening import scan  # noqa: F401
 from tests.test_old_orders import move, one, order, save_old, service  # noqa: F401
+from tests.web_helpers import WEB, server  # noqa: F401
 
 SCOPES = {
     ("GET", "/api/v1/money/entries"): "read",
@@ -310,3 +314,105 @@ def test_a_card_that_arrived_and_was_taken_out_is_named_on_its_order(world, serv
     ok(api("POST", "/undo", {"operation_id": out["operation_id"]}))
     assert entry(api, bought)["taken_out"] == 0
     balanced(api)
+
+
+@pytest.mark.parametrize("how", ["answer lost", "restart", "same moment"])
+@pytest.mark.parametrize("what", ["correct", "arrived"])
+def test_the_same_key_changes_an_entry_once(world, service, api, server, what, how):  # noqa: F811
+    """Through the whole web server, whose middleware must leave these two routes to the ledger."""
+    bought = record(api, "buy", line(1, 3, "9.00", expected=3))
+    before = entry(api, bought["id"])
+    method, path, body = ("PUT", "", sent(before, note="Table 4")) if what == "correct" else ("POST", "/arrived", {"received_on": "2026-11-03", "lines": {before["line_list"][0]["id"]: 1}})
+    client, answers = server.browser(), []
+
+    def send(at=0):
+        answers.append(client.request(method, f"/api/v1/money/entries/{bought['id']}{path}", json=body, headers={**WEB, "Idempotency-Key": f"once-{what}"}))
+
+    entries = len(world.ledger.journal.by_request)
+    if how == "same moment":
+        with client:
+            threads = [threading.Thread(target=send) for _ in range(3)]
+            for thread in threads:
+                thread.start()
+            for thread in threads:
+                thread.join()
+    else:
+        send()
+        if how == "restart":
+            world.ledger.journal = type(world.ledger.journal)(world.ledger.path)
+        send()
+    assert [a.status_code for a in answers] == [200] * len(answers), answers[-1].text
+    found = [a.json() for a in answers]
+    assert sorted(one.pop("replayed") for one in found) == [False] + [True] * (len(found) - 1)
+    assert all(one == found[0] for one in found)
+    assert len(world.ledger.journal.by_request) == entries + 1 and not (server.tmp / "idempotency").exists()
+    after = entry(api, bought["id"])
+    assert after["revision"] == before["revision"] + 1 and after["on_the_way"] == (2 if what == "arrived" else before["on_the_way"])
+    balanced(api)
+
+
+def test_an_order_that_is_only_a_note_is_not_written_over(service, api):  # noqa: F811
+    seen = entry(api, "nodate")
+    assert seen["transaction_id"] is None and seen["revision"] is not None and entry(api, "nodate")["revision"] == seen["revision"]
+    ok(api("PUT", "/money/entries/nodate", sent(seen, date="2026-10-07", note="first"), revision=seen["revision"]))
+    second = api("PUT", "/money/entries/nodate", sent(seen, date="2026-10-08", note="second"), revision=seen["revision"])
+    assert second.status_code == 409 and second.json()["detail"]["code"] == "revision_changed"
+    assert (entry(api, "nodate")["date"], entry(api, "nodate")["note"]) == ("2026-10-07", "first")
+
+
+def test_nothing_arrives_before_it_was_ordered(service, api):  # noqa: F811
+    bought = record(api, "buy", line(1, 1, "3.00"))
+    seen = entry(api, bought["id"])
+    refused = api("PUT", f"/money/entries/{bought['id']}", sent(seen, received_on="2026-10-31"))
+    assert refused.status_code == 422 and "before it was ordered" in str(refused.json()["detail"])
+    assert entry(api, bought["id"]) == seen
+    assert ok(api("PUT", f"/money/entries/{bought['id']}", sent(seen, received_on="2026-11-01")))["entry"]["received_on"] == "2026-11-01"
+
+
+def test_a_platform_is_one_however_it_is_written(service, api):  # noqa: F811
+    before = listed(api)["platforms"]
+    for name in ("Local store", "local-store", "LOCAL_STORE"):
+        record(api, "expense", {"label": "Sleeves", "amount": "1.00"}, platform=name)
+    assert len(listed(api)["platforms"]) == len(before) + 1
+    assert {listed(api, platform=name)["total"] for name in ("Local store", "local-store", "localstore")} == {3}
+
+
+def test_the_sum_says_what_is_in_no_line(service, api):  # noqa: F811
+    move(api)
+    euro = listed(api)["totals"][0]
+    whole = [e for e in (entry(api, row["id"]) for row in listed(api, limit=1000)["entries"]) if e["state"] == "counted" and e["currency"] == "EUR"]
+    assert float(euro["stated_difference"]) == round(sum(float(e["stated_difference"] or 0) for e in whole), 2) != 0
+
+
+def test_a_card_recorded_by_number_shows_the_name_of_the_catalog(service, api, monkeypatch):  # noqa: F811
+    from src.core.models import ApiCard
+    from src.services.ygo_api import ygo_service
+
+    bought = record(api, "buy", {**line(1, 1, "3.00"), "item": {"kind": "card", "key": "9001/x", "game": "yugioh", "label": "", "facets": {}}})
+    monkeypatch.setattr(ygo_service, "_cards_by_id", {"en": {9001: ApiCard.model_construct(id=9001, name="Crimson Dragon")}})
+    assert entry(api, bought["id"])["line_list"][0]["label"] == "Crimson Dragon"
+    assert "Crimson Dragon" in {one["label"] for one in ok(api("GET", "/ledger/results?group_by=item"))["lines"]}
+
+
+def test_entries_follow_every_change_though_unchanged_orders_are_kept(service, api):  # noqa: F811
+    """The list keeps what it made of an order until a record of it changes."""
+    move(api)
+    from src.services.purchase_orders import read
+    from src.services.purchases_service import KIND, OrderRecord
+    from src.services.ledger.model import Transaction
+
+    def fresh():
+        ledger = service.ledger
+        return read(ledger.records(KIND, OrderRecord), ledger.records("tx", Transaction), service._old())
+
+    listed(api)
+    kept = service._all(to_look=True)
+    assert service._all(to_look=True).shown["plain"] is kept.shown["plain"] is not service._all().shown["plain"]
+    seen = entry(api, "plain")
+    changed = ok(api("PUT", "/money/entries/plain", sent(seen, note="Table 9"), revision=seen["revision"]))
+    assert changed["entry"]["note"] == "Table 9" and service._all(to_look=True) == fresh()
+    assert service._all(to_look=True).shown["sealed"] is kept.shown["sealed"]
+    ok(api("POST", "/ledger/undo", {}))
+    assert entry(api, "plain")["note"] == seen["note"] and service._all(to_look=True) == fresh()
+    ok(api("DELETE", "/purchases/plain", remove_cards=False))
+    assert "plain" not in service._all(to_look=True).shown and service._all(to_look=True) == fresh()

@@ -299,18 +299,32 @@ class Orders(NamedTuple):
         return record, self.transactions.get(record.transaction_id or "" if record else order_id)
 
 
-def read(records: Mapping[str, OrderRecord], transactions: Mapping[str, Transaction], old: Mapping[str, PurchaseOrder]) -> Orders:
-    """``old``: orders of the old file. They count until they are moved."""
+Shown = Dict[str, Tuple[Optional[OrderRecord], Optional[Transaction], Optional[PurchaseOrder]]]
+
+
+def read(records: Mapping[str, OrderRecord], transactions: Mapping[str, Transaction], old: Mapping[str, PurchaseOrder],
+         before: Optional[Shown] = None) -> Orders:
+    """``old``: orders of the old file. They count until they are moved. ``before``: what an earlier call made; an order whose
+    records are still the same objects is taken from there, so the caller must not change it."""
+    def shown_as(record: Optional[OrderRecord], tx: Optional[Transaction]) -> Optional[PurchaseOrder]:
+        if before is None:
+            return show(record, tx)
+        key = record.id if record else tx.id
+        known = before.get(key)
+        if known is None or known[0] is not record or known[1] is not tx:
+            known = before[key] = (record, tx, show(record, tx))
+        return known[2]
+
     shown: Dict[str, PurchaseOrder] = {}
     claimed = set()
     for record in records.values():
-        order = show(record, transactions.get(record.transaction_id or ""))
+        order = shown_as(record, transactions.get(record.transaction_id or ""))
         if order is not None:
             shown[order.id] = order
             claimed.add(record.transaction_id)
     for tx in transactions.values():
         if tx.type == "buy" and tx.id not in claimed:
-            shown[tx.id] = show(None, tx)
+            shown[tx.id] = shown_as(None, tx)
     shown.update({i: order for i, order in old.items() if i not in records})
     return Orders(shown, dict(records), dict(transactions))
 

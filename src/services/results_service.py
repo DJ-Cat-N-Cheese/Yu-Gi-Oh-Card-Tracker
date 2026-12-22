@@ -21,13 +21,14 @@ from src.services.ledger.book import Book, Lot, median_low
 from src.services.ledger.model import ESTIMATE, ItemRef, Pull, Transaction, Valuation
 from src.services.ledger.money import BASE_CURRENCY, format_amount, parse_amount, portion, split
 from src.services.ledger.results import (
-    Chosen, Extras, Fact, GroupBy, Holding, Key, Month, PackValue, Held, ResultLine, collect, extra_shares, group, held_in, identity, part_of, timeline,
+    Chosen, Extras, Fact, GroupBy, Holding, Key, Month, PackValue, Held, ResultLine, cards_held, collect, extra_shares, group, held_in, identity, part_of, timeline,
 )
 from src.services.ledger.service import (
     Amount, ConflictError, Draft, LedgerService, LineInput, NotFoundError, Outcome, TransactionInput, fingerprint, ledger_service,
 )
 from src.services.purchase_orders import KIND as ORDER, OrderRecord
 from src.services.sealed import prices
+from src.services.sealed.items import shown_label
 from src.services.sealed.openings import OpeningService
 from src.services.sealed.products import SealedProduct
 from src.services.sealed.yugioh import GAME, CardInput, set_prefix
@@ -239,7 +240,7 @@ class ResultsService:
         overlaps = _overlaps(files)
         for one in overlaps:
             first, second = one.collections
-            notes.append(f"{first} and {second} have {one.stacks} of the same stacks ({one.copies} copies). If one is a copy of the other, "
+            notes.append(f"{first} and {second} have {one.stacks} of the same stacks ({one.copies} {'copy' if one.copies == 1 else 'copies'}). If one is a copy of the other, "
                          "these cards and their value are counted twice here; choose only one of them.")
         return Owned([h for f in files.values() for h in f.holdings], list(files), overlaps,
                      None if names == there else _counts(everything, set(files)))
@@ -353,10 +354,10 @@ class ResultsService:
 
     # ------------------------------------------------------------------ answers
     def results(self, by: GroupBy = "total", *, since: Optional[str] = None, until: Optional[str] = None, query: str = "",
-                collections: Optional[Sequence[str]] = None) -> Results:
+                collections: Optional[Sequence[str]] = None, held_only: bool = False) -> Results:
         state = self.state(collections=collections)
-        facts = state.facts()
-        totals, lines = group(facts, by, transactions=state.transactions, since=since, until=until, set_of=state.set_of, query=query)
+        facts = cards_held(state.facts()) if held_only else state.facts()
+        totals, lines = group(facts, by, transactions=state.transactions, since=since, until=until, set_of=state.set_of, query=query, name_of=shown_label)
         return Results(state.day, _rule(state), totals, lines, timeline(facts, since=since, until=until), state.notes_about(),
                        state.collections, state.overlaps)
 

@@ -24,7 +24,7 @@ from src.services.ledger.service import ConflictError, Draft, LedgerService, Out
 from src.services.purchase_models import (  # noqa: F401 - names used by callers of this module
     CONDITIONS, PLATFORMS, DuplicateOrderError, PurchaseItem, PurchaseOrder, PurchaseOrderInput, order_fingerprint,
 )
-from src.services.purchase_orders import KIND, MovePlan, OrderRecord, Orders, move_old, read, release, stated, write
+from src.services.purchase_orders import KIND, MovePlan, OrderRecord, Orders, Shown, move_old, read, release, stated, write
 from src.services.sealed.products import ProductService, product_service
 
 PURCHASES_DIR = os.path.join("data", "purchases")
@@ -57,6 +57,7 @@ class PurchasesService:
         self.ledger = ledger
         self.products = product_service if ledger is product_service.ledger else ProductService(ledger)
         self._old_file: Tuple[Any, Dict[str, PurchaseOrder]] = (None, {})
+        self._shown: Shown = {}
 
     @property
     def path(self) -> str:
@@ -82,12 +83,14 @@ class PurchasesService:
             self._old_file = (mark, {i: PurchaseOrder(**raw) for i, raw in doc["orders"].items()})
         return self._old_file[1]
 
-    def _all(self, draft: Optional[Draft] = None) -> Orders:
+    def _all(self, draft: Optional[Draft] = None, *, to_look: bool = False) -> Orders:
+        """``to_look``: the orders are shared with other callers and must not be changed. That is much faster."""
+        before = self._shown if to_look else None
         if draft is not None:
-            return read(draft.all(KIND, OrderRecord), draft.transactions(), self._old())
+            return read(draft.all(KIND, OrderRecord), draft.transactions(), self._old(), before)
         with self.ledger.journal.lock:  # both kinds from one moment
             records, transactions = self.ledger.records(KIND, OrderRecord), self.ledger.records("tx", Transaction)
-        return read(records, transactions, self._old())
+        return read(records, transactions, self._old(), before)
 
     def _orders(self) -> Dict[str, PurchaseOrder]:
         return self._all().shown
