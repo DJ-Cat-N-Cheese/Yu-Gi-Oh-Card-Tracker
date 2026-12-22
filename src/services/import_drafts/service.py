@@ -423,7 +423,7 @@ class ImportDraftService:
             bought: Dict[str, int] = {}
             for lot in book.lots.values() if owned else ():
                 if lot.item.kind == "card" and lot.on_hand > 0:
-                    bought[lot.item.key] = bought.get(lot.item.key, 0) + lot.on_hand
+                    bought[lot.item.identity[2]] = bought.get(lot.item.identity[2], 0) + lot.on_hand
         state = State(products=products, sealed_stock=stock, duplicate_of=key[5], saved_before=saved_before, new_dates=self._new_dates(draft, key[5]), owned=dict(owned), bought=bought, collection_problem=unread)
         if name:
             try:
@@ -443,7 +443,7 @@ class ImportDraftService:
         out: Dict[str, int] = {}
         for item, copies in self._owned_copies():
             if item.kind == "card":
-                out[item.key] = out.get(item.key, 0) + copies
+                out[item.identity[2]] = out.get(item.identity[2], 0) + copies
         return tuple(sorted(out.items()))
 
     def open_rows(self, draft_id: str) -> Tuple[str, str]:

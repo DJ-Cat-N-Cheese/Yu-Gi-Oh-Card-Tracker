@@ -24,6 +24,7 @@ interface Bought {
 /** One group per printing, the open one first. The order says which printing it was; a rarity of the same code is another one. */
 function byPrinting(purchases: Schemas["CardPurchase"][], open: { variant: string | undefined; code: string; rarity: string } | undefined): Bought[] {
   const groups = new Map<string, Bought>();
+  const alike = new Set<Bought>();
   let first: Bought | undefined;
   for (const one of purchases) {
     const { variant_id: variant, set_code: code, rarity } = one;
@@ -32,8 +33,11 @@ function byPrinting(purchases: Schemas["CardPurchase"][], open: { variant: strin
     group.rows.push(one);
     groups.set(key, group);
     if (!open) continue;
-    if (variant && open.variant ? variant === open.variant : code?.toUpperCase() === open.code.toUpperCase() && rarity === open.rarity) first ??= group;
+    if (variant && variant === open.variant) first = group;
+    else if (code?.toUpperCase() === open.code.toUpperCase() && rarity === open.rarity) alike.add(group);
   }
+  // A collection can have the printing under another id than the order. With several of this code nobody can say which one it is.
+  if (!first && alike.size === 1) [first] = alike;
   const all = [...groups.values()];
   return first ? [first, ...all.filter((one) => one !== first)] : all;
 }

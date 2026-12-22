@@ -32,7 +32,7 @@ from src.services.purchase_orders import KIND, PLATFORMS, OrderRecord, Orders, c
 from src.services.purchases_service import PurchasesService
 from src.services.sales import _stacks
 from src.services.scan_into_opening import taken_out
-from src.services.sealed.items import named, only_number, shown_label
+from src.services.sealed.items import known_item, named, only_number, shown_label
 
 EntryType = Literal["buy", "sell", "expense", "adjust"]
 # ``no_date``: only a note, it lacks the date or the items. ``undone``: its import was undone. ``not_moved``: still in the
@@ -527,8 +527,9 @@ class MoneyEntries:
         if without:
             for line in self.ledger.get(without).lines:
                 back.update({s.lot: s.quantity for s in line.sources})
+        item = known_item(item, self.ledger, collection)
         found, waiting = [], 0
-        for lot in self.ledger.lots(kind=item.kind, key=item.key):
+        for lot in self.ledger.lots(kind=item.kind):
             if not item.accepts(lot.item) or lot.date > date:
                 continue
             waiting += lot.expected

@@ -19,7 +19,7 @@ from src.services.ledger.model import ItemRef, Line, Pull, Source, Transaction
 from src.services.ledger.money import portion
 from src.services.ledger.service import Draft, LedgerService, Outcome
 from src.services.purchase_orders import KIND as ORDER, LineNote, OrderRecord
-from src.services.sealed.yugioh import CardInput
+from src.services.sealed.yugioh import GAME, CardInput
 
 NAME = "correct printing"
 M = TypeVar("M", Transaction, Pull, OrderRecord)
@@ -29,9 +29,9 @@ def follow(ledger: LedgerService, store: Any, filename: str, corrections: Iterab
     """What changes in the ledger; ``None`` if nothing was recorded for these copies. Call it under the locks of the
     operation, before the collection file changes: the file says which copies it holds."""
     corrections = list(corrections)
-    old = {_key(one.card_id, one.old_id) for one in corrections}
+    cards = {str(one.card_id) for one in corrections}
     book = ledger.book()
-    if not any(lot.on_hand > 0 and lot.item.kind == "card" and lot.item.key in old for lot in book.lots.values()):
+    if not any(lot.on_hand > 0 and lot.item.kind == "card" and lot.item.key.partition("/")[0] in cards for lot in book.lots.values()):
         return None
     service = results.results_service
     if service.ledger is not ledger or service.store is not store:
@@ -57,8 +57,9 @@ def follow(ledger: LedgerService, store: Any, filename: str, corrections: Iterab
     return lambda key: ledger.run(NAME, change, summary="The purchase follows its corrected card", request_id=key)
 
 
-def _key(card_id: int, variant_id: str) -> str:
-    return f"{card_id}/{variant_id}"
+def _printing(card_id: int, variant_id: str) -> str:
+    """The purchase can name the same printing by another id than the collection."""
+    return ItemRef(kind="card", game=GAME, key=f"{card_id}/{variant_id}").identity[2]
 
 
 def _renamed(item: ItemRef, one: Correction) -> ItemRef:
@@ -98,7 +99,7 @@ class _Moving:
         for lot in lots:
             copies = min(here.get(lot.id, 0), lot.on_hand)
             if lot.item.kind == "card" and copies > 0:
-                self.held.setdefault(lot.item.key, []).append(_Held(lot.id, lot.item, lot.origin == "open", copies, (lot.seq, lot.order)))
+                self.held.setdefault(lot.item.identity[2], []).append(_Held(lot.id, lot.item, lot.origin == "open", copies, (lot.seq, lot.order)))
         self.refunds: Dict[str, List[str]] = {}  # by lot: money that came back for it
         for tx in draft.transactions().values():
             for source in (source for line in tx.lines for source in line.sources) if tx.type == "adjust" else ():
@@ -116,8 +117,8 @@ class _Moving:
         def differs(held: _Held) -> int:
             return sum(1 for name, value in held.item.facets.items() if traits.get(name, value) != value)
 
-        left, new_key = one.copies, _key(one.card_id, one.new_id)
-        for held in sorted(self.held.get(_key(one.card_id, one.old_id), ()), key=lambda held: (differs(held), held.order)):  # bought in the same state first
+        left, new_key = one.copies, _printing(one.card_id, one.new_id)
+        for held in sorted(self.held.get(_printing(one.card_id, one.old_id), ()), key=lambda held: (differs(held), held.order)):  # bought in the same state first
             count = min(left, held.copies)
             if count > 0:
                 item = _renamed(held.item, one)
