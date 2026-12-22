@@ -61,6 +61,7 @@ class EntryLine:
     unknown_quantity: int = 0
     collection: Optional[str] = None
     added: bool = False  # the order put the copies into that collection
+    removable: int = 0  # copies it put into a collection that are not sold; only :meth:`MoneyEntries.with_cards` knows it for an import
     taken_out: int = 0  # arrived by a scan, and that card was taken out of the collection again
     gone: List["Gone"] = field(default_factory=list)  # purchases: what did not come and what was paid back, by day
 
@@ -323,6 +324,14 @@ class MoneyEntries:
 
     def get(self, entry_id: str) -> Entry:
         return self._find(entry_id)[0]
+
+    def with_cards(self, entry: Entry) -> Entry:
+        """What deleting the purchase could take out of the collection, per line."""
+        if entry.type == "buy":
+            _, shares = self.purchases.brought(entry.id)
+            for line in entry.lines:
+                line.removable = sum(copies for one, _, copies in shares if one.id == line.id) if shares else line.quantity - line.never_came if line.added else 0
+        return entry
 
     def uses(self, entry: Entry) -> List[Use]:
         """What keeps copies of this purchase. Losses reported for the order belong to it, but are named too."""

@@ -25,6 +25,7 @@ from src.services.cardmarket_parser import CardmarketParser, OrderMeta, parse_or
 from src.services.importers.models import ResolvedImportItem
 from src.services.changed_orders import OrderChanges
 from src.services.ledger.service import ORDER_CHANGES, ConflictError
+from src.services.order_copies import take_out
 from src.services.purchase_orders import shown_lines
 from src.services.purchases_service import (
     PurchaseItem,
@@ -253,7 +254,7 @@ def delete_order_with_cards(service: PurchasesService, order_id: str, *, remove_
         return _deleted(again)
     combined.add_store(ORDER_STORE, lambda data: _order_follows(service, history, data))
     order, unread = service.get_order(order_id), {}
-    files = _files_of(order) if remove_cards else []
+    files = _files_of(service, order) if remove_cards else []
     for filename in files:
         try:
             combined.store.load_collection(filename)
@@ -264,17 +265,19 @@ def delete_order_with_cards(service: PurchasesService, order_id: str, *, remove_
     def prepare(first: Optional[Collection], more: Optional[Dict[str, Collection]] = None) -> operations.Parts:
         service.check_delete(order_id, release_sales)  # copies that were sold or opened: refused before a card is touched
         now = _still_there(service, service.get_order(order_id))
-        if remove_cards and _files_of(now) != sorted([*files, *unread]):
+        if remove_cards and _files_of(service, now) != sorted([*files, *unread]):
             raise ConflictError("the order was changed meanwhile; nothing was deleted, try again")
         done = combined.list(limit=1_000_000)
         removed, warnings = {filename: 0 for filename in unread}, list(unread.values())
+        tx, shares = service.brought(now.id) if remove_cards else (None, [])
         for filename, collection in {**({files[0]: first} if files else {}), **(more or {})}.items():
+            if shares:
+                removed[filename], notes = take_out(collection, filename, tx, shares, done)
+                warnings.extend(notes)
+                continue
             changes = as_named_now(without_undone(changes_since({filename}, now.created_at), done), renames(done, {filename}))
             removed[filename], notes = remove_order_cards(collection, now, filename, changes, own_copies_only(done))
             warnings.extend(notes)
-        if remove_cards and not files and not unread and service.is_imported(now.id):
-            warnings.append("The cards of this order are not linked to it, so none were removed. Those in a collection are still there; "
-                            "remove them on their card pages.")
         points = history.order_points(now.id)
         name = f"order {now.external_order_id or now.id}"
         return operations.Parts(
@@ -296,7 +299,10 @@ def _still_there(service: PurchasesService, order: PurchaseOrder) -> PurchaseOrd
                                               for item, line in zip(order.items, lines)]})
 
 
-def _files_of(order: PurchaseOrder) -> List[str]:
+def _files_of(service: PurchasesService, order: PurchaseOrder) -> List[str]:
+    _, shares = service.brought(order.id)
+    if shares:
+        return sorted({put.file for _, put, _ in shares})
     return sorted({i.collection for i in order.items if i.collection and i.added_to_collection})
 
 

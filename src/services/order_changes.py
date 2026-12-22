@@ -42,13 +42,14 @@ from src.services.ledger.service import (
 )
 from src.services.money_entries import Entry, MoneyEntries
 from src.services.operations import Done, Operations, Parts
+from src.services.order_copies import fits, placed
 from src.services.purchase_orders import KIND, LineNote, OrderRecord, _item, shown_lines, to_float, tx_total
 from src.services.sealed.items import complete_item, shown_label
 from src.services.sealed.products import SealedProduct
 from src.services.sealed.yugioh import CardInput, check_language, code_language, in_language
 from src.services.sellers import same_seller
 from src.services.stack_history import (
-    Stack, as_named_now, certain_copies, changes_of, departures, moment_of, only_cards, own_copies_only, printing_now, refilled, renames, without_undone,
+    Stack, as_named_now, certain_copies, changes_of, moment_of, only_cards, own_copies_only, refilled, renames, without_undone,
 )
 
 NAME = "change order"
@@ -712,31 +713,14 @@ class _Work:
     # ------------------------------------------------------------------ collection
     def _placed(self) -> Dict[str, List[Tuple[str, Stack, int, str]]]:
         """Per line: where this order put its copies, how many and when. By the operations that did it, else by the links of an old order."""
-        tx, entry, rows = self.tx, self.entry, self.service.operations.list(limit=1_000_000)
+        tx, entry = self.tx, self.entry
         out: Dict[str, List[Tuple[str, Stack, int, str]]] = {}
-        scans = {ref for line in tx.lines for ref in line.arrived}
-        mine = [row for row in rows if row["state"] == "done" and not row["undone"] and not row["undoes"] and row["collection"] and (
-            row["result"].get("transaction_id") == tx.id or (row["result"].get("id") == entry.id and row["name"] in (NAME, "receive into collection"))
-            or row["result"].get("source_ref") in scans or scans & set(row["result"].get("copies") or ()))]
-        files, added = set(self.service.operations.store.list_collections()), []  # type: ignore[var-annotated]
-        for row in mine:
-            full = self.service.operations._full(row["id"])
-            for part in (full, *full["more"]):
-                file = self._file(part, row)
-                names = renames(rows, {part["collection"], file})
-                for stack in part["stacks"]:
-                    delta = ((stack["after"] or {}).get("quantity") or 0) - ((stack["before"] or {}).get("quantity") or 0)
-                    if delta > 0:
-                        data = stack["card_data"]
-                        printing = printing_now((data["card_id"], data["variant_id"]), moment_of(row["at"]), names)
-                        added.append((file, printing, (data["condition"], data["language"], bool(data["first_edition"]),
-                                                      data.get("storage_location") or None, data.get("storage_position") or None), delta, row["at"]))
+        files, puts = set(self.service.operations.store.list_collections()), placed(self.service.operations, tx, entry.id)
         for line in entry.lines:
             if line.item is None or line.item.kind != "card" or "/" not in line.item.key:
                 continue
             card_id, _, variant_id = line.item.key.partition("/")
-            found = [(file, stack, count, at) for file, printing, stack, count, at in added
-                     if printing == (int(card_id), variant_id) and _fits(line.item, stack)]
+            found = [(put.file, put.stack, put.copies, put.at) for put in puts if put.printing == (int(card_id), variant_id) and fits(line.item, put.stack)]
             if not found and line.added and line.collection and entry.order is not None:
                 item = next((i for i, l in zip(entry.order.items, shown_lines(tx)) if l.id == line.id), None)
                 if item is not None:
@@ -746,17 +730,6 @@ class _Work:
             if found:
                 out[line.id] = found
         return out
-
-    def _file(self, part: Mapping[str, Any], row: Mapping[str, Any]) -> str:
-        """Its name today. Its old name can be another collection's by now."""
-        departures.read()
-        name = departures.file_now(part["collection"], moment_of(row["at"]))
-        if name in self.service.operations.store.list_collections() or part.get("id") != row["id"]:
-            return name
-        try:
-            return self.service.operations.where_now(dict(row)) or name
-        except ConflictError:  # it was deleted
-            return name
 
     def _usual(self) -> Optional[Tuple[str, Optional[str]]]:
         """Where most copies of the order went."""
@@ -824,7 +797,7 @@ class _Work:
             if stack not in refilled(printing, changes, others):
                 for now, sure_count in certain_copies({stack: count}, printing, changes, others).items():
                     sure[file, now] += sure_count
-        found = {place: min(count, there[place]) for place, count in sure.items() if there.get(place) and _fits(move.old, place[1])}
+        found = {place: min(count, there[place]) for place, count in sure.items() if there.get(place) and fits(move.old, place[1])}
         if len(found) == 1 and next(iter(found.values())) >= move.out:
             return [(next(iter(found)), move.out)]
         if found and sum(found.values()) == move.out:
@@ -911,12 +884,6 @@ class _Work:
         """What one copy cost in EUR, as the collection keeps it: without postage."""
         price = None if line.amount is None else convert(line.amount * 100, self.tx.currency, self.tx.fx_rate)
         return None if not price else price / 10_000 / line.quantity
-
-
-def _fits(item: ItemRef, stack: Stack) -> bool:
-    facets = item.facets
-    return (facets.get("condition") in (None, stack[0]) and facets.get("language") in (None, check_language(stack[1]))
-            and facets.get("edition") in (None, "1st" if stack[2] else "unlimited"))
 
 
 def _needs(deck: Deck, catalog: Catalog, card_id: int) -> int:

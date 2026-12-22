@@ -51083,6 +51083,11 @@
             "type": "array",
             "title": "Changes",
             "description": "Purchases: what somebody changed about this line since it was ordered"
+          },
+          "removable": {
+            "type": "integer",
+            "title": "Removable",
+            "description": "Copies that `DELETE /purchases/{id}?remove_cards=true` looks for in the collection: put there by this order, not sold"
           }
         },
         "type": "object",
@@ -51105,7 +51110,8 @@
           "collection",
           "added_to_collection",
           "gone",
-          "changes"
+          "changes",
+          "removable"
         ],
         "title": "LineDetail"
       },

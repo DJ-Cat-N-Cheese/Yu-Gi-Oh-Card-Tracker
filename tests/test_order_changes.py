@@ -177,6 +177,20 @@ def test_what_happened_before_a_collection_was_renamed_counts(imports, order, ap
         assert preview["questions"] == [] and "2 copies come out of Box in other" in words
 
 
+def test_a_changed_order_leaves_with_the_cards_it_has_now(imports, order, api):  # noqa: F811
+    change(api, {"do": "change", "line": "Test Dragon", "quantity": 1, "to": {"language": "German"}}, {"do": "remove", "line": "TLK-EN004", "quantity": 1},
+           {"do": "replace", "line": "TLK-EN004", "to": {"name": "Test Mage", "code": "TDE-EN002", "rarity": "Ultra Rare"}},
+           {"do": "add", "to": {"name": "Test Mage", "code": "TDE-EN002", "rarity": "Ultra Rare"}, "price": "0"})
+    now = {key: count for key, (count, _) in stacks(imports).items() if key[-1] == "New"}
+    assert sum(now.values()) == 4
+    assert sum(line["removable"] for line in detail(api, order)["line_list"]) == 4
+    gone = ok(api("DELETE", f"/purchases/{order}?remove_cards=true&release_sales=true"))
+    assert gone["cards_removed"] == {"main.json": 4} and gone["warnings"] == []
+    assert not [key for key in stacks(imports) if key[-1] == "New"]
+    imports.operations.undo(gone["operation_id"])
+    assert {key: count for key, (count, _) in stacks(imports).items() if key[-1] == "New"} == now
+
+
 def test_an_order_can_be_changed_after_its_collection_was_deleted(imports, order, api, monkeypatch):  # noqa: F811
     monkeypatch.setattr("src.core.changelog_manager.changelog_manager", imports.operations.changelog)
     imports.store.delete_collection("main.json")

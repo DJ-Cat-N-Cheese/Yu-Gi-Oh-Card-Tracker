@@ -44,7 +44,7 @@ def _service() -> MoneyEntries:
 
 def _detail(entry_id: str) -> EntryDetail:
     service = _service()
-    entry = service.get(entry_id)
+    entry = service.with_cards(service.get(entry_id))
     out = entry.type in ("sell", "adjust") and entry.transaction is not None
     return EntryDetail.of(entry, service.uses(entry), sales.sale_service.left_behind(entry.id) if out else [])
 

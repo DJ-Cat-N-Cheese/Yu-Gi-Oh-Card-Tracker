@@ -916,14 +916,16 @@ def build_server(api: OpenYuGiApi, *, output_dir: Optional[str] = None) -> MCPSe
     @tool(destructive=True, needs=("DELETE", "/ledger/transactions/{transaction_id}", LEDGER))
     async def ledger_remove(
         transaction_id: str,
-        with_cards: Annotated[bool, Field(description="Of a purchase: also take the cards it added out of the collection, where that is certain")] = False,
+        with_cards: Annotated[bool, Field(description="Of a purchase: also take the cards it brought out of the collection, unless sold or uncertain")] = False,
         request_id: REQUEST_ID = None,
     ) -> Dict[str, Any]:
         """DESTRUCTIVE: remove a transaction. The collection stays as it is, unless with_cards; to take back a sale with its cards,
         use undo_apply. Refused while sales or openings use its copies. Ask the user first."""
         if with_cards:
             r = await call("DELETE", f"/purchases/{seg(transaction_id)}", params={"remove_cards": True}, request_id=request_id)
-            return changed(r, f"Removed {transaction_id} with its cards")
+            removed = sum(r.data["cards_removed"].values())
+            return changed(r, f"Removed {transaction_id} and {removed} of its cards" if removed else f"Removed {transaction_id}; no card left a collection",
+                           cards_removed=r.data["cards_removed"])
         r = await call("DELETE", f"/ledger/transactions/{seg(transaction_id)}", request_id=request_id)
         return changed(r, f"Removed {transaction_id}")
 

@@ -14108,6 +14108,11 @@ export interface components {
              * @description Purchases: what somebody changed about this line since it was ordered
              */
             changes: components["schemas"]["ChangedOut"][];
+            /**
+             * Removable
+             * @description Copies that `DELETE /purchases/{id}?remove_cards=true` looks for in the collection: put there by this order, not sold
+             */
+            removable: number;
         };
         /** LineInput */
         LineInput: {
