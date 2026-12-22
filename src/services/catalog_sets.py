@@ -123,9 +123,22 @@ def map_prefix(rules: Sequence[Mapping[str, Any]], prefix: str) -> str:
     return current
 
 
+def _corrected(entry: Mapping[str, Any], rules: Sequence[Mapping[str, Any]]) -> Dict[str, Any]:
+    """An entry with what somebody corrected about this set. Its earlier names stay known, so that printings find it."""
+    out, code = {**entry, "names": list(entry.get("names") or [])}, entry["code"]
+    for rule in rules:
+        if rule.get("op") == "rename" and rule.get("old") == code:
+            code = rule["new"]
+        elif rule.get("op") == "edit" and rule.get("prefix") == code and (
+                rule.get("id") == entry.get("id") if rule.get("id") else name_key(rule["name"]) == name_key(out.get("name"))):
+            out["names"] += [name for name in (out.get("name"), rule["name"]) if "name" in rule["data"] and name and name not in out["names"]]
+            out.update(rule["data"])
+    return out
+
+
 def view(registry: Mapping[str, Mapping[str, Any]], rules: Mapping[str, Sequence[Mapping[str, Any]]],
          languages: Sequence[str]) -> Tuple[List[Dict[str, Any]], Dict[str, Dict[str, Any]]]:
-    """``(all sets, prefix index)`` with the local prefix renames of each card database applied.
+    """``(all sets, prefix index)`` with the local prefix renames of each card database and the corrections of single sets applied.
 
     A rename is made per card database language. The list shows the English prefix (or the first language's);
     the index answers for every prefix in use, so a set renamed in one language only is found by both.
@@ -137,8 +150,7 @@ def view(registry: Mapping[str, Mapping[str, Any]], rules: Mapping[str, Sequence
     index: Dict[str, Dict[str, Any]] = {}
     for entry in registry.values():
         codes = {lang: map_prefix(rules.get(lang) or (), entry["code"]) for lang in languages}
-        shown = {**entry, "code": codes[main]}
-        shown["names"] = list(entry.get("names") or [])
+        shown = {**_corrected(entry, rules.get(main) or ()), "code": codes[main]}
         sets.append(shown)
         for code in dict.fromkeys([codes[main], *codes.values()]):
             current = index.get(code)

@@ -246,6 +246,7 @@ local changes survive refreshes:
 | Variant edit (set code, rarity, artwork, Cardmarket URL) | **Card catalog → Printings**; `PATCH /db/cards/{id}/variants/{variant_id}` | edit of that variant |
 | Variant delete | **Card catalog → Printings → Delete printing**; `DELETE .../variants/{variant_id}` | tombstone |
 | Variant add, add rarity to a set, missing variants added by hand or by a scan | **Card catalog**; `POST .../variants`; `POST /db/sets/{prefix}/rarities` | added variant |
+| Name, day or picture of one set | **Set page → More**, **Card catalog → Sets**; `PATCH /db/sets/{prefix}`, `POST /db/sets/{prefix}/picture` | rule for this set (prefix and name), applied to its printings and to the list of sets; the picture is a file of its own in `data/sets/own`, the loaded one stays |
 | Set prefix rename | **Card catalog → Sets**; `POST /db/sets/{prefix}/rename` | rule (also renames printings a later refresh brings with the old prefix) |
 | Set delete | **Card catalog → Sets → Delete set**; `DELETE /db/sets/{prefix}` | rule |
 | Custom card | **Card catalog → Add by link**; `POST /db/cards` | full card record |

@@ -67,6 +67,7 @@ class CatalogSet(BaseModel):
     name: str
     released: Optional[str] = Field(None, description="Day of release, if known for exactly this set")
     code_released: Optional[str] = Field(None, description="Day of release of the main set with this code; for sorting")
+    picture: Optional[str] = Field(None, description="File name of the picture somebody chose for exactly this set, for `/media/own-sets`")
 
 
 class CatalogPrintings(BaseModel):

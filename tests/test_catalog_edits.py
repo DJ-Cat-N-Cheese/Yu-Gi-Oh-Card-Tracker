@@ -3,6 +3,7 @@
 import copy
 import io
 import json
+import os
 from types import SimpleNamespace
 
 import pytest
@@ -13,7 +14,7 @@ from PIL import Image
 from src.api import routes_catalog, routes_db
 from src.api.auth import Principal, get_principal
 from src.api.errors import ApiError, install_error_handlers
-from src.services import app_data, card_pictures, catalog_edits
+from src.services import app_data, card_pictures, catalog_edits, set_pictures
 from src.services.catalog_edits import AlreadyUndone, EditRefused
 from tests.test_catalog_auto import _restore_rows, env  # noqa: F401 (fixtures)
 from tests.test_catalog_base import _base, _normal, _reloaded, _view, run
@@ -45,6 +46,7 @@ def hand(env):  # noqa: F811
         "rename set": lambda: service.bulk_update_set_prefix("ALP", "ALX"),
         "rarity": lambda: service.bulk_add_rarity_to_set("ALP", "Common"),
         "delete set": lambda: service.bulk_delete_set("ALP"),
+        "correct set": lambda: service.edit_set("ALP", "Alpha", {"name": "Alpha Strike"}),
     }
     def do(name):
         work = changes[name]()  # looks up printings, which needs a loop of its own
@@ -54,7 +56,7 @@ def hand(env):  # noqa: F811
 
 
 NAMES = ["fields", "own card", "import", "delete card", "add printing", "edit printing", "delete printing", "delete the last printing",
-         "artwork", "artwork as new", "rename set", "rarity", "delete set"]
+         "artwork", "artwork as new", "rename set", "rarity", "delete set", "correct set"]
 
 
 @pytest.mark.parametrize("name", NAMES)
@@ -255,7 +257,7 @@ def test_every_route_that_changes_something_says_how_to_undo_it(api, hand):
         ("PATCH", f"{card}/variants/{vid}", {"set_rarity": "Common"}), ("DELETE", f"{card}/variants/{vid}", None),
         ("POST", f"{card}/artwork", {"variant_ids": [vid], "image_id": 77}),
         ("POST", "/api/v1/db/sets/ALP/rename", {"new_prefix": "NEW"}), ("POST", "/api/v1/db/sets/ALP/rarities", {"rarity": "Common"}),
-        ("DELETE", "/api/v1/db/sets/ALP", None),
+        ("DELETE", "/api/v1/db/sets/ALP", None), ("PATCH", "/api/v1/db/sets/ALP", {"set_name": "Alpha", "name": "Alpha Strike"}),
     ]
     for method, path, body in calls:
         undo_id = _ok(api.request(method, path, json=body))["undo_id"]
@@ -312,6 +314,45 @@ def test_a_card_comes_by_link_with_the_chosen_printings(api, hand, monkeypatch):
     for path in ("", "/preview"):  # any other page would become a "Normal Monster" without text
         assert api.post(f"/api/v1/db/import/card{path}", json={"url": "https://yugipedia.com/wiki/Main_Page"}).status_code == 400
     assert _normal(_view(hand.service)) == _normal(view)
+
+
+def _names(service, code):
+    return {s["set_name"] for card in _view(service).values() for s in card["card_sets"] if s["set_code"].startswith(f"{code}-")}
+
+
+def test_name_day_and_picture_of_one_set_are_corrected_and_stay_after_an_update(api, hand, monkeypatch, tmp_path):
+    service, listed = hand.service, [{"set_name": "Alpha", "set_code": "ALP", "tcg_date": "2002-03-08", "num_of_cards": 3},
+                                     {"set_name": "Alpha Anniversary", "set_code": "ALP", "tcg_date": "2023-07-13", "num_of_cards": 1}]
+    monkeypatch.setattr(set_pictures.image_manager, "sets_dir", str(tmp_path / "sets"))
+    run(service.store_set_list(listed))
+    hand.do("add printing")  # its set name stands in the own change
+    shown = lambda: {s["name"]: s for s in json.loads(run(app_data.AppData(service, SimpleNamespace(stamp=lambda: ())).catalog()).printings)["sets"] if s["code"] == "ALP"}  # noqa: E731
+    assert shown()["Alpha"]["released"] == "2002-03-08"
+    path = "/api/v1/db/sets/ALP"
+    first = _ok(api.patch(path, json={"set_name": "Alpha", "name": " Alpha  Strike ", "date": "2002-03-09"}))["undo_id"]
+    assert _names(service, "ALP") == {"Alpha Strike"} and shown()["Alpha Strike"]["released"] == "2002-03-09"
+    picture = io.BytesIO()
+    Image.new("RGB", (300, 400), "teal").save(picture, "PNG")
+    second = _ok(api.post(f"{path}/picture", data={"set_name": "Alpha Strike"}, files={"file": ("a.png", picture.getvalue(), "image/png")}))["undo_id"]
+    name = shown()["Alpha Strike"]["picture"]
+    assert os.path.isfile(set_pictures.own_path(name))
+    run(service.store_set_list(listed))  # the next update still calls it "Alpha"
+    assert _normal(_reloaded(service)) == _normal(_view(service)) and shown()["Alpha Strike"]["picture"] == name
+    entries = {s["name"]: s for s in run(service.get_all_sets_info()) if s["code"] == "ALP"}
+    assert entries["Alpha Strike"]["date"] == "2002-03-09" and entries["Alpha Anniversary"]["date"] == "2023-07-13"
+    assert [(s["name"], s["corrected"]) for s in _ok(api.get("/api/v1/db/edits"))["sets"]] == [
+        ("Alpha", {"name": "Alpha Strike", "date": "2002-03-09", "picture": None}), ("Alpha Strike", {"name": None, "date": None, "picture": name})]
+    _ok(api.post(f"/api/v1/db/edits/{second}/undo")), _ok(api.post(f"/api/v1/db/edits/{first}/undo"))
+    assert _names(service, "ALP") == {"Alpha"} and shown()["Alpha"] == {**shown()["Alpha"], "released": "2002-03-08", "picture": None}
+
+
+def test_a_correction_of_a_set_that_cannot_be_is_refused(api, hand):
+    view, path = _view(hand.service), "/api/v1/db/sets/ALP"
+    assert api.patch(path, json={"set_name": "Nobody", "name": "x"}).status_code == 404
+    assert api.patch(path, json={"set_name": "Alpha", "name": " "}).status_code == 422
+    assert api.patch(path, json={"set_name": "Alpha"}).status_code == 400
+    assert api.post(f"{path}/picture", data={"set_name": "Alpha"}, files={"file": ("a.png", b"text", "image/png")}).status_code in (400, 415, 422)
+    assert _view(hand.service) == view
 
 
 def test_a_set_comes_by_link(api, hand, monkeypatch):

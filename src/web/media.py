@@ -19,7 +19,7 @@ from starlette.staticfiles import StaticFiles
 
 from src.api.auth import require_scope
 from src.api.common import not_found
-from src.services import storage
+from src.services import set_pictures, storage
 from src.services.async_utils import io_bound
 from src.services.image_manager import image_manager
 from src.services.ygo_api import ygo_service
@@ -127,8 +127,9 @@ async def card_back(request: Request, v: Optional[str] = None) -> Response:
 @router.get("/sets/{code}")
 async def set_picture(request: Request, code: str = Path(..., pattern=r"^[A-Za-z0-9_-]{1,24}$"),
                       v: Optional[str] = None) -> Response:
-    path: Optional[str] = image_manager.get_set_image_path(code)
-    if not await io_bound(os.path.isfile, path):
+    own = (await ygo_service.get_set_info(code) or {}).get("picture")
+    path: Optional[str] = set_pictures.own_path(own) if own else image_manager.get_set_image_path(code)
+    if not own and not await io_bound(os.path.isfile, path):
         async def download() -> Optional[str]:
             info = await ygo_service.get_set_info(code)
             url = (info or {}).get("image")
@@ -136,6 +137,12 @@ async def set_picture(request: Request, code: str = Path(..., pattern=r"^[A-Za-z
 
         path = await missing_pictures.fetch(f"set/{code}", download)
     return await _send(request, path, v, "image/jpeg")
+
+
+@router.get("/own-sets/{name}")
+async def own_set_picture(request: Request, name: str = Path(..., pattern=r"^[0-9a-f]{24}\.jpg$"), v: Optional[str] = None) -> Response:
+    """A picture somebody chose for one set, also if its code belongs to several."""
+    return await _send(request, set_pictures.own_path(name), v, "image/jpeg")
 
 
 @router.get("/flags/{country}")

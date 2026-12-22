@@ -122,6 +122,7 @@ def catalog_columns(cards: List[ApiCard]) -> Dict[str, Any]:
 
 def printing_columns(cards: List[ApiCard], set_list: List[Dict[str, Any]]) -> Dict[str, Any]:
     known = {str(entry.get("code", "")).upper(): entry for entry in set_list if isinstance(entry, dict)}
+    exact = {(str(entry.get("code", "")).upper(), entry.get("name")): entry for entry in set_list if isinstance(entry, dict)}
     sets, rarities = Words[Tuple[str, str]](), Words[str]()
     columns: Dict[str, List[Any]] = {name: [] for name in ("card", "set", "code", "rarity", "image")}
     for position, card in enumerate(cards):
@@ -135,9 +136,9 @@ def printing_columns(cards: List[ApiCard], set_list: List[Dict[str, Any]]) -> Di
 
     def described(code: str, name: str) -> Dict[str, Any]:
         entry = known.get(code) or {}
-        day = entry.get("date") or None
-        return {"code": code, "name": name, "released": day if entry.get("name") == name else None,
-                "code_released": day}
+        this = exact.get((code, name)) or {}
+        return {"code": code, "name": name, "released": this.get("date") or None, "code_released": entry.get("date") or None,
+                "picture": this.get("picture")}
 
     return {"sets": [described(*names) for names in sets.list], "rarities": rarities.list, **columns}
 

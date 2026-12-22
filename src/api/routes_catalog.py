@@ -12,6 +12,7 @@ import asyncio
 import contextlib
 import re
 from collections import Counter
+from datetime import date as date_type
 from typing import Any, Dict, List, Literal, Optional, Union
 
 from fastapi import Body, Depends, HTTPException, Query, Request, status
@@ -33,7 +34,7 @@ from src.services.catalog_base import CatalogGuardError
 from src.services.banlist_service import banlist_service, revision_of
 from src.services.catalog_edits import AlreadyUndone, EditRefused, edited_parts
 from src.services.sources import Unreadable, reason
-from src.services import card_pictures, catalog_migration, updates
+from src.services import card_pictures, catalog_migration, set_pictures, updates
 from src.services.image_sync import MAX_IMAGE_BYTES
 from src.services.remote_picture import TIMEOUT_SECONDS
 from src.services.update_scheduler import UpdatesOff
@@ -136,6 +137,25 @@ class VariantUpdate(BaseModel):
     cardmarket_url: Optional[str] = None
 
     _address = field_validator("cardmarket_url")(classmethod(lambda cls, v: _web_address(v)))
+
+
+class SetData(BaseModel):
+    """What is not sent stays as it is."""
+
+    set_name: str = Field(..., min_length=1, max_length=200, description="What the set is called now; several can share a code")
+    name: Optional[str] = Field(None, max_length=200)
+    date: Optional[date_type] = Field(None, description="Day of release; null: not known")
+
+    @field_validator("name")
+    @classmethod
+    def _words(cls, value: Optional[str]) -> str:
+        if not value or not value.strip():
+            raise ValueError("Enter a name.")
+        return " ".join(value.split())
+
+
+class SetCorrected(BaseModel):
+    undo_id: Optional[str]
 
 
 class PrefixRename(BaseModel):
@@ -806,9 +826,19 @@ class OwnCard(BaseModel):
     removed: int
 
 
+class SetCorrection(BaseModel):
+    """Only what was corrected is there."""
+
+    name: Optional[str] = None
+    date: Optional[str] = None
+    picture: Optional[str] = None
+
+
 class OwnSet(BaseModel):
     set: Optional[str]
-    renamed_to: Optional[str] = Field(description="Null: deleted")
+    renamed_to: Optional[str] = Field(description="The new code. Null, and nothing corrected: deleted")
+    name: Optional[str] = Field(None, description="Of a corrected set: what it was called")
+    corrected: Optional[SetCorrection] = None
     at: Optional[str]
 
 
@@ -853,6 +883,20 @@ PICTURE_FORM = {"requestBody": {"required": True, "content": {"multipart/form-da
     "large_link": {"type": "string"}}}}}}}
 
 
+async def _sent_pictures(form: Any, *which: str) -> List[Any]:
+    """The pictures of a form. The first one is needed."""
+    found: List[Any] = []
+    try:
+        async with asyncio.timeout(TIMEOUT_SECONDS):  # for all links together
+            for prefix in which:
+                found.append(await picture_from(form, prefix) if not found or found[0] is not None else None)
+    except TimeoutError as exc:
+        raise ApiError(422, "The website took too long to answer.", "picture_not_loaded", field="link") from exc
+    if found[0] is None:
+        raise ApiError(422, "Choose a picture or enter a link.", "picture_missing", field="file")
+    return found
+
+
 class PictureStored(BaseModel):
     image_id: int = Field(description="Give it to a printing; before that nothing shows it")
 
@@ -863,14 +907,7 @@ async def store_picture(card_id: int, request: Request, language: str = Depends(
     """Keep a new artwork of a card from a file or a link (JPEG, PNG, WebP or GIF, at most 15 MB)."""
     await _card(card_id, language)
     form = await uploads.read_form(request, 2 * MAX_IMAGE_BYTES, TOO_LARGE)
-    try:
-        async with asyncio.timeout(TIMEOUT_SECONDS):
-            picture = await picture_from(form, "")
-            large = await picture_from(form, "large_") if picture is not None else None
-    except TimeoutError as exc:
-        raise ApiError(422, "The website took too long to answer.", "picture_not_loaded", field="link") from exc
-    if picture is None:
-        raise ApiError(422, "Choose a picture or enter a link.", "picture_missing", field="file")
+    picture, large = await _sent_pictures(form, "", "large_")
     try:
         files = await _io(card_pictures.prepare_artwork, picture, large)
     except card_pictures.UnusablePicture as exc:
@@ -920,6 +957,48 @@ async def rename_set_prefix(prefix: str, request: PrefixRename, language: str = 
     if not count:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="No variants with this set prefix")
     return CountResponse(count=count, message=f"Renamed {count} variants from {old} to {request.new_prefix}", undo_id=undo_id)
+
+
+async def _correct_set(prefix: str, set_name: str, data: Dict[str, Any], language: str) -> SetCorrected:
+    try:
+        count, undo_id = await _saved(language, f"{set_name} corrected", lambda: ygo_service.edit_set(_prefix(prefix), set_name, data, language))
+    except LookupError as exc:
+        raise ApiError(409, "The list of sets does not have this set yet. Only its name can be corrected.", "set_not_listed") from exc
+    except catalog_overlay.OverlayError:
+        raise
+    except ValueError as exc:
+        raise ApiError(409, str(exc), "name_taken", field="name") from exc
+    if not count:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="This set is not there any more")
+    return SetCorrected(undo_id=undo_id)
+
+
+@router.patch("/db/sets/{prefix}", response_model=SetCorrected, dependencies=ADMIN)
+async def correct_set(prefix: str, request: SetData, language: str = Depends(_language)) -> SetCorrected:
+    """Correct the name or the day of one set. It stays so after every update."""
+    data = request.model_dump(mode="json", include=request.model_fields_set - {"set_name"})
+    if not data:
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="Nothing to change")
+    return await _correct_set(prefix, request.set_name, data, language)
+
+
+@router.post("/db/sets/{prefix}/picture", response_model=SetCorrected, dependencies=ADMIN, openapi_extra={"requestBody": {"required": True, "content": {
+    "multipart/form-data": {"schema": {"type": "object", "required": ["set_name"], "properties": {
+        "set_name": {"type": "string", "description": "What the set is called; several can share a code"},
+        "file": {"type": "string", "format": "binary", "description": "The picture; or `link`"},
+        "link": {"type": "string", "description": "Address of the picture on the internet"}}}}}}})
+async def change_set_picture(prefix: str, request: Request, language: str = Depends(_language)) -> SetCorrected:
+    """Another picture for one set, from a file or a link (JPEG, PNG, WebP or GIF, at most 15 MB)."""
+    form = await uploads.read_form(request, MAX_IMAGE_BYTES, TOO_LARGE)
+    set_name = str(form.get("set_name") or "").strip()
+    if not set_name:
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="`set_name` is missing")
+    picture, = await _sent_pictures(form, "")
+    try:
+        name = await _io(set_pictures.store_own, picture)
+    except card_pictures.UnusablePicture as exc:
+        raise ApiError(422, str(exc), "picture_unusable", field="file") from exc
+    return await _correct_set(prefix, set_name, {"picture": name}, language)
 
 
 @router.post("/db/sets/{prefix}/rarities", response_model=CountResponse, dependencies=ADMIN)

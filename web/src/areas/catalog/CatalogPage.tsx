@@ -275,7 +275,7 @@ function Sets({ library, typed, search, to, selected }: { library: Library; type
                 key={set.id}
                 title={set.id === selected ? <span className="catalog-open">{set.name}<span className="sr"> (open)</span></span> : set.name}
                 to={to({ set: set.id })}
-                before={<Thumb picture={setPicture(set.code)} icon="sets" />}
+                before={<Thumb picture={setPicture(set.code, set.picture)} icon="sets" />}
                 detail={[set.code, counted(progress[shown[row]!]!.cards, "card"), day && longDate(day)].filter(Boolean).join(" · ")}
               />
             );

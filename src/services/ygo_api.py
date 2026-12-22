@@ -19,7 +19,7 @@ try:
 except ImportError:
     aiofiles = None
     HAS_AIOFILES = False
-from typing import List, Optional, Callable, Dict, Any, Iterable, Iterator, Tuple, Union
+from typing import List, Optional, Callable, Dict, Any, Iterable, Iterator, Mapping, Tuple, Union
 from src.core.models import ApiCard, ApiCardSet
 from src.services.image_manager import image_manager
 from src.services.yugipedia_service import yugipedia_service
@@ -2492,6 +2492,36 @@ class YugiohService:
         if language not in self._set_card_counts:
             self._rebuild_card_metadata(language, cards)
         return self._set_card_counts[language]
+
+    @audited("Correct set")
+    @_catalog_mutation
+    async def edit_set(self, prefix: str, name: str, data: Mapping[str, Any], language: str = "en") -> int:
+        """Correct the name, the day of release or the picture of one set. Returns its printings, 0 if there is none.
+
+        ``data`` has only what changes. ``LookupError``: the list of sets does not have this one, so nothing but its
+        name, which stands in the printings, can be corrected. ``ValueError``: another set with this code has the name.
+        """
+        cards = await self.load_card_database(language)
+        await self.fetch_all_sets()
+        named = catalog_sets.name_key(name)
+        its = [s for card in cards for s in card.card_sets or [] if (s.set_code or "").split("-")[0] == prefix and catalog_sets.name_key(s.set_name) == named]
+        if not its:
+            return 0
+        same = [entry for entry in self._all_sets if entry["code"] == prefix]
+        entry = next((e for e in same if named in map(catalog_sets.name_key, [e["name"], *e["names"]])), same[0] if len(same) == 1 else None)
+        if entry is None and set(data) - {"name"}:
+            raise LookupError(name)
+        if "name" in data and catalog_sets.name_key(data["name"]) != named:
+            wanted = catalog_sets.name_key(data["name"])
+            if any((s.set_code or "").split("-")[0] == prefix and catalog_sets.name_key(s.set_name) == wanted for card in cards for s in card.card_sets or []):
+                raise ValueError(f"There is a set {prefix} with this name already.")
+        await self._record_overlay(language, lambda doc: catalog_overlay.record_set_edit(doc, prefix, name, entry and entry["id"], data),
+                                   summary=f"Corrected the set {name}")
+        for printing in its if "name" in data else ():
+            printing.set_name = data["name"]
+        await self.save_card_database(cards, language)
+        await self._run_off_loop(self._refresh_set_views)
+        return len(its)
 
     @audited("Rename set prefix")
     @_catalog_mutation
