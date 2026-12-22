@@ -256,6 +256,7 @@ ROUTES = [  # (method, path, minimum scope)
     ("PATCH", "/api/v1/settings/scanner", "admin"),
     ("GET", "/api/v1/prices/history?card_id=1", "read"),
     ("GET", "/api/v1/prices/latest?card_id=1", "read"),
+    ("POST", "/api/v1/undo", "write"),
     ("GET", "/api/v1/prices/chart?card_id=1&set_code=A-EN001&rarity=Rare", "read"),
     ("POST", "/api/v1/prices/points", "write"),
     ("POST", "/api/v1/prices/points/batch", "write"),

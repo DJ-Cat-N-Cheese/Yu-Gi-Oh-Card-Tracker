@@ -1,4 +1,5 @@
 import type { components } from "../api/schema";
+import type { PrintingName } from "./addresses";
 import { NO_PRICE, type PriceValue } from "./money";
 import { type Regions, withoutRegion } from "./setCodes";
 import { fold } from "./text";
@@ -383,6 +384,11 @@ export function copiesOf(library: Library, printing: number): number {
   let copies = 0;
   for (const stack of groupOf(library.stacksOfPrinting, printing)) copies += library.stacks.quantity[stack]!;
   return copies;
+}
+
+/** How the address of a card's page names a printing. */
+export function printingName({ printings, rarities }: Library, printing: number): PrintingName {
+  return { code: printings.code[printing]!, rarity: rarities[printings.rarity[printing]!]!.label, image: printings.image[printing] ?? null };
 }
 
 /** The price of a printing as every part of the app shows it; undefined while prices are loading. -1: no printing. */

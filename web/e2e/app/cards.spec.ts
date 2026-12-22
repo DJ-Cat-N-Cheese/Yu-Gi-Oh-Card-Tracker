@@ -1,0 +1,232 @@
+import { expect, type Page, test } from "@playwright/test";
+
+import { change, expectAccessible, expectNoSidewaysScroll, openSignedIn, ownCollection, type TestCopy } from "./helpers";
+
+// Card 1024 is "Azure Wizard 24": DS18-EN024 Common, DS23-EN024 Rare, DS12-EN024 Super Rare.
+const WIZARD: TestCopy = { card_id: 1024, set_code: "DS18-EN024", rarity: "Common", language: "EN", condition: "Near Mint", first_edition: false };
+const KNIGHT: TestCopy = { card_id: 1012, set_code: "DS22-EN012", rarity: "Common", language: "DE", condition: "Good", first_edition: true };
+const wall = (page: Page) => page.locator(".wall:not(.wall--measure) .tile");
+const copies = (page: Page) => page.getByRole("list", { name: "My copies" });
+const open = async (page: Page) => {
+  await openSignedIn(page, "/cards/1024");
+  await expect(page.getByRole("heading", { level: 1 })).toHaveText("Azure Wizard 24");
+};
+function later(): { promise: Promise<void>; resolve: () => void } {
+  const waiting: { resolve?: () => void } = {};
+  const promise = new Promise<void>((resolve) => (waiting.resolve = resolve));
+  return { promise, resolve: () => waiting.resolve?.() };
+}
+
+test.describe("Collection", () => {
+  test("shows what is owned, with marks and both numbers", async ({ page }) => {
+    await ownCollection(page, "Marks", [{ ...WIZARD, quantity: 3 }, KNIGHT]);
+    await openSignedIn(page, "/cards");
+    await expect(wall(page)).toHaveCount(2);
+    await expect(page.getByRole("list", { name: "Figures" })).toContainText("4 copies");
+    await expect(page.getByRole("radio", { name: "2 printings" })).toBeChecked();
+    const good = wall(page).filter({ hasText: "DS22-DE012" }).or(wall(page).filter({ hasText: "DS22-EN012" }));
+    await expect(good.locator(".art .mark")).toHaveText(["GD", "1st"]);
+    await expect(good).toContainText("German");
+    await expectNoSidewaysScroll(page);
+    await expectAccessible(page);
+  });
+
+  test("search, filter, sort and view survive a reload and going back", async ({ page }) => {
+    await ownCollection(page, "Address", [WIZARD, KNIGHT]);
+    await openSignedIn(page, "/cards");
+    await page.getByRole("button", { name: "Language", exact: true }).click();
+    await page.getByRole("dialog").getByText("German", { exact: true }).click();
+    await page.getByRole("dialog").getByRole("button", { name: "Show" }).click();
+    await expect(wall(page)).toHaveCount(1);
+    await page.getByRole("button", { name: /^Sort/ }).click();
+    await page.getByRole("menuitemcheckbox", { name: "Name" }).click();
+    await expect(page.getByRole("menu")).toHaveCount(0);
+    await page.getByRole("radio", { name: "1 card", exact: true }).click({ force: true });
+    await page.getByRole("searchbox", { name: "Search", exact: true }).fill("azure");
+    await expect(page).toHaveURL(/q=azure/);
+    expect(await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth)).toBe(0); // nothing sticks out
+    await page.reload();
+    await expect(wall(page)).toHaveCount(1);
+    await expect(page).toHaveURL(/languages=DE.*sort=name.*view=cards/);
+    await wall(page).getByRole("link").click();
+    await expect(page.getByRole("heading", { level: 1 })).toHaveText("Azure Knight 12");
+    await page.goBack();
+    await expect(page.getByRole("searchbox", { name: "Search", exact: true })).toHaveValue("azure");
+    await page.getByRole("button", { name: "Clear language" }).click();
+    await expect(wall(page)).toHaveCount(2);
+  });
+
+  test("says why there is nothing, and leads out of it", async ({ page }) => {
+    await ownCollection(page, "Empty");
+    await openSignedIn(page, "/cards");
+    await expect(page.getByRole("heading", { name: "No cards yet" })).toBeVisible();
+    await page.getByRole("searchbox", { name: "Search", exact: true }).fill("azure wizard 24");
+    await page.getByRole("button", { name: "Look in all cards" }).click();
+    await expect(wall(page).first()).toContainText("Azure Wizard 24");
+    await expect(wall(page).first()).toContainText("Not owned");
+  });
+
+  test("shows a change made elsewhere without reloading, and keeps the search", async ({ page }) => {
+    const file = await ownCollection(page, "Live", [WIZARD]);
+    await openSignedIn(page, "/cards");
+    await page.getByRole("searchbox", { name: "Search", exact: true }).fill("azure");
+    await expect(wall(page)).toHaveCount(1);
+    await change(page, "POST", `/collections/${encodeURIComponent(file)}/cards`, { ...KNIGHT, quantity: 2 });
+    await expect(wall(page)).toHaveCount(2);
+    await expect(page.getByRole("searchbox", { name: "Search", exact: true })).toHaveValue("azure");
+  });
+
+  test("going back finds the same place", async ({ page }) => {
+    await openSignedIn(page, "/cards");
+    await wall(page).first().waitFor();
+    await page.evaluate(() => window.scrollTo(0, 3000));
+    await expect.poll(() => page.evaluate(() => window.scrollY)).toBeGreaterThan(2500);
+    await page.waitForTimeout(300); // the wall draws what came into view
+    const link = page.locator(`.tile-open[href="${await page.locator(".tile-open").nth(9).getAttribute("href")}"]`).first();
+    const name = await link.locator(".name").textContent();
+    const before = await page.evaluate(() => window.scrollY);
+    await link.evaluate((element: HTMLElement) => element.click());
+    await expect(page.getByRole("heading", { level: 1 })).toHaveText(name!);
+    await page.goBack();
+    await expect(page.locator(".name", { hasText: name! }).first()).toBeAttached();
+    expect(Math.abs((await page.evaluate(() => window.scrollY)) - before)).toBeLessThan(5);
+  });
+
+  test("while loading, grey shapes keep the place, but not for a fast answer", async ({ page }) => {
+    await ownCollection(page, "Slow", [WIZARD]);
+    const { promise: wait, resolve: answer } = later();
+    await page.route("**/compact", async (route) => {
+      await wait;
+      await route.continue();
+    });
+    await openSignedIn(page, "/cards");
+    await expect(page.getByRole("status").filter({ hasText: "Loading your cards" })).toBeAttached();
+    await page.locator(".loading").evaluate((element) => Promise.all(element.getAnimations().map((one) => one.finished)));
+    const place = await page.locator(".bone--card").first().boundingBox();
+    answer();
+    const there = await wall(page).first().locator(".art").boundingBox();
+    expect(Math.abs(there!.y - place!.y)).toBeLessThan(3);
+    expect(Math.abs(there!.height - place!.height)).toBeLessThan(2);
+  });
+
+  test("a failure says so and can be tried again", async ({ page }) => {
+    await ownCollection(page, "Broken", [WIZARD]);
+    await page.route("**/compact", (route) => route.fulfill({ status: 500, json: { detail: "The disk is full.", code: "server_error" } }));
+    await openSignedIn(page, "/cards");
+    await expect(page.getByRole("heading", { name: "Your cards could not be loaded" })).toBeVisible({ timeout: 15_000 });
+    await expect(page.getByText("The disk is full.")).toBeVisible();
+    await page.unroute("**/compact");
+    await page.getByRole("button", { name: "Try again" }).click();
+    await expect(wall(page)).toHaveCount(1);
+  });
+});
+
+test.describe("Card", () => {
+
+  test("opens with the catalog picture, its facts, copies and price history", async ({ page }) => {
+    await ownCollection(page, "Card", [{ ...WIZARD, storage_location: "Red Box" }, { ...WIZARD, language: "DE", set_code: "DS18-DE024" }], ["Red Box"]);
+    await open(page);
+    await expect(page.getByRole("img", { name: "Azure Wizard 24" })).toHaveAttribute("src", /^\/media\/cards\/1024(\?size=large)?$/);
+    await expect(page.locator("figcaption")).toContainText("English, Near Mint, Red Box");
+    await expect(page.locator("figcaption")).toContainText("German, Near Mint, No storage");
+    await expect(copies(page).getByRole("listitem")).toHaveCount(2);
+    await expect(page.getByRole("region", { name: /Price history/ })).toBeVisible();
+    await expect(page.locator(".chart-now b")).toHaveText((await page.locator(".card-price .price-amount").textContent())!);
+    await expectNoSidewaysScroll(page);
+    await expectAccessible(page);
+    await page.getByRole("tab", { name: "Printings 3" }).click();
+    await page.getByRole("button", { name: /DS23-EN024/ }).click();
+    await expect(page).toHaveURL(/code=DS23-EN024/);
+    await expect(page.locator(".card-price")).toContainText("DS23-EN024");
+    await page.getByRole("tab", { name: "Card text" }).click();
+    await expect(page.getByText("Fictional text of card 24.")).toBeVisible();
+  });
+
+  test("several quick presses are one change", async ({ page }) => {
+    await ownCollection(page, "Quick", [WIZARD]);
+    await open(page);
+    const sent: unknown[] = [];
+    page.on("request", (request) => request.method() === "PATCH" && request.url().endsWith("entries?response=summary") && sent.push(request.postDataJSON()));
+    const more = copies(page).getByRole("button", { name: "One more" });
+    for (let press = 0; press < 3; press += 1) await more.click();
+    await expect(page.getByRole("tab", { name: "My copies 4" })).toBeVisible();
+    expect(sent).toMatchObject([{ entry: { expected_quantity: 1 }, changes: { quantity: 4 } }]);
+  });
+
+  test("a lost answer is saved once", async ({ page }) => {
+    const file = await ownCollection(page, "Lost", [WIZARD]);
+    await open(page);
+    let lose = true;
+    await page.route("**/entries?response=summary", async (route) => {
+      if (!lose) return route.continue();
+      lose = false;
+      await route.fetch();
+      await route.abort("connectionreset");
+    });
+    await copies(page).getByRole("button", { name: "One more" }).click();
+    await expect(page.getByText("Trying again is safe")).toBeVisible();
+    await expect(copies(page).getByRole("textbox")).toBeDisabled();
+    await page.getByRole("button", { name: "Try again" }).click();
+    await expect(page.getByText("Trying again is safe")).toHaveCount(0);
+    await expect(copies(page).getByRole("textbox")).toHaveValue("2");
+    const stored = await (await page.request.get(`/api/v1/collections/${encodeURIComponent(file)}/compact`)).json() as { entries: { quantity: number[] } };
+    expect(stored.entries.quantity).toEqual([2]);
+  });
+
+  test("somebody else was faster: nothing is overwritten, and the page shows the number of now", async ({ page }) => {
+    const file = await ownCollection(page, "Conflict", [WIZARD]);
+    await open(page);
+    let first = true;
+    await page.route("**/entries?response=summary", async (route) => {
+      if (first) await change(page, "POST", `/collections/${encodeURIComponent(file)}/cards`, { ...WIZARD, quantity: 5 });
+      first = false;
+      await route.continue();
+    });
+    await copies(page).getByRole("button", { name: "One more" }).click();
+    await expect(page.getByText("Not saved.")).toBeVisible();
+    await expect(copies(page).getByRole("textbox")).toHaveValue("6");
+    await page.getByRole("button", { name: "OK" }).click();
+    await copies(page).getByRole("button", { name: "One more" }).click();
+    await expect(page.getByRole("tab", { name: "My copies 7" })).toBeVisible();
+  });
+
+  test("leaving at once still saves", async ({ page }) => {
+    await ownCollection(page, "Leave", [WIZARD]);
+    await openSignedIn(page, "/cards");
+    await wall(page).getByRole("link").click();
+    await copies(page).getByRole("button", { name: "One more" }).click();
+    await page.goBack();
+    await expect(wall(page).locator(".count")).toContainText("2");
+  });
+
+  test("adds a German copy, removes it, and takes that back", async ({ page }) => {
+    await ownCollection(page, "Add", [], ["Red Box"]);
+    await open(page);
+    await page.getByRole("button", { name: "Add copy" }).click();
+    const form = page.getByRole("dialog", { name: "Add copy" });
+    await form.getByLabel("Language").selectOption("German");
+    await form.getByLabel("Storage").selectOption("Red Box");
+    await expectAccessible(page, "[role=dialog]");
+    await form.getByRole("button", { name: "Add", exact: true }).click();
+    await expect(form).toHaveCount(0);
+    await page.getByRole("tab", { name: "My copies 1" }).click();
+    const row = copies(page).getByRole("listitem");
+    await expect(row).toContainText("-DE024");
+    await expect(row).toContainText("Red Box");
+    await row.getByRole("button", { name: "One less" }).click();
+    await expect(page.getByText("You have no copy of this card.")).toBeVisible();
+    await page.getByRole("region", { name: "Messages" }).getByRole("dialog", { name: /DE024 removed/ }).getByRole("button", { name: "Undo" }).click();
+    await expect(copies(page).getByRole("listitem")).toContainText("Red Box");
+    // The same with the keyboard.
+    await row.getByRole("button", { name: "One less" }).click();
+    await expect(page.getByText("You have no copy of this card.")).toBeVisible();
+    await expect(page.getByRole("dialog", { name: /DE024 removed/ })).toBeVisible();
+    await page.keyboard.press("ControlOrMeta+z");
+    await expect(copies(page).getByRole("listitem")).toContainText("Red Box");
+  });
+
+  test("an unknown card says so", async ({ page }) => {
+    await openSignedIn(page, "/cards/999999");
+    await expect(page.getByRole("heading", { name: "Card not found" })).toBeVisible();
+  });
+});

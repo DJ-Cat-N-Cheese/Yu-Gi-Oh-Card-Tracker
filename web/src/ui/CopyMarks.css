@@ -23,5 +23,5 @@
 @media (max-width: 699px) { .flag { width: 18px; height: 12px; vertical-align: -1px; } }
 @media (forced-colors: active) { .flag, .mark { forced-color-adjust: none; } }
 .row .place-of b { display: inline; color: var(--act); font-weight: 600; }
-.row small .marks, .row small .place-of { margin-left: 8px; }
-.row small :is(.marks, .place-of):first-child { margin-left: 0; }
+.row small > .marks, .row small > .place-of { margin-left: 8px; }
+.row small > :is(.marks, .place-of):first-child { margin-left: 0; }

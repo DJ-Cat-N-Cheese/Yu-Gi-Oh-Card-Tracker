@@ -4,6 +4,7 @@ import type { components } from "../api/schema";
 import { collectionKey } from "./catalog";
 import { type Once, useChange } from "./change";
 import { reload } from "./refresh";
+import type { NotSaved } from "./tries";
 
 type Schemas = components["schemas"];
 export type CollectionChange = Schemas["CollectionChange"];
@@ -126,6 +127,7 @@ export function refreshAround(client: QueryClient): Promise<void> {
 export function useCollectionChange<Input>(options: {
   send: (input: Input, once: Once) => Promise<CollectionChange>;
   onSaved?: (change: CollectionChange | undefined, input: Input) => void;
+  onNotSaved?: (problem: NotSaved, input: Input) => void;
 }) {
   return useChange<Input, CollectionChange>({ ...options, refreshes: DEPENDENT, apply: takeCollectionChange });
 }

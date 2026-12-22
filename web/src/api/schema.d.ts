@@ -1715,6 +1715,26 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/undo": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Undo
+         * @description Take back one change completely, also if others came after it, or nothing (409 with the reason).
+         */
+        post: operations["undo_api_v1_undo_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/updates": {
         parameters: {
             query?: never;
@@ -2760,7 +2780,7 @@ export interface components {
              */
             low: number | null;
             /** High */
-            high?: number | null;
+            high: number | null;
             /**
              * Confidence
              * @enum {string}
@@ -2907,6 +2927,11 @@ export interface components {
              * @description Finds the change in the history
              */
             correlation_id?: string | null;
+            /**
+             * Undo Id
+             * @description `operation_id` for `POST /undo`, in the answer to the change
+             */
+            undo_id?: string | null;
         };
         /** CollectionCreateRequest */
         CollectionCreateRequest: {
@@ -4573,6 +4598,23 @@ export interface components {
              * @description The name to show
              */
             label: string;
+        };
+        /** UndoDone */
+        UndoDone: {
+            /** Undone Operation Id */
+            undone_operation_id: string;
+            /** Operation Id */
+            operation_id: string | null;
+            /** Summary */
+            summary: string;
+        };
+        /** UndoRequest */
+        UndoRequest: {
+            /**
+             * Operation Id
+             * @description `undo_id` from the answer to the change
+             */
+            operation_id: string;
         };
         /** UpdateApplyRequest */
         UpdateApplyRequest: {
@@ -9930,6 +9972,48 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["StorageWithCount"] | components["schemas"]["CollectionChange"];
+                };
+            };
+            /** @description The request was refused */
+            "4XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description The server failed */
+            "5XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
+    undo_api_v1_undo_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["UndoRequest"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["UndoDone"];
                 };
             };
             /** @description The request was refused */

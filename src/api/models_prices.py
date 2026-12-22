@@ -47,7 +47,7 @@ class ChartPoint(BaseModel):
     date: str = Field(..., description="YYYY-MM-DD")
     value: Optional[float] = Field(..., description="Price for one piece")
     low: Optional[float] = Field(..., description="Between `low` and `high` where the value is uncertain")
-    high: Optional[float] = None
+    high: Optional[float]
     confidence: Literal["high", "medium", "low", "none"]
     raw: Optional[float] = Field(None, description="What the source itself said, where `value` is a corrected one")
     rate: Optional[float] = Field(None, description="Exchange rate of the day, for a converted price")
