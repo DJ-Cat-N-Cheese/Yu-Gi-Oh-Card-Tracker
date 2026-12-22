@@ -33,6 +33,7 @@ import { AmountField, CheckBox, DateField, PasswordField, RadioList, SearchInput
 import { Figures } from "../ui/Figures";
 import { FileDrop } from "../ui/FileDrop";
 import { Fold } from "../ui/Fold";
+import { Icon } from "../ui/Icon";
 import { LargePicture } from "../ui/LargePicture";
 import { JobStatus } from "../ui/JobStatus";
 import { Bone, Loading, LoadingRows, LoadingWall } from "../ui/Loading";
@@ -137,6 +138,8 @@ function Basics() {
         <Button small>Small</Button>
         <Button disabled>Disabled</Button>
         <Button busy>Saving</Button>
+        <Button small busy>Save copy</Button>
+        <Button busy><Icon name="file" />Import</Button>
         <ButtonLink to="/">Link</ButtonLink>
         <IconButton icon="edit" label="Edit" />
       </Section>
