@@ -1,5 +1,5 @@
 import { useEffect, useState } from "react";
-import { useSearchParams } from "react-router";
+import { useAddress } from "./useAddress";
 
 const WAIT_MS = 250;
 
@@ -8,7 +8,7 @@ const WAIT_MS = 250;
  * pressed before that, it is written at once: a new address that comes after the click would stop the page that opens.
  */
 export function useAddressText(name = "q"): [string, (typed: string) => void] {
-  const [params, setParams] = useSearchParams();
+  const [params, setParams] = useAddress();
   const inAddress = params.get(name) ?? "";
   const [typed, setTyped] = useState(inAddress);
   const [seen, setSeen] = useState(inAddress);

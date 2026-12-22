@@ -1,6 +1,5 @@
 import { useInfiniteQuery, useQuery } from "@tanstack/react-query";
 import { useEffect, useMemo, useState } from "react";
-import { useSearchParams } from "react-router";
 
 import { messageOf } from "../../api/errors";
 import type { Library } from "../../data/library";
@@ -10,6 +9,7 @@ import { SearchInput } from "../../ui/Field";
 import { LoadingRows } from "../../ui/Loading";
 import { Note } from "../../ui/Note";
 import { Empty } from "../../ui/Page";
+import { useAddress } from "../../ui/useAddress";
 import { VirtualList } from "../../ui/Virtual";
 import { useArrived } from "../../ui/useArrived";
 import { ChangeShown } from "./ChangeShown";
@@ -34,7 +34,7 @@ const setOf = (row: ImportRow): string => row.printing?.set_name || row.printing
 
 /** Every row of an import: found, corrected, left out. What is searched and filtered stands in the address. */
 export function Rows({ draft, library }: { draft: Draft; library: Library | undefined }) {
-  const [params, setParams] = useSearchParams();
+  const [params, setParams] = useAddress();
   const [open, setOpen] = useState<number>();
   const [changing, setChanging] = useState(false);
   const text = params.get("q") ?? "";

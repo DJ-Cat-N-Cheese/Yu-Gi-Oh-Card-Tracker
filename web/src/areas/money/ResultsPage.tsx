@@ -3,7 +3,6 @@ import "./money.css";
 
 import { useQueries, useQuery } from "@tanstack/react-query";
 import { useMemo, useState } from "react";
-import { useSearchParams } from "react-router";
 
 import { setPicture } from "../../data/addresses";
 import { dayNumber, today } from "../../data/money";
@@ -17,6 +16,7 @@ import { MenuButton } from "../../ui/Menu";
 import { Note } from "../../ui/Note";
 import { Empty, Page } from "../../ui/Page";
 import { Thumb } from "../../ui/Row";
+import { useAddress } from "../../ui/useAddress";
 import { useAddressText } from "../../ui/useAddressText";
 import { Banners } from "./Banners";
 import { type Group, GROUPS, isTold, type Opening, openingsQuery, reasonOf, type ResultFilter, type ResultLine, type Results, resultsQuery, valueHistoryQuery } from "./data";
@@ -31,7 +31,7 @@ const negative = (value: string | null): string | null => (value === null ? null
 
 /** What the hobby cost, what it is worth, and where the difference comes from. */
 export function Component() {
-  const [params, setParams] = useSearchParams();
+  const [params, setParams] = useAddress();
   const [asks, setAsks] = useState<"add" | "date" | "opening">();
   const { data: files = [] } = useQuery(collectionsQuery);
   const chosen = params.get("collection");
@@ -238,7 +238,7 @@ const HEADINGS: Record<Scope, readonly string[]> = {
 };
 
 function Lines({ filter, areas, scope }: { filter: ResultFilter; areas: Results; scope: Scope }) {
-  const [params, setParams] = useSearchParams();
+  const [params, setParams] = useAddress();
   const groups = scope === "held" ? OF_CARDS : GROUPS;
   const by = groups.find((one) => one === params.get("by")) ?? "area";
   const [typed, setTyped] = useAddressText();

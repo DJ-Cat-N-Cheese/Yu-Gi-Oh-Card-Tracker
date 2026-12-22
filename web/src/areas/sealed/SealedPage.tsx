@@ -2,7 +2,6 @@ import "./sealed.css";
 
 import { useQuery } from "@tanstack/react-query";
 import { useState } from "react";
-import { useSearchParams } from "react-router";
 
 import { messageOf } from "../../api/errors";
 import { longDate } from "../../data/money";
@@ -18,6 +17,7 @@ import { Empty, Page } from "../../ui/Page";
 import { Price } from "../../ui/Price";
 import { List, Row } from "../../ui/Row";
 import { Tabs } from "../../ui/Tabs";
+import { useAddress } from "../../ui/useAddress";
 import { useAddressTab } from "../../ui/useAddressTab";
 import { Continue } from "./Continue";
 import { figuresQuery, oldStoragesQuery, productsQuery } from "./data";
@@ -38,7 +38,7 @@ export function Component() {
   const openings = useQuery(openingsQuery);
   const old = useQuery(oldStoragesQuery).data ?? [];
   const [tab, setTab] = useAddressTab(TABS, "closed");
-  const [params, setParams] = useSearchParams();
+  const [params, setParams] = useAddress();
   // The scan page leads here with a product whose contents nobody has said yet.
   const [open, setOpen] = useState<{ is: Window; id?: string } | undefined>(() => (params.get("open") ? { is: "open", id: params.get("open")! } : undefined));
   const remove = useRemoveProduct();

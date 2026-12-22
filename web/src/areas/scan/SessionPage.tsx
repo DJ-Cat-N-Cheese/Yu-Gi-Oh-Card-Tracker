@@ -2,7 +2,6 @@ import "./scan.css";
 
 import { useQuery } from "@tanstack/react-query";
 import { useDeferredValue, useMemo, useState } from "react";
-import { useSearchParams } from "react-router";
 
 import { messageOf } from "../../api/errors";
 import { cardAddress, cardPicture } from "../../data/addresses";
@@ -26,6 +25,7 @@ import { RangeField } from "../../ui/RangeField";
 import { Row } from "../../ui/Row";
 import { Segmented } from "../../ui/Segmented";
 import { SelectionBar } from "../../ui/SelectionBar";
+import { useAddress } from "../../ui/useAddress";
 import { useArrived } from "../../ui/useArrived";
 import { VirtualList, VirtualWall } from "../../ui/Virtual";
 import { priceOf, seen, useClear, useSave, useItemsChange, useOneMore, useTakeOut } from "./data";
@@ -69,7 +69,7 @@ export function Component() {
 }
 
 function useListQuestion(inPacks: boolean) {
-  const [params, setParams] = useSearchParams();
+  const [params, setParams] = useAddress();
   const [text, setText] = useState(params.get("q") ?? "");
   const wanted = useDeferredValue(text);
   const question = useMemo<ListQuestion>(() => {

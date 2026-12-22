@@ -1,11 +1,11 @@
 import "./settings.css";
 
 import type { ReactNode } from "react";
-import { useSearchParams } from "react-router";
 
 import { Fold } from "../../ui/Fold";
 import { Link } from "../../ui/Link";
 import { Page } from "../../ui/Page";
+import { useAddress } from "../../ui/useAddress";
 import { useMedia } from "../../ui/useMedia";
 import { About } from "./About";
 import { Account } from "./Account";
@@ -32,7 +32,7 @@ const PARTS: Part[] = [
 
 /** The open part stands in the address. On a small screen the parts fold open below each other. */
 export function Component() {
-  const wanted = useSearchParams()[0].get("tab");
+  const wanted = useAddress()[0].get("tab");
   const isWide = useMedia("(min-width: 900px)");
   const part = PARTS.find(({ id }) => id === wanted);
   if (!isWide) {

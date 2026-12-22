@@ -1,15 +1,15 @@
-import { useSearchParams } from "react-router";
 
 import { BEST_KNOWN } from "../../data/copies";
 import type { Library } from "../../data/library";
 import { usePreferences, useRememberChoice } from "../../data/preferences";
 import type { NewCopies } from "./copies";
+import { useAddress } from "../../ui/useAddress";
 
 /**
  * What new copies are: as chosen last, on every device. They stand above the cards in words. `?storage=` in the address, from the page of a storage, goes before the last choice.
  */
 export function useNewCopies(library: Library | undefined): [NewCopies, (next: NewCopies) => void] {
-  const [params, setParams] = useSearchParams();
+  const [params, setParams] = useAddress();
   const last = usePreferences()?.new_copies;
   const remember = useRememberChoice();
   const place = params.get("storage") ?? last?.storage ?? null;

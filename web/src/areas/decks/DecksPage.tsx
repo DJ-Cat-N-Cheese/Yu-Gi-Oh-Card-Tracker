@@ -2,7 +2,6 @@ import "./decks.css";
 
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useDeferredValue, useEffect, useEffectEvent, useMemo, useRef, useState } from "react";
-import { useSearchParams } from "react-router";
 
 import { api, take } from "../../api/client";
 import { messageOf } from "../../api/errors";
@@ -23,6 +22,7 @@ import { Empty, Page } from "../../ui/Page";
 import { say } from "../../ui/say";
 import { Segmented } from "../../ui/Segmented";
 import { SelectionBar } from "../../ui/SelectionBar";
+import { useAddress } from "../../ui/useAddress";
 import { useAddressText } from "../../ui/useAddressText";
 import { useArrived } from "../../ui/useArrived";
 import { useDeckChoices, useLastDeck } from "./choices";
@@ -42,7 +42,7 @@ type Open =
 
 /** What the list shows is in the address, so reload, back and a shared link show the same. */
 function useDeckFilter() {
-  const [params, setParams] = useSearchParams();
+  const [params, setParams] = useAddress();
   const look = params.get("look");
   const [typed, setTyped] = useAddressText();
   const text = useDeferredValue(typed);

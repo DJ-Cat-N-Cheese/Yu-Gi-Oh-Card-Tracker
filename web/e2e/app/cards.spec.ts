@@ -52,6 +52,23 @@ test.describe("Collection", () => {
     await expect(wall(page)).toHaveCount(2);
   });
 
+  test("of two quick choices both count", async ({ page }) => {
+    await ownCollection(page, "Quick", [WIZARD, KNIGHT]);
+    await openSignedIn(page, "/cards?languages=DE");
+    await expect(wall(page)).toHaveCount(1);
+    await page.getByRole("radio", { name: "1 card", exact: true }).waitFor({ state: "attached" });
+    await page.evaluate(async () => {
+      const cards = [...document.querySelectorAll<HTMLInputElement>("input[type=radio]")].find((one) => one.labels?.[0]?.textContent === "1 card" || one.getAttribute("aria-label") === "1 card")!;
+      const clear = document.querySelector<HTMLElement>('[aria-label="Clear language"]')!;
+      cards.click();
+      for (let turn = 0; turn < 50; turn++) await Promise.resolve(); // the address is new, the page is not drawn yet
+      clear.click();
+    });
+    await expect(page).toHaveURL(/view=cards/);
+    await expect(page).not.toHaveURL(/languages/);
+    await expect(wall(page)).toHaveCount(2);
+  });
+
   test("a sort order counts also if the page is left at once", async ({ page }) => {
     await ownCollection(page, "Leave", [WIZARD, KNIGHT]);
     await openSignedIn(page, "/cards");

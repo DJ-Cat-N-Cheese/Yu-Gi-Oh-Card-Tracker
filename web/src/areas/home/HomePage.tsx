@@ -2,7 +2,6 @@ import "./home.css";
 
 import { type UseQueryResult, useQueries, useQuery } from "@tanstack/react-query";
 import { useMemo } from "react";
-import { useSearchParams } from "react-router";
 
 import { messageOf } from "../../api/errors";
 import { cardAddress, cardPicture } from "../../data/addresses";
@@ -23,6 +22,7 @@ import { Link } from "../../ui/Link";
 import { Bone, Loading, LoadingWall } from "../../ui/Loading";
 import { Note } from "../../ui/Note";
 import { Empty, Page } from "../../ui/Page";
+import { useAddress } from "../../ui/useAddress";
 import { addedHere, addedQuery, percent, type Status } from "./data";
 import { Waiting } from "./Waiting";
 import { WhatYouOwn } from "./WhatYouOwn";
@@ -34,7 +34,7 @@ const SHELF = 6;
 export function Component() {
   const { library, error, pricesError, retry, open, isOld } = useOwnedLibrary(["open", "all"]);
   const status = useQuery(homeQuery);
-  const [params, setParams] = useSearchParams();
+  const [params, setParams] = useAddress();
   const top = useMemo(() => library && evaluate(library, { filter: OWNED, sort: sortBy("price"), view: "printings" }), [library]);
   const stacks = useMemo(() => library && evaluate(library, { filter: OWNED, sort: sortBy("name"), view: "stacks" }), [library]);
   if (error) {

@@ -2,7 +2,7 @@ import "./decks.css";
 
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useDeferredValue, useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
-import { useNavigate, useParams, useSearchParams } from "react-router";
+import { useNavigate, useParams } from "react-router";
 
 import { api, take } from "../../api/client";
 import { ApiError, messageOf } from "../../api/errors";
@@ -22,6 +22,7 @@ import { NotSavedNote } from "../../ui/NotSavedNote";
 import { Empty, Page } from "../../ui/Page";
 import { say } from "../../ui/say";
 import { Tabs } from "../../ui/Tabs";
+import { useAddress } from "../../ui/useAddress";
 import { useAddressTab } from "../../ui/useAddressTab";
 import { useArrived } from "../../ui/useArrived";
 import { AddCards, useAddSearch } from "./AddCards";
@@ -91,7 +92,7 @@ function Editor({ place, deck, library }: { place: Place; deck: Deck; library: L
   const go = useNavigate();
   const wide = useSyncExternalStore(watchWide, () => media().matches);
   const [tab, setTab] = useAddressTab(TABS, "deck");
-  const [params, setParams] = useSearchParams();
+  const [params, setParams] = useAddress();
   const view = VIEWS.find((one) => one === params.get("look")) ?? "tiles";
   const setView = (next: View) =>
     setParams((before) => {

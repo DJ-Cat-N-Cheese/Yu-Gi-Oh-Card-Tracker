@@ -1,10 +1,10 @@
 import { useDeferredValue, useMemo } from "react";
-import { useSearchParams } from "react-router";
 
 import { useServerHits } from "../../data/catalog";
 import { usePreferences, useRememberChoice } from "../../data/preferences";
 import { type Question, type Sort, SORT_LABELS, sortBy, type SortKey, type View } from "../../data/query/evaluate";
 import { type Filter, filterFromParams, filterToParams } from "../../data/query/filter";
+import { useAddress } from "../../ui/useAddress";
 import { useAddressText } from "../../ui/useAddressText";
 
 export type CardsView = Exclude<View, "stacks">;
@@ -30,7 +30,7 @@ export interface CardsQuestion extends Question {
  * not say is the last choice, and without one: owned cards, the most valuable first.
  */
 export function useCardsQuestion() {
-  const [params, setParams] = useSearchParams();
+  const [params, setParams] = useAddress();
   const choices = usePreferences()?.cards;
   const remember = useRememberChoice();
   const fromAddress = useMemo(() => filterFromParams(params), [params]);

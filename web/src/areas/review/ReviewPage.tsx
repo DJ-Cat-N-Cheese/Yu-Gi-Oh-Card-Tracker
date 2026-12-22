@@ -2,7 +2,7 @@ import "./review.css";
 
 import { keepPreviousData, useQuery, useQueryClient } from "@tanstack/react-query";
 import { type RefObject, useDeferredValue, useEffect, useRef, useState } from "react";
-import { useNavigate, useSearchParams } from "react-router";
+import { useNavigate } from "react-router";
 
 import { messageOf } from "../../api/errors";
 import { cardPicture } from "../../data/addresses";
@@ -20,6 +20,7 @@ import { Empty, Page } from "../../ui/Page";
 import { say } from "../../ui/say";
 import { Row, Thumb } from "../../ui/Row";
 import { SelectionBar } from "../../ui/SelectionBar";
+import { useAddress } from "../../ui/useAddress";
 import { useArrived } from "../../ui/useArrived";
 import { useKeys } from "../../ui/useKeys";
 import { VirtualList } from "../../ui/Virtual";
@@ -34,7 +35,7 @@ const FEW = 8; // from here on a search is worth its place
 export function Component() {
   useScanNews();
   const client = useQueryClient();
-  const [params, setParams] = useSearchParams();
+  const [params, setParams] = useAddress();
   const [text, setText] = useState("");
   const [answered, setAnswered] = useState<ReadonlySet<string>>(new Set());
   const [ticked, setTicked] = useState<ReadonlySet<string>>();

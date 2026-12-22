@@ -1,7 +1,6 @@
 import "./DevComponents.css";
 
 import { type ReactNode, useMemo, useState } from "react";
-import { useSearchParams } from "react-router";
 
 /* oxlint-disable no-restricted-imports -- only here, to try the windows out before a page places them */
 /* oxlint-enable no-restricted-imports */
@@ -52,6 +51,7 @@ import { Segmented } from "../ui/Segmented";
 import { SelectionBar } from "../ui/SelectionBar";
 import { Stepper } from "../ui/Stepper";
 import { type Column, type Sort, Table } from "../ui/Table";
+import { useAddress } from "../ui/useAddress";
 import { fieldsReady, useField } from "../ui/useField";
 import { useAmount, useDay, useSetCode } from "../ui/useReadField";
 import { Tabs } from "../ui/Tabs";
@@ -83,7 +83,7 @@ const SEVERAL: CopySummary = {
 const JOB: Job = { id: "demo", kind: "demo", title: "Fetching card pictures", state: "running", done: 1200, total: 4000, counts: { downloaded: 1200 }, can_cancel: true, ended_at: "2026-01-02T10:00:00+00:00" };
 
 export function Component() {
-  const [params] = useSearchParams();
+  const [params] = useAddress();
   const wanted = params.get("part");
   return (
     <Page title="Components" intro="Everything in src/ui. Copy from here." actions={<Button look="main">Main action</Button>}>
