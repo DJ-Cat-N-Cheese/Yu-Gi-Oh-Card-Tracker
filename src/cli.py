@@ -201,7 +201,7 @@ def build_parser() -> argparse.ArgumentParser:
 
     create = actions.add_parser("create", help="Create a key and print it once")
     create.add_argument("--name", required=True, help="Descriptive name, e.g. the agent or script using it")
-    create.add_argument("--scope", required=True, choices=SCOPES, help="read < write < admin")
+    create.add_argument("--scope", required=True, choices=SCOPES, help="suggest: read decks and cards and send suggestions, nothing else; read < write < admin")
     create.add_argument("--expires-days", type=int, default=None, help="Expire after 1-3650 days (default: never)")
     create.set_defaults(handler=_cmd_create)
 

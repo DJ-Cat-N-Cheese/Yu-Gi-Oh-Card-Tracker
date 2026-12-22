@@ -61,7 +61,7 @@ def app_env(tmp_path, monkeypatch):
     monkeypatch.setattr(auth_middleware, "api_key_service", keys_service)
     monkeypatch.setattr(auth_routes, "api_key_service", keys_service)
     monkeypatch.setattr(auth_middleware, "api_key_auth_limiter", FailedAttemptLimiter(max_failures=1000))
-    env.keys = {scope: keys_service.create_key(f"agent-{scope}", scope).key for scope in ("read", "write", "admin")}
+    env.keys = {scope: keys_service.create_key(f"agent-{scope}", scope).key for scope in ("suggest", "read", "write", "admin")}
     # Like a real server: an app error is a 500 response, not an exception in the client.
     transport = httpx.ASGITransport(app=main.app, raise_app_exceptions=False)
 
@@ -209,6 +209,26 @@ def test_an_assistant_can_look_check_and_propose_but_not_decide(app_env):
     assert [deck["display_name"] for deck in _data(decks)] == ["Dragons"] and _data(decks)[0]["total_count"] == 3
     assert "either name or cards" in _error(run(_call(api, "deck_check", {})))
     assert "scope" in _error(run(_call(app_env.api("read"), "deck_propose", {"name": "Wave", "reason": "r", "main": [1]})))
+
+
+def test_an_assistant_that_only_suggests_can_do_that_and_nothing_else(app_env):
+    run(_call(app_env.api("write"), "deck_create", {"name": "Dragons", "main": [1, 1, 2]}))
+    api, one = app_env.api("suggest"), {"reason": "One is enough", "changes": [{"card_id": 1, "from_section": "main"}]}
+    allowed = [
+        ("info_whoami", {}), ("catalog_search_cards", {"name": "a"}), ("catalog_banlists", {}), ("collection_list", {}), ("deck_list", {}),
+        ("deck_get", {"name": "Dragons"}), ("deck_ownership", {"name": "Dragons", "collection": "main.json"}), ("deck_free_copies", {"collection": "main.json"}),
+        ("deck_check", {"name": "Dragons"}), ("deck_check", {"main": [1]}), ("deck_suggest", {"name": "Dragons", "suggestions": [one]}),
+        ("deck_suggestions", {"name": "Dragons"}), ("deck_propose", {"name": "Wave", "reason": "r", "main": [1]}), ("deck_proposals", {}),
+    ]
+    for (name, _), answer in zip(allowed, run(_calls(api, *allowed))):
+        assert not answer.is_error, (name, answer)
+    refused = [
+        ("deck_save", {"name": "Dragons", "main": [2]}), ("deck_create", {"name": "Mine", "main": [1]}), ("deck_import", {"ydk": "#main\n1\n", "name": "Dragons", "overwrite": True}),
+        ("collection_list_cards", {"collection": "main.json"}), ("collection_create", {"name": "Mine"}), ("history_query", {}), ("settings_get", {}), ("keys_list", {}),
+    ]
+    for (name, _), answer in zip(refused, run(_calls(api, *refused))):
+        assert "scope" in _error(answer), name
+    assert sorted(_data(run(_call(api, "deck_get", {"name": "Dragons"})))["main"]) == [1, 1, 2]
 
 
 def test_catalog_read_tools_and_feature_detection_on_the_real_app(app_env, monkeypatch):

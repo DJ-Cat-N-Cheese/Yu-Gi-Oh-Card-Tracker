@@ -9,11 +9,11 @@ from starlette.requests import HTTPConnection, Request
 from starlette.responses import JSONResponse
 from starlette.types import ASGIApp, Message, Receive, Scope, Send
 
-from src.api.auth import PRINCIPAL_STATE_ATTR, READ_METHODS, Principal
+from src.api.auth import PRINCIPAL_STATE_ATTR, READ_METHODS, Principal, suggest_may
 from src.api.errors import error_body
 from src.core.actor_context import Actor, reset_current_actor, set_current_actor
 from src.core.audit import audit
-from src.services.api_key_service import ApiKeyRecord, api_key_auth_limiter, api_key_service, scope_allows
+from src.services.api_key_service import SUGGEST, ApiKeyRecord, api_key_auth_limiter, api_key_service, scope_allows
 from src.services.auth_service import auth_service
 from src.web import security, sessions
 from src.web.session_cookie import cookie_header, session_token, sets_session_cookie
@@ -190,9 +190,13 @@ class AuthenticationMiddleware:
             await record(scope, receive, send)
             return
         reading = request.method.upper() in READ_METHODS
+        only_suggests = record.scope == SUGGEST
+        if only_suggests and not suggest_may(request):
+            await json_error(403, 'Insufficient scope: this key only reads decks and cards and sends suggestions')(scope, receive, send)
+            return
         # Fail closed: whatever the route declares, a key below ``write`` never
         # reaches a mutating handler (protects routers that forget their scope).
-        if not reading and not scope_allows(record.scope, 'write'):
+        if not reading and not only_suggests and not scope_allows(record.scope, 'write'):
             await json_error(403, "Insufficient scope: requires 'write'")(scope, receive, send)
             return
 
@@ -220,7 +224,7 @@ class AuthenticationMiddleware:
         principal = None
         if token is not None and (own_page or 'origin' not in connection.headers):
             record = await verify_api_key(connection, token)
-            principal = None if isinstance(record, JSONResponse) else key_principal(record)
+            principal = None if isinstance(record, JSONResponse) or record.scope == SUGGEST else key_principal(record)
         elif token is None and own_page:
             principal, _ = await session_principal(connection)
         if principal is None:
