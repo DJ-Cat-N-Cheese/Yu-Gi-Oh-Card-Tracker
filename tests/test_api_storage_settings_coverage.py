@@ -427,11 +427,12 @@ def test_all_new_routes_are_listed_in_the_scope_table():
     from tests.test_catalog_overlay import CATALOG_SCOPE_TABLE
     # So do the scan session and Review, and ledger, sealed products and openings.
     from tests.test_ledger_api import LEDGER_SCOPE_TABLE
+    from tests.test_exchange_rates import SCOPES as RATE_SCOPES
     from tests.test_money_entries import SCOPES as MONEY_SCOPES
     from tests.test_price_imports import IMPORT_ROUTES
     from tests.test_scan_lab import LAB_ROUTES
     from tests.test_set_pictures import SAMPLE_AND_SET_PICTURES
     from tests.test_scan_session_api import SCOPE_TABLE
 
-    assert present - PRE_571_ROUTES - listed - set(CATALOG_SCOPE_TABLE) - set(LEDGER_SCOPE_TABLE) - set(MONEY_SCOPES) - SCOPE_TABLE - LAB_ROUTES - IMPORT_ROUTES - SAMPLE_AND_SET_PICTURES == set()
+    assert present - PRE_571_ROUTES - listed - set(CATALOG_SCOPE_TABLE) - set(LEDGER_SCOPE_TABLE) - set(MONEY_SCOPES) - set(RATE_SCOPES) - SCOPE_TABLE - LAB_ROUTES - IMPORT_ROUTES - SAMPLE_AND_SET_PICTURES == set()
     assert listed - present == set(), "ROUTES names a route that does not exist"

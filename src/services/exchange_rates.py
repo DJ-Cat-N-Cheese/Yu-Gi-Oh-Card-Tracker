@@ -270,13 +270,9 @@ class ExchangeRates:
         except Unreadable:
             return None
         until = date.fromisoformat(day)
-        table = self.table()
         found: List[Tuple[str, bool, str]] = []
-        last = table.last(currency, day)
-        if last:
-            age = (until - date.fromisoformat(last[0])).days
-            if age <= WEEKEND or (age <= STALE and last[0] == table.days[-1]):
-                found.append((last[0], False, plain(Decimal(repr(last[1])))))
+        if published := self.of_ecb(currency, day):
+            found.append((published.day, False, published.per_eur))
         before = max((one for one in typed if one <= day), default=None)
         if before and (until - date.fromisoformat(before)).days <= STALE:
             found.append((before, True, typed[before]))
@@ -285,10 +281,16 @@ class ExchangeRates:
         newest, hand, per_eur = max(found)
         return Rate(currency, newest, per_eur, "hand" if hand else "ecb")
 
-    def of_ecb(self, currency: str, day: str) -> Optional[str]:
-        """What the ECB published for exactly this day."""
-        last = self.table().last(currency, day)
-        return plain(Decimal(repr(last[1]))) if last and last[0] == day else None
+    def of_ecb(self, currency: str, day: str) -> Optional[Rate]:
+        """The rate of a day, those by hand left aside."""
+        table = self.table()
+        last = table.last(currency, day)
+        if not last:
+            return None
+        age = (date.fromisoformat(day) - date.fromisoformat(last[0])).days
+        if age > (STALE if last[0] == table.days[-1] else WEEKEND):
+            return None
+        return Rate(currency, last[0], plain(Decimal(repr(last[1]))), "ecb")
 
     def series(self, currency: str) -> Dict[str, float]:
         """Every day with a rate."""
@@ -360,9 +362,9 @@ class ExchangeRates:
 
 
 def lines_by_hand(rates: ExchangeRates) -> List[Dict[str, Any]]:
-    """Newest first, with what the ECB says about the same day."""
+    """Newest first, with the rate of the ECB that would count instead."""
     entries: Iterable[Tuple[str, str, str]] = ((day, currency, value) for currency, days in rates.by_hand().items() for day, value in days.items())
-    return [{"currency": currency, "day": day, "per_eur": value, "ecb": rates.of_ecb(currency, day)}
+    return [{"currency": currency, "day": day, "per_eur": value, "ecb": published.per_eur if (published := rates.of_ecb(currency, day)) else None}
             for day, currency, value in sorted(entries, reverse=True)]
 
 

@@ -74,7 +74,7 @@ def test_when_nothing_can_be_fetched_the_newest_rate_stays_for_a_month(rates):
 def test_a_rate_by_hand_wins_and_no_download_touches_it(rates):
     assert rates.set_by_hand("USD", FRIDAY, "1.3") == (None, "1.3")
     rates.keep({FRIDAY: {"USD": 1.25}, "2026-10-06": {"USD": 1.4}}, complete=True)
-    assert said(rates.find("USD", SATURDAY)) == (FRIDAY, "1.3", "hand") and rates.of_ecb("USD", FRIDAY) == "1.25"
+    assert said(rates.find("USD", SATURDAY)) == (FRIDAY, "1.3", "hand") and rates.of_ecb("USD", SUNDAY).per_eur == "1.25"
     assert said(rates.find("USD", "2026-10-06")) == ("2026-10-06", "1.4", "ecb")
     rates.set_by_hand("USD", SATURDAY, 1.31)
     assert said(rates.find("USD", SUNDAY)) == (SATURDAY, "1.31", "hand")
@@ -120,7 +120,7 @@ def test_a_damaged_download_is_fetched_again_and_an_old_file_is_read(rates, tmp_
         json.dump({"schema_version": 1, "usd_per_eur": {FRIDAY: 1.25}}, handle)
     assert said(rates.find("USD", SATURDAY)) == (FRIDAY, "1.25", "ecb") and not rates.table().complete
     assert rates.keep({FRIDAY: {"USD": 9.0, "JPY": 160.0}}) == 0
-    assert said(rates.find("JPY", FRIDAY)) == (FRIDAY, "160", "ecb") and rates.of_ecb("USD", FRIDAY) == "1.25"
+    assert said(rates.find("JPY", FRIDAY)) == (FRIDAY, "160", "ecb") and rates.of_ecb("USD", SUNDAY).per_eur == "1.25"
 
 
 def test_the_files_of_the_ecb():
@@ -283,7 +283,7 @@ def test_every_route_enforces_its_scope(api):  # noqa: F811
 
 def test_look_up_change_apply_and_undo_over_http(api, world, rates):  # noqa: F811
     found = ok(api("GET", "/exchange-rates/USD", scope="read", date=SUNDAY))
-    assert found == {"currency": "USD", "date": SUNDAY, "ecb": None, "by_hand": None,
+    assert found == {"currency": "USD", "date": SUNDAY, "ecb": "1.25", "by_hand": None,
                      "rate": {"currency": "USD", "day": FRIDAY, "per_eur": "1.25", "eur": "0.8", "source": "ecb"}}
     assert ok(api("GET", "/exchange-rates/XXX", scope="read"))["rate"] is None
     assert api("GET", "/exchange-rates/EUR", scope="read").status_code == 422

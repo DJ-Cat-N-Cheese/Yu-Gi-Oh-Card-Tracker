@@ -35,7 +35,7 @@ class RateOfDay(BaseModel):
     currency: str
     date: str
     rate: Optional[RateOut] = Field(description="null: not known")
-    ecb: Optional[str] = Field(description="What the ECB published for exactly this day, per euro, also if one by hand counts")
+    ecb: Optional[str] = Field(description="The rate of the ECB, per euro, also if one by hand counts")
     by_hand: Optional[str] = Field(description="The rate entered for exactly this day, per euro")
 
 
@@ -43,7 +43,7 @@ class HandRate(BaseModel):
     currency: str
     day: str
     per_eur: str
-    ecb: Optional[str] = Field(description="Of the same day")
+    ecb: Optional[str] = Field(description="What counts if this one is removed")
 
 
 class RatesOut(BaseModel):
@@ -100,7 +100,7 @@ def _of_day(currency: str, day: str) -> RateOfDay:
         typed = (rates.by_hand().get(currency) or {}).get(day)
     except Unreadable:
         typed = None
-    return RateOfDay(currency=currency, date=day, rate=RateOut.of(rate) if rate else None, ecb=rates.of_ecb(currency, day), by_hand=typed)
+    return RateOfDay(currency=currency, date=day, rate=RateOut.of(rate) if rate else None, ecb=published.per_eur if (published := rates.of_ecb(currency, day)) else None, by_hand=typed)
 
 
 def _overview() -> RatesOut:

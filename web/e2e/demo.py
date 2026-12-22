@@ -5,6 +5,7 @@
 
 import json
 import random
+from datetime import date, timedelta
 from pathlib import Path
 
 from PIL import Image, ImageDraw
@@ -16,6 +17,7 @@ RARITIES = ("Common", "Rare", "Super Rare", "Ultra Rare", "Secret Rare", "Starli
 SETS = [{"set_name": f"Demo Set {number}", "set_code": f"DS{number:02}", "num_of_cards": 100, "tcg_date": f"20{number:02}-03-0{number % 9 + 1}"}
         for number in range(10, 26)]
 PICTURES = 12
+RATES = {"GBP": 0.8, "CHF": 0.9, "JPY": 160.0, "SEK": 11.0, "CZK": 25.0, "PLN": 4.0, "DKK": 7.5, "NOK": 12.0, "HUF": 400.0, "CAD": 1.6}
 UNUSUAL = {3: {"language": "DE"}, 5: {"condition": "Good"}, 6: {"first_edition": True}, 8: {"language": "DE", "condition": "Played"}, 9: {"language": "JP"}}
 
 
@@ -67,6 +69,10 @@ def write_demo_data(data: Path, cards: int) -> None:
             "entries": [{"quantity": card["id"] % 3 + 1, "storage_location": "Blue Binder" if card["id"] % 2 else None, **UNUSUAL.get(card["id"] % 10, {})}]}]}
             for card in catalog[:150] for printing in card["card_sets"][:1]]})
     write("preferences.json", {"collection": "Demo.json"})
+    # Invented, and without the dollar: the tests of purchases enter its rate themselves.
+    start = date(2026, 10, 1)
+    days = [day.isoformat() for number in range((date.today() - start).days + 1) if (day := start + timedelta(days=number)).weekday() < 5]
+    write("prices/rates.json", {"schema_version": 2, "complete": True, "days": days, "per_eur": {name: [value] * len(days) for name, value in RATES.items()}})
     for number in range(1, PICTURES + 1):
         _picture(data / "images" / f"{1000 + number}.jpg", number)
     # The rest shares these pictures. A card without one shows its name, which the tests also need: every 40th.

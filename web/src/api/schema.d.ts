@@ -11900,7 +11900,7 @@ export interface components {
             per_eur: string;
             /**
              * Ecb
-             * @description Of the same day
+             * @description What counts if this one is removed
              */
             ecb: string | null;
         };
@@ -16354,7 +16354,7 @@ export interface components {
             rate: components["schemas"]["RateOut"] | null;
             /**
              * Ecb
-             * @description What the ECB published for exactly this day, per euro, also if one by hand counts
+             * @description The rate of the ECB, per euro, also if one by hand counts
              */
             ecb: string | null;
             /**

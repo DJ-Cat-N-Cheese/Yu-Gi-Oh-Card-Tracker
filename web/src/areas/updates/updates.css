@@ -13,6 +13,10 @@
 .updates-by-hand { display: grid; gap: var(--s6); }
 .updates-by-hand > section { display: grid; justify-items: start; gap: var(--s3); }
 .updates-by-hand-line { display: flex; flex-wrap: wrap; align-items: center; gap: var(--s3); }
+.updates-rates { display: grid; gap: var(--s4); max-width: 560px; }
+.updates-rates > section { display: grid; gap: var(--s2); }
+.updates-rate { display: grid; justify-items: start; gap: var(--s4); }
+.updates-rate > .field { width: 100%; }
 .updates-changes-before { color: var(--mute); }
 
 /* Questions */

@@ -177,9 +177,14 @@ test("a switch counts at once, and one that was not saved goes back", async ({ p
   });
   await openSignedIn(page, "/updates");
   await page.getByText("Switches", { exact: true }).click();
-  await page.getByRole("switch", { name: "Yugipedia" }).click({ force: true });
+  const press = async (name: string) => {
+    const control = page.getByRole("switch", { name });
+    await control.evaluate((element) => element.scrollIntoView({ block: "center" })); // not behind the bar of a phone
+    await control.click({ force: true });
+  };
+  await press("Yugipedia");
   await expect(page.getByRole("list", { name: "Sources" }).getByRole("listitem").filter({ hasText: "Yugipedia" })).toContainText("Off");
-  await page.getByRole("switch", { name: "TCGCSV" }).click({ force: true });
+  await press("TCGCSV");
   await expect(page.getByRole("alert").getByRole("button", { name: "Try again" })).toBeVisible();
   await expect(page.getByRole("switch", { name: "TCGCSV" })).toBeChecked();
 });

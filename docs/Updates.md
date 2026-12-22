@@ -6,7 +6,7 @@ hand. Old data stays in use whenever a download fails.
 | Job | Source | When | Where |
 | --- | --- | --- | --- |
 | Cardmarket prices (EUR) | Cardmarket's public price guide and product files | Once a night: between 04:00 and 04:45 German time (each installation has its own minute), then hourly until the new file is there. The two product lists only together with a new price file | `data/prices/raw/cardmarket/<date>.json.gz` |
-| Exchange rates | European Central Bank, last 90 days | Daily | `data/prices/rates.json` |
+| Exchange rates | European Central Bank, last 90 days; once every day since 1999 | Daily | `data/prices/rates.json` |
 | Older US prices (needs py7zr from `requirements.txt`; the ready-made builds have it, see `THIRD-PARTY.txt`) | TCGCSV's archive, one day per week since February 2024 (about 150 files, 500 MB in all), and the exchange rates of that time | Once, after the first own day; never a file twice; not with less than 2 GB free | like the TCGplayer prices, about 40 MB; `data/prices/archive.json` lists the fetched days |
 | TCGplayer prices (USD) | TCGCSV, one small file per set | Checked every 6 hours, fetched once a day | `data/prices/raw/tcgplayer/<date>.json.gz` |
 | TCGplayer product list | TCGCSV, one small file per set | Weekly | `data/sources/tcgplayer_products.json.gz` |
@@ -92,6 +92,21 @@ See `/api/docs`.
 Ban lists: `GET /updates/ban-lists` (what was changed, and refused lists), `GET /updates/ban-lists/{id}` (card by card),
 `POST /updates/ban-lists/{id}/undo` and `POST /updates/ban-lists/{id}/take-over` for a refused one (admin).
 
+## Exchange rates
+
+Whatever is entered in another currency gets the rate of its day: purchases, sales, fees, sealed products and imports,
+in the pages, the API and for agents. On weekends and holidays, or while nothing newer can be fetched (up to 31 days),
+the last rate before counts, and the answer names its day.
+
+- **By hand**: Updates > Exchange rates, or `PUT /exchange-rates/USD/2026-10-02 {"per_eur": "1.08"}`, also for a currency the
+  European Central Bank does not have; such a rate counts for up to 31 days. A rate by hand wins and no download changes
+  it. `DELETE` uses that of the bank again. They are in `data/prices/rates-by-hand.json`.
+- **For one order only**: enter the rate in the order (`fx_rate`, euro for one unit). It stays, whatever changes in the list.
+- A saved order keeps its rate. After a change of the list the page offers to use the new rate for the orders of that
+  day (`POST /exchange-rates/USD/2026-10-02/entries`), as one step with one undo.
+- Orders without a rate, saved by an earlier version, get that of their day after the next download: one operation, in the
+  history, with one undo. Those that have a rate are not touched. After an undo they are not filled in again.
+
 ## Files
 
 One file per source and day, one list per value; position *n* of every list is the same product:
@@ -101,7 +116,8 @@ One file per source and day, one list per value; position *n* of every list is t
  "fetched_at": "...", "columns": {"product": [1, 2], "low": [0.5, null], "trend": [0.75, 2.0]}}
 ```
 
-`null` means "no price published". The exchange rates come from the European Central Bank, which publishes them free
-of charge. `data/sources/` holds the last download of each file and the status; it can be deleted at any time and
+`null` means "no price published". The exchange rates come from the European Central Bank (source: ECB), which allows
+free use as long as they are not altered and the source is named. They are reference rates for information, not what
+a bank or PayPal charged. `data/sources/` holds the last download of each file and the status; it can be deleted at any time and
 is not part of a backup. `data/prices/` is part of it. Restoring a backup keeps the price days, rates, collection totals
 and stated product links recorded since, and still remembers which sites refused the app.
