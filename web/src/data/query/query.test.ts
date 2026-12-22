@@ -302,6 +302,8 @@ describe("search", () => {
   test("a part of a rarity finds every rarity with a word that begins so", () => {
     expect(ask(library, { text: "secre", view: "printings" }).names).toEqual(["SD10-EN001 ScR", "SD1-EN009 PScR", "XY-EN001 C"]); // the last by its name
     expect(ask(library, { text: "prism", view: "printings" }).names).toEqual(["SD1-EN009 PScR"]);
+    expect(ask(library, { text: "sec", view: "printings" }).names).toEqual(ask(library, { text: "secre", view: "printings" }).names); // three letters are enough
+    expect(ask(library, { text: "matic", view: "printings" }).names).toEqual(["SD1-EN009 PScR"]); // a longer part from inside the word
     expect(ask(library, { text: "ecret rare", view: "printings" }).names).toEqual([]);
     expect(ask(library, { text: "Rare", view: "printings" }).names).toEqual(["SD1-EN001 R", "SD10-EN002 R"]); // its whole name: only this one
   });
@@ -327,6 +329,24 @@ describe("search", () => {
     expect(found("alpha", "cards")).toEqual([["Alpha Dragon"], [7], 7]); // found by its name: every copy
     expect(ask(stored, { text: "box", languages: ["EN"], owned: "owned", places: true }).names).toEqual(["Beta Knight"]);
     expect(ask(stored, { text: "box", owned: "owned" }).names).toEqual([]); // only where it is asked for
+  });
+
+  test("the name of a section, or the page of a binder, finds the copies there", () => {
+    const stored = testLibrary(cards, [
+      own(1, "SD1-EN001", "Rare", { storage: "Beta Box", position: "Div: Hand traps" }),
+      own(2, "SD1-EN002", "Common", { storage: "Beta Box", position: "Staples" }), // as older files have it
+      own(3, "SD10-EN003", "Common", { storage: "Blue Binder", position: "P3-S1" }),
+      own(3, "SD10-EN003", "Common", { storage: "Blue Binder", position: "P31-S3", language: "DE" }),
+    ], {}, ["Beta Box", "Blue Binder"]);
+    const found = (text: string) => ask(stored, { text, view: "stacks", owned: "owned", places: true }).names;
+    expect(found("traps")).toEqual(["SD1-EN001 R"]);
+    expect(found("hand traps")).toEqual(["SD1-EN001 R"]);
+    expect(found("div: hand traps")).toEqual(["SD1-EN001 R"]);
+    expect(found("box traps")).toEqual(["SD1-EN001 R"]);
+    expect(found("staples")).toEqual(["SD1-EN002 C"]);
+    expect(found("p3")).toEqual(["SD10-EN003 C"]);
+    expect(found("blue p3")).toEqual(["SD10-EN003 C"]);
+    expect(found("div")).toEqual([]);
   });
 
   test("a passcode finds the card, also that of another artwork", () => {

@@ -25,7 +25,7 @@ interface FiltersProps {
 /** The filters of a list of cards: `chips` belong into the bar above it, `dialogs` anywhere on the page. */
 export function useFilters({ library, filter, onChange, own, rows }: FiltersProps): { chips: ReactNode; dialogs: ReactNode } {
   const [open, setOpen] = useState<ListFilter | "all">();
-  const { module: parts, failed } = windows.useLater(open !== undefined);
+  const { module: parts, failed } = windows.useWindows(open !== undefined);
   if (!library) return { chips: null, dialogs: null };
   const active = activeFilters(filter);
   const isList = (name: ResettableFilter): name is ListFilter => Array.isArray(filter[name]);
