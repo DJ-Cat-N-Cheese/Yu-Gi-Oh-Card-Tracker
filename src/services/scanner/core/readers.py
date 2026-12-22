@@ -119,10 +119,16 @@ class AppleVisionReader:
 
     @staticmethod
     def command(folder: str = "") -> Optional[List[str]]:
-        if sys.platform != "darwin" or not os.path.exists("/usr/bin/swift"):
+        """The installed app brings the helper along, ready built. From the source it is built here."""
+        if sys.platform != "darwin":
+            return None
+        source = Path(__file__).with_name("text_reader.swift")
+        if source.with_suffix("").is_file():
+            return [str(source.with_suffix(""))]
+        if not source.is_file() or not os.path.exists("/usr/bin/swift"):
             return None
         program = build_helper(folder) if folder else None
-        return [program] if program else ["/usr/bin/swift", str(Path(__file__).with_name("text_reader.swift"))]
+        return [program] if program else ["/usr/bin/swift", str(source)]
 
     def close(self) -> None:
         process, self._process = self._process, None

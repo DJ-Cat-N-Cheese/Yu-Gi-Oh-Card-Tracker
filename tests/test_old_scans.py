@@ -147,6 +147,16 @@ def test_a_longer_outage_ends_the_job_and_a_later_start_leaves_nothing_out(folde
     assert len(store.saved) == 5 and set(store.states().values()) == {"certain"}
 
 
+def test_an_outage_after_a_first_failure_does_not_blame_that_picture(folder):
+    """The second one fails, the third is read, then nothing works any more."""
+    store, work = Store(), job()
+    with pytest.raises(EngineError):
+        list(make_handler(str(folder), Outage({2, *range(4, 99)}), store)(work))
+    assert len(store.saved) == 2 and set(store.states().values()) == {"certain"}
+    list(make_handler(str(folder), Engine(), store)(job(work.position)))
+    assert len(store.saved) == 5 and set(store.states().values()) == {"certain"}
+
+
 def test_it_waits_while_the_reader_gets_ready(folder):
     store, work = Store(), job()
     steps = len(list(make_handler(str(folder), Outage(range(1, 9), "reader_preparing"), store)(work)))
