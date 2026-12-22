@@ -8,14 +8,16 @@ import type { Library } from "../../data/library";
 import { Button, ButtonLink } from "../../ui/Button";
 import { LoadingRows } from "../../ui/Loading";
 import { Empty, Page } from "../../ui/Page";
+import { useArrived } from "../../ui/useArrived";
 import { type Draft, draftQuery } from "./data";
 
 /** The import in the address, and the catalog with the collection it goes to. Loading and failing look the same on all its pages. */
 export function WithDraft({ title, children }: { title: string; children: (draft: Draft, library: Library | undefined) => ReactNode }) {
   const { importId = "" } = useParams();
   const { data: draft, error, refetch } = useQuery(draftQuery(importId));
-  const { library } = useLibrary(draft?.options.collection ?? undefined);
-  if (draft && !(error instanceof ApiError && error.status === 404)) return children(draft, library);
+  const { library, error: noLibrary } = useLibrary(draft?.options.collection ?? undefined);
+  const arrived = useArrived(draft === undefined, library === undefined && noLibrary === null);
+  if (draft && arrived && !(error instanceof ApiError && error.status === 404)) return children(draft, library);
   if (!error) return <Page title={title}><LoadingRows label="Loading the import" /></Page>;
   const gone = error instanceof ApiError && error.status === 404;
   return (

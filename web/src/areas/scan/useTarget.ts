@@ -15,17 +15,20 @@ export interface Target {
   files: string[] | undefined;
   /** The catalog with this collection; undefined while it loads. */
   library: Library | undefined;
+  /** Nothing of it is on its way any more; what failed counts too. */
+  arrived: boolean;
 }
 
 /** Where the cards go. The server says it, because it saves those of an opened product by itself. */
 export function useTarget(): Target {
   const { data: session } = useQuery(sessionQuery);
-  const { files } = useOpenCollection();
+  const { files, error: noFiles } = useOpenCollection();
   const said = session?.target.collection;
   const wanted = said && (files?.includes(said) ? said : fileNow(said)); // it may have a new name since
   const isGone = wanted && files && !files.includes(wanted); // the session comes a moment after the list
   const gone = files?.length === 0 ? undefined : isGone ? wanted : (session?.target.gone ?? undefined);
   const file = files?.length === 0 ? null : gone ? undefined : wanted;
-  const { library } = useLibrary(file ?? undefined);
-  return { file, name: file ? collectionName(file) : "", gone, files, library };
+  const { library, error } = useLibrary(file ?? undefined);
+  const arrived = session !== undefined && (files !== undefined || noFiles !== null) && (library !== undefined || error !== null);
+  return { file, name: file ? collectionName(file) : "", gone, files, library, arrived };
 }
