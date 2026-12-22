@@ -13,17 +13,33 @@ const dialog = (page: Page, name: string) => page.getByRole("dialog", { name });
 /** Only the entries of this test: the ledger is shared. */
 const open = (page: Page, name: string) => openSignedIn(page, `/money/purchases?q=${encodeURIComponent(name)}`);
 
-async function chooseCard(window: Locator, page: Page, name: string, printing: string): Promise<void> {
+async function chooseCard(window: Locator, page: Page, { name, code, rarity }: Card): Promise<void> {
   await window.getByRole("combobox", { name: "Card", exact: true }).fill(name);
   await page.getByRole("option", { name, exact: true }).click();
-  await window.getByLabel("Printing").selectOption({ label: printing });
+  await window.getByLabel("Printing").selectOption({ label: `${code}, ${rarity}` });
 }
 const kind = (window: Locator, name: string) => window.getByRole("radio", { name, exact: true }).check({ force: true });
 
-/** A collection with copies of the printing that `line(2, …)` names. */
-async function withCopies(page: Page, quantity: number): Promise<string> {
+/**
+ * Cards of the demo catalog that only one test buys and sells. The ledger is shared and two tests run at once: with a
+ * card of another test an open sale rightly asks, because the copy it named was sold or another one was bought.
+ */
+const CARDS = {
+  bought: { number: 150, name: "Frozen Wizard 150", code: "DS16-EN150", rarity: "Common" },
+  undone: { number: 151, name: "Gilded Wizard 151", code: "DS17-EN151", rarity: "Rare" },
+  elsewhere: { number: 152, name: "Ashen Wizard 152", code: "DS18-EN152", rarity: "Super Rare" },
+  again: { number: 153, name: "Velvet Wizard 153", code: "DS19-EN153", rarity: "Ultra Rare" },
+  places: { number: 154, name: "Iron Wizard 154", code: "DS20-EN154", rarity: "Secret Rare" },
+  deleted: { number: 155, name: "Lunar Wizard 155", code: "DS21-EN155", rarity: "Starlight Rare" },
+} as const;
+type Card = (typeof CARDS)[keyof typeof CARDS];
+const added = ({ number, code, rarity }: Card, quantity: number, storage?: string) =>
+  ({ op: "add", card_id: 1000 + number, variant_id: `v${number}-0`, set_code: code, rarity, quantity, ...(storage && { storage_location: storage }) });
+
+/** A collection with copies of this card, in "Blue Binder". */
+async function withCopies(page: Page, card: Card, quantity: number): Promise<string> {
   const file = await makeCollection(page, "Sale", [], ["Blue Binder"]);
-  await send(page, "POST", `/collections/${encodeURIComponent(file)}/batch`, { operations: [{ op: "add", card_id: 1002, variant_id: "v2-0", set_code: "DS12-EN002", rarity: "Super Rare", quantity, storage_location: "Blue Binder" }] });
+  await send(page, "POST", `/collections/${encodeURIComponent(file)}/batch`, { operations: [added(card, quantity, "Blue Binder")] });
   await ownPreferences(page, { collection: file });
   return file;
 }
@@ -41,7 +57,7 @@ test("a purchase is written, opened, and taken back", async ({ page }) => {
   await kind(window, "Bought");
   await button(window, "Save purchase").click(); // says what is missing, and saves nothing
   await expect(window.getByText("Choose the card and its printing.")).toBeVisible();
-  await chooseCard(window, page, "Silent Dragon 2", "DS12-EN002, Super Rare");
+  await chooseCard(window, page, CARDS.bought);
   await window.getByLabel("Copies").fill("2");
   await window.getByLabel("Paid for all 2 copies").fill("52,40");
   await button(window, "Add another item").click();
@@ -229,14 +245,14 @@ test("another currency takes its own rate, and the day named is that of the rate
 
 test("a sale names its copy, takes it out of the collection, and Undo brings both back", async ({ page }) => {
   const seller = ownName("Seller");
-  const file = await withCopies(page, 2);
-  await record(page, { type: "buy", date: "2026-02-12", counterparty: seller, lines: [line(2, 1, "26.00")] });
+  const file = await withCopies(page, CARDS.undone, 2);
+  await record(page, { type: "buy", date: "2026-02-12", counterparty: seller, lines: [line(CARDS.undone.number, 1, "26.00")] });
   const buyer = ownName("Buyer");
   await open(page, buyer);
   await button(page, "Add entry").click();
   const window = dialog(page, "Add entry");
   await kind(window, "Sold");
-  await chooseCard(window, page, "Silent Dragon 2", "DS12-EN002, Super Rare");
+  await chooseCard(window, page, CARDS.undone);
   await window.getByLabel("Received", { exact: true }).fill("44");
   await window.getByLabel("Postage you paid").fill("1.80");
   await window.getByLabel("Fees", { exact: true }).fill("2.20");
@@ -247,7 +263,7 @@ test("a sale names its copy, takes it out of the collection, and Undo brings bot
   await window.getByLabel("Buyer", { exact: true }).fill(buyer);
   await expectAccessible(page, "[role=dialog]");
   await button(window, "Save sale").click();
-  await expect(list(page)).toContainText("Sold: Silent Dragon 2");
+  await expect(list(page)).toContainText(`Sold: ${CARDS.undone.name}`);
   await expect(list(page)).toContainText("+€44.00");
   await expect(list(page)).toContainText("fees and postage €4.00, bought for €26.00");
   expect(await copiesIn(page, file)).toBe(1);
@@ -257,30 +273,30 @@ test("a sale names its copy, takes it out of the collection, and Undo brings bot
 });
 
 /** The only copy, in a new sale that is ready to be saved, and what sells it on another device. */
-async function onlyCopy(page: Page) {
+async function onlyCopy(page: Page, card: Card) {
   const [seller, buyer] = [ownName("Seller"), ownName("Buyer")];
-  const file = await withCopies(page, 1);
-  const bought = await record(page, { type: "buy", date: "2026-02-12", counterparty: seller, lines: [line(2, 1, "26.00")] });
+  const file = await withCopies(page, card, 1);
+  const bought = await record(page, { type: "buy", date: "2026-02-12", counterparty: seller, lines: [line(card.number, 1, "26.00")] });
   const lot = `${bought}:${(await entryOf(page, bought)).line_list[0]!.id}`;
   await open(page, buyer);
   await button(page, "Add entry").click();
   const window = dialog(page, "Add entry");
   await kind(window, "Sold");
-  await chooseCard(window, page, "Silent Dragon 2", "DS12-EN002, Super Rare");
+  await chooseCard(window, page, card);
   await window.getByLabel("Received", { exact: true }).fill("44");
   await window.getByLabel("Buyer", { exact: true }).fill(buyer);
   await window.getByRole("radio", { name: new RegExp(`from ${seller}`) }).check(); // other tests bought this card too
   await expect(window.getByRole("checkbox", { name: /^Take the card out of Sale/ })).toBeChecked();
   /** `lot` null: nobody says which purchase, so that one stays. */
   const sellElsewhere = (from: string | null = lot) => record(page, {
-    type: "sell", counterparty: buyer, lines: [line(2, 1, "44.00", from === null ? { unknown_quantity: 1 } : { sources: [{ lot: from, quantity: 1 }] })],
+    type: "sell", counterparty: buyer, lines: [line(card.number, 1, "44.00", from === null ? { unknown_quantity: 1 } : { sources: [{ lot: from, quantity: 1 }] })],
     apply_to: { collection: file, entries: [{ line: 0, quantity: 1, condition: "Near Mint", language: "EN", first_edition: false, storage: "Blue Binder", position: null }] },
   } as Parameters<typeof record>[1]);
   return { file, buyer, window, sellElsewhere };
 }
 
 test("the only copy is sold on another device: the open sale asks before it is saved, and keeps what was typed", async ({ page }) => {
-  const { file, buyer, window, sellElsewhere } = await onlyCopy(page);
+  const { file, buyer, window, sellElsewhere } = await onlyCopy(page, CARDS.elsewhere);
   await sellElsewhere();
   expect(await copiesIn(page, file)).toBe(0);
   const question = window.getByRole("alert").filter({ hasText: "This copy was sold or changed on another device." });
@@ -301,11 +317,11 @@ test("the only copy is sold on another device: the open sale asks before it is s
 });
 
 test("a line of a sale that was closed asks too when it is opened again", async ({ page }) => {
-  const { buyer, window, sellElsewhere } = await onlyCopy(page);
+  const { buyer, window, sellElsewhere } = await onlyCopy(page, CARDS.again);
   await button(window, "Add another item").click();
   await sellElsewhere(null); // only the card is gone
   await button(window, "Remove").click(); // the second one, still empty
-  await button(window, "Change Silent Dragon 2").click();
+  await button(window, `Change ${CARDS.again.name}`).click();
   await expect(window.getByRole("alert").filter({ hasText: "This copy was sold or changed on another device." })).toBeVisible();
   await button(window, "Save sale").click();
   await expect(window).toBeVisible();
@@ -313,16 +329,16 @@ test("a line of a sale that was closed asks too when it is opened again", async 
 });
 
 test("copies in two places: the one that is chosen leaves the collection", async ({ page }) => {
-  const file = await withCopies(page, 2);
-  await send(page, "POST", `/collections/${encodeURIComponent(file)}/batch`, { operations: [{ op: "add", card_id: 1002, variant_id: "v2-0", set_code: "DS12-EN002", rarity: "Super Rare", quantity: 1 }] });
+  const file = await withCopies(page, CARDS.places, 2);
+  await send(page, "POST", `/collections/${encodeURIComponent(file)}/batch`, { operations: [added(CARDS.places, 1)] });
   const buyer = ownName("Buyer");
   const seller = ownName("Shop");
-  await record(page, { type: "buy", date: "2026-02-12", counterparty: seller, lines: [line(2, 1, "3.00")] });
+  await record(page, { type: "buy", date: "2026-02-12", counterparty: seller, lines: [line(CARDS.places.number, 1, "3.00")] });
   await open(page, buyer);
   await button(page, "Add entry").click();
   const window = dialog(page, "Add entry");
   await kind(window, "Sold");
-  await chooseCard(window, page, "Silent Dragon 2", "DS12-EN002, Super Rare");
+  await chooseCard(window, page, CARDS.places);
   await window.getByLabel("Received", { exact: true }).fill("5");
   await window.getByRole("radio", { name: new RegExp(`bought 12 Feb 2026 from ${seller}`) }).check(); // other tests sell this card too
   const place = window.getByRole("combobox", { name: "From" });
@@ -373,8 +389,8 @@ test("Undo of a deleted order says that it was recorded again since", async ({ p
 
 test("deleting a sale says that its card stays out of the collection", async ({ page }) => {
   const buyer = ownName("Buyer");
-  const file = await withCopies(page, 1);
-  await record(page, { type: "sell", counterparty: buyer, lines: [line(2, 1, "9.00", { unknown_quantity: 1 })], apply_to: { collection: file, entries: null } });
+  const file = await withCopies(page, CARDS.deleted, 1);
+  await record(page, { type: "sell", counterparty: buyer, lines: [line(CARDS.deleted.number, 1, "9.00", { unknown_quantity: 1 })], apply_to: { collection: file, entries: null } });
   expect(await copiesIn(page, file)).toBe(0);
   await open(page, buyer);
   await row(page, /^Sold/).click();
@@ -652,7 +668,7 @@ test("what went wrong with an order that changed on another device is not saved 
   await expect(chosen(wrong)).toContainText(/7$/);
   await wrong.getByLabel("Money back, if any").fill("3");
   await arrive();
-  await expect(behind(page)).toContainText("1 on the way");
+  await expect(behind(page)).toContainText("2 cards, 1 on the way");
   await page.waitForTimeout(500);
   await expect(chosen(wrong)).toContainText(/7$/); // not swapped under the hands of somebody who writes
   await button(wrong, "Save").click();
@@ -665,13 +681,48 @@ test("what went wrong with an order that changed on another device is not saved 
   expect(await neverCame(page, id)).toEqual([0, 1]);
 });
 
+test("after a refusal what is entered is held again, also in a window that is opened anew", async ({ page }) => {
+  const shop = ownName("Shop");
+  const id = await record(page, { type: "buy", counterparty: shop, lines: [147, 148, 149].map((number) => line(number, 1, "3.00", { expected: 1 })) });
+  const lines = (await entryOf(page, id)).line_list;
+  const arrive = async (index: number) => {
+    await send(page, "POST", `/money/entries/${id}/arrived`, { received_on: "2026-11-05", lines: { [lines[index]!.id]: 1 } });
+    if (index < 2) await expect(behind(page)).toContainText(`3 cards, ${2 - index} on the way`);
+    else await expect(behind(page)).not.toContainText("on the way");
+    await page.waitForTimeout(500);
+  };
+  await open(page, shop);
+  await row(page, shop).click();
+  const wrong = await somethingWrong(page);
+  const back = wrong.getByLabel("Money back, if any");
+  await back.fill("1");
+  await arrive(0);
+  await button(wrong, "Save").click();
+  await expect(chosen(wrong)).toContainText(/8$/);
+  await back.fill("2");
+  await arrive(1);
+  await expect(chosen(wrong)).toContainText(/8$/);
+  await button(wrong, "Save").click();
+  await expect(chosen(wrong)).toContainText(/9$/);
+  expect(await neverCame(page, id)).toEqual([0, 0, 0]);
+  await button(wrong, "Cancel").click();
+  await expect(wrong).toBeHidden();
+  await somethingWrong(page);
+  await back.fill("3");
+  await arrive(2);
+  await expect(chosen(wrong)).toContainText(/9$/);
+  await button(wrong, "Save").click();
+  await expect(chosen(wrong)).toContainText(/7$/);
+  expect(await neverCame(page, id)).toEqual([0, 0, 0]);
+});
+
 test("the item that somebody chose stays, whatever arrives meanwhile", async ({ page }) => {
   const { id, first } = await twoOrdered(page);
   const wrong = await somethingWrong(page);
   await wrong.getByLabel("Which item").selectOption({ index: 1 });
   await wrong.getByLabel("Which item").selectOption({ index: 0 });
   await send(page, "POST", `/money/entries/${id}/arrived`, { received_on: "2026-11-05", lines: { [first]: 1 } });
-  await expect(behind(page)).toContainText("1 on the way");
+  await expect(behind(page)).toContainText("2 cards, 1 on the way");
   await button(wrong, "Save").click();
   await expect(wrong).toContainText("changed since it was shown");
   await expect(chosen(wrong)).toContainText(/7$/);
@@ -810,6 +861,7 @@ test("what is typed right after Add another item stays", async ({ page }) => {
   await openSignedIn(page, "/money/purchases");
   await page.getByRole("button", { name: "Add entry" }).first().click();
   const window = page.getByRole("dialog", { name: "Add entry" });
+  await expect(window.getByRole("combobox", { name: "Card", exact: true })).toBeVisible(); // the cards are loaded
   await window.getByRole("radio", { name: "Other", exact: true }).check({ force: true });
   await window.getByLabel("Name", { exact: true }).fill("Sleeves");
   await window.getByLabel("Paid", { exact: true }).fill("5");
