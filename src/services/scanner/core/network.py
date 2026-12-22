@@ -10,6 +10,7 @@ import json
 import logging
 import multiprocessing
 import os
+import re
 import threading
 import time
 from pathlib import Path
@@ -23,6 +24,7 @@ _WEIGHTS = {
     "crnn_vgg16_bn": "0417f3511f5c75369bdcbe06539853b9c2d170aa3baceb2acc454c775ddac087",
     "db_resnet50": "79bd7d702506703b89cf11afa42d12aebf5cf25c3618e6ffd5f85772240ca483",
 }
+_RELEASES = "https://github.com/mindee/doctr/releases/download/"
 
 
 class NetworkUnavailable(RuntimeError):
@@ -40,18 +42,26 @@ def _checksum(path) -> str:
 
 
 def weights(name: str, url: str) -> str:
-    """The file with docTR's weights, downloaded once. Its checksum is right, or this raises ``NetworkUnavailable``."""
+    """The file with docTR's weights, downloaded once. Its checksum is right, or this raises ``NetworkUnavailable``.
+
+    The address docTR knows only leads on to the release page of its makers. Where that address does not answer, the
+    file is fetched from the release page itself.
+    """
     from doctr.utils.data import download_from_url
 
-    try:
-        path = str(download_from_url(url, cache_subdir="models"))
-    except ValueError:
-        raise NetworkUnavailable("checksum") from None
-    except OSError:
-        raise NetworkUnavailable("download_failed") from None
-    if _checksum(path) != _WEIGHTS[name]:
-        raise NetworkUnavailable("checksum")
-    return path
+    place = re.search(r"[?&]id=([^&]+)", url)
+    reason = "download_failed"
+    for address in (url, place and _RELEASES + place[1]):
+        try:
+            path = address and str(download_from_url(address, cache_subdir="models"))
+            if path and _checksum(path) == _WEIGHTS[name]:
+                return path
+            reason = "checksum" if path else reason
+        except ValueError:
+            reason = "checksum"
+        except OSError as error:
+            logger.warning("%s not downloaded (%s: %s)", name, type(error).__name__, error)
+    raise NetworkUnavailable(reason)
 
 
 def convert(folder: str) -> None:

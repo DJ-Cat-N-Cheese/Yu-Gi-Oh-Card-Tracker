@@ -834,7 +834,7 @@ def test_the_second_reader_works_at_low_priority(monkeypatch):
     monkeypatch.undo()
     monkeypatch.setattr(readers.DoctrReader, "installed", staticmethod(lambda: True))
     helping = [one for one in readers.MacReader().inner if isinstance(one, readers.DoctrReader)]
-    assert [(one.background, one._load.args) for one in helping] == [(True, (2,))]
+    assert [(one.background, one._load.args) for one in helping] == [(True, (1,))]
 
 
 @pytest.mark.skipif(sys.platform != "darwin", reason="the priority of a thread on a Mac")

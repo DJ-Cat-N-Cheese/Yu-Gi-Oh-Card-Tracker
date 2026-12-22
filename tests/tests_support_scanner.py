@@ -309,3 +309,28 @@ class SecondOpinion(CrashingSession):
 
 def second_opinion(cards, images_dir, network_dir):
     return SecondOpinion()
+
+
+def no_download(cards, images_dir, network_dir):
+    """docTR's models cannot be downloaded at the first two tries."""
+    from src.services.scanner.core.network import NetworkUnavailable
+    from src.services.scanner.core.readers import DoctrReader
+    tries = []
+
+    def load():
+        tries.append(1)
+        if len(tries) < 3:
+            raise NetworkUnavailable("download_failed")
+        return lambda pictures: SimpleNamespace(pages=[SimpleNamespace(blocks=[])])
+
+    class Session(CrashingSession):
+        def add_frame(self, image, meta):
+            try:
+                self.reader.read(image)
+            except OSError:
+                return self.unread(meta)
+            return [Event("frame", meta.capture_id)]
+    session = Session()
+    session.reader = DoctrReader(load)
+    session.reader.RETRY = .1
+    return session

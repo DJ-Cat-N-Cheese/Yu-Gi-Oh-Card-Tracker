@@ -1,4 +1,5 @@
 """The recognition process: start, crash, idle stop, and what survives it. No models involved."""
+import hashlib
 import multiprocessing
 import os
 import sys
@@ -18,7 +19,7 @@ from src.services.scanner.core import readers
 from src.services.scanner.core.network import NetworkSetup, NetworkUnavailable, convert
 from src.services.scanner.core.readers import ReaderUnavailable
 from src.services.scanner.core.session import FrameMeta
-from tests_support_scanner import choosing, confirming, crashing, limited, mac_helpers, mac_reader, on_a_mac, memory_breaks, network_crashes, network_download_fails, network_works, reading, reading_soon, real, second_opinion, unavailable
+from tests_support_scanner import choosing, confirming, crashing, limited, mac_helpers, mac_reader, no_download, on_a_mac, memory_breaks, network_crashes, network_download_fails, network_works, reading, reading_soon, real, second_opinion, unavailable
 
 PICTURE = np.zeros((300, 300), np.uint8)
 
@@ -665,9 +666,9 @@ def test_the_page_learns_the_reason_in_one_word_and_a_sentence(engine, monkeypat
     scanner = engine(on_a_mac)
     for word, part in (("space", f"More accurate reading needs {readers.SPACE_GB} GB of free disk space"),
                        ("preparing", "being prepared"), ("faulty", "does not work properly")):
-        scanner._reader_is(("simple", word, False))
+        scanner._reader_is(("simple", word, False, None))
         assert part in scanner._hint() and scanner.details()["accurate"] == word
-    scanner._reader_is(("ready", "ready", False))
+    scanner._reader_is(("ready", "ready", False, None))
     assert scanner._hint() is None and scanner.details()["needs_gb"] == readers.SPACE_GB
 
 
@@ -733,6 +734,44 @@ def test_without_a_page_that_listens_it_comes_with_the_next_picture(engine):
     scanner.add_frame(PICTURE, FrameMeta("a"))
     wait_for(lambda: scanner._late)
     assert "item-1" in [event.item.id for event in scanner.add_frame(PICTURE, FrameMeta("b")) if event.item]
+
+
+def test_the_makers_release_page_helps_when_docTRs_address_does_not_answer(tmp_path, monkeypatch):
+    asked, content, down = [], [b"weights"], ["static"]
+
+    def download_from_url(address, cache_subdir):
+        asked.append(address)
+        if any(part in address for part in down):
+            raise OSError("no route")
+        (tmp_path / "file").write_bytes(content[0])
+        return tmp_path / "file"
+    for name in ("doctr", "doctr.utils"):
+        monkeypatch.setitem(sys.modules, name, SimpleNamespace())
+    monkeypatch.setitem(sys.modules, "doctr.utils.data", SimpleNamespace(download_from_url=download_from_url))
+    monkeypatch.setitem(network._WEIGHTS, "net", hashlib.sha256(b"weights").hexdigest())
+    first = "https://static.example/models?id=v0.7.0/net-1234.pt&src=0"
+    assert network.weights("net", first) == str(tmp_path / "file")
+    assert asked == [first, "https://github.com/mindee/doctr/releases/download/v0.7.0/net-1234.pt"]
+    down.append("github")
+    with pytest.raises(NetworkUnavailable) as error:
+        network.weights("net", first)
+    assert error.value.reason == "download_failed"
+    down.clear()
+    content[0] = b"something else"
+    with pytest.raises(NetworkUnavailable) as error:
+        network.weights("net", first)
+    assert error.value.reason == "checksum"
+
+
+def test_a_failed_download_is_named_and_tried_again_by_itself(engine):
+    scanner = engine(no_download, timeout=5.)
+    scanner.PAUSE = .3
+    wait_for(lambda: scanner.add_frame(PICTURE, FrameMeta("a")) and scanner.status == "paused")
+    assert scanner.message == scanner.NO_DOWNLOAD and scanner.details()["reader_reason"] == "download_failed"
+    wait_for(lambda: scanner.add_frame(PICTURE, FrameMeta("b")) and scanner.status == "ready")
+    assert scanner.message is None and scanner.details()["reader_reason"] is None
+    scanner._reader_is(("replaced", None, False, "download_failed"))
+    assert "could not be downloaded" in scanner._hint()
 
 
 def test_when_no_reader_answers_it_is_an_outage(engine, tmp_path):

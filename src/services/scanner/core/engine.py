@@ -128,9 +128,10 @@ def _end_group(leader: int) -> None:
 
 
 def _state(session) -> tuple:
-    """The state of the reader, of its accurate level, and whether the second reader still has something to tell."""
+    """The state of the reader, of its accurate level, whether the second reader still has something to tell, and why the
+    reader could not be loaded."""
     reader = session.reader
-    return getattr(reader, "state", "ready"), getattr(reader, "accurate", None), getattr(session, "waiting", False)
+    return getattr(reader, "state", "ready"), getattr(reader, "accurate", None), getattr(session, "waiting", False), getattr(reader, "reason", None)
 
 
 def _serve(pipe, make_session, cards, images_dir, network_dir, memory) -> None:
@@ -191,6 +192,10 @@ class ScanEngine:
                "faulty": "More accurate reading does not work properly on this Mac at the moment. More cards need your confirmation."}
     REPLACED = ("The text reader you chose does not answer at the moment. The automatic choice reads instead. It changes "
                 "back by itself.")
+    NO_DOWNLOAD = ("Text recognition could not be downloaded, because its makers' server cannot be reached. It is tried "
+                   "again every minute while you scan. Cards can still be added by search.")
+    REPLACED_NO_DOWNLOAD = ("The text reader you chose could not be downloaded yet. The automatic choice reads instead. The "
+                            "download is tried again by itself.")
     # What the page is told in these states of the reader. In all but the first an open result may only be due to it.
     WORKING = {"ready": None, "simple": SIMPLER["preparing"], "chosen": None, "replaced": REPLACED}
     LIVE = 60.                          # seconds after a picture of the camera in which the scan session counts as running
@@ -220,6 +225,7 @@ class ScanEngine:
         self._waiting = False                       # the second reader works on something
         self._collector: Optional[threading.Timer] = None
         self._accurate: Optional[str] = None
+        self._reader_reason: Optional[str] = None
         self._ended = False                         # by ``stop``, perhaps while a command was running
         self._depth = 0
         self._reader_state = "cold"
@@ -241,13 +247,16 @@ class ScanEngine:
 
         ``accurate``: the accurate level of a Mac in one word, ``ready``, ``preparing``, ``space`` or ``faulty``. ``None``
         elsewhere, before the start, and with another reader chosen. ``needs_gb``: the free disk space it needs.
+        ``reader_reason``: why the text reader could not be loaded, for example ``download_failed``, or ``None``.
         """
         return dict(status=self.status, message=self.message, reader=self.reader,
                     simple=self._weaker, chosen=self._chosen, network=self.network.details(),
-                    accurate=self._accurate, needs_gb=SPACE_GB)
+                    accurate=self._accurate, needs_gb=SPACE_GB, reader_reason=self._reader_reason)
 
     def _hint(self) -> Optional[str]:
         """What the page is told while this reader works."""
+        if self._reader_state == "replaced" and self._reader_reason == "download_failed":
+            return self.REPLACED_NO_DOWNLOAD
         if self._reader_state == "simple":
             return self.SIMPLER.get(self._accurate, self.SIMPLER["preparing"])
         return self.WORKING[self._reader_state]
@@ -542,8 +551,9 @@ class ScanEngine:
         self._failures += 1
         if self._failures >= self.FAILURES:
             self._paused_until = time.monotonic() + self.PAUSE
-            self._set_status("paused", "Text recognition does not answer at the moment. It is tried again every "
-                                       "minute. Cards can still be added by search.")
+            self._set_status("paused", self.NO_DOWNLOAD if self._reader_reason == "download_failed" else
+                             "Text recognition does not answer at the moment. It is tried again every minute. Cards can "
+                             "still be added by search.")
 
     def _forget_waiting(self) -> None:
         while self._forgotten:
@@ -592,7 +602,7 @@ class ScanEngine:
         raise EngineError("recognition_failed", "This picture could not be recognised.")
 
     def _reader_is(self, state: tuple) -> None:
-        self._reader_state, self._accurate, self._waiting = state
+        self._reader_state, self._accurate, self._waiting, self._reader_reason = state
         if self._waiting:
             self._collect_soon()
         if self.status in ("starting", "ready"):
@@ -654,7 +664,7 @@ class ScanEngine:
         self._used = time.monotonic()
         self._new_limits, self._new_reader = bool(self._limits), self._chosen is not None
         self.reader, self._new_network = answer[1], False
-        self._reader_state, self._accurate, self._waiting = answer[3]
+        self._reader_state, self._accurate, self._waiting, self._reader_reason = answer[3]
         if self._network_dir:
             self.network.found(answer[2])
         if self._failures >= self.FAILURES:

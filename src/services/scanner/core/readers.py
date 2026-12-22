@@ -534,10 +534,12 @@ class DoctrReader:
     WAIT, RETRY = 20., 60.               # seconds a picture waits for the models; until a failed start is repeated
 
     def __init__(self, load: Optional[Callable] = None, background: bool = False):
-        """``background``: it only helps out, so it is loaded at low priority and uses two threads."""
+        """``background``: it only helps out, so it is loaded at low priority and uses one thread. (A second one of torch
+        would keep the usual priority: measured. The matrix library of macOS adds one at the low priority.)"""
         self.deadline = float("inf")
         self.background = background
-        threads = 2 if background else max(2, min(6, (os.cpu_count() or 4) // 2))
+        self.reason: Optional[str] = None               # of the last failed start, for example "download_failed"
+        threads = 1 if background else max(2, min(6, (os.cpu_count() or 4) // 2))
         self._load, self._model = load or functools.partial(self._models, threads), None
         self._loading: Optional[threading.Thread] = None
         self._failed: Optional[float] = None
@@ -577,8 +579,9 @@ class DoctrReader:
             try:
                 model = self._load()
                 if self._loading is threading.current_thread():     # not closed meanwhile
-                    self._model = model
+                    self._model, self.reason = model, None
             except Exception as error:
+                self.reason = getattr(error, "reason", "failed")
                 logger.warning("Text recognition could not be loaded (%s: %s)", type(error).__name__, error)
                 self._failed = time.monotonic()
 
@@ -647,6 +650,10 @@ class ChosenReader:
     @property
     def state(self) -> str:
         return self._state
+
+    @property
+    def reason(self) -> Optional[str]:
+        return getattr(self._chosen, "reason", None)
 
     @property
     def inner(self) -> Sequence:
