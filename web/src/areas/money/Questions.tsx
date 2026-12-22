@@ -2,9 +2,11 @@ import { type FormEvent, useId, useState } from "react";
 
 import type { useChange } from "../../data/change";
 import { today } from "../../data/money";
+import { collectionName } from "../../data/openCollection";
 import { Button } from "../../ui/Button";
+import { Chip, Chips } from "../../ui/Chip";
 import { Dialog } from "../../ui/Dialog";
-import { AmountField, DateField, RadioList, Select, TextField } from "../../ui/Field";
+import { AmountField, DateField, RadioList, Select, Switch, TextField } from "../../ui/Field";
 import { Link } from "../../ui/Link";
 import { Note } from "../../ui/Note";
 import { fieldsReady, useField } from "../../ui/useField";
@@ -48,7 +50,7 @@ export function Remove({ open, entry, change, onClose: onClosed }: Asked & { cha
           {openings.length === 1 ? "A product" : `${number(openings.length)} products`} of this order {openings.length === 1 ? "was" : "were"} opened: {openings.map(({ label }) => label).join(", ")}. The cards from it take their cost from this order. Undo the opening under <Link to="/sealed">Sealed products</Link> first.
         </Note>
       ) : isNote ? <p>{entry.state === "undone" ? "Its import was undone, so only the note goes." : "It counts nowhere, so no figure changes."}</p> : added === 0 ? (
-        <p>This order added no cards to a collection, so none are removed. {away ? `${away}, with an unknown cost.` : "What you paid is no longer counted."}</p>
+        <p>Only the order goes. Cards of it that are in a collection stay there. {away ? `${away}, with an unknown cost.` : "What you paid is no longer counted."}</p>
       ) : (
         <div className="money-choice"><RadioList
           label="What happens to the cards" value={cards ? "remove" : "keep"} onChange={(value) => setCards(value === "remove")}
@@ -92,6 +94,9 @@ export function Arrived({ open, entry, onClose: onClosed }: Asked) {
   );
 }
 
+/** More lines than this are not all asked for one by one. */
+const MANY = 6;
+
 function ArrivedForm({ id, entry, change, onClose }: { onClose: () => void; id: string; entry: EntryDetail; change: ReturnType<typeof useArrived> }) {
   const waiting = entry.line_list.filter(({ expected }) => expected > 0);
   // Everything, until somebody says otherwise.
@@ -101,7 +106,11 @@ function ArrivedForm({ id, entry, change, onClose }: { onClose: () => void; id: 
   const textFor = (line: { id: string; expected: number }) => counts[line.id] ?? `${line.expected}`;
   const wrong = (line: { id: string; expected: number }) => (/^\d+$/.test(textFor(line).trim()) && Number(textFor(line)) <= line.expected ? undefined : `Enter a number up to ${number(line.expected)}`);
   const [none, setNone] = useState(false);
-  const day = useDay({ past: true, start: today(), check: (one) => (entry.date && one < entry.date ? "This is before the order" : undefined) });
+  const goesInto = entry.goes_into;
+  const isLong = waiting.length > MANY;
+  const [all, setAll] = useState(isLong);
+  const [into, setInto] = useState(goesInto !== null);
+  const day = useDay({ past: true, start: entry.moments?.arrived?.slice(0, 10) ?? today(), check: (one) => (entry.date && one < entry.date ? "This is before the order" : undefined) });
   const submit = (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault();
     hold();
@@ -109,17 +118,20 @@ function ArrivedForm({ id, entry, change, onClose }: { onClose: () => void; id: 
     if (waiting.some(wrong)) return;
     const lines = Object.fromEntries(waiting.map((line) => [line.id, Number(textFor(line))] as const).filter(([, count]) => count > 0));
     setNone(Object.keys(lines).length === 0);
-    if (fieldsReady(event.currentTarget, [day]) && Object.keys(lines).length > 0) change.run({ body: { received_on: day.value!, lines }, revision });
+    if (fieldsReady(event.currentTarget, [day]) && Object.keys(lines).length > 0) change.run({ body: { received_on: day.value!, lines, collection: into ? goesInto : null }, revision });
   };
   return (
     <form id={id} className="money-form" noValidate onInput={hold} onSubmit={submit}>
       <DateField label="Received" {...day.props} />
-      <fieldset className="money-ticks">
+      {isLong && <Chips label="What arrived"><Chip on={all} onChange={() => { setAll(true); setCounts({}); }}>Everything, {copies(waiting.reduce((sum, { expected }) => sum + expected, 0))}</Chip><Chip on={!all} onChange={() => setAll(false)}>Only a part</Chip></Chips>}
+      {!all && <fieldset className="money-ticks">
         <legend className="sr">Copies</legend>
         {waiting.map((line) => (
           <TextField key={line.id} label={`${lineWords(line).name}, of ${number(line.expected)}`} inputMode="numeric" autoComplete="off" value={textFor(line)} error={tried ? wrong(line) : undefined} onChange={({ target }) => setCounts({ ...counts, [line.id]: target.value })} />
         ))}
-      </fieldset>
+      </fieldset>}
+      {goesInto !== null && <Switch label={`Put the cards into ${collectionName(goesInto)}`} checked={into} onChange={({ target }) => setInto(target.checked)} />}
+      {!(goesInto !== null && into) && <p className="small">Only the order changes. No cards are added to a collection.</p>}
       {none && <Note kind="bad">Enter how many arrived.</Note>}
       <MoneyNotSaved change={change} onClose={onClose} />
     </form>

@@ -643,7 +643,7 @@ def test_a_pdf_is_read_while_the_app_itself_is_large(tmp_path):
 
 def test_the_pdf_reader_ends_by_itself(tmp_path):
     """Its own limit counts when the app that would stop it is gone."""
-    limits = [str(pdf.MAX_PAGES), str(pdf.MAX_CHARS), str(pdf.MAX_MEMORY), "1"]
+    limits = [str(pdf.MAX_PAGES), str(pdf.MAX_CHARS), str(pdf.MAX_MEMORY), "1", "1"]
     child = subprocess.Popen([sys.executable, "-I", pdf._CHILD, *limits], stdin=subprocess.PIPE, stdout=subprocess.DEVNULL)
     try:
         assert child.wait(timeout=60) in pdf._EXIT_TIME  # it still waits for its input
@@ -858,3 +858,21 @@ def test_an_import_that_is_not_saved_goes_to_its_collection_under_the_new_name(i
     assert imports.get(other.draft.id).draft == other.draft
     imports.commit(now.draft.id, revision=now.draft.revision, base=now.plan.base)
     assert store.list_collections() == ["new.json", "other.json"]
+
+
+def test_the_letters_of_a_font_are_read_once_for_all_pages():
+    import pypdf
+
+    from pypdf.generic import DictionaryObject, IndirectObject, NameObject
+
+    from src.services.import_drafts import pdf_child
+
+    read, calls = pypdf._cmap._parse_to_unicode, []
+    pypdf._cmap._parse_to_unicode = lambda font: calls.append(font) or ({"a": "b"}, [1])
+    try:
+        pdf_child._read_fonts_once(pypdf)
+        fonts = [DictionaryObject({NameObject("/ToUnicode"): IndirectObject(number, 0, None)}) for number in (7, 7, 8)]
+        first, again, _ = (pypdf._cmap._parse_to_unicode(font) for font in fonts)
+        assert first == again == ({"a": "b"}, [1]) and first[0] is not again[0] and len(calls) == 2
+    finally:
+        pypdf._cmap._parse_to_unicode = read

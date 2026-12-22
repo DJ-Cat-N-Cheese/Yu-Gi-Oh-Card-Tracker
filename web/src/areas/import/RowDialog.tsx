@@ -10,6 +10,7 @@ import type { CardPrinting } from "../../data/printings";
 import { plain } from "../../data/reading";
 import { Button } from "../../ui/Button";
 import { ChangedMeanwhile } from "../../ui/ChangedMeanwhile";
+import { Chip } from "../../ui/Chip";
 import { Dialog } from "../../ui/Dialog";
 import { AmountField, DateField, Select, TextField } from "../../ui/Field";
 import { Note } from "../../ui/Note";
@@ -77,6 +78,7 @@ function Form({ id, row, revision, draft, library, change, onNothing }: Props & 
   const now = row.printing ? printingId(row.printing) : "";
   const [chosen, setChosen] = useState<CardPrinting | null>(row.printing);
   const productNow = row.new_product ? NEW : (row.product?.id ?? "");
+  const [forEqual, setForEqual] = useState(false);
   const [product, setProduct] = useState(productNow);
   const [name, setName] = useState(row.name);
   const [condition, setCondition] = useState(row.condition ?? "Near Mint");
@@ -123,7 +125,7 @@ function Form({ id, row, revision, draft, library, change, onNothing }: Props & 
     if (!form.isClear()) return;
     if (!fieldsReady(event.currentTarget, [count, price, ...(kind === "card" ? [market, bought] : []), refunded])) return;
     const what: RowChange = {
-      ...(kind === "card" && chosen && printingId(chosen) !== now && { printing: { card_id: chosen.card_id, variant_id: chosen.variant_id! } }),
+      ...(kind === "card" && chosen && printingId(chosen) !== now && { printing: { card_id: chosen.card_id, variant_id: chosen.variant_id! }, for_equal: forEqual }),
       ...(kind === "sealed" && product !== productNow && (product === NEW ? { new_product: row.proposed_product ?? row.new_product } : product && { product_id: product })),
       ...(kind !== row.kind && !(kind === "card" && chosen) && !(kind === "sealed" && product) && { kind }),
       ...(kind !== "card" && name.trim() !== row.name && { name: name.trim() }),
@@ -154,6 +156,7 @@ function Form({ id, row, revision, draft, library, change, onNothing }: Props & 
       {kind === "card" && (
         <PrintingPicker key={picker} library={library} start={row.printing} offered={offered} offersLoading={ofRow.isLoading} language={row.language} onChoose={setChosen} />
       )}
+      {kind === "card" && row.equal_rows > 0 && <div><Chip on={forEqual} onChange={setForEqual}>Also for {row.equal_rows === 1 ? "the equal line" : `${row.equal_rows} equal lines`}</Chip></div>}
       {kind === "sealed" && (
         <Select label="Product" value={product} onChange={({ target }) => setProduct(target.value)}>
           {product === "" && <option value="" disabled>Choose the product</option>}

@@ -21,7 +21,7 @@ from typing import Any, Callable, Dict, Iterable, List, Mapping, Optional, Tuple
 
 from src.core.file_locks import lock_for
 from src.services.ledger.model import ItemRef, Transaction
-from src.services.ledger.service import ConflictError, Draft, LedgerService, Outcome, fingerprint, ledger_service
+from src.services.ledger.service import ORDER_TIMES, ConflictError, Draft, LedgerService, Outcome, fingerprint, ledger_service
 from src.services.purchase_models import (  # noqa: F401 - names used by callers of this module
     CONDITIONS, PLATFORMS, DuplicateOrderError, PurchaseItem, PurchaseOrder, PurchaseOrderInput, order_fingerprint,
 )
@@ -308,6 +308,7 @@ class PurchasesService:
 
     def _delete(self, draft: Draft, orders: Orders, order: PurchaseOrder, release_sales: bool = False) -> Dict[str, Any]:
         record, tx = orders.parts(order.id)
+        draft.remove(ORDER_TIMES, order.id)
         if tx is not None:
             if release_sales:
                 release(draft, tx)
@@ -332,6 +333,11 @@ class PurchasesService:
         unknown cost, and only openings refuse. With its cards and prices as one step:
         :func:`src.services.purchase_import.delete_order_with_cards`."""
         return self._change("delete order", order_id, partial(self._delete, release_sales=release_sales), summary=f"Deleted order {order_id}", action="delete", request_id=request_id)
+
+    def is_imported(self, order_id: str) -> bool:
+        """Saved from an import: its cards are in a collection, or will be, without being linked to the order."""
+        tx = self.ledger.records("tx", Transaction).get(order_id)
+        return tx is not None and any("import" in line.link for line in tx.lines)
 
     def add_attachment(self, order_id: str, filename: str, content: bytes) -> PurchaseOrder:
         safe = re.sub(r"[^A-Za-z0-9._-]+", "_", os.path.basename(filename or "order.pdf"))[:80] or "order.pdf"

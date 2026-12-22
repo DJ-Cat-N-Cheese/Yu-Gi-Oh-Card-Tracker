@@ -24,7 +24,7 @@ To put two collections together, use **Add → Merge**.
 ## Import drafts (API)
 `/api/v1/imports` reads a Cardmarket order (PDF or pasted text), a card list, a CSV/TSV file or an OpenYuGi backup into a **draft**. The draft shows every line and what saving would do. Nothing else changes until you save it.
 
-- **Kind:** the filename and the content say what it is. If that is wrong, send `kind` with the file (`cardmarket_order`, `card_list`, `csv`, `collection_backup`, `scan_export`); on the Import page it is the choice "Kind".
+- **Kind:** the filename and the content say what it is. If that is wrong, send `kind` with the file (`cardmarket_order`, `shop_order`, `card_list`, `csv`, `collection_backup`, `scan_export`); on the Import page it is the choice "Kind".
 - **Every line is a row:** cards, sealed products, accessories (sleeves, dice), storages of a backup, and lines that could not be read (`unread`). Lines that are neither an article nor a known part of the document are in `ignored_lines`, unused CSV columns in `warnings`.
 - **Status:** `new`, `adds_to_existing`, `changes`, `skipped`, `needs_decision`, `unread`, `saved`, each with a `reason`. A printing is only chosen if set, number, rarity and name do not contradict each other; otherwise the possible ones are offered. A similar rarity (`Rare` and `Ultra Rare`) is not the same rarity; `Ultra` is read as `Ultra Rare`, and `Common / Short Print` as whichever of the two is known. Rows about the same stack get one common result; if they give different prices for it, you are asked.
 - **Rarities in doubt:** for codes on the catalog's list of doubts (`GET /updates/catalog/doubts`) a row without a stated rarity needs a decision. Rarities the catalog may lack are offered with `in_catalog: false`; texts that are no rarity ("New", "2") are never offered.
@@ -46,4 +46,45 @@ To put two collections together, use **Add → Merge**.
 - **Saving:** `POST .../commit` with the `revision` and `base` you looked at. It saves exactly that, into collection, ledger and draft together, or nothing (409 with the reason). A repeated request does not save twice. Open rows stop it (`unresolved: stop`) or stay in the draft (`keep`) and can be saved later; the rows of an order, and of a list with `replace`, must all be decided first. What was saved is `saved` and cannot be edited.
 - **Undo:** `POST /undo` with the `operation_id` takes back all of it, and the draft can be edited and saved again. If copies were sold, moved or edited since, it is refused as a whole.
 
-Limits: 20 MB per file and 50,000 rows. A PDF is read in a process of its own with at most 200 pages, 5 million characters, 30 seconds and 512 MB of memory (on Windows there is no memory limit). Drafts and the unchanged source are kept in `data/imports/` until they are deleted; they can contain the address on an order. The history (`docs/History.md`) keeps the rows you corrected, with their source text and comment, also after the draft was deleted.
+Limits: 20 MB per file and 50,000 rows. A PDF is read in a process of its own with at most 200 pages, 5 million characters, 30 seconds and 512 MB of memory (on Windows there is no memory limit). Drafts and their source are kept in `data/imports/` until they are deleted. Of an order only its text is kept, without the names and addresses below "Seller" and "Buyer" (also in German, French, Spanish and Italian); an address anywhere else in a document is not recognized. Drafts from before OpenYuGi left them out can still contain them. The history (`docs/History.md`) keeps the rows you corrected, with their source text and comment, also after the draft was deleted.
+
+### Orders from Cardmarket
+A Cardmarket order (the PDF of a purchase, or its text) is read by **fixed rules only**: the code in `src/services/cardmarket_parser.py`. No AI, no text recognition and no internet connection is involved, so the same document always gives the same lines. `tests/test_shop_orders.py` holds this. A line the rules do not know is shown as `unread`; it is never guessed.
+
+- **Dates:** `order.moments` has when it was `ordered` ("Unpaid" on the document), `paid`, `sent` and `arrived`, with the time as printed, and the `tracking` code. "Not yet" and what is missing are `null`. The purchase itself is dated by the day of the payment.
+- **On its way:** if the document says "Not yet arrived", `options.arrived` starts as `false`: the cards wait until the parcel is marked as arrived (**Arrived** at the order, or `POST /money/entries/{id}/arrived` with `collection`), and then go where the import was to put them. You can switch it before saving.
+- **The same order again:** upload the document again after it was sent or arrived. The draft names the order that is there (`order.duplicate_of`) and what the document newly knows (`order.new_dates`). `POST /imports/{id}/dates` with the `revision` and `base` you looked at adds exactly that; cards and costs never come twice. One undo takes the dates away again. An order that was saved without its number is recognized by its day, seller, copies and prices. The same goes for an order that was saved without its purchase, or whose purchase was deleted since: its cards may be there already, so they are only added a second time with `options.again: true` (and `record_purchase: false` while the order is still recorded), which nobody but the owner should decide.
+
+A document does not always say which printing you got. Then the line is asked, never taken:
+
+- **Several artworks.** The catalog rarely knows which picture a printing shows, so a card with several is asked.
+- **With or without letters.** Early sets exist as `LOB-005` and as `LOB-EN005`, at very different prices. Both are offered, also if the catalog lists only the one without letters; the other is then marked `in_catalog: false`.
+- **Another number, name or rarity** than the catalog knows for this card.
+- **Two versions in one document** (`V.3`, `V.4`) where the catalog knows one printing.
+- **An ending in the set.** `DCR-25TH` is the reprint for the 25th anniversary; the codes with letters come first, but Europe's first edition had letters too, so it is asked. For `IOC-KR` and other endings of a region that the catalog does not list, the row offers the code of that region, marked `in_catalog: false`, and never a printing in another language.
+
+`(V.2 - Common)` is Cardmarket's own count. In which order it counts is known nowhere, so it never decides; it stands beside the question. Each choice shows picture, code, rarity and `value`, the price of that very printing. Lines with the same question have `equal_rows` above 0: with `for_equal: true` one answer counts for all of them.
+
+### Orders from other sites
+Give the confirmation (a mail, a page, a PDF) to an assistant that is connected to OpenYuGi ([MCP](MCP.md)). It reads the confirmation and sends what it says with `import_order`, or `POST /api/v1/imports/orders`. The order lands in the same preview as a Cardmarket order, with the same matching and the same questions, under **Add → Import**. Nothing is saved until you save it there, or tell the assistant to (`import_save`). Whether the assistant may call that tool without asking you is a setting of the assistant; a `read` key can neither send nor save.
+
+The shop in this example is invented:
+
+```bash
+curl -X POST "$OPENYUGI/api/v1/imports/orders" -H "Authorization: Bearer $OPENYUGI_API_KEY" -H "Content-Type: application/json" -d '{
+  "order": {
+    "site": "Kartenturm Beispielshop", "reference": "KT-1001", "currency": "EUR",
+    "moments": {"ordered": "2026-11-03T14:02", "paid": "2026-11-03", "sent": "2026-11-05", "tracking": "LX000000000DE"},
+    "shipping": "4.90", "total": "60.90",
+    "lines": [
+      {"name": "Test Dragon", "code": "TDE-EN001", "rarity": "Ultra Rare", "language": "EN", "condition": "NM", "first_edition": true, "quantity": 2, "price": "3.00"},
+      {"kind": "sealed", "name": "Test Defenders Booster Box", "code": "TDE", "language": "EN", "price": "50.00"}
+    ]
+  },
+  "options": {"arrived": false}
+}'
+```
+
+- `price` is that of one copy. What the confirmation does not name is left out and stays unknown; without `shipping` the person is asked. `seller` is for market places. There is no field for an address, and unknown fields are refused.
+- **Sent twice, one order:** the same order again answers with the draft that waits (`replayed`). Once it is saved, a later message about it can only add dates, as above. `reference` makes this certain.
+- Cardmarket is refused here: send its PDF or text to `POST /imports`.

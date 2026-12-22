@@ -388,6 +388,8 @@ Whole tables as columns, for clients that keep a copy:
 
 - `GET/POST /imports`
 - `GET/PATCH/DELETE /imports/{id}`
+- `POST /imports/orders` (an order of any shop, sent by an agent)
+- `POST /imports/{id}/dates` (add what a document newly knows to an order that is recorded)
 - `GET /imports/{id}/rows`
 - `PATCH /imports/{id}/rows/{row}`
 - `POST /imports/{id}/rows/batch`
@@ -699,12 +701,14 @@ Storage: `data/prices/price_history.json`. The legacy `daily_card_pricing.json` 
 
 One list of purchases, sales, expenses and losses, for the web app. Openings are not in it: they move no money.
 
-- `GET /money/entries` (read): newest first; filters `type` (`buy`, `sell`, `expense`, `adjust`), `only` (`not_received`, `unknown`), `platform` ("Card Market", `card-market` and `cardmarket` are one), `from`, `to`, `q`. `totals` holds one sum per currency over everything that matches, `counts` the open questions. Orders that are only a note or whose import was undone are listed with their `state`, but are in no sum. `stated_difference` is the part of the sums that stands only in totals somebody entered; the results count the lines.
-- `GET /money/entries/{id}` (read): one entry by the id of its order or of its transaction.
-- `PUT /money/entries/{id}?revision=…` (write): replace it, with the day it arrived and the stated total, as one operation. An order without a date counts as soon as it gets one. Every entry has a `revision`, also an order that is only a note; `409 revision_changed` if it is not the current one. It cannot have arrived before it was ordered. An entry needs an item, except an old order that never had one: that can be corrected without, and stays a note.
-- `POST /money/entries/{id}/arrived` (write): ordered copies arrived on that day.
+- `GET /money/entries` (read): newest first; filters `type` (`buy`, `sell`, `expense`, `adjust`), `only` (`not_received`, `unknown`), `platform` ("Card Market", `card-market` and `cardmarket` are one), `from`, `to`, `q`, `seller` (an id from `GET /money/sellers`). `totals` holds one sum per currency over everything that matches, `counts` the open questions. Orders that are only a note or whose import was undone are listed with their `state`, but are in no sum. `stated_difference` is the part of the sums that stands only in totals somebody entered; the results count the lines.
+- `GET /money/entries/{id}` (read): one entry by the id of its order or of its transaction. `moments` of a purchase: when it was ordered, paid, sent and arrived, the tracking code, and the days until it was sent (from the payment) and in transit. `null` is not known.
+- `PUT /money/entries/{id}?revision=…` (write): replace it, with the day it arrived, all `moments` and the stated total, as one operation. An order without a date counts as soon as it gets one. Every entry has a `revision`, also an order that is only a note; `409 revision_changed` if it is not the current one. It cannot have arrived before it was ordered. An entry needs an item, except an old order that never had one: that can be corrected without, and stays a note.
+- `POST /money/entries/{id}/arrived` (write): ordered copies arrived on that day. With `collection` their cards go there too, into the storage the import chose, as one operation with one undo; `goes_into` of the entry names the collection the import meant.
 - `taken_out` of an entry and its lines: copies that arrived by a scan and whose card was then taken out of the collection again. They still count as received, because only the owner knows whether the order was short.
 - `GET /money/entries/{id}/documents/{number}` (read): a PDF of the order, always as a download.
+- `GET /money/sellers`, `GET /money/sellers/{id}` (read): whom the orders are from: orders, copies, spent per currency, first and last order, the usual days (median, with the number of orders behind it), copies that did not come. Only the name on the order, never an address. `alike` names those whose names differ only in how they are written.
+- `POST /money/sellers/join`, `POST /money/sellers/apart` (`{"sellers": [ids]}`) and `POST /money/sellers/{id}/separate` (write): what a person decided about such names. The orders keep the names they have; `POST /ledger/undo` takes it back.
 - `GET /money/sale-options` (read): which purchases sold copies can come from, what each choice would earn, and where the copies lie.
 
 Record entries with `POST /ledger/transactions`; delete a purchase with `DELETE /purchases/{id}`, any other entry with `DELETE /ledger/transactions/{id}`.

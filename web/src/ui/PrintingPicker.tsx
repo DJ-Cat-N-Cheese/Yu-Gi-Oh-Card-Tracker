@@ -2,6 +2,7 @@ import { useQuery } from "@tanstack/react-query";
 import { useMemo, useState } from "react";
 
 import type { Library } from "../data/library";
+import { money } from "../data/money";
 import { type CardPrinting, cardPrintingsQuery, onePerLine } from "../data/printings";
 import { codeForLanguage } from "../data/setCodes";
 import { Artworks } from "./Artworks";
@@ -43,10 +44,12 @@ export function PrintingPicker<P extends CardPrinting>({ library, start = null, 
   const isStart = (one: CardPrinting) => alike.includes(one) && (one.image_id === start?.image_id || (alike.length === 1 && (one.image_id ?? start?.image_id ?? null) === (start?.image_id ?? one.image_id ?? null)));
   const all = [...new Map([...(start && card === own ? [start, ...every.filter((one) => !isStart(one))] : every)].filter(({ variant_id: variant }) => variant !== null).map((one) => [idOf(one), one])).values()];
   const several = new Set(all.map(({ card_id: one }) => one)).size > 1;
+  const sets = !several && isOffered && new Set(all.map(({ set_name: set }) => set)).size > 1;
+  const isValued = all.some(({ value }) => value);
   const images = several ? [] : [...new Set(all.map(({ image_id: image }) => image))].flatMap((image) => image ?? []);
   const chosen = all.find((one) => idOf(one) === printing);
   const shows = chosen?.image_id ?? artwork;
-  const wordsOf = (one: CardPrinting) => [several && one.name, codeOn(one), one.rarity, images.length > 1 && shows === null && typeof one.image_id === "number" && `artwork ${images.indexOf(one.image_id) + 1}`].filter(Boolean).join(", ");
+  const wordsOf = (one: CardPrinting) => [several && one.name, codeOn(one), sets && one.set_name, one.rarity, images.length > 1 && shows === null && typeof one.image_id === "number" && `artwork ${images.indexOf(one.image_id) + 1}`, one.value ? money(Number(one.value), "EUR") : isValued && "value unknown"].filter(Boolean).join(", ");
   // The catalog can have a printing with its English and with its German code; on a German copy both read the same.
   const options = onePerLine(all.filter(({ image_id: image }) => images.length < 2 || shows === null || typeof image !== "number" || image === shows), wordsOf, chosen);
   const choose = (one: CardPrinting | undefined) => {

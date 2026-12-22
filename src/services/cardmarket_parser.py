@@ -84,11 +84,30 @@ class OrderMeta:
     currency: str = "EUR"
     # The same as printed, for readers that must not guess: "03/11/2026", "1.000 EUR".
     date_text: str = ""
+    # "Unpaid: 03.11.2026 14:02   Paid: ...   Sent: ...   Not yet arrived", by step: ordered, paid, sent, arrived.
+    step_texts: Dict[str, str] = field(default_factory=dict)
+    contents: Optional[int] = None  # "Contents 12 articles": how many copies there must be
+    not_arrived: bool = False  # it says so: "Not yet arrived"
+    tracking: Optional[str] = None
     amount_texts: Dict[str, List[str]] = field(default_factory=dict)  # articles, shipping, fees, total
 
 
-_META_ID = re.compile(r'(?:Order|Bestellung|Shipment|Sendung)\s*(?:ID|Nr\.?|number|#)?\s*[:#]?\s*#?\s*(\d{5,})', re.IGNORECASE)
-_META_SELLER = re.compile(r'^(?:Seller|Verk(?:ä|ae)ufer)\s*:?\s+(.+?)\s*$', re.IGNORECASE)
+_META_ID = re.compile(r'(?:Order|Bestellung|Shipment|Sendung|Purchase)\s*(?:ID|Nr\.?|number|#)?\s*[:#]?\s*#?\s*(\d{5,})', re.IGNORECASE)
+_SELLER_WORDS = r'(?:Seller|Verk(?:ä|ae)ufer|Vendeur|Vendedor|Venditore)'
+_BUYER_WORDS = r'(?:Buyer|K(?:ä|ae)ufer|Acheteur|Comprador|Acquirente)'
+_META_SELLER = re.compile(rf'^{_SELLER_WORDS}\s*[:–-]?\s+(.+?)\s*$', re.IGNORECASE)
+_META_PARTY = re.compile(rf'^(?:{_SELLER_WORDS}|{_BUYER_WORDS})\s*(?:[:–-]\s*)?(?:$|(?<=[\s:–-])\S)', re.IGNORECASE)
+_SELLER_ALONE = re.compile(rf'^{_SELLER_WORDS}\s*[:–-]?$', re.IGNORECASE)
+_BUYER_BESIDE = re.compile(rf'\s+{_BUYER_WORDS}\s*[:–-](?:\s.*)?$', re.IGNORECASE)  # both on one line
+_META_TRACKING = re.compile(r'^(?:Tracking\s*(?:code|number|nummer|-?nr\.?)|Sendungs(?:nummer|verfolgung))\s*[:–-]?\s+(\S.*)$', re.IGNORECASE)
+_STEP_WORDS = {"unpaid": "ordered", "unbezahlt": "ordered", "paid": "paid", "bezahlt": "paid", "sent": "sent", "versandt": "sent",
+               "versendet": "sent", "arrived": "arrived", "angekommen": "arrived"}
+_STEP = re.compile(r'\b(' + "|".join(_STEP_WORDS) + r')\s*:\s*(\d+[-./]\s?\d+[-./]\s?\d+(?:,?\s+\d{1,2}:\d\d(?::\d\d)?)?)', re.IGNORECASE)
+# The state of the order at the top: "Arrived 09.11.2026 12:10". The line with all dates says the same again.
+_STATE = re.compile(r'^(?:' + "|".join(_STEP_WORDS) + r')\s+\d+[-./]\d+[-./]\d+(?:\s+\d{1,2}:\d\d)?$', re.IGNORECASE)
+_NOT_ARRIVED = re.compile(r"\bnot yet (?:arrived|sent|paid)\b|\bnoch nicht (?:angekommen|versandt|versendet|bezahlt)\b", re.IGNORECASE)
+_CONTENTS = re.compile(r"^(?:Contents|Inhalt)\s*:?\s*([\d.,]+)\s*(?:articles?|artikel)$", re.IGNORECASE)
+_MAX_ADDRESS = 30  # lines of both, if they stand side by side
 _META_DATE_LABELLED = re.compile(r'\b(?:Date|Datum|Paid|Bezahlt|Bought|Gekauft)\s*(?:on|am)?\s*:?\s*(\d{1,2})[./](\d{1,2})[./](\d{4})', re.IGNORECASE)
 _META_DATE_ISO = re.compile(r'\b(?:Date|Datum|Paid|Bezahlt)\s*:?\s*(\d{4})-(\d{2})-(\d{2})', re.IGNORECASE)
 _META_DATE_TEXT = re.compile(r'\b(?:Date|Datum|Paid|Bezahlt|Bought|Gekauft)\s*(?:on|am)?\s*:?\s*(\d+[-./]\s?\d+[-./]\s?\d+)', re.IGNORECASE)
@@ -145,6 +164,15 @@ def parse_order_meta(text: str) -> OrderMeta:
                 m = _META_DATE_ISO.search(line)
                 if m:
                     meta.order_date = f"{m.group(1)}-{m.group(2)}-{m.group(3)}"
+        for word, moment in _STEP.findall(line):
+            meta.step_texts.setdefault(_STEP_WORDS[word.lower()], moment)
+        contents = _CONTENTS.match(line)
+        if contents and meta.contents is None:
+            meta.contents = int(re.sub(r"\D", "", contents.group(1)) or 0)
+        meta.not_arrived = meta.not_arrived or bool(_NOT_ARRIVED.search(line))
+        if meta.tracking is None:
+            m = _META_TRACKING.match(line)
+            meta.tracking = m.group(1).strip()[:120] if m else None
         if not meta.date_text:
             m = _META_DATE_TEXT.search(line)
             meta.date_text = m.group(1) if m else ""
@@ -176,7 +204,7 @@ _PRICE_TAIL = r"([\d,.]+\s*(?:EUR|USD|GBP|CHF|€|\$))$"
 _ARTICLE = re.compile(r"^(\d+)x?\s+(.+?)\s+(EN|DE|FR|IT|ES|PT|JP|KR|AE|CN|TC|SC)\s+([A-Z0-9]{2,6})(?:\s+(.+?))?\s+" + _PRICE_TAIL)
 _ARTICLE_PLAIN = re.compile(r"^(\d+)x?\s+(.+?)\s+" + _PRICE_TAIL)
 _MAX_LINE = 600  # longer lines are no articles, and matching them would take long
-_LANGUAGES = "EN|DE|FR|IT|ES|PT|JP|KR|AE|CN|TC|SC"
+_LANGUAGES = "EN|DE|FR|IT|ES|PT|JP|KO|KR|AE|CN|TC|SC"
 # "2 Test Mage": the next article, not the rest of this one ("002 EN NM ..." or "3,00 EUR" would be).
 _STARTS_ARTICLE = re.compile(rf"\d{{1,6}}x?\s+(?!(?:{_LANGUAGES})\s)(?!{_MONEY}$)\S")
 _THOUSANDS = re.compile(r"(\d{1,3}(?: \d{3})*) (\d{3}(?:[.,]\d+)?\s*" + _MONEY + ")$")
@@ -216,9 +244,10 @@ class CardmarketParser:
     # 1. Number: \d{3} -> [A-Za-z0-9]+
     # 2. Condition: [A-Z]{1,2} to support 1-letter 'M' (Mint) as well as 2-letter codes
     # 3. Added optional Comment Group: (?:\s+(.+?))? before price
+    # 5. Expansion: "IOC-KR" (the set in Korean) and "DCR-25TH" (a reprint) as well as "IOC"
     # 4. Multi-currency price group consistent with _parse_cm_price
     LINE_REGEX = re.compile(
-        r'^(\d+)\s+(.+?)\s+([A-Za-z0-9]+)\s+([A-Z]{2})\s+([A-Z]{1,2})\s+([A-Z0-9]+)\s+([A-Za-z0-9]+)(?:\s+(First Edition))?(?:\s+(.+?))?\s+([\d,.]+\s+(?:EUR|USD|GBP|CHF|€|\$|[A-Z]{3}))$'
+        r'^(\d+)\s+(.+?)\s+([A-Za-z0-9]+)\s+([A-Z]{2})\s+([A-Z]{1,2})\s+([A-Z0-9]+(?:-[A-Z0-9]+)?)\s+([A-Za-z0-9]+)(?:\s+(First Edition))?(?:\s+(.+?))?\s+([\d,.]+\s+(?:EUR|USD|GBP|CHF|€|\$|[A-Z]{3}))$'
     )
 
     # Known non-card summary/header lines inside the singles section
@@ -329,6 +358,35 @@ class CardmarketParser:
                          _printed_price(line, price))
 
     @staticmethod
+    def without_addresses(text: str) -> Tuple[str, bool]:
+        """The text without the lines below "Seller" and "Buyer" and without the buyer; whether there were any. They hold
+        names and addresses of people, which nobody needs here, so they are neither shown nor kept."""
+        out, left, below = [], 0, False
+        lines = text.splitlines()
+        for raw in lines:
+            line = " ".join(raw.split())
+            if _META_PARTY.match(line):
+                left, seller = _MAX_ADDRESS, _BUYER_BESIDE.sub("", line)
+                below = bool(_SELLER_ALONE.match(seller))  # the name stands on the next line
+                if not below and _META_SELLER.match(seller):
+                    out.append(raw if seller == line else seller)
+                continue
+            if left and line:
+                lowered = line.lower()
+                if _STEP.search(line) or _META_ID.match(line) or _META_DATE_TEXT.match(line) or _META_TRACKING.match(line) \
+                        or (line.endswith(":") and section_kind(line)) or CardmarketParser._article(line, "", "card") \
+                        or any(lowered.startswith(p.lower()) for p in CardmarketParser.SUMMARY_LINE_PREFIXES + _ORDER_SUMMARY):
+                    left, below = 0, False
+                else:
+                    left -= 1
+                    if below:
+                        out.append(f"Seller - {line}")
+                        below = False
+                    continue
+            out.append(raw)
+        return "\n".join(out), len(out) < len(lines)
+
+    @staticmethod
     def parse_order(text: str) -> List[OrderLine]:
         """Every article of an order document: cards, sealed products, accessories, and what could
         not be read. A line wrapped by the document is put together. Lines that are neither an
@@ -368,7 +426,8 @@ class CardmarketParser:
             elif article is not None:  # outside every known section
                 out.append(OrderLine("unread", section, line))
             elif kind is None:
-                if not (_META_ID.search(line) or _META_SELLER.match(line) or _META_DATE_TEXT.search(line)):
+                if not (_META_ID.search(line) or _META_SELLER.match(line) or _META_DATE_TEXT.search(line) or _STATE.match(line)
+                        or _META_TRACKING.match(line)):
                     out.append(OrderLine("text", section, line[:_MAX_LINE]))
             else:
                 looks = line[0].isdigit() or re.search(_PRICE_TAIL, line)

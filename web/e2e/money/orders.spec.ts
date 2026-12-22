@@ -1,0 +1,158 @@
+import { expect, type Page } from "@playwright/test";
+
+import { expectAccessible, expectNoSidewaysScroll, isPhone, openSignedIn } from "../app/helpers";
+import { makeImport, ownFile } from "../import/draft";
+import { test } from "../quiet";
+import { entriesOf, entryOf, line, list, message, ownName, record, row, send } from "./helpers";
+
+/** The layout of a downloaded purchase. Names, numbers and days are invented. */
+const purchase = (reference: string, seller: string, state: "sent" | "arrived" | "paid") => `Purchase #${reference}
+${{ paid: "Paid 04.11.2026 09:15", sent: "Sent 06.11.2026 17:30", arrived: "Arrived 09.11.2026 12:10" }[state]}
+Seller - ${seller}
+Erika Beispiel
+Musterweg 12a
+00000 Musterstadt
+Germany
+Unpaid: 03.11.2026 14:02 Paid: 04.11.2026 09:15 ${state === "paid" ? "Not yet sent" : "Sent: 06.11.2026 17:30"} ${state === "arrived" ? "Arrived: 09.11.2026 12:10" : "Not yet arrived"}
+Contents 4 articles
+Article Value 6,20 EUR
+Shipping 1,45 EUR
+Total 7,65 EUR
+${state === "paid" ? "" : "Tracking Code LX000000000DE\n"}Yugioh Singles:
+2 Crimson Dragon 3 003 EN NM DS13 UR First Edition 3,00 EUR
+2 Hollow Dragon 4 004 EN EX DS14 SCR 0,10 EUR
+`;
+let orders = 0;
+const numbered = () => `${1_900_000_000 + (Date.now() % 90_000_000) + orders++}`;
+const aside = (page: Page) => page.getByRole("region", { name: "Order", exact: true });
+
+const quantities = (part: unknown): number =>
+  Array.isArray(part) ? part.reduce<number>((sum, one) => sum + quantities(one), 0)
+    : part !== null && typeof part === "object" ? Object.entries(part).reduce((sum, [key, value]) => sum + (key === "quantity" ? Number(value) : quantities(value)), 0) : 0;
+const copiesIn = async (page: Page, file: string) => quantities(await send(page, "GET", `/collections/${encodeURIComponent(file)}`));
+
+test("an order on its way waits, and its cards come with the parcel", async ({ page }) => {
+  await openSignedIn(page, "/import");
+  const file = await ownFile(page, "Way");
+  const [reference, seller] = [numbered(), ownName("Kartenhaus Nord")];
+  const id = await makeImport(page, file, purchase(reference, seller, "sent"));
+  await page.goto(`/import/${id}`);
+  await expect(page.getByRole("heading", { level: 1, name: "Cardmarket order" })).toBeVisible();
+  const order = aside(page);
+  await expect(order.getByText("6 November 2026, 17:30")).toBeVisible();
+  await expect(order.getByRole("switch", { name: "The parcel has arrived" }).or(order.getByRole("checkbox", { name: "The parcel has arrived" }))).not.toBeChecked();
+  await expect(order.getByText("The cards wait until you mark the parcel as arrived")).toBeVisible();
+  await expect(page.getByText("Musterweg")).toHaveCount(0);
+  await expectAccessible(page);
+  await expectNoSidewaysScroll(page);
+  await page.getByRole("button", { name: "Save the order" }).click();
+  await expect(page.getByText(/^Imported: /)).toBeVisible();
+  const [entry] = (await entriesOf(page, reference)).entries;
+  expect(entry!.on_the_way).toBe(4);
+  expect(await copiesIn(page, file)).toBe(0);
+
+  await page.goto(`/money/purchases?q=${reference}`);
+  await row(page, seller).click();
+  const steps = page.getByRole("list", { name: "Way of this order" });
+  await expect(steps.getByRole("listitem")).toHaveText([/^Ordered.*14:02$/, /^Paid.*09:15$/, /^Sent.*17:30$/, /^Arrivednot yet$/]);
+  await expect(page.getByText(/Sent after 2 days, on the way for \d+ days, tracking LX000000000DE/)).toBeVisible();
+  await expectAccessible(page);
+  await expectNoSidewaysScroll(page);
+  await page.getByRole("button", { name: "Arrived", exact: true }).click();
+  const window = page.getByRole("dialog", { name: "What arrived?" });
+  await expect(window.getByLabel(/^Put the cards into Way/)).toBeChecked();
+  await window.getByRole("button", { name: "Save" }).click();
+  await expect(message(page).getByText(/4 copies arrived, the cards are in Way/)).toBeVisible();
+  await expect(steps.getByRole("listitem").last()).not.toHaveText(/not yet/);
+  expect(await copiesIn(page, file)).toBe(4);
+  await message(page).getByRole("button", { name: "Undo" }).first().click();
+  await expect(steps.getByRole("listitem").last()).toHaveText(/not yet/);
+  expect(await copiesIn(page, file)).toBe(0);
+});
+
+test("the same order again brings its new dates, and never its cards", async ({ page }) => {
+  await openSignedIn(page, "/import");
+  const file = await ownFile(page, "Again");
+  const [reference, seller] = [numbered(), ownName("Papierdrache")];
+  await page.goto(`/import/${await makeImport(page, file, purchase(reference, seller, "paid"))}`);
+  await page.getByRole("button", { name: "Save the order" }).click();
+  await expect(page.getByText(/^Imported: /)).toBeVisible();
+
+  await page.goto(`/import/${await makeImport(page, file, purchase(reference, seller, "arrived"))}`);
+  const order = aside(page);
+  await expect(order.getByText(/New in this document: sent 6 November 2026, 17:30; arrived 9 November 2026, 12:10; tracking LX000000000DE/)).toBeVisible();
+  if (isPhone(page)) await expect(page.getByText(`The order ${reference} is already recorded.`).filter({ visible: true }).last()).toBeInViewport();
+  await expect(order.getByText("The parcel has arrived")).toHaveCount(0);
+  await order.getByRole("button", { name: "Add them to the order" }).click();
+  await expect(page.getByText("The dates were added to the order.")).toBeVisible();
+  await page.getByRole("link", { name: "Show the order" }).click();
+  await expect(page.getByRole("list", { name: "Way of this order" }).getByRole("listitem").last()).toHaveText(/12:10/);
+  await expect(page.getByText("4 copies are still marked as on the way.")).toBeVisible();
+  expect((await entriesOf(page, reference)).entries).toHaveLength(1);
+  expect(await copiesIn(page, file)).toBe(0);
+
+  // Once more, and without recording a purchase: only with a clear yes.
+  await page.goto(`/import/${await makeImport(page, file, purchase(reference, seller, "arrived"), { record_purchase: false, arrived: true })}`);
+  await expect(order.getByText("They are not added again.")).toBeVisible();
+  const add = page.getByRole("button", { name: /^Import 4 copies/ });
+  await expect(add).toHaveCount(0);
+  await order.getByRole("button", { name: "Add them anyway" }).click();
+  await expect(order.getByText("The cards of this order are added a second time.")).toBeVisible();
+  await expect(add).toBeVisible();
+});
+
+test("without a collection the page says at once what is missing", async ({ page }) => {
+  await openSignedIn(page, "/import");
+  await page.goto(`/import/${await makeImport(page, null, purchase(numbered(), ownName("Ohne Ziel"), "arrived"))}`);
+  await expect(page.getByText("Choose the collection.").filter({ visible: true }).last()).toBeInViewport();
+  if (isPhone(page)) {
+    await page.getByRole("button", { name: "Go there" }).click();
+    await expect(aside(page).getByRole("combobox", { name: "Save to" })).toBeInViewport();
+  }
+  await expect(page.getByRole("button", { name: /^Import \d/ })).toHaveCount(0);
+});
+
+test("sellers: from Purchases, joined only when asked, and back to their orders", async ({ page }) => {
+  await openSignedIn(page, "/money/purchases");
+  const name = ownName("Turmspringer Cards");
+  const other = name.toLowerCase().replaceAll(" ", "-");
+  const base = { type: "buy", platform: "cardmarket" } as const;
+  const id = await record(page, { ...base, date: "2026-11-01", counterparty: name, lines: [line(20, 2, "6.40")] });
+  await record(page, { ...base, date: "2026-11-05", counterparty: name, lines: [line(21, 1, null)] });
+  await record(page, { ...base, date: "2025-01-06", counterparty: other, lines: [line(22, 1, "9.35")] });
+  await page.reload();
+  await page.getByRole("link", { name: "Sellers", exact: true }).click();
+  await expect(page.getByRole("heading", { level: 1, name: "Sellers" })).toBeVisible();
+  const own = page.getByRole("main").locator("tr, li").filter({ has: page.getByRole("link", { name, exact: true }) });
+  await expect(own).toContainText(isPhone(page) ? "Days unknown" : "unknown");
+  await expect(own).toContainText("6.40");
+  await expectAccessible(page);
+  await expectNoSidewaysScroll(page);
+  const alike = page.locator(".money-check").filter({ hasText: other });
+  await expect(alike).toContainText("may be the same seller.");
+  await alike.getByRole("button", { name: `Join as ${name}` }).click();
+  await expect(alike).toHaveCount(0);
+  await expect(own).toContainText("15.75");
+  await own.getByRole("link", { name }).click();
+  await expect(list(page).getByRole("listitem")).toHaveCount(3);
+  await expect(page).toHaveURL(/seller=/);
+
+  await page.goto(`/money/purchases/${id}`);
+  await expect(page.getByRole("list", { name: "Way of this order" }).getByRole("listitem")).toHaveCount(4);
+  await page.getByRole("main").getByRole("link", { name, exact: true }).click();
+  await expect(list(page).getByRole("listitem")).toHaveCount(3);
+  expect((await entryOf(page, id)).seller_id).toBeTruthy();
+});
+
+test("one answer counts for equal lines", async ({ page }) => {
+  await openSignedIn(page, "/import");
+  const file = await ownFile(page, "Equal");
+  const id = await makeImport(page, file, "Paid on: 03.11.2026\nYugioh Singles:\n1 Hollow Dragon 4 004 EN NM DS14 C 3,00 EUR\n1 Hollow Dragon 4 004 EN EX DS14 C 2,00 EUR\n");
+  await page.goto(`/import/${id}`);
+  const equal = page.getByRole("checkbox", { name: "Also for the equal line" }).or(page.getByRole("button", { name: "Also for the equal line" }));
+  await expect(equal).toHaveCount(2);
+  await equal.first().click();
+  await page.getByRole("main").getByRole("button", { name: /DS14.*Secret Rare/ }).first().click();
+  await expect(equal).toHaveCount(0);
+  await expectAccessible(page);
+});

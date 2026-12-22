@@ -2290,6 +2290,28 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/imports/orders": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Create Order Import
+         * @description An order of any shop, already read by an agent, into the same draft as a Cardmarket order: same matching, same
+         *     questions, and nothing else is saved. The same order sent again answers with the draft that waits (`replayed`), as it is
+         *     now; if it is saved already, the draft says so in `order.duplicate_of` and cannot be saved again.
+         */
+        post: operations["create_order_import_api_v1_imports_orders_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/imports/{import_id}": {
         parameters: {
             query?: never;
@@ -2332,6 +2354,27 @@ export interface paths {
          * @description Save what the preview shows into collection and ledger: all of it or nothing. One undo takes all of it back.
          */
         post: operations["commit_import_api_v1_imports__import_id__commit_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/imports/{import_id}/dates": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Add Order Dates
+         * @description The order is recorded already: add only what this document newly says about when it was paid, sent and arrived
+         *     (`order.new_dates`). Cards and costs stay as they are.
+         */
+        post: operations["add_order_dates_api_v1_imports__import_id__dates_post"];
         delete?: never;
         options?: never;
         head?: never;
@@ -2812,7 +2855,7 @@ export interface paths {
         put?: never;
         /**
          * Entry Arrived
-         * @description Ordered copies arrived on this day. 409 if the entry was changed since ``revision``.
+         * @description Ordered copies arrived on this day, with `collection` also in there. 409 if the entry was changed since ``revision``.
          */
         post: operations["entry_arrived_api_v1_money_entries__entry_id__arrived_post"];
         delete?: never;
@@ -2835,6 +2878,107 @@ export interface paths {
         get: operations["get_document_api_v1_money_entries__entry_id__documents__number__get"];
         put?: never;
         post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/money/sellers": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * List Sellers
+         * @description Whom the orders are from, the last order first, with what is known about each. Only orders that count.
+         *     `alike`: names that differ only in how they are written; ask the person whether they are the same.
+         */
+        get: operations["list_sellers_api_v1_money_sellers_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/money/sellers/{seller_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Get Seller
+         * @description One seller, also by the id that one of its joined names had. The orders: `GET /money/entries?seller=`.
+         */
+        get: operations["get_seller_api_v1_money_sellers__seller_id__get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/money/sellers/join": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Join Sellers
+         * @description Several names are one seller. The orders keep the names they have.
+         */
+        post: operations["join_sellers_api_v1_money_sellers_join_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/money/sellers/apart": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Keep Sellers Apart
+         * @description These names are different sellers: do not offer them for joining again.
+         */
+        post: operations["keep_sellers_apart_api_v1_money_sellers_apart_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/money/sellers/{seller_id}/separate": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Separate Seller
+         * @description Take a join apart again.
+         */
+        post: operations["separate_seller_api_v1_money_sellers__seller_id__separate_post"];
         delete?: never;
         options?: never;
         head?: never;
@@ -6742,6 +6886,11 @@ export interface components {
             lines?: {
                 [key: string]: number;
             } | null;
+            /**
+             * Collection
+             * @description The cards that arrived go there too, as one operation with one undo; `goes_into` of the entry says where the import meant them to. Without it they only count as received
+             */
+            collection?: string | null;
         };
         /** ArtworkAdded */
         ArtworkAdded: {
@@ -9752,6 +9901,30 @@ export interface components {
              */
             card_images: components["schemas"]["ApiCardImage"][];
         };
+        /**
+         * DatesInput
+         * @description What you looked at. If anything of it changed since, nothing is saved (409).
+         */
+        DatesInput: {
+            /** Revision */
+            revision: number;
+            /** Base */
+            base: string;
+        };
+        /** DatesOut */
+        DatesOut: {
+            /** Operation Id */
+            operation_id: string;
+            /** Replayed */
+            replayed: boolean;
+            /** Entry Id */
+            entry_id: string;
+            /** Dates */
+            dates: {
+                [key: string]: string;
+            };
+            draft: components["schemas"]["ImportOut"];
+        };
         /** Decision */
         Decision: {
             /**
@@ -11221,6 +11394,12 @@ export interface components {
              */
             warnings: string[];
             entry: components["schemas"]["EntryDetail"];
+            /**
+             * Added
+             * @description Cards that went into a collection with it
+             * @default 0
+             */
+            added: number;
         };
         /**
          * EntryChanges
@@ -11379,6 +11558,18 @@ export interface components {
             note: string;
             /** Received On */
             received_on: string | null;
+            /** @description Purchases only */
+            moments: components["schemas"]["MomentsOut"] | null;
+            /**
+             * Goes Into
+             * @description Purchases with cards on their way: the collection that the import chose, if it still exists
+             */
+            goes_into: string | null;
+            /**
+             * Seller Id
+             * @description Purchases with a seller: for `GET /money/sellers/{id}`
+             */
+            seller_id: string | null;
             /** Fx Rate */
             fx_rate: string | null;
             /**
@@ -11517,6 +11708,8 @@ export interface components {
              * @description Purchases: when it arrived
              */
             received_on?: string | null;
+            /** @description Purchases: when it was ordered, paid, sent and arrived, and the tracking code, all as they are to be. Without it they stay; the day of the entry and `received_on` count either way */
+            moments?: components["schemas"]["Moments"] | null;
             /**
              * Stated Total
              * @description Purchases: a total that is not the sum of the parts. Leave the field out if nobody touched it; null takes it away
@@ -12618,7 +12811,7 @@ export interface components {
              * Kind
              * @description What it is; null: recognized by the filename and the content
              */
-            kind?: ("cardmarket_order" | "card_list" | "csv" | "collection_backup" | "scan_export") | null;
+            kind?: ("cardmarket_order" | "shop_order" | "card_list" | "csv" | "collection_backup" | "scan_export") | null;
             options?: components["schemas"]["OptionsInput"] | null;
         };
         /** ImportList */
@@ -12673,6 +12866,8 @@ export interface components {
             block_reason: string | null;
             /** Operation Id */
             operation_id: string | null;
+            /** Dated */
+            dated: string | null;
             /**
              * Replayed
              * @default false
@@ -14232,6 +14427,48 @@ export interface components {
             /** @description For one copy; null: unknown */
             price: components["schemas"]["CardPrice"] | null;
         };
+        /**
+         * Moments
+         * @description What a document, an agent or a person says about the way of an order.
+         */
+        Moments: {
+            /**
+             * Ordered
+             * @description YYYY-MM-DD, or YYYY-MM-DDTHH:MM as printed; null: not known
+             */
+            ordered?: string | null;
+            /** Paid */
+            paid?: string | null;
+            /** Sent */
+            sent?: string | null;
+            /** Arrived */
+            arrived?: string | null;
+            /** Tracking */
+            tracking?: string | null;
+        };
+        /**
+         * MomentsOut
+         * @description When a purchase was ordered, paid, sent and arrived: a day, or a day with the time as the document prints it. null: not known.
+         */
+        MomentsOut: {
+            /** Ordered */
+            ordered: string | null;
+            /** Paid */
+            paid: string | null;
+            /** Sent */
+            sent: string | null;
+            /** Arrived */
+            arrived: string | null;
+            /** Tracking */
+            tracking: string | null;
+            /**
+             * Days Until Sent
+             * @description From the payment, or from the order if the payment is not known
+             */
+            days_until_sent: number | null;
+            /** Days In Transit */
+            days_in_transit: number | null;
+        };
         /** MoneyOut */
         MoneyOut: {
             /** Currency */
@@ -15088,6 +15325,11 @@ export interface components {
              */
             without_prices: boolean;
             /**
+             * Again
+             * @default false
+             */
+            again: boolean;
+            /**
              * Arrived
              * @default true
              */
@@ -15126,6 +15368,11 @@ export interface components {
              */
             without_prices?: boolean | null;
             /**
+             * Again
+             * @description Only for an order that was saved before, and only if somebody really got its cards twice: add them a second time. Its costs are never recorded twice
+             */
+            again?: boolean | null;
+            /**
              * Arrived
              * @description False: still on its way; copies count as expected until confirmed
              */
@@ -15139,6 +15386,11 @@ export interface components {
             name: string;
             /** Date */
             date: string;
+        };
+        /** OrderImport */
+        OrderImport: {
+            order: components["schemas"]["ShopOrder"];
+            options?: components["schemas"]["OptionsInput"] | null;
         };
         /**
          * OrderInput
@@ -15226,6 +15478,11 @@ export interface components {
             unclear: string[];
             /** Duplicate Of */
             duplicate_of: string | null;
+            moments: components["schemas"]["Moments"];
+            /** New Dates */
+            new_dates: {
+                [key: string]: string;
+            };
         };
         /** OrderedCopyOut */
         OrderedCopyOut: {
@@ -16089,7 +16346,7 @@ export interface components {
         /** PrintingList */
         PrintingList: {
             /** Printings */
-            printings: components["schemas"]["Printing"][];
+            printings: components["schemas"]["PrintingOut"][];
         };
         /** PrintingModel */
         PrintingModel: {
@@ -16105,6 +16362,39 @@ export interface components {
              * @default false
              */
             exact_code: boolean;
+        };
+        /** PrintingOut */
+        PrintingOut: {
+            /** Card Id */
+            card_id: number;
+            /** Variant Id */
+            variant_id: string;
+            /**
+             * Name
+             * @default
+             */
+            name: string;
+            /** Set Code */
+            set_code: string;
+            /**
+             * Set Name
+             * @default
+             */
+            set_name: string;
+            /**
+             * Rarity
+             * @default
+             */
+            rarity: string;
+            /** Image Id */
+            image_id?: number | null;
+            /**
+             * In Catalog
+             * @default true
+             */
+            in_catalog: boolean;
+            /** Value */
+            value: string | null;
         };
         /** PrintingPrices */
         PrintingPrices: {
@@ -18291,6 +18581,12 @@ export interface components {
             /** @description Any printing of the catalog */
             printing?: components["schemas"]["src__services__import_drafts__service__PrintingChoice"] | null;
             /**
+             * For Equal
+             * @description With `printing`: it also counts for the other open rows with the very same question (`equal_rows`)
+             * @default false
+             */
+            for_equal: boolean;
+            /**
              * Product Id
              * @description An existing sealed product
              */
@@ -18438,7 +18734,9 @@ export interface components {
             /** Version Hint */
             version_hint: string | null;
             /** Alternatives */
-            alternatives: components["schemas"]["Printing"][];
+            alternatives: components["schemas"]["PrintingOut"][];
+            /** Equal Rows */
+            equal_rows: number;
             /** Alternatives Total */
             alternatives_total: number;
             product: components["schemas"]["SealedProduct"] | null;
@@ -19827,6 +20125,118 @@ export interface components {
              */
             revision: number;
         };
+        /** SellerChange */
+        SellerChange: {
+            /** Operation Id */
+            operation_id: string | null;
+            /**
+             * Replayed
+             * @default false
+             */
+            replayed: boolean;
+            /**
+             * Warnings
+             * @default []
+             */
+            warnings: string[];
+            sellers: components["schemas"]["SellersOut"];
+        };
+        /** SellerGroup */
+        SellerGroup: {
+            /**
+             * Sellers
+             * @description Ids, all of one platform
+             */
+            sellers: string[];
+        };
+        /** SellerJoin */
+        SellerJoin: {
+            /**
+             * Sellers
+             * @description Ids, all of one platform
+             */
+            sellers: string[];
+            /**
+             * Name
+             * @description Which of the names is shown; without it that with the most orders
+             */
+            name?: string | null;
+        };
+        /** SellerOut */
+        SellerOut: {
+            /** Id */
+            id: string;
+            /** Platform */
+            platform: string;
+            /** Name */
+            name: string;
+            /**
+             * Names
+             * @description As written on the orders; several if they were joined
+             */
+            names: string[];
+            /** Orders */
+            orders: number;
+            /** Copies */
+            copies: number;
+            /** Spent */
+            spent: components["schemas"]["SellerSpent"][];
+            /** First Order */
+            first_order: string | null;
+            /** Last Order */
+            last_order: string | null;
+            /**
+             * Days Until Sent
+             * @description Usually, from the payment. null: not known for any order
+             */
+            days_until_sent: number | null;
+            /**
+             * Days Until Sent Of
+             * @description From how many orders
+             */
+            days_until_sent_of: number;
+            /** Days In Transit */
+            days_in_transit: number | null;
+            /** Days In Transit Of */
+            days_in_transit_of: number;
+            /**
+             * Not Received
+             * @description Copies that are missing, were not sent or were cancelled
+             */
+            not_received: number;
+            /** On The Way */
+            on_the_way: number;
+        };
+        /**
+         * SellerSpent
+         * @description In one currency. Amounts of two currencies are never added up.
+         */
+        SellerSpent: {
+            /** Currency */
+            currency: string;
+            /**
+             * Amount
+             * @description Sum of what is known
+             */
+            amount: string;
+            /**
+             * Without Price
+             * @description Orders of which a price is missing: the sum is then not all of it
+             */
+            without_price: number;
+        };
+        /** SellersOut */
+        SellersOut: {
+            /** Sellers */
+            sellers: components["schemas"]["SellerOut"][];
+            /**
+             * Alike
+             * @description Groups of ids whose names differ only in how they are written. Nothing is joined by itself
+             */
+            alike: string[][];
+            /** Orders Without Seller */
+            orders_without_seller: number;
+        };
         /** SessionState */
         SessionState: {
             /** Signed In */
@@ -20046,6 +20456,95 @@ export interface components {
             amount: string;
             /** Lot Id */
             lot_id: string | null;
+        };
+        /** ShopLine */
+        ShopLine: {
+            /**
+             * Kind
+             * @description sealed: a closed product such as a booster box; accessory: sleeves, a playmat
+             * @default card
+             * @enum {string}
+             */
+            kind: "card" | "sealed" | "accessory";
+            /**
+             * Name
+             * @description As the confirmation writes it
+             */
+            name: string;
+            /**
+             * Quantity
+             * @default 1
+             */
+            quantity: number;
+            /**
+             * Code
+             * @description Set code such as TDE-EN001, or only the set, TDE
+             */
+            code?: string | null;
+            /** Rarity */
+            rarity?: string | null;
+            /**
+             * Language
+             * @description EN, DE, German, ...
+             */
+            language?: string | null;
+            /**
+             * Condition
+             * @description Near Mint, NM, EX, ...
+             */
+            condition?: string | null;
+            /**
+             * First Edition
+             * @default false
+             */
+            first_edition: boolean;
+            /**
+             * Price
+             * @description Of one copy, such as '3.50'. Leave it out if it is not named; never guess
+             */
+            price?: string | null;
+            /** Comment */
+            comment?: string | null;
+        };
+        /** ShopOrder */
+        ShopOrder: {
+            /**
+             * Site
+             * @description The shop or market place
+             */
+            site: string;
+            /**
+             * Seller
+             * @description On a market place: the name of the seller there. Never an address
+             * @default
+             */
+            seller: string;
+            /**
+             * Reference
+             * @description Order number. With it, the same order can never be saved twice
+             */
+            reference?: string | null;
+            /** @description When it was ordered, paid, sent and arrived, and the tracking code. Only what is named */
+            moments?: components["schemas"]["Moments"];
+            /** Currency */
+            currency: string;
+            /**
+             * Shipping
+             * @description '0' if it was free. Leave it out if it is not named: then the person is asked
+             */
+            shipping?: string | null;
+            /**
+             * Fees
+             * @description Service fees, if there are any
+             */
+            fees?: string | null;
+            /**
+             * Total
+             * @description As the confirmation says it; the preview tells if the lines do not add up to it
+             */
+            total?: string | null;
+            /** Lines */
+            lines: components["schemas"]["ShopLine"][];
         };
         /** ShopProductList */
         ShopProductList: {
@@ -21728,7 +22227,7 @@ export interface components {
         src__api__routes_imports__SourceOut: {
             /**
              * Kind
-             * @description cardmarket_order, card_list, csv, collection_backup or scan_export
+             * @description cardmarket_order, shop_order, card_list, csv, collection_backup or scan_export
              */
             kind: string;
             /** Filename */
@@ -28002,6 +28501,54 @@ export interface operations {
             };
         };
     };
+    create_order_import_api_v1_imports_orders_post: {
+        parameters: {
+            query?: {
+                /** @description If the ledger is damaged: answer with what comes before the damaged line. The header X-Ledger-Incomplete then names that line; figures are incomplete. */
+                allow_incomplete?: boolean;
+            };
+            header?: {
+                /** @description Send the same key again to repeat a request safely */
+                "Idempotency-Key"?: string | null;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["OrderImport"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ImportOut"];
+                };
+            };
+            /** @description The request was refused */
+            "4XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description The server failed */
+            "5XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
     get_import_api_v1_imports__import_id__get: {
         parameters: {
             query?: {
@@ -28166,6 +28713,56 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["CommitOut"];
+                };
+            };
+            /** @description The request was refused */
+            "4XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description The server failed */
+            "5XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
+    add_order_dates_api_v1_imports__import_id__dates_post: {
+        parameters: {
+            query?: {
+                /** @description If the ledger is damaged: answer with what comes before the damaged line. The header X-Ledger-Incomplete then names that line; figures are incomplete. */
+                allow_incomplete?: boolean;
+            };
+            header?: {
+                /** @description Send the same key again to repeat a request safely */
+                "Idempotency-Key"?: string | null;
+            };
+            path: {
+                import_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["DatesInput"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["DatesOut"];
                 };
             };
             /** @description The request was refused */
@@ -29335,6 +29932,8 @@ export interface operations {
                 platform?: string | null;
                 from?: string | null;
                 to?: string | null;
+                /** @description Id from `GET /money/sellers`: only the orders from there */
+                seller?: string | null;
                 /** @description Seller, order number, platform, note, card, set code or product */
                 q?: string;
                 limit?: number;
@@ -29545,6 +30144,232 @@ export interface operations {
                 };
                 content: {
                     "application/pdf": unknown;
+                };
+            };
+            /** @description The request was refused */
+            "4XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description The server failed */
+            "5XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
+    list_sellers_api_v1_money_sellers_get: {
+        parameters: {
+            query?: {
+                /** @description If the ledger is damaged: answer with what comes before the damaged line. The header X-Ledger-Incomplete then names that line; figures are incomplete. */
+                allow_incomplete?: boolean;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SellersOut"];
+                };
+            };
+            /** @description The request was refused */
+            "4XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description The server failed */
+            "5XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
+    get_seller_api_v1_money_sellers__seller_id__get: {
+        parameters: {
+            query?: {
+                /** @description If the ledger is damaged: answer with what comes before the damaged line. The header X-Ledger-Incomplete then names that line; figures are incomplete. */
+                allow_incomplete?: boolean;
+            };
+            header?: never;
+            path: {
+                seller_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SellerOut"];
+                };
+            };
+            /** @description The request was refused */
+            "4XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description The server failed */
+            "5XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
+    join_sellers_api_v1_money_sellers_join_post: {
+        parameters: {
+            query?: {
+                /** @description If the ledger is damaged: answer with what comes before the damaged line. The header X-Ledger-Incomplete then names that line; figures are incomplete. */
+                allow_incomplete?: boolean;
+            };
+            header?: {
+                /** @description Send the same key again to repeat a request safely */
+                "Idempotency-Key"?: string | null;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["SellerJoin"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SellerChange"];
+                };
+            };
+            /** @description The request was refused */
+            "4XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description The server failed */
+            "5XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
+    keep_sellers_apart_api_v1_money_sellers_apart_post: {
+        parameters: {
+            query?: {
+                /** @description If the ledger is damaged: answer with what comes before the damaged line. The header X-Ledger-Incomplete then names that line; figures are incomplete. */
+                allow_incomplete?: boolean;
+            };
+            header?: {
+                /** @description Send the same key again to repeat a request safely */
+                "Idempotency-Key"?: string | null;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["SellerGroup"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SellerChange"];
+                };
+            };
+            /** @description The request was refused */
+            "4XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description The server failed */
+            "5XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
+    separate_seller_api_v1_money_sellers__seller_id__separate_post: {
+        parameters: {
+            query?: {
+                /** @description If the ledger is damaged: answer with what comes before the damaged line. The header X-Ledger-Incomplete then names that line; figures are incomplete. */
+                allow_incomplete?: boolean;
+            };
+            header?: {
+                /** @description Send the same key again to repeat a request safely */
+                "Idempotency-Key"?: string | null;
+            };
+            path: {
+                seller_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SellerChange"];
                 };
             };
             /** @description The request was refused */

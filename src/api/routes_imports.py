@@ -22,9 +22,13 @@ from src.services.import_drafts.plan import RowPlan, Status, proposed_product
 from src.services.import_drafts.service import DraftChange, DraftView, OptionsInput, RowChange, RowFilter
 from src.services.import_drafts.stacks import RateBasis
 from src.services.ledger.model import ItemRef
+from src.services.import_drafts.shop_order import ShopOrder
+from src.services.market_values import CardRef
+from src.services.order_times import Moments
 from src.services.ledger.money import format_amount
 from src.core.process_lock import LockTimeout
 from src.services.sealed.products import ProductInput, SealedProduct
+from src.services.updates import shown_prices
 
 T = TypeVar("T")
 MAX_BODY = (drafts.MAX_BYTES + 2) // 3 * 4 + 64 * 1024  # the largest file in base64, plus the other fields
@@ -81,7 +85,7 @@ router.route_class = ImportRoute
 
 
 class SourceOut(BaseModel):
-    kind: str = Field(description="cardmarket_order, card_list, csv, collection_backup or scan_export")
+    kind: str = Field(description="cardmarket_order, shop_order, card_list, csv, collection_backup or scan_export")
     filename: str
     size: int
 
@@ -104,7 +108,9 @@ class OrderOut(BaseModel):
     adds_up: Optional[bool]  # null: the document states no totals
     difference: Optional[str]  # stated minus calculated
     unclear: List[str]  # shipping or fees that are printed but not readable for certain, or the currency of prices without a sign; enter them
-    duplicate_of: Optional[str]  # a purchase with this reference exists already
+    duplicate_of: Optional[str]  # this purchase is recorded already: the same number, or without one the same day, seller, copies and prices
+    moments: Moments  # when it was ordered, paid, sent and arrived, as the source says it
+    new_dates: Dict[str, str]  # of these, what the recorded order does not know yet: ``POST /imports/{id}/dates`` adds them
 
 
 class RateUseOut(BaseModel):
@@ -208,6 +214,7 @@ class ImportOut(ImportHead):
     earlier: Optional[EarlierOut]
     block_reason: Optional[str]  # why it cannot be saved yet
     operation_id: Optional[str]  # what saved it, or its latest part, for ``POST /undo``
+    dated: Optional[str]  # the recorded order that only got the dates of this document
     replayed: bool = False
 
     @classmethod
@@ -226,14 +233,14 @@ class ImportOut(ImportHead):
                 fx_rate=None if order.currency == "EUR" else order.rate(order.currency), fx_source=listed.source if listed else "typed" if order.typed(order.currency) else None,
                 fx_day=listed and listed.day, rates=order.rates, missing_rates=order.missing_rates, shipping=text(order.shipping), fees=text(order.fees),
                 stated_articles=text(order.stated_articles), stated_total=text(order.stated_total), adds_up=money.adds_up,
-                difference=text(money.difference), unclear=order.unclear, duplicate_of=plan.duplicate_of),
+                difference=text(money.difference), unclear=order.unclear, duplicate_of=plan.duplicate_of, moments=order.moments, new_dates=plan.new_dates),
             saves=SavesOut.model_validate(plan.saves),
             money=MoneyOut(currency=order.currency, articles=text(money.articles), extras=text(money.extras), total=text(money.total),
                            left_out=text(money.left_out), not_received=text(money.not_received), refunded=text(money.refunded),
                            rows_without_price=money.unknown_price_rows, rows_in_other_currencies=money.other_currency_rows),
             earlier=EarlierOut(id=view.earlier.id, saved=view.earlier.operation_id is not None, at=view.earlier.updated_at) if view.earlier else None,
             preview=PreviewOut(before=plan.copies_before, after=plan.copies_after), new_storages=plan.new_storages,
-            warnings=plan.warnings, ignored_lines=draft.ignored_lines, block_reason=plan.block_reason, operation_id=draft.operation_id,
+            warnings=plan.warnings, ignored_lines=draft.ignored_lines, block_reason=plan.block_reason, operation_id=draft.operation_id, dated=draft.dated,
             replayed=replayed)
 
 
@@ -243,6 +250,20 @@ class NotReceivedOut(BaseModel):
     cancelled: int
     suggested_refund: Optional[str]  # what these copies cost; only shown, never saved by itself
     refunded: Optional[str]  # what you entered
+
+
+class PrintingOut(Printing):
+    value: Optional[str]  # euros; null: the price of this printing is not known
+
+    @classmethod
+    def all(cls, found: List[Printing]) -> "List[PrintingOut]":
+        """With what each is worth, as everywhere in the app. A price that is only known for the card says nothing here."""
+        prices = shown_prices.table({}) if found else None
+        out = []
+        for p in found:
+            shown = prices.of(CardRef(p.card_id, p.set_code, p.rarity, p.image_id, p.variant_id))
+            out.append(cls(**p.model_dump(), value=None if shown.cents is None or shown.of_card else format_amount(shown.cents, "EUR")))
+        return out
 
 
 class RowOut(BaseModel):
@@ -258,7 +279,8 @@ class RowOut(BaseModel):
     item: Optional[ItemRef]
     printing: Optional[Printing]
     version_hint: Optional[str]
-    alternatives: List[Printing]  # the first ones; all: GET .../printings
+    alternatives: List[PrintingOut]  # the first ones; all: GET .../printings
+    equal_rows: int  # other open rows with the same question; `for_equal` answers them too
     alternatives_total: int
     product: Optional[SealedProduct]
     new_product: Optional[ProductInput]
@@ -304,7 +326,7 @@ class RowOut(BaseModel):
             **row.model_dump(include={"id", "kind", "source_text", "section", "version_hint", "storage_position", "scanned_at", "alternatives_total",
                                       "quantity", "condition", "language", "first_edition", "storage", "purchase_date", "comment"}),
             status=plan.status, reason=plan.reason, notes=drafts.open_notes(row), edited=sorted(row.original), name=row.name, item=plan.item, printing=row.printing,
-            alternatives=row.alternatives, product=plan.product, new_product=row.new_product, product_alternatives=plan.products,
+            alternatives=PrintingOut.all(row.alternatives), equal_rows=len(plan.equal), product=plan.product, new_product=row.new_product, product_alternatives=plan.products,
             proposed_product=proposed_product(row) if create else None, arrived=row.arrived,
             not_received=NotReceivedOut(missing=row.missing, not_sent=row.not_sent, cancelled=row.cancelled,
                                         suggested_refund=text(plan.refund_share), refunded=text(row.refunded, order_currency)),
@@ -367,7 +389,7 @@ class OpenRows(BaseModel):
 
 
 class PrintingList(BaseModel):
-    printings: List[Printing]
+    printings: List[PrintingOut]
 
 
 # --------------------------------------------------------------------------- requests
@@ -459,6 +481,27 @@ async def create_import(data: ImportInput, key: Optional[str] = IdempotencyKey) 
     return await _do(work)
 
 
+class OrderImport(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    order: ShopOrder
+    options: Optional[OptionsInput] = None
+
+
+@router.post("/imports/orders", response_model=ImportOut, status_code=201)
+async def create_order_import(data: OrderImport, key: Optional[str] = IdempotencyKey) -> ImportOut:
+    """An order of any shop, already read by an agent, into the same draft as a Cardmarket order: same matching, same
+    questions, and nothing else is saved. The same order sent again answers with the draft that waits (`replayed`), as it is
+    now; if it is saved already, the draft says so in `order.duplicate_of` and cannot be saved again."""
+    await common.card_database()
+
+    def work() -> ImportOut:
+        view, replayed = drafts.import_draft_service.create(data.order.content(), "", options=data.options, kind="shop_order", request_id=key)
+        return ImportOut.of(view, replayed)
+
+    return await _do(work)
+
+
 @router.get("/imports", response_model=ImportList)
 async def list_imports() -> ImportList:
     """Newest first."""
@@ -497,6 +540,37 @@ async def commit_import(import_id: str, data: CommitInput, key: Optional[str] = 
                                                        unresolved=data.unresolved, request_id=key)
         return CommitOut(operation_id=done.operation_id, replayed=done.replayed, warnings=done.warnings, summary=SavesOut(**done.result["saves"]),
                          transaction_id=done.result.get("transaction_id"), draft=ImportOut.of(view))
+
+    return await guarded(work)
+
+
+class DatesInput(BaseModel):
+    """What you looked at. If anything of it changed since, nothing is saved (409)."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    revision: int = Field(ge=1)
+    base: str = Field(max_length=64)
+
+
+class DatesOut(BaseModel):
+    operation_id: str
+    replayed: bool
+    entry_id: str  # the order, for ``GET /money/entries/{id}``
+    dates: Dict[str, str]  # what was added
+    draft: ImportOut
+
+
+@router.post("/imports/{import_id}/dates", response_model=DatesOut)
+async def add_order_dates(import_id: str, data: DatesInput, key: Optional[str] = IdempotencyKey) -> DatesOut:
+    """The order is recorded already: add only what this document newly says about when it was paid, sent and arrived
+    (`order.new_dates`). Cards and costs stay as they are."""
+    await common.card_database()
+
+    def work() -> DatesOut:
+        view, done = drafts.import_draft_service.add_dates(import_id, revision=data.revision, base=data.base, request_id=key)
+        return DatesOut(operation_id=done.operation_id, replayed=done.replayed, entry_id=done.result["entry_id"], dates=done.result["dates"],
+                        draft=ImportOut.of(view))
 
     return await guarded(work)
 
@@ -544,7 +618,7 @@ async def get_row(import_id: str, row_id: int) -> RowSeen:
     row = next((plan for plan in view.plan.rows if plan.row.id == row_id), None)
     if row is None:
         raise _error(404, "not_found", f"row {row_id} is not in this import any more")
-    return RowSeen(revision=view.draft.revision, row=RowOut.of(row, view.draft.order.currency))
+    return RowSeen(revision=view.draft.revision, row=await _do(RowOut.of, row, view.draft.order.currency))
 
 
 @router.patch("/imports/{import_id}/rows/{row_id}", response_model=RowChanged)
@@ -554,7 +628,7 @@ async def change_row(import_id: str, row_id: int, data: RowChange, revision: Opt
     await common.card_database()
     view = await _do(drafts.import_draft_service.change_rows, import_id, data, row_ids=[row_id], revision=revision, request_id=key)
     row = next(plan for plan in view.plan.rows if plan.row.id == row_id)
-    return RowChanged(draft=ImportOut.of(view), row=RowOut.of(row, view.draft.order.currency))
+    return RowChanged(draft=ImportOut.of(view), row=await _do(RowOut.of, row, view.draft.order.currency))
 
 
 @router.post("/imports/{import_id}/rows/batch", response_model=ImportOut)
@@ -570,4 +644,4 @@ async def change_rows(import_id: str, data: BatchInput, revision: Optional[int] 
 async def row_printings(import_id: str, row_id: int) -> PrintingList:
     """Every printing of the card a row is about. A row also accepts any other printing of the catalog."""
     await common.card_database()
-    return PrintingList(printings=await _do(drafts.import_draft_service.printings_of, import_id, row_id))
+    return PrintingList(printings=await _do(lambda: PrintingOut.all(drafts.import_draft_service.printings_of(import_id, row_id))))

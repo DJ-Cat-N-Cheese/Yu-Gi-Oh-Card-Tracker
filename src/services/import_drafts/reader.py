@@ -23,8 +23,10 @@ import yaml
 from src.core import rarities
 from src.core.utils import normalize_card_name
 from src.services.cardmarket_parser import CardmarketParser, OrderLine, parse_order_meta, section_kind
-from src.services.import_drafts.model import Csv, Draft, Kind, Printing, Row
+from src.services.import_drafts.model import MAX_ALTERNATIVES, Csv, Draft, Kind, Printing, Row
 from src.services.import_drafts.pdf import UnreadablePdf, pdf_text
+from src.services.import_drafts.shop_order import ShopOrder, record_of, shown
+from src.services.import_drafts.which_printing import ask_again, of_ending
 from src.services.importers.adapters import (
     CSV_PRESETS, CardmarketAdapter, CsvColumnMapperAdapter, JsonBackupAdapter, ScanExportAdapter,
 )
@@ -33,16 +35,22 @@ from src.services.importers.models import (
     matching_rarities, normalize_language,
 )
 from src.services.importers.resolver import VariantResolver
-from src.services.ledger.money import MAX_MINOR, exponent, format_amount
+from src.services.ledger.money import MAX_MINOR, exponent, format_amount, parse_amount
+from src.services.order_times import Moments
 from src.services.sealed.products import type_from_text
 from src.services.sealed.yugioh import CardInput, check_language
 
 logger = logging.getLogger(__name__)
 
-MAX_ALTERNATIVES = 20
 MAX_ROWS = 50_000
 MAX_COPIES = 100_000
 MAX_YAML = 3_000_000
+ADDRESSES = "Names and addresses of the seller and the buyer: neither shown nor kept"
+_MOMENTS = {"ordered": "Ordered", "paid": "Paid", "sent": "Sent", "arrived": "Arrived"}
+SECRET, PRISMATIC = "Secret Rare", "Prismatic Secret Rare"
+# Short forms that mean something else on Cardmarket than elsewhere.
+_CARDMARKET_RARITY = {"PSCR": "Platinum Secret Rare"}
+_REGION = re.compile(r"-(?:25TH|KR|JP|AE|CN|TC|SC)$")  # the set in a language of its own; the line names the language too
 IDENTIFIERS = ("name", "set_code", "card_id", "passcode")
 CSV_FIELDS = tuple(CSV_PRESETS["custom"])
 
@@ -125,6 +133,17 @@ def read_date(text: Optional[str]) -> Tuple[Optional[str], str]:
     return (day.isoformat(), "") if day else (None, f"The date {text[:40]!r} could not be read.")
 
 
+def read_moment(text: Optional[str]) -> Tuple[Optional[str], str]:
+    """``"03.11.2026 14:02"`` -> ``"2026-11-03T14:02"``; without a time only the day."""
+    day, note = read_date(text and re.split(r",?\s+(?=\d{1,2}:)", text)[0].replace(" ", ""))
+    time = re.search(r"\s(\d{1,2}):(\d\d)(?::\d\d)?$", text or "")
+    if day is None or time is None:
+        return day, note
+    if int(time.group(1)) > 23 or int(time.group(2)) > 59:
+        return day, f"The time of {text!r} could not be read."
+    return f"{day}T{int(time.group(1)):02d}:{time.group(2)}", note
+
+
 def decode(content: bytes) -> str:
     if content[:2] in (b"\xff\xfe", b"\xfe\xff"):
         return content.decode("utf-16", "replace")
@@ -140,13 +159,13 @@ def decode(content: bytes) -> str:
 
 
 def read_source(draft: Draft, content: bytes, resolver: VariantResolver, column_map: Optional[dict] = None,
-                preset: Optional[str] = None, separator: Optional[str] = None, kind: Optional[Kind] = None) -> None:
-    """Fill ``draft`` from its source. Called again when the owner maps the columns of a CSV file.
+                preset: Optional[str] = None, separator: Optional[str] = None, kind: Optional[Kind] = None) -> bytes:
+    """Fill ``draft`` from its source and return what of the source is kept: an order without the addresses in it. Called again when the owner maps the columns of a CSV file.
     ``kind``: said by a person; otherwise the file name and the content decide."""
     draft.rows, draft.ignored_lines, draft.warnings, draft.csv, draft.state = [], [], [], None, "ready"
     draft.order.unclear = []
     try:
-        _read(draft, content, resolver, column_map, preset, separator, kind)
+        kept = _read(draft, content, resolver, column_map, preset, separator, kind)
     except UnreadableSource:
         raise
     except UnreadablePdf as exc:
@@ -157,6 +176,7 @@ def read_source(draft: Draft, content: bytes, resolver: VariantResolver, column_
     _not_too_many(len(draft.rows))
     for row in draft.rows:
         _within_limits(row)
+    return content if kept is None else kept.encode("utf-8", "replace")
 
 
 def _not_too_many(rows: int) -> None:
@@ -166,7 +186,7 @@ def _not_too_many(rows: int) -> None:
 
 
 def _read(draft: Draft, content: bytes, resolver: VariantResolver, column_map: Optional[dict], preset: Optional[str],
-          separator: Optional[str], kind: Optional[Kind]) -> None:
+          separator: Optional[str], kind: Optional[Kind]) -> Optional[str]:
     lower = draft.filename.lower()
     if lower.endswith((".xlsx", ".xls", ".ods", ".numbers")) or content[:4] in (b"PK\x03\x04", b"\xd0\xcf\x11\xe0"):
         raise UnreadableSource("this is a spreadsheet; save it as CSV there and choose that file")
@@ -178,8 +198,7 @@ def _read(draft: Draft, content: bytes, resolver: VariantResolver, column_map: O
             raise UnreadableSource("this PDF contains no text (perhaps it is a scan)")
         if empty:
             draft.warnings.append(f"No text was found on page {', '.join(map(str, empty))}; check whether something is missing.")
-        _read_order(draft, text, resolver)
-        return
+        return _read_order(draft, text, resolver)
     text = decode(content).replace("\x00", "")
     if not text.strip():
         raise UnreadableSource("there is nothing to import")
@@ -189,13 +208,16 @@ def _read(draft: Draft, content: bytes, resolver: VariantResolver, column_map: O
     elif kind == "csv":
         _read_csv(draft, text, resolver, column_map, preset, separator)
     elif kind == "cardmarket_order":
-        _read_order(draft, text, resolver)
+        return _read_order(draft, text, resolver)
+    elif kind == "shop_order":
+        _read_shop_order(draft, ShopOrder.model_validate_json(text), resolver)
     else:
         draft.kind = "card_list"
         lines = [line.strip() for line in text.splitlines() if line.strip()]
         draft.ignored_lines = [line for line in lines if line.startswith(("#", "//"))]
         _not_too_many(len(lines) - len(draft.ignored_lines))
         _add_records(draft, CardmarketAdapter()._parse_wants_list(text), resolver)
+    return None
 
 
 def _kind_of(lower: str, text: str) -> Kind:
@@ -231,12 +253,19 @@ def _looks_like_csv(text: str) -> bool:
 # --------------------------------------------------------------------------- order documents
 
 
-def _read_order(draft: Draft, text: str, resolver: VariantResolver) -> None:
+def _read_order(draft: Draft, text: str, resolver: VariantResolver) -> str:
     draft.kind = "cardmarket_order"
+    text, had_addresses = CardmarketParser.without_addresses(text)
+    if had_addresses:
+        draft.ignored_lines.append(ADDRESSES)
     meta = parse_order_meta(text)
     order = draft.order
     order.platform, order.reference, order.seller = "cardmarket", meta.order_id, meta.seller or ""
-    order.date = _warned(draft, "Date of the order", read_date(meta.date_text))
+    said = {name: _warned(draft, label, read_moment(meta.step_texts.get(name))) for name, label in _MOMENTS.items()}
+    order.moments = Moments(**said, tracking=meta.tracking)
+    draft.options.arrived = said["arrived"] is not None or not meta.not_arrived  # to begin with; a person can say otherwise
+    # The entry goes by the day the money went, as before; only an order that is not paid yet goes by its own day.
+    order.date = _warned(draft, "Date of the order", read_date(meta.date_text)) or (said["ordered"] or "")[:10] or None
     lines = CardmarketParser.parse_order(text)
     _not_too_many(sum(1 for line in lines if line.kind != "text"))
     currencies = Counter(currency_of(line.price_text) for line in lines if line.price_text)
@@ -251,9 +280,38 @@ def _read_order(draft: Draft, text: str, resolver: VariantResolver) -> None:
             draft.ignored_lines.append(line.text)
         else:
             draft.rows.append(_order_row(line, len(draft.rows) + 1, order.currency, resolver))
+    ask_again(draft.rows, resolver)
     _line_prices(draft)
+    copies = sum(row.quantity for row in draft.rows)
+    if meta.contents is not None and meta.contents != copies:
+        draft.warnings.append(f"The document says {meta.contents} articles, but {copies} were read. Check whether something is missing.")
     if not draft.rows:
         draft.warnings.append("No articles were found in this document.")
+    return text
+
+
+def _read_shop_order(draft: Draft, given: ShopOrder, resolver: VariantResolver) -> None:
+    draft.kind, order = "shop_order", draft.order
+    order.platform, order.seller, order.reference, order.currency = given.site.casefold(), given.seller, given.reference, given.currency
+    order.moments = given.moments
+    order.date = (given.moments.paid or given.moments.ordered or "")[:10] or None
+    amounts = {name: None if text is None else parse_amount(text, given.currency)
+               for name, text in (("shipping", given.shipping), ("fees", given.fees), ("total", given.total))}
+    order.shipping, order.fees, order.stated_total = amounts["shipping"] or 0, amounts["fees"] or 0, amounts["total"]
+    if amounts["shipping"] is None:
+        order.unclear.append("shipping")
+        draft.warnings.append("Shipping: the confirmation does not say what it cost.")
+    draft.options.record_purchase = True
+    for number, line in enumerate(given.lines, start=1):
+        row = Row(id=number, kind=line.kind, source_text=shown(line, given.currency), name=line.name, quantity=line.quantity,
+                  comment=line.comment, code=None if line.kind == "card" else line.code,
+                  unit_amount=None if line.price is None else parse_amount(line.price, given.currency))
+        if line.language or line.kind == "card":
+            row.language = _language(row, line.language)
+        if line.kind == "card":
+            row.condition, row.first_edition = _condition(row, line.condition), line.first_edition
+            _match(row, record_of(line, row.language or "EN"), resolver)
+        draft.rows.append(row)
 
 
 def _warned(draft: Draft, what: str, answer: Tuple[Any, str]) -> Any:
@@ -297,9 +355,26 @@ def _order_row(line: OrderLine, number: int, currency: str, resolver: VariantRes
         row.condition, row.first_edition, row.version_hint = card.set_condition, card.first_edition, card.version_hint
         if card.condition not in CardmarketParser.CONDITION_MAP:
             row.notes.append(f"The condition {card.condition!r} is not known; {row.condition} is assumed.")
-        _match(row, ImportRecord(name=card.name, set_prefix=card.set_prefix, card_number=card.number, quantity=card.quantity,
-                                 rarity=card.set_rarity, language=row.language), resolver)
+        record = ImportRecord(name=card.name, set_prefix=_REGION.sub("", card.set_prefix), card_number=card.number, quantity=card.quantity,
+                              rarity=_CARDMARKET_RARITY.get(card.rarity_abbr.upper(), card.set_rarity), language=row.language)
+        _match(row, record, resolver)
+        if row.problem and record.rarity == SECRET:
+            _match_prismatic(row, record, resolver)
+        of_ending(row, card.number, resolver)
     return row
+
+
+def _match_prismatic(row: Row, record: ImportRecord, resolver: VariantResolver) -> None:
+    """Cardmarket writes SER for the Prismatic Secret Rare too. It is that one if this card number has no other Secret Rare."""
+    start, number = f"{(record.set_prefix or '').upper()}-", re.compile(rf"\D{re.escape(record.card_number or '')}$")
+    here = {p.rarity for p in row.alternatives if p.set_code.upper().startswith(start) and number.search(p.set_code)}
+    if PRISMATIC not in here or SECRET in here or row.alternatives_total > len(row.alternatives):
+        return
+    other = row.model_copy(deep=True, update={"problem": "", "alternatives": [], "alternatives_total": 0})
+    _match(other, record.model_copy(update={"rarity": PRISMATIC}), resolver)
+    if other.printing is not None:
+        row.printing, row.problem, row.name, row.notes = other.printing, "", other.name, other.notes
+        row.alternatives, row.alternatives_total = other.alternatives, other.alternatives_total
 
 
 def _noted(row: Row, answer: Tuple[Any, str]) -> Any:
@@ -523,7 +598,9 @@ def _match(row: Row, record: ImportRecord, resolver: VariantResolver) -> None:
         same = [p for p in known.values() if p.set_code == found.set_code]
         row.problem = _doubt(record, chosen, resolver) or _unusable(chosen)
         if row.problem:
-            _offer(row, [chosen, *(p for p in known.values() if p.variant_id != chosen.variant_id)])
+            named = resolver._lookup_by_normalized_name(record.name) if record.name else None
+            of_name = printings(resolver, named) if named is not None and named.id != chosen.card_id else []
+            _offer(row, [chosen, *of_name, *(p for p in known.values() if p.variant_id != chosen.variant_id)])
             return
         row.printing = chosen
         if record.name and not _same_name(record.name, chosen.name) and resolver._lookup_by_normalized_name(record.name) is None:

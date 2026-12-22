@@ -9,14 +9,18 @@ from pydantic import BaseModel, ConfigDict, Field
 
 from src.services.exchange_rates import Rate, exchange_rates
 from src.services.ledger.money import BASE_CURRENCY
+from src.services.order_times import Moments
 from src.services.sealed.products import ProductInput
 
 RowKind = Literal["card", "sealed", "accessory", "storage", "unread"]
 Mode = Literal["add", "replace", "subtract", "prices_only"]
+ORDERS = ("cardmarket_order", "shop_order")
 
 
 class _Stored(BaseModel):
     model_config = ConfigDict(extra="forbid")
+
+MAX_ALTERNATIVES = 20  # printings kept with a row
 
 
 class Printing(_Stored):
@@ -91,7 +95,7 @@ class Row(_Stored):
         return self.quantity if self.priced_quantity is None else min(self.priced_quantity, self.quantity)
 
 
-Kind = Literal["cardmarket_order", "card_list", "csv", "collection_backup", "scan_export"]
+Kind = Literal["cardmarket_order", "shop_order", "card_list", "csv", "collection_backup", "scan_export"]
 
 
 class Order(_Stored):
@@ -101,6 +105,8 @@ class Order(_Stored):
     reference: Optional[str] = None
     seller: str = ""
     date: Optional[str] = None
+    # When it was ordered, paid, sent and arrived, as far as the source says it, and the tracking code.
+    moments: Moments = Field(default_factory=Moments)
     currency: str = "EUR"
     fx_rate: Optional[str] = None
     rates: Dict[str, str] = Field(default_factory=dict)  # of the other currencies among the rows
@@ -141,6 +147,7 @@ class Options(_Stored):
     overwrite_prices: bool = False
     record_purchase: bool = False
     without_prices: bool = False  # the owner knows that prices without an exchange rate stay empty
+    again: bool = False  # an order that was saved before: its cards are added a second time all the same
     arrived: bool = True  # False: the order is still on its way; nothing goes into the collection yet
 
 
@@ -158,7 +165,7 @@ class Draft(_Stored):
     revision: int = 1
     state: Literal["needs_columns", "ready", "committed"] = "ready"
     operation_id: Optional[str] = None  # what saved it, or its latest part
-    kind: str  # cardmarket_order, card_list, csv, collection_backup, scan_export
+    kind: str  # cardmarket_order, shop_order, card_list, csv, collection_backup, scan_export
     filename: str = ""
     size: int = 0
     sha256: str = ""
@@ -172,4 +179,5 @@ class Draft(_Stored):
     total_rows: int = 0
     requests: Dict[str, str] = Field(default_factory=dict)  # recent Idempotency-Keys -> fingerprint
     ignored_lines: List[str] = Field(default_factory=list)
+    dated: Optional[str] = None  # the order that was there already and got only the dates of this document
     warnings: List[str] = Field(default_factory=list)
