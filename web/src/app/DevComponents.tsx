@@ -23,6 +23,7 @@ import { Chip, Chips, FilterChip } from "../ui/Chip";
 import { Combobox } from "../ui/Combobox";
 import { Dialog } from "../ui/Dialog";
 import { CopyMarks, MarkLegend, StoragePlace } from "../ui/CopyMarks";
+import { Board, BoardArea, BoardCard } from "../ui/dnd/Board";
 import { SortableList } from "../ui/dnd/Sortable";
 import { AmountField, CheckBox, DateField, PasswordField, RadioList, readAmount, SearchInput, Select, Switch, TextArea, TextField } from "../ui/Field";
 import { Figures } from "../ui/Figures";
@@ -312,6 +313,9 @@ function Rows() {
         <SortableList label="Own order" items={order} render={(item) => <span className="txt"><b>{item.name}</b></span>} onMove={setOrder} />
         <p data-testid="order">{order.map((item) => item.name).join(", ")}</p>
       </Section>
+      <Section title="Cards to drag between areas">
+        <BoardSample />
+      </Section>
       <Section title="Table, from 900 px">
         <Table
           label="Copies"
@@ -449,5 +453,31 @@ function CheckedForm() {
       <AmountField label="Paid" {...price.props} />
       <Button type="submit" look="main">Save the box</Button>
     </form>
+  );
+}
+
+function BoardSample() {
+  const [areas, setAreas] = useState<Record<string, string[]>>({ Left: ["Amber", "Azure"], Right: ["Crimson"] });
+  return (
+    <Board
+      areaName={(area) => area}
+      onDrop={(card, to) => {
+        if (!to) return;
+        const without = Object.fromEntries(Object.entries(areas).map(([area, cards]) => [area, cards.filter((other) => other !== card)]));
+        const cards = without[to.area]!;
+        const at = to.before === undefined ? cards.length : cards.indexOf(to.before);
+        setAreas({ ...without, [to.area]: cards.toSpliced(at < 0 ? cards.length : at, 0, card) });
+      }}
+    >
+      {Object.entries(areas).map(([area, cards]) => (
+        <BoardArea key={area} area={area} className="list" aria-label={`${area} area`}>
+          {cards.map((card) => (
+            <BoardCard key={card} id={card} area={area} name={card} picture={<span className="chip">{card}</span>}>
+              {(lift) => <button type="button" className="chip" {...lift}>{card}</button>}
+            </BoardCard>
+          ))}
+        </BoardArea>
+      ))}
+    </Board>
   );
 }
