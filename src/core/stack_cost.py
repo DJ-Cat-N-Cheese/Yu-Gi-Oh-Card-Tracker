@@ -20,6 +20,8 @@ from __future__ import annotations
 
 from typing import Any, NamedTuple, Optional, Tuple
 
+from src.core import stack_origin
+
 _PRECISION = 10  # hides float noise (3 x 3.3333333333 = 10); display rounds further
 
 
@@ -106,6 +108,7 @@ def merge_stack(target: Any, moved: Any) -> None:
     the earliest purchase date and the latest scan time stay, and ``target``
     keeps its own market value if it has one."""
     add_copies(target, moved.quantity, entry_cost(moved))
+    stack_origin.merge(target, moved)
     if not target.market_value and moved.market_value:
         target.market_value = moved.market_value
     dates = [d for d in (target.purchase_date, moved.purchase_date) if d]

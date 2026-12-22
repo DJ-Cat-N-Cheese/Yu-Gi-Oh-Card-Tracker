@@ -42,6 +42,7 @@ class CatalogCards(BaseModel):
     types: List[str]
     kinds: List[str] = Field(..., description="Per type: monster, spell, trap, skill or token")
     category_sets: List[List[str]] = Field(..., description="Each combination of monster categories that occurs")
+    arrow_sets: List[List[str]] = Field(..., description="Each combination of link arrows that occurs: Top-Left, Top ...")
     races: List[str] = Field(..., description="Monster types (Dragon) and spell and trap types (Quick-Play)")
     attributes: List[str]
     archetypes: List[str]
@@ -54,6 +55,7 @@ class CatalogCards(BaseModel):
     archetype: List[Optional[int]]
     level: List[Optional[int]] = Field(..., description="Level or rank")
     link: List[Optional[int]]
+    arrows: List[Optional[int]] = Field(..., description="The combination of link arrows; null without")
     scale: List[Optional[int]]
     attack: List[Optional[int]] = Field(..., description="-1 stands for a question mark on the card")
     defense: List[Optional[int]]
@@ -234,6 +236,14 @@ class DeckChoices(BaseModel):
     storage: Optional[str] = Field(None, max_length=200, description="Storage last chosen for the owned copies of a deck")
 
 
+class SetListChoices(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    size: Optional[Literal["large", "small"]] = Field(None, description="How large the covers are")
+    sort: Optional[str] = Field(None, max_length=40, pattern=r"^-?[a-z_]+$",
+                                description="Name of the order, with a minus for descending")
+
+
 class CopyChoices(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
@@ -254,6 +264,8 @@ class Preferences(BaseModel):
                           "collections together, or nothing")
     cards: CardListChoices = Field(default_factory=CardListChoices)
     decks: DeckChoices = Field(default_factory=DeckChoices)
+    sets: SetListChoices = Field(default_factory=SetListChoices)
     recent_storages: Optional[List[Annotated[str, Field(max_length=200)]]] = Field(
         None, max_length=3, description="Where cards were moved last, the newest first")
     new_copies: CopyChoices = Field(default_factory=CopyChoices, description="What new copies start with")
+    guest: Optional[bool] = Field(None, description="Whether the Cardmadillo of the logo comes by now and then; unset counts as yes")

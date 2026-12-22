@@ -42,7 +42,7 @@ test("an answer is saved, and Undo asks the question again", async ({ page }) =>
   await undo(page).first().click();
   await expect(row(page, `${name} 2`)).toBeVisible();
   await expect(row(page, `${name} 1`)).toHaveCount(0); // only the last one
-  await expect(page.getByText("Undone", { exact: true })).toBeVisible();
+  await expect(page.locator(".toast-text", { hasText: /^Undone: / })).toBeVisible();
 });
 
 test("artworks are chosen by their pictures, long texts are compared", async ({ page }) => {

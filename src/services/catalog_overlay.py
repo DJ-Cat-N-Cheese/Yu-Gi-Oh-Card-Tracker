@@ -436,6 +436,20 @@ def record_card_fields(lang_doc: Dict[str, Any], card_id: int, fields: Mapping[s
     entry.setdefault("fields", {}).update(fields)
 
 
+def restore_card_fields(lang_doc: Dict[str, Any], card_id: int, values: Mapping[str, Any], corrected: Iterable[str]) -> None:
+    """Take back an edit: ``values`` are those before it. Only what was ``corrected`` before stays a local edit."""
+    entry = _card_entry(lang_doc, card_id)
+    if entry.get("card") is not None:
+        entry["card"].update(values)
+        return
+    fields = entry.setdefault("fields", {})
+    for name, value in values.items():
+        if name in corrected:
+            fields[name] = value
+        else:
+            fields.pop(name, None)
+
+
 def record_custom_card(lang_doc: Dict[str, Any], card: ApiCard) -> None:
     entry = _card_entry(lang_doc, card.id)
     entry.pop("deleted", None)

@@ -14,10 +14,12 @@ from __future__ import annotations
 import logging
 from typing import Any, Callable, Dict, Iterable, List, Mapping, Optional, Tuple
 
+from src.core.audit import audit
 from src.core.audit_snapshots import entry_rows, row_cost
-from src.core.models import Collection, CollectionCard, CollectionEntry, CollectionVariant
+from src.core.models import Collection, CollectionCard, CollectionEntry, CollectionVariant, StorageDefinition
 from src.core.stack_cost import Cost, entry_cost, set_cost
 from src.core.utils import transform_set_code
+from src.services import scan_journal
 from src.services.collection_editor import CollectionEditor, remove_entry
 
 logger = logging.getLogger(__name__)
@@ -92,10 +94,23 @@ def record_change(collection: Collection, card_ids: Iterable[int], change: Calla
     return result, change_records(before, stack_rows(collection, card_ids))
 
 
-def log_records(log: Any, target: str, records: List[Dict[str, Any]], description: str) -> Optional[int]:
+def storage_changes(before: List[StorageDefinition], after: List[StorageDefinition]) -> List[Dict[str, Any]]:
+    """Every storage that was made, changed or removed: ``{"name", "at", "before", "after"}`` (``None`` = no such storage)."""
+    old, new = ({one.name: one.model_dump(mode="json") for one in side} for side in (before, after))
+    places = list(old)
+    return [{"name": name, "at": places.index(name) if name in old else None,
+             "before": old.get(name), "after": new.get(name)}
+            for name in places + [name for name in new if name not in old] if old.get(name) != new.get(name)]
+
+
+def log_records(log: Any, target: str, records: List[Dict[str, Any]], description: str,
+                storages: Optional[List[Dict[str, Any]]] = None) -> Optional[int]:
     """Write the changes of one user action to a changelog (or pending changelog):
     one change as itself, several as one batch, so one Undo reverts them all.
+    ``storages`` (:func:`storage_changes`) belong to the same step.
     Returns the id of the entry; ``None`` without changes."""
+    if storages:
+        return log.log_batch_change(target, description, records, storages=storages)
     if len(records) == 1:
         record = records[0]
         return log.log_change(target, record["action"], record["card_data"], record["quantity"], record["stacks"])
@@ -131,7 +146,8 @@ def save_and_log(persistence: Any, manager: Any, collection: Collection, filenam
     to ``save_collection``. Returns the ids of the entries written: none if the
     save changed no card.
     """
-    with persistence.collection_lock(filename):
+    # One history group for both: the changelog then names the save it belongs to.
+    with persistence.collection_lock(filename), audit.batch():
         saved = persistence.save_collection(collection, filename, **options)
         records = change_records((saved.before or {}).get("entries", {}), saved.after["entries"])
         own = [record for _target, method, args in entries or ()
@@ -195,7 +211,8 @@ class UndoService:
                     _restore_stack(collection, stack)
             else:
                 _revert_legacy(collection, change)
-
+        for storage in reversed(change_record.get('storages') or ()):
+            _restore_storage(collection, storage, alone=not _changes_of(change_record))
 
     @staticmethod
     def undo_last(persistence: Any, manager: Any, filename: str,
@@ -258,12 +275,37 @@ class UndoService:
         collection = persistence.load_collection(filename)
         original = collection.working_copy()
         UndoService.apply_inverse(collection, change)
-        persistence.save_collection(collection, filename)
+        with scan_journal.undoing(change.get("correlation_id")) as undo:
+            persistence.save_collection(collection, filename)
         if manager.undo_change(filename, change.get('id')) is None:
             original.adopt_base(collection)
-            persistence.save_collection(original, filename)
+            with scan_journal.undoing(None, failed=undo):
+                persistence.save_collection(original, filename)
             raise UndoError("The undo could not be recorded, so it was not applied.")
         return change, collection
+
+
+def _restore_storage(collection: Collection, change: Mapping[str, Any], alone: bool) -> None:
+    """``alone``: the change was only about storages. Otherwise the copies are back already, and a new storage that
+    has been used since simply stays."""
+    name, before, after = change['name'], change.get('before'), change.get('after')
+    storages = collection.storage_definitions
+    now = next((one for one in storages if one.name == name), None)
+    if before is None:
+        used = any(entry.storage_location == name for card in collection.cards
+                   for variant in card.variants for entry in variant.entries)
+        if now is not None and not used:
+            storages.remove(now)
+        elif used and alone:
+            raise UndoError(f"There are cards in {name} now, so making it cannot be undone. Move them first.")
+    elif after is None:
+        if now is not None:
+            raise UndoError(f"There is a new storage called {name}, so the old one cannot come back. Rename it first.")
+        storages.insert(change['at'], StorageDefinition(**before))
+    elif now is None or now.model_dump(mode="json") != after:
+        raise UndoError(f"The storage {name} was changed again since, so this change cannot be undone.")
+    else:
+        storages[storages.index(now)] = StorageDefinition(**before)
 
 
 def _label(data: Mapping[str, Any]) -> str:

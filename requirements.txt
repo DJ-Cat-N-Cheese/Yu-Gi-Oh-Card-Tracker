@@ -7,7 +7,7 @@ python-multipart==0.0.36
 pydantic==2.14.4
 pyyaml
 requests
-aiohttp
+aiohttp>=3.12
 aiofiles
 Pillow
 opencv-python-headless<4.10

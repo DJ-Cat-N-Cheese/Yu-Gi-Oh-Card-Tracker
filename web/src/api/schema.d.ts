@@ -4,6 +4,46 @@
  */
 
 export interface paths {
+    "/api/v1/add/decks": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * List Preconstructed Decks
+         * @description The structure and starter decks that Yugipedia has a list of.
+         */
+        get: operations["list_preconstructed_decks_api_v1_add_decks_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/add/decks/cards": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * List Preconstructed Cards
+         * @description What is in one of them, without its promo and bonus cards.
+         */
+        get: operations["list_preconstructed_cards_api_v1_add_decks_cards_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/app/manifest": {
         parameters: {
             query?: never;
@@ -509,6 +549,26 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/db/cards/{card_id}/undo": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Undo Card Edit
+         * @description Take back an edit of card fields: the values before it. ``409`` if the card was edited again since.
+         */
+        post: operations["undo_card_edit_api_v1_db_cards__card_id__undo_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/db/cards/{card_id}": {
         parameters: {
             query?: never;
@@ -870,6 +930,26 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/collections/{filename}/last-changes": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Last Changes
+         * @description When each card and printing was changed last, in seconds since 1970. What was undone does not count.
+         */
+        get: operations["last_changes_api_v1_collections__filename__last_changes_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/collections/{filename}/batch": {
         parameters: {
             query?: never;
@@ -885,7 +965,8 @@ export interface paths {
          *
          *     Operations: ``add``/``set`` (like ``POST``/``PATCH .../cards``), ``remove``
          *     (an entry, or ``quantity`` copies of it), ``edit`` and ``move`` (like
-         *     ``/entries`` and ``/entries/move``). An error names the failing operation's index.
+         *     ``/entries`` and ``/entries/move``). An error names the card, and in ``field`` the
+         *     operation (``operations.0``). ``new_storage`` is made first and is undone together with the operations.
          */
         post: operations["batch_collection_operations_api_v1_collections__filename__batch_post"];
         delete?: never;
@@ -1404,6 +1485,46 @@ export interface paths {
         };
         /** Get History Entry */
         get: operations["get_history_entry_api_v1_history__entry_id__get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/home": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Home Status
+         * @description What waits for a decision, and what was spent. One part that fails does not hide the others.
+         */
+        get: operations["home_status_api_v1_home_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/collections/{filename}/added": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Added Copies
+         * @description The copies that came into a collection in the last days, scanned, imported or by hand.
+         */
+        get: operations["added_copies_api_v1_collections__filename__added_get"];
         put?: never;
         post?: never;
         delete?: never;
@@ -2380,6 +2501,208 @@ export interface paths {
         put?: never;
         /** Reopen Opening */
         post: operations["reopen_opening_api_v1_openings__opening_id__reopen_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/card-pictures": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Get Picture Overview
+         * @description What lists need: which printings have a real picture or own scans. Every other one has a neutral picture.
+         */
+        get: operations["get_picture_overview_api_v1_card_pictures_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/card-pictures/{card_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Get Card Pictures
+         * @description Every picture of one card. A scan whose printing is not certain is only counted, never shown as one.
+         */
+        get: operations["get_card_pictures_api_v1_card_pictures__card_id__get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/card-scans": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * List Card Scans
+         * @description Own scans, newest first. ``state=open``: those whose printing somebody has to say. ``unclear=true``: those
+         *     that lost their copy, because nobody can say any more which one it is.
+         */
+        get: operations["list_card_scans_api_v1_card_scans_get"];
+        put?: never;
+        /**
+         * Add Card Scan
+         * @description Keep a picture of an own card. It is made smaller, and what the camera wrote into it is dropped.
+         */
+        post: operations["add_card_scan_api_v1_card_scans_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/card-scans/{scan_id}/picture": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Get Card Scan Picture */
+        get: operations["get_card_scan_picture_api_v1_card_scans__scan_id__picture_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/card-scans/{scan_id}/printing": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        /**
+         * Set Scan Printing
+         * @description Say which exact printing a scan shows, or that it is not known. The scanner does not change it again.
+         */
+        put: operations["set_scan_printing_api_v1_card_scans__scan_id__printing_put"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/card-scans/{scan_id}/link": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        /**
+         * Set Scan Link
+         * @description Move a scan to a copy of the same printing, or to none. An open scan gets the printing of the copy, and with
+         *     `other_printing` any scan of this card.
+         */
+        put: operations["set_scan_link_api_v1_card_scans__scan_id__link_put"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/card-scans/{scan_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        /**
+         * Delete Card Scan
+         * @description Delete a scan. It can be brought back for 30 days, then it is removed for good. The copy stays. A picture of
+         *     the old scan page is only hidden, never removed.
+         */
+        delete: operations["delete_card_scan_api_v1_card_scans__scan_id__delete"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/card-scans/{scan_id}/bring-back": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Bring Back Card Scan */
+        post: operations["bring_back_card_scan_api_v1_card_scans__scan_id__bring_back_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/card-scans/undo": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Undo Scan Changes
+         * @description Take back what one operation changed on scans, for example a run that matched old ones. A scan that somebody
+         *     changed again since stays as it is and is named in `left`; that its copy moved does not count.
+         */
+        post: operations["undo_scan_changes_api_v1_card_scans_undo_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/db/cards/{card_id}/artworks": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Add Artwork
+         * @description Add an artwork from a file or a link (JPEG, PNG, WebP or GIF, at most 15 MB) and give it to a printing.
+         */
+        post: operations["add_artwork_api_v1_db_cards__card_id__artworks_post"];
         delete?: never;
         options?: never;
         head?: never;
@@ -3828,6 +4151,30 @@ export interface components {
             /** Pack */
             pack: number | null;
         };
+        /** AddedCopies */
+        AddedCopies: {
+            /** Days */
+            days: number;
+            /**
+             * Added
+             * @description The latest first. What was removed again or undone does not count
+             */
+            added: components["schemas"]["AddedPrinting"][];
+        };
+        /** AddedPrinting */
+        AddedPrinting: {
+            /** Card Id */
+            card_id: number;
+            /** Variant Id */
+            variant_id: string;
+            /** Copies */
+            copies: number;
+            /**
+             * At
+             * @description The last time, in seconds since 1970
+             */
+            at: number;
+        };
         /** Announced */
         Announced: {
             /** Name */
@@ -4153,6 +4500,20 @@ export interface components {
              */
             entries?: components["schemas"]["StackChoice"][] | null;
         };
+        /** ArtworkAdded */
+        ArtworkAdded: {
+            /** Picture Id */
+            picture_id: number;
+            /**
+             * Variant Id
+             * @description The printing that has the artwork now
+             */
+            variant_id?: string | null;
+            /** Set Code */
+            set_code: string;
+            /** Rarity */
+            rarity: string;
+        };
         /** AssignInput */
         AssignInput: {
             /** Cards */
@@ -4458,6 +4819,13 @@ export interface components {
             entry: components["schemas"]["EntryRefModel"];
             changes: components["schemas"]["EntryChanges"];
             /**
+             * Copies
+             * @description Change only so many copies of the stack; omit for all
+             */
+            copies?: number | null;
+            /** @description They are copies of this printing of the card: a correction, so cost, dates and links of scans stay */
+            printing?: components["schemas"]["PrintingModel"] | null;
+            /**
              * @description discriminator enum property added by openapi-typescript
              * @enum {string}
              */
@@ -4515,6 +4883,8 @@ export interface components {
              * @description Shown in the undo log
              */
             description?: string | null;
+            /** @description Made before the operations. One undo takes back all of it; the storage only if it is empty then */
+            new_storage?: components["schemas"]["StorageCreateRequest"] | null;
         };
         /** BatchResponse */
         BatchResponse: {
@@ -4651,6 +5021,19 @@ export interface components {
             undecided: number;
         };
         /**
+         * CardEditUndo
+         * @description What an edit changed. Send it to ``POST /db/cards/{card_id}/undo`` to take the edit back.
+         */
+        CardEditUndo: {
+            changed: components["schemas"]["CardFieldsUpdate"];
+            before: components["schemas"]["CardFieldsUpdate"];
+            /**
+             * Corrected
+             * @description Those of the fields that had a local edit before
+             */
+            corrected: string[];
+        };
+        /**
          * CardFieldsUpdate
          * @description Card fields to change; only the fields sent are changed.
          */
@@ -4755,6 +5138,32 @@ export interface components {
              */
             prices?: boolean | null;
         };
+        /** CardPictures */
+        CardPictures: {
+            /** Card Id */
+            card_id: number;
+            /**
+             * Catalog
+             * @description Every artwork, the main one first
+             */
+            catalog: components["schemas"]["CatalogPicture"][];
+            /** Real */
+            real: components["schemas"]["RealPicture"][];
+            /** Confirmed */
+            confirmed: components["schemas"]["ConfirmedArtwork"][];
+            /**
+             * Scans
+             * @description Newest first, only those with a certain printing
+             */
+            scans: components["schemas"]["CardScan"][];
+            /** Open Scans */
+            open_scans: number;
+            /**
+             * Deleted Scans
+             * @description Those that can still be brought back
+             */
+            deleted_scans: components["schemas"]["CardScan"][];
+        };
         /** CardPrice */
         CardPrice: {
             /**
@@ -4775,6 +5184,175 @@ export interface components {
              * @enum {string}
              */
             state: "normal" | "medium" | "low" | "none" | "offer_only" | "converted" | "card";
+        };
+        /** CardPurchase */
+        CardPurchase: {
+            /**
+             * Kind
+             * @default card
+             * @enum {string}
+             */
+            kind: "card" | "sealed";
+            /** Card Id */
+            card_id?: number | null;
+            /** Variant Id */
+            variant_id?: string | null;
+            /**
+             * Card Name
+             * @default
+             */
+            card_name: string;
+            /** Set Code */
+            set_code?: string | null;
+            /** Rarity */
+            rarity?: string | null;
+            /** Image Id */
+            image_id?: number | null;
+            /** Product Name */
+            product_name?: string | null;
+            /**
+             * Quantity
+             * @default 1
+             */
+            quantity: number;
+            /**
+             * Unit Price
+             * @default 0
+             */
+            unit_price: number;
+            /** Condition */
+            condition?: string | null;
+            /** Language */
+            language?: string | null;
+            /** First Edition */
+            first_edition?: boolean | null;
+            /** Collection */
+            collection?: string | null;
+            /**
+             * Added To Collection
+             * @default true
+             */
+            added_to_collection: boolean;
+            /** Storage Location */
+            storage_location?: string | null;
+            /** Source Line */
+            source_line?: string | null;
+            /** Order Id */
+            order_id: string;
+            /** Platform */
+            platform: string;
+            /** Seller */
+            seller: string | null;
+            /** External Order Id */
+            external_order_id: string | null;
+            /** Order Date */
+            order_date: string | null;
+            /** Currency */
+            currency: string;
+        };
+        /** CardPurchases */
+        CardPurchases: {
+            /** Purchases */
+            purchases: components["schemas"]["CardPurchase"][];
+            /**
+             * Cost Basis
+             * @description By currency; shipping is not in it
+             */
+            cost_basis: {
+                [key: string]: components["schemas"]["CostBasis"];
+            };
+        };
+        /** CardScan */
+        CardScan: {
+            /** Scan Id */
+            scan_id: string;
+            /** Card Id */
+            card_id: number;
+            /**
+             * State
+             * @description open: its printing is not certain
+             * @enum {string}
+             */
+            state: "assigned" | "open";
+            /** @description null: not known */
+            printing?: components["schemas"]["ScanPrinting"] | null;
+            link?: components["schemas"]["ScanLink"] | null;
+            /**
+             * Link Unclear
+             * @description true: it was linked, but nobody can say any more to which copy it belongs. Offer to choose one
+             * @default false
+             */
+            link_unclear: boolean;
+            /**
+             * Source File
+             * @description Set for a picture of the old scan page. Such a file always stays; deleting only hides it
+             */
+            source_file?: string | null;
+            /**
+             * Sha256
+             * @description Equal for doubles
+             */
+            sha256: string;
+            /** Captured At */
+            captured_at?: string | null;
+            /**
+             * Date From
+             * @description file: only the date of the file is known
+             */
+            date_from?: ("scan" | "file") | null;
+            /**
+             * Quality
+             * @description null: not judged
+             */
+            quality?: ("ok" | "poor") | null;
+            /** Quality Reason */
+            quality_reason?: ("blurry" | "cut_off" | "too_bright") | null;
+            /**
+             * Decided By
+             * @enum {string}
+             */
+            decided_by: "scanner" | "person";
+            /**
+             * Other Name
+             * @description The card the picture seems to show instead
+             */
+            other_name?: string | null;
+            /**
+             * Reasons
+             * @description Why it is open
+             */
+            reasons: string[];
+            /**
+             * Suggestions
+             * @description The best first
+             */
+            suggestions: components["schemas"]["ScanSuggestion"][];
+            /** Deleted At */
+            deleted_at?: string | null;
+            /**
+             * Undo Id
+             * @description `correlation_id` for `POST /card-scans/undo`, in the answer to a change
+             */
+            undo_id?: string | null;
+        };
+        /** CardScanList */
+        CardScanList: {
+            /** Items */
+            items: components["schemas"]["CardScan"][];
+            /** Total */
+            total: number;
+        };
+        /** CardScansUndone */
+        CardScansUndone: {
+            /** Items */
+            items: components["schemas"]["CardScan"][];
+            /** Total */
+            total: number;
+            /**
+             * Left
+             * @description Scans of the same operation that were changed again since, and stay
+             */
+            left: components["schemas"]["ScanLeft"][];
         };
         /** CardSearchHit */
         CardSearchHit: {
@@ -4876,6 +5454,11 @@ export interface components {
              */
             category_sets: string[][];
             /**
+             * Arrow Sets
+             * @description Each combination of link arrows that occurs: Top-Left, Top ...
+             */
+            arrow_sets: string[][];
+            /**
              * Races
              * @description Monster types (Dragon) and spell and trap types (Quick-Play)
              */
@@ -4905,6 +5488,11 @@ export interface components {
             level: (number | null)[];
             /** Link */
             link: (number | null)[];
+            /**
+             * Arrows
+             * @description The combination of link arrows; null without
+             */
+            arrows: (number | null)[];
             /** Scale */
             scale: (number | null)[];
             /**
@@ -4983,6 +5571,31 @@ export interface components {
             review: number;
             /** Announced */
             announced: number;
+        };
+        /** CatalogPicture */
+        CatalogPicture: {
+            /** Picture Id */
+            picture_id: number;
+            /**
+             * Source
+             * @description ygoprodeck, ygoresources, yugipedia, or own for the owner's own file; null: not known
+             */
+            source?: string | null;
+            /**
+             * Page
+             * @description Where it comes from
+             */
+            page?: string | null;
+            /** Credit */
+            credit?: string | null;
+            /**
+             * Photo
+             * @description true: a photo or scan of one printed card, not a neutral picture
+             * @default false
+             */
+            photo: boolean;
+            /** @description The printing on the photo; null: not known, or no photo */
+            shows?: components["schemas"]["ExactPrinting"] | null;
         };
         /** CatalogPrices */
         CatalogPrices: {
@@ -5821,6 +6434,25 @@ export interface components {
             /** Set Code */
             set_code?: string | null;
         };
+        /**
+         * ConfirmedArtwork
+         * @description A printing that shows another artwork than the catalog says.
+         */
+        ConfirmedArtwork: {
+            /** Card Id */
+            card_id: number;
+            /** Set Code */
+            set_code: string;
+            /** Rarity */
+            rarity: string;
+            /** Image Id */
+            image_id?: number | null;
+            /**
+             * Picture Id
+             * @description The picture to show instead of `image_id`
+             */
+            picture_id: number;
+        };
         /** ContentOut */
         ContentOut: {
             /** Slot */
@@ -5908,6 +6540,15 @@ export interface components {
              * @default false
              */
             market_value: boolean;
+        };
+        /** CostBasis */
+        CostBasis: {
+            /** Quantity */
+            quantity: number;
+            /** Cost */
+            cost: number;
+            /** Average */
+            average: number;
         };
         /** CountResponse */
         CountResponse: {
@@ -6754,6 +7395,56 @@ export interface components {
             /** Merge Id */
             merge_id?: string | null;
         };
+        /** EditedCard */
+        EditedCard: {
+            /** Id */
+            id: number;
+            /** Name */
+            name: string;
+            /** Type */
+            type: string;
+            /** Frametype */
+            frameType: string;
+            /** Desc */
+            desc: string;
+            /** Typeline */
+            typeline?: string[] | null;
+            /** Race */
+            race?: string | null;
+            /** Atk */
+            atk?: number | null;
+            /** Def */
+            def?: number | null;
+            /** Level */
+            level?: number | null;
+            /** Scale */
+            scale?: number | null;
+            /** Linkval */
+            linkval?: number | null;
+            /** Linkmarkers */
+            linkmarkers?: string[] | null;
+            /** Attribute */
+            attribute?: string | null;
+            /** Archetype */
+            archetype?: string | null;
+            /**
+             * Card Images
+             * @default []
+             */
+            card_images: components["schemas"]["ApiCardImage"][];
+            /**
+             * Card Sets
+             * @default []
+             */
+            card_sets: components["schemas"]["ApiCardSet"][];
+            /**
+             * Card Prices
+             * @default []
+             */
+            card_prices: components["schemas"]["ApiCardPrice"][];
+            /** @description Missing if nothing was changed */
+            undo?: components["schemas"]["CardEditUndo"] | null;
+        };
         /**
          * EntryChanges
          * @description Fields to change; omitted fields stay as they are (send null to clear a field).
@@ -6785,6 +7476,13 @@ export interface components {
         EntryEditRequest: {
             entry: components["schemas"]["EntryRefModel"];
             changes: components["schemas"]["EntryChanges"];
+            /**
+             * Copies
+             * @description Change only so many copies of the stack; omit for all
+             */
+            copies?: number | null;
+            /** @description They are copies of this printing of the card: a correction, so cost, dates and links of scans stay */
+            printing?: components["schemas"]["PrintingModel"] | null;
         };
         /** EntryMoveRequest */
         EntryMoveRequest: {
@@ -6898,6 +7596,34 @@ export interface components {
             actor: string;
             /** At */
             at: string;
+        };
+        /**
+         * ExactPrinting
+         * @description Everything two printings can differ in. Pictures are shown for a printing only if all of it is the same.
+         */
+        ExactPrinting: {
+            /**
+             * Set Code
+             * @description With the letters of its region
+             */
+            set_code: string;
+            /** Rarity */
+            rarity: string;
+            /**
+             * Language
+             * @description null: not known
+             */
+            language?: string | null;
+            /**
+             * First Edition
+             * @description null: not known
+             */
+            first_edition?: boolean | null;
+            /**
+             * Image Id
+             * @description The artwork; null is the main one
+             */
+            image_id?: number | null;
         };
         /** ExchangeRate */
         ExchangeRate: {
@@ -7139,6 +7865,52 @@ export interface components {
              * @default
              */
             reason: string;
+        };
+        /**
+         * HomeMoney
+         * @description What orders have cost, by currency. Undone imports do not count.
+         */
+        HomeMoney: {
+            /** Orders */
+            orders: number;
+            /** Total */
+            total: {
+                [key: string]: number;
+            };
+            /** This Month */
+            this_month: {
+                [key: string]: number;
+            };
+        };
+        /**
+         * HomeStatus
+         * @description What waits for a decision and what was spent. A part that could not be read is null and named in ``failed``;
+         *     it never looks like nothing.
+         */
+        HomeStatus: {
+            /**
+             * Scans To Check
+             * @description Cards of Review without an answer, scanned and imported
+             */
+            scans_to_check: number | null;
+            /**
+             * Openings
+             * @description Not finished, the one used last first
+             */
+            openings: components["schemas"]["RunningOpening"][] | null;
+            /**
+             * Imports
+             * @description Not saved yet, the newest first
+             */
+            imports: components["schemas"]["WaitingImport"][] | null;
+            /**
+             * Failed Updates
+             * @description Names of sources whose last update failed
+             */
+            failed_updates: string[] | null;
+            money: components["schemas"]["HomeMoney"] | null;
+            /** Failed */
+            failed: ("scans_to_check" | "openings" | "imports" | "failed_updates" | "money")[];
         };
         /** ImageSyncRequest */
         ImageSyncRequest: {
@@ -7597,6 +8369,20 @@ export interface components {
              */
             image_id: number;
         };
+        /** LastChanges */
+        LastChanges: {
+            /** Cards */
+            cards: {
+                [key: string]: number;
+            };
+            /**
+             * Printings
+             * @description By ``variant_id``
+             */
+            printings: {
+                [key: string]: number;
+            };
+        };
         /** LatestPrice */
         LatestPrice: {
             /** Key */
@@ -7970,6 +8756,13 @@ export interface components {
             name: string | null;
             /** Copies */
             copies: number;
+        };
+        /** NeutralPicture */
+        NeutralPicture: {
+            /** Card Id */
+            card_id: number;
+            /** Picture Id */
+            picture_id: number;
         };
         /** NotOwnedOut */
         NotOwnedOut: {
@@ -8750,6 +9543,39 @@ export interface components {
              */
             problem: string | null;
         };
+        /**
+         * PictureOverview
+         * @description What lists need to know about pictures. A printing that is not named has a neutral picture and no scan.
+         */
+        PictureOverview: {
+            /** Real */
+            real: components["schemas"]["RealPicture"][];
+            /** Confirmed */
+            confirmed: components["schemas"]["ConfirmedArtwork"][];
+            /**
+             * Photos
+             * @description Pictures of the catalog that show one printed card. They stand for no other printing, also where the catalog names them as artwork
+             */
+            photos: number[];
+            /**
+             * Neutral
+             * @description Cards whose main picture is such a photo: the picture to show instead for the card and its other printings
+             */
+            neutral: components["schemas"]["NeutralPicture"][];
+            /** Scans */
+            scans: components["schemas"]["ScanCount"][];
+            /**
+             * Open Scans
+             * @description Own scans whose printing is not certain
+             */
+            open_scans: number;
+            /**
+             * Damaged Scans
+             * @description Own scans whose record cannot be read. They are kept, but not shown
+             * @default 0
+             */
+            damaged_scans: number;
+        };
         /** PossibleDeletionsAction */
         PossibleDeletionsAction: {
             /**
@@ -8762,6 +9588,39 @@ export interface components {
              * @description Report row ids (`v:<card>:<variant>` or `c:<card>`); omit for every eligible row
              */
             ids?: string[] | null;
+        };
+        /** PreconstructedCard */
+        PreconstructedCard: {
+            /** Set Code */
+            set_code: string;
+            /** Name */
+            name: string;
+            /** Rarity */
+            rarity: string;
+            /** Quantity */
+            quantity: number;
+        };
+        /** PreconstructedDeck */
+        PreconstructedDeck: {
+            /** Title */
+            title: string;
+            /**
+             * Kind
+             * @enum {string}
+             */
+            kind: "structure" | "starter" | "other";
+        };
+        /** PreconstructedDecks */
+        PreconstructedDecks: {
+            /** Decks */
+            decks: components["schemas"]["PreconstructedDeck"][];
+        };
+        /** PreconstructedList */
+        PreconstructedList: {
+            /** Title */
+            title: string;
+            /** Cards */
+            cards: components["schemas"]["PreconstructedCard"][];
         };
         /**
          * Preferences
@@ -8780,6 +9639,7 @@ export interface components {
             owned_from?: ("open" | "all" | "none") | null;
             cards?: components["schemas"]["CardListChoices"];
             decks?: components["schemas"]["DeckChoices"];
+            sets?: components["schemas"]["SetListChoices"];
             /**
              * Recent Storages
              * @description Where cards were moved last, the newest first
@@ -8787,6 +9647,11 @@ export interface components {
             recent_storages?: string[] | null;
             /** @description What new copies start with */
             new_copies?: components["schemas"]["CopyChoices"];
+            /**
+             * Guest
+             * @description Whether the Cardmadillo of the logo comes by now and then; unset counts as yes
+             */
+            guest?: boolean | null;
         };
         /** PrefixRename */
         PrefixRename: {
@@ -9108,6 +9973,15 @@ export interface components {
         PrintingList: {
             /** Printings */
             printings: components["schemas"]["Printing"][];
+        };
+        /** PrintingModel */
+        PrintingModel: {
+            /** Set Code */
+            set_code: string;
+            /** Rarity */
+            rarity: string;
+            /** Image Id */
+            image_id?: number | null;
         };
         /** PrintingPrices */
         PrintingPrices: {
@@ -9517,6 +10391,38 @@ export interface components {
              * @description Other spellings of the same rarity; case never matters
              */
             aliases: string[];
+        };
+        /**
+         * RealPicture
+         * @description A photo or scan of exactly this printing, from the catalog. Foil may show.
+         */
+        RealPicture: {
+            /**
+             * Set Code
+             * @description With the letters of its region
+             */
+            set_code: string;
+            /** Rarity */
+            rarity: string;
+            /**
+             * Language
+             * @description null: not known
+             */
+            language?: string | null;
+            /**
+             * First Edition
+             * @description null: not known
+             */
+            first_edition?: boolean | null;
+            /**
+             * Image Id
+             * @description The artwork; null is the main one
+             */
+            image_id?: number | null;
+            /** Card Id */
+            card_id: number;
+            /** Picture Id */
+            picture_id: number;
         };
         /** ReceiveInput */
         ReceiveInput: {
@@ -10387,6 +11293,23 @@ export interface components {
             /** Queued */
             queued: string[];
         };
+        /** RunningOpening */
+        RunningOpening: {
+            /** Id */
+            id: string;
+            /** Name */
+            name: string;
+            /**
+             * Pack
+             * @description Where the next card goes; null: every pack is full, or it has none
+             */
+            pack?: number | null;
+            /**
+             * Packs Closed
+             * @description null: not known
+             */
+            packs_closed?: number | null;
+        };
         /**
          * SavesOut
          * @description What saving would do, exactly. ``copies`` is the number for the button.
@@ -10516,6 +11439,125 @@ export interface components {
              */
             already_committed: boolean;
         };
+        /** ScanCount */
+        ScanCount: {
+            /**
+             * Set Code
+             * @description With the letters of its region
+             */
+            set_code: string;
+            /** Rarity */
+            rarity: string;
+            /**
+             * Language
+             * @description null: not known
+             */
+            language?: string | null;
+            /**
+             * First Edition
+             * @description null: not known
+             */
+            first_edition?: boolean | null;
+            /**
+             * Image Id
+             * @description The artwork; null is the main one
+             */
+            image_id?: number | null;
+            /** Card Id */
+            card_id: number;
+            /** Scans */
+            scans: number;
+            /**
+             * Poor
+             * @description How many of them are hard to read
+             */
+            poor: number;
+            /**
+             * Scan Id
+             * @description The one to show: the newest that is easy to read, else the newest
+             */
+            scan_id: string;
+        };
+        /** ScanLeft */
+        ScanLeft: {
+            /** Scan Id */
+            scan_id: string;
+            /** Reason */
+            reason: string;
+        };
+        /**
+         * ScanLink
+         * @description The copy a scan belongs to.
+         */
+        ScanLink: {
+            /**
+             * File
+             * @description Collection file
+             */
+            file: string;
+            /**
+             * Key
+             * @description `key` of the stack in the compact collection
+             */
+            key: string;
+            /**
+             * Gone At
+             * @description Set: these copies were sold or removed
+             */
+            gone_at?: string | null;
+        };
+        /**
+         * ScanLinkRequest
+         * @description `file: null`: the scan belongs to no copy.
+         */
+        ScanLinkRequest: {
+            /** File */
+            file: string | null;
+            /** Key */
+            key?: string | null;
+            /**
+             * Other Printing
+             * @description true: the scan gets the printing of the copy, also if it had another
+             * @default false
+             */
+            other_printing: boolean;
+        };
+        /** ScanPrinting */
+        ScanPrinting: {
+            /**
+             * Set Code
+             * @description With the letters of its region
+             */
+            set_code: string;
+            /** Rarity */
+            rarity: string;
+            /**
+             * Language
+             * @description null: not known
+             */
+            language?: string | null;
+            /**
+             * First Edition
+             * @description null: not known
+             */
+            first_edition?: boolean | null;
+            /**
+             * Image Id
+             * @description The artwork; null is the main one
+             */
+            image_id?: number | null;
+            /** Variant Id */
+            variant_id?: string | null;
+        };
+        /**
+         * ScanPrintingRequest
+         * @description `printing: null`: not known.
+         */
+        ScanPrintingRequest: {
+            /** Card Id */
+            card_id: number;
+            printing: components["schemas"]["ScanPrinting"] | null;
+        };
         /** ScanSavedOut */
         ScanSavedOut: {
             /** Operation Id */
@@ -10536,6 +11578,19 @@ export interface components {
             /** Openings */
             openings: components["schemas"]["OpeningOut"][];
         };
+        /** ScanSuggestion */
+        ScanSuggestion: {
+            /** Variant Id */
+            variant_id?: string | null;
+            /** Set Code */
+            set_code: string;
+            /** Rarity */
+            rarity: string;
+            /** Image Id */
+            image_id?: number | null;
+            /** Owned */
+            owned: boolean;
+        };
         /** ScanTargetInput */
         ScanTargetInput: {
             /** Opening Id */
@@ -10545,6 +11600,11 @@ export interface components {
         ScanTargetOut: {
             /** Opening Id */
             opening_id: string | null;
+        };
+        /** ScanUndoRequest */
+        ScanUndoRequest: {
+            /** Correlation Id */
+            correlation_id: string;
         };
         /** ScannedCard */
         ScannedCard: {
@@ -10722,6 +11782,19 @@ export interface components {
             };
             /** Cards */
             cards: unknown[];
+        };
+        /** SetListChoices */
+        SetListChoices: {
+            /**
+             * Size
+             * @description How large the covers are
+             */
+            size?: ("large" | "small") | null;
+            /**
+             * Sort
+             * @description Name of the order, with a minus for descending
+             */
+            sort?: string | null;
         };
         /** SettingsResponse */
         SettingsResponse: {
@@ -11056,6 +12129,13 @@ export interface components {
             cols?: number | null;
             /** Dividers */
             dividers?: string[] | null;
+            /**
+             * Renamed Dividers
+             * @description Old to new names of dividers whose cards go along; null takes the cards out of the divider
+             */
+            renamed_dividers?: {
+                [key: string]: string | null;
+            };
             /**
              * Image Path
              * @description File name of an uploaded image; null removes it
@@ -11781,6 +12861,17 @@ export interface components {
                 [key: string]: string;
             };
         };
+        /** WaitingImport */
+        WaitingImport: {
+            /** Id */
+            id: string;
+            /** Filename */
+            filename?: string | null;
+            /** Kind */
+            kind: string;
+            /** Rows */
+            rows: number;
+        };
         /** WhoAmIResponse */
         WhoAmIResponse: {
             /** Kind */
@@ -11928,6 +13019,84 @@ export interface components {
 }
 export type $defs = Record<string, never>;
 export interface operations {
+    list_preconstructed_decks_api_v1_add_decks_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PreconstructedDecks"];
+                };
+            };
+            /** @description The request was refused */
+            "4XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description The server failed */
+            "5XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
+    list_preconstructed_cards_api_v1_add_decks_cards_get: {
+        parameters: {
+            query: {
+                title: string;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PreconstructedList"];
+                };
+            };
+            /** @description The request was refused */
+            "4XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description The server failed */
+            "5XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
     get_manifest_api_v1_app_manifest_get: {
         parameters: {
             query?: never;
@@ -13168,6 +14337,53 @@ export interface operations {
             };
         };
     };
+    undo_card_edit_api_v1_db_cards__card_id__undo_post: {
+        parameters: {
+            query?: {
+                /** @description Card database language */
+                language?: string;
+            };
+            header?: never;
+            path: {
+                card_id: number;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["CardEditUndo"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiCard"];
+                };
+            };
+            /** @description The request was refused */
+            "4XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description The server failed */
+            "5XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
     get_database_card_api_v1_db_cards__card_id__get: {
         parameters: {
             query?: never;
@@ -13275,7 +14491,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["ApiCard"];
+                    "application/json": components["schemas"]["EditedCard"];
                 };
             };
             /** @description The request was refused */
@@ -14467,6 +15683,49 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["Collection"] | components["schemas"]["CollectionChange"];
+                };
+            };
+            /** @description The request was refused */
+            "4XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description The server failed */
+            "5XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
+    last_changes_api_v1_collections__filename__last_changes_get: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description `ETag` of the collection you last saw. A change is refused with 412 if the collection was changed since. */
+                "if-match"?: string | null;
+            };
+            path: {
+                filename: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["LastChanges"];
                 };
             };
             /** @description The request was refused */
@@ -15941,6 +17200,86 @@ export interface operations {
                     "application/json": {
                         [key: string]: unknown;
                     };
+                };
+            };
+            /** @description The request was refused */
+            "4XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description The server failed */
+            "5XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
+    home_status_api_v1_home_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HomeStatus"];
+                };
+            };
+            /** @description The request was refused */
+            "4XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description The server failed */
+            "5XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
+    added_copies_api_v1_collections__filename__added_get: {
+        parameters: {
+            query?: {
+                days?: number;
+            };
+            header?: never;
+            path: {
+                filename: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AddedCopies"];
                 };
             };
             /** @description The request was refused */
@@ -18700,6 +20039,511 @@ export interface operations {
             };
         };
     };
+    get_picture_overview_api_v1_card_pictures_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PictureOverview"];
+                };
+            };
+            /** @description The request was refused */
+            "4XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description The server failed */
+            "5XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
+    get_card_pictures_api_v1_card_pictures__card_id__get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                card_id: number;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CardPictures"];
+                };
+            };
+            /** @description The request was refused */
+            "4XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description The server failed */
+            "5XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
+    list_card_scans_api_v1_card_scans_get: {
+        parameters: {
+            query?: {
+                card_id?: number | null;
+                state?: ("assigned" | "open") | null;
+                set_code?: string | null;
+                rarity?: string | null;
+                language?: string | null;
+                first_edition?: boolean | null;
+                image_id?: number | null;
+                file?: string | null;
+                key?: string | null;
+                unclear?: boolean | null;
+                deleted?: boolean;
+                limit?: number;
+                offset?: number;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CardScanList"];
+                };
+            };
+            /** @description The request was refused */
+            "4XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description The server failed */
+            "5XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
+    add_card_scan_api_v1_card_scans_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "multipart/form-data": {
+                    /** Format: binary */
+                    picture: string;
+                    card_id: number;
+                    /** @description JSON of ScanPrinting. Without it the printing of the copy is taken */
+                    printing?: string;
+                    /** @description JSON {file, key}: the copy it belongs to */
+                    link?: string;
+                    /** @description UTC, for example 2026-12-01T10:00:00Z */
+                    captured_at?: string;
+                    /** @description ok or poor */
+                    quality?: string;
+                    /** @description blurry, cut_off or too_bright */
+                    quality_reason?: string;
+                    /** @description 32 hex characters. The same one again adds nothing */
+                    scan_id?: string;
+                };
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CardScan"];
+                };
+            };
+            /** @description The request was refused */
+            "4XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description The server failed */
+            "5XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
+    get_card_scan_picture_api_v1_card_scans__scan_id__picture_get: {
+        parameters: {
+            query?: {
+                size?: "small" | "full";
+                download?: boolean;
+            };
+            header?: never;
+            path: {
+                scan_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "image/jpeg": unknown;
+                    "image/png": unknown;
+                    "image/webp": unknown;
+                };
+            };
+            /** @description The request was refused */
+            "4XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description The server failed */
+            "5XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
+    set_scan_printing_api_v1_card_scans__scan_id__printing_put: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                scan_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ScanPrintingRequest"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CardScan"];
+                };
+            };
+            /** @description The request was refused */
+            "4XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description The server failed */
+            "5XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
+    set_scan_link_api_v1_card_scans__scan_id__link_put: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                scan_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ScanLinkRequest"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CardScan"];
+                };
+            };
+            /** @description The request was refused */
+            "4XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description The server failed */
+            "5XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
+    delete_card_scan_api_v1_card_scans__scan_id__delete: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                scan_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CardScan"];
+                };
+            };
+            /** @description The request was refused */
+            "4XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description The server failed */
+            "5XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
+    bring_back_card_scan_api_v1_card_scans__scan_id__bring_back_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                scan_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CardScan"];
+                };
+            };
+            /** @description The request was refused */
+            "4XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description The server failed */
+            "5XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
+    undo_scan_changes_api_v1_card_scans_undo_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ScanUndoRequest"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CardScansUndone"];
+                };
+            };
+            /** @description The request was refused */
+            "4XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description The server failed */
+            "5XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
+    add_artwork_api_v1_db_cards__card_id__artworks_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                card_id: number;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "multipart/form-data": {
+                    /** @description The printing it belongs to */
+                    variant_id: string;
+                    /**
+                     * Format: binary
+                     * @description The picture; or `link`
+                     */
+                    file?: string;
+                    /** @description Address of the picture on the internet */
+                    link?: string;
+                    /**
+                     * Format: binary
+                     * @description Another one for the large view
+                     */
+                    large_file?: string;
+                    large_link?: string;
+                    /** @description true: this printing gets the artwork. Otherwise it becomes a printing of its own, with the same code and rarity */
+                    replace?: boolean;
+                };
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ArtworkAdded"];
+                };
+            };
+            /** @description The request was refused */
+            "4XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description The server failed */
+            "5XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
     add_price_point_api_v1_prices_points_post: {
         parameters: {
             query?: never;
@@ -19095,9 +20939,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": {
-                        [key: string]: unknown;
-                    };
+                    "application/json": components["schemas"]["CardPurchases"];
                 };
             };
             /** @description The request was refused */

@@ -62,6 +62,8 @@ export interface Library {
     foldedArchetype: string[];
     level: (number | null)[];
     link: (number | null)[];
+    /** The link arrows: `Top-Left`, `Top` ... */
+    arrows: readonly (readonly string[])[];
     scale: (number | null)[];
     /** -1 is a question mark on the card. */
     attack: (number | null)[];
@@ -69,6 +71,8 @@ export interface Library {
     images: number[][];
   };
   printings: {
+    /** So many are in the catalog. Those after them only have copies in the collection. */
+    listed: number;
     card: Int32Array;
     set: Int32Array;
     rarity: Int32Array;
@@ -233,6 +237,7 @@ function catalogPart({ cards, printings, vocabulary }: Pick<Sources, "cards" | "
       foldedArchetype: archetype.map((name) => (name ? fold(name) : "")),
       level: cards.level,
       link: cards.link,
+      arrows: cards.arrows.map((set) => (set === null ? NO_ARROWS : cards.arrow_sets[set]!)),
       scale: cards.scale,
       attack: cards.attack,
       defense: cards.defense,
@@ -240,6 +245,8 @@ function catalogPart({ cards, printings, vocabulary }: Pick<Sources, "cards" | "
     },
   };
 }
+
+const NO_ARROWS: readonly string[] = [];
 
 let lastPart: { cards: unknown; printings: unknown; vocabulary: unknown; part: CatalogPart } | undefined;
 
@@ -331,6 +338,7 @@ export function buildLibrary(sources: Sources): Library {
     languages,
     cards: extraCards.length > 0 ? withExtraCards(part.cards, extraCards) : part.cards,
     printings: {
+      listed: printings.card.length,
       card: cardColumn,
       set: Int32Array.from([...printings.set, ...extra.set]),
       rarity: Int32Array.from([...part.rarityOf, ...extra.rarity]),
@@ -378,6 +386,7 @@ function withExtraCards(cards: Library["cards"], extra: { id: number; name: stri
     foldedArchetype: [...cards.foldedArchetype, ...extra.map(() => "")],
     level: [...cards.level, ...none],
     link: [...cards.link, ...none],
+    arrows: [...cards.arrows, ...extra.map(() => NO_ARROWS)],
     scale: [...cards.scale, ...none],
     attack: [...cards.attack, ...none],
     defense: [...cards.defense, ...none],

@@ -28,3 +28,5 @@
 .row .place-of b { display: inline; color: var(--act); font-weight: 600; }
 .row small > .marks, .row small > .place-of { margin-left: 8px; }
 .row small > :is(.marks, .place-of):first-child { margin-left: 0; }
+.place-of a { position: relative; z-index: 1; color: inherit; } /* above the link of the whole row */
+@media (hover: hover) { .place-of a:hover { color: var(--act); } }

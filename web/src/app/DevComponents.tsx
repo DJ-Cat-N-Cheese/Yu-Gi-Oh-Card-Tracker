@@ -154,7 +154,11 @@ function Basics() {
         <JobStatus job={{ ...JOB, state: "running", step: "Card list DE" }} />
         <JobStatus job={{ ...JOB, state: "done" }} results={({ downloaded }) => [`${downloaded} pictures`]} />
         <JobStatus job={{ ...JOB, state: "failed", error: "The disk is full" }} />
-        <Empty title="No cards yet" action={<Button look="main">Add cards</Button>}>Scan them, import a list or add them by hand.</Empty>
+        {/* The four kinds: nothing yet, nothing matches, all done, failed. */}
+        <Empty icon="cards" title="No cards yet" action={<Button look="main">Add cards</Button>}>Scan them, import a list or add them by hand.</Empty>
+        <Empty icon="search" title="No card matches" action={<Button look="main">Clear filters</Button>} />
+        <Empty icon="check" title="Nothing to review" action={<Button look="main">Scan more</Button>} />
+        <Empty icon="warning" title="Your cards could not be loaded" action={<Button look="main">Try again</Button>}>Nothing is lost.</Empty>
         <Fold title="Details">Only shown when wanted.</Fold>
       </Section>
       <Section title="A form that is checked">

@@ -157,7 +157,7 @@ def test_batch_is_all_or_nothing_and_one_correlated_change(client, env):
     before = env.pm.load_collection("main.json").model_dump()
     bad = [ops[0], {"op": "remove", "entry": {"card_id": 99, "set_code": "X", "rarity": "Y"}}]
     r = client.post("/api/v1/collections/main.json/batch", json={"operations": bad})
-    assert r.status_code == 404 and r.json()["detail"].startswith("Operation 1 (remove)")
+    assert r.status_code == 404 and "operations" not in r.json()["detail"] and r.json()["detail"].startswith("Card 99 (X): ")
     assert env.pm.load_collection("main.json").model_dump() == before
     r = client.post("/api/v1/collections/main.json/batch", json={"operations": [
         {"op": "add", "card_id": 404, "set_code": "X", "rarity": "Y", "quantity": 1}]})
@@ -175,7 +175,7 @@ def test_adds_need_an_existing_storage_location(client, env):
     assert r.status_code == 422 and "'Shoebox'" in r.json()["detail"]
     for op in ("add", "set"):
         r = client.post("/api/v1/collections/main.json/batch", json={"operations": [{"op": op, **body}]})
-        assert r.status_code == 422 and "Operation 0 (" in r.json()["detail"] and "'Shoebox'" in r.json()["detail"]
+        assert r.status_code == 422 and " (LOB-001, Shoebox): " in r.json()["detail"] and "'Shoebox'" in r.json()["detail"]
     assert _entries(env) == []
     _add(client, qty=1, storage="Box B")
     _add(client, qty=1, storage=None)  # unassigned is fine

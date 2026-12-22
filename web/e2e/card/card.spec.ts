@@ -1,0 +1,371 @@
+import { expect, type Page, test } from "@playwright/test";
+
+import { change, expectAccessible, expectNoSidewaysScroll, isPhone, openSignedIn, ownCollection } from "../app/helpers";
+import { addScan, CARD, printingsOf, type TestPrinting } from "./helpers";
+
+const [BLUE, GREEN, RED] = ["#33a", "#3a3", "#a33"];
+const strip = (page: Page, of: "card" | "printing") => page.getByRole("group", { name: `Pictures of this ${of}` }).getByRole("button");
+const copies = (page: Page) => page.getByRole("list", { name: "My copies" });
+const done = (page: Page, text: string | RegExp) => expect(page.getByText(text).first()).toBeVisible();
+const at = ({ set_code: code, rarity }: TestPrinting) => `/cards/${CARD}?${new URLSearchParams({ code, rarity })}`;
+const big = (page: Page) => page.locator(".card-gallery-big img");
+const more = async (page: Page, entry: string) => {
+  await page.locator("main").getByRole("button", { name: "More", exact: true }).click();
+  await page.getByRole("menuitem", { name: entry }).click();
+};
+
+interface DeckLine {
+  display_name: string;
+  filename: string;
+}
+
+/** Two English copies in a binder, a German one of the same line, and one of another printing, each with a scan. */
+async function start(page: Page): Promise<{ first: TestPrinting; german: TestPrinting; second: TestPrinting }> {
+  await openSignedIn(page, "/");
+  const [first, second] = (await printingsOf(page, CARD)) as [TestPrinting, TestPrinting];
+  const german = { ...first, set_code: first.set_code.replace("-EN", "-DE") };
+  await ownCollection(page, "Card", [
+    { card_id: CARD, ...first, language: "EN", storage_location: "Blue Binder", quantity: 2 },
+    { card_id: CARD, ...german, language: "DE", condition: "Played" },
+    { card_id: CARD, ...second, language: "EN" },
+  ], ["Blue Binder", "Red Binder"]);
+  return { first, german, second };
+}
+
+test("the catalog picture opens, never an own scan, and all scans of the card are there", async ({ page }) => {
+  const { first, german } = await start(page);
+  const scans = [await addScan(page, { card_id: CARD, ...first, colour: RED! }), await addScan(page, { card_id: CARD, ...german, language: "DE", colour: GREEN!, quality: "poor", quality_reason: "blurry" })];
+  await page.goto(`/cards/${CARD}`);
+  await expect(strip(page, "card").first()).toHaveAccessibleName("Catalog picture");
+  await expect(strip(page, "card").first()).toHaveAttribute("aria-pressed", "true");
+  await expect(big(page)).toHaveAttribute("src", /\/media\/cards\//);
+  for (const scan of scans) await expect(page.locator(`.card-gallery-strip img[src*="${scan}"]`)).toHaveCount(1);
+  await page.locator(`.card-gallery-strip button:has(img[src*="${scans[1]}"])`).click();
+  await expect(big(page)).toHaveAttribute("src", new RegExp(scans[1]!));
+  await expect(page.getByRole("figure").first()).toContainText("Blurry");
+  await expectNoSidewaysScroll(page);
+  await expectAccessible(page);
+});
+
+test("the view of a printing shows scans of exactly this printing", async ({ page }) => {
+  const { first, german, second } = await start(page);
+  const own = await addScan(page, { card_id: CARD, ...first, colour: RED! });
+  const others = [await addScan(page, { card_id: CARD, ...german, language: "DE", colour: GREEN! }), await addScan(page, { card_id: CARD, ...second, colour: BLUE! })];
+  await page.goto(at(first));
+  await expect(page.locator(`.card-gallery-strip img[src*="${own}"]`)).toHaveCount(1);
+  await expect(big(page)).toHaveAttribute("src", /\/media\/cards\//);
+  for (const other of others) await expect(page.locator(`img[src*="${other}"]`)).toHaveCount(0);
+  // The German copy is another printing, although the catalog lists both as one.
+  await copies(page).getByRole("button", { name: german.set_code }).first().click();
+  await expect(page.locator(`.card-gallery-strip img[src*="${others[0]}"]`)).toHaveCount(1);
+  await expect(page.locator(`img[src*="${own}"]`)).toHaveCount(0);
+  await page.getByRole("button", { name: "Show all printings" }).click();
+  for (const scan of [own, ...others]) await expect(page.locator(`.card-gallery-strip img[src*="${scan}"]`)).toHaveCount(1);
+});
+
+test("a scan can be compared, moved to another copy, deleted and brought back", async ({ page }) => {
+  const { first, second } = await start(page);
+  const scan = await addScan(page, { card_id: CARD, ...first, colour: RED! });
+  await page.goto(at(first));
+  await page.locator(`.card-gallery-strip button:has(img[src*="${scan}"])`).click();
+  await page.getByRole("button", { name: "Enlarge" }).last().click();
+  const viewer = page.getByRole("dialog").filter({ has: page.locator(".card-viewer") });
+  await expect(viewer.locator(".card-viewer-two img")).toHaveCount(2);
+  await expectAccessible(page, "[role=dialog]");
+  await viewer.getByRole("button", { name: "Other copy" }).click();
+  await viewer.getByText(second.set_code).click();
+  await viewer.getByRole("button", { name: "Move the scan" }).click();
+  await done(page, /^Scan moved to/);
+  await page.getByRole("button", { name: "Undo", exact: true }).click();
+  await done(page, "Undone");
+  await expect(page.locator(`.card-gallery-strip img[src*="${scan}"]`).first()).toBeAttached();
+  await page.keyboard.press("Escape");
+  await expect(page.locator(".card-viewer")).toHaveCount(0);
+  await page.locator(`main .card-gallery-strip button:has(img[src*="${scan}"])`).click();
+  await page.getByRole("button", { name: "Enlarge" }).last().click();
+  await viewer.getByRole("button", { name: "Delete" }).click();
+  await done(page, /^Scan deleted/);
+  await expect(page.locator(`img[src*="${scan}"]`)).toHaveCount(0);
+  await page.keyboard.press("Escape");
+  await expect(viewer).toHaveCount(0);
+  await more(page, "Deleted scans");
+  await page.getByRole("dialog").getByRole("button", { name: /Bring .*back|back/i }).first().click();
+  await done(page, "Scan is back");
+});
+
+test("copies are edited in place, with one Undo", async ({ page }) => {
+  const { first } = await start(page);
+  await page.goto(`/cards/${CARD}`);
+  const row = copies(page).getByRole("listitem").filter({ hasText: first.set_code }).first();
+  await expect(row).toContainText("Blue Binder");
+  await row.getByRole("button", { name: /^Edit / }).click();
+  const form = page.getByRole("dialog", { name: "Edit copy" });
+  await form.getByLabel("Storage").selectOption("Red Binder");
+  await form.getByLabel("Condition").selectOption("Good");
+  await expectAccessible(page, "[role=dialog]");
+  await form.getByRole("button", { name: "Save copy" }).click();
+  await done(page, "Moved 2 copies to Red Binder");
+  await expect(copies(page)).toContainText("Red Binder");
+  await expect(copies(page)).toContainText("GD");
+  await page.getByRole("button", { name: "Undo", exact: true }).click();
+  await expect(copies(page)).toContainText("Blue Binder");
+  await expect(copies(page)).not.toContainText("Red Binder");
+});
+
+test("another printing for a copy takes its scan along, and Undo brings both back", async ({ page }) => {
+  const { first, second } = await start(page);
+  const scan = await addScan(page, { card_id: CARD, ...first, colour: RED! });
+  type Scan = { scan_id: string; printing: { set_code: string }; link: { file: string; key: string } | null };
+  const seen = async () => ((await (await page.request.get(`/api/v1/card-scans?card_id=${CARD}`)).json()) as { items: Scan[] }).items.find((one) => one.scan_id === scan)!;
+  const { collection: file } = (await page.evaluate(async () => (await fetch("/api/v1/preferences")).json())) as { collection: string };
+  const stacks = ((await (await page.request.get(`/api/v1/collections/${encodeURIComponent(file)}/compact`)).json()) as { entries: { variant_id: string[]; set_code: string[] } }).entries;
+  const key = `${CARD}|${stacks.variant_id[stacks.set_code.indexOf(first.set_code)]}|Near Mint|EN|unl|Blue Binder|`;
+  await change(page, "PUT", `/card-scans/${scan}/link`, { file, key });
+  const paid = async () => {
+    const { entries } = (await (await page.request.get(`/api/v1/collections/${encodeURIComponent(file)}/compact`)).json()) as { entries: { set_code: string[]; bought: (string | null)[]; paid_cents: (number | null)[]; added: (string | null)[] } };
+    const row = entries.bought.indexOf("2025-03-04");
+    return [entries.set_code[row], entries.paid_cents[row], entries.added[row]];
+  };
+  await change(page, "PATCH", `/collections/${encodeURIComponent(file)}/entries`, {
+    entry: { card_id: CARD, ...first, language: "EN", condition: "Near Mint", first_edition: false, storage_location: "Blue Binder" }, changes: { purchase_price: 2.5, purchase_date: "2025-03-04" },
+  });
+  const added = (await paid())[2];
+  await page.goto(`/cards/${CARD}`);
+  await copies(page).getByRole("listitem").filter({ hasText: "Blue Binder" }).getByRole("button", { name: /^Edit / }).click();
+  const form = page.getByRole("dialog", { name: "Edit copy" });
+  const other = form.getByLabel("Printing").locator("option").filter({ hasText: second.set_code });
+  await form.getByLabel("Printing").selectOption({ label: (await other.first().textContent())! });
+  await form.getByRole("button", { name: "Save copy" }).click();
+  await done(page, "2 copies changed");
+  await expect.poll(async () => (await seen()).printing.set_code).toBe(second.set_code);
+  expect((await seen()).link!.key).not.toBe(key);
+  expect((await seen()).link!.key).toContain("Blue Binder");
+  expect(await paid()).toEqual([second.set_code, 250, added]);
+  await page.getByRole("button", { name: "Undo", exact: true }).click();
+  await expect.poll(async () => (await seen()).printing.set_code).toBe(first.set_code);
+  expect((await seen()).link!.key).toBe(key);
+  expect(await paid()).toEqual([first.set_code, 250, added]);
+});
+
+test("a copy that becomes equal to another one is counted together only if that was chosen", async ({ page }) => {
+  await openSignedIn(page, "/");
+  const [first] = (await printingsOf(page, CARD)) as [TestPrinting];
+  const copy = { card_id: CARD, ...first, language: "EN", condition: "Near Mint" };
+  await ownCollection(page, "Equal", [{ ...copy, storage_location: "Blue", quantity: 2 }, { ...copy, storage_location: "Red" }], ["Blue", "Red"]);
+  await page.goto(`/cards/${CARD}`);
+  const rows = copies(page).getByRole("listitem");
+  await rows.filter({ hasText: "Blue" }).getByRole("button", { name: /^Edit / }).click();
+  await page.getByRole("dialog").getByLabel("Storage").selectOption("Red");
+  await page.getByRole("dialog").getByRole("button", { name: "Save copy" }).click();
+  const question = page.getByRole("dialog", { name: "You already have this copy" });
+  await expect(question).toContainText("3 copies in one line");
+  await expectAccessible(page, "[role=dialog]");
+  await expect(page.locator(".card-copies li")).toHaveCount(2); // nothing is saved yet
+  await question.getByRole("button", { name: "Count together" }).click();
+  await expect(rows).toHaveCount(1);
+  await expect(rows.getByRole("textbox").or(rows.getByRole("spinbutton"))).toHaveValue("3");
+  await page.getByRole("button", { name: "Undo", exact: true }).click();
+  await expect(rows).toHaveCount(2);
+});
+
+test("copies go into the chosen part of a deck, three at most", async ({ page }) => {
+  await start(page);
+  const name = `Deck ${test.info().project.name} ${Date.now()}`;
+  await change(page, "POST", "/decks", { name, main: [CARD] });
+  await page.goto(`/cards/${CARD}`);
+  await page.getByRole("button", { name: "Add to deck" }).click();
+  const form = page.getByRole("dialog", { name: "Add to deck" });
+  await form.getByLabel("Deck").selectOption({ label: name });
+  await expect(form).toContainText("1 already in the deck");
+  await form.getByRole("radio", { name: /Side/ }).check({ force: true });
+  await form.getByRole("button", { name: "One more" }).click();
+  await expect(form.getByRole("button", { name: "One more" })).toBeDisabled();
+  await form.getByRole("button", { name: "Add 2" }).click();
+  await done(page, `added to ${name}`);
+  const decks = (await (await page.request.get("/api/v1/decks")).json()) as DeckLine[];
+  const { filename } = decks.find((deck) => deck.display_name === name)!;
+  const deck = (await (await page.request.get(`/api/v1/decks/${encodeURIComponent(filename)}`)).json()) as { main: number[]; side: number[] };
+  expect([deck.main.length, deck.side.length]).toEqual([1, 2]);
+});
+
+test("a wrong printing is corrected without losing the scan or what the copy cost", async ({ page }) => {
+  await openSignedIn(page, "/");
+  const [first, second] = (await printingsOf(page, CARD)) as [TestPrinting, TestPrinting];
+  const file = await ownCollection(page, "Wrong", [{ card_id: CARD, ...first, language: "EN" }]);
+  const path = `/collections/${encodeURIComponent(file)}`;
+  interface Stored { cards: { variants: { variant_id: string; set_code: string; entries: { purchase_price: number; purchase_date: string }[] }[] }[] }
+  const stored = async () => ((await (await page.request.get(`/api/v1${path}`)).json()) as Stored).cards[0]!.variants[0]!;
+  const { variant_id: variant } = await stored();
+  await change(page, "PATCH", `${path}/entries`, { entry: { card_id: CARD, variant_id: variant, language: "EN" }, changes: { purchase_price: 7.5, purchase_date: "2026-03-04" } });
+  const scan = await addScan(page, { card_id: CARD, ...first, colour: RED! });
+  await change(page, "PUT", `/card-scans/${scan}/link`, { file, key: `${CARD}|${variant}|Near Mint|EN|unl||` });
+  await page.goto(`/cards/${CARD}`);
+  await copies(page).getByRole("button", { name: /^Edit / }).click();
+  const form = page.getByRole("dialog", { name: "Edit copy" });
+  await form.getByLabel("Printing").selectOption({ label: await form.getByLabel("Printing").getByRole("option", { name: second.set_code }).first().innerText() });
+  await form.getByRole("button", { name: "Save copy" }).click();
+  await expect(copies(page)).toContainText(second.set_code);
+  expect(await stored()).toMatchObject({ set_code: second.set_code, entries: [{ purchase_price: 7.5, purchase_date: "2026-03-04" }] });
+  await copies(page).getByRole("button", { name: second.set_code }).first().click();
+  await expect(page.locator(`.card-gallery-strip img[src*="${scan}"]`)).toHaveCount(1);
+});
+
+test("on a phone name, printing and price are there without scrolling, and compared pictures use the width", async ({ page }) => {
+  test.skip(!isPhone(page), "a phone");
+  const { first } = await start(page);
+  const scan = await addScan(page, { card_id: CARD, ...first, colour: RED! });
+  await page.goto(at(first));
+  await expect(page.locator(`.card-gallery-strip img[src*="${scan}"]`)).toHaveCount(1);
+  const above = (await page.getByRole("navigation", { name: "Main" }).last().boundingBox())!.y;
+  for (const part of [page.getByRole("heading", { level: 1 }), page.locator(".card-gallery-price")]) {
+    const box = (await part.boundingBox())!;
+    expect(box.y + box.height).toBeLessThan(above);
+  }
+  await expect(page.locator(".card-gallery-price")).toContainText(first.set_code);
+  await page.locator(`.card-gallery-strip button:has(img[src*="${scan}"])`).click();
+  await page.getByRole("button", { name: "Enlarge" }).last().click();
+  for (const picture of await page.locator(".card-viewer-two .card-zoom-window").all()) expect((await picture.boundingBox())!.width).toBeGreaterThan(page.viewportSize()!.width * 0.42);
+  await expect(page.getByRole("button", { name: "Larger" })).toHaveCount(1);
+  await page.getByRole("button", { name: "Larger" }).click();
+  await expect(page.locator(".card-viewer-two .card-zoom-window > div").last()).toHaveAttribute("style", /150%/);
+  await expectAccessible(page, "[role=dialog]");
+});
+
+test("the printings can be searched, and a copy added to one", async ({ page }) => {
+  const { first, second } = await start(page);
+  await page.goto(`/cards/${CARD}`);
+  await page.getByRole("tab", { name: /^Printings/ }).click();
+  await expect(page).toHaveURL(/tab=printings/);
+  await page.getByRole("button", { name: `Add a copy of ${second.set_code}` }).first().click();
+  const form = page.getByRole("dialog", { name: "Add copy" });
+  await expect(form.getByLabel("Printing")).toContainText(second.set_code);
+  await expect(form.getByLabel("1st edition")).not.toBeChecked();
+  // Another one opened while the window is still closing: it is about that printing, not the one before.
+  await form.getByRole("button", { name: "Cancel" }).click();
+  await page.getByRole("button", { name: `Add a copy of ${first.set_code}` }).first().dispatchEvent("click");
+  await expect(form.getByLabel("Printing")).toContainText(first.set_code);
+  expect(await form.getByLabel("Printing").evaluate((field: HTMLSelectElement) => field.selectedOptions[0]!.text)).toContain(first.set_code);
+  await form.getByRole("button", { name: "Cancel" }).click();
+  await expect(form).toHaveCount(0);
+  await page.getByRole("tab", { name: "Card text" }).click();
+  await expect(page.getByRole("tabpanel", { name: "Card text" })).toContainText("Card number");
+  await expectNoSidewaysScroll(page);
+  await expectAccessible(page);
+});
+
+test("an own price, a deck and a correction are sent as entered", async ({ page }) => {
+  const { first } = await start(page);
+  await page.goto(at(first));
+  // The answers are held back here, as all tests share one catalog.
+  let sent: Record<string, unknown> = {};
+  for (const path of ["**/api/v1/prices/points", `**/api/v1/db/cards/${CARD}`]) {
+    await page.route(path, async (route) => {
+      if (route.request().method() === "GET") return route.fallback();
+      sent = route.request().postDataJSON() as Record<string, unknown>;
+      await route.fulfill({ json: {} });
+    });
+  }
+  await more(page, "Enter a price");
+  const price = page.getByRole("dialog", { name: "Enter a price" });
+  await price.getByRole("button", { name: "Save price" }).click();
+  await expect(price.getByText("Enter an amount, for example 12.50")).toBeVisible();
+  for (const unclear of ["12€50", "12 50"]) { // never read as 1,250 euro
+    await price.getByLabel("Price for one copy").fill(unclear);
+    await price.getByRole("button", { name: "Save price" }).click();
+    await expect(price.getByLabel("Price for one copy")).toHaveAttribute("aria-invalid", "true");
+  }
+  expect(sent).toEqual({});
+  await price.getByLabel("Price for one copy").fill("12,50");
+  await price.getByRole("button", { name: "Save price" }).click();
+  await done(page, "Price saved");
+  expect(sent).toMatchObject({ price: 12.5, currency: "EUR", source: "manual", subject: { kind: "variant", card_id: `${CARD}` } });
+
+  await more(page, "Correct card");
+  const correct = page.getByRole("dialog", { name: "Correct card" });
+  await correct.getByLabel("Card text").fill("A corrected text.");
+  await correct.getByRole("button", { name: "Save", exact: true }).click();
+  await done(page, "Card corrected");
+  expect(sent).toEqual({ desc: "A corrected text." });
+
+  await page.getByRole("button", { name: "Add to deck" }).click();
+  await expect(page.getByRole("dialog", { name: "Add to deck" })).toContainText(/Deck|There is no deck yet/);
+  await expectAccessible(page, "[role=dialog]");
+});
+
+test("back closes a window and keeps the page", async ({ page }) => {
+  test.skip(!isPhone(page), "the phone's back button");
+  await start(page);
+  await page.goto(`/cards/${CARD}`);
+  await more(page, "Add artwork");
+  await expect(page.getByRole("dialog", { name: "Add artwork" })).toBeVisible();
+  await page.goBack();
+  await expect(page.getByRole("dialog")).toHaveCount(0);
+  await expect(page.getByRole("heading", { level: 1 })).toBeVisible();
+});
+
+test("a copy that the catalog does not list can be added with its code and rarity", async ({ page }) => {
+  const { first } = await start(page);
+  await page.goto(at(first));
+  await page.getByRole("button", { name: "Add copy" }).click();
+  const form = page.getByRole("dialog", { name: "Add copy" });
+  await form.getByLabel("Printing").selectOption("Not in this list");
+  await form.getByRole("button", { name: "Add", exact: true }).click();
+  await expect(form.getByLabel("Set code")).toBeFocused();
+  await expect(form).toContainText("Choose the rarity");
+  await form.getByLabel("Set code").fill("xyz de099");
+  await form.getByLabel("Rarity").selectOption("Common");
+  await form.getByRole("button", { name: "Add", exact: true }).click();
+  await expect(copies(page)).toContainText("XYZ-DE099");
+  await expect(copies(page)).toContainText("Not in the catalog");
+});
+
+test("with only German copies the page and the tile show the German code", async ({ page }) => {
+  await openSignedIn(page, "/");
+  const [first] = (await printingsOf(page, CARD)) as [TestPrinting];
+  const german = first.set_code.replace("-EN", "-DE");
+  await ownCollection(page, "German", [{ card_id: CARD, ...first, set_code: german, language: "DE" }]);
+  await page.goto(at(first));
+  await expect(page.locator(isPhone(page) ? ".card-gallery-price" : ".card-price")).toContainText(german);
+  await page.goto("/cards");
+  await expect(page.locator(".wall:not(.wall--measure) .tile")).toContainText(german);
+});
+
+test("correcting a card can be undone", async ({ page }) => {
+  await openSignedIn(page, "/cards/1015"); // no other test looks at its text
+  const attribute = page.getByRole("list", { name: "Facts" });
+  const before = await attribute.innerText();
+  await page.locator("main").getByRole("button", { name: "More", exact: true }).click();
+  await page.getByRole("menuitem", { name: "Correct card" }).click();
+  const form = page.getByRole("dialog", { name: "Correct card" });
+  await form.getByLabel("Archetype").fill("Mistaken");
+  await form.getByRole("button", { name: "Save", exact: true }).click();
+  await expect(attribute).toContainText("Mistaken");
+  await page.locator(".toast", { hasText: "Card corrected" }).getByRole("button", { name: "Undo" }).click();
+  await expect(page.locator(".toast", { hasText: "Undone" })).toBeVisible();
+  await expect.poll(() => attribute.innerText()).toBe(before);
+});
+
+test("another printing and a price, saved but the answer was lost: trying again finds that out", async ({ page }) => {
+  await openSignedIn(page, "/");
+  const [first, second] = (await printingsOf(page, CARD)) as [TestPrinting, TestPrinting];
+  const file = await ownCollection(page, "Lost", [{ card_id: CARD, ...first, language: "EN", quantity: 3 }]);
+  await change(page, "PATCH", `/collections/${encodeURIComponent(file)}/entries`, { entry: { card_id: CARD, ...first }, changes: { purchase_price: 5 } });
+  await page.goto(`/cards/${CARD}`);
+  await copies(page).getByRole("button", { name: /^Edit / }).click();
+  const form = page.getByRole("dialog", { name: "Edit copy" });
+  await form.getByLabel("Printing").selectOption({ label: await form.getByLabel("Printing").getByRole("option", { name: second.set_code }).first().innerText() });
+  const sent: string[] = [];
+  await page.route("**/batch?*", async (route) => {
+    sent.push(route.request().postData()!);
+    if (sent.length > 1) return route.continue();
+    await route.fetch();
+    return route.abort();
+  });
+  await form.getByRole("button", { name: /^Save/ }).click();
+  await form.getByRole("button", { name: "Try again" }).click();
+  await expect(form).toHaveCount(0);
+  await expect(copies(page)).toContainText(second.set_code);
+  expect(sent[1]).toBe(sent[0]);
+  const answer = (await (await page.request.get(`/api/v1/collections/${encodeURIComponent(file)}`)).json()) as { cards: { variants: { set_code: string; entries: object[] }[] }[] };
+  expect(answer.cards[0]!.variants).toMatchObject([{ set_code: second.set_code, entries: [{ quantity: 3, purchase_price: 5 }] }]);
+});

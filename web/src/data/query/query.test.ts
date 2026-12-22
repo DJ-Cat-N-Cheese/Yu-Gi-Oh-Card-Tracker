@@ -4,9 +4,9 @@ import { describe, expect, test } from "vitest";
 import { traitsOf } from "../library";
 import { type TestCard, type TestStack, testLibrary } from "../testLibrary";
 import { countCards, deckPoints, missingCards, ownedCopies } from "./decks";
-import { evaluate, keepPage, positionText, type Question, rowPrice, type Sort, sortBy } from "./evaluate";
+import { evaluate, keepPage, positionText, type Question, rowPrice, type Sort, sortBy, type View } from "./evaluate";
 import { activeFilters, clearFilter, EMPTY_FILTER, type Filter, filterFromParams, filterOptions, filterToParams, resetFilters } from "./filter";
-import { newestSets, setProgress } from "./sets";
+import { newestSets, percentOwned, setProgress } from "./sets";
 
 const NAME: Sort = { key: "name", descending: false };
 
@@ -216,6 +216,29 @@ describe("limits", () => {
     expect(ask(library, { price: { min: 1500 }, view: "printings" }).names).toEqual(["SD10-EN001 ScR"]);
   });
 
+  test("a price limit finds what has no price only when asked to", () => {
+    const loading = { ...library, prices: "loading" as const };
+    for (const view of ["cards", "printings"] as const) {
+      const priced = ask(library, { price: { min: 0 }, view }).totals.rows;
+      const everything = ask(library, { view }).totals.rows;
+      expect(ask(library, { price: { min: 0, unpriced: true }, view }).totals.rows).toBe(everything);
+      expect(ask(library, { price: { min: 1e9, unpriced: true }, view }).totals.rows).toBe(everything - priced);
+      expect(ask(library, { price: { unpriced: true }, view }).totals.rows).toBe(everything);
+      expect(ask(loading, { price: { min: 1e9, unpriced: true }, view }).totals.rows).toBe(0);
+    }
+  });
+
+  test("a card has to have all the link arrows", () => {
+    const links = testLibrary([
+      { id: 1, name: "Both", arrows: ["Top", "Bottom-Left"], printings: [{ code: "A-1", rarity: "Rare" }] },
+      { id: 2, name: "One", arrows: ["Top"], printings: [{ code: "A-2", rarity: "Rare" }] },
+      { id: 3, name: "None", printings: [{ code: "A-3", rarity: "Rare" }] },
+    ]);
+    expect(ask(links, { arrows: ["Top"] }).names).toEqual(["Both", "One"]);
+    expect(ask(links, { arrows: ["Bottom-Left", "Top"] }).names).toEqual(["Both"]);
+    expect(filterOptions(links).arrows.map((option) => option.label)).toContain("Bottom left");
+  });
+
   test("a price limit does not find what has no price", () => {
     expect(ask(library, { price: { min: 0 }, view: "printings" }).names).not.toContain("SD10-EN002 R");
   });
@@ -326,6 +349,18 @@ describe("order", () => {
     expect(order("relevance")).toEqual(["New", "Old", "Undated"]); // without a search: by name
   });
 
+  test("the newest is what was changed last; a printing has the time of its copies, else that of its card", () => {
+    const variant = library.collection!.entries.variant_id;
+    const lastChanges = { cards: { 1: 50, 900: 20 }, printings: { [variant[0]!]: 20, [variant[1]!]: 50 } };
+    const newest = (view: View) => {
+      const { card, printing } = evaluate(library, { filter: { ...EMPTY_FILTER, owned: "all" }, sort: sortBy("changed"), view, lastChanges });
+      return [...card].map((one, row) => (view === "cards" ? library.cards.name[one] : library.printings.code[printing[row]!]));
+    };
+    expect(newest("cards")).toEqual(["New", "Old", "Undated"]);
+    expect(newest("printings")).toEqual(["NEW-1", "OLD-2", "OLD-1", "UND-1"]);
+    expect(order("changed")).toEqual(["New", "Old", "Undated"]); // no times: by name
+  });
+
   test("[S3] list, order and totals use the same price", () => {
     const { prices, totals } = ask(library, { owned: "owned", view: "printings", sort: sortBy("price") });
     expect(prices.map((price) => price?.amount)).toEqual([3, 1]);
@@ -341,14 +376,15 @@ describe("the panel", () => {
     kinds: ["monster"],
     sets: ["AB:Special, new", "SD1"],
     storages: ["", "Box=1"],
-    price: { min: 0 },
+    price: { min: 0, unpriced: true },
+    arrows: ["Top-Left", "Top"],
     level: { max: 4 },
     attack: { min: -1, max: 1500.5 },
     firstEdition: false,
   };
 
   test("a filter survives a reload through the address", () => {
-    const params = filterToParams(filter, new URLSearchParams("page=3&sets=gone"));
+    const params = filterToParams(filter, new URLSearchParams("page=3&sets=gone&unpriced=true"));
     expect(params.get("page")).toBe("3");
     expect(filterFromParams(new URLSearchParams(params.toString()))).toEqual(filter);
     expect(filterToParams(EMPTY_FILTER).toString()).toBe("");
@@ -359,7 +395,7 @@ describe("the panel", () => {
   });
 
   test("[S1, A3, A4] reset takes away what is listed as set, and nothing else", () => {
-    expect(activeFilters(filter)).toEqual(["kinds", "attack", "level", "sets", "price", "storages", "firstEdition"]);
+    expect(activeFilters(filter)).toEqual(["kinds", "attack", "level", "arrows", "sets", "price", "storages", "firstEdition"]);
     const reset = resetFilters(filter);
     expect(activeFilters(reset)).toEqual([]);
     expect([reset.text, reset.owned]).toEqual(["blue & eyes", "owned"]);
@@ -397,12 +433,16 @@ describe("sets", () => {
   const library = testLibrary(cards, [own(1, "ART-1", "Rare", { image: 11, quantity: 2 })], { ART: "2020-01-01", NEW: "2026-01-01" });
 
   test("[B1] copies are counted once, however many artworks an entry has", () => {
-    expect(setProgress(library)[0]).toEqual({ printings: 2, owned: 1, copies: 2 });
+    expect(setProgress(library)[0]).toEqual({ printings: 2, owned: 1, copies: 2, cards: 2, ownedCards: 1, elsewhere: 0 });
   });
 
   test("[B2, B5] a set counts only its own copies and shows only its own rarities", () => {
-    expect(setProgress(library)[1]).toEqual({ printings: 1, owned: 0, copies: 0 });
+    expect(setProgress(library)[1]).toEqual({ printings: 1, owned: 0, copies: 0, cards: 1, ownedCards: 0, elsewhere: 1 });
     expect(ask(library, { sets: ["NEW"], view: "printings" }).names).toEqual(["NEW-1 C"]);
+  });
+
+  test("a set is only complete with its last printing", () => {
+    expect([[0, 9], [1, 900], [899, 900], [9, 9], [0, 0]].map(([owned, total]) => percentOwned({ owned: owned!, total: total! }))).toEqual([0, 1, 99, 100, 0]);
   });
 
   test("[B4] sets without a day stay in the list", () => {
