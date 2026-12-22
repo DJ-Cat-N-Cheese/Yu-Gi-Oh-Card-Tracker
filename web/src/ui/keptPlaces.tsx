@@ -1,7 +1,7 @@
 import { createContext, type HTMLAttributes, type ReactElement, type ReactNode, type RefObject, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 
 import { Glide } from "./Glide";
-import { type Point, Rest } from "./rest";
+import { Rest } from "./rest";
 
 interface Rows {
   count: number;
@@ -89,7 +89,7 @@ export function useKeptPlaces(all: Rows) {
     return () => rest.stop();
   }, [rest, isKept, gaps]);
 
-  const [wasHere] = useState(() => (point: Point) => rest.wasHere(point));
+  const [lastPress] = useState(() => () => rest.last);
   const isPressed = order !== undefined;
   useEffect(() => {
     if (!isPressed) return;
@@ -126,7 +126,7 @@ export function useKeptPlaces(all: Rows) {
     },
     list,
     root,
-    around: (children: ReactNode) => <Staying value={stay}>{keyAt ? <Glide root={root} wasHere={wasHere} keyAt={(at) => (places ? order![at] : at < count ? keyAt(at) : undefined)}>{children}</Glide> : children}</Staying>,
+    around: (children: ReactNode) => <Staying value={stay}>{keyAt ? <Glide root={root} lastPress={lastPress} keyAt={(at) => (places ? order![at] : at < count ? keyAt(at) : undefined)}>{children}</Glide> : children}</Staying>,
   };
 }
 

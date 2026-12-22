@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
 
-import { Rest } from "./rest";
+import { isNear, Rest } from "./rest";
 
 const PLACE = { clientX: 100, clientY: 100 };
 const close = vi.fn();
@@ -65,8 +65,8 @@ test("a button that came up somewhere else counts as released, one that is held 
 });
 
 test("a hand that slips is still at the place of the last press, the next row is not", () => {
-  expect(rest.wasHere(PLACE)).toBe(false);
+  expect(isNear(rest.last, PLACE)).toBe(false);
   press();
-  expect(rest.wasHere({ clientX: 115, clientY: 108 })).toBe(true);
-  expect(rest.wasHere({ clientX: 100, clientY: 140 })).toBe(false);
+  expect(isNear(rest.last, { clientX: 115, clientY: 108 })).toBe(true);
+  expect(isNear(rest.last, { clientX: 100, clientY: 140 })).toBe(false);
 });

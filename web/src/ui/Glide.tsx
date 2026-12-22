@@ -1,6 +1,6 @@
 import { Component, type ReactNode, type RefObject } from "react";
 
-import type { Point } from "./rest";
+import { isNear, type Point, REST_MS } from "./rest";
 
 /** The neighbours are at their new place after this. Also without movement: so long a press may still mean what was there. */
 export const GLIDE_MS = 200;
@@ -16,8 +16,8 @@ interface GlideProps {
   root: RefObject<HTMLElement | null>;
   /** The key of the row in this place. In parts the elements are made anew, so only the key says which is which. */
   keyAt: (place: number) => string | undefined;
-  /** Whether the last press was at this point. */
-  wasHere: (point: Point) => boolean;
+  /** Where the last press was. */
+  lastPress: () => Point | undefined;
   children: ReactNode;
 }
 interface Before {
@@ -76,7 +76,7 @@ export class Glide extends Component<GlideProps> {
     if (moved.length === 0) return;
     const glides = matchMedia("(prefers-reduced-motion: reduce)").matches ? [] : moved.map(({ element, x, y }) =>
       element.animate([{ transform: `translate(${x}px, ${y}px)` }, { transform: "none" }], { duration: GLIDE_MS, easing: "ease-out" }));
-    this.guard.start({ root: this.props.root.current!, before, now, glides, wasHere: this.props.wasHere, since: performance.now() });
+    this.guard.start({ root: this.props.root.current!, before, now, glides, lastPress: this.props.lastPress(), since: performance.now() });
   }
 
   override componentWillUnmount(): void {
@@ -97,12 +97,20 @@ interface Gliding {
   before: Before;
   now: Before;
   glides: Animation[];
-  wasHere: GlideProps["wasHere"];
+  /** The one before they began. */
+  lastPress: Point | undefined;
   since: number;
 }
+/** A row and a point in it. */
+interface Spot {
+  key: unknown;
+  x: number;
+  y: number;
+}
 interface Press {
-  /** What was meant. Nothing, if the place was empty before the others came. */
+  /** What was meant. Nothing, if the place was empty before the others came, or the row has gone. */
   target: Element | undefined;
+  spot?: Spot;
   isDown: boolean;
 }
 
@@ -124,6 +132,8 @@ class Guard {
   /** A press that means something else than it hits, until its click has passed, however long it is held. */
   private press: Press | undefined;
   private isPassingOn = false;
+  /** Fast presses at one place mean one row, also when the first of them was passed on. */
+  private series: { spot: Spot; place: Point; at: number } | undefined;
   private timer: ReturnType<typeof setTimeout> | undefined;
 
   start(about: Gliding): void {
@@ -134,7 +144,7 @@ class Guard {
 
   stop(): void {
     clearTimeout(this.timer);
-    [this.about, this.press] = [undefined, undefined];
+    [this.about, this.press, this.series] = [undefined, undefined, undefined];
     for (const name of EVENTS) window.removeEventListener(name, this.hear, true);
   }
 
@@ -148,21 +158,35 @@ class Guard {
     }, ms);
   }
 
+  private part({ key, x, y }: Spot): Element | undefined {
+    const row = this.about?.now.drawn.get(key)?.element;
+    if (!row?.isConnected) return undefined;
+    for (const glide of this.about!.glides) glide.finish(); // nothing lies over it any more
+    const box = row.getBoundingClientRect();
+    const part = document.elementFromPoint(box.x + x, box.y + y);
+    return part && row.contains(part) ? part : row;
+  }
+
   /** Undefined if the press means what it hits. */
   private meant({ target, clientX, clientY }: PointerEvent): Press | undefined {
-    const { root, before, now, glides, wasHere, since } = this.about!;
+    const { root, before, now, lastPress, since } = this.about!;
+    const place = { clientX, clientY };
+    const at = performance.now();
+    const series = this.series && at - this.series.at <= REST_MS && isNear(this.series.place, place) ? this.series : undefined;
+    this.series = undefined;
     if (!(target instanceof Element && root.contains(target)) || target.closest(`.${GAP}`)) return undefined;
-    if (performance.now() - since >= (wasHere({ clientX, clientY }) ? GLIDE_MS : AIM_MS)) return undefined;
-    const list = root.getBoundingClientRect(); // the page may have been scrolled since
-    const [x, y] = [clientX - list.x + before.list.x, clientY - list.y + before.list.y];
-    const [key, old] = [...before.drawn].find(([, { box }]) => x >= box.left && x <= box.right && y >= box.top && y <= box.bottom) ?? [];
-    const row = now.drawn.get(key)?.element;
-    if (!old || !row?.isConnected) return { target: undefined, isDown: true };
-    if (row.contains(target)) return undefined;
-    for (const glide of glides) glide.finish(); // nothing lies over it any more
-    const { x: left, y: top } = row.getBoundingClientRect();
-    const part = document.elementFromPoint(left + x - old.box.x, top + y - old.box.y);
-    return { target: part && row.contains(part) ? part : row, isDown: true };
+    let spot = series?.spot;
+    if (!spot) {
+      if (at - since >= (isNear(lastPress, place) ? GLIDE_MS : AIM_MS)) return undefined;
+      const list = root.getBoundingClientRect(); // the page may have been scrolled since
+      const [x, y] = [clientX - list.x + before.list.x, clientY - list.y + before.list.y];
+      const [key, old] = [...before.drawn].find(([, { box }]) => x >= box.left && x <= box.right && y >= box.top && y <= box.bottom) ?? [];
+      if (!old) return { target: undefined, isDown: true };
+      spot = { key, x: x - old.box.x, y: y - old.box.y };
+    }
+    if (now.drawn.get(spot.key)?.element.contains(target)) return undefined;
+    this.series = { spot, place, at };
+    return { target: this.part(spot), spot, isDown: true };
   }
 
   private readonly hear = (event: Event): void => {
@@ -175,14 +199,19 @@ class Guard {
     }
     const { press } = this;
     if (!press || (type === "pointermove" && !press.isDown)) return;
+    const isEnd = type === "pointerup" || type === "pointercancel";
+    if (isEnd) {
+      press.isDown = false;
+      if (this.series) this.series.at = performance.now();
+      this.stopAfter(CLICK_MS);
+    }
+    if (press.target && !press.target.isConnected) press.target = this.part(press.spot!); // made anew, or gone
+    // On a Mac the menu event comes while the button is down, so the row may have gone before it is up. The list must hear that.
+    if (isEnd && !press.target) return;
     if (type === "click" && (event as MouseEvent).detail === 0) return; // by keyboard
     event.stopImmediatePropagation();
     // A swipe may begin here: it still scrolls the page. And without its `pointerdown` a mouse would have no `mousedown`.
     if (type !== "touchstart" && !(type === "pointerdown" && press.target) && event.cancelable) event.preventDefault();
-    if (type === "pointerup" || type === "pointercancel") {
-      press.isDown = false;
-      this.stopAfter(CLICK_MS);
-    }
     if (!press.target || type === "touchstart") return;
     this.isPassingOn = true;
     try {

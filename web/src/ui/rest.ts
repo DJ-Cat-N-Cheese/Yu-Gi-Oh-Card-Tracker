@@ -10,6 +10,9 @@ export interface Point {
   clientY: number;
 }
 
+export const isNear = (one: Point | undefined, other: Point): boolean =>
+  one !== undefined && Math.hypot(one.clientX - other.clientX, one.clientY - other.clientY) <= SAME_PLACE_PX;
+
 /** Says when the places that are kept may close. Only a further press prolongs it; moving the mouse does not. */
 export class Rest {
   private at = 0;
@@ -29,9 +32,9 @@ export class Rest {
     this.isDown = true;
     this.wait();
   }
-  /** Whether the last press was here. Somewhere else a person needs longer to see that something has moved. */
-  wasHere({ clientX: x, clientY: y }: Point): boolean {
-    return this.place !== undefined && Math.hypot(x - this.place.clientX, y - this.place.clientY) <= SAME_PLACE_PX;
+  /** Where the last press was. */
+  get last(): Point | undefined {
+    return this.place;
   }
   released(): void {
     if (!this.isDown) return;
