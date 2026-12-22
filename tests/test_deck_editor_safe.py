@@ -128,6 +128,18 @@ def test_create_never_replaces_a_deck_made_meanwhile(page):
     assert (page.state["current_deck_group"], page.state["current_deck_name"]) == ("main", "Mine")
 
 
+@pytest.mark.parametrize("way", ["create", "link"])
+def test_a_deck_that_appears_at_the_last_moment_is_not_replaced(page, monkeypatch, way):
+    add(page, "D", 1, 1, notes="theirs")
+    monkeypatch.setattr(page.env.pm, "list_decks", lambda group="main": [])  # read just before it was there
+    monkeypatch.setattr(page.module, "fetch_ygoprodeck_deck", AsyncMock(return_value=Deck(name="D", main=[2])))
+    page.open_new_deck_dialog()
+    page.seen.inputs[0].value, page.seen.inputs[-1].value = "D", "https://ygoprodeck.com/deck/d-1"
+    asyncio.run(page.seen.buttons["Create" if way == "create" else "Import"]())
+    assert decks(page)["main/D.ydk"] == ([1, 1], "theirs")
+    assert len(decks(page)) == (1 if way == "create" else 2)
+
+
 def test_create_opens_the_new_deck(page):
     page.open_new_deck_dialog(target_folder="Tour")
     page.seen.inputs[0].value = "New"
