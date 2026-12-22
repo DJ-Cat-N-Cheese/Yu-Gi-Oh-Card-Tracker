@@ -189,6 +189,7 @@ class UndoEntry(BaseModel):
     summary: str
     before: Dict[str, Optional[ScanItem]]
     after: Dict[str, Optional[int]]  # revision of each item afterwards; None: it was gone
+    captures: List[Capture] = Field(default_factory=list)  # pictures it took off the waiting list
     by_scanner: bool = False  # a card that was scanned; everything else somebody did
     slot: Tuple[AutoSlot, AutoSlot]
     same: Optional[Tuple[SameForAll, SameForAll]] = None
@@ -344,6 +345,7 @@ class _Draft:
     def __init__(self, state: SessionState, now: str) -> None:
         self.now, self.touched = now, False
         self.step_id: Optional[str] = None
+        self.put_aside: List[Capture] = []
         self.state = state.model_copy()
         for name in ("items", "captures", "results"):
             setattr(self.state, name, dict(getattr(state, name)))
@@ -394,7 +396,7 @@ class _Draft:
         without = [entry.model_copy(update={"before": {i: b for i, b in entry.before.items() if i != item_id},
                                             "after": {i: r for i, r in entry.after.items() if i != item_id}})
                    if item_id in entry.after else entry for entry in self.state.undo]
-        self.state.undo = [entry for entry in without if entry.after]
+        self.state.undo = [entry for entry in without if entry.after or entry.captures]
 
     def drop(self, item_id: str) -> None:
         self.touched = True
@@ -407,6 +409,11 @@ class _Draft:
     def put_capture(self, capture: Capture) -> None:
         self.touched = True
         self.state.captures[capture.id] = capture
+
+    def set_aside(self, capture: Capture, reading: Reading) -> None:
+        """A person decided about a picture that was not read. Undo brings it back."""
+        self.finish_capture(capture, reading)
+        self.put_aside.append(capture)
 
     def finish_capture(self, capture: Capture, reading: Reading) -> None:
         self.touched = True
@@ -462,6 +469,7 @@ class ScanSession:
         self._old_queue, self._old_settings, self._start_worker = old_queue, old_settings, start_worker
         self._takes_over = take_over
         self._mine = threading.local()
+        self._reading: Optional[str] = None  # the picture the scanner has, until its result is stored
         self.lock = threading.RLock()  # taken after the lock of an operation, never before it
         self._wake = threading.Condition(self.lock)
         self._state: Optional[SessionState] = None
@@ -596,8 +604,8 @@ class ScanSession:
                 self._refuse_if_being_saved(i for i in ids if i in old.items)
             # A saved card that leaves the list is safe in the collection; undoing the saving brings it back.
             undone = [i for i in ids if not (i in old.items and old.items[i].state == "saved")]
-            if undo and undone:
-                new.undo.append(self._undo_entry(undo, summary, undone, old, new, draft.now))
+            if undo and (undone or draft.put_aside):
+                new.undo.append(self._undo_entry(undo, summary, undone, old, new, draft.now).model_copy(update={"captures": draft.put_aside}))
                 draft.step_id = new.undo[-1].id
             self._trim(new)
             new.revision = old.revision + 1
@@ -718,6 +726,7 @@ class ScanSession:
         """The pictures this state still needs: of cards in the list or in an undo step, and pictures not read yet."""
         cards = {*state.items, *(i for entry in state.undo for i in entry.before)}
         return {*state.kept_files, *(capture.file_name for capture in state.captures.values()),
+                *(capture.file_name for entry in state.undo for capture in entry.captures),
                 *(_card_file(i, card) for i in cards for card in (False, True)), *(_card_file(i, True) for i in state.cleared)}
 
     def delete_finished_pictures(self) -> int:
@@ -817,15 +826,16 @@ class ScanSession:
             except (OSError, ValueError) as error:  # the card counts more than its picture
                 logger.warning("The picture %s cannot be shown (%s)", os.path.basename(path), type(error).__name__)
             draft.add(item_id, state="needs_review", question="card", asked=True, edited=True, **draft.place())
-            draft.finish_capture(capture, Reading(reason="unread", item_id=item_id))
-        remove_file(path)
+            draft.set_aside(capture, Reading(reason="unread", item_id=item_id))
         return item_id
 
     def discard_capture(self, capture_id: str) -> None:
-        with self.change("Discarded an unread picture") as draft:
-            capture = self._unread(draft, capture_id)
-            draft.finish_capture(capture, Reading(accepted=False, reason="discarded"))
-        remove_file(self._capture_path(capture))
+        """Also one that still waits, but not the one being read: it may be a card in a moment."""
+        with self.change("Discarded a picture", undo="scan") as draft:
+            if capture_id in draft.state.captures and capture_id == self._reading:
+                raise SessionError("being_read", "This picture is being read right now. Its card appears in a moment.")
+            capture = self._waiting(draft, capture_id)
+            draft.set_aside(capture, Reading(accepted=False, reason="discarded"))
 
     def capture_picture(self, capture_id: str) -> Optional[bytes]:
         capture = self.state.captures.get(capture_id)
@@ -838,10 +848,14 @@ class ScanSession:
             return None
 
     @staticmethod
-    def _unread(draft: _Draft, capture_id: str) -> Capture:
+    def _waiting(draft: _Draft, capture_id: str) -> Capture:
         capture = draft.state.captures.get(capture_id)
         if capture is None:
             raise SessionError("not_found", "This picture is no longer waiting.", status=404)
+        return capture
+
+    def _unread(self, draft: _Draft, capture_id: str) -> Capture:
+        capture = self._waiting(draft, capture_id)
         if capture.state != "unread":
             raise SessionError("still_waiting", "This picture is still being read.")
         return capture
@@ -876,14 +890,18 @@ class ScanSession:
         """The worker's next piece of work. False: there is none."""
         if self._unstored:
             self._store_result()
+            self._reading = None
             return True
         with self.lock:
             errand = self._errands.popleft() if self._errands else None
             capture = None if errand else self._next()
+            self._reading = capture.id if capture else None
         if errand:
             errand()
         elif capture:
             self._read(capture)
+            if not self._unstored:
+                self._reading = None
         elif self.store_pictures():
             return True
         if time.monotonic() - self._busy_at > SETTLE_SECONDS and not self._unstored:
@@ -945,7 +963,6 @@ class ScanSession:
         if again or left:
             live.publish("scan", "capture.failed", {"capture_id": capture.id, "reason": "not_read", "unread": left})
             return
-        remove_file(self._capture_path(capture))
         live.publish("scan", "capture.done", {
             "capture_id": capture.id, "accepted": reading.accepted, "reason": reading.reason, "item_id": reading.item_id,
             "more": reading.more, "after": reading.after})
@@ -1149,6 +1166,9 @@ class ScanSession:
         finally:
             self._mine.inside = False
 
+    def made_now(self) -> Optional[str]:
+        return self._mine.step_id
+
     def undo_id(self, item_id: Optional[str] = None) -> Optional[str]:
         """The latest step, or the latest one that changed this card. While a person changes something: that step."""
         if item_id is not None and getattr(self._mine, "inside", False):
@@ -1180,13 +1200,20 @@ class ScanSession:
                     now = draft.state.items.get(item_id)
                     if before is not None:
                         draft.bring_back(before)
+                    elif now is not None and entry.captures:  # its picture waits again instead
+                        draft.never_there(item_id)
+                        draft.drop(item_id)
                     elif now is not None:
                         draft.never_there(item_id)
                         draft.change(now, state="removed", edited=True)
+                for capture in entry.captures:
+                    draft.put_capture(capture)
+                    draft.state.results.pop(capture.id, None)
                 for name, step in (("auto_slot", entry.slot), ("same_for_all", entry.same)):
                     if step and step[0] != step[1] and getattr(draft.state.settings, name) == step[1]:
                         draft.set_settings(draft.state.settings.model_copy(update={name: step[0]}))
             self.done_with(entry.before)
+            self._ensure_worker()
             return {"id": entry.id, "scope": entry.scope, "summary": entry.summary, "item_ids": list(entry.before)}
 
     # ------------------------------------------------------------------ saving (src/services/scan_saving.py)

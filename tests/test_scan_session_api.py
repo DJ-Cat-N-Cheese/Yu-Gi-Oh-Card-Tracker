@@ -180,6 +180,14 @@ def test_undo_in_an_answer_is_this_change_or_nothing(app):
     assert app.client.get(f"{API}/scan/items").json()["items"][0]["undo_id"]  # looking at a card names its latest change
 
 
+def test_discarding_a_picture_names_its_undo_step(app):
+    send(app.client, name="waits")
+    answer = app.client.post(f"{API}/scan/captures/waits", json={"action": "discard"}).json()
+    assert answer["state"] == "done"
+    app.client.post(f"{API}/scan/session/undo", json={"id": answer["undo_id"]})
+    assert app.client.get(f"{API}/scan/captures/waits").json()["state"] == "waiting"
+
+
 def test_an_answer_never_counts_for_a_card_that_was_not_seen(app):
     """While the group stands on the page, a further picture shows that one of its cards is another card."""
     unread = dict(reason="rarity", rarity=value(None))

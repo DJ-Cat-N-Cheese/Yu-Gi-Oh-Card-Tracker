@@ -236,14 +236,54 @@ def test_an_unread_picture_can_become_a_question_or_go(scanner):
     scanner.engine.answers = [EngineError("x")] * 6
     scanner.send()
     scanner.send()
-    refused(lambda: scanner.session.discard_capture("c1"), "still_waiting")
     scanner.work()
     item_id = scanner.session.ask_about("c1")
     assert scanner.session.frame(item_id)
     assert scanner.session.item(item_id).open_parts == list(module.PARTS)
     scanner.session.discard_capture("c2")
     assert not scanner.session.state.captures and len(scanner.items()) == 1
+
+
+@pytest.mark.parametrize("decide", ["discard_capture", "ask_about"])
+def test_deciding_about_a_picture_can_be_undone(scanner, decide, monkeypatch):
+    scanner.engine.answers = [EngineError("x")] * 3
+    scanner.send()
+    scanner.work()
+    for _ in range(2):  # and be done again
+        getattr(scanner.session, decide)("c1")
+        assert not scanner.session.state.captures
+        scanner.session.undo()
+        assert list(scanner.session.state.captures) == ["c1"] and not scanner.items()
+        assert scanner.session.capture_picture("c1")
+    scanner.engine.answers = [shows(seen("a"))]
+    scanner.session.try_again("c1")
+    scanner.work()
+    assert [i.id for i in scanner.items("ready")] == ["a"]
     assert not [name for name in os.listdir(scanner.session.frames) if name.startswith("capture-")]
+
+
+def test_a_discarded_picture_is_deleted_once_it_cannot_come_back(scanner, monkeypatch):
+    monkeypatch.setattr(module, "KEPT_UNDO", 1)
+    for number in "12":
+        scanner.send()
+        scanner.session.discard_capture(f"c{number}")
+    assert len(os.listdir(scanner.session.frames)) == 1
+
+
+def test_a_waiting_picture_can_be_discarded_but_not_the_one_being_read(scanner):
+    """Otherwise its card would appear after it was thrown away."""
+    scanner.send()
+    scanner.send()
+    scanner.session.discard_capture("c2")
+    refusals = []
+
+    def reading(_image, _meta):
+        refusals.append(refused(lambda: scanner.session.discard_capture("c1"), "being_read"))
+        return shows(seen("a"))
+
+    scanner.engine.add_frame = reading
+    scanner.work()
+    assert refusals and [i.id for i in scanner.items()] == ["a"]
 
 
 def test_pictures_wait_while_the_scanner_does_not_work(scanner, monkeypatch):

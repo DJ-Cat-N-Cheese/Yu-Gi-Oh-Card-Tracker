@@ -202,10 +202,12 @@ class CaptureStatus(BaseModel):
     item_id: Optional[str] = None
     more: bool = Field(False, description="Another picture of the same card would help")
     after: float = Field(0.0, description="Seconds to wait for it")
+    undo_id: Optional[str] = Field(None, description="In the answer to ask and discard: the step that brings the picture back")
 
 
 class CaptureAction(Strict):
-    action: Literal["try_again", "ask", "discard"] = Field(..., description="ask: becomes an open question in Review")
+    action: Literal["try_again", "ask", "discard"] = Field(
+        ..., description="ask: becomes an open question in Review. discard: also for a picture that still waits; `409 being_read` for the one being read")
 
 
 class ScanItemOut(BaseModel):

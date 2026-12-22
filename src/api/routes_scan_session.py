@@ -286,15 +286,15 @@ async def get_capture_picture(capture_id: str = CAPTURE_ID) -> Response:
 @router.post("/scan/captures/{capture_id}", response_model=m.CaptureStatus)
 @answers
 async def decide_capture(request: m.CaptureAction, capture_id: str = CAPTURE_ID) -> m.CaptureStatus:
-    """What to do with an unread picture: try again, ask in Review, or discard."""
+    """What to do with a picture that was not read: try again, ask in Review, or discard. Asking and discarding can be undone."""
     session = scanning.scan_session
     action = {"try_again": session.try_again, "ask": session.ask_about, "discard": session.discard_capture}[request.action]
 
     def work() -> m.CaptureStatus:
         action(capture_id)
-        return _capture_status(capture_id)
+        return _capture_status(capture_id).model_copy(update={"undo_id": session.made_now()})
 
-    return await _io_bound(work)
+    return await one_step(work)
 
 
 # --------------------------------------------------------------------------- cards
