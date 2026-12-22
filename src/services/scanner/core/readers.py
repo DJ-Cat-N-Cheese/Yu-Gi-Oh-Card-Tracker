@@ -440,11 +440,13 @@ class ChosenReader:
     ``state``: ``chosen`` while it works, ``replaced`` while the other one reads for it.
     """
     WAIT = 3.                               # seconds a picture waits for the models of docTR
+    PAUSE = 60.                             # after a failure, until it is asked again: a hanging one costs seconds
 
     def __init__(self, chosen, automatic: Callable[[], TextReader]):
         self.deadline = float("inf")
         self._chosen, self._make_automatic = chosen, automatic
         self._automatic: Optional[TextReader] = None
+        self._ask_after = 0.
         self.name = chosen.name
         self._state = "cold"
         if isinstance(chosen, DoctrReader):
@@ -462,21 +464,28 @@ class ChosenReader:
         self.read(_test_picture())
 
     def read(self, gray: np.ndarray) -> List[Line]:
-        self._chosen.deadline = self.deadline
-        try:
-            lines = self._chosen.read(gray)
-        except (OSError, EOFError, ReaderUnavailable) as error:
-            logger.warning("The chosen text reader does not answer (%s)", type(error).__name__)
-            if isinstance(self._chosen, AppleVisionReader):
-                self._chosen.close()
-        else:
-            self._state = "chosen"
-            self._release_automatic()
-            return lines
+        # docTR that has finished loading is asked at once.
+        if time.monotonic() >= self._ask_after or self._chosen.state == "ready":
+            self._chosen.deadline = self.deadline
+            try:
+                lines = self._chosen.read(gray)
+            except (OSError, EOFError, ReaderUnavailable) as error:
+                logger.warning("The chosen text reader does not answer (%s)", type(error).__name__)
+                if isinstance(self._chosen, AppleVisionReader):
+                    self._chosen.close()
+                self._ask_after = time.monotonic() + self.PAUSE
+            else:
+                self._state = "chosen"
+                self._release_automatic()
+                return lines
         self._state = "failing"
-        self._automatic = self._automatic or self._make_automatic()
-        self._automatic.deadline = self.deadline
-        lines = self._automatic.read(gray)
+        try:
+            self._automatic = self._automatic or self._make_automatic()
+            self._automatic.deadline = self.deadline
+            lines = self._automatic.read(gray)
+        except (OSError, EOFError, ReaderUnavailable):
+            self._ask_after = 0.                # nobody reads: the next picture asks both
+            raise
         self._state = "replaced"
         return lines
 

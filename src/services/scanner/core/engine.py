@@ -189,6 +189,8 @@ class ScanEngine:
                 "back by itself.")
     # What the page is told in these states of the reader. In all but the first an open result may only be due to it.
     WORKING = {"ready": None, "simple": SIMPLER, "chosen": None, "replaced": REPLACED}
+    LIVE = 60.                          # seconds after a picture of the camera in which the scan session counts as running
+    SCANNING = "Not compared while cards are being scanned. Try again a minute after the last picture."
     FAILURES, PAUSE = 3, 60.            # after so many unread pictures in a row, one try in so many seconds
     PREPARE_AGAIN = 5.
     TAP = 1.                            # seconds a tap waits before it is only accepted
@@ -219,7 +221,7 @@ class ScanEngine:
         self._chosen: Optional[str] = None
         self._new_reader = False
         self._failures, self._paused_until = 0, 0.
-        self._used = 0.
+        self._used, self._live = 0., float("-inf")      # the last command, the last picture of the camera
         self.status, self.message = "stopped", None
         self.reader: Optional[str] = None
         self._new_network = False
@@ -254,7 +256,10 @@ class ScanEngine:
         """For the lab: what each of ``readers()`` sees in this picture, one after the other. Decides nothing.
 
         One dict each: ``reader``, ``ms``, ``lines`` (``text``, ``confidence``) and ``error`` in words, or ``None``.
+        It takes seconds in which no card can be read, so while cards are scanned every ``error`` says to come back later.
         """
+        if time.monotonic() - self._live < self.LIVE:
+            return [{"reader": name, "ms": None, "lines": [], "error": self.SCANNING} for name in self.readers()]
         with self._answering():
             return self._ask("read_with_each", image)
 
@@ -269,6 +274,7 @@ class ScanEngine:
 
         Raises ``ValueError`` for an unusable picture, and ``EngineError`` only when recognition does not start again.
         """
+        self._live = time.monotonic()
         with self._answering(), self._busy():
             try:
                 events = self._read("add_frame", image, meta)
@@ -277,6 +283,7 @@ class ScanEngine:
                     raise
                 logger.warning("Picture not read (%s)", error.code)
                 events = self._ask("unread", meta)
+            self._live = time.monotonic()
             items, self._late = [*self._late, *self._confirm_waiting()], []
             return [*events, *(Event("item", meta.capture_id, item=item, item_id=item.id) for item in items)]
 

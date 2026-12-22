@@ -657,13 +657,15 @@ def test_automatic_takes_over_while_the_chosen_reader_does_not_answer(engine, on
     assert seen(scanner, "a") == "ACCURATE"
     assert (scanner.status, scanner.message) == ("ready", scanner.REPLACED)
     (tmp_path / "break fast").unlink()
-    assert seen(scanner, "b") == "SIMPLE" and scanner.message is None
+    wait_for(lambda: seen(scanner, "b") == "SIMPLE")
+    assert scanner.message is None
     assert all(gone(int(number)) for number in (tmp_path / "accurate").read_text().split())
 
 
 def test_the_lab_sees_what_each_reader_reads_and_changes_nothing(engine, on_mac, tmp_path):
     scanner = engine(choosing)
     assert seen(scanner, "a") == "ACCURATE"
+    scanner.LIVE = 0.
     found = scanner.read_with_each(PICTURE)
     assert [(one["reader"], one["lines"], one["error"]) for one in found] == [
         ("accurate", [{"text": "ACCURATE", "confidence": 1.0}], None), ("fast", [{"text": "SIMPLE", "confidence": 1.0}], None)]
@@ -705,3 +707,47 @@ def test_doctr_in_use_is_not_loaded_twice(monkeypatch):
     assert chosen.read(PICTURE)[0].text == "Kuriboh" and (chosen.name, chosen.state) == ("doctr", "chosen")
     found = readers.read_with_each(PICTURE, chosen)
     assert (found[0]["lines"], found[0]["error"], loads) == ([{"text": "Kuriboh", "confidence": .9}], None, [1])
+
+
+def test_the_lab_does_not_hold_up_a_running_scan_session(engine, on_mac, tmp_path):
+    scanner = engine(choosing)
+    seen(scanner, "a")
+    found = scanner.read_with_each(PICTURE)
+    assert [(one["reader"], one["lines"], one["error"]) for one in found] == [
+        ("accurate", [], scanner.SCANNING), ("fast", [], scanner.SCANNING)]
+    assert not (tmp_path / "simple").exists()
+
+
+class Answers:
+    """A reader whose answers are given in advance. An exception is raised."""
+    name, state = "stand-in", "cold"
+
+    def __init__(self, *answers):
+        self.answers, self.closed = list(answers), 0
+
+    def read(self, gray):
+        answer = self.answers.pop(0)
+        if isinstance(answer, Exception):
+            raise answer
+        return answer
+
+    def close(self):
+        self.closed += 1
+
+
+def test_a_chosen_reader_that_failed_is_asked_again_only_after_a_pause():
+    chosen, automatic = Answers(TimeoutError(), ["chosen"], ["chosen"]), Answers(*[["automatic"]] * 3)
+    reader = readers.ChosenReader(chosen, lambda: automatic)
+    assert [reader.read(PICTURE) for _ in range(3)] == [["automatic"]] * 3 and len(chosen.answers) == 2
+    assert reader.state == "replaced"
+    chosen.state = "ready"                                  # docTR has finished loading: no need to wait
+    assert reader.read(PICTURE) == ["chosen"] and automatic.closed == 1
+    chosen.state, reader._ask_after = "cold", 0.            # the pause is over
+    assert reader.read(PICTURE) == ["chosen"] and reader.state == "chosen"
+
+
+def test_when_the_automatic_choice_fails_too_the_next_picture_asks_both():
+    reader = readers.ChosenReader(Answers(TimeoutError(), ["chosen"]), lambda: Answers(TimeoutError()))
+    with pytest.raises(TimeoutError):
+        reader.read(PICTURE)
+    assert reader.read(PICTURE) == ["chosen"]

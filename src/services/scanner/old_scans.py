@@ -153,8 +153,13 @@ def make_handler(folder: str, engine, store: ScanStore,
                     _match(engine, *proven, owned)
                     if engine.details()["simple"]:
                         raise                   # only the weaker reader works, and that proves nothing against it
-                    logger.warning("Old scan not matched (%s)", error.code)
-                    match = _open(card_id, "recognition_failed")
+                    try:
+                        match = _match(engine, data, card_id, owned)    # the reader may have come back just now
+                    except EngineError as again:
+                        if again.code in ("reader_simple", "reader_preparing") or engine.details()["simple"]:
+                            raise
+                        logger.warning("Old scan not matched (%s)", again.code)
+                        match = _open(card_id, "recognition_failed")
                 store.save(OldScan(name, card_id, hashlib.sha256(data).hexdigest()), match, MATCHER_VERSION)
                 state = match.state
             job.counts[state] = job.counts.get(state, 0) + 1
