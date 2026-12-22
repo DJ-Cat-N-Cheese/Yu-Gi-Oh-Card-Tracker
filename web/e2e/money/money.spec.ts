@@ -861,6 +861,25 @@ test("orders that are only a note stay in the list and say that they count nowhe
   await expect(message(page).getByText("One price could not be put back.")).toBeVisible();
 });
 
+test("the focus stays in the window when the item that had it goes", async ({ page }) => {
+  await openSignedIn(page, "/money/purchases");
+  await page.getByRole("button", { name: "Add entry" }).first().click();
+  const window = page.getByRole("dialog", { name: "Add entry" });
+  const isInside = () => window.evaluate((popup) => popup.contains(document.activeElement));
+  await window.getByRole("radio", { name: "Other", exact: true }).check({ force: true });
+  await window.getByLabel("Name", { exact: true }).fill("Sleeves");
+  await window.getByLabel("Paid", { exact: true }).fill("5");
+  await button(window, "Add another item").click();
+  await expect(window.getByRole("combobox", { name: "Card", exact: true })).toBeVisible();
+  await expect.poll(isInside).toBe(true);
+  await button(window, "Remove").focus();
+  await page.keyboard.press("Enter");
+  await expect(button(window, "Change Sleeves")).toBeVisible();
+  await expect.poll(isInside).toBe(true);
+  await page.keyboard.press("Tab");
+  expect(await isInside()).toBe(true);
+});
+
 test("what is typed right after Add another item stays", async ({ page }) => {
   await openSignedIn(page, "/money/purchases");
   await page.getByRole("button", { name: "Add entry" }).first().click();
