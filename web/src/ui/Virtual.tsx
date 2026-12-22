@@ -1,7 +1,7 @@
 import "./Row.css";
 
 import { measureElement, useWindowVirtualizer, type VirtualItem } from "@tanstack/react-virtual";
-import { type HTMLAttributes, type ReactElement, type ReactNode, useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
+import { type HTMLAttributes, type ReactElement, type ReactNode, type RefObject, useCallback, useEffect, useLayoutEffect, useState } from "react";
 
 import { useKeptPlaces } from "./keptPlaces";
 
@@ -59,7 +59,7 @@ interface Look {
   columns: number;
   estimate: number;
 }
-type InnerProps = Omit<VirtualProps, "render" | "keyAt"> & Look & { render: (index: number) => ReactNode; list: HTMLAttributes<HTMLElement> };
+type InnerProps = Omit<VirtualProps, "render" | "keyAt"> & Look & { render: (index: number) => ReactNode; list: HTMLAttributes<HTMLElement>; root: RefObject<HTMLElement | null> };
 
 function Virtual(props: VirtualProps & Look) {
   const { around, ...rows } = useKeptPlaces(props);
@@ -69,16 +69,14 @@ function Virtual(props: VirtualProps & Look) {
 }
 
 function Plain(props: InnerProps) {
-  const { goTo } = props;
-  const list = useRef<HTMLUListElement>(null);
+  const { goTo, root: list } = props;
   useEffect(() => {
     if (goTo !== undefined) list.current?.children[goTo]?.scrollIntoView({ block: "center" });
-  }, [goTo]);
-  return <ul {...props.list} ref={list} className={props.className} aria-label={props.label}>{Array.from({ length: props.count }, (_, index) => props.render(index))}</ul>;
+  }, [goTo, list]);
+  return <ul {...props.list} ref={list as RefObject<HTMLUListElement | null>} className={props.className} aria-label={props.label}>{Array.from({ length: props.count }, (_, index) => props.render(index))}</ul>;
 }
 
-function Windowed({ id, label, count, goTo, render, className, columns, estimate, list }: InnerProps) {
-  const place = useRef<HTMLDivElement>(null);
+function Windowed({ id, label, count, goTo, render, className, columns, estimate, list, root: place }: InnerProps) {
   const [top, setTop] = useState(0);
   const key = `${id}/${columns}`;
   // oxlint-disable-next-line react/incompatible-library -- used only here, never handed to a memoized part
@@ -99,7 +97,7 @@ function Windowed({ id, label, count, goTo, render, className, columns, estimate
     look();
     observer.observe(document.body);
     return () => observer.disconnect();
-  }, []);
+  }, [place]);
   useEffect(() => {
     if (goTo === undefined) return;
     // In the next frame, when it is known where the list begins.
@@ -109,7 +107,7 @@ function Windowed({ id, label, count, goTo, render, className, columns, estimate
   useLayoutEffect(() => () => void measured.set(key, virtualizer.measurementsCache), [key, virtualizer]);
 
   return (
-    <div {...list} ref={place} className="virtual" role="list" aria-label={label} style={{ height: virtualizer.getTotalSize() }}>
+    <div {...list} ref={place as RefObject<HTMLDivElement | null>} className="virtual" role="list" aria-label={label} style={{ height: virtualizer.getTotalSize() }}>
       {virtualizer.getVirtualItems().map((row) => {
         const start = row.index * columns;
         return (
@@ -117,6 +115,7 @@ function Windowed({ id, label, count, goTo, render, className, columns, estimate
             key={row.key}
             ref={virtualizer.measureElement}
             data-index={row.index}
+            data-columns={columns}
             className={className}
             role="presentation"
             style={{ transform: `translateY(${row.start - top}px)` }}
