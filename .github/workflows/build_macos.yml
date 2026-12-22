@@ -1,12 +1,13 @@
 name: Build macOS Executable
 
 on:
-  push:
-    branches:
-      - main
-  pull_request:
-    branches:
-      - main
+  # Only by hand until the next big version is ready. Then put these lines back:
+  # push:
+  #   branches:
+  #     - main
+  # pull_request:
+  #   branches:
+  #     - main
   workflow_dispatch:
 
 jobs:
@@ -36,8 +37,5 @@ jobs:
       - name: Ad-hoc code sign executable
         run: codesign --force --deep -s - dist/OpenYuGi/OpenYuGi
 
-      - name: Upload Artifact
-        uses: actions/upload-artifact@v4
-        with:
-          name: OpenYuGi-macOS
-          path: dist/OpenYuGi/
+      # Built and signed as a test only. The upload comes back once this package has an
+      # OpenCV without FFmpeg. Until then, OpenYuGi runs from the source on a Mac.
