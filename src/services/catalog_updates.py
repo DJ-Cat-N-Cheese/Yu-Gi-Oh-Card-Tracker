@@ -148,6 +148,7 @@ class Owned:
     def __init__(self) -> None:
         self.ids: Set[str] = set()
         self.names: Set[Tuple[int, str, str]] = set()
+        self.copies: Dict[Tuple[int, str, str], Set[Tuple[str, Optional[int]]]] = {}  # with id and artwork
 
     @staticmethod
     def _name(card_id: int, set_code: str, rarity: str) -> Tuple[int, str, str]:
@@ -157,10 +158,23 @@ class Owned:
         for variant in card.variants:
             if variant.variant_id:
                 self.ids.add(variant.variant_id)
-            self.names.add(self._name(card.card_id, variant.set_code, variant.rarity))
+            name = self._name(card.card_id, variant.set_code, variant.rarity)
+            self.names.add(name)
+            self.copies.setdefault(name, set()).add((variant.variant_id, variant.image_id))
 
     def has(self, card_id: int, printing: Mapping[str, Any]) -> bool:
         return printing.get("variant_id") in self.ids or self._name(card_id, printing.get("set_code") or "", printing.get("set_rarity") or "") in self.names
+
+    def loses(self, card_id: int, printing: Mapping[str, Any], others: List[Mapping[str, Any]], first: Optional[int]) -> bool:
+        """Whether copies are without their printing if this one goes and ``others`` of the card stay. Unlike ``has``
+        this looks at the artwork: the same code and rarity with another picture is another printing. No artwork named
+        means the first one of the card."""
+        if printing.get("variant_id") in self.ids:
+            return True
+        name = self._name(card_id, printing.get("set_code") or "", printing.get("set_rarity") or "")
+        equal = {o.get("variant_id") for o in others if self._name(card_id, o.get("set_code") or "", o.get("set_rarity") or "") == name}
+        return any(variant_id not in equal and (not equal or (image or first) == (printing.get("card_image_id") or first))
+                   for variant_id, image in self.copies.get(name, ()))
 
 
 class CatalogUpdates:

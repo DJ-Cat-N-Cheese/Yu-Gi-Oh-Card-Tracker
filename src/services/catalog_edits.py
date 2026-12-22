@@ -160,9 +160,17 @@ class CatalogEdits:
         gone = [(int(cid), {"variant_id": vid, **(entry["variants"][vid].get("data") or {})})
                 for cid, entry in after.items() for vid in _added(entry) - _added(before[cid])]
         owned = self.updates.printings_in_collections() if gone else None
-        if owned and any(owned.has(cid, printing) for cid, printing in gone):
+        if owned and any(owned.loses(cid, printing, *self._others(cid, {p["variant_id"] for _, p in gone}, record["language"])) for cid, printing in gone):
             raise EditRefused("a collection has copies of a printing that this change added")
         return True
+
+    def _others(self, card_id: int, gone: Set[str], language: str) -> Tuple[List[Dict[str, Any]], Optional[int]]:
+        """The printings of a card that stay, and its first artwork."""
+        card = self.service.get_card_index(language).get(card_id)
+        if card is None:
+            return [], None
+        return ([{"variant_id": s.variant_id, "set_code": s.set_code, "set_rarity": s.set_rarity} for s in card.card_sets if s.variant_id not in gone],
+                card.card_images[0].id if card.card_images else None)
 
     def _name(self, cid: str, language: str) -> str:
         card = self.service.get_card_index(language).get(int(cid))
