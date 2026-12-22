@@ -1266,6 +1266,72 @@ def test_another_printing_put_on_a_finished_card_unnoticed_becomes_an_item_of_it
     assert session._known[first.id].shown == first and session.picture(first.id) is picture
 
 
+def of_device(session, picture, device, placement, name, **meta):
+    events = session.add_frame(photo(picture), FrameMeta(f"{device}{name}", device=device, placement=placement, **meta))
+    return events, {event.item_id for event in events if event.item_id}
+
+
+@pytest.mark.parametrize("again", [False, True])
+def test_two_devices_in_turns_keep_the_same_card_apart(table, again):
+    """Late pictures of a phone arrive between those of another one, which shows the same card. ``again``: and the
+    helper process starts anew after every picture."""
+    session, reader, cards = table
+    ids = {}
+    for number in range(3):
+        for device in ("phone", "tablet"):
+            # Only the pictures of the phone show an edition line and a code.
+            reader.show(*(A if device == "phone" else (A[0], A[1], None)), edition=device == "phone")
+            _, seen = of_device(session, cards[10000001], device, "1", number)
+            ids.setdefault(device, set()).update(seen)
+            if again:
+                _, items_, rest = session.changes()
+                known = {**session._known, **items_}
+                session.restore(known, rest)
+    assert [len(one) for one in ids.values()] == [1, 1] and ids["phone"] != ids["tablet"]
+    phone, tablet = (session._known[ids[device].copy().pop()] for device in ("phone", "tablet"))
+    assert (phone.evidence.pictures, phone.evidence.reads["TSTA-EN001"], phone.evidence.first_edition()) == (2, 2, True)
+    assert (tablet.evidence.pictures, sum(tablet.evidence.reads.values()), tablet.evidence.first_edition()) == (3, 0, None)
+    assert tablet.repeats == phone.id, "one card more, or the same one: only a person can tell"
+
+
+def test_a_new_card_is_compared_with_the_last_one_of_its_own_device(table):
+    session, reader, cards = table
+    reader.show(*A)
+    _, first = of_device(session, cards[10000001], "phone", "1", "a")
+    _, other = of_device(session, cards[10000001], "tablet", "1", "a")
+    _, nudged = of_device(session, cards[10000001], "phone", "2", "b", covered=.05)
+    assert nudged == first != other, "hardly covered: still the card on the table of the phone"
+
+
+def test_a_picture_without_a_name_does_not_make_the_next_one_belong_to_the_other_device(table):
+    session, reader, cards = table
+    reader.show(None, None, edition=False)
+    reader.whole = [line("unreadable", 200, 100), line("glare", 200, 1200)]
+    blank = np.full((391, 268), 128, np.uint8)
+    of_device(session, blank, "phone", "1", "a")
+    reader.show(*A)
+    _, tablet = of_device(session, cards[10000001], "tablet", "1", "a")
+    events, phone = of_device(session, cards[10000001], "phone", "1", "b")
+    assert events[0].accepted and phone != tablet
+
+
+def test_a_doubt_about_one_device_is_not_confirmed_by_another(table):
+    """One picture that names another card in the middle of a placement needs a second one of the same device."""
+    session, reader, cards = table
+    blank = np.full((391, 268), 128, np.uint8)
+    for device in ("phone", "tablet"):
+        reader.show(*A)
+        of_device(session, cards[10000001], device, "1", "a")
+    before = len(session._known)
+    for device in ("phone", "tablet"):
+        reader.show(*B)
+        events, _ = of_device(session, blank, device, "1", "b")
+        assert (events[0].accepted, events[0].reason) == (False, "unsure")
+    assert len(session._known) == before
+    events, _ = of_device(session, blank, "phone", "1", "c")
+    assert events[0].accepted and len(session._known) == before + 1
+
+
 def test_the_edition_of_one_copy_never_counts_for_the_next(table):
     session, reader, cards = table
     reader.show(A[0], A[1], None)                       # the first copy: a readable edition line, no readable code

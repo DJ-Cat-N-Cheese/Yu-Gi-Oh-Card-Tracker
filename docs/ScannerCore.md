@@ -73,6 +73,8 @@ Storing, showing and deleting it is the server's job.
 
 ## Questions
 
+What the core remembers between pictures (the card on the table, a doubt, the evidence) is kept per device and placement. Pictures of several devices may arrive in turns, also late ones, and also of the same card.
+
 An item in review names everything that is not certain in `open`; `reason` is the first of it. `proposal` is what the pictures say about every field. A field nothing was read of is `null` and has to be asked: a code of which nothing was read, a rarity when several are possible, a language when neither the code nor the effect text says it, an edition line nobody could read. When it is `complete`, every field has evidence of its own and one tap can confirm the whole card; it is never saved without one. What to choose from is in the `options` of the field, the most likely first. Codes in the language that was read come first, then those whose set letters were readable, then the order of the network. Of several rarities the usual one comes first (`rarity.py`).
 
 Readable set letters only change the order. They would settle more codes, but a code missing in the catalogue would then be taken for its neighbour.
