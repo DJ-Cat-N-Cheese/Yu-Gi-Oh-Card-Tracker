@@ -11,16 +11,19 @@ import { Loading } from "../../ui/Loading";
 import { Link } from "../../ui/Link";
 import { MenuButton, type MenuEntry } from "../../ui/Menu";
 import { Note } from "../../ui/Note";
+import { wasOrdered } from "../../ui/OrderChange";
 import { List, Row, Thumb } from "../../ui/Row";
 import { say } from "../../ui/say";
 import { isListed, RATE_SOURCE } from "../../ui/useRate";
+import { ChangeOrder, paidOf } from "./ChangeOrder";
 import { documentAddress, type EntryDetail, type EntryLine, entryQuery, GONE, isGone, reasonOf, useRemove } from "./data";
 import { EntryForm } from "./EntryForm";
+import { lineChanges } from "./orderChanges";
 import { MoneyNotSaved } from "./MoneyNotSaved";
 import { Arrived, Remove, Report } from "./Questions";
 import { Steps } from "./Steps";
 import { useEntryPicture } from "./useEntryPicture";
-import { amount, copies, dayWords, isZero, lineWords, lookOf, number, REASONS, signed, some } from "./words";
+import { amount, centsOf, copies, dayWords, isZero, lineWords, lookOf, number, REASONS, signed, some, textOf } from "./words";
 
 const FIRST = 4;
 
@@ -35,7 +38,7 @@ export function EntryBody({ id, onGone, onForm }: { id: string; onGone: () => vo
 /** `gone`: deleted meanwhile. An open form stays until somebody has read that, with everything typed into it. */
 function Shown({ entry, gone, onGone, onForm }: { entry: EntryDetail; gone: boolean; onGone: () => void; onForm: ((open: boolean) => void) | undefined }) {
   const [all, setAll] = useState(false);
-  const [asks, setAsks] = useState<"edit" | "remove" | "arrived" | "report">();
+  const [asks, setAsks] = useState<"edit" | "remove" | "arrived" | "report" | "change">();
   const hasForm = asks !== undefined;
   useEffect(() => {
     onForm?.(hasForm);
@@ -48,9 +51,11 @@ function Shown({ entry, gone, onGone, onForm }: { entry: EntryDetail; gone: bool
   const shown = all || lines.length <= FIRST + 1 ? lines : lines.slice(0, FIRST);
   const isBuy = entry.type === "buy";
   const isUndone = entry.state === "undone";
+  const isChangeable = isBuy && entry.state === "counted" && lines.length > 0;
   const more: MenuEntry[] = [
+    ...(isChangeable ? [{ label: "Edit", hint: "Seller, dates, prices, notes", icon: "edit", onSelect: () => setAsks("edit") } satisfies MenuEntry] : []),
     ...(entry.documents.length > 1 ? entry.documents.map((name, at): MenuEntry => ({ label: name, icon: "download", onSelect: () => void download(entry.id, at, name) })) : []),
-    ...(isBuy && entry.state === "counted" && lines.length > 0 ? [{ label: "Something went wrong", hint: "Not sent, lost, damaged, money back", icon: "warning", onSelect: () => setAsks("report") } satisfies MenuEntry] : []),
+    ...(isChangeable ? [{ label: "Something went wrong", hint: "Did not arrive, lost, damaged", icon: "warning", onSelect: () => setAsks("report") } satisfies MenuEntry] : []),
   ];
   return (
     <div className="money-entry">
@@ -65,7 +70,7 @@ function Shown({ entry, gone, onGone, onForm }: { entry: EntryDetail; gone: bool
         <Facts entry={entry} />
         <div className="money-buttons">
           {entry.on_the_way > 0 && <Button small onClick={() => setAsks("arrived")}>Arrived</Button>}
-          {!isUndone && <Button small onClick={() => setAsks("edit")}>Edit</Button>}
+          {isChangeable ? <Button small onClick={() => setAsks("change")}>Change order</Button> : !isUndone && <Button small onClick={() => setAsks("edit")}>Edit</Button>}
           {entry.documents.length === 1 && <Button small aria-label={`PDF: ${entry.documents[0]}`} onClick={() => void download(entry.id, 0, entry.documents[0]!)}>PDF</Button>}
           {more.length > 0 && <MenuButton label="More for this entry" entries={more} />}
           <Button small look="danger" busy={remove.busy} onClick={() => (isBuy ? setAsks("remove") : remove.run({ cards: false }))}>Delete</Button>
@@ -91,6 +96,7 @@ function Shown({ entry, gone, onGone, onForm }: { entry: EntryDetail; gone: bool
       {isBuy && <Remove open={asks === "remove"} entry={entry} change={remove} onClose={close} />}
       <Arrived open={asks === "arrived"} entry={entry} onClose={close} />
       <Report open={asks === "report"} entry={entry} onClose={close} />
+      <ChangeOrder open={asks === "change"} entry={entry} onClose={close} />
     </div>
   );
 }
@@ -118,7 +124,7 @@ function LineRow({ line, entry }: { line: EntryLine; entry: EntryDetail }) {
   const places = new Set(entry.line_list.map(({ collection }) => collection)).size > 1;
   const look = [
     line.expected > 0 && `${number(line.expected)} on the way`,
-    line.never_came > 0 && `${number(line.never_came)} not received`,
+    type !== "buy" && line.never_came > 0 && `${number(line.never_came)} not received`,
     line.taken_out > 0 && `${number(line.taken_out)} taken out of the collection again`,
   ].filter(Boolean).join(", ");
   const facts = [
@@ -128,18 +134,21 @@ function LineRow({ line, entry }: { line: EntryLine; entry: EntryDetail }) {
   ].filter(Boolean);
   const paid = line.amount === null && type !== "adjust" ? "not known" : line.amount === null || (type === "adjust" && isZero(line.amount)) ? "" : amount(line.amount, currency);
   const isCard = line.item?.kind === "card";
+  const nothing = type === "buy" && line.quantity > 0 && line.never_came === line.quantity;
+  const title = <>{name}{line.quantity > 1 && <span className="money-times"> ×{number(line.quantity)}</span>}</>;
   return (
     <Row
-      before={<Thumb picture={picture} icon={icon} />}
-      title={<>{name}{line.quantity > 1 && <span className="money-times"> ×{number(line.quantity)}</span>}</>}
+      before={<span className={nothing ? "order-gone" : undefined}><Thumb picture={picture} icon={icon} /></span>}
+      title={nothing ? wasOrdered(title) : title}
       {...(isCard && { to: `/cards/${line.item!.key.split("/")[0]}` })}
       detail={
         <span className="money-detail">
           {language && <><Flag language={language} /> </>}{[code, rarity, ...facts].filter(Boolean).join(", ")}{look && <>{(code || facts.length > 0) && ", "}<span className="money-look">{look}</span></>}
           {(type === "sell" || type === "adjust") && <Origins line={line} />}
+          {type === "buy" && lineChanges(line, currency).map((words) => <span key={words} className="order-why">{words}</span>)}
         </span>
       }
-      figure={paid && <span className={line.amount === null ? "money-unknown" : undefined}>{paid}{line.quantity > 1 && line.unit_amount !== null && <small>{amount(line.unit_amount, currency)} each</small>}</span>}
+      figure={paid && <span className={line.amount === null ? "money-unknown" : undefined}>{nothing ? wasOrdered(paid) : paid}{!nothing && line.quantity > 1 && line.unit_amount !== null && <small>{amount(line.unit_amount, currency)} each</small>}</span>}
     />
   );
 }
@@ -163,10 +172,21 @@ function Facts({ entry }: { entry: EntryDetail }) {
   const part = (label: string, value: string) => (isZero(value) ? undefined : show(label, amount(value, currency)));
   const isSale = type === "sell";
   const origin = isSale || type === "adjust" ? entry.line_list.flatMap(({ sources }) => sources.map(({ entry_id: from }) => from)).find(Boolean) : undefined;
+  // A tip or another amount with a day of its own is a fact of its own; the rest stands together.
+  const own = entry.extras.filter(({ kind, date }) => kind === "other" && date !== null);
+  const others = [
+    part("Other costs", textOf((centsOf(entry.other_costs) ?? 0) - own.reduce((sum, one) => sum + centsOf(one.amount)!, 0))!),
+    ...own.map((one) => show(`${one.note}, ${dayWords(one.date!)}`, amount(one.amount, currency))),
+  ];
+  const isPaidLess = type === "buy" && entry.refunded !== null && !isZero(entry.refunded);
+  const isChanged = entry.original_total !== null && entry.original_total !== entry.total;
   const facts = [
     (!isZero(entry.postage) || !isZero(entry.fees) || !isZero(entry.discounts) || !isZero(entry.other_costs) || !isZero(entry.postage_received)) && show(isSale ? "Received" : "Items", amount(entry.items, currency)),
     part("Postage from the buyer", entry.postage_received),
-    part("Postage", entry.postage), part("Fees", entry.fees), part("Other costs", entry.other_costs), part("Discount", entry.discounts),
+    part("Postage", entry.postage), part("Fees", entry.fees), ...others, part("Discount", entry.discounts),
+    isPaidLess && show("Money back", amount(`-${entry.refunded}`, currency)),
+    (isPaidLess || isChanged) && show("You paid", amount(paidOf(entry), currency)),
+    isChanged && show(entry.documents.length > 0 ? "On the PDF" : "As ordered", amount(entry.original_total, currency)),
     entry.stated_total !== null && show("Total you entered", `${amount(entry.stated_total, currency)}, ${signed(entry.stated_difference, currency)} beside the items`),
     currency !== "EUR" && show("Paid in", currency),
     currency !== "EUR" && entry.fx_rate !== null && show(entry.fx_day ? `Rate on ${dayWords(entry.fx_day)}` : "Rate", `1 € = ${rateText(entry.fx_rate)} ${signOf(currency)}${isListed(entry.fx_source) ? `, ${RATE_SOURCE[entry.fx_source]}` : ", entered for this order"}`),

@@ -58,6 +58,7 @@ Addresses: `/money` profit and loss, `/money/purchases` purchases and sales, `/m
 | Expenses | Add entry, Expense | the same | page |
 | Not received, lost, damaged, given away, money back | menu of an entry | `type=adjust` | page |
 | Ordered copies arrive | "Arrived": a number for each line, at first all of them | `POST /money/entries/{id}/arrived` | page |
+| What the seller changed after the order (new): other language or condition, another card, not available, added; tip, refund, other amounts | "Change order": every line opens its window; what happens to order, cards and money is shown before saving; one Undo. What had been ordered stays readable at the line | `POST /money/orders/change` | page: `changedOrders.spec.ts` |
 | Another currency and its rate | field in the form, as other money for one euro; entry shows paid, rate with its day, euro | `fx_rate` | page |
 | Opening amount for copies without a cost, with preview | button in the note on Profit and loss | `/ledger/opening-amount` | page |
 | Profit and loss: in all, by month, product, single opening, set, card, collection | Profit and loss | `/ledger/results` | page |

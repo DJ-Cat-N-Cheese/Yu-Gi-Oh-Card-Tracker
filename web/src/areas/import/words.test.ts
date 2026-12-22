@@ -1,6 +1,6 @@
 import { expect, test } from "vitest";
 
-import { amountOf, askedElsewhere, askWords, centsOf, checkWords, ratesUsed, readWords, rowRate, rowWords, saveLabel, savedWords, stepWords } from "./words";
+import { amountOf, askedElsewhere, askWords, centsOf, changeWords, checkWords, ratesUsed, readWords, rowRate, rowWords, saveLabel, savedWords, stepWords } from "./words";
 
 const saves = { copies: 0, removed: 0, removed_stacks: 0, prices: 0, expected: 0, sealed: 0, purchase: false, open_rows: 0, left_out: 0, new_storages: 0, new_prices: 0, kept_storages: 0 } as unknown as Parameters<typeof savedWords>[0];
 const label = (mode: string, more: object = {}, before = 5) => saveLabel({ options: { mode }, saves: { ...saves, ...more }, preview: { before, after: 7 } } as Parameters<typeof saveLabel>[0]);
@@ -60,4 +60,19 @@ test("an unclear price is asked, and unknown is never 0", () => {
 test("the dates of a document are named in their order, with the time if it is known", () => {
   expect(stepWords({ arrived: "2026-11-09", ordered: "2026-11-03T14:02", sent: null, tracking: "LX000000000DE" })).toEqual([["Ordered", "3 November 2026, 14:02"], ["Arrived", "9 November 2026"]]);
   expect(askedElsewhere("This order was saved before. Its cards would be added a second time.")).toBe(true);
+});
+
+test("a line of an order says what came instead, what was not there and what came back", () => {
+  const printing = { card_id: 5, variant_id: "v", name: "Emerald Dragon 5", set_code: "DS15-DE005", rarity: "Common", image_id: null } as unknown as NonNullable<Parameters<typeof changeWords>[0]["printing"]>;
+  const row = {
+    name: "Emerald Dragon 5", printing, language: "DE", condition: "Near Mint", first_edition: false, was: null, added: false, note: "", refunded_on: null, quantity: 2, unit_amount: "3.20", currency: "EUR",
+    not_received: { missing: 0, not_sent: 0, cancelled: 0, refunded: null },
+  } as unknown as Parameters<typeof changeWords>[0];
+  expect(changeWords(row)).toBe("");
+  const was = { replaced: false, kind: "card" as const, name: "Emerald Dragon 5", printing: { ...printing, set_code: "DS15-EN005" }, language: "EN", condition: "Near Mint", first_edition: false, quantity: 2, unit_amount: "3.20" } as unknown as NonNullable<typeof row.was>;
+  expect(changeWords({ ...row, was })).toBe("German instead of English");
+  expect(changeWords({ ...row, was: { ...was, replaced: true, name: "Frozen Dragon 6", printing: null }, note: "Sold out" })).toBe("Instead of Frozen Dragon 6. Sold out");
+  expect(changeWords({ ...row, was: { ...was, language: "DE", printing, unit_amount: "4.00" } })).toBe("€4.00 on the order");
+  expect(changeWords({ ...row, not_received: { ...row.not_received, not_sent: 1, refunded: "3.20" }, refunded_on: "2026-12-04" })).toBe("1 not available, €3.20 back on 4 December 2026");
+  expect(changeWords({ ...row, added: true, note: "A gift" })).toBe("Added. A gift");
 });

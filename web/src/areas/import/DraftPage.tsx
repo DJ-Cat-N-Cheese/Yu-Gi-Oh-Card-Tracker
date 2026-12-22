@@ -19,6 +19,7 @@ import { say } from "../../ui/say";
 import { useArrived } from "../../ui/useArrived";
 import { countQuery, type Draft, type Kind, saveOpenLines, useAddDates, useDiscard, useDraftChange, useSaveImport, useUndoImport } from "./data";
 import { OrderDetails, OrderKind, SaveTo, Target, useTargetOf } from "./Options";
+import { amountName, OrderExtras } from "./OrderChanges";
 import { Rows } from "./Rows";
 import { SaveButton, SaveNotes } from "./SaveImport";
 import { WithDraft } from "./useDraft";
@@ -107,6 +108,7 @@ function OrderPage({ draft, library, save }: WithSave) {
   const { order, money } = draft;
   const sum = (value: string) => amount(value, money.currency);
   const lost = Number(money.not_received) > 0;
+  const isChanged = money.ordered_total !== null ? money.paid !== money.ordered_total : order.amounts.length > 0 || Number(money.refunded) > 0;
   const hasNews = order.duplicate_of !== null && Object.keys(order.new_dates).length > 0 && draft.options.record_purchase; // only its dates are added
   const aside = useRef<HTMLElement>(null);
   const where = useRef<HTMLDivElement>(null);
@@ -118,16 +120,18 @@ function OrderPage({ draft, library, save }: WithSave) {
   return (
     <Page title={titleOf(draft)} intro={[order.seller, order.reference && `order ${order.reference}`, order.date && longDate(order.date)].filter(Boolean).join(", ")}>
       <div className="import-page">
-        <div className="import-main"><Earlier draft={draft} /><Rows draft={draft} library={library} /></div>
+        <div className="import-main"><Earlier draft={draft} /><Rows draft={draft} library={library} />{draft.state === "ready" && !hasNews && <OrderExtras draft={draft} library={library} />}</div>
         <section className="import-aside" aria-label="Order" ref={aside} tabIndex={-1}>
           <h2>Order</h2>
           <Facts label="Order" facts={[
             ...stepWords(order.moments),
             Boolean(order.moments.tracking) && ["Tracking", order.moments.tracking],
-            ["Articles", sum(money.articles)],
+            ["Items", sum(money.articles)],
             ["Postage and fees", sum(money.extras)],
-            ["Total", <b key="paid">{sum(money.total)}</b>],
-            Number(money.refunded) > 0 && ["Money back", sum(money.refunded)],
+            ...order.amounts.filter(({ kind }) => kind !== "refund").map((one) => [`${amountName(one)}${one.date ? `, ${longDate(one.date)}` : ""}`, sum(one.amount)] as const),
+            Number(money.refunded) > 0 && ["Money back", sum(`-${money.refunded}`)],
+            [isChanged ? "You paid" : "Total", <b key="paid">{sum(money.paid)}</b>],
+            isChanged && money.ordered_total !== null && ["On the order", sum(money.ordered_total)],
             money.rows_without_price > 0 && ["Without a price", some(money.rows_without_price, "row")],
           ]} />
           {order.adds_up === false && <Sums draft={draft} />}
@@ -150,7 +154,7 @@ function OrderPage({ draft, library, save }: WithSave) {
           <Button small onClick={goToReason}>Go there</Button>
         </div>}
         {!draft.block_reason && <div className="import-bar import-bar--phone">
-          <span>{lost ? <><b>{sum(money.not_received)}</b><small>to claim back</small></> : <><b>{sum(money.total)}</b><small>paid</small></>}</span>
+          <span>{lost ? <><b>{sum(money.not_received)}</b><small>to claim back</small></> : <><b>{sum(money.paid)}</b><small>paid{isChanged && money.ordered_total !== null && `, ${sum(money.ordered_total)} on the order`}</small></>}</span>
           <SaveButton draft={draft} save={save} />
         </div>}
       </div>

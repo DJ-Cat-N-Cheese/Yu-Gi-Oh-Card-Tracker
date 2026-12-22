@@ -130,9 +130,9 @@ function ArrivedForm({ id, entry, change, onClose }: { onClose: () => void; id: 
   );
 }
 
-const WRONG = ["not_sent", "missing", "cancelled", "lost", "damaged", "given_away", "refund"] as const;
+const WRONG = ["missing", "cancelled", "lost", "damaged", "given_away"] as const;
 
-/** What can go wrong with a purchase. It becomes an entry of its own, so the order stays as it was. */
+/** What can go wrong with a purchase after it was sent; what the seller did not send is `ChangeOrder`. It becomes an entry of its own, so the order stays as it was. */
 export function Report({ open, entry, onClose }: Asked) {
   const form = useId();
   const change = useReport(onClose);
@@ -147,22 +147,21 @@ export function Report({ open, entry, onClose }: Asked) {
 }
 
 function ReportForm({ id, entry, change, onClose }: { onClose: () => void; id: string; entry: EntryDetail; change: ReturnType<typeof useReport> }) {
-  const [reason, setReason] = useState<(typeof WRONG)[number]>("not_sent");
+  const [reason, setReason] = useState<(typeof WRONG)[number]>("missing");
   const lines = entry.line_list.filter(({ item, quantity }) => item !== null && quantity > 0);
   const likely = lines.find(({ expected }) => expected > 0) ?? lines[0];
   const [chosen, setChosen] = useState<string>();
   const [seen, hold] = useSeen({ revision: entry.revision, at: likely?.id }, change);
   const line = lines.find(({ id: one }) => one === (chosen ?? seen.at)) ?? likely;
   const most = line?.quantity ?? 1;
-  const isMoney = reason === "refund";
   const count = useField("1", (text) => (/^[1-9]\d*$/.test(text.trim()) && Number(text) <= most ? undefined : `Enter a number up to ${most}`));
-  const back = useAmount({ currency: signOf(entry.currency), strict: true, optional: !isMoney, check: (cents) => (isMoney && cents === 0 ? "Enter what came back" : undefined) });
+  const back = useAmount({ currency: signOf(entry.currency), strict: true, optional: true });
   const day = useDay({ past: true, start: today() });
   const submit = (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault();
     hold();
-    if (!fieldsReady(event.currentTarget, [...(isMoney ? [] : [count]), back, day]) || !line?.item) return;
-    const quantity = isMoney ? 0 : Number(count.value);
+    if (!fieldsReady(event.currentTarget, [count, back, day]) || !line?.item) return;
+    const quantity = Number(count.value);
     change.run({
       revision: seen.revision,
       words: `${REASONS[reason]}: ${lineWords(line).name}`,
@@ -181,11 +180,11 @@ function ReportForm({ id, entry, change, onClose }: { onClose: () => void; id: s
         {lines.map((one) => <option key={one.id} value={one.id}>{[lineWords(one).name, lineWords(one).code].filter(Boolean).join(", ")}</option>)}
       </Select>
       <div className="money-pair">
-        {!isMoney && <TextField label={`Copies, of ${number(most)}`} inputMode="numeric" autoComplete="off" {...count.props} />}
-        <AmountField label={isMoney ? "Money back" : "Money back, if any"} {...back.props} />
+        <TextField label={`Copies, of ${number(most)}`} inputMode="numeric" autoComplete="off" {...count.props} />
+        <AmountField label="Money back, if any" {...back.props} />
         <div className="money-day"><DateField label="Date" {...day.props} /></div>
       </div>
-      {!isMoney && ["lost", "damaged", "given_away"].includes(reason) && <p className="small">Your collection stays as it is. Take the copies out on the card page.</p>}
+      {["lost", "damaged", "given_away"].includes(reason) && <p className="small">Your collection stays as it is. Take the copies out on the card page.</p>}
       <MoneyNotSaved change={change} onClose={onClose} />
     </form>
   );

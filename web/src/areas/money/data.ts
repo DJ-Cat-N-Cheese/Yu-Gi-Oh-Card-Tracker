@@ -84,10 +84,6 @@ export const saleOptionsQuery = (question: SaleQuestion) => queryOptions({
   },
 });
 
-export const productsQuery = queryOptions({
-  queryKey: ["sealed", "products"],
-  queryFn: async ({ signal }) => (await take(api.GET("/api/v1/sealed/products", { signal }))).products,
-});
 export const openingsQuery = queryOptions({
   queryKey: ["sealed", "openings", "all"],
   queryFn: async ({ signal }) => (await take(api.GET("/api/v1/openings", { params: { query: { status: "all" } }, signal }))).openings,
@@ -242,6 +238,31 @@ export function useRemove(entry: Entry, onDone: () => void) {
     refreshes: MONEY,
     onSaved: (done) => {
       sayMoney(client, `Deleted: ${titleOf(entry)}`, done);
+      onDone();
+    },
+  });
+}
+
+type OrderChanges = { changes: Schemas["OrderChange"][]; answers: Record<string, string> };
+/** What the changes would do to the order, the collection and the money, in words. Nothing is saved. */
+export const orderPreviewQuery = (id: string, { changes, answers }: OrderChanges) => queryOptions({
+  queryKey: ["purchases", "order-changes", id, changes, answers],
+  queryFn: async ({ signal }) => (await take(api.POST("/api/v1/money/orders/change", { body: { order: { id }, changes, answers }, signal }))).preview,
+  enabled: changes.length > 0,
+  gcTime: 0,
+  retry: false,
+});
+
+/** `token`: of the preview somebody saw. Exactly that is saved, or nothing. */
+export function useChangeOrder(entry: Entry, onDone: () => void) {
+  const client = useQueryClient();
+  return useChange({
+    send: ({ changes, answers, token }: OrderChanges & { token: string }, once) =>
+      ofEntry(take(api.POST("/api/v1/money/orders/change", { body: { order: { id: entry.id }, changes, answers, token }, headers: once }))),
+    refreshes: MONEY,
+    onSaved: (done) => {
+      if (done?.result) client.setQueryData(entryKey(entry.id), done.result.entry);
+      sayMoney(client, "Order changed", done?.result ?? undefined);
       onDone();
     },
   });
