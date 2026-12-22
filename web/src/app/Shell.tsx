@@ -105,7 +105,8 @@ function useFocusOnNewPage(): void {
       if (!link && wanted && performance.now() < until) frame = requestAnimationFrame(look);
       else {
         if (link) growFrom(link);
-        (link || document.querySelector<HTMLElement>("#content h1"))?.focus({ preventScroll: true });
+        // A page that was slow to come does not take the focus from the search or menu that was opened meanwhile.
+        if (!isSomethingOpen()) (link || document.querySelector<HTMLElement>("#content h1"))?.focus({ preventScroll: true });
       }
     };
     look();
