@@ -49,9 +49,9 @@ export function BanListDialog({ deck, chosen, onChosen, onClose }: { deck: Place
           value={value}
           onChange={setValue}
           options={[
-            { value: NONE, label: <>No list<small>Nothing is checked</small></> },
-            ...(known ? [] : [{ value, label: <>{value}<small>Not on the server any more</small></> }]),
-            ...lists.map((list) => ({ value: list.name === value ? list.name : valueOf(list), label: <>{listName(list)}<small>{about(list)}</small></> })),
+            { value: NONE, label: <>No list{" "}<small>Nothing is checked</small></> },
+            ...(known ? [] : [{ value, label: <>{value}{" "}<small>Not on the server any more</small></> }]),
+            ...lists.map((list) => ({ value: list.name === value ? list.name : valueOf(list), label: <>{listName(list)}{" "}<small>{about(list)}</small></> })),
           ]}
         />
       )}

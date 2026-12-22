@@ -9,7 +9,12 @@ const saved = (page: Page) => expect(page.getByText("Saved", { exact: true })).t
 
 test("shows the deck and passes the checks", async ({ page }) => {
   await openDeck(page, "Lantern");
-  await expect(page.getByText("2 of 41")).toBeVisible();
+  await expect(page.getByText("2 of 41").filter({ visible: true })).toBeVisible();
+  if (isPhone(page)) {
+    await shot(page, "editor-first");
+    await page.getByRole("button", { name: /2 of 41 yours/ }).click();
+  }
+  await expect(page.getByText("Worth", { exact: true })).toBeVisible();
   await expect(card(page, 3)).toBeVisible();
   await expect(card(page, 3)).toHaveAccessibleName(/2 missing/);
   await expect(card(page, 2)).not.toHaveAccessibleName(/missing/);
@@ -75,6 +80,56 @@ test("Move: tap the card, then the place", async ({ page }) => {
   await expect(page.getByText("Tap the card you want to move")).toHaveCount(0);
 });
 
+test("as a list: plus and minus, a swipe to the left takes the card out, Undo brings it back", async ({ page }) => {
+  const folder = await openDeck(page, "Lantern", [1002, 1002, 1003, 1003, 1003]);
+  await page.getByRole("radio", { name: "List" }).click({ force: true });
+  await expect(area(page, "Main Deck").getByRole("button", { name: /^One .* 2 less$/ })).toBeVisible();
+  await area(page, "Main Deck").getByRole("button", { name: /^One .* 2 less$/ }).click();
+  await expect(card(page, 2)).toHaveAccessibleName(/1 copy/);
+  await expectNoSidewaysScroll(page);
+  await expectAccessible(page);
+  await shot(page, "editor-lines");
+  const swipe = async (by: number) => {
+    const row = (await card(page, 3).boundingBox())!;
+    const y = row.y + row.height / 2;
+    await card(page, 3).evaluate((element, [x, top, moved]) => {
+      const send = (type: string, to: number) => element.dispatchEvent(new PointerEvent(type, { bubbles: true, isPrimary: true, pointerId: 1, pointerType: "touch", clientX: to, clientY: top! }));
+      HTMLElement.prototype.setPointerCapture = () => undefined; // only a real finger can be captured
+      send("pointerdown", x!);
+      for (let step = 1; step <= 5; step++) send("pointermove", x! - (moved! * step) / 5);
+      send("pointerup", x! - moved!);
+    }, [row.x + row.width - 5, y, by]);
+  };
+  await swipe(60);
+  await expect(card(page, 3)).toHaveAccessibleName(/3 copies/);
+  await swipe(((await area(page, "Main Deck").boundingBox())!.width) * 0.45);
+  await expect(card(page, 3)).toHaveCount(0);
+  await saved(page);
+  expect((await savedDeck(page, folder, "Lantern")).main).toEqual([1002]);
+  await page.getByRole("button", { name: "Undo", exact: true }).last().click();
+  await expect(card(page, 3)).toHaveAccessibleName(/3 copies/);
+  await expect(page).toHaveURL(/look=list/);
+});
+
+test("a filter takes several values", async ({ page }) => {
+  await openDeck(page, "Lantern", [1002]);
+  if (page.viewportSize()!.width < 1100) await page.getByRole("button", { name: "Add cards" }).click();
+  await page.getByRole("button", { name: "Owned", exact: true }).click();
+  await page.getByRole("button", { name: "Filters", exact: true }).click();
+  const filters = page.getByRole("dialog", { name: "Filters" });
+  for (const kind of ["Spell", "Trap"]) {
+    await filters.getByRole("combobox").first().click();
+    await page.getByRole("option", { name: kind }).first().click();
+  }
+  await expect(filters.getByRole("group", { name: /chosen/ }).getByRole("button")).toHaveCount(2);
+  const both = Number((await filters.getByRole("button", { name: /^Show / }).innerText()).replace(/\D/g, ""));
+  await expectAccessible(page, "[role=dialog]");
+  await shot(page, "editor-filters");
+  await filters.getByRole("button", { name: /Remove .*Trap/ }).click();
+  await expect(filters.getByRole("group", { name: /chosen/ }).getByRole("button")).toHaveCount(1);
+  expect(Number((await filters.getByRole("button", { name: /^Show / }).innerText()).replace(/\D/g, ""))).toBeLessThan(both);
+});
+
 test("drags a card to another area, and out of the deck", async ({ page }) => {
   test.skip(isPhone(page), "with the mouse");
   const folder = await openDeck(page, "Lantern", [1002, 1003, 1003]);
@@ -123,6 +178,7 @@ test("a ban list is chosen for the deck and kept", async ({ page }) => {
   await openDeck(page, "Lantern");
   const own = `House ${test.info().project.name}`;
   await change(page, "PUT", `/banlists/${encodeURIComponent(own)}`, { cards: { 1003: "Forbidden", 1004: "Limited" }, type: "classical" });
+  if (isPhone(page)) await page.locator(".decks-brief").click();
   await page.getByRole("button", { name: "Change the ban list" }).click();
   await page.getByRole("dialog").getByText(own).click();
   await expectAccessible(page, "[role=dialog]");
@@ -131,6 +187,7 @@ test("a ban list is chosen for the deck and kept", async ({ page }) => {
   await expect(page.getByRole("list", { name: "Problems" })).toContainText("is forbidden");
   await expect(card(page, 4)).toHaveAccessibleName(/Limited to 1/);
   await page.reload();
+  if (isPhone(page)) await page.locator(".decks-brief").click();
   await expect(page.getByRole("list", { name: "Problems" })).toContainText("2 copies, 1 allowed");
 });
 

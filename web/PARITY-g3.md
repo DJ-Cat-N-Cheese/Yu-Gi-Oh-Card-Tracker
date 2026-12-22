@@ -67,11 +67,9 @@ Tests: S = `tests/test_deck_summary.py`, C = `tests/test_api_decks_coverage.py`,
 - The archetype count leaves out the Side Deck, as in the approved design; the old page counted it.
 
 - Dragging inside an area moves the whole stack; to another area it moves one copy.
-- In "Add cards" a filter takes one value, not several.
 
 ## Drawn but not built
-- "Suggestions" and "Build with your assistant": marked as proposals in the design.
-- The deck as a list with swiping to the left: a card is taken out by −, by dragging it out or in its window.
+- "Suggestions" and "Build with your assistant": they follow after playtest and history.
 - The bar of the chosen card under the Main Deck: a tap opens the card window, which has the same buttons.
 
 ## The 21 concepts for behaviour, decks

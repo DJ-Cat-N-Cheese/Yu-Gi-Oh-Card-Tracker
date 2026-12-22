@@ -133,15 +133,31 @@ const FIRST_FILTERS = 5;
 
 function Filters({ open, library, filter, found, onChange, onClose }: { open: boolean; library: Library; filter: Filter; found: number; onChange: (filter: Filter) => void; onClose: () => void }) {
   const options = useMemo(() => (open ? filterOptions(library) : undefined), [open, library]);
-  const field = (name: (typeof LISTS)[number]) => options && (
-    <Combobox
-      key={name}
-      label={FILTER_LABELS[name]}
-      options={options[name].map(({ value, label, hint }) => ({ value, label, ...(hint && { detail: hint }) }))}
-      value={filter[name][0] ?? null}
-      onChange={(value) => onChange({ ...filter, [name]: value === null ? [] : [value] })}
-    />
-  );
+  const field = (name: (typeof LISTS)[number]) => {
+    if (!options) return null;
+    const chosen: readonly string[] = filter[name];
+    const set = (values: readonly string[]) => onChange({ ...filter, [name]: values });
+    return (
+      <div key={name} className="decks-filter">
+        <Combobox
+          key={chosen.length}
+          label={FILTER_LABELS[name]}
+          placeholder={chosen.length > 0 ? "Or another one" : "Any"}
+          options={options[name].filter(({ value }) => !chosen.includes(value)).map(({ value, label, hint }) => ({ value, label, ...(hint && { detail: hint }) }))}
+          value={null}
+          onChange={(value) => value !== null && set([...chosen, value])}
+        />
+        {chosen.length > 0 && (
+          <div className="decks-tags" role="group" aria-label={`${FILTER_LABELS[name]}, chosen`}>
+            {chosen.map((value) => {
+              const label = options[name].find((option) => option.value === value)?.label ?? value;
+              return <button key={value} type="button" className="chip chip--on" aria-label={`Remove ${label}`} onClick={() => set(chosen.filter((one) => one !== value))}><span>{label}</span><Icon name="close" /></button>;
+            })}
+          </div>
+        )}
+      </div>
+    );
+  };
   return (
     <Dialog
       open={open}

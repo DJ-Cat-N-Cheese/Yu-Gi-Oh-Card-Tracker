@@ -124,8 +124,8 @@ export function DeleteFolderDialog({ folder, onClose, onDeleted }: { folder: Fol
         value={mode}
         onChange={setMode}
         options={[
-          { value: "move_to_main", label: <>Keep the decks<small>They move to “{folderName(NO_FOLDER)}”</small></> },
-          { value: "delete_contents", label: <>Delete the folder and {count === 1 ? "its deck" : `all ${count} decks`}<small>You can undo it. Your cards are not touched</small></> },
+          { value: "move_to_main", label: <>Keep the decks{" "}<small>They move to “{folderName(NO_FOLDER)}”</small></> },
+          { value: "delete_contents", label: <>Delete the folder and {count === 1 ? "its deck" : `all ${count} decks`}{" "}<small>You can undo it. Your cards are not touched</small></> },
         ]}
       />
       <NotSavedNote change={remove} />

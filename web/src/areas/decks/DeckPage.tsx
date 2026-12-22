@@ -2,7 +2,7 @@ import "./decks.css";
 
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useDeferredValue, useEffect, useMemo, useState, useSyncExternalStore } from "react";
-import { useNavigate, useParams } from "react-router";
+import { useNavigate, useParams, useSearchParams } from "react-router";
 
 import { api, take } from "../../api/client";
 import { ApiError, messageOf } from "../../api/errors";
@@ -28,7 +28,7 @@ import { CardWindow, type OpenCard } from "./CardWindow";
 import { useDeckChoices } from "./choices";
 import { banListQuery, changedDay, type CountFrom, type Deck, deckAddress, deckName, deckQuery, decksQuery, folderName, NO_STORAGE, type Place, placeOf, playAddress, sayDeleted, type Summary, summaryQuery } from "./data";
 import { add, type Changed, lookIn, missingPerStack, move, reorder, type Section, setCopies, sorted, stacks } from "./deck";
-import { DeckBoard, type Moving, readStack, SECTION_NAMES } from "./DeckBoard";
+import { DeckBoard, type Moving, readStack, SECTION_NAMES, type View, VIEWS } from "./DeckBoard";
 import { DetailsDialog, ExportDialog, MoveDecksDialog, RenameDeckDialog } from "./DeckDialogs";
 import { allTags } from "./deckList";
 import { Kinds } from "./DeckRow";
@@ -77,6 +77,15 @@ function Editor({ place, deck, library }: { place: Place; deck: Deck; library: L
   const go = useNavigate();
   const wide = useSyncExternalStore(watchWide, () => media().matches);
   const [tab, setTab] = useAddressTab(TABS, "deck");
+  const [params, setParams] = useSearchParams();
+  const view = VIEWS.find((one) => one === params.get("look")) ?? "tiles";
+  const setView = (next: View) =>
+    setParams((before) => {
+      const address = new URLSearchParams(before);
+      if (next === "tiles") address.delete("look");
+      else address.set("look", next);
+      return address;
+    }, { replace: true, preventScrollReset: true });
   const choices = useDeckChoices();
   const { from } = choices;
   const { collection, storage } = from;
@@ -260,7 +269,10 @@ function Editor({ place, deck, library }: { place: Place; deck: Deck; library: L
                         missing={missing}
                         locked={locked}
                         moving={moving}
+                        view={view}
+                        onView={setView}
                         onOpen={onOpen}
+                        onRemove={(id) => setCount(readStack(id)!, 0)}
                         onCount={(id, by) => {
                           const at = readStack(id)!;
                           setCount(at, countOf(at) + by);
@@ -352,12 +364,24 @@ const sum = (amount: Summary["value"]) => (amount && amount.amount !== null ? mo
 
 function About({ deck, summary, rules, counting, onList, onNote, onCount }: { deck: Deck; summary: Summary | undefined; rules: ReturnType<typeof verdict> | undefined; counting: boolean; onList: () => void; onNote: () => void; onCount: () => void }) {
   const notes = deck.metadata?.notes;
+  const [open, setOpen] = useState(false); // on a phone; elsewhere everything is there
   if (!summary || !rules) return <div className="decks-about"><Loading lines={3} label="Counting the deck" /></div>;
   const { archetypes, main_archetype: main, automatic_text: automatic, owned, legality } = summary;
   const cost = sum(summary.missing_cost);
   const { genesys, problems } = legality;
   return (
-    <div className="decks-about">
+    <div className={open ? "decks-about decks-about--open" : "decks-about"}>
+      <button type="button" className="decks-brief" aria-expanded={open} onClick={() => setOpen(!open)}>
+        <span>
+          <b>{rules.list}</b> <span className={`decks-deck-verdict--${rules.kind}`}>{rules.text}</span>
+          {genesys && `, ${genesys.points}${genesys.limit === null ? "" : ` of ${genesys.limit}`} points`}
+        </span>
+        <span>
+          {owned && <><b>{owned.owned}</b> of {owned.needed} yours{owned.missing > 0 && `, ${owned.missing} missing${cost ? `, ${cost}` : ""}`}</>}
+          {!owned && sum(summary.value) && `Worth ${sum(summary.value)}`}
+        </span>
+        <Icon name={open ? "up" : "down"} />
+      </button>
       <div>
         <b>{main ? archetypes.slice(0, 2).map(({ name, copies: number }) => `${name} ${number}`).join(", ") : summary.counts.main > 0 ? "No main archetype" : "Empty"}</b>
         <Kinds counts={summary.counts} />
