@@ -137,6 +137,9 @@ ROUTES = [("PATCH", "/scan/session"), ("DELETE", "/scan/session"), ("POST", "/sc
           ("DELETE", "/review/frames?completed=true"), ("POST", "/review/undo")]
 READS = ["/scan/session", "/scan/session/export", "/scan/items", "/scan/printings?card_id=1", "/scan/items/a/frame", "/scan/captures/x",
          "/scan/captures/x/picture", "/review/items", "/review/groups", "/review/items/a", "/review/items/a/frame"]
+# For the check that no route is without such a test (tests/test_api_storage_settings_coverage.py).
+SCOPE_TABLE = {(method, API + path.partition("?")[0].replace("/items/a", "/items/{item_id}").replace("/captures/x", "/captures/{capture_id}"))
+               for method, path in [*ROUTES, *(("GET", path) for path in READS)]}
 
 
 @pytest.mark.parametrize("method, path", ROUTES)
