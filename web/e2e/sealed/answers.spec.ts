@@ -151,6 +151,24 @@ test("a new product whose copies were refused: the same input again adds them", 
   expect(await sealedNow(page)).toEqual([1]);
 });
 
+test("the window closed after refused copies: the next new product is one of its own", async ({ page }) => {
+  await page.route("**/stock", (route) => route.fulfill({ status: 422, json: { code: "invalid", detail: "Not now" } }));
+  await page.goto("/sealed");
+  const add = async (name: string) => {
+    await page.getByRole("button", { name: "Add product" }).first().click();
+    await field(page, "Name").fill(name);
+    await dialog(page).getByRole("button", { name: "Add", exact: true }).click();
+  };
+  await add("First Tin");
+  await expect(dialog(page).getByText("Not now")).toBeVisible();
+  await page.keyboard.press("Escape");
+  await expect(dialog(page)).toHaveCount(0);
+  await page.unroute("**/stock");
+  await add("Second Tin");
+  await expect(dialog(page)).toHaveCount(0);
+  expect((await productsNow(page)).map(({ product: one, stock }) => [(one as { name?: string }).name, stock.sealed]).toSorted()).toEqual([["First Tin", 0], ["Second Tin", 1]]);
+});
+
 interface Fixed { item: { info: { card_id: number } }; quantity: number }
 /** A deck with cards 12, 28 and 44 in every copy, open. */
 async function deck(page: Page, name: string): Promise<string> {
