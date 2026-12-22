@@ -1,5 +1,7 @@
 # OpenYuGi Ground-Up Redesign — Integrated Validation Scorecard
 
+> A record of one earlier check. The pages (NiceGUI) and the scanner (EasyOCR, YOLO) it names have been replaced since; see [Architecture](Architecture.md) and [ScannerCore](ScannerCore.md).
+
 This scorecard summarizes end-to-end verification of the integrated OpenYuGi redesign (tracking issue `#537`), combining all ten feature PRs (`#551`–`#560`) across the tiered recognition pipeline, continuous hands-free scanning, multi-frame rarity/variant recognition, non-blocking uncertainty review, pluggable import engine, redesigned import tools & DB pricing sync, large-collection search & storage retrieval, Deck Builder & WCAG 2.2 AA usability overhaul, and the manual 2-deck Playtest Board.
 
 ---
