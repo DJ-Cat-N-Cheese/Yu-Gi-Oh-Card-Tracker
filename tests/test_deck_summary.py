@@ -335,14 +335,18 @@ def test_several_decks_at_once(decks):
     assert decks.post("/api/v1/decks/bulk-delete", json={"decks": [{"filename": "../x"}]}).status_code == 400
 
 
-def test_ban_lists_with_details_and_a_name_with_a_comma(decks):
+def test_ban_lists_with_details_and_a_name_with_a_comma(decks, lists):
     assert "TCG_2026-10-19" in decks.get("/api/v1/banlists").json()  # agents still get the names
     details = decks.get("/api/v1/banlists", params={"details": True}).json()
     assert {entry["name"]: entry["own"] for entry in details}["Goat, our house rules"] is True
     copy = decks.put("/api/v1/banlists/Goat, for friends", json={"cards": {"1": "Limited"}, "type": "classical"})
     assert copy.status_code == 200
     assert copy.json() == {"name": "Goat, for friends", "type": "classical", "cards": {"1": "Limited"}}
-    for name in ("..", ".hidden", "a..b", "a:b", "a|b", "ends."):
+    # the old page took any name, so a list with such a one can still be opened
+    lists.save("old $ name", {"1": "Limited"})
+    assert decks.get("/api/v1/banlists/old $ name").json()["cards"] == {"1": "Limited"}
+    assert decks.get("/api/v1/banlists/..%2Fbroken").status_code == 404
+    for name in ("..", ".hidden", "a..b", "a:b", "a|b", "ends.", "a\\b", "a$b"):
         assert decks.put(f"/api/v1/banlists/{name}", json={"cards": {}}).status_code in (400, 404, 405), name
 
 

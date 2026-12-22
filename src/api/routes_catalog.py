@@ -25,8 +25,8 @@ from src.services.ygo_api import CatalogMigrationDeferred, VariantConflict, ygo_
 router = make_router("catalog")
 
 LANGUAGE_PATTERN = r"^[a-z]{2}$"
-# Any name a file can have on every system: a list is called "Goat, our house rules" if somebody wants that.
-_BANLIST_NAME = re.compile(r"^\w(?:[^/\\:*?\"<>|\x00-\x1f\x7f]{0,98}[^/\\:*?\"<>|\x00-\x20\x7f.])?$")
+# A list may be called "Goat, our house rules"; letters of every language, no character that means something in a path.
+_BANLIST_NAME = re.compile(r"^\w(?:[\w ,'()&+!.\-]{0,98}[\w)!+])?$")
 
 
 def _language(language: str = Query("en", pattern=LANGUAGE_PATTERN, description="Card database language")) -> str:
@@ -614,7 +614,6 @@ async def _banlist(name: str) -> BanListContent:
 
 @router.get("/banlists/{name}", response_model=BanListContent, response_model_exclude_unset=True)
 async def get_banlist(name: str) -> BanListContent:
-    name = _banlist_name(name)
     if name not in await _io(banlist_service.get_banlists):
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Banlist not found")
     return await _banlist(name)
