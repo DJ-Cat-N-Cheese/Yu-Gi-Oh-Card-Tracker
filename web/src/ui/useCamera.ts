@@ -73,7 +73,9 @@ export function useCamera(video: RefObject<HTMLVideoElement | null>): Camera {
         devices: cameras.map(({ deviceId, label }, index) => ({ id: deviceId, name: label || `Camera ${index + 1}` })),
       });
     } catch (error) {
-      if (mine === turn.current) setState((old) => ({ ...old, status: PROBLEMS[(error as DOMException).name] ?? "gone", details: undefined }));
+      if (mine !== turn.current) return;
+      release(); // the browser may have given the camera and refused to play its picture
+      setState((old) => ({ ...old, status: PROBLEMS[(error as DOMException).name] ?? "gone", details: undefined }));
     }
   }, [lost, release, video]);
 
