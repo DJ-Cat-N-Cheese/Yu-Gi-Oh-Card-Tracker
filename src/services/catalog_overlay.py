@@ -429,6 +429,29 @@ class OverlayStore:
         except Exception:
             return None
 
+    def open_question(self) -> Optional[Dict[str, Any]]:
+        """The good copy and what is noted about it, if it has own changes that the file has not: for a backup, so that the
+        question of :meth:`load` is asked there too. Only looks; :meth:`load` decides from the same files."""
+        doc = self._read_copy(self.path)
+        last = self._read_copy(self.last_good_path)
+        place = self.last_good_path if last is not None else None if doc is not None else next((p for p in self._former() if self._read_copy(p)), None)
+        if place is None or not (doc is None and os.path.exists(self.path) or set(_own(self._read_copy(place))) - set(_own(doc))):
+            return None
+        with open(place, "r", encoding="utf-8") as handle:
+            return {"good": json.load(handle), "info": self._read_info() if last is not None else {}}
+
+    def take_question(self, question: Any) -> bool:
+        """The other half of :meth:`open_question`, for a folder that is being restored. False: it cannot be used."""
+        try:
+            good, info = question["good"], question["info"]
+            validate_overlay(good)
+        except Exception as exc:
+            logger.warning("The good copy of the own card changes in the backup cannot be used: %s", exc)
+            return False
+        self._write_info(info if isinstance(info, dict) else {})
+        _atomic_write_json(self.last_good_path, good)
+        return True
+
     def damage(self) -> Optional[str]:
         """What is wrong with the file, or None."""
         try:
