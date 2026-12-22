@@ -1,7 +1,7 @@
 import { useRef, useState } from "react";
 
 import { messageOf } from "../../api/errors";
-import { type RecordingState, recordingType, takePicture } from "../../data/recorder";
+import { NOT_HERE, type RecordingState, recordingType, takePicture } from "../../data/recorder";
 import { recordingWords, useRecording } from "../../data/useRecording";
 import { useSharing } from "../../data/useSharing";
 import { Button } from "../../ui/Button";
@@ -58,7 +58,7 @@ export function Camera({ canKeep, rotation, onPicture }: CameraProps) {
   if (!cameraPossible()) return <p className="small">The camera needs an address with https.</p>;
   return (
     <div className="lab-camera">
-      <video ref={video} hidden={!isOn} muted playsInline aria-label="Camera" />
+      <video ref={video} className={isOn ? undefined : "lab-camera-off"} aria-hidden={!isOn} muted playsInline aria-label="Camera" />
       {PROBLEMS[camera.status] && <Note kind="warn">{PROBLEMS[camera.status]}</Note>}
       {isOn && camera.devices.length > 1 && !recording && (
         <Select label="Camera" value={camera.device} onChange={({ target }) => void camera.start(target.value)}>
@@ -82,6 +82,7 @@ export function Camera({ canKeep, rotation, onPicture }: CameraProps) {
       {recording && <Progress recording={recording} />}
       {sharing.isOn && <p className="small">The present picture is kept in {FOLDER}/latest.json</p>}
       {trouble && <Note kind="bad">{trouble}</Note>}
+      {isOn && canKeep && !recordingType() && <p className="small">{NOT_HERE}</p>}
       {isOn && !canKeep && <p className="small">To record, make the private folder {FOLDER} on the computer with the scanner, with the rights 700.</p>}
     </div>
   );

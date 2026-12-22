@@ -21,6 +21,7 @@ def web(server, tmp_path, monkeypatch):  # noqa: F811
     scan = Scanner(tmp_path / "scan").session
     monkeypatch.setattr(scanning, "scan_session", scan)
     files.storage_listeners += [preferences.storages_renamed, scanning._storages_renamed]
+    scan.open_collection = lambda: preferences.where_cards_go().collection
     files.rename_listeners.append(scanning._collection_renamed)
     files.merge_listeners.append(scanning._merged)
     monkeypatch.setattr(common, "persistence", files)
@@ -110,12 +111,52 @@ def test_undo_of_a_merge_goes_back_to_the_one_before_it(web):
 
 
 def test_new_cards_go_to_the_open_collection_until_one_is_chosen_for_them(web):
-    assert target(web) == ("Alpha.json", None), "nobody has ever chosen anything"
+    assert target(web) == (None, None), "nobody has ever chosen anything, and there are several"
     choose(web, "beta")
     assert target(web) == ("beta.json", None)
     web("PATCH", "/scan/session", {"collection": "Gamma.json"})
     choose(web, "Alpha")
     assert target(web) == ("Gamma.json", None)
+
+
+def test_the_only_collection_is_taken_and_stays_the_open_one(web):
+    for name in ("Alpha", "Gamma"):
+        web("DELETE", f"/collections/{name}.json")
+    web("PATCH", "/preferences", {"collection": None})
+    preferences._store({})  # as on the first day
+    assert target(web) == ("beta.json", None)
+    web("POST", "/collections", {"name": "Alpha"}, 201)
+    assert (target(web), opened(web)) == (("beta.json", None), ("beta.json", None))
+
+
+def test_new_cards_stay_where_the_first_one_went(web):
+    scan = scanning.scan_session
+    choose(web, "beta")
+
+    def card(name):
+        with scan.change() as draft:
+            draft.add(name, state="ready")
+    card("a")
+    choose(web, "Gamma")  # a look at another one, here or on another device
+    card("b")
+    assert target(web) == ("beta.json", None)
+    web("POST", "/collections/beta.json/rename", {"new_name": "Delta"})
+    assert target(web) == ("Delta.json", None)
+    web("DELETE", "/scan/session")
+    assert target(web) == ("Gamma.json", None), "nothing waits any more, so the next first card decides"
+    scan.opens_product = lambda: "box 1"
+    card("c")
+    with scan.change() as draft:
+        draft.change(scan.item("c"), state="saved")
+    choose(web, "Delta")
+    card("d")
+    assert target(web) == ("Gamma.json", None), "the product goes on where its first card went"
+    web("DELETE", "/scan/session")
+    scan.opens_product = lambda: "box 2"
+    assert target(web) == ("Delta.json", None), "another product begins with what is open now"
+    web("PATCH", "/scan/session", {"collection": "Alpha.json"})  # chosen for the cards
+    web("DELETE", "/scan/session")
+    assert target(web) == ("Alpha.json", None)
 
 
 def test_new_cards_ask_when_their_collection_is_gone(web):

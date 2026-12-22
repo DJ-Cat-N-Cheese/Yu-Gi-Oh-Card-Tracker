@@ -16,7 +16,7 @@ from urllib.parse import unquote
 from contextlib import ExitStack, contextmanager
 from pydantic import AfterValidator
 from pydantic_core import to_json
-from typing import Annotated, Any, Callable, Dict, Iterable, Iterator, List, Mapping, NamedTuple, Optional, Tuple, Union
+from typing import Annotated, Any, Callable, ContextManager, Dict, Iterable, Iterator, List, Mapping, NamedTuple, Optional, Tuple, Union
 from src.core.models import Collection, Deck
 from src.core.audit import audit
 from src.core import audit_snapshots, collection_change, live, stack_origin, ydk
@@ -257,6 +257,20 @@ def storages_renamed(before: Iterable[str], after: Iterable[str]) -> Dict[str, O
     if len(gone) == len(made) == 1 and old.index(gone[0]) == new.index(made[0]):
         return {gone[0]: made[0]}
     return dict.fromkeys(gone)
+
+
+locks_before_moving: List[Callable[[], ContextManager[Any]]] = []  # of what has to follow a new name or a merge at once
+
+
+@contextmanager
+def moving_files(*filepaths: str) -> Iterator[None]:
+    """``exclusive_files`` for a rename, a merge or its Undo. Whoever follows it by changing something that has a lock
+    before those of collections (see ``file_locks.py``) has it already."""
+    with ExitStack() as held:
+        for lock in locks_before_moving:
+            held.enter_context(lock())
+        with exclusive_files(*filepaths):
+            yield
 
 
 @contextmanager
@@ -754,7 +768,7 @@ class PersistenceManager:
             raise ValueError("Unsupported file format")
         old_path = os.path.join(self.data_dir, old_filename)
         new_path = os.path.join(self.data_dir, new_filename)
-        with exclusive_files(old_path, new_path):
+        with moving_files(old_path, new_path):
             if not os.path.exists(old_path):
                 raise FileNotFoundError(f"Collection file {old_filename} not found.")
             self.check_revision(old_filename, expected)

@@ -4898,7 +4898,8 @@ export interface paths {
         put?: never;
         /**
          * Read References Again
-         * @description Read all card pictures again, in the background.
+         * @description Read all card pictures as the scanner does and find those it cannot use, in the background (the job
+         *     `scan_pictures`). If that runs already, it goes on.
          */
         post: operations["read_references_again_api_v1_scan_lab_index_post"];
         delete?: never;
@@ -13321,9 +13322,20 @@ export interface components {
             message: string;
             /**
              * References
-             * @description Card pictures the scanner compares with
+             * @description Card pictures on this computer that the scanner compares with
              */
             references?: number | null;
+            /**
+             * Unusable
+             * @description Cards with a damaged or empty picture, at most 50, from the last time all were read
+             * @default []
+             */
+            unusable: components["schemas"]["LabHit"][];
+            /**
+             * Unusable Pictures
+             * @description All of these pictures. Null: not read since the start of the app
+             */
+            unusable_pictures?: number | null;
             /**
              * Cards
              * @description Cards in the card database
@@ -13338,7 +13350,7 @@ export interface components {
             cards_without_picture: number;
             /**
              * Building
-             * @description They are being read again
+             * @description They are being read again: the job `scan_pictures`
              * @default false
              */
             building: boolean;
@@ -19292,7 +19304,7 @@ export interface components {
         ScanSettings: {
             /**
              * Collection
-             * @description Chosen for scanned cards; null: they go to the open one, see `target`
+             * @description Chosen for scanned cards, or kept since the first of them; null: they go to the open one, see `target`
              */
             collection: string | null;
             defaults: components["schemas"]["ScanDefaults"];
@@ -19360,7 +19372,7 @@ export interface components {
         };
         /**
          * ScanTarget
-         * @description Where the cards go: the collection chosen for them, otherwise the open one. Neither: there is no collection.
+         * @description Where the cards go: the collection chosen for them, otherwise the open one. Neither: a person has to choose, or there is no collection.
          */
         ScanTarget: {
             /** Collection */

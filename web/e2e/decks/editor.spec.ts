@@ -177,6 +177,7 @@ test("not saved: the page goes back to what the server has and says why", async 
 
 test("the deck stays on the page when loading it again fails", async ({ page }) => {
   await openDeck(page, "Lantern", [1002, 1003]);
+  await expect(card(page, 3)).toBeVisible(); // it was loaded once
   let failed = 0;
   await page.route("**/api/v1/decks/Lantern.ydk?**", (route) => {
     if (route.request().method() !== "GET") return route.continue();

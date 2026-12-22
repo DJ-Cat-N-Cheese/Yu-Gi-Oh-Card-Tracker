@@ -21,9 +21,30 @@ const RESULT = { frames: 3, rotation: 0, first: 2 / 3, first_five: 1, confident:
   failures: [{ file: "1200.jpg", expected: HIT, found: [{ card_id: 1201, name: "Another" }], reason: "ambiguous" }] };
 
 /** The recognition needs large models; here the server's answers are made up. */
+const labSays = (page: Page, state: object = {}): Promise<unknown> =>
+  page.route("**/api/v1/scan/lab", (route) => route.fulfill({ json: { available: true, message: "Scanner ready", references: 12_000, building: false, labelled: 2, cards: 0, cards_without_picture: 0, camera: true, benchmark: null, ...state } }));
+
+/** Before the page is opened. What it returns tells the page news of a job, as the server does. */
+async function liveJobs(page: Page): Promise<(job: object) => Promise<void>> {
+  let send: ((job: object) => void) | undefined;
+  await page.routeWebSocket(/\/api\/v1\/live/, (socket) => {
+    const server = socket.connectToServer();
+    socket.onMessage((message) => server.send(message));
+    server.onMessage((message) => {
+      const { seq } = JSON.parse(String(message)) as { seq: number };
+      send = (data) => socket.send(JSON.stringify({ topic: "jobs", type: "changed", seq, data }));
+      socket.send(message);
+    });
+  });
+  return async (job) => {
+    await expect.poll(() => send !== undefined).toBe(true);
+    send!(job);
+  };
+}
+
 async function openLab(page: Page, state: object = {}): Promise<void> {
   await signIn(page);
-  await page.route("**/api/v1/scan/lab", (route) => route.fulfill({ json: { available: true, message: "Scanner ready", references: 12_000, building: false, labelled: 2, cards: 0, cards_without_picture: 0, camera: true, benchmark: null, ...state } }));
+  await labSays(page, state);
   await page.goto("/scan/lab");
   await expect(page.locator("h1")).toHaveText("Scan lab");
 }
@@ -36,9 +57,10 @@ test("a picture, what the scanner makes of it, and keeping it with the right ans
     asked.push(new URL(route.request().url()).search);
     if (!fails) return route.fulfill({ json: FOUND });
     fails = false;
-    return route.abort("connectionreset");
+    return route.fulfill({ status: 500, json: { detail: "It stopped." } });
   });
   await page.getByLabel("Choose a picture").setInputFiles(PICTURE);
+  await expect(page.getByText("It stopped.")).toBeVisible();
   await page.getByRole("button", { name: "Try again" }).click();
   await expect(page.getByText("set code missing, 812 ms")).toBeVisible();
   await page.getByRole("radio", { name: "90°" }).first().click({ force: true });
@@ -60,6 +82,65 @@ test("a picture, what the scanner makes of it, and keeping it with the right ans
   await page.getByRole("button", { name: "Keep picture" }).click();
   await expect(page.getByRole("button", { name: "Kept" })).toBeDisabled();
   expect(kept).toBe("?card_id=1200&rotation=90");
+});
+
+test("a picture that got lost on the way is sent again by itself once the server answers", async ({ page }) => {
+  await openLab(page);
+  let sent = 0;
+  await page.route("**/api/v1/scan/lab/analyse?*", (route) => (sent++ ? route.fulfill({ json: FOUND }) : route.abort("connectionreset")));
+  await page.getByLabel("Choose a picture").setInputFiles(PICTURE);
+  await expect(page.getByText("set code missing, 812 ms")).toBeVisible();
+  expect(sent).toBe(2);
+});
+
+test("card pictures are read again, once, with their progress, and damaged ones are named", async ({ page }) => {
+  const run = { id: "r1", kind: "scan_pictures", title: "Reading card pictures", step: null, done: 40, total: 12_000, counts: {}, error: null, can_cancel: true, started_at: null, ended_at: null };
+  let jobs: object[] = [];
+  let asked = 0;
+  const tell = await liveJobs(page);
+  await page.route("**/api/v1/jobs", (route) => route.fulfill({ json: { jobs } }));
+  await openLab(page, { unusable_pictures: 0, unusable: [] });
+  const state = { available: true, message: "Scanner ready", references: 12_000, building: true, labelled: 2, cards: 0, cards_without_picture: 0, camera: true, benchmark: null };
+  await page.route("**/api/v1/scan/lab/index", (route) => {
+    asked += 1;
+    jobs = [{ ...run, state: "running" }];
+    return route.fulfill({ status: 202, json: state });
+  });
+  const section = page.getByRole("region", { name: "Card pictures to compare with" });
+  await expect(section.getByText("The scanner can use all of them.")).toBeVisible();
+  await section.getByRole("button", { name: "Read again" }).click();
+  await expect(section.getByText("40 of 12,000")).toBeVisible();
+  await section.locator("button[aria-busy=true]").click();
+  expect(asked).toBe(1);
+  await labSays(page, { unusable_pictures: 1, unusable: [{ card_id: 1200, name: "Ashen Guardian", score: null }] });
+  const done = { ...run, state: "done", done: 12_000, can_cancel: false, ended_at: "2026-01-02T10:00:00+00:00" };
+  jobs = [done];
+  await tell(done); // no reload; `building` was never true here, as on a second device
+  await section.getByText("Damaged or empty (1)").click();
+  await expect(section.getByText("1200.jpg")).toBeVisible();
+  await expectAccessible(page);
+  await expectNoSidewaysScroll(page);
+  if (process.env["SHOTS"]) await page.screenshot({ path: `${process.env["SHOTS"]}/pictures.png`, fullPage: true });
+});
+
+test("the result of the benchmark appears when it has ended, without a reload", async ({ page }) => {
+  const run = { id: "b1", kind: "scan_lab", title: "Scan lab benchmark", step: null, done: 1, total: 3, counts: {}, error: null, can_cancel: true, started_at: null, ended_at: null };
+  let job: object | undefined;
+  const tell = await liveJobs(page);
+  await page.route("**/api/v1/jobs", (route) => route.fulfill({ json: { jobs: job ? [job] : [] } }));
+  await openLab(page);
+  await page.route("**/api/v1/scan/lab/benchmark", (route) => {
+    job = { ...run, state: "running" };
+    return route.fulfill({ status: 202, json: job });
+  });
+  const section = page.getByRole("region", { name: "Benchmark" });
+  await section.getByRole("button", { name: "Run" }).click();
+  await expect(section.getByText("1 of 3")).toBeVisible();
+  await labSays(page, { benchmark: RESULT });
+  job = { ...run, state: "done", done: 3, can_cancel: false, ended_at: "2026-01-02T10:00:00+00:00" };
+  await tell(job);
+  await expect(section.getByText("67%")).toBeVisible();
+  await expect(section.getByText("Wrong or not sure (1)")).toBeVisible();
 });
 
 test("without the scanner it says why, and the benchmark needs pictures", async ({ page }) => {
@@ -134,12 +215,17 @@ async function press(page: Page, name: string, then: string): Promise<void> {
   }).toPass({ timeout: 90_000 });
 }
 
+/** WebKit on Linux has no recorder for video. What the page says then has a test of its own. */
+const needsRecorder = async (page: Page) =>
+  test.skip(!(await page.evaluate(() => typeof MediaRecorder !== "undefined" && ["video/webm;codecs=vp8", "video/webm", "video/mp4"].some((type) => MediaRecorder.isTypeSupported(type)))), "this browser cannot record video");
+
 test.describe("the camera", () => {
   test.describe.configure({ mode: "serial", timeout: 120_000 }); // one recording at a time
 
   test("a recording over a slow line that loses an answer, with a picture taken meanwhile", async ({ page }) => {
     await drawnCamera(page);
     await openLab(page);
+    await needsRecorder(page);
     let asked = "";
     await page.route("**/api/v1/scan/lab/analyse?*", (route) => {
       asked = new URL(route.request().url()).search;
@@ -172,6 +258,7 @@ test.describe("the camera", () => {
   test("leaving the page ends a recording properly, closing the tab ends it too", async ({ page, context }) => {
     await drawnCamera(page);
     await openLab(page);
+    await needsRecorder(page);
     await page.getByRole("button", { name: "Open camera" }).click();
     await press(page, "Record", "Stop recording");
     await expect(page.getByText(/^Recording 0:0[1-9]/)).toBeVisible();
@@ -197,6 +284,7 @@ test.describe("the camera", () => {
   test("if the server knows the recording no more, it says so, and the next one can start", async ({ page }) => {
     await drawnCamera(page);
     await openLab(page);
+    await needsRecorder(page);
     await page.route(CHUNKS, (route) => route.fulfill({ status: 404, json: { detail: "This recording has ended.", code: "not_found" } }));
     await page.getByRole("button", { name: "Open camera" }).click();
     let id = "";
@@ -223,6 +311,17 @@ test.describe("the camera", () => {
     const gone = page.waitForResponse((response) => response.request().method() === "DELETE");
     await page.getByRole("button", { name: "Stop sharing" }).click();
     expect((await gone).status()).toBe(204);
+  });
+
+  test("a browser that cannot record says so, and still takes pictures", async ({ page }) => {
+    await page.addInitScript(() => Reflect.deleteProperty(window, "MediaRecorder"));
+    await drawnCamera(page);
+    await openLab(page);
+    await page.getByRole("button", { name: "Open camera" }).click();
+    await expect(page.getByRole("button", { name: "Take picture" })).toBeVisible();
+    await expect(page.getByText("This browser cannot record video.")).toBeVisible();
+    await expect(page.getByRole("button", { name: "Record", exact: true })).toHaveCount(0);
+    await expectAccessible(page);
   });
 
   test("without the private folder nothing can be recorded, and it says how", async ({ page }) => {

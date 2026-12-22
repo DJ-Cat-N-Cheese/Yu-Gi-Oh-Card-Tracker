@@ -69,7 +69,8 @@ def follow_rename(session: ScanSession, old: str, new: str) -> None:
     """The collection that was chosen for scans stays chosen under its new name. A deleted one stays named, so that the page asks."""
     now = session.state.settings
     if now.collection == old:
-        session.update_settings({"collection": new, "before_merge": now.before_merge})
+        session.update_settings({"collection": new, "before_merge": now.before_merge, "by_itself": now.by_itself, "kept_for": now.kept_for})
+        session.renamed_from = old
     elif now.before_merge == old:
         session.update_settings({"before_merge": new})
 
@@ -78,9 +79,10 @@ def follow_merge(session: ScanSession, merged: str, sources: Sequence[str], undo
     """New cards go to the merged collection, like the page does, and with Undo to the one before again."""
     now = session.state.settings
     if undone and now.collection == merged and now.before_merge in sources:
-        session.update_settings({"collection": now.before_merge})
+        session.update_settings({"collection": now.before_merge, "by_itself": now.by_itself, "kept_for": now.kept_for})
+        session.renamed_from = merged
     elif not undone and now.collection in sources:
-        session.update_settings({"collection": merged, "before_merge": now.collection})
+        session.update_settings({"collection": merged, "before_merge": now.collection, "by_itself": now.by_itself, "kept_for": now.kept_for})
 
 
 class OpeningFiler:
@@ -251,6 +253,8 @@ class OpeningFiler:
             self._no_storage[item.id] = self._storage_known(item, situation)
             return False
         except ValueError as error:  # also a conflict: the pack is full
+            if self.where().collection != situation[-1]:  # it was renamed at this moment; the card goes there with the next step
+                return True
             self.session.ask_product(item, str(error)[:1].upper() + str(error)[1:])
             return True
         if saved.operation_id is None:
@@ -264,7 +268,7 @@ class OpeningFiler:
 
         def check() -> None:
             now = self.session.state.items.get(item.id)
-            if now is None or now.revision != item.revision or now.state != "ready":
+            if now is None or now.revision != item.revision or now.state != "ready" or self.where().collection != filename:
                 raise SessionError("item_changed", "This card was changed meanwhile.")
 
         place = Place(filename, item.storage, item.position, item.created_at, locks=[lambda: self.session.lock], check=check,

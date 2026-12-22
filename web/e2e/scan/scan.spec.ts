@@ -672,9 +672,13 @@ test("the result stands as long as was chosen, and the text reader can be chosen
 });
 
 test("the camera is recorded and shared while scanning, with what became of the pictures", async ({ page }) => {
+  test.setTimeout(120_000); // it waits until no other test records
   await emptySession(page, "Recorded");
   await startScanning(page);
   const window = await diagnostics(page);
+  const canRecord = await page.evaluate(() => typeof MediaRecorder !== "undefined" && ["video/webm;codecs=vp8", "video/webm", "video/mp4"].some((type) => MediaRecorder.isTypeSupported(type)));
+  if (!canRecord) await expect(window.getByText("This browser cannot record video.")).toBeVisible();
+  test.skip(!canRecord, "this browser cannot record video");
   await expect(async () => {
     await window.getByRole("button", { name: "Record", exact: true }).click({ timeout: 1000 });
     await expect(window.getByRole("button", { name: "Stop recording" })).toBeVisible({ timeout: 1000 });
@@ -822,6 +826,10 @@ test("a typed set code never changes the language by itself; the page says so, a
   await expectAccessible(page, ".dialog");
   await save();
   expect(await items(page)).toMatchObject([{ set_code: german, language: "DE" }]);
+  await type(english.replace("-EN", "-")); // the catalog has it only with letters
+  await expect(dialog.getByText(`Language stays German: ${german}.`)).toBeVisible();
+  await save();
+  expect(await items(page)).toMatchObject([{ set_code: german, language: "DE", new_printing: false }]);
   await type(english);
   await dialog.getByRole("button", { name: "Change to English" }).click();
   await expect(dialog.getByText("Language stays")).toHaveCount(0);

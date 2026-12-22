@@ -6,7 +6,7 @@ import type { components } from "../api/schema";
 import { say } from "../ui/say";
 import { type CollectionChange, takeChange, useCollectionChange } from "./collectionChange";
 import { savingEnded, savingStarted } from "./lastUndo";
-import { contentOf, NO_CONNECTION } from "./tries";
+import { contentOf, NO_CONNECTION, type NotSaved } from "./tries";
 import { type SameKind, sayDone } from "./undo";
 
 type Request = components["schemas"]["BatchRequest"];
@@ -53,6 +53,8 @@ export function useBatches(shown?: Shown) {
   const queue = useRef<Job[]>([]);
   const jobOf = useRef(new WeakMap<Part, Job>());
   const sent = useRef<Job>(undefined);
+  /** The last one that was not saved, as long as only the note says so. */
+  const inNote = useRef<{ batch: Batch; problem: NotSaved }>(undefined);
   const again = useRef(false); // an earlier one, whose result was not known
   const [progress, setProgress] = useState<{ done: number; total: number }>();
   const [waiting, setWaiting] = useState(0);
@@ -122,6 +124,7 @@ export function useBatches(shown?: Shown) {
         queue.current = [];
         say(`${problem.text} These were ${others + 1} changes.`, { bad: true });
       } else if (others > 0 && !isSame(batch, queue.current[0]!.batch)) say(problem.text, { bad: true }); // the note goes when the next one is sent
+      else if (problem.saved === "no") inNote.current = { batch, problem };
       goOn(part, false);
     },
   });
@@ -150,13 +153,21 @@ export function useBatches(shown?: Shown) {
     again: () => {
       if (sent.current || again.current || !change.problem) return;
       again.current = true;
+      inNote.current = undefined;
       change.again();
+    },
+    dismiss: () => {
+      inNote.current = undefined;
+      change.dismiss();
     },
     /** While a change is sent in parts. */
     progress,
     waiting,
     add: (batch: Batch) => {
       if (batch.operations.length === 0) return;
+      // The note goes with the next change, perhaps before anybody has seen it.
+      if (inNote.current && !isSame(inNote.current.batch, batch)) say(inNote.current.problem.text, { bad: true });
+      inNote.current = undefined;
       queue.current.push({ batch, done: 0, undoIds: [], awaited: true });
       savingStarted();
       show();

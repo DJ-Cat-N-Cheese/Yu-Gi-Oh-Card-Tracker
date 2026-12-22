@@ -71,14 +71,19 @@ class Target(NamedTuple):
 
 def where_cards_go(chosen: Optional[str] = None, files: Optional[List[str]] = None) -> Target:
     """The only answer to it, for scans, opened products, questions and imports: ``chosen`` for them, otherwise the open
-    collection. ``files``: the collections that there are."""
+    collection. The first of several is never taken for it: a person has to choose. ``files``: the collections that there are."""
     files = _files() if files is None else files
     if chosen:
         return Target(chosen) if chosen in files else Target(None, chosen)
     stored = load_preferences()
-    was = stored.get("collection")
+    was, former = stored.get("collection"), _former(stored)
     gone = was if was and was not in files else stored.get("replaced_collection")
-    return Target(None, gone) if gone and files else Target(open_collection(stored, files))
+    if gone and files:
+        return Target(None, gone)
+    if not was and len(files) == 1:
+        update_preferences({"collection": files[0]})  # it stays the open one when there are more
+        return Target(files[0])
+    return Target(was if was in files else next((name for name in former if name in files), None))
 
 
 def merge_undone(merged: str, _sources: List[str], undone: bool) -> None:

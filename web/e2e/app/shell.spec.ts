@@ -4,9 +4,9 @@ import { test } from "../quiet";
 import { expectAccessible, expectNoSidewaysScroll, isPhone, makeCollection, openSignedIn, ownCollection } from "./helpers";
 
 const PLACES = [
-  ["/", "Home"], ["/cards", "Collection"], ["/storage", "Storage"], ["/sealed", "Sealed"], ["/sets", "Sets"],
+  ["/", "Home"], ["/cards", "Collection"], ["/storage", "Storage"], ["/sealed", "Sealed products"], ["/sets", "Sets"],
   ["/scan", "Scan"], ["/review", "Review"], ["/add", "Add by hand"], ["/import", "Import"],
-  ["/decks", "Decks"], ["/playtest", "Playtest"], ["/money", "Profit and loss"], ["/money/purchases", "Purchases"],
+  ["/decks", "Decks"], ["/playtest", "Playtest"], ["/money", "Profit and loss"], ["/money/purchases", "Purchases and sales"],
   ["/history", "History"], ["/updates", "Updates"], ["/catalog", "Card catalog"], ["/settings", "Settings"],
 ] as const;
 

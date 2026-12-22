@@ -31,6 +31,7 @@ const MOST_WAITING = 32 * 1024 * 1024;
 const RETRY_MS = 1_000;
 const GIVE_UP_MS = 55_000; // the server waits a minute
 
+export const NOT_HERE = "This browser cannot record video.";
 export const recordingType = (): string | undefined => (typeof MediaRecorder === "undefined" ? undefined : TYPES.find((type) => MediaRecorder.isTypeSupported(type)));
 
 function base64(bytes: Uint8Array): string {

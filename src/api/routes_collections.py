@@ -49,7 +49,7 @@ from src.api.models_merge import CollectionDeleted, KeptCollection, KeptCollecti
 from src.core.audit import audit
 from src.core.changelog_manager import changelog_manager
 from src.core.models import ApiCard, Collection, CollectionCard
-from src.core.persistence import RevisionError, check_new_collection_name, exclusive_files
+from src.core.persistence import RevisionError, check_new_collection_name, moving_files
 from src.core.utils import generate_variant_id
 from src.services import collection_operations as ops
 from src.services import operations as combined
@@ -163,7 +163,7 @@ async def merge_collections(request: MergeRequest) -> MergedCollection:
 
     def merge() -> MergedCollection:
         manager = common.persistence_manager()
-        with exclusive_files(*(os.path.join(manager.data_dir, name) for name in (first, second, filename))):
+        with moving_files(*(os.path.join(manager.data_dir, name) for name in (first, second, filename))):
             known = set(manager.list_collections())
             for field, name in (("first", first), ("second", second)):
                 if name not in known:

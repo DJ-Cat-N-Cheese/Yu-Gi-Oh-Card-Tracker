@@ -11,8 +11,8 @@ const dayFormat = new Intl.DateTimeFormat("en-GB", { day: "numeric", month: "sho
 export const dayWords = (day: string): string => dayFormat.format(new Date(`${day.slice(0, 10)}T00:00:00Z`));
 
 const PLATFORMS: Record<string, string> = { cardmarket: "Cardmarket", ebay: "eBay", tcgplayer: "TCGplayer", whatnot: "Whatnot" };
-/** The ledger keeps the names of platforms in small letters. */
-export const platformName = (platform: string): string => PLATFORMS[platform.toLowerCase()] ?? `${platform.charAt(0).toUpperCase()}${platform.slice(1)}`.replace(/[-_]+/g, " ");
+/** The ledger keeps the names of platforms in small letters. `card-market` is Cardmarket, as for the server (`_same`). */
+export const platformName = (platform: string): string => PLATFORMS[platform.toLowerCase().replace(/[\s_-]+/g, "")] ?? `${platform.charAt(0).toUpperCase()}${platform.slice(1)}`.replace(/[-_]+/g, " ");
 
 export const number = (value: number): string => value.toLocaleString("en-US");
 export const some = (count: number, one: string, many = `${one}s`): string => `${number(count)} ${count === 1 ? one : many}`;

@@ -78,7 +78,7 @@ class ScanAutoSlot(BaseModel):
 
 
 class ScanSettings(BaseModel):
-    collection: Optional[str] = Field(..., description="Chosen for scanned cards; null: they go to the open one, see `target`")
+    collection: Optional[str] = Field(..., description="Chosen for scanned cards, or kept since the first of them; null: they go to the open one, see `target`")
     defaults: ScanDefaults
     same_for_all: ScanSameForAll
     auto_slot: ScanAutoSlot
@@ -97,7 +97,7 @@ class ScanSettings(BaseModel):
 
 
 class ScanTarget(BaseModel):
-    """Where the cards go: the collection chosen for them, otherwise the open one. Neither: there is no collection."""
+    """Where the cards go: the collection chosen for them, otherwise the open one. Neither: a person has to choose, or there is no collection."""
 
     collection: Optional[str]
     gone: Optional[str] = Field(..., description="They were to go there, but it was deleted. No other one is taken for it: ask, and set `settings.collection`")

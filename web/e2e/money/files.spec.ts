@@ -1,7 +1,7 @@
 import { expect as plain, type Page } from "@playwright/test";
 
 import type { components } from "../../src/api/schema";
-import { expectAccessible, expectNoSidewaysScroll, makeCollection, openSignedIn, signIn } from "../app/helpers";
+import { expectAccessible, expectNoSidewaysScroll, isPhone, makeCollection, openSignedIn, signIn } from "../app/helpers";
 import { line, list, message, record, row, send } from "./helpers";
 import { scene, test } from "./ownServer";
 
@@ -64,7 +64,8 @@ test("only what stands before the damage is kept, if that is chosen", async ({ p
   await scene(page, "unreadable", { line: "2" });
   await openSignedIn(page, "/money/check");
   await page.getByRole("radio", { name: /Keep only what stands before the damage/ }).check({ force: true });
-  await page.getByRole("checkbox", { name: /I accept/ }).check({ force: true });
+  await page.getByText("I accept that the entries").click(); // as a finger does, not forced: that can hit the bar over it
+  await expect(page.getByRole("checkbox", { name: /I accept/ })).toBeChecked();
   await button(page, "Repair").click();
   await expect(message(page).getByText("Purchases and sales repaired")).toBeVisible();
   await page.goto("/money/purchases");
@@ -187,6 +188,11 @@ test("an order of the older list: its day, note, sealed line and document; it is
   await row(page, "Fictional sealed").click();
 
   await row(page, "Fictional nodate").click();
+  // The message about the document stays until it is closed. The last buttons can still be scrolled out from under it.
+  await expect(message(page).getByRole("dialog")).toBeVisible();
+  await button(page, "Delete").evaluate(() => globalThis.scrollTo(0, document.documentElement.scrollHeight));
+  const clear = async () => (await message(page).getByRole("dialog").boundingBox())!.y - (await button(page, "Delete").evaluate((element) => element.getBoundingClientRect().bottom));
+  if (isPhone(page)) await expect.poll(clear).toBeGreaterThanOrEqual(0);
   await button(page, "Edit").click();
   const window = page.getByRole("dialog", { name: /Edit/ });
   await window.getByLabel("Ordered", { exact: true }).fill("1.11.2025");

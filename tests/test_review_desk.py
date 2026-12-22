@@ -155,7 +155,7 @@ UNREAD_EDITION = dict(reason="edition", first_edition=value(None))
 
 
 LETTERS = [("EN", "AAA-DE001", "AAA-EN001"), ("DE", "AAA-EN001", "AAA-DE001"), ("FR", "AAA-EN001", "AAA-FR001"), ("DE", "AAA-FR001", "AAA-DE001"),
-           ("EN", "AAA-AE001", "AAA-AE001"), ("DE", "AAA-001", "AAA-001"), ("EN", "AAA-001", "AAA-001")]
+           ("EN", "AAA-AE001", "AAA-AE001"), ("DE", "AAA-001", "AAA-DE001"), ("EN", "AAA-001", "AAA-EN001")]
 
 
 @pytest.mark.parametrize("sure", [True, False])
@@ -169,6 +169,45 @@ def test_a_typed_code_chooses_the_printing_and_never_the_language(scanner, langu
     (answered,) = scanner.desk.resolve(["b"], Answer(set_code=typed, rarity="Common", image_id=1, not_in_catalog=sure))
     for one in (item, answered):
         assert (one.set_code, one.language, one.rarity) == (stored, language, "Common")
+        assert typed != "AAA-001" or not one.new_printing  # K2-01: nothing goes into the owner's catalog
+
+
+@pytest.mark.parametrize("rarity, sure, stored", [("Common", False, None), ("Common", True, "ZZ99-012"), ("Secret Rare", True, "AAA-DE001")])
+def test_a_typed_code_that_the_catalog_lacks_is_added_only_if_the_person_says_so(scanner, rarity, sure, stored):
+    """K2-01. No sister in the catalog, or none in this rarity."""
+    scanner.scan(shows(seen(**GERMAN)))
+    ask(scanner, "b", **GERMAN)
+    typed = "AAA-001" if rarity == "Secret Rare" else "ZZ99-012"
+    if not sure:
+        refused(lambda: scanner.desk.corrected_by_code("a", typed, rarity, image_id=1), "printing_unknown")
+        refused(lambda: scanner.desk.resolve(["b"], Answer(set_code=typed, rarity=rarity, image_id=1)), "printing_unknown")
+        return
+    said = scanner.desk.corrected_by_code("a", typed, rarity, image_id=1, not_in_catalog=True)
+    (answered,) = scanner.desk.resolve(["b"], Answer(set_code=typed, rarity=rarity, image_id=1, not_in_catalog=True))
+    assert (said["set_code"], said["new_printing"]) == (answered.set_code, answered.new_printing) == (stored, True)
+    assert answered.language == "DE"
+
+
+@pytest.mark.parametrize("language", [value(None), value("DE", "suggested"), value("EN", "suggested")])
+def test_a_typed_code_without_letters_says_no_language(scanner, language):
+    ask(scanner, reason="set_code", set_code=value(None), language=language)
+    said = dict(set_code="AAA-001", rarity="Common", image_id=1, first_edition=False)
+    refused(lambda: scanner.desk.resolve(["a"], Answer(**said)), "language_needed")
+    (item,) = scanner.desk.resolve(["a"], Answer(**said, language="DE"))
+    assert (item.set_code, item.language, item.new_printing) == ("AAA-DE001", "DE", False)
+
+
+def test_a_code_that_the_catalog_lists_without_letters_stays_as_it_is(scanner):
+    from tests import scan_helpers
+
+    cards = scan_helpers.catalog()
+    cards["en"][0].card_sets.append(cards["en"][0].card_sets[0].model_copy(update={"set_code": "AAA-001", "variant_id": "old"}))
+    scanner.desk.printings._cards = lambda: cards
+    scanner.scan(shows(seen("a")))
+    scanner.scan(shows(seen("c", **GERMAN)))
+    said = scanner.desk.corrected_by_code("a", "AAA-001", "Ultra Rare", image_id=1)
+    assert (said["set_code"], said["variant_id"], said["new_printing"]) == ("AAA-001", "old", False)
+    refused(lambda: scanner.desk.corrected_by_code("c", "AAA-001", "Ultra Rare", image_id=1), "language_needed")
 
 
 def test_the_language_that_is_sent_with_a_typed_code_counts(scanner):

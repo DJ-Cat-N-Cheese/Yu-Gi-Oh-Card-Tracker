@@ -302,7 +302,7 @@ For developers, **admin**:
 - `POST /scan/lab/analyse`
 - `POST /scan/lab/labels?card_id=` (keeps the picture with the right answer)
 - `POST /scan/lab/benchmark` (a job)
-- `POST /scan/lab/index`
+- `POST /scan/lab/index` (a job: reads every card picture as the scanner does; `GET /scan/lab` then names those it cannot use)
 - its camera: `/scan/lab/recordings` with `/{id}/chunks` and `/{id}/end`
 - `POST /scan/lab/picture`
 - `PUT/DELETE /scan/lab/picture/{id}`
