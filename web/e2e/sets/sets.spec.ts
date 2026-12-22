@@ -7,7 +7,8 @@ import { CARD, printingsOf, type TestPrinting } from "../card/helpers";
 declare const process: { env: Record<string, string | undefined> }; // no Node types are installed
 declare const Buffer: { from: (text: string, kind?: string) => never };
 
-const tiles = (page: Page) => page.getByRole("list", { name: "Sets" }).getByRole("listitem");
+/** Without the sets that the tests of the questions add to the catalog of this server. */
+const tiles = (page: Page) => page.getByRole("list", { name: "Sets" }).getByRole("listitem").filter({ hasText: /Demo Set \d|Harbor Lights/ });
 const tile = (page: Page, set: string) => tiles(page).filter({ has: page.getByText(set, { exact: true }) });
 const chip = (page: Page, name: string | RegExp) => page.getByRole("group", { name: "Filters" }).getByRole("button", { name });
 const wall = (page: Page) => page.getByRole("list", { name: /^(Cards|Printings)$/ }).getByRole("listitem");
