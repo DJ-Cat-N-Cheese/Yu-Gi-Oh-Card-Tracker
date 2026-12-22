@@ -115,20 +115,23 @@ export function LineEditor({ line, type, library, about, collection, isSaving, i
               {products.data?.map(({ product: one }) => <option key={one.id} value={one.id}>{one.name}</option>)}
             </Select>
           )
-        ) : library ? <PrintingPicker library={library} start={start} onChoose={(one) => { setPrinting(one); setProblem(undefined); }} /> : <Loading lines={2} label="Loading the cards" />}
+        ) : library ? <PrintingPicker library={library} start={start} onChoose={(one) => { setPrinting(one); setProblem(undefined); }} /> : (
+          // As high as the field that comes, so that the window does not move under a finger.
+          <div className="field"><span aria-hidden="true">Card</span><div className="input money-waits"><Loading lines={1} label="Loading the cards" /></div></div>
+        )}
       <div className="money-pair">
         {line.reason !== "refund" && <TextField label="Copies" inputMode="numeric" autoComplete="off" {...count.props} />}
         <AmountField label={quantity > 1 ? `${words} for all ${copies(quantity)}` : words} hint={type === "adjust" || isSale ? undefined : "Empty: not known"} {...paid.props} />
       </div>
-      {type === "buy" && kind === "card" && library && (
+      {type === "buy" && kind === "card" && (
         <div className="money-three">
           <Select label="Language" value={language} onChange={({ target }) => setLanguage(target.value)}>
             <option value="">Not said</option>
-            {library.vocabulary.languages.map((one) => <option key={one.id} value={one.id}>{one.label}</option>)}
+            {library?.vocabulary.languages.map((one) => <option key={one.id} value={one.id}>{one.label}</option>)}
           </Select>
           <Select label="Condition" value={condition} onChange={({ target }) => setCondition(target.value)}>
             <option value="">Not said</option>
-            {library.vocabulary.conditions.map((one) => <option key={one.id} value={one.id}>{one.label}</option>)}
+            {library?.vocabulary.conditions.map((one) => <option key={one.id} value={one.id}>{one.label}</option>)}
           </Select>
           <Select label="Edition" value={edition} onChange={({ target }) => setEdition(target.value)}>
             <option value="">Not said</option>

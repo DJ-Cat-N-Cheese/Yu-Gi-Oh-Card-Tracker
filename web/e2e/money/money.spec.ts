@@ -1,7 +1,7 @@
 import { expect as plain, type Locator, type Page, type Route } from "@playwright/test";
 
 import type { components } from "../../src/api/schema";
-import { expectAccessible, expectNoSidewaysScroll, makeCollection, openSignedIn, ownPreferences, signIn } from "../app/helpers";
+import { expectAccessible, expectNoSidewaysScroll, later, makeCollection, openSignedIn, ownPreferences, signIn } from "../app/helpers";
 import { test } from "../quiet";
 import { entriesOf, entryOf, line, list, message, ownName, product, record, row, send } from "./helpers";
 
@@ -49,6 +49,24 @@ async function copiesIn(page: Page, file: string): Promise<number> {
   const { cards } = await send<{ cards: { variants: { entries: { quantity: number }[] }[] }[] }>(page, "GET", `/collections/${encodeURIComponent(file)}`);
   return cards.flatMap(({ variants }) => variants.flatMap(({ entries }) => entries)).reduce((sum, { quantity }) => sum + quantity, 0);
 }
+
+test("the window for a new entry stays in its place when the cards arrive", async ({ page }) => {
+  const arrives = later();
+  await page.route("**/api/v1/app/vocabulary", async (route) => {
+    await arrives.promise;
+    return route.continue();
+  });
+  await open(page, ownName("Nobody"));
+  await button(page, "Add entry").click();
+  const window = dialog(page, "Add entry");
+  await expect(window.getByRole("status")).toContainText("Loading the cards");
+  await page.waitForTimeout(500); // the window has come in
+  const sold = window.getByRole("radio", { name: "Sold", exact: true });
+  const before = await sold.boundingBox();
+  arrives.resolve();
+  await expect(window.getByRole("combobox", { name: "Card", exact: true })).toBeVisible();
+  expect(await sold.boundingBox()).toEqual(before);
+});
 
 test("a purchase is written, opened, and taken back", async ({ page }) => {
   const shop = ownName("Shop");
