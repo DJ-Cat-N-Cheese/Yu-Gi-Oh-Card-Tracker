@@ -41,6 +41,7 @@ FILES = {"GET /api/v1/decks/{filename}/export", "GET /api/v1/images/{filename}"}
 OPEN_PARTS = {
     "GET /api/v1/db/sets/{set_code}": {".cards[]", ".set"},
     "GET /api/v1/history/status": {".storage"},
+    "GET /api/v1/live/poll": {".events[].data"},  # a part of it per topic: web/src/data/live.ts
     "GET /api/v1/updates": {".jobs[].result"},
     "PATCH /api/v1/updates": {".jobs[].result"},
     "POST /api/v1/prices/points": {".rejected[]"},

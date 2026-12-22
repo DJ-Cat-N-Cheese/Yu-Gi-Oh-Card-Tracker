@@ -4,6 +4,7 @@ from typing import Optional
 
 from pydantic import BaseModel, Field
 
+from src.api.models_live import LivePosition
 from src.services.auth_service import MAX_PASSWORD_LENGTH, MAX_USERNAME_LENGTH
 
 
@@ -16,6 +17,7 @@ class SessionState(BaseModel):
     signed_in: bool
     username: Optional[str] = None
     default_password: bool = Field(False, description="The password is still the one of a new installation")
+    live: Optional[LivePosition] = Field(None, description="Where to read on in the live channel")
 
 
 class DeviceSession(BaseModel):

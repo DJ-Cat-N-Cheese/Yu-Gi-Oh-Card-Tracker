@@ -1318,6 +1318,26 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/live/poll": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Poll Live
+         * @description The same events as the WebSocket. Answers as soon as there is one, or empty after 25 seconds.
+         */
+        get: operations["poll_live_api_v1_live_poll_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/prices/points": {
         parameters: {
             query?: never;
@@ -3604,6 +3624,53 @@ export interface components {
             /** Url */
             url: string;
         };
+        /** LiveEvent */
+        LiveEvent: {
+            /** Seq */
+            seq: number;
+            /**
+             * Topic
+             * @description `collection:<file>`, `changes`, `jobs`, `scan` or `openings`
+             */
+            topic: string;
+            /** Type */
+            type: string;
+            /**
+             * Data
+             * @description Depends on the topic; see docs/API.md
+             */
+            data: unknown;
+        };
+        /** LiveNews */
+        LiveNews: {
+            /**
+             * Server Id
+             * @description New with every start of the server; then the numbers begin again
+             */
+            server_id: string;
+            /** Seq */
+            seq: number;
+            /**
+             * Resync
+             * @description True: events are missing. Load again what you show, then go on from `seq`
+             */
+            resync: boolean;
+            /** Events */
+            events: components["schemas"]["LiveEvent"][];
+        };
+        /**
+         * LivePosition
+         * @description Where the live channel stands. Whoever loads data after this and reads on from here misses nothing.
+         */
+        LivePosition: {
+            /**
+             * Server Id
+             * @description New with every start of the server; then the numbers begin again
+             */
+            server_id: string;
+            /** Seq */
+            seq: number;
+        };
         /** Manifest */
         Manifest: {
             /**
@@ -4082,6 +4149,8 @@ export interface components {
              * @default false
              */
             default_password: boolean;
+            /** @description Where to read on in the live channel */
+            live?: components["schemas"]["LivePosition"] | null;
         };
         /** SessionsEnded */
         SessionsEnded: {
@@ -8456,6 +8525,49 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content?: never;
+            };
+            /** @description The request was refused */
+            "4XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description The server failed */
+            "5XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
+    poll_live_api_v1_live_poll_get: {
+        parameters: {
+            query: {
+                /** @description The `seq` of the last answer, or of `GET /session` */
+                after: number;
+                server_id: string;
+                topics: string[];
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["LiveNews"];
+                };
             };
             /** @description The request was refused */
             "4XX": {

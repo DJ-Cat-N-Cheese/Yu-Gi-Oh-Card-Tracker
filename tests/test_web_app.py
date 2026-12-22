@@ -46,7 +46,7 @@ def test_the_server_runs_where_nicegui_is_not_installed(tmp_path):
     result = subprocess.run([sys.executable, "-c", code], cwd=tmp_path, capture_output=True, text=True, timeout=120,
                             env={**os.environ, "PYTHONPATH": str(ROOT), "OPENYUGI_OVERLAY_MIGRATION": "defer"})
     assert result.returncode == 0, result.stderr
-    assert result.stdout.splitlines() == ["{'signed_in': False, 'username': None, 'default_password': False}", "[]"]
+    assert result.stdout.splitlines() == ["{'signed_in': False, 'username': None, 'default_password': False, 'live': None}", "[]"]
 
 
 # --------------------------------------------------------------------------- start, stop, options

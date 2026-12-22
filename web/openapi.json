@@ -6816,6 +6816,91 @@
         }
       }
     },
+    "/api/v1/live/poll": {
+      "get": {
+        "tags": [
+          "live"
+        ],
+        "summary": "Poll Live",
+        "description": "The same events as the WebSocket. Answers as soon as there is one, or empty after 25 seconds.",
+        "operationId": "poll_live_api_v1_live_poll_get",
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "after",
+            "in": "query",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "minimum": 0,
+              "description": "The `seq` of the last answer, or of `GET /session`",
+              "title": "After"
+            },
+            "description": "The `seq` of the last answer, or of `GET /session`"
+          },
+          {
+            "name": "server_id",
+            "in": "query",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "maxLength": 64,
+              "title": "Server Id"
+            }
+          },
+          {
+            "name": "topics",
+            "in": "query",
+            "required": true,
+            "schema": {
+              "type": "array",
+              "items": {
+                "type": "string"
+              },
+              "minItems": 1,
+              "maxItems": 20,
+              "title": "Topics"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/LiveNews"
+                }
+              }
+            }
+          },
+          "4XX": {
+            "description": "The request was refused",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "5XX": {
+            "description": "The server failed",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/v1/prices/points": {
       "post": {
         "tags": [
@@ -14786,6 +14871,88 @@
         ],
         "title": "ImportUrlRequest"
       },
+      "LiveEvent": {
+        "properties": {
+          "seq": {
+            "type": "integer",
+            "title": "Seq"
+          },
+          "topic": {
+            "type": "string",
+            "title": "Topic",
+            "description": "`collection:<file>`, `changes`, `jobs`, `scan` or `openings`"
+          },
+          "type": {
+            "type": "string",
+            "title": "Type"
+          },
+          "data": {
+            "title": "Data",
+            "description": "Depends on the topic; see docs/API.md"
+          }
+        },
+        "type": "object",
+        "required": [
+          "seq",
+          "topic",
+          "type",
+          "data"
+        ],
+        "title": "LiveEvent"
+      },
+      "LiveNews": {
+        "properties": {
+          "server_id": {
+            "type": "string",
+            "title": "Server Id",
+            "description": "New with every start of the server; then the numbers begin again"
+          },
+          "seq": {
+            "type": "integer",
+            "title": "Seq"
+          },
+          "resync": {
+            "type": "boolean",
+            "title": "Resync",
+            "description": "True: events are missing. Load again what you show, then go on from `seq`"
+          },
+          "events": {
+            "items": {
+              "$ref": "#/components/schemas/LiveEvent"
+            },
+            "type": "array",
+            "title": "Events"
+          }
+        },
+        "type": "object",
+        "required": [
+          "server_id",
+          "seq",
+          "resync",
+          "events"
+        ],
+        "title": "LiveNews"
+      },
+      "LivePosition": {
+        "properties": {
+          "server_id": {
+            "type": "string",
+            "title": "Server Id",
+            "description": "New with every start of the server; then the numbers begin again"
+          },
+          "seq": {
+            "type": "integer",
+            "title": "Seq"
+          }
+        },
+        "type": "object",
+        "required": [
+          "server_id",
+          "seq"
+        ],
+        "title": "LivePosition",
+        "description": "Where the live channel stands. Whoever loads data after this and reads on from here misses nothing."
+      },
       "Manifest": {
         "properties": {
           "server_id": {
@@ -16042,6 +16209,17 @@
             "title": "Default Password",
             "description": "The password is still the one of a new installation",
             "default": false
+          },
+          "live": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/LivePosition"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Where to read on in the live channel"
           }
         },
         "type": "object",

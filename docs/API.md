@@ -182,6 +182,31 @@ the JSON export is unchanged.
 A deck's `PUT` replaces its cards as sent; a page that has the same collection or deck open
 merges that change into its next save (see `docs/History.md`, "Concurrent edits").
 
+## Live channel
+
+`/api/v1/live` tells what has just been saved, by anyone. It is a WebSocket: a signed-in page of this server or a key with
+`read` may open it. Send what you want to hear about, within 10 seconds; send it again at any time to change it:
+
+```json
+{"subscribe": ["collection:main.json", "changes"], "resume": {"server_id": "...", "seq": 41}}
+```
+
+Every message is `{seq, topic, type, data}`. The first is `ready`, or `resync` if events are missing since `resume` (the
+server was restarted, or you were away for more than 500 events): then load again what you show. `resume` is optional.
+`GET /session` gives `live: {server_id, seq}` to a signed-in page: ask for it before loading data, and nothing is missed.
+
+| Topic | `type` and `data` |
+| --- | --- |
+| `collection:<file>` (`collection` for all) | `changed` with the short answer described above (`previous_revision`, `revision`, `changed`, `removed` ...), `removed`, `renamed` with the new `file` |
+| `changes` | `changed` with `areas`: which parts of the app have new data. Many changes at once are one event |
+| `live` | `ready`, `resync`, `beat` (every 20 seconds while nothing happens); not to be subscribed |
+
+The channel closes with 1008 when the session ends or the key is revoked, 1003 for a message it does not understand,
+1012 when the server stops, 1013 when 200 channels are open.
+
+Without WebSockets, `GET /live/poll?after=<seq>&server_id=<id>&topics=<topic>` (repeat `topics`) waits up to 25 seconds
+and answers `{server_id, seq, resync, events}`.
+
 ## Photo scan
 
 Identify a card from one photo with the same pipeline as the Scan page (card detection, OCR of name,
