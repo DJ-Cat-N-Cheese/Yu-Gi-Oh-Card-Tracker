@@ -28,10 +28,10 @@ export function SignInPage({ ended }: { ended: Session["ended"] }) {
     <main className="sign-in">
       <title>Sign in - OpenYuGi</title>
       <div className="sign-in-art">
-        <Logo kind="mark" alt="" />
+        <Logo kind="large" />
       </div>
       <form className="sign-in-form" onSubmit={submit}>
-        <Logo kind="wordmark" />
+        <Logo kind="name" />
         <h1>Sign in to your collection</h1>
         {ended === "expired" && !signIn.error && <Note>Your session has ended. Sign in again to go on.</Note>}
         {/* oxlint-disable-next-line jsx-a11y/no-autofocus -- the page has no other purpose */}
