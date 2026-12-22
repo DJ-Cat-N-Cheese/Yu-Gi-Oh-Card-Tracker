@@ -238,6 +238,13 @@ def test_an_open_printing_offers_the_likely_one_first_and_never_decides(engine):
     assert [row["set_code"] for row in third["candidates"]] == ["BBB-EN007"], "what does not exist is not offered"
 
 
+def test_a_proposal_that_leaves_the_rarity_open_adds_no_candidate_without_one(engine):
+    engine.answers = [seen(reason="rarity", rarity=value(None, options=("Common", "Ultra Rare")), open=("rarity",),
+                           proposal=proposal("AAA-EN001", None))]
+    rows = scan_api.identify(jpeg())["candidates"]
+    assert [(row["set_code"], row["rarity"]) for row in rows] == [("AAA-EN001", "Common"), ("AAA-EN001", "Ultra Rare")]
+
+
 def test_no_card_is_no_candidate(engine):
     engine.answers = [seen(reason="no_card", card_id=None, name=None, evidence=())]
     result = scan_api.identify(jpeg())

@@ -119,7 +119,7 @@ def _candidates(seen: Any, card: Any, most: int) -> List[Dict[str, Any]]:
     rows = list(card.card_sets or ())
     known = {(row.set_code, row.set_rarity, row.image_id): row.variant_id for row in rows}
     likely = seen.proposal
-    picks = [(likely.set_code, likely.rarity, likely.image_id)] if likely and likely.exists else []
+    picks = [(likely.set_code, likely.rarity, likely.image_id)] if likely and likely.exists and likely.rarity else []
     rarities = [value for value in (seen.rarity.value, *seen.rarity.options) if value]
     if code:  # of the card's language, which the English rows may not have
         picks += [(code, rarity, seen.image_id) for rarity in rarities]
