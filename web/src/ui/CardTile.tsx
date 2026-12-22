@@ -58,7 +58,9 @@ export function CardTile({ name, to, picture, count, rarity, price, showPrice = 
   const [failed, setFailed] = useState<string>();
   const shown = picture !== undefined && picture !== failed;
   const hold = useHold(onHold);
-  const takes = take !== undefined && !select && count !== undefined && count > 0;
+  // Once pressed it stays, also at 0: the next quick press would otherwise reach the card below, and add one.
+  const [taken, setTaken] = useState(false);
+  const takes = take !== undefined && !select && count !== undefined && (count > 0 || taken);
   // Everything in words, one line for each kind of copy.
   const tip = [[code, rarity?.known && rarity.label].filter(Boolean).join(", "), ...(copies?.words ?? [])].filter(Boolean).join("\n");
   const inside = (
@@ -67,7 +69,7 @@ export function CardTile({ name, to, picture, count, rarity, price, showPrice = 
         {shown ? <img src={picture} alt="" loading={first ? "eager" : "lazy"} decoding="async" draggable={false} onError={() => setFailed(picture)} /> : <span aria-hidden="true">{name}</span>}
         {copies && <SharedMarks marks={copies.marks} />}
       </span>
-      {count !== undefined && count > 0 && (
+      {count !== undefined && (count > 0 || takes) && (
         <span className={count > 1 || takes ? "count" : "sr"}>{(count > 1 || takes) && <span aria-hidden="true">{count}</span>}<span className="sr">{counted(count, "copy")}</span></span>
       )}
       <span className="name">{name}</span>
@@ -75,7 +77,7 @@ export function CardTile({ name, to, picture, count, rarity, price, showPrice = 
   );
   return (
     // oxlint-disable-next-line jsx-a11y/no-redundant-roles -- in a long list the row stands in a part without a role
-    <li role="listitem" className={count === 0 ? "tile tile--missing" : takes ? "tile tile--takes" : "tile"} data-tip={tip || undefined} {...hold} {...drag}>
+    <li role="listitem" className={`tile${count === 0 ? " tile--missing" : ""}${takes ? " tile--takes" : ""}`} data-tip={tip || undefined} {...hold} {...drag}>
       {select ? (
         <label className="tile-open">
           <Tick name={name} {...select} bare />
@@ -89,7 +91,7 @@ export function CardTile({ name, to, picture, count, rarity, price, showPrice = 
       ) : (
         <Link className="tile-open" to={to} grows draggable={false}>{inside}</Link>
       )}
-      {takes && <button type="button" className="tile-take" aria-label={take.label} data-tip="Take one out" onClick={take.run}><Icon name="minus" /></button>}
+      {takes && <button type="button" className="tile-take" aria-label={take.label} data-tip="Take one out" onClick={() => { setTaken(true); take.run(); }}><Icon name="minus" /></button>}
       {add && !select && <Link className="tile-add" to={add.to} aria-label={add.label} data-tip="Add a copy"><Icon name="plus" /></Link>}
       {place && !select && <span className="tile-corner tile-corner--place">{place}</span>}
       {facts && <span className="tile-facts">{facts}</span>}
