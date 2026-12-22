@@ -12,7 +12,7 @@ export type CollectionChange = Schemas["CollectionChange"];
 type Collection = Schemas["CompactCollection"];
 
 /** What shows something of a collection, besides the collection itself. */
-const DEPENDENT = ["collections", "decks"] as const;
+const DEPENDENT = ["collections", "decks", "purchases"] as const;
 
 /** Names a stack in requests, as `key` in `CollectionStack`. */
 export function keyOf({ entries, conditions, languages, storages }: Collection, stack: number): string {
