@@ -11,7 +11,7 @@ import { asCsv, exportLines } from "./exportList";
 import { filterWords } from "../../data/query/filterWords";
 import { rowPicture } from "../../data/rowPicture";
 import { chosenStacks, rowKey } from "./selection";
-import { sharesOf } from "./shares";
+import { sharesOf } from "../../data/query/shares";
 
 const library = testLibrary(
   [{ id: 1, name: "Azure, \"Wizard\"", images: [1, 11], printings: [{ code: "AAA-EN001", rarity: "Common", cents: 150 }, { code: "AAA-EN001", rarity: "Ultra Rare", image: 11 }] },

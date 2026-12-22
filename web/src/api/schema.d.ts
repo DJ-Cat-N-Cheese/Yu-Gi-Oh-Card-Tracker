@@ -8006,6 +8006,11 @@ export interface components {
             recent_storages?: string[] | null;
             /** @description What new copies start with */
             new_copies?: components["schemas"]["CopyChoices"];
+            /**
+             * Guest
+             * @description Whether the Cardmadillo of the logo comes by now and then; unset counts as yes
+             */
+            guest?: boolean | null;
         };
         /** PrefixRename */
         PrefixRename: {

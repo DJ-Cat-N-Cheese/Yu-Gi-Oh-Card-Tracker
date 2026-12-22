@@ -132,9 +132,10 @@ test("from all collections the page of a card opens with the one that has it, an
   await expect(page.getByRole("tab", { name: "My copies 5" })).toBeVisible();
   const name = beta.replace(".json", "");
   await expect(page.locator(".card-where")).toContainText(`In ${name}`);
+  const saved = page.waitForResponse((answer) => answer.request().method() !== "GET" && answer.url().includes(encodeURIComponent(beta)));
   await page.getByRole("list", { name: "My copies" }).getByRole("button", { name: "One less" }).click();
   await expect(page.getByRole("tab", { name: "My copies 4" })).toBeVisible();
-  await page.waitForResponse((answer) => answer.url().includes("/entries"));
+  await saved;
   await page.goBack();
   await expect(page.locator(".tile .count", { hasText: "4" })).toBeVisible();
   await page.keyboard.press("ControlOrMeta+z");

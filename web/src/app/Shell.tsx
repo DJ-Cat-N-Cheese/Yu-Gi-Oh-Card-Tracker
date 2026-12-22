@@ -9,6 +9,7 @@ import { rememberCard } from "../data/recent";
 import { closeNewest, isSomethingOpen } from "../ui/back";
 import { IconButton } from "../ui/Button";
 import { growFrom } from "../ui/grow";
+import { useGuestAtLogo } from "../ui/guest/useGuest";
 import { Icon } from "../ui/Icon";
 import { Link } from "../ui/Link";
 import { Logo } from "../ui/Logo";
@@ -40,6 +41,7 @@ export function Shell() {
     if (card) rememberCard(Number(card[1]));
   }, [pathname]);
   useLiveChannel(useQueryClient());
+  useGuestAtLogo();
   const { module: parts } = useOverlays(false);
   return (
     <div className="shell">
@@ -208,7 +210,7 @@ function TopBar({ here, path }: { here: Here; path: string }) {
   return (
     <header className={isDeep(here, path) ? "top top--deep" : "top"}>
       {isDeep(here, path) && <span className="top-back"><IconButton icon="back" label="Back" onClick={() => void back()} /></span>}
-      <span className="top-title" aria-hidden="true">{title}</span>
+      <span className="top-title" aria-hidden="true">{path === "/" ? <Logo kind="name" alt="" className="top-logo" /> : title}</span>
       <QuickSearch look="field" />
       <CollectionChooser path={path} />
       <QuickSearch look="icon" />

@@ -6,7 +6,7 @@ import { clearFilter, type Filter, FILTER_LABELS } from "../../data/query/filter
 import { Dialog } from "../../ui/Dialog";
 import { Flag } from "../../ui/Flag";
 import { RarityStamp } from "../../ui/Rarity";
-import { PARTS, sharesOf } from "./shares";
+import { PARTS, sharesOf } from "../../data/query/shares";
 
 interface BreakdownProps {
   open: boolean;

@@ -268,3 +268,4 @@ class Preferences(BaseModel):
     recent_storages: Optional[List[Annotated[str, Field(max_length=200)]]] = Field(
         None, max_length=3, description="Where cards were moved last, the newest first")
     new_copies: CopyChoices = Field(default_factory=CopyChoices, description="What new copies start with")
+    guest: Optional[bool] = Field(None, description="Whether the Cardmadillo of the logo comes by now and then; unset counts as yes")

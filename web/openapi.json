@@ -30395,6 +30395,18 @@
           "new_copies": {
             "$ref": "#/components/schemas/CopyChoices",
             "description": "What new copies start with"
+          },
+          "guest": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Guest",
+            "description": "Whether the Cardmadillo of the logo comes by now and then; unset counts as yes"
           }
         },
         "additionalProperties": false,

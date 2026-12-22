@@ -1,6 +1,6 @@
-import type { Library } from "../../data/library";
-import type { Result } from "../../data/query/evaluate";
-import { filterOptions } from "../../data/query/filter";
+import type { Library } from "../library";
+import type { Result } from "./evaluate";
+import { filterOptions } from "./filter";
 
 export type Part = "rarities" | "languages" | "conditions" | "kinds";
 export const PARTS: Part[] = ["rarities", "languages", "conditions", "kinds"];

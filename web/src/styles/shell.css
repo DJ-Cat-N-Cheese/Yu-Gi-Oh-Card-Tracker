@@ -96,6 +96,7 @@
   .chooser { flex: 0 1 auto; max-width: 45%; margin: 0 -6px 0 0; }
   .chooser .btn { max-width: 100%; padding: 0 12px; }
   .top-title { display: block; flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: var(--t-bar); font-weight: 700; color: var(--ink); }
+  .top-logo { display: block; width: 150px; }
   .page { padding-top: 10px; gap: 20px; }
   .page-band { margin-top: -10px; }
   .subtabs { margin-top: 0; }

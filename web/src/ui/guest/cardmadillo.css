@@ -1,0 +1,9 @@
+/* the bar needs position:relative; the guest hangs above it and takes no space */
+.cm{position:absolute;left:0;right:calc(-1*var(--cm-out,0px));bottom:100%;height:58px;overflow:hidden;pointer-events:none;visibility:hidden;contain:strict;-webkit-mask-image:linear-gradient(90deg,#000 calc(100% - var(--cm-fade,26px)),transparent);mask-image:linear-gradient(90deg,#000 calc(100% - var(--cm-fade,26px)),transparent)}
+.cm.on{visibility:visible}
+.cm-run{position:fixed;left:0;right:0;bottom:0;overflow:hidden;pointer-events:none;contain:strict;z-index:35}
+.cm svg,.cm-run svg{position:absolute;inset:0;width:100%;height:100%;overflow:visible}
+:is(.cm,.cm-run) svg :is(g,path,circle,ellipse){transform-box:view-box;transform-origin:0 0}
+.cm.bye{opacity:0;transition:opacity .25s}
+.cm>i{position:absolute;left:0;top:0;width:114px;height:100%;pointer-events:auto;cursor:default;-webkit-user-select:none;user-select:none;-webkit-tap-highlight-color:transparent}
+.cm.still>i{display:none}
