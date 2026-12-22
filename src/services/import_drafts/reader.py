@@ -47,6 +47,9 @@ MAX_COPIES = 100_000
 MAX_YAML = 3_000_000
 ADDRESSES = "Names and addresses of the seller and the buyer: neither shown nor kept"
 _MOMENTS = {"ordered": "Ordered", "paid": "Paid", "sent": "Sent", "arrived": "Arrived"}
+SECRET, PRISMATIC = "Secret Rare", "Prismatic Secret Rare"
+# Short forms that mean something else on Cardmarket than elsewhere.
+_CARDMARKET_RARITY = {"PSCR": "Platinum Secret Rare"}
 _REGION = re.compile(r"-(?:KR|JP|AE|CN|TC|SC)$")  # the set in a language of its own; the line names the language too
 IDENTIFIERS = ("name", "set_code", "card_id", "passcode")
 CSV_FIELDS = tuple(CSV_PRESETS["custom"])
@@ -277,7 +280,11 @@ def _read_order(draft: Draft, text: str, resolver: VariantResolver) -> str:
             draft.ignored_lines.append(line.text)
         else:
             draft.rows.append(_order_row(line, len(draft.rows) + 1, order.currency, resolver))
+    _versions(draft.rows)
     _line_prices(draft)
+    copies = sum(row.quantity for row in draft.rows)
+    if meta.contents is not None and meta.contents != copies:
+        draft.warnings.append(f"The document says {meta.contents} articles, but {copies} were read. Check whether something is missing.")
     if not draft.rows:
         draft.warnings.append("No articles were found in this document.")
     return text
@@ -348,9 +355,38 @@ def _order_row(line: OrderLine, number: int, currency: str, resolver: VariantRes
         row.condition, row.first_edition, row.version_hint = card.set_condition, card.first_edition, card.version_hint
         if card.condition not in CardmarketParser.CONDITION_MAP:
             row.notes.append(f"The condition {card.condition!r} is not known; {row.condition} is assumed.")
-        _match(row, ImportRecord(name=card.name, set_prefix=_REGION.sub("", card.set_prefix), card_number=card.number, quantity=card.quantity,
-                                 rarity=card.set_rarity, language=row.language), resolver)
+        record = ImportRecord(name=card.name, set_prefix=_REGION.sub("", card.set_prefix), card_number=card.number, quantity=card.quantity,
+                              rarity=_CARDMARKET_RARITY.get(card.rarity_abbr.upper(), card.set_rarity), language=row.language)
+        _match(row, record, resolver)
+        if row.problem and record.rarity == SECRET:
+            _match_prismatic(row, record, resolver)
     return row
+
+
+def _match_prismatic(row: Row, record: ImportRecord, resolver: VariantResolver) -> None:
+    """Cardmarket writes SER for the Prismatic Secret Rare too. It is that one if this card number has no other Secret Rare."""
+    start, number = f"{(record.set_prefix or '').upper()}-", re.compile(rf"\D{re.escape(record.card_number or '')}$")
+    here = {p.rarity for p in row.alternatives if p.set_code.upper().startswith(start) and number.search(p.set_code)}
+    if PRISMATIC not in here or SECRET in here or row.alternatives_total > len(row.alternatives):
+        return
+    other = row.model_copy(deep=True, update={"problem": "", "alternatives": [], "alternatives_total": 0})
+    _match(other, record.model_copy(update={"rarity": PRISMATIC}), resolver)
+    if other.printing is not None:
+        row.printing, row.problem, row.name, row.notes = other.printing, "", other.name, other.notes
+        row.alternatives, row.alternatives_total = other.alternatives, other.alternatives_total
+
+
+def _versions(rows: List[Row]) -> None:
+    """Two versions of one card number in the document, but one printing in the catalog: they are different artworks."""
+    same: Dict[str, List[Row]] = {}
+    for row in rows:
+        if row.printing is not None and row.version_hint:
+            same.setdefault(row.printing.variant_id, []).append(row)
+    for group in same.values():
+        if len({row.version_hint for row in group}) > 1:
+            for row in group:
+                row.notes.append(f"The document has several versions of this card ({', '.join(sorted({r.version_hint or '' for r in group}))}), "
+                                 "the catalog has one. Check the artwork.")
 
 
 def _noted(row: Row, answer: Tuple[Any, str]) -> Any:

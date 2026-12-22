@@ -86,6 +86,7 @@ class OrderMeta:
     date_text: str = ""
     # "Unpaid: 03.11.2026 14:02   Paid: ...   Sent: ...   Not yet arrived", by step: ordered, paid, sent, arrived.
     step_texts: Dict[str, str] = field(default_factory=dict)
+    contents: Optional[int] = None  # "Contents 12 articles": how many copies there must be
     not_arrived: bool = False  # it says so: "Not yet arrived"
     tracking: Optional[str] = None
     amount_texts: Dict[str, List[str]] = field(default_factory=dict)  # articles, shipping, fees, total
@@ -101,6 +102,7 @@ _STEP = re.compile(r'\b(' + "|".join(_STEP_WORDS) + r')\s*:\s*(\d+[-./]\s?\d+[-.
 # The state of the order at the top: "Arrived 09.11.2026 12:10". The line with all dates says the same again.
 _STATE = re.compile(r'^(?:' + "|".join(_STEP_WORDS) + r')\s+\d+[-./]\d+[-./]\d+(?:\s+\d{1,2}:\d\d)?$', re.IGNORECASE)
 _NOT_ARRIVED = re.compile(r"\bnot yet (?:arrived|sent|paid)\b|\bnoch nicht (?:angekommen|versandt|versendet|bezahlt)\b", re.IGNORECASE)
+_CONTENTS = re.compile(r"^(?:Contents|Inhalt)\s*:?\s*([\d.,]+)\s*(?:articles?|artikel)$", re.IGNORECASE)
 _MAX_ADDRESS = 10  # lines
 _META_DATE_LABELLED = re.compile(r'\b(?:Date|Datum|Paid|Bezahlt|Bought|Gekauft)\s*(?:on|am)?\s*:?\s*(\d{1,2})[./](\d{1,2})[./](\d{4})', re.IGNORECASE)
 _META_DATE_ISO = re.compile(r'\b(?:Date|Datum|Paid|Bezahlt)\s*:?\s*(\d{4})-(\d{2})-(\d{2})', re.IGNORECASE)
@@ -160,6 +162,9 @@ def parse_order_meta(text: str) -> OrderMeta:
                     meta.order_date = f"{m.group(1)}-{m.group(2)}-{m.group(3)}"
         for word, moment in _STEP.findall(line):
             meta.step_texts.setdefault(_STEP_WORDS[word.lower()], moment)
+        contents = _CONTENTS.match(line)
+        if contents and meta.contents is None:
+            meta.contents = int(re.sub(r"\D", "", contents.group(1)) or 0)
         meta.not_arrived = meta.not_arrived or bool(_NOT_ARRIVED.search(line))
         if meta.tracking is None:
             m = _META_TRACKING.match(line)
@@ -195,7 +200,7 @@ _PRICE_TAIL = r"([\d,.]+\s*(?:EUR|USD|GBP|CHF|€|\$))$"
 _ARTICLE = re.compile(r"^(\d+)x?\s+(.+?)\s+(EN|DE|FR|IT|ES|PT|JP|KR|AE|CN|TC|SC)\s+([A-Z0-9]{2,6})(?:\s+(.+?))?\s+" + _PRICE_TAIL)
 _ARTICLE_PLAIN = re.compile(r"^(\d+)x?\s+(.+?)\s+" + _PRICE_TAIL)
 _MAX_LINE = 600  # longer lines are no articles, and matching them would take long
-_LANGUAGES = "EN|DE|FR|IT|ES|PT|JP|KR|AE|CN|TC|SC"
+_LANGUAGES = "EN|DE|FR|IT|ES|PT|JP|KO|KR|AE|CN|TC|SC"
 # "2 Test Mage": the next article, not the rest of this one ("002 EN NM ..." or "3,00 EUR" would be).
 _STARTS_ARTICLE = re.compile(rf"\d{{1,6}}x?\s+(?!(?:{_LANGUAGES})\s)(?!{_MONEY}$)\S")
 _THOUSANDS = re.compile(r"(\d{1,3}(?: \d{3})*) (\d{3}(?:[.,]\d+)?\s*" + _MONEY + ")$")

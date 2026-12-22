@@ -485,7 +485,8 @@ class _Planner:
         self.stacks[key] = out.after = before + arriving
         out.status = "adds_to_existing" if before else "new"
         out.reason = f"Added to {_count(before)}{where}." if before else f"New{where}."
-        if row.version_hint and len(row.alternatives) > 1:
+        pictures = {p.image_id for p in row.alternatives if row.printing and (p.set_code, p.rarity) == (row.printing.set_code, row.printing.rarity)}
+        if row.version_hint and len(pictures) > 1:  # with one picture, "V.2 - Common" only says which rarity it is
             out.reason += f" The document says {row.version_hint}; check the artwork."
         return self.arrival(row, out)
 
