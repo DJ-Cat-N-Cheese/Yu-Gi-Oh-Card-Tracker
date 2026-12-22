@@ -6,6 +6,7 @@ import { useNavigate, useSearchParams } from "react-router";
 
 import { messageOf } from "../../api/errors";
 import { cardPicture } from "../../data/addresses";
+import { useOpenLibrary } from "../../data/openLibrary";
 import { cardsOf, itemsQuery, sessionQuery, useEditionForAll, useScanNews, useUndoHere } from "../../data/scan";
 import { Button, ButtonLink } from "../../ui/Button";
 import { Chip, Chips } from "../../ui/Chip";
@@ -19,13 +20,14 @@ import { Empty, Page } from "../../ui/Page";
 import { say } from "../../ui/say";
 import { Row, Thumb } from "../../ui/Row";
 import { SelectionBar } from "../../ui/SelectionBar";
+import { useArrived } from "../../ui/useArrived";
 import { useKeys } from "../../ui/useKeys";
 import { VirtualList } from "../../ui/Virtual";
 import { type Asked, ASKS, type Group, KINDS, nextOf, type Question } from "./answer";
 import { AnswerSeveral } from "./AnswerSeveral";
-import { detailsQuery, groupsQuery, isClear, type ListQuestion, questionsQuery, useAcceptClear, useDeletePictures, useDiscard } from "./data";
+import { detailsQuery, groupsQuery, isClear, type ListQuestion, printingsQuery, questionsQuery, useAcceptClear, useDeletePictures, useDiscard } from "./data";
 import { FromProduct } from "./FromProduct";
-import { type EditionForAll, OneQuestion } from "./OneQuestion";
+import { type EditionForAll, OneQuestion, type OneQuestionProps } from "./OneQuestion";
 
 const FEW = 8; // from here on a search is worth its place
 
@@ -50,7 +52,9 @@ export function Component() {
   };
   const list = useQuery({ ...questionsQuery(question), placeholderData: keepPreviousData });
   const session = useQuery(sessionQuery);
-  const { data: groups } = useQuery(groupsQuery);
+  const { data: groups, isPending: noGroups } = useQuery(groupsQuery);
+  const { library, error: noLibrary } = useOpenLibrary();
+  const arrived = useArrived(list.isPending, noGroups, library === undefined && !noLibrary);
   const navigate = useNavigate();
   const put = (changes: Record<string, string | undefined>, flushSync = false) => setParams((before) => {
     const next = new URLSearchParams(before);
@@ -110,7 +114,7 @@ export function Component() {
   };
   useKeys({ z: undo, j: () => move(1), k: () => move(-1), ArrowDown: () => move(1), ArrowUp: () => move(-1) });
 
-  if (!list.data) {
+  if (!list.data || !arrived) {
     return (
       <Page title="Review">
         {list.error ? (
@@ -207,6 +211,7 @@ export function Component() {
           </section>
           <QuestionPlace
             key={`${current.id} ${inGroups}`} id={current.id} question={current} members={inGroups ? equal.get(current.id) : undefined}
+            isAnswered={({ id, revision }) => answered.has(`${id} ${revision}`)}
             edition={{ open: same?.first_edition === null, mixed, setMixed }}
             onDone={leave}
             onDiscard={(gone, again) => {
@@ -249,6 +254,7 @@ interface PlaceProps {
   id: string;
   question: Question;
   members: readonly Question[] | undefined;
+  isAnswered: OneQuestionProps["isAnswered"];
   edition: EditionForAll;
   onDone: (ids: string[]) => void;
   onDiscard: (items: readonly Question[], again?: boolean) => void;
@@ -267,8 +273,12 @@ function ComeIntoView({ place }: { place: RefObject<HTMLElement | null> }) {
 /** The question itself, with what the list knows about it until its choices are there. */
 function QuestionPlace({ id, question, ...rest }: PlaceProps) {
   const details = useQuery(detailsQuery(id));
+  const card = details.data?.card_id ?? null;
+  // The other printings add a button beside "None of these"; so the question comes with them.
+  const printings = useQuery({ ...printingsQuery(card ?? 0), enabled: card !== null });
+  const arrived = useArrived(details.isPending, printings.isLoading);
   const place = useRef<HTMLElement>(null);
-  const shown = details.data;
+  const shown = arrived ? details.data : undefined;
   // To discard a card nobody has to wait for its choices.
   useKeys({ Delete: shown || rest.discarding ? undefined : () => rest.onDiscard(rest.members ?? [question]) });
   // From before the card changed, e.g. was skipped: an answer to that would be refused. The new ones are on their way.

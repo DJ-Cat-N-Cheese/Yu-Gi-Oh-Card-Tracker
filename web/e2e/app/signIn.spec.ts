@@ -13,12 +13,12 @@ test("sign in, stay signed in, sign out", async ({ page, context }) => {
   await page.getByLabel(password, { exact: true }).fill(ACCOUNT.password);
   await page.keyboard.press("Enter");
 
-  await expect(page.getByRole("heading", { name: "History" })).toBeFocused(); // the page that was asked for
+  await expect(page.getByRole("heading", { level: 1, name: "History", exact: true })).toBeFocused(); // the page that was asked for
   const cookie = (await context.cookies()).find((entry) => entry.name.startsWith("openyugi_session_"));
   expect(cookie).toMatchObject({ httpOnly: true, sameSite: "Strict" });
 
   await page.reload();
-  await expect(page.getByRole("heading", { name: "History" })).toBeVisible();
+  await expect(page.getByRole("heading", { level: 1, name: "History", exact: true })).toBeVisible();
 
   await page.goto("/more");
   await page.getByRole("button", { name: "Log out" }).filter({ visible: true }).first().click();

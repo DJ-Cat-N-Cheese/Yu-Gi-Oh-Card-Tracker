@@ -11,6 +11,7 @@ import { LoadingRows } from "../../ui/Loading";
 import { Note } from "../../ui/Note";
 import { Empty } from "../../ui/Page";
 import { VirtualList } from "../../ui/Virtual";
+import { useArrived } from "../../ui/useArrived";
 import { ChangeShown } from "./ChangeShown";
 import { countQuery, type Draft, type ImportRow, type Order, type RowFilter, rowsQuery } from "./data";
 import { RowDialog } from "./RowDialog";
@@ -50,8 +51,9 @@ export function Rows({ draft, library }: { draft: Draft; library: Library | unde
 
   const filter = useMemo<RowFilter>(() => ({ ...(q && { q }), ...(part && PART_FILTER[part]), ...(set && { set }) }), [part, q, set]);
   const { data, error, refetch, hasNextPage, isFetchingNextPage, fetchNextPage } = useInfiniteQuery(rowsQuery(draft.id, filter, order));
-  const { data: noted = 0 } = useQuery(countQuery(draft.id, "noted"));
-  const rows = data?.pages.flatMap((page) => page.rows);
+  const { data: noted = 0, isPending: isCounting } = useQuery(countQuery(draft.id, "noted"));
+  const arrived = useArrived(isCounting);
+  const rows = arrived ? data?.pages.flatMap((page) => page.rows) : undefined;
   const total = data?.pages.at(-1)?.total ?? 0;
   const counts = partCounts(draft, noted);
   const sets = Object.entries(data?.pages[0]?.facets.set ?? {}).toSorted(([a], [b]) => a.localeCompare(b));

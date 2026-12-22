@@ -27,6 +27,7 @@ import { Price } from "../../ui/Price";
 import { RarityStamp } from "../../ui/Rarity";
 import { Tabs } from "../../ui/Tabs";
 import { useAddressTab } from "../../ui/useAddressTab";
+import { useArrived } from "../../ui/useArrived";
 import { CardTextTab } from "./CardTextTab";
 import { reloadPage } from "../../ui/reloadPage";
 import { CopyRow } from "./CopyRow";
@@ -138,7 +139,9 @@ function CardView({ library, card, file, isOld, problem }: { library: Library; c
   }));
   const copyRows = rows.filter(({ row }) => row.file === file);
   const copies = stacks.reduce((sum, stack) => sum + library.stacks.quantity[stack]!, 0);
-  const { files = [], from, openHere } = useOpenCollection();
+  const { files: known, error: noFiles, from, openHere } = useOpenCollection();
+  const files = known ?? [];
+  const arrived = useArrived(!known && !noFiles); // a line above the copies names one of several
   const elsewhere = useCopiesElsewhere(cards.id[card]!, file);
   // From "All collections": the page is about one that has the card. Only at first, not after the last copy is removed.
   const settled = useRef(from !== "all" || copies > 0 || params.has("add"));
@@ -197,12 +200,9 @@ function CardView({ library, card, file, isOld, problem }: { library: Library; c
             content: (
               <div className="card-copies">
                 {file && files.length > 1 && (
-                  <p className="card-where">
-                    <span>In <b>{collectionName(file)}</b></span>
-                    {elsewhere?.map((other) => <Button key={other.file} small look="quiet" onClick={() => openHere(other.file)}>{other.copies.toLocaleString("en-US")} in {collectionName(other.file)}</Button>)}
-                  </p>
+                  <p className="card-where">In <b>{collectionName(file)}</b></p>
                 )}
-                {copyRows.length === 0 || !file ? <p>You have no copy of this card{file && files.length > 1 && " here"}.</p> : (
+                {!arrived ? <Loading lines={3} label="Loading your copies" /> : copyRows.length === 0 || !file ? <p>You have no copy of this card{file && files.length > 1 && " here"}.</p> : (
                 <KeptList
                   label="My copies"
                   count={copyRows.length}
@@ -222,6 +222,13 @@ function CardView({ library, card, file, isOld, problem }: { library: Library; c
                     />;
                   }}
                 />
+                )}
+                {/* Below the copies: it is known later than they are, and nothing may move under the finger. */}
+                {file && elsewhere && elsewhere.length > 0 && (
+                  <p className="card-where">
+                    <span>Also</span>
+                    {elsewhere.map((other) => <Button key={other.file} small look="quiet" onClick={() => openHere(other.file)}>{other.copies.toLocaleString("en-US")} in {collectionName(other.file)}</Button>)}
+                  </p>
                 )}
               </div>
             ),
