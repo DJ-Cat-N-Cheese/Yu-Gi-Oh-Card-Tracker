@@ -17,7 +17,9 @@ from typing import Any, Callable, ContextManager, Dict, List, Literal, Optional,
 
 from src.core.models import ApiCard, Collection, CollectionEntry, CollectionVariant
 from src.core.stack_cost import take_copies
+from src.core.stack_origin import stack_key
 from src.services.collection_editor import CollectionEditor, remove_entry
+from src.services.collection_merges import CollectionMerges, Merged
 from src.services.ledger.model import Hold, ItemRef, Pull
 from src.services.ledger.service import Amount, ConflictError, Draft, NotFoundError
 from src.services.operations import Done, Operations, Parts, operations
@@ -315,12 +317,34 @@ class OpeningScanner:
         if copy.get("gone"):
             return None
         put = (copy["condition"], copy["language"], copy["first_edition"], copy["storage"], copy["position"])
-        files = {saved["collection"], self._file(saved)}
+        now = self._file(saved)
+        merged = self._merged(saved)
+        if merged is not None and merged.file != now:
+            merged = None  # it was brought back
+        files = {saved["collection"], now, *(merged.names if merged else ())}
         renamed = renames(rows, files)  # the catalog was corrected since
         printing = printing_now((copy["card_id"], copy["variant_id"]), moment_of(saved["at"]), renamed)
         changes = as_named_now(without_undone(changes_since(files, saved["at"]), rows), renamed)
-        there = certain_copies({put: 1}, printing, changes, own_copies_only(rows))
+        if merged is None:
+            there = certain_copies({put: 1}, printing, changes, own_copies_only(rows))
+        else:
+            there = self._through(merged, saved["collection"], {put: 1}, printing, changes, own_copies_only(rows))
         return {**copy, "variant_id": printing[1], **dict(zip(("condition", "language", "first_edition", "storage", "position"), next(iter(there))))} if there else None
+
+    def _through(self, merged: Merged, old: str, copies: Dict[Any, int], printing: Tuple[int, str], changes: List[Any], others: Set[Any]) -> Dict[Any, int]:
+        """Where the copy lay when its collection was merged, and from there on in the merged one."""
+        at = moment_of(merged.at)
+        there = certain_copies(copies, printing, [one for one in changes if one["entity_id"] == old and moment_of(one["timestamp"]) < at], others)
+        names = [None, *(one.name for one in self.operations.store.load_collection(merged.file).storage_definitions)]
+        moved: Dict[Any, int] = {}
+        for (condition, language, first_edition, storage, position), count in there.items():
+            def key(place: Optional[str]) -> str:
+                return stack_key(*printing, {"condition": condition, "language": language, "first_edition": first_edition,
+                                             "storage_location": place, "storage_position": position})
+            into = merged.moved.get(key(storage))
+            if into is not None:
+                moved.update({(condition, language, first_edition, name, position): count for name in names if key(name) == into})
+        return certain_copies(moved, printing, [one for one in changes if one["entity_id"] in merged.names and moment_of(one["timestamp"]) >= at], others)
 
     def saved_by_scan(self, name: str) -> bool:
         """Whether this card of an opened product was put into the collection by its scan."""
@@ -351,7 +375,18 @@ class OpeningScanner:
         return None
 
     def _file(self, saved: Dict[str, Any]) -> str:
-        return self.operations.where_now(saved, None)
+        try:
+            return self.operations.where_now(saved, None)
+        except ConflictError:
+            merged = self._merged(saved)
+            if merged is None:
+                raise
+            return merged.file
+
+    def _merged(self, saved: Dict[str, Any]) -> Optional[Merged]:
+        """The collection of this scan was merged into another one after it was saved, and deleted since."""
+        found = CollectionMerges(self.operations.store).after(saved["collection"])
+        return found if found is not None and moment_of(found.at) > moment_of(saved["at"]) else None
 
 
 # --------------------------------------------------------------------------- one copy in a collection

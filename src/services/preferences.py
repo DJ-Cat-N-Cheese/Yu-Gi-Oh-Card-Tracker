@@ -90,7 +90,7 @@ def where_cards_go(chosen: Optional[str] = None, files: Optional[List[str]] = No
     return Target(was if was in files else next((name for name in former if name in files), None))
 
 
-def merge_undone(merged: str, _sources: List[str], undone: bool) -> None:
+def merge_undone(merged: str, _sources: Dict[str, Dict[str, str]], undone: bool) -> None:
     """Going back to the collection before a merge is what its Undo is for: nobody has to be asked."""
     with lock_for(preferences_path()):
         stored = load_preferences()

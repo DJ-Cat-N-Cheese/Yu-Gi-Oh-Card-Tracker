@@ -73,14 +73,21 @@ def follow_rename(session: ScanSession, old: str, new: str) -> None:
         session.update_settings({"before_merge": new})
 
 
-def follow_merge(session: ScanSession, merged: str, sources: Sequence[str], undone: bool) -> None:
-    """New cards go to the merged collection, like the page does, and with Undo to the one before again."""
+def follow_merge(session: ScanSession, merged: str, sources: Mapping[str, Mapping[str, str]], undone: bool) -> None:
+    """New cards go to the merged collection, like the page does, and with Undo to the one before again. ``sources``: for
+    each old one its storages that have another name in the merged one; the cards that wait are for the same place."""
     now = session.state.settings
     if undone and now.collection == merged and now.before_merge in sources:
+        storages = {new: old for old, new in sources[now.before_merge].items()}
         session.update_settings({"collection": now.before_merge, "by_itself": now.by_itself, "kept_for": now.kept_for})
         session.renamed_from = merged
     elif not undone and now.collection in sources:
+        storages = dict(sources[now.collection])
         session.update_settings({"collection": merged, "before_merge": now.collection, "by_itself": now.by_itself, "kept_for": now.kept_for})
+    else:
+        return
+    if storages:
+        session.rename_storages("", storages, is_target=True)  # cards that are saved already lie in the old one
 
 
 class OpeningFiler:

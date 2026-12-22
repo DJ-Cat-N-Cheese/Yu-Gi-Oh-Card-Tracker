@@ -7,6 +7,9 @@ from src.core.models import Collection, StorageDefinition
 from src.core import persistence
 from src.services import scanning
 from src.services.preferences import where_cards_go
+from src.services.collection_merges import CollectionMerges
+from src.services.importers.merger import CollectionMerger
+from src.services.importers.models import MergeStorageConflictPolicy
 from src.services.ledger.model import Hold
 from src.services.scan_filing import OpeningFiler, card_of
 from src.services.scan_into_opening import OpeningScanner, Place
@@ -537,3 +540,63 @@ def test_scans_of_an_opened_product_are_not_saved_as_others_while_it_is_open_whe
     assert not box.filer.step() and box.session.to_be_filed() == {"a"}
     with pytest.raises(SessionError, match="being put to the product"):
         box.saver.save("other.json")
+
+
+def merged(box, into="all.json"):
+    """``main`` becomes a part of ``into``, where its storage has another name, and is deleted."""
+    box.store.save_collection(Collection(name="other", storage_definitions=[StorageDefinition(name="Box A")]), "other.json")
+    moved, storages = ({}, {}), {}
+    together = CollectionMerger.merge(*map(box.store.load_collection, ("other.json", "main.json")), name="all", moved=moved, renamed_storages=storages,
+                                      storage_conflict_policy=MergeStorageConflictPolicy.RENAME_B)
+    box.store.save_collection(together, into)
+    merges = CollectionMerges(box.store)
+    merge_id = merges.add(into, {"other.json": moved[0], "main.json": moved[1]}, {"main.json": storages})
+    merges.delete_sources(merge_id)
+    return merge_id
+
+
+def in_file(box, name):
+    return [(v.set_code, e.storage_location, e.quantity) for c in box.store.load_collection(name).cards for v in c.variants for e in v.entries]
+
+
+@pytest.mark.parametrize("then", ["", "moved", "renamed and moved"])
+def test_a_filed_card_can_be_taken_out_after_its_collection_was_merged_and_deleted(box, then):
+    opening = box.running_box()
+    box.session.update_settings({"defaults": {"storage": "Box A"}})
+    box.desk.scan(tde("a", 1))
+    box.desk.scan(tde("b", 2))
+    merged(box)
+    name = "all.json"
+    if "renamed" in then:
+        name = "new.json"
+        box.store.rename_collection("all.json", name)
+    if "moved" in then:
+        def move(collection):
+            for card_ in collection.cards:
+                for variant in card_.variants:
+                    variant.entries[0].storage_location = None
+            return True
+        box.store.update_collection(name, move)
+    if "renamed" in then:
+        box.store.rename_collection(name, "last.json")
+        name = "last.json"
+    place = None if then else "Box A (main)"
+    assert sorted(in_file(box, name)) == [("TDE-EN001", place, 1), ("TDE-EN002", place, 1)]
+    box.filer.correct("b", box.session.item("b").revision, {"first_edition": True})
+    box.filer.take_out("a", box.session.item("a").revision)
+    assert in_file(box, name) == [("TDE-EN002", place, 1)] and packs(box, opening) == {"b": 1} and box.session.item("a").state == "removed"
+    undo_last(box)
+    assert len(in_file(box, name)) == 2 and packs(box, opening) == {"a": 1, "b": 1}
+
+
+def test_a_card_scanned_after_the_merge_is_not_looked_for_in_the_merged_one(box):
+    """It was never copied there, so an equal card in it is another one."""
+    box.running_box()
+    box.desk.scan(tde("a", 1))
+    box.store.save_collection(Collection(name="all", cards=box.store.load_collection("main.json").cards), "all.json")
+    CollectionMerges(box.store).add("all.json", {"main.json": {}})
+    box.desk.scan(tde("b", 1))
+    box.store.delete_collection("main.json")
+    with pytest.raises(ValueError):
+        box.filer.take_out("b", box.session.item("b").revision)
+    assert in_file(box, "all.json") == [("TDE-EN001", None, 1)]

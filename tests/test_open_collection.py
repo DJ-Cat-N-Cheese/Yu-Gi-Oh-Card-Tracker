@@ -260,3 +260,21 @@ def test_a_deleted_sample_collection_leaves_no_question_if_one_other_is_left(web
     web("DELETE", "/collections/beta.json")
     web("DELETE", "/collections/Sample Collection.json")
     assert target(web) == ("Gamma.json", None)
+
+
+def test_the_storage_for_new_cards_follows_a_merge_and_its_undo(web):
+    for name in ("Alpha", "beta"):
+        web("POST", f"/collections/{name}.json/storage", {"name": "Box", "type": "Box"}, 201)
+    web("PATCH", "/scan/session", {"collection": "beta.json", "defaults": {"storage": "Box"}})
+    with scanning.scan_session.change() as draft:
+        draft.add("a", state="ready", card_id=1, name="Test Dragon", storage="Box")
+        draft.add("b", state="saved", card_id=1, name="Test Dragon", storage="Box", collection="beta.json")
+    made = merge(web, "Alpha", "beta")
+
+    def storages():
+        now = scanning.scan_session
+        return now.state.settings.defaults.storage, now.item("a").storage, now.item("b").storage
+    [other] = [one["name"] for one in web("GET", "/collections/All.json/storage") if one["name"] != "Box"]
+    assert target(web) == ("All.json", None) and storages() == (other, other, "Box")
+    web("POST", f"/collections/merges/{made['merge_id']}/undo")
+    assert target(web) == ("beta.json", None) and storages() == ("Box", "Box", "Box")

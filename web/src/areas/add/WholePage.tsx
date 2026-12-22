@@ -12,6 +12,7 @@ import { useUndoEntry } from "../../data/lastUndo";
 import { entryOf, type Library } from "../../data/library";
 import { copiesIn } from "../../data/move";
 import { collectionName, useFormCollection } from "../../data/openCollection";
+import { fileNow } from "../../data/renames";
 import { useOpenLibrary } from "../../data/openLibrary";
 import { evaluate, SORT_LABELS } from "../../data/query/evaluate";
 import { activeFilters, type Filter } from "../../data/query/filter";
@@ -58,6 +59,9 @@ export function Component() {
   const undo = useUndoEntry();
   const overview = useQuery(overviewQuery).data;
   const file = open.file ?? "";
+  // The form begins anew with another collection, not when this one gets another name.
+  const [begun, setBegun] = useState(file);
+  if (begun !== file && fileNow(begun) !== file) setBegun(file);
   const lastChanges = useQuery({ ...lastChangesQuery(file), enabled: file !== "" && sort.key === "changed" }).data;
   const result = useMemo(() => library && evaluate(library, { filter, sort, view: "stacks", serverHits, lastChanges }), [library, filter, sort, serverHits, lastChanges]);
   const filters = useFilters({ library, filter, onChange: setFilter, own: CHIPS, rows: result ? counted(result.totals.copies, "copy") : "" });
@@ -108,7 +112,7 @@ export function Component() {
           </LargePicture></RightClick>
           {shown < rows && <Button look="quiet" onClick={() => setAll(true)}>{rows - shown === 1 ? "1 more line" : `${(rows - shown).toLocaleString("en-US")} more lines`}</Button>}
         </div>
-        {rows > 0 && <ChangeAll key={file} library={library} file={file} stacks={[...result.stack]} isFiltered={isFiltered} />}
+        {rows > 0 && <ChangeAll key={begun} library={library} file={file} stacks={[...result.stack]} isFiltered={isFiltered} />}
       </div>
       {filters.dialogs}
     </Page>
