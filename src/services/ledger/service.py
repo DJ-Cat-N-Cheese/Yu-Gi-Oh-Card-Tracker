@@ -694,7 +694,7 @@ class LedgerService:
             lines.append(Line(id=line_id, expected=expected, arrived=before.arrived if before else [], item=given.item, quantity=given.quantity,
                               amount=amount, sources=given.sources or [], unknown_quantity=given.unknown_quantity or 0,
                               reason=given.reason, label=given.label,
-                              link={k: v for k, v in given.link.items() if k != ESTIMATE or not corrected}))
+                              link={k: v for k, v in (given.link if before is None or "link" in given.model_fields_set else before.link).items() if k != ESTIMATE or not corrected}))
         tx = Transaction(
             id=old.id if old else new_id("tx-"), seq=old.seq if old else 0, revision=old.revision if old else 1,
             type=data.type, date=data.date, currency=data.currency,

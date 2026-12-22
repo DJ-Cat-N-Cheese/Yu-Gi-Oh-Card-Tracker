@@ -19,6 +19,7 @@ import binascii
 import functools
 import os
 import tempfile
+from datetime import date as date_type
 from typing import Annotated, Any, Awaitable, Callable, Dict, List, Literal, Optional, Union
 
 from mcp.server.mcpserver import MCPServer
@@ -925,15 +926,23 @@ def build_server(api: OpenYuGiApi, *, output_dir: Optional[str] = None) -> MCPSe
         r = await call("DELETE", f"/ledger/transactions/{seg(transaction_id)}", request_id=request_id)
         return changed(r, f"Removed {transaction_id}")
 
-    @tool(needs=("POST", "/ledger/transactions/{transaction_id}/receive", LEDGER))
+    @tool(needs=("POST", "/money/entries/{entry_id}/arrived", LEDGER))
     async def ledger_receive(
         transaction_id: str,
         lines: Annotated[Optional[Dict[str, int]], Field(description="{line id: copies that arrived}; default: everything")] = None,
+        received_on: Annotated[Optional[str], Field(description="YYYY-MM-DD; default: today")] = None,
+        collection: Annotated[Optional[str], Field(description="File the cards go into; default: the one chosen when the order was imported")] = None,
         request_id: REQUEST_ID = None,
     ) -> Dict[str, Any]:
-        """Confirm that ordered copies arrived."""
-        r = await call("POST", f"/ledger/transactions/{seg(transaction_id)}/receive", json={"lines": lines}, request_id=request_id)
-        return changed(r, f"Copies of {transaction_id} arrived", transaction=r.data["transaction"])
+        """Confirm that ordered copies arrived. The cards of an imported order go into its collection with that, in one step
+        that can be undone; `collection` in the answer says which, null: only the order changed."""
+        order = (await call("GET", f"/ledger/transactions/{seg(transaction_id)}")).data
+        chosen = (line["link"].get("into") for line in order["lines"] if lines is None or lines.get(line["id"]))
+        into = collection or next((name for name in chosen if name), None)
+        r = await call("POST", f"/money/entries/{seg(transaction_id)}/arrived", request_id=request_id, json={
+            "lines": lines, "received_on": received_on or date_type.today().isoformat(), "collection": into})
+        now = (await call("GET", f"/ledger/transactions/{seg(transaction_id)}")).data
+        return changed(r, f"Copies of {transaction_id} arrived", transaction=now, collection=into)
 
     @tool(read_only=True, needs=("GET", "/ledger/results", LEDGER))
     async def ledger_results(

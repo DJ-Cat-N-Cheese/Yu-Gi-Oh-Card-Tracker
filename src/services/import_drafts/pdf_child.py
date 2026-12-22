@@ -93,7 +93,9 @@ def _read_fonts_once(pypdf: Any) -> None:
         return
     known: dict = {}
 
-    def once(font: Any) -> Any:
+    def once(font: Any, *more: Any, **named: Any) -> Any:
+        if more or named:
+            return read(font, *more, **named)
         table = font.raw_get("/ToUnicode") if "/ToUnicode" in font else None
         if not isinstance(table, IndirectObject):
             return read(font)

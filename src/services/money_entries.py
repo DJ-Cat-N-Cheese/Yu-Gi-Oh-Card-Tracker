@@ -590,7 +590,7 @@ def _put_into(collection: Collection, entry: Entry, lines: Optional[Mapping[str,
             collection, SimpleNamespace(id=int(card_id), name=name), code,  # type: ignore[arg-type]
             item.info.get("rarity") or "", item.facets.get("language") or "EN", count, item.facets.get("condition") or "Near Mint",
             item.facets.get("edition") == "1st", image_id=item.info.get("image_id"), variant_id=variant_id, mode="ADD", storage_location=storage,
-            purchase_price=None if price is None else price / 10_000 / line.quantity, purchase_date=entry.date)
+            purchase_price=None if price is None else round(price / 10_000 / line.quantity, 6), purchase_date=entry.date)
         added += count
     if not added:
         raise ValueError("no card of these goes into a collection; send it without one")

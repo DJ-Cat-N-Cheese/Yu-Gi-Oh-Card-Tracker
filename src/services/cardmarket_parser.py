@@ -93,8 +93,12 @@ class OrderMeta:
 
 
 _META_ID = re.compile(r'(?:Order|Bestellung|Shipment|Sendung|Purchase)\s*(?:ID|Nr\.?|number|#)?\s*[:#]?\s*#?\s*(\d{5,})', re.IGNORECASE)
-_META_SELLER = re.compile(r'^(?:Seller|Verk(?:ä|ae)ufer)\s*[:–-]?\s+(.+?)\s*$', re.IGNORECASE)
-_META_PARTY = re.compile(r'^(?:Seller|Verk(?:ä|ae)ufer|Buyer|K(?:ä|ae)ufer)\s*[:–-]?\s+\S', re.IGNORECASE)
+_SELLER_WORDS = r'(?:Seller|Verk(?:ä|ae)ufer|Vendeur|Vendedor|Venditore)'
+_BUYER_WORDS = r'(?:Buyer|K(?:ä|ae)ufer|Acheteur|Comprador|Acquirente)'
+_META_SELLER = re.compile(rf'^{_SELLER_WORDS}\s*[:–-]?\s+(.+?)\s*$', re.IGNORECASE)
+_META_PARTY = re.compile(rf'^(?:{_SELLER_WORDS}|{_BUYER_WORDS})\s*(?:[:–-]\s*)?(?:$|(?<=[\s:–-])\S)', re.IGNORECASE)
+_SELLER_ALONE = re.compile(rf'^{_SELLER_WORDS}\s*[:–-]?$', re.IGNORECASE)
+_BUYER_BESIDE = re.compile(rf'\s+{_BUYER_WORDS}\s*[:–-](?:\s.*)?$', re.IGNORECASE)  # both on one line
 _META_TRACKING = re.compile(r'^(?:Tracking\s*(?:code|number|nummer|-?nr\.?)|Sendungs(?:nummer|verfolgung))\s*[:–-]?\s+(\S.*)$', re.IGNORECASE)
 _STEP_WORDS = {"unpaid": "ordered", "unbezahlt": "ordered", "paid": "paid", "bezahlt": "paid", "sent": "sent", "versandt": "sent",
                "versendet": "sent", "arrived": "arrived", "angekommen": "arrived"}
@@ -103,7 +107,7 @@ _STEP = re.compile(r'\b(' + "|".join(_STEP_WORDS) + r')\s*:\s*(\d+[-./]\s?\d+[-.
 _STATE = re.compile(r'^(?:' + "|".join(_STEP_WORDS) + r')\s+\d+[-./]\d+[-./]\d+(?:\s+\d{1,2}:\d\d)?$', re.IGNORECASE)
 _NOT_ARRIVED = re.compile(r"\bnot yet (?:arrived|sent|paid)\b|\bnoch nicht (?:angekommen|versandt|versendet|bezahlt)\b", re.IGNORECASE)
 _CONTENTS = re.compile(r"^(?:Contents|Inhalt)\s*:?\s*([\d.,]+)\s*(?:articles?|artikel)$", re.IGNORECASE)
-_MAX_ADDRESS = 10  # lines
+_MAX_ADDRESS = 30  # lines of both, if they stand side by side
 _META_DATE_LABELLED = re.compile(r'\b(?:Date|Datum|Paid|Bezahlt|Bought|Gekauft)\s*(?:on|am)?\s*:?\s*(\d{1,2})[./](\d{1,2})[./](\d{4})', re.IGNORECASE)
 _META_DATE_ISO = re.compile(r'\b(?:Date|Datum|Paid|Bezahlt)\s*:?\s*(\d{4})-(\d{2})-(\d{2})', re.IGNORECASE)
 _META_DATE_TEXT = re.compile(r'\b(?:Date|Datum|Paid|Bezahlt|Bought|Gekauft)\s*(?:on|am)?\s*:?\s*(\d+[-./]\s?\d+[-./]\s?\d+)', re.IGNORECASE)
@@ -357,23 +361,27 @@ class CardmarketParser:
     def without_addresses(text: str) -> Tuple[str, bool]:
         """The text without the lines below "Seller" and "Buyer" and without the buyer; whether there were any. They hold
         names and addresses of people, which nobody needs here, so they are neither shown nor kept."""
-        out, left = [], 0
+        out, left, below = [], 0, False
         lines = text.splitlines()
         for raw in lines:
             line = " ".join(raw.split())
             if _META_PARTY.match(line):
-                left = _MAX_ADDRESS
-                if _META_SELLER.match(line):
-                    out.append(raw)
+                left, seller = _MAX_ADDRESS, _BUYER_BESIDE.sub("", line)
+                below = bool(_SELLER_ALONE.match(seller))  # the name stands on the next line
+                if not below and _META_SELLER.match(seller):
+                    out.append(raw if seller == line else seller)
                 continue
             if left and line:
                 lowered = line.lower()
                 if _STEP.search(line) or _META_ID.match(line) or _META_DATE_TEXT.match(line) or _META_TRACKING.match(line) \
                         or (line.endswith(":") and section_kind(line)) or CardmarketParser._article(line, "", "card") \
                         or any(lowered.startswith(p.lower()) for p in CardmarketParser.SUMMARY_LINE_PREFIXES + _ORDER_SUMMARY):
-                    left = 0
+                    left, below = 0, False
                 else:
                     left -= 1
+                    if below:
+                        out.append(f"Seller - {line}")
+                        below = False
                     continue
             out.append(raw)
         return "\n".join(out), len(out) < len(lines)
