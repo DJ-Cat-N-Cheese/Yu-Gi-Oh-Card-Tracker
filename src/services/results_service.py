@@ -33,7 +33,7 @@ from src.services.sealed.openings import OpeningService
 from src.services.sealed.products import SealedProduct, closed_quote
 from src.services.sealed.yugioh import GAME, CardInput, set_prefix
 
-from src.services.stack_history import Departures, moment_of
+from src.services.stack_history import departures, moment_of
 
 logger = logging.getLogger(__name__)
 LINES_PER_ENTRY = 5000
@@ -207,7 +207,7 @@ class ResultsService:
     def __init__(self, ledger: LedgerService, store: PersistenceManager) -> None:
         self.ledger, self.store = ledger, store
         self._collections: Dict[str, _File] = {}
-        self._departures = Departures()
+        self._departures = departures
 
     # ------------------------------------------------------------------ what is there
     def _owned(self, chosen: Optional[Sequence[str]], notes: List[str]) -> Owned:

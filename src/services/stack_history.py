@@ -101,6 +101,9 @@ class Departures:
         return out
 
 
+departures = Departures()  # one for all: reading a long history the first time takes a while
+
+
 def _whole(entry: Change) -> Change:
     if (entry.get("metadata") or {}).get("blob"):  # a large change: the entry itself lists only a part
         try:

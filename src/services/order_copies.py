@@ -14,11 +14,10 @@ from src.services.collection_editor import CollectionEditor, remove_entry
 from src.services.ledger.book import Lot
 from src.services.ledger.model import ItemRef, Line, Transaction
 from src.services.ledger.money import convert
-from src.services.ledger.service import ConflictError
 from src.services.operations import Operations
 from src.services.sealed.yugioh import check_language
 from src.services.stack_history import (
-    Printing, Stack, as_named_now, certain_copies, changes_since, moment_of, only_cards, own_copies_only, printing_now, refilled, renames, row_stack,
+    Printing, Stack, as_named_now, certain_copies, changes_since, departures, moment_of, only_cards, own_copies_only, printing_now, refilled, renames, row_stack,
     without_undone,
 )
 
@@ -56,9 +55,12 @@ def placed(operations: Operations, tx: Transaction, entry_id: str) -> List[Put]:
                 result.get("transaction_id") == tx.id or (result.get("id") == entry_id and row["name"] in PUT_BY)
                 or result.get("source_ref") in scans or scans & set(result.get("copies") or ())):
             continue
+        if not out:
+            departures.read()
         full = operations._full(row["id"])
         for part in (full, *full["more"]):
-            was, file = part["collection"], _file(operations, part, row)
+            was = part["collection"]
+            file = departures.file_now(was, moment_of(row["at"]))  # its old name can be another collection's by now
             named = renames(rows, {was, file})
             for stack in part["stacks"]:
                 copies = ((stack["after"] or {}).get("quantity") or 0) - ((stack["before"] or {}).get("quantity") or 0)
@@ -67,15 +69,6 @@ def placed(operations: Operations, tx: Transaction, entry_id: str) -> List[Put]:
                     out.append(Put(file, was, printing_now((data["card_id"], data["variant_id"]), moment_of(row["at"]), named),
                                    row_stack(data), copies, row["at"], row["group"]))
     return out
-
-
-def _file(operations: Operations, part: Mapping[str, Any], row: Mapping[str, Any]) -> str:
-    if part["collection"] in operations.store.list_collections() or part.get("id") != row["id"]:
-        return part["collection"]
-    try:
-        return operations.where_now(dict(row)) or part["collection"]
-    except ConflictError:  # it was deleted
-        return part["collection"]
 
 
 def of_lines(tx: Transaction, lots: Mapping[str, Lot], puts: Iterable[Put]) -> List[Tuple[Line, Put, int]]:

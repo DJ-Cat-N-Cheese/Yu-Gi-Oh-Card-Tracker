@@ -4,6 +4,7 @@ import os
 
 import pytest
 
+from src.core.models import Collection
 from src.services.money_entries import MoneyEntries
 from src.services.price_history import PriceHistoryStore
 from src.services.purchase_import import delete_order_with_cards
@@ -110,8 +111,7 @@ def test_one_card_on_two_lines_is_given_out_once(shop):
     assert gone["cards_removed"] == {"main.json": 6} and gone["warnings"] == [] and shop.copies() == before
 
 
-def test_a_renamed_collection_is_found_and_a_deleted_one_named(shop, monkeypatch):
-    monkeypatch.setattr("src.core.changelog_manager.changelog_manager", shop.operations.changelog)
+def test_a_renamed_collection_is_found_and_a_deleted_one_named(shop):
     order = shop.order()
     shop.change(lambda c: setattr(entry_of(c), "storage_location", "Elsewhere"))  # what happened under the old name counts too
     shop.store.rename_collection("main.json", "other.json")
@@ -121,6 +121,15 @@ def test_a_renamed_collection_is_found_and_a_deleted_one_named(shop, monkeypatch
     shop.store.delete_collection("other.json")
     gone = shop.delete(order)
     assert not any(gone["cards_removed"].values()) and "could not be read" in gone["warnings"][0]
+
+
+def test_another_collection_under_the_old_name_is_left_alone(shop):
+    order = shop.order()
+    mine = shop.copies()
+    shop.store.rename_collection("main.json", "other.json")
+    shop.store.save_collection(Collection(name="New", cards=shop.store.load_collection("other.json").cards), "main.json")
+    assert shop.delete(order)["cards_removed"] == {"other.json": 6}
+    assert shop.copies() == mine and sum(shop.copies("other.json").values()) == sum(mine.values()) - 6
 
 
 def test_an_order_whose_cards_were_left_out_of_the_choice_keeps_them(shop):
