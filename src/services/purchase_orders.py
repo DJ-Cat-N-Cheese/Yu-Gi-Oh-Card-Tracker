@@ -160,7 +160,7 @@ def write(draft: Draft, products: ProductService, order: PurchaseOrder, record: 
         extras += [ExtraInput(kind=e.kind, amount=_text(e.amount, order.currency), note=e.note) for e in keep]
         tx = products.ledger.prepare(draft, TransactionInput(
             type="buy", date=order.order_date, currency=order.currency, lines=rows, extras=extras, reference=order.external_order_id,
-            fx_rate=old.fx_rate if old and same_currency else None, counterparty=order.seller or "", note=order.notes,
+            counterparty=order.seller or "", note=order.notes,
             platform=order.platform if old is None or platform_of(old) != order.platform else old.platform), old=old, allow_duplicate=True)
         if old is None:
             tx.id = order.id

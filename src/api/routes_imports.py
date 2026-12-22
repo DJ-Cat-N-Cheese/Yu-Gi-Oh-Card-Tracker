@@ -91,7 +91,9 @@ class OrderOut(BaseModel):
     seller: str
     date: Optional[str]
     currency: str
-    fx_rate: Optional[str]
+    fx_rate: Optional[str]  # typed, else that of the order's day; null: not known
+    fx_source: Optional[Literal["ecb", "hand", "typed"]]
+    fx_day: Optional[str]  # day of a rate from the list
     rates: Dict[str, str]  # EUR for one unit of the other currencies among the prices
     shipping: str
     fees: str
@@ -189,6 +191,7 @@ class ImportOut(ImportHead):
     def of(cls, view: DraftView, replayed: bool = False) -> "ImportOut":
         draft, plan = view.draft, view.plan
         order, money = draft.order, plan.money
+        listed = order.listed(order.currency)
 
         def text(minor: Optional[int]) -> Optional[str]:
             return format_amount(minor, order.currency)
@@ -197,7 +200,8 @@ class ImportOut(ImportHead):
             **ImportHead.values(draft), base=plan.base, options=draft.options, csv=draft.csv, counts=plan.counts, kinds=plan.kinds,
             order=OrderOut(
                 platform=order.platform, reference=order.reference, seller=order.seller, date=order.date, currency=order.currency,
-                fx_rate=order.fx_rate, rates=order.rates, shipping=text(order.shipping), fees=text(order.fees),
+                fx_rate=None if order.currency == "EUR" else order.rate(order.currency), fx_source=listed.source if listed else "typed" if order.fx_rate else None,
+                fx_day=listed and listed.day, rates=order.rates, shipping=text(order.shipping), fees=text(order.fees),
                 stated_articles=text(order.stated_articles), stated_total=text(order.stated_total), adds_up=money.adds_up,
                 difference=text(money.difference), unclear=order.unclear, duplicate_of=plan.duplicate_of),
             saves=SavesOut.model_validate(plan.saves),

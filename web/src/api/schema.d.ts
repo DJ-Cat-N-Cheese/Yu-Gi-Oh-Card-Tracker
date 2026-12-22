@@ -2400,6 +2400,110 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/exchange-rates": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Get Rates
+         * @description Today's rates, those entered by hand, and how the daily download went.
+         */
+        get: operations["get_rates_api_v1_exchange_rates_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/exchange-rates/{currency}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Get Rate
+         * @description The rate of a day: that by hand, else that of the ECB, else the last one before.
+         */
+        get: operations["get_rate_api_v1_exchange_rates__currency__get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/exchange-rates/{currency}/{day}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        /**
+         * Set Rate
+         * @description Enter or change the rate of a day by hand. It counts before that of the ECB. Saved purchases and sales do not change.
+         */
+        put: operations["set_rate_api_v1_exchange_rates__currency___day__put"];
+        post?: never;
+        /**
+         * Remove Rate
+         * @description Take a rate by hand away; that of the ECB counts again.
+         */
+        delete: operations["remove_rate_api_v1_exchange_rates__currency___day__delete"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/exchange-rates/{currency}/{day}/undo": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Undo Rate
+         * @description Take a change back, with the answer to it. 409 if the rate was changed since.
+         */
+        post: operations["undo_rate_api_v1_exchange_rates__currency___day__undo_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/exchange-rates/{currency}/{day}/entries": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Apply Rate
+         * @description Give the purchases and sales of this day the rate that counts now, except those with a rate typed for them.
+         */
+        post: operations["apply_rate_api_v1_exchange_rates__currency___day__entries_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/ledger/old-orders": {
         parameters: {
             query?: never;
@@ -8856,6 +8960,16 @@ export interface components {
             /** Fx Rate */
             fx_rate: string | null;
             /**
+             * Fx Source
+             * @description Of the exchange rate: the list (ECB, or entered there by hand), or typed for this entry. null: not known
+             */
+            fx_source: ("ecb" | "hand" | "typed") | null;
+            /**
+             * Fx Day
+             * @description Day of a rate from the list; it can be before the entry
+             */
+            fx_day: string | null;
+            /**
              * Total Eur
              * @description With the rate of the day. null: no rate, or a price is missing
              */
@@ -8941,7 +9055,7 @@ export interface components {
             currency: string;
             /**
              * Fx Rate
-             * @description EUR for one unit of the currency on that day
+             * @description EUR for one unit of the currency. Leave it out: the rate of that day is filled in (European Central Bank, or the one entered by hand)
              */
             fx_rate?: string | number | null;
             /** Lines */
@@ -9434,6 +9548,20 @@ export interface components {
             points: number;
             /** Limit */
             limit: number | null;
+        };
+        /** HandRate */
+        HandRate: {
+            /** Currency */
+            currency: string;
+            /** Day */
+            day: string;
+            /** Per Eur */
+            per_eur: string;
+            /**
+             * Ecb
+             * @description Of the same day
+             */
+            ecb: string | null;
         };
         /** HandTraps */
         HandTraps: {
@@ -11274,7 +11402,7 @@ export interface components {
             currency?: string | null;
             /**
              * Fx Rate
-             * @description EUR for one unit of the currency on that day
+             * @description EUR for one unit of the currency. null: the rate of the order's day is used
              */
             fx_rate?: string | number | null;
             /**
@@ -11303,6 +11431,10 @@ export interface components {
             currency: string;
             /** Fx Rate */
             fx_rate: string | null;
+            /** Fx Source */
+            fx_source: ("ecb" | "hand" | "typed") | null;
+            /** Fx Day */
+            fx_day: string | null;
             /** Rates */
             rates: {
                 [key: string]: string;
@@ -12455,6 +12587,154 @@ export interface components {
              */
             aliases: string[];
         };
+        /** RateApplied */
+        RateApplied: {
+            /** Entries */
+            entries: number;
+            /**
+             * Operation Id
+             * @description For `POST /ledger/undo`; null: nothing had to change
+             */
+            operation_id: string | null;
+        };
+        /** RateInput */
+        RateInput: {
+            /**
+             * Per Eur
+             * @description Units of the currency for 1 euro, such as 1.08
+             */
+            per_eur: string;
+        };
+        /** RateOfDay */
+        RateOfDay: {
+            /** Currency */
+            currency: string;
+            /** Date */
+            date: string;
+            /** @description null: not known */
+            rate: components["schemas"]["RateOut"] | null;
+            /**
+             * Ecb
+             * @description What the ECB published for exactly this day, per euro, also if one by hand counts
+             */
+            ecb: string | null;
+            /**
+             * By Hand
+             * @description The rate entered for exactly this day, per euro
+             */
+            by_hand: string | null;
+        };
+        /** RateOut */
+        RateOut: {
+            /** Currency */
+            currency: string;
+            /**
+             * Day
+             * @description Of the rate. Before the day asked for on weekends and holidays, or if nothing newer could be fetched
+             */
+            day: string;
+            /**
+             * Per Eur
+             * @description Units of the currency for 1 euro, as published
+             */
+            per_eur: string;
+            /**
+             * Eur
+             * @description Euro for one unit, as `fx_rate` takes it
+             */
+            eur: string;
+            /**
+             * Source
+             * @description European Central Bank, or entered by hand
+             * @enum {string}
+             */
+            source: "ecb" | "hand";
+        };
+        /** RateSaved */
+        RateSaved: {
+            /**
+             * Was
+             * @description The rate by hand before; null: there was none
+             */
+            was: string | null;
+            /** Now */
+            now: string | null;
+            /**
+             * Entries
+             * @description Purchases and sales of this day with another listed rate, or none. They keep it until `POST .../entries`
+             */
+            entries: number;
+            /**
+             * Own
+             * @description Those with a rate typed for them alone; it stays in any case
+             */
+            own: number;
+        };
+        /**
+         * RateStep
+         * @description What a change did, and what takes it back.
+         */
+        RateStep: {
+            /**
+             * Was
+             * @description The rate by hand before; null: there was none
+             */
+            was: string | null;
+            /** Now */
+            now: string | null;
+        };
+        /** RatesOut */
+        RatesOut: {
+            /**
+             * Today
+             * @description Every currency with a rate today
+             */
+            today: components["schemas"]["RateOut"][];
+            /**
+             * Used
+             * @description Currencies of the purchases and sales, the most frequent first
+             */
+            used: string[];
+            /** First Day */
+            first_day: string | null;
+            /**
+             * Newest Day
+             * @description Newest day of the ECB
+             */
+            newest_day: string | null;
+            /**
+             * Complete
+             * @description Every day since 1999 is here; before the first complete download only the last 90 days
+             */
+            complete: boolean;
+            /** Checked At */
+            checked_at: string | null;
+            /**
+             * Problem
+             * @description Why the last download failed; the rates that are here stay in use
+             */
+            problem: string | null;
+            /**
+             * On
+             * @description Rates are fetched daily
+             */
+            on: boolean;
+            /**
+             * By Hand
+             * @description Newest first
+             */
+            by_hand: components["schemas"]["HandRate"][];
+            /**
+             * Hand Problem
+             * @description The file with the rates by hand cannot be read; no rate is filled in meanwhile
+             */
+            hand_problem: string | null;
+            /**
+             * Without Rate
+             * @description Purchases and sales whose exchange rate is not known
+             */
+            without_rate: number;
+        };
         /**
          * RealPicture
          * @description A photo or scan of exactly this printing, from the catalog. Foil may show.
@@ -12516,7 +12796,7 @@ export interface components {
             currency: string;
             /**
              * Fx Rate
-             * @description EUR for one unit of the currency on that day
+             * @description EUR for one unit of the currency. Leave it out: the rate of that day is filled in (European Central Bank, or the one entered by hand)
              */
             fx_rate?: string | number | null;
             /** Lines */
@@ -15929,7 +16209,7 @@ export interface components {
             currency: string;
             /**
              * Fx Rate
-             * @description EUR for one unit of the currency on that day
+             * @description EUR for one unit of the currency. Leave it out: the rate of that day is filled in (European Central Bank, or the one entered by hand)
              */
             fx_rate?: string | number | null;
             /** Lines */
@@ -15979,6 +16259,10 @@ export interface components {
             currency: string;
             /** Fx Rate */
             fx_rate: string | null;
+            /** Fx Source */
+            fx_source: ("ecb" | "hand" | "typed") | null;
+            /** Fx Day */
+            fx_day: string | null;
             /** Lines */
             lines: components["schemas"]["LineOut"][];
             /** Extras */
@@ -23297,6 +23581,281 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["SaleOptionsOut"];
+                };
+            };
+            /** @description The request was refused */
+            "4XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description The server failed */
+            "5XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
+    get_rates_api_v1_exchange_rates_get: {
+        parameters: {
+            query?: {
+                /** @description If the ledger is damaged: answer with what comes before the damaged line. The header X-Ledger-Incomplete then names that line; figures are incomplete. */
+                allow_incomplete?: boolean;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["RatesOut"];
+                };
+            };
+            /** @description The request was refused */
+            "4XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description The server failed */
+            "5XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
+    get_rate_api_v1_exchange_rates__currency__get: {
+        parameters: {
+            query?: {
+                /** @description Default: today */
+                date?: string | null;
+                /** @description If the ledger is damaged: answer with what comes before the damaged line. The header X-Ledger-Incomplete then names that line; figures are incomplete. */
+                allow_incomplete?: boolean;
+            };
+            header?: never;
+            path: {
+                /** @description Not EUR */
+                currency: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["RateOfDay"];
+                };
+            };
+            /** @description The request was refused */
+            "4XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description The server failed */
+            "5XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
+    set_rate_api_v1_exchange_rates__currency___day__put: {
+        parameters: {
+            query?: {
+                /** @description If the ledger is damaged: answer with what comes before the damaged line. The header X-Ledger-Incomplete then names that line; figures are incomplete. */
+                allow_incomplete?: boolean;
+            };
+            header?: never;
+            path: {
+                day: string;
+                /** @description Not EUR */
+                currency: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["RateInput"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["RateSaved"];
+                };
+            };
+            /** @description The request was refused */
+            "4XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description The server failed */
+            "5XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
+    remove_rate_api_v1_exchange_rates__currency___day__delete: {
+        parameters: {
+            query?: {
+                /** @description If the ledger is damaged: answer with what comes before the damaged line. The header X-Ledger-Incomplete then names that line; figures are incomplete. */
+                allow_incomplete?: boolean;
+            };
+            header?: never;
+            path: {
+                day: string;
+                /** @description Not EUR */
+                currency: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["RateSaved"];
+                };
+            };
+            /** @description The request was refused */
+            "4XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description The server failed */
+            "5XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
+    undo_rate_api_v1_exchange_rates__currency___day__undo_post: {
+        parameters: {
+            query?: {
+                /** @description If the ledger is damaged: answer with what comes before the damaged line. The header X-Ledger-Incomplete then names that line; figures are incomplete. */
+                allow_incomplete?: boolean;
+            };
+            header?: never;
+            path: {
+                day: string;
+                /** @description Not EUR */
+                currency: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["RateStep"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["RateSaved"];
+                };
+            };
+            /** @description The request was refused */
+            "4XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description The server failed */
+            "5XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
+    apply_rate_api_v1_exchange_rates__currency___day__entries_post: {
+        parameters: {
+            query?: {
+                /** @description If the ledger is damaged: answer with what comes before the damaged line. The header X-Ledger-Incomplete then names that line; figures are incomplete. */
+                allow_incomplete?: boolean;
+            };
+            header?: never;
+            path: {
+                day: string;
+                /** @description Not EUR */
+                currency: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["RateApplied"];
                 };
             };
             /** @description The request was refused */

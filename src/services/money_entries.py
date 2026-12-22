@@ -418,7 +418,8 @@ class MoneyEntries:
                      fx_rate: Optional[Amount], date: str, without: Optional[str] = None, collection: Optional[Collection] = None) -> SaleOptions:
         """The purchases the sold copies can come from, oldest first, and what each would make of the sale. ``without``:
         a sale that is being corrected; its copies are free again."""
-        rate = parse_rate(fx_rate) if fx_rate is not None else None
+        listed = self.ledger.rates(currency, date) if fx_rate is None and currency != BASE_CURRENCY else None
+        rate = parse_rate(fx_rate) if fx_rate is not None else listed and listed.eur
         net = None if amount is None else convert(
             parse_amount(amount, currency) - (parse_amount(costs, currency) if costs is not None else 0), currency, rate)
         back: Counter = Counter()

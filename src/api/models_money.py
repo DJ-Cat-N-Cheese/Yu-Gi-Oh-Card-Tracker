@@ -198,6 +198,9 @@ class EntryDetail(EntryRow):
     note: str
     received_on: Optional[str]
     fx_rate: Optional[str]
+    fx_source: Optional[Literal["ecb", "hand", "typed"]] = Field(description="Of the exchange rate: the list (ECB, or entered there by hand), or typed "
+                                                                             "for this entry. null: not known")
+    fx_day: Optional[str] = Field(description="Day of a rate from the list; it can be before the entry")
     total_eur: Optional[str] = Field(description="With the rate of the day. null: no rate, or a price is missing")
     items: str = Field(description="Sum of the lines with a known amount")
     postage: str
@@ -223,7 +226,7 @@ class EntryDetail(EntryRow):
         rate = tx.fx_rate if tx else None
         return cls(
             **EntryRow.fields(entry), revision=tx.revision if tx else mark_of(entry.order) if entry.order else None, reference=entry.reference, note=entry.note, received_on=entry.received_on,
-            fx_rate=rate, total_eur=None if entry.total is None else eur(convert(entry.total, entry.currency, rate)),
+            fx_rate=rate, fx_source=tx.fx_source if tx else None, fx_day=tx.fx_day if tx else None, total_eur=None if entry.total is None else eur(convert(entry.total, entry.currency, rate)),
             items=money(sum(line.amount or 0 for line in entry.lines)), postage=money(entry.postage), fees=money(entry.fees), other_costs=money(entry.other),
             discounts=money(entry.discounts), postage_received=money(entry.postage_received),
             extras=[ExtraDetail(kind=e.kind, amount=money(e.amount), note=e.note) for e in tx.extras] if tx else [

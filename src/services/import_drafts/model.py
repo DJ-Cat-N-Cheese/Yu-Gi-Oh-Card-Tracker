@@ -2,10 +2,12 @@
 
 from __future__ import annotations
 
+from datetime import date as date_type
 from typing import Any, Dict, List, Literal, Optional
 
 from pydantic import BaseModel, ConfigDict, Field
 
+from src.services.exchange_rates import Rate, exchange_rates
 from src.services.ledger.money import BASE_CURRENCY
 from src.services.sealed.products import ProductInput
 
@@ -106,11 +108,18 @@ class Order(_Stored):
     stated_articles: Optional[int] = None
     stated_total: Optional[int] = None
 
+    def listed(self, currency: str) -> Optional[Rate]:
+        """The rate of the order's day, or of today, if nobody entered one for this order."""
+        typed = self.fx_rate if currency == self.currency else self.rates.get(currency)
+        return None if typed or currency == BASE_CURRENCY else exchange_rates.find(currency, self.date or date_type.today().isoformat())
+
     def rate(self, currency: Optional[str]) -> Optional[str]:
-        """EUR for one unit; ``None``: nobody has entered it."""
-        if currency in (None, self.currency):
-            return self.fx_rate if self.currency != BASE_CURRENCY else "1"
-        return "1" if currency == BASE_CURRENCY else self.rates.get(currency)
+        """EUR for one unit; ``None``: not known."""
+        currency = currency or self.currency
+        if currency == BASE_CURRENCY:
+            return "1"
+        listed = self.listed(currency)
+        return listed.eur if listed else self.fx_rate if currency == self.currency else self.rates.get(currency)
 
 
 class Options(_Stored):

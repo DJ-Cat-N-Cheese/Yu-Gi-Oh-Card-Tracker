@@ -430,7 +430,7 @@ class ResultsService:
                 tx = changed.get(row.lot.transaction_id) or draft.get("tx", row.lot.transaction_id, Transaction)
                 line = next(one for one in tx.lines if f"{tx.id}:{one.id}" == row.lot.id)
                 line.amount, line.link = row.amount, {**line.link, ESTIMATE: "opening_amount"}
-                tx.currency, tx.fx_rate = BASE_CURRENCY, None  # no other line has an amount, see _share()
+                tx.currency, tx.fx_rate, tx.fx_source, tx.fx_day = BASE_CURRENCY, None, None, None  # no other line has an amount, see _share()
                 changed[tx.id] = tx
             for tx in changed.values():
                 draft.put_transaction(tx)
