@@ -6,6 +6,6 @@
 .price--offer_only .price-sign, .price--card { color: var(--mute); }
 .price--none { color: var(--mute); font-weight: var(--w-text); }
 .price-us { margin-left: 5px; padding: 0 4px; border: 1px solid var(--field); border-radius: 4px; color: var(--mute); font-size: var(--t-micro); font-weight: 700; }
-/* Stands still: there is one per row, and painting them all again in every frame can keep a slow device from ever taking in the prices. */
-.price--loading .bone { display: inline-block; width: 52px; height: 12px; vertical-align: -1px; animation: none; }
+/* Stands still: with one per row, moving them all kept a busy browser from showing the prices for many seconds. Lighter, so it is seen without moving. */
+.price--loading .bone { display: inline-block; width: 52px; height: 12px; vertical-align: -1px; background: var(--up2); animation: none; }
 .price-total { display: inline-flex; flex-wrap: wrap; align-items: baseline; gap: 2px 8px; }
