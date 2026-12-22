@@ -9,7 +9,7 @@ import pytest
 
 from src.services import price_collection as pc
 from src.services.price_collection import PriceArchive, PriceCollection
-from src.services.sources import Response, SourceClient, SourceError, SourceStore
+from src.services.sources import Response, SourceClient, SourceError, SourceStore, write_json
 from src.services.update_scheduler import SCHEDULER_OFF_ENV, UpdateScheduler
 from tests.test_sources import settings
 
@@ -67,6 +67,7 @@ def make(tmp_path, monkeypatch):
         return None
 
     client = SourceClient(SourceStore(str(tmp_path / "sources")), settings(), site, sleep, lambda: clock.now)
+    write_json(str(tmp_path / "sources/installation.json"), {"delay": 0})
     collection = PriceCollection(client, PriceArchive(str(tmp_path / "prices")))
     scheduler = UpdateScheduler(collection.jobs(), client.store, client.settings, lambda: clock.now)
     return SimpleNamespace(c=collection, a=collection.archive, site=site, clock=clock, s=scheduler, tmp=tmp_path)
@@ -113,6 +114,105 @@ def test_the_next_guide_is_asked_for_after_four_and_then_hourly(make):
             seen.append(make.clock.now.strftime("%H:%M"))
     assert seen == ["03:15", "04:15", "05:15"]  # UTC
     assert make.a.days("cardmarket") == ["2026-12-22", "2026-12-23"]
+    # The two lists come with a new guide only: twice each, although the guide was asked for four times.
+    assert [make.site.calls.count(url) for url in pc.CARDMARKET_PRODUCTS.values()] == [2, 2] and guides() == 4
+
+
+def test_installations_do_not_ask_in_the_same_minute(make):
+    path, seen = make.tmp / "sources/installation.json", set()
+    for _ in range(20):
+        path.unlink(missing_ok=True)
+        delay = make.c.client.store.spread()
+        assert timedelta(0) <= delay <= timedelta(minutes=45) and make.c.client.store.spread() == delay
+        seen.add(delay)
+    assert len(seen) > 5
+    write_json(str(path), {"delay": 2700})
+    asyncio.run(make.c.cardmarket())
+    published = datetime(2026, 12, 22, 1, 47, tzinfo=timezone.utc)
+    assert not make.c.cardmarket_due(published + timedelta(hours=25, minutes=59), START)
+    assert make.c.cardmarket_due(published + timedelta(hours=26), START)
+
+
+def days(m, first, n, pages):
+    """Run every job every hour for ``n`` days; ``pages(day)`` changes the site at 01:50 UTC."""
+    m.clock.now = datetime.fromisoformat(f"{first}T01:50:00+00:00")
+    for _ in range(n):
+        pages(m.clock.now.date().isoformat())
+        for _ in range(24):
+            run_all(m)
+            m.clock.now += timedelta(hours=1)
+
+
+@pytest.mark.parametrize("source", ["cardmarket", "tcgplayer"])
+def test_a_lasting_smaller_size_is_believed_on_the_third_day_and_no_day_is_lost(make, source):
+    def pages(day):
+        small = day >= "2026-12-24"
+        make.site.pages[pc.CARDMARKET_GUIDE] = guide(day, products=30 if small else 40)
+        make.site.pages[pc.TCGCSV + "last-updated.txt"] = f"{day}T00:10:00+0000"
+        if small:
+            make.site.pages[f"{pc.TCGCSV}tcgplayer/2/9/prices"] = {"results": []}
+
+    days(make, "2026-12-22", 4, pages)
+    assert make.a.days(source) == ["2026-12-22", "2026-12-23"]
+    key = {"cardmarket": "cardmarket", "tcgplayer": "tcgcsv"}[source]
+    held = next(s for s in make.s.status()["sources"] if s["key"] == key)["smaller"]
+    assert [(h["count"], h["before"], h["days"]) for h in held] == [
+        ((30, 40) if source == "cardmarket" else (4, 6)) + (["2026-12-24", "2026-12-25"],)]
+    make.site.calls = []
+    days(make, "2026-12-26", 2, pages)
+    assert make.a.days(source) == [f"2026-12-{d}" for d in range(22, 28)]
+    assert make.a.read(source, "2026-12-25")["smaller_than"] and "smaller_than" not in make.a.read(source, "2026-12-27")
+    assert not next(s for s in make.s.status()["sources"] if s["key"] == key)["smaller"]
+    assert not list((make.tmp / "prices/raw/refused").glob(f"{source}*"))
+
+
+def test_one_bad_file_between_normal_days_is_never_believed(make):
+    def pages(day):
+        make.site.pages[pc.CARDMARKET_GUIDE] = guide(day, products=20 if int(day[-1]) % 2 else 40)
+
+    days(make, "2026-12-22", 7, pages)
+    assert make.a.days("cardmarket") == ["2026-12-22", "2026-12-24", "2026-12-26", "2026-12-28"]
+    assert make.site.calls.count(pc.CARDMARKET_GUIDE) <= 7 + 3 * 5  # a refused size is not fetched again and again
+
+
+def test_a_date_in_the_future_is_refused(make):
+    make.site.pages[pc.CARDMARKET_GUIDE] = guide("2036-01-01")
+    make.site.pages[pc.TCGCSV + "last-updated.txt"] = "2036-01-01T20:06:23+0000"
+    for run in (make.c.cardmarket, make.c.tcgplayer):
+        with pytest.raises(SourceError, match="in the future"):
+            asyncio.run(run())
+    assert make.a.days("cardmarket") == make.a.days("tcgplayer") == []
+
+
+@pytest.mark.parametrize("document", ["cardmarket_guide", "tcgcsv_groups"])
+def test_a_damaged_stored_download_is_fetched_again(make, document):
+    run_all(make)
+    path = make.tmp / f"sources/{document}.json.gz"
+    path.write_bytes(path.read_bytes()[:30])
+    make.site.pages[pc.TCGCSV + "last-updated.txt"] = "2026-12-22T20:06:23+0000"
+    make.clock.now += timedelta(days=1)
+    asyncio.run(make.c.cardmarket())
+    assert asyncio.run(make.c.tcgplayer())["new"] is True
+    assert make.c.client.store.read(document)
+
+
+def test_a_full_disk_does_not_fetch_the_guide_again_and_again(make, monkeypatch):
+    real, full = make.a.write_file, [True]
+
+    def write_file(path, document):
+        if full[0]:
+            raise OSError("No space left on device")
+        real(path, document)
+
+    monkeypatch.setattr(PriceArchive, "write_file", staticmethod(write_file))
+    for _ in range(11):  # eleven hours
+        run_all(make)
+        make.clock.now += timedelta(hours=1)
+    assert make.site.calls.count(pc.CARDMARKET_GUIDE) == 1 and make.a.days("cardmarket") == []
+    full[0] = False
+    make.clock.now += timedelta(hours=6)
+    run_all(make)
+    assert make.a.days("cardmarket") == ["2026-12-22"]
 
 
 def test_no_connection_is_tried_again_within_the_hour_and_the_day_is_not_lost(make):

@@ -2,6 +2,7 @@
 
 import asyncio
 import json
+import re
 from datetime import datetime, timedelta, timezone
 from types import SimpleNamespace
 
@@ -152,6 +153,34 @@ def test_a_download_is_only_kept_after_it_was_used(make):
     client = make(ok([1], ETag='"a"'))
     asyncio.run(client.download("cards", URL, check=count))
     assert client.store.read("cards") is None and "documents" not in client.store.status().get("ygoprodeck", {})
+
+
+def test_a_download_that_was_not_used_is_not_fetched_again_for_a_while(make):
+    client = make(ok([1], ETag='"a"'), ok([1, 2]))
+    asyncio.run(client.download("cards", URL, check=count))
+    assert asyncio.run(client.download("cards", URL, check=count)) == [1] and len(client.transport.calls) == 1
+    client.time.now += timedelta(hours=13)
+    assert asyncio.run(client.download("cards", URL, check=count)) == [1, 2]
+    asyncio.run(client.keep("cards"))
+    assert client.store.read("cards") == [1, 2] and not client.store.status()["ygoprodeck"]["held"]
+
+
+@pytest.mark.parametrize("text", ["2026-12-21T02:47:02+0100", "2026-12-21T02:47:02.5+01:00", "2026-12-21T01:47:02Z",
+                                  "2026-12-21T01:47:02.1234567+0000", "2026-12-21 01:47:02"])
+def test_times_are_read_as_python_310_does(monkeypatch, text):
+    class Strict(datetime):
+        """``fromisoformat`` before Python 3.11: no "Z", a colon in the offset, 3 or 6 decimals."""
+
+        @classmethod
+        def fromisoformat(cls, value):
+            if not re.fullmatch(r"\d{4}-\d\d-\d\d([T ]\d\d:\d\d(:\d\d(\.(\d{3}|\d{6}))?)?([+-]\d\d:\d\d)?)?", value):
+                raise ValueError(value)
+            return datetime.fromisoformat(value)
+
+    monkeypatch.setattr(sources, "datetime", Strict)
+    found = sources.parse_iso(text)
+    assert found and found.astimezone(timezone.utc).replace(microsecond=0) == datetime(2026, 12, 21, 1, 47, 2, tzinfo=timezone.utc)
+    assert sources.parse_iso("2026-12-2100") is None and sources.parse_iso(None) is None
 
 
 def test_a_source_that_is_off_is_never_asked(make):

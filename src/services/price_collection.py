@@ -27,7 +27,8 @@ from typing import Any, Callable, Dict, List, Optional, Tuple
 from src.core.audit import audit
 from src.core.file_locks import lock_for
 from src.services.offload import io_bound
-from src.services.sources import MAX_SHRINK, Checked, SourceClient, SourceError, iso, parse_iso, read_json, write_atomic, write_json
+from src.services.sources import (BUSY_BACKOFF, MAX_SHRINK, SAME_SIZE, SMALLER_DAYS, Checked, SourceClient, SourceError, iso,
+                                  parse_iso, read_json, write_atomic, write_json)
 from src.services.update_scheduler import Job
 
 logger = logging.getLogger(__name__)
@@ -49,7 +50,8 @@ GUIDE_COLUMNS = {"avg": "avg", "low": "low", "trend": "trend", "avg1": "avg1", "
 TCG_COLUMNS = {"lowPrice": "low", "midPrice": "mid", "highPrice": "high", "marketPrice": "market",
                "directLowPrice": "direct_low"}
 # The guide appears at about 02:47. A new one is asked for 25 hours and 15 minutes after the last (about
-# 04:00), and then every hour until it is there, so that a late file does not cost a day.
+# 04:00, plus up to 45 minutes that differ per installation), and then every hour until it is there, so that a
+# late file does not cost a day.
 NEXT_GUIDE = timedelta(hours=25, minutes=15)
 ASK_AGAIN = timedelta(hours=1)
 MISSING_GROUPS = 0.05  # more sets without an answer than this: the day is not complete
@@ -158,17 +160,23 @@ class PriceArchive:
 # --------------------------------------------------------------------------- Cardmarket
 
 
-def _check_guide(value: Any) -> Checked:
-    rows = value["priceGuides"]
-    if not parse_iso(value["createdAt"]):
+def _in_the_future(published: datetime, moment: datetime) -> bool:
+    return published - moment > timedelta(days=1)
+
+
+def _check_guide(value: Any, moment: datetime) -> Checked:
+    rows, published = value["priceGuides"], parse_iso(value["createdAt"])
+    if not published:
         return Checked(0, "the file has no publication time")
+    if _in_the_future(published, moment):
+        return Checked(0, f"its publication time {value['createdAt']} is in the future")
     ids = [r["idProduct"] for r in rows]
     if not all(type(i) is int for i in ids) or len(set(ids)) != len(ids):
         return Checked(0, "product ids are missing or doubled")
     priced = sum(1 for r in rows if _price(r.get("trend")) or _price(r.get("low")) or _price(r.get("avg")))
     if priced < len(rows) * 0.5 or not rows:
         return Checked(0, f"only {priced} of {len(rows)} products have a price")
-    return Checked(len(rows))
+    return Checked(len(rows), day=value["createdAt"][:10])
 
 
 def _check_products(value: Any) -> Checked:
@@ -196,27 +204,35 @@ class PriceCollection:
             return True
         entry = (self.client.store.status().get("cardmarket") or {}).get("documents", {}).get("cardmarket_guide") or {}
         published = parse_iso(entry.get("published_at"))
-        return (published is None or moment - published >= NEXT_GUIDE) and moment - last_check >= ASK_AGAIN
+        return (published is None or moment - published >= NEXT_GUIDE + self.client.store.spread()) and moment - last_check >= ASK_AGAIN
 
     async def cardmarket(self, progress: Progress = lambda _: None) -> Dict[str, Any]:
-        """Tonight's price guide first, because it cannot be fetched later; then the product lists."""
+        """Tonight's price guide first, because it cannot be fetched later; the product lists only when it is new."""
         progress("price guide")
         name, day, stored = "cardmarket_guide", None, False
-        guide = await self.client.download(name, CARDMARKET_GUIDE, check=_check_guide, on_refused=self._keep_aside)
+        guide = await self.client.download(name, CARDMARKET_GUIDE, check=lambda value: _check_guide(value, self.client.clock()),
+                                           accept_smaller=True, on_refused=self._keep_aside)
         if guide is None:
             guide = await io_bound(self._lost_day)
             if guide is not None:
                 await io_bound(self.archive.store, guide_document(guide, iso(self.client.clock())))
         else:
             document = await io_bound(guide_document, guide, iso(self.client.clock()))
-            day = document["date"]
+            day, facts = document["date"], self.client.held(name)
+            if facts.get("smaller_than"):
+                document["smaller_than"] = facts["smaller_than"]
             stored = await io_bound(self.archive.store, document)
             await self.client.keep(name, published_at=document["published_at"])
-        problems = []
+            if facts.get("smaller_than"):
+                await io_bound(self._recover, "cardmarket", facts["smaller_days"], facts["count"], facts["smaller_than"])
+            del document
+        guide, problems = None, []  # frees the memory before the next large file
         for product_list, url in CARDMARKET_PRODUCTS.items():
+            if day is None and os.path.exists(self.client.store.document_path(product_list)):
+                continue
             progress(product_list.replace("_", " "))
             try:
-                if await self.client.download(product_list, url, check=_check_products) is not None:
+                if await self.client.download(product_list, url, check=_check_products, accept_smaller=True) is not None:
                     await self.client.keep(product_list)
             except SourceError as exc:  # the lists can wait a day; tomorrow's prices must not
                 problems.append(str(exc))
@@ -230,8 +246,31 @@ class PriceCollection:
     def _keep_aside(self, body: bytes) -> None:
         """A guide that looks wrong is not used, but it is not lost either: its day cannot be fetched again."""
         day = self.client.clock().date().isoformat()
-        write_atomic(os.path.join(self.archive.directory, "raw", "refused", f"cardmarket-{day}.gz"),
-                     gzip.compress(body, 9, mtime=0))
+        write_atomic(os.path.join(self._refused, f"cardmarket-{day}.gz"), gzip.compress(body, 9, mtime=0))
+
+    @property
+    def _refused(self) -> str:
+        return os.path.join(self.archive.directory, "raw", "refused")
+
+    def _recover(self, source: str, days: List[str], count: int, before: int) -> None:
+        """The smaller size is believed now: the days that were refused only because of it become normal days."""
+        try:
+            names = sorted(n for n in os.listdir(self._refused) if n.startswith(f"{source}-") and n.endswith(".gz"))
+        except OSError:
+            return
+        for name in names:
+            path = os.path.join(self._refused, name)
+            document = self.archive._read(path)
+            try:
+                if document and source == "cardmarket":
+                    document = None if _check_guide(document, self.client.clock()).problem else guide_document(
+                        document, iso(self.client.clock()))
+                if (document and document["date"] in days
+                        and abs(len(document["columns"]["product"]) - count) <= count * SAME_SIZE):
+                    self.archive.store({**document, "smaller_than": before})
+                    _remove(path)
+            except (ValueError, TypeError, KeyError, AttributeError) as exc:
+                logger.warning("The refused price file %s cannot be used: %s", name, exc)
 
     # TCGplayer via TCGCSV ------------------------------------------------
 
@@ -241,6 +280,8 @@ class PriceCollection:
         published = _parse_stamp(text)
         if published is None:
             raise SourceError("tcgcsv", "the time of the last update has another format")
+        if _in_the_future(published, self.client.clock()):
+            raise SourceError("tcgcsv", f"the time of the last update ({text}) is in the future")
         day, stamp = published.date().isoformat(), iso(published)
         old = await io_bound(self.archive.read, "tcgplayer", day)
         if old and old.get("published_at") == stamp:
@@ -273,11 +314,20 @@ class PriceCollection:
         if len(partial["failed"]) > len(ids) * MISSING_GROUPS:
             raise SourceError("tcgcsv", f"{len(partial['failed'])} of {len(ids)} sets have no readable prices")
         document = await io_bound(tcg_document, partial, day, iso(self.client.clock()))
-        before = await io_bound(self._last_count, "tcgplayer", day)
-        if before and len(document["columns"]["product"]) < before * (1 - MAX_SHRINK):
-            raise SourceError("tcgcsv", f"only {len(document['columns']['product'])} prices, the last day had {before}")
+        before, count = await io_bound(self._last_count, "tcgplayer", day), len(document["columns"]["product"])
+        days: List[str] = []
+        if before and count < before * (1 - MAX_SHRINK):
+            days = await io_bound(self.client.store.smaller, "tcgcsv", "tcgplayer_prices", count, before, day)
+            if len(days) < SMALLER_DAYS:
+                await io_bound(self.archive.write_file, os.path.join(self._refused, f"tcgplayer-{day}.json.gz"), document)
+                raise SourceError("tcgcsv", f"only {count} prices, the last day had {before}",
+                                  self.client.clock() + timedelta(seconds=BUSY_BACKOFF))
+            document["smaller_than"] = before
         stored = await io_bound(self.archive.store, document)
         await io_bound(_remove, partial_path)
+        if days:
+            await io_bound(self._recover, "tcgplayer", days, count, before)
+        await io_bound(self.client.store.normal_again, "tcgcsv", "tcgplayer_prices")
         await self.client.succeeded("tcgcsv")
         return {"day": day, "new": stored, "sets": len(partial["groups"]), "without_prices": partial["failed"]}
 

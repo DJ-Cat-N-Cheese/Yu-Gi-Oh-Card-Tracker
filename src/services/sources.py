@@ -15,6 +15,8 @@ import gzip
 import json
 import logging
 import os
+import random
+import re
 import time
 from contextlib import contextmanager
 from dataclasses import dataclass
@@ -37,6 +39,10 @@ MAX_BACKOFF = 24 * 3600
 BUSY_BACKOFF = 6 * 3600  # some data exists for one day only: ask again on the same day
 OFFLINE_BACKOFF = 3600  # no connection: nobody was bothered
 FIRST_BACKOFF = 15 * 60
+SMALLER_DAYS = 3  # a smaller price file is believed when it kept its new size on this many days
+SAME_SIZE = 0.01
+HELD_FOR = 12 * 3600  # a download that was not finished (crash, full disk) is used again for this long
+SPREAD = 45 * 60
 
 
 @dataclass(frozen=True)
@@ -70,8 +76,11 @@ def iso(value: datetime) -> str:
 
 
 def parse_iso(value: Optional[str]) -> Optional[datetime]:
+    """Also ``+0100`` and any number of decimals, which Python 3.10 cannot read by itself."""
+    text = re.sub(r"(:\d{2}(?:\.\d+)?[+-]\d{2})(\d{2})$", r"\1:\2", (value or "").strip().replace("Z", "+00:00"))
+    text = re.sub(r"\.(\d+)", lambda m: "." + m.group(1)[:6].ljust(6, "0"), text)
     try:
-        parsed = datetime.fromisoformat((value or "").replace("Z", "+00:00"))
+        parsed = datetime.fromisoformat(text)
     except ValueError:
         return None
     return parsed if parsed.tzinfo else parsed.replace(tzinfo=timezone.utc)
@@ -225,6 +234,69 @@ class SourceStore:
             logger.error("Stored download %s is damaged: %s", name, exc)
             return None
 
+    def intact(self, name: str) -> bool:
+        """Whether the last good download is there and can be read (checksum, without parsing it)."""
+        try:
+            with gzip.open(self.document_path(name), "rb") as handle:
+                while handle.read(1024 * 1024):
+                    pass
+            return True
+        except (OSError, EOFError, ValueError):
+            return False
+
+    def held_path(self, name: str) -> str:
+        return os.path.join(self.directory, f"{name}.new.gz")
+
+    def hold(self, source: str, name: str, body: bytes, facts: Mapping[str, Any]) -> None:
+        """Keep a download that was not used yet, so that a crash does not mean fetching it again."""
+        write_atomic(self.held_path(name), gzip.compress(body, 6, mtime=0))
+        with self.edit_status(source) as entry:
+            entry.setdefault("held", {})[name] = dict(facts)
+
+    def held(self, source: str, name: str, moment: datetime) -> Optional[tuple]:
+        """``(body, facts)`` of a recent download that was not used yet."""
+        facts = ((self.status().get(source) or {}).get("held") or {}).get(name)
+        fetched = parse_iso(facts.get("fetched_at")) if facts else None
+        if not fetched or abs((moment - fetched).total_seconds()) > HELD_FOR:
+            return None
+        try:
+            with gzip.open(self.held_path(name), "rb") as handle:
+                return handle.read(), facts
+        except (OSError, EOFError, ValueError):
+            return None
+
+    def drop_held(self, source: str, name: str) -> None:
+        with self.edit_status(source) as entry:
+            (entry.get("held") or {}).pop(name, None)
+        try:
+            os.remove(self.held_path(name))
+        except FileNotFoundError:
+            pass
+
+    def smaller(self, source: str, name: str, count: int, before: int, day: str) -> List[str]:
+        """Note that a file is clearly smaller than the last good one. Returns the days on which it had this size
+        without a normal one in between; from ``SMALLER_DAYS`` on it is believed."""
+        with self.edit_status(source) as entry:
+            noted = entry.setdefault("smaller", {})
+            old = noted.get(name) or {}
+            days = old.get("days", []) if abs(count - old.get("count", 0)) <= count * SAME_SIZE else []
+            noted[name] = {"count": count, "before": before, "days": sorted({*days, day})}
+            return noted[name]["days"]
+
+    def normal_again(self, source: str, name: str) -> None:
+        if name in ((self.status().get(source) or {}).get("smaller") or {}):
+            with self.edit_status(source) as entry:
+                entry["smaller"].pop(name, None)
+
+    def spread(self) -> timedelta:
+        """A fixed random delay of this installation, so that not all of them ask in the same minute."""
+        path = os.path.join(self.directory, "installation.json")
+        seconds = (read_json(path) or {}).get("delay")
+        if not isinstance(seconds, (int, float)) or not 0 <= seconds <= SPREAD:
+            seconds = random.randint(0, SPREAD)
+            write_json(path, {"delay": seconds})
+        return timedelta(seconds=seconds)
+
     def write(self, name: str, body: bytes) -> None:
         write_atomic(self.document_path(name), gzip.compress(body, 6, mtime=0))
 
@@ -276,6 +348,7 @@ class Checked:
     """What a check found in a parsed download. ``count`` is compared with the last good one."""
     count: int
     problem: Optional[str] = None
+    day: Optional[str] = None  # publication day, if the file says it
 
 
 class SourceClient:
@@ -288,7 +361,7 @@ class SourceClient:
         self.sleep, self.clock = sleep, clock
         self._last: Dict[str, float] = {}
         self._locks: Dict[str, asyncio.Lock] = {}
-        self._held: Dict[str, tuple] = {}  # downloads checked but not yet stored
+        self._held: Dict[str, tuple] = {}  # facts of downloads that were checked but not yet used
 
     @staticmethod
     def source_for(url: str) -> Source:
@@ -382,54 +455,75 @@ class SourceClient:
             raise await self._failed(self.source_for(url).key, "the answer is not JSON") from exc
 
     async def download(self, name: str, url: str, params: Optional[Mapping[str, Any]] = None, *,
-                       check: Callable[[Any], Checked],
+                       check: Callable[[Any], Checked], accept_smaller: bool = False,
                        on_refused: Optional[Callable[[bytes], None]] = None) -> Optional[Any]:
         """Download, check and hold a document without storing it: call :meth:`keep` once it was used.
         None when the source says that nothing changed. A download that fails its check, or has more than 5 %
-        fewer entries than the last good one, raises SourceError and leaves the old one in place;
+        fewer entries than the last good one, raises SourceError and leaves the old one in place; with
+        ``accept_smaller`` it is believed on the third day with the same size (then :meth:`held` has ``smaller_than``).
         ``on_refused`` (called off the event loop) gets the body of a refused download."""
         source = self.source_for(url).key
         entry = ((await io_bound(self.store.status)).get(source) or {}).get("documents", {}).get(name) or {}
         headers = {}
-        if os.path.exists(self.store.document_path(name)):
-            headers = {h: entry[k] for h, k in (("If-None-Match", "etag"), ("If-Modified-Since", "modified"))
-                       if entry.get(k)}
-        response = await self.get(url, params, headers)
-        if response.status == 304:
-            await self.succeeded(source)
-            return None
+        left = await io_bound(self.store.held, source, name, self.clock())
+        if left:
+            body, facts = left
+        else:
+            if (entry.get("etag") or entry.get("modified")) and await io_bound(self.store.intact, name):
+                headers = {h: entry[k] for h, k in (("If-None-Match", "etag"), ("If-Modified-Since", "modified"))
+                           if entry.get(k)}
+            response = await self.get(url, params, headers)
+            if response.status == 304:
+                await self.succeeded(source)
+                return None
+            header, body = {k.lower(): v for k, v in response.headers.items()}, response.body
+            facts = {"etag": header.get("etag"), "modified": header.get("last-modified"),
+                     "fetched_at": iso(self.clock()), "bytes": len(body)}
+            await io_bound(self.store.hold, source, name, body, facts)
+        before, shrunk = int(entry.get("count") or 0), False
 
         def examine() -> Any:
-            value = json.loads(response.body)
+            nonlocal shrunk
+            value = json.loads(body)
             found = check(value)
-            before, problem = int(entry.get("count") or 0), found.problem
-            if not problem and before and found.count < before * (1 - MAX_SHRINK):
-                problem = f"only {found.count} entries, the last good download had {before}"
-            if problem:
-                raise ValueError(problem)
-            return value, found.count
+            if found.problem:
+                raise ValueError(found.problem)
+            more: Dict[str, Any] = {"count": found.count}
+            if before and found.count < before * (1 - MAX_SHRINK):
+                days = self.store.smaller(source, name, found.count, before,
+                                          found.day or self.clock().date().isoformat()) if accept_smaller else []
+                if len(days) < SMALLER_DAYS:
+                    shrunk = accept_smaller  # the same file will not have grown in 15 minutes
+                    raise ValueError(f"only {found.count} entries, the last good download had {before}")
+                more.update(smaller_than=before, smaller_days=days)
+            return value, more
 
         try:
-            value, count = await io_bound(examine)
+            value, more = await io_bound(examine)
         except (ValueError, TypeError, KeyError, AttributeError) as exc:
             if on_refused:
-                await io_bound(on_refused, response.body)
-            raise await self._failed(source, f"download refused: {exc}"[:300]) from exc
-        header = {k.lower(): v for k, v in response.headers.items()}
-        self._held[name] = (source, response.body, {
-            "count": count, "etag": header.get("etag"), "modified": header.get("last-modified"),
-            "fetched_at": iso(self.clock()), "bytes": len(response.body)})
+                await io_bound(on_refused, body)
+            await io_bound(self.store.drop_held, source, name)
+            raise await self._failed(source, f"download refused: {exc}"[:300],
+                                     retry_after=BUSY_BACKOFF if shrunk else None) from exc
+        self._held[name] = (source, {**facts, **more})
         return value
+
+    def held(self, name: str) -> Dict[str, Any]:
+        """What is known about a download between :meth:`download` and :meth:`keep`."""
+        return self._held[name][1]
 
     async def keep(self, name: str, **facts: Any) -> None:
         """Swap a held download in as the last good one; ``facts`` are stored in its status entry."""
-        source, body, meta = self._held.pop(name)
+        source, meta = self._held.pop(name)
         meta.update(facts)
 
         def store() -> None:
-            self.store.write(name, body)
+            os.replace(self.store.held_path(name), self.store.document_path(name))
             with self.store.edit_status(source) as entry:
                 entry.setdefault("documents", {})[name] = meta
+                (entry.get("held") or {}).pop(name, None)
+                (entry.get("smaller") or {}).pop(name, None)
 
         await io_bound(store)
         await self.succeeded(source)
