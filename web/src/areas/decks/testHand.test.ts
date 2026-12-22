@@ -20,17 +20,24 @@ test("drawing stops at the end of the deck", () => {
 });
 
 test("a mulligan draws as many cards as lay on the hand", () => {
-  const hand = mulligan(drawOne(newHand(deck)));
+  const hand = mulligan(drawOne(newHand(deck)), deck);
   expect(inHand(hand)).toHaveLength(6);
   expect(hand.mulligans).toBe(1);
   expect(new Set(hand.order).size).toBe(40);
 });
 
-test("every order can come, each from one series of numbers", () => {
-  const orders = new Set<string>();
-  for (const a of [0, 1, 2]) for (const b of [0, 1]) {
-    const numbers = [a, b];
-    orders.add(shuffled([1, 2, 3], () => numbers.shift()!).join());
+test("a number repeats its shuffle", () => {
+  const hand = newHand(deck);
+  expect(newHand(deck, hand.seed)).toEqual(hand);
+  expect(newHand(deck, 1).order).not.toEqual(newHand(deck, 2).order);
+});
+
+test("every order comes about equally often", () => {
+  const times = new Map<string, number>();
+  for (let seed = 0; seed < 6000; seed++) {
+    const order = shuffled([1, 2, 3], seed).join();
+    times.set(order, (times.get(order) ?? 0) + 1);
   }
-  expect(orders.size).toBe(6);
+  expect(times.size).toBe(6);
+  for (const count of times.values()) expect(Math.abs(count - 1000)).toBeLessThan(150);
 });
