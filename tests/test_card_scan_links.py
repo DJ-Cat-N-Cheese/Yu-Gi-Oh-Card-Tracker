@@ -542,3 +542,13 @@ def test_undoing_an_older_change_puts_back_only_its_own_scans(store, scans, env)
     change(env.pm, lambda c: move_entry(c, CARDS[0], ref("Binder", condition="Played"), "Shelf", 1))
     assert UndoService.undo_change(env.pm, common.changelog_manager, FILE, first)
     assert "|Box|" in key_of(store, box) and "|Shelf|" in key_of(store, played)
+
+
+@pytest.mark.parametrize("code, language, right", [
+    ("IOC-SE1", "EN", True), ("IOC-SE4", "EN", True), ("TAMA-IN051", "EN", True),
+    ("LOB-G001", "EN", False), ("LOB-S001", "EN", False), ("LOB-SP001", "EN", False), ("LOB-DE001", "EN", False),
+    ("LOB-E001", "EN", True), ("LOB-E001", "DE", False), ("LOB-G001", "DE", True), ("LOB-KR001", "KR", True)])
+def test_r2_05_letters_that_are_part_of_the_number_are_no_region(code, language, right):
+    assert (module.contradiction(None, {"set_code": code, "language": language}) is None) == right
+    if code[4:6] in ("SE", "IN"):
+        assert module.printing_of({"set_code": code, "language": "EN", "rarity": "Common"})["set_code"] == code

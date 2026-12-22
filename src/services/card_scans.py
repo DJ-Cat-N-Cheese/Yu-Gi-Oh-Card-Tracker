@@ -37,7 +37,7 @@ from src.core.audit import audit
 from src.core.audit_snapshots import entry_rows
 from src.core.file_locks import lock_for
 from src.core.persistence import persistence as default_persistence
-from src.core.utils import REGION_TO_LANGUAGE_MAP, _parse_set_code, transform_set_code
+from src.core.utils import REGION_TO_LANGUAGE_MAP, language_of_code, transform_set_code
 from src.services import scan_journal
 from src.services.scan_journal import undoing  # noqa: F401  used by whoever undoes a change of a collection
 
@@ -208,8 +208,9 @@ def _webp(data: bytes, *sizes: Tuple[int, int]) -> List[bytes]:
 
 def printing_of(row: Mapping[str, Any]) -> Dict[str, Any]:
     """The exact printing of a stack. Some files keep the English code for copies in another language."""
+    code = str(row["set_code"]).strip().upper()
     return {**{name: row.get(name) for name in PRINTING},
-            "set_code": transform_set_code(str(row["set_code"]).strip().upper(), row["language"])}
+            "set_code": transform_set_code(code, row["language"]) if language_of_code(code) else code}
 
 
 def same_printing(one: Mapping[str, Any], other: Mapping[str, Any], main_picture: int) -> bool:
@@ -237,9 +238,8 @@ def contradiction(card: Any, printing: Mapping[str, Any]) -> Optional[str]:
     if language:
         if language not in {*REGION_TO_LANGUAGE_MAP.values(), "CN", "TC", "SC", "AE"}:
             return f"There is no language {language}."
-        _, region, rest = _parse_set_code(code) or (None, None, "")
-        said = REGION_TO_LANGUAGE_MAP.get(region) if region else None
-        if not region and rest[:1].isdigit() and any(one.set_code.upper() == code for one in (card.card_sets if card else ())):
+        said = language_of_code(code)
+        if not said and code.partition("-")[2][:1].isdigit() and any(one.set_code.upper() == code for one in (card.card_sets if card else ())):
             said = "EN"  # the catalog lists this code, without letters for a region
         spoken = REGION_TO_LANGUAGE_MAP.get(language, "ZH" if language == "CN" else language)
         if said and said != spoken:
