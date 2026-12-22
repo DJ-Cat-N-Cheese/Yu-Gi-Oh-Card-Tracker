@@ -16,17 +16,33 @@ Server side of the new scan and review pages. The older pages are described in `
 ## Life of a card
 `reading` (better pictures may follow) -> `ready` or `needs_review` -> `ready` (answered) -> `saved`, or `removed`.
 
-- A card is `ready` only if card, set code, rarity, artwork, language and edition are all certain. The default language is only shown first in a question. Rarity and edition have no default and are never preselected.
+- A card is `ready` only if card, set code, rarity, artwork, language and edition are all certain. One exception, as in the scanner core: a set code without a region counts as English if the text does not say otherwise; the language is then in `derived`, so a page shows it as concluded, not as read. The default language is only shown first in a question. Rarity and edition have no default and are never preselected.
 - The owner can say `same_for_all`: "1st Edition" or a language for all cards of this list. It is off at the start, a chip on the page, and off again when the list is saved or cleared. It fills only what the scanner could not read. If the picture shows something else, the card becomes a question.
 - Its `id` stays the same all the way and is the `source_ref` for the ledger. Each physical card has its own.
 - What a person changed, answered or removed is not changed by later pictures.
-- An answer has to say every part in `open`; otherwise `422 <part>_needed`.
+- An answer has to say every part in `open`; otherwise `422 <part>_needed`. If it names another set code, the language read counts only if the region of the new code says the same; otherwise `422 language_needed`.
+- Every change names the `revision` of each card as it was shown. If a picture changed one meanwhile, nothing is done: `409 item_changed`.
+- A printing that a person chose and the catalog lacks (`new_printing`) is added to the catalog after saving, with `origin: scan, confirmed: false` in the overlay.
+
+## Undo
+`undo_id` in an answer is the step just made, or null if nothing changed. A step can be undone, in any order, as long as no later step touched the same cards and they are not saved. What a later picture found out about a card stays when an earlier change is undone. The last 50 scanned cards and, apart from them, the last 50 other steps are kept. Undoing an answer or a copy takes the extra copies out of the session.
+
+## If the session file cannot be read
+It is put aside as `session.json.damaged-*`. No picture is deleted: those not read yet wait as `unread`, the others stay in the folder. Cards of the older pages are not taken over again by themselves (`asks_about_older`, `POST /scan/session/older`); which ones were is also kept in `taken_over.json`.
 
 ## Life of a picture
-Accepted = written to disk. It is deleted only after its result is stored. If reading fails it is tried again after newer pictures, at most three times, then it is `unread`: try again, ask in Review, or discard. While the scanner does not work, pictures wait. After a restart they are read.
+Accepted = written to disk. It is deleted only after its result is stored, and once it was discarded and the undo step is gone. If reading fails it is tried again after newer pictures, at most three times, then it is `unread`: try again, ask in Review, or discard. A waiting picture can be discarded too, except the one being read (`409 being_read`). While the scanner does not work, pictures wait. After a restart they are read, and the scanner core is told which cards it had seen and which one lay there last (`remember`), so that it is not counted again. A card is read until another one is named, nothing lies there or five seconds passed without a useful picture; a blurry one ends nothing.
+
+The pictures of a card are deleted when it has left the session and no undo step needs it. Of saved cards taken off the list, the last 300 straightened pictures stay, for an undone save.
 
 ## Saving
-`POST /scan/session/commit` needs `src/services/operations.py`; without it the answer is `503 saving_not_ready` and the cards stay. `503 operation_pending`: the save finishes by itself, its cards are locked (`being_saved`) until then. The undo of a save goes through the operation and brings the cards back to the list.
+`POST /scan/session/commit` needs `src/services/operations.py`; without it the answer is `503 saving_not_ready` and the cards stay. `503 operation_pending`: the save finishes by itself, its cards are locked (`being_saved`) until then. The request names the cards that were shown, each with its `revision`; exactly these are saved, or none (`409 session_changed`).
+
+The scans follow afterwards, stored by the worker: `pictures_due` and `pictures_missing` in the counts. No card leaves the session before its picture is stored, also after a crash. If the save is undone, its scans are hidden (`card_scans.hide`), not put into the bin.
+
+With `keep_camera_pictures` whole camera pictures go to `data/scans/raw_images`, which is part of the backup.
+
+The undo of a save goes through the operation and brings the cards back to the list.
 
 ## Events (`/api/v1/live`)
 Topic `scan`: `session.changed`, `capture.queued`, `capture.done`, `capture.failed`, `item.changed`, `item.removed`, `engine.changed`, `camera.changed`. Topic `review`: `review.changed` with `pending` and `skipped`. Events carry ids and counts, never pictures.

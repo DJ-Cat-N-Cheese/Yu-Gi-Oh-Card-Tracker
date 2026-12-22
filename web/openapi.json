@@ -13452,7 +13452,7 @@
           "scan"
         ],
         "summary": "Save Session",
-        "description": "Save the ready cards that were shown to a collection and take them off the list, as one step that can be undone as one.\n\n`409 session_changed` names the cards that are no longer as they were shown; then nothing is saved. Open questions stay. `503 operation_pending`: the save is certain or being checked and finishes by itself; the\ncards are locked until then, so nothing is counted twice.",
+        "description": "Save the ready cards that were shown to a collection and take them off the list, as one step that can be undone as one.\n\n`409 session_changed` names the cards that are no longer as they were shown; then nothing is saved. Open questions\nstay. `503 operation_pending`: the save is certain or being checked and finishes by itself; the cards are locked\nuntil then, so nothing is counted twice.",
         "operationId": "save_session_api_v1_scan_session_commit_post",
         "requestBody": {
           "content": {
@@ -29195,6 +29195,22 @@
             "title": "Open",
             "description": "Everything that is not certain"
           },
+          "derived": {
+            "items": {
+              "type": "string",
+              "enum": [
+                "card",
+                "printing",
+                "rarity",
+                "artwork",
+                "language",
+                "edition"
+              ]
+            },
+            "type": "array",
+            "title": "Derived",
+            "description": "Certain, but not read: it follows from the rest, for example English from a set code without a region"
+          },
           "evidence": {
             "items": {
               "type": "string"
@@ -29202,6 +29218,11 @@
             "type": "array",
             "title": "Evidence",
             "description": "What agreed: name, artwork, set_code"
+          },
+          "new_printing": {
+            "type": "boolean",
+            "title": "New Printing",
+            "description": "A person chose a printing the catalog does not have. Saving adds it there, marked as known only from a scan"
           },
           "copy_of": {
             "anyOf": [
@@ -29386,7 +29407,9 @@
           "quantity",
           "question",
           "open",
+          "derived",
           "evidence",
+          "new_printing",
           "copy_of",
           "skipped",
           "frame_url",
@@ -29723,6 +29746,22 @@
             "title": "Open",
             "description": "Everything that is not certain"
           },
+          "derived": {
+            "items": {
+              "type": "string",
+              "enum": [
+                "card",
+                "printing",
+                "rarity",
+                "artwork",
+                "language",
+                "edition"
+              ]
+            },
+            "type": "array",
+            "title": "Derived",
+            "description": "Certain, but not read: it follows from the rest, for example English from a set code without a region"
+          },
           "evidence": {
             "items": {
               "type": "string"
@@ -29730,6 +29769,11 @@
             "type": "array",
             "title": "Evidence",
             "description": "What agreed: name, artwork, set_code"
+          },
+          "new_printing": {
+            "type": "boolean",
+            "title": "New Printing",
+            "description": "A person chose a printing the catalog does not have. Saving adds it there, marked as known only from a scan"
           },
           "copy_of": {
             "anyOf": [
@@ -29893,7 +29937,9 @@
           "quantity",
           "question",
           "open",
+          "derived",
           "evidence",
+          "new_printing",
           "copy_of",
           "skipped",
           "frame_url",
@@ -31728,6 +31774,22 @@
             "title": "Open",
             "description": "Everything that is not certain"
           },
+          "derived": {
+            "items": {
+              "type": "string",
+              "enum": [
+                "card",
+                "printing",
+                "rarity",
+                "artwork",
+                "language",
+                "edition"
+              ]
+            },
+            "type": "array",
+            "title": "Derived",
+            "description": "Certain, but not read: it follows from the rest, for example English from a set code without a region"
+          },
           "evidence": {
             "items": {
               "type": "string"
@@ -31735,6 +31797,11 @@
             "type": "array",
             "title": "Evidence",
             "description": "What agreed: name, artwork, set_code"
+          },
+          "new_printing": {
+            "type": "boolean",
+            "title": "New Printing",
+            "description": "A person chose a printing the catalog does not have. Saving adds it there, marked as known only from a scan"
           },
           "copy_of": {
             "anyOf": [
@@ -31847,7 +31914,9 @@
           "quantity",
           "question",
           "open",
+          "derived",
           "evidence",
+          "new_printing",
           "copy_of",
           "skipped",
           "frame_url",
@@ -32507,7 +32576,7 @@
           "keep_camera_pictures": {
             "type": "boolean",
             "title": "Keep Camera Pictures",
-            "description": "Keep the whole camera picture of each saved card"
+            "description": "Keep the whole camera picture of each saved card: it may show the table, and it is in the backup"
           }
         },
         "type": "object",

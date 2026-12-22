@@ -159,8 +159,9 @@ async def release_camera(device_id: m.DeviceId = Query(...)) -> Response:
 async def save_session(request: m.ScanSaveRequest) -> m.ScanSaved:
     """Save the ready cards that were shown to a collection and take them off the list, as one step that can be undone as one.
 
-    `409 session_changed` names the cards that are no longer as they were shown; then nothing is saved. Open questions stay. `503 operation_pending`: the save is certain or being checked and finishes by itself; the
-    cards are locked until then, so nothing is counted twice.
+    `409 session_changed` names the cards that are no longer as they were shown; then nothing is saved. Open questions
+    stay. `503 operation_pending`: the save is certain or being checked and finishes by itself; the cards are locked
+    until then, so nothing is counted twice.
     """
     session = scanning.scan_session
     chosen = request.collection or (await _io_bound(lambda: session.state.settings.collection))

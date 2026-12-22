@@ -80,7 +80,7 @@ class ScanSettings(BaseModel):
     vibration: bool
     rotation: Literal[0, 90, 180, 270]
     keep_card_pictures: bool = Field(..., description="Keep the straightened picture of each saved card")
-    keep_camera_pictures: bool = Field(..., description="Keep the whole camera picture of each saved card")
+    keep_camera_pictures: bool = Field(..., description="Keep the whole camera picture of each saved card: it may show the table, and it is in the backup")
 
 
 class WaitingPicture(BaseModel):

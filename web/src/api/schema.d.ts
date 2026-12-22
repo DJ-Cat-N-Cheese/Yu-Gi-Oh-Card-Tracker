@@ -2549,8 +2549,9 @@ export interface paths {
          * Save Session
          * @description Save the ready cards that were shown to a collection and take them off the list, as one step that can be undone as one.
          *
-         *     `409 session_changed` names the cards that are no longer as they were shown; then nothing is saved. Open questions stay. `503 operation_pending`: the save is certain or being checked and finishes by itself; the
-         *     cards are locked until then, so nothing is counted twice.
+         *     `409 session_changed` names the cards that are no longer as they were shown; then nothing is saved. Open questions
+         *     stay. `503 operation_pending`: the save is certain or being checked and finishes by itself; the cards are locked
+         *     until then, so nothing is counted twice.
          */
         post: operations["save_session_api_v1_scan_session_commit_post"];
         delete?: never;
@@ -7599,10 +7600,20 @@ export interface components {
              */
             open: ("card" | "printing" | "rarity" | "artwork" | "language" | "edition")[];
             /**
+             * Derived
+             * @description Certain, but not read: it follows from the rest, for example English from a set code without a region
+             */
+            derived: ("card" | "printing" | "rarity" | "artwork" | "language" | "edition")[];
+            /**
              * Evidence
              * @description What agreed: name, artwork, set_code
              */
             evidence: string[];
+            /**
+             * New Printing
+             * @description A person chose a printing the catalog does not have. Saving adds it there, marked as known only from a scan
+             */
+            new_printing: boolean;
             /** Copy Of */
             copy_of: string | null;
             /** Skipped */
@@ -7775,10 +7786,20 @@ export interface components {
              */
             open: ("card" | "printing" | "rarity" | "artwork" | "language" | "edition")[];
             /**
+             * Derived
+             * @description Certain, but not read: it follows from the rest, for example English from a set code without a region
+             */
+            derived: ("card" | "printing" | "rarity" | "artwork" | "language" | "edition")[];
+            /**
              * Evidence
              * @description What agreed: name, artwork, set_code
              */
             evidence: string[];
+            /**
+             * New Printing
+             * @description A person chose a printing the catalog does not have. Saving adds it there, marked as known only from a scan
+             */
+            new_printing: boolean;
             /** Copy Of */
             copy_of: string | null;
             /** Skipped */
@@ -8429,10 +8450,20 @@ export interface components {
              */
             open: ("card" | "printing" | "rarity" | "artwork" | "language" | "edition")[];
             /**
+             * Derived
+             * @description Certain, but not read: it follows from the rest, for example English from a set code without a region
+             */
+            derived: ("card" | "printing" | "rarity" | "artwork" | "language" | "edition")[];
+            /**
              * Evidence
              * @description What agreed: name, artwork, set_code
              */
             evidence: string[];
+            /**
+             * New Printing
+             * @description A person chose a printing the catalog does not have. Saving adds it there, marked as known only from a scan
+             */
+            new_printing: boolean;
             /** Copy Of */
             copy_of: string | null;
             /** Skipped */
@@ -8697,7 +8728,7 @@ export interface components {
             keep_card_pictures: boolean;
             /**
              * Keep Camera Pictures
-             * @description Keep the whole camera picture of each saved card
+             * @description Keep the whole camera picture of each saved card: it may show the table, and it is in the backup
              */
             keep_camera_pictures: boolean;
         };
