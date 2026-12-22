@@ -2,10 +2,11 @@ import { expect, test } from "vitest";
 
 import type { components } from "../../api/schema";
 import { idOfPrinting } from "../../data/library";
+import { EMPTY_FILTER } from "../../data/query/filter";
 import { type TestStack, testLibrary } from "../../data/testLibrary";
 import { addedOf, forgetAdded, rememberAdded } from "./added";
 import { addOperation, onePerPrinting } from "./copies";
-import { type Coming, sourcesOf, sourceToTake } from "./stacks";
+import { type Coming, onItsWay, passes, sourcesOf, sourceToTake } from "./stacks";
 import { addStep, joined, stepWords, takeStep } from "./useAddCopies";
 
 const CARDS = [{ id: 1, name: "Azure", images: [1], printings: [{ code: "AB-EN001", rarity: "Common" }, { code: "AB-EN001", rarity: "Rare" }] }];
@@ -67,4 +68,14 @@ test("the list knows how many there were before, also when the last copy has gon
   rememberAdded("a.json", { changed: [], removed: ["k"] }, [less], new Map([["k", was]]));
   expect(addedOf("a.json").get("k")).toEqual(was);
   forgetAdded("a.json");
+});
+
+test("the filters for copies say which kinds the minus means; the empty name is no storage", () => {
+  const [loose, blue] = ask([stack({ first: true }), stack({ condition: "Played", storage: "Blue" })]).sources.map(({ kind }) => kind);
+  expect([passes(loose!, EMPTY_FILTER), passes(blue!, EMPTY_FILTER)]).toEqual([true, true]);
+  for (const filter of [{ storages: ["Blue"] }, { conditions: ["Played"] }, { firstEdition: false }]) {
+    expect([passes(loose!, { ...EMPTY_FILTER, ...filter }), passes(blue!, { ...EMPTY_FILTER, ...filter })]).toEqual([false, true]);
+  }
+  expect([passes(loose!, { ...EMPTY_FILTER, storages: [""] }), passes(blue!, { ...EMPTY_FILTER, languages: ["DE"] })]).toEqual([true, false]);
+  expect(onItsWay([{ kind: blue!, copies: 2 }, { kind: loose!, copies: 5 }, { kind: blue!, copies: -1 }], blue!)).toBe(1);
 });

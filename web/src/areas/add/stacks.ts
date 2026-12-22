@@ -1,4 +1,5 @@
 import { type CopyTraits, entryOf, isLimited, type Library, traitsOf } from "../../data/library";
+import type { Filter } from "../../data/query/filter";
 import type { components } from "../../api/schema";
 import { type AddOperation, type NewCopies, stacksInAllLanguages } from "./copies";
 
@@ -21,6 +22,14 @@ export interface Kind {
 export const isSame = (a: Kind, b: Kind): boolean =>
   a.card_id === b.card_id && a.set_code === b.set_code && a.rarity === b.rarity && (a.image_id ?? b.image_id) === (b.image_id ?? a.image_id) && a.language === b.language &&
   a.condition === b.condition && a.first_edition === b.first_edition && a.storage_location === b.storage_location && a.storage_position === b.storage_position;
+
+/** Whether the filters for copies let it through, as `stackTest` of `evaluate` does. */
+export const passes = ({ language, condition, storage_location, first_edition }: Kind, { languages, conditions, storages, firstEdition }: Filter): boolean =>
+  (languages.length === 0 || languages.includes(language)) && (conditions.length === 0 || conditions.includes(condition)) &&
+  (storages.length === 0 || storages.includes(storage_location ?? "")) && (firstEdition === undefined || firstEdition === first_edition);
+
+/** How many more, or fewer, of this kind are on their way. */
+export const onItsWay = (coming: readonly Coming[], kind: Kind): number => coming.reduce((sum, one) => sum + (isSame(one.kind, kind) ? one.copies : 0), 0);
 
 /** The kind of the copies that an operation adds. */
 export const kindOf = ({ card_id, set_code, rarity, image_id, language, condition, first_edition, storage_location }: AddOperation, position: string | null = null): Kind =>

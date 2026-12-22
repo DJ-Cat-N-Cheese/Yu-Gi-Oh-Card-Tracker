@@ -105,7 +105,7 @@ export const Facts = ({ code, rarity, traits }: { code: string; rarity: Rarity; 
 );
 
 /** The last copy was taken out. It can be put back. */
-export function GoneLine({ library, overview, was: { before, kind }, onBack }: { library: Library; overview: PictureOverview | undefined; was: Touched; onBack: () => void }) {
+export function GoneLine({ library, overview, was: { kind }, out, onBack }: { library: Library; overview: PictureOverview | undefined; was: Touched; out: number; onBack: (out: number) => void }) {
   const card = library.cards.id.indexOf(kind.card_id);
   if (card < 0) return <></>;
   const name = library.cards.name[card]!;
@@ -120,7 +120,7 @@ export function GoneLine({ library, overview, was: { before, kind }, onBack }: {
       tip={words}
       before={<Thumb picture={address} />}
       detail={<span className="add-line"><Facts code={kind.set_code} rarity={library.rarities.find(({ label }) => label === kind.rarity) ?? { label: kind.rarity, short: kind.rarity, known: false }} traits={traits} /></span>}
-      actions={<span className="add-line-end"><Stepper label={`Removed of ${words}`} value={-before} min={-before} max={0} isChange onChange={onBack} /></span>}
+      actions={<span className="add-line-end"><Stepper label={`Removed of ${words}`} value={out} min={out} max={0} isChange onChange={onBack} /></span>}
     />
   );
 }

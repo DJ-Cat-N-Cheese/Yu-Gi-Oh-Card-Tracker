@@ -449,6 +449,47 @@ test("quick presses on the minus after the last copy do not add one", async ({ p
   await expect.poll(async () => (await places(page, file)).length).toBe(1);
 });
 
+test("with a filter for copies the minus takes only those, and quick presses never reach the next card", async ({ page }) => {
+  const [first, second] = await demoCopies(page, 2);
+  const file = await stored(page, "Filtered", [{ name: "Blue" }], [
+    { copy: { ...first!, quantity: 2 }, storage: "Blue" }, { copy: { ...first!, quantity: 4 }, storage: null }, { copy: { ...second!, quantity: 3 }, storage: "Blue" },
+  ]);
+  await openSignedIn(page, "/add?storages=Blue"); // the new copies go into no storage, so the four there are like them
+  await expect(page.locator(".wall:not(.wall--measure) .tile")).toHaveCount(2);
+  const { x, y, width, height } = (await tileOf(page, first!.set_code).getByRole("button", { name: /^Remove one / }).boundingBox())!;
+  for (let time = 0; time < 5; time++) await page.mouse.click(x + width / 2, y + height / 2);
+  await expect(page.locator(".wall:not(.wall--measure) .tile")).toHaveCount(1);
+  const left = await places(page, file);
+  expect(left).toHaveLength(2);
+  expect(left).toEqual(expect.arrayContaining([expect.stringMatching(/: - - x4$/), expect.stringMatching(/: Blue - x3$/)]));
+});
+
+test("a copy that was taken out comes back once, also with two quick presses; a typed number counts", async ({ page }) => {
+  const [copy] = await demoCopies(page, 1);
+  const file = await stored(page, "Back", [], [{ copy: { ...copy!, quantity: 3 }, storage: null }]);
+  await openSignedIn(page, "/add?owned=owned");
+  const minus = tileOf(page, copy!.set_code).getByRole("button", { name: /^Remove one / });
+  for (let time = 0; time < 3; time++) await minus.click();
+  await expect.poll(() => places(page, file)).toEqual([]);
+  const list = await added(page);
+  const line = list.getByRole("listitem").filter({ hasText: copy!.set_code });
+  await line.getByRole("textbox").fill("1"); // one is still out
+  await line.getByRole("textbox").press("Enter");
+  await expect.poll(() => places(page, file)).toEqual([expect.stringMatching(/x2$/)]);
+  for (let time = 0; time < 2; time++) await line.getByRole("button", { name: "One less" }).click();
+  await expect.poll(() => places(page, file)).toEqual([]);
+  await slow(page, 1200);
+  await line.getByRole("textbox").fill("1");
+  await line.getByRole("textbox").press("Enter");
+  await expect(line.getByRole("textbox")).toHaveValue("−1"); // at once
+  const more = line.getByRole("button", { name: "One more" });
+  await more.click();
+  await expect(more).toBeDisabled(); // nothing is out any more
+  await expect.poll(() => places(page, file), { timeout: 10_000 }).toEqual([expect.stringMatching(/x3$/)]);
+  await page.waitForTimeout(1500);
+  expect(await places(page, file)).toEqual([expect.stringMatching(/x3$/)]);
+});
+
 test("with a finger no hint lies over the cards, and the list opens without a keyboard", async ({ page }) => {
   test.skip(page.viewportSize()!.width >= 700, "a phone");
   const [copy, other] = await demoCopies(page, 2);

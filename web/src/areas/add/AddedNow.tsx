@@ -46,7 +46,9 @@ interface AddedNowProps {
   added: Added;
   lines: Lines;
   /** Copies that were taken out can be put back. */
-  putBack: (line: AddedLine) => void;
+  putBack: (line: AddedLine, out: number) => void;
+  /** How many of a stack that is gone are out, with what is on its way back: `−2`. */
+  stillOut: (was: Touched) => number;
   /** Also by dragging. */
   lifts?: boolean;
 }
@@ -66,7 +68,7 @@ export function AddedNow({ library, added, ...rest }: AddedNowProps) {
 type PartProps = Omit<AddedNowProps, "added" | "lines"> & { kind: "added" | "removed"; lines: AddedLine[]; known: Lines; sum: number };
 
 /** The list stays in the page while its last line is still saving, so it is there without lines too. */
-function Part({ library, file, kind, lines, known, sum, putBack, lifts = false }: PartProps) {
+function Part({ library, file, kind, lines, known, sum, putBack, stillOut, lifts = false }: PartProps) {
   const overview = useQuery(overviewQuery).data;
   const [all, setAll] = useState(false);
   return (
@@ -81,7 +83,7 @@ function Part({ library, file, kind, lines, known, sum, putBack, lifts = false }
           const line = lines[index]!;
           const { key, stack, was } = line;
           return stack === undefined
-            ? <GoneLine key={`${file} ${key}`} library={library} overview={overview} was={was} onBack={() => putBack(line)} />
+            ? <GoneLine key={`${file} ${key}`} library={library} overview={overview} was={was} out={stillOut(was)} onBack={(out) => putBack(line, out)} />
             : <StackLine key={`${file} ${key}`} library={library} overview={overview} file={file} stack={stack} line={key} lines={known} lifts={lifts} since={{ before: was.before, kind }} />;
         }}
       />

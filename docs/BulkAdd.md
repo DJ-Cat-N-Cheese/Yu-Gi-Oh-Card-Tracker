@@ -9,7 +9,7 @@ your collection.
    **Change** sets it.
 2. Search a card, or use the filters. **Owned** shows only what you have.
 3. Tap a card to add one copy. Tap again for one more.
-4. Press the minus beside the number to take one out. With a mouse you can also right-click the card.
+4. Press the minus beside the number to take one out. With a mouse you can also right-click the card. With a filter for storage, language, condition or edition it only takes copies that fit the filter.
 5. **Changed now** on the right shows what you added and what you removed. You can change every line, and put back what
    you took out.
 
