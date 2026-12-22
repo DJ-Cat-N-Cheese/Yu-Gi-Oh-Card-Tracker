@@ -42,7 +42,7 @@ def test_a_deck_that_moves_during_a_backup_is_in_it_with_its_notes(library, tmp_
     def move_while_listing(*args, **kwargs):
         for rel, path in listed(*args, **kwargs):
             yield rel, path
-            if rel == "decks/A/First.ydk" and is_packed_now(rel, kwargs):  # A is done, Z is not
+            if rel == "decks/A/First.ydk" and not moving and is_packed_now(rel, kwargs):  # A is done, Z is not
                 moving.append(threading.Thread(target=library.move_deck, args=("D", "Z", "A")))
                 moving[0].start()
                 moving[0].join(0.5)
@@ -96,3 +96,51 @@ def test_two_names_that_are_one_on_a_mac_do_not_spoil_a_backup(library, tmp_path
     manifest, decks = export(tmp_path)
     assert [entry["path"] for entry in manifest["left_out"]] == ["decks/a.ydk"]
     backup_service.verify_bundle(str(tmp_path / "out" / "b.zip"))
+
+
+def test_a_deck_that_another_process_moves_during_a_backup_is_in_it(library, tmp_path, monkeypatch):
+    for name in ("First", "Second"):
+        library.add_deck(Deck(main=[1]), name, "Z")
+    decks_dir, copy2, moves = tmp_path / "data" / "decks", backup_service.shutil.copy2, []
+
+    def copy_while_moving(source, target):
+        result = copy2(source, target)
+        if source.endswith("First.ydk") and not moves:  # another process knows nothing of our lock
+            (decks_dir / "A").mkdir()
+            os.replace(decks_dir / "Z" / "Second.ydk", decks_dir / "A" / "Second.ydk")
+            moves.append(1)
+        return result
+
+    monkeypatch.setattr(backup_service.shutil, "copy2", copy_while_moving)
+    _manifest, decks = export(tmp_path)
+    assert moves and {name for name in decks if name.endswith(".ydk")} == {"decks/Z/First.ydk", "decks/A/Second.ydk"}
+
+
+def test_no_backup_that_only_looks_complete_while_decks_never_stand_still(library, tmp_path, monkeypatch):
+    library.add_deck(Deck(main=[1]), "First", "main")
+    copy2, count = backup_service.shutil.copy2, iter(range(10**6))
+
+    def copy_and_change(source, target):
+        if source.endswith("First.ydk"):
+            os.utime(source, ns=(next(count), next(count)))
+        return copy2(source, target)
+
+    monkeypatch.setattr(backup_service.shutil, "copy2", copy_and_change)
+    monkeypatch.setattr(backup_service, "DECK_TRIES", 3)
+    with pytest.raises(backup_service.BackupError, match="keeps changing decks"):
+        export(tmp_path)
+    assert os.listdir(tmp_path / "out") == []
+
+
+@pytest.mark.parametrize("damage", [{"missing_since": "long ago"}, {"missing_since": None}, {"cover_card_id": ""}, {"cover_card_id": []}, {"cover_card_id": {}}])
+def test_damaged_details_of_one_deck_do_not_hide_the_others(library, tmp_path, damage):
+    for name in ("Good", "Bad"):
+        library.add_deck(Deck(main=[1]), name, "main")
+        library.set_notes(name, "mine", "main")
+    path = tmp_path / "data" / "decks" / ".deck_library.json"
+    details = json.loads(path.read_text())
+    details["decks"]["main/Bad.ydk"].update(damage)
+    path.write_text(json.dumps(details))
+    fresh = DeckLibraryService(PersistenceManager(data_dir=str(tmp_path / "data" / "collections"), decks_dir=str(tmp_path / "data" / "decks")))
+    assert {entry.filename: entry.notes for entry in fresh.list_deck_entries()}["Good.ydk"] == "mine"
+    assert len(fresh.list_deck_entries()) == 2

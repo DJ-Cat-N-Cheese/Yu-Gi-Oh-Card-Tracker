@@ -135,7 +135,9 @@ run (`0`: cached answers only); the rest are reported as pending. API and MCP: `
   unless `allow_pending_migration` is set (see `docs/Catalog.md`, "Small servers"): the restored
   instance then runs the migration itself.
   Collections, their changelogs, purchases, imports and decks are copied at one moment, so a change is in
-  the bundle completely or not at all; pictures follow afterwards. A file whose name no restore would accept
+  the bundle completely or not at all; pictures follow afterwards. Decks that another OpenYuGi process changes meanwhile
+  (a backup from the command line while the server runs) are copied again until nothing has changed; if that never
+  happens, no backup is made and the message says so. A file whose name no restore would accept
   (for example with a backslash) is left out; the page, the CLI, the history and `left_out` in the manifest name it.
 - **Automatic backup**: the first start of a version that changes how data is stored makes a backup before anything
   is changed: `data/backups/openyugi-before-update-<time>.zip`, without card images. The pages open when it is

@@ -200,8 +200,12 @@ def _is_usable(section: str, entry: Any) -> bool:
         return False
     if section == "folders":
         return True
+    if not isinstance(entry.get("missing_since", 0), (int, float)):
+        return False
     try:
-        int(entry.get("cover_card_id") or 0)
+        cover = entry.get("cover_card_id")
+        if cover is not None:
+            int(cover)
         return all(isinstance(tag, str) for tag in entry.get("tags") or [])
     except (TypeError, ValueError, OverflowError):
         return False
