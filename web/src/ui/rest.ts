@@ -2,19 +2,18 @@
 export const REST_MS = 300;
 /** So long an empty place shows at least, when the card went by itself, e.g. after a slow answer. */
 export const SEEN_MS = 250;
-/** The mouse is clearly away when it is so far outside of what was pressed. A hand that slips is not. */
-const AWAY_PX = 12;
+/** Presses so close to each other are at one place, also when the hand slips. */
+const SAME_PLACE_PX = 24;
 
-interface Point {
+export interface Point {
   clientX: number;
   clientY: number;
 }
-type Box = Pick<DOMRect, "left" | "right" | "top" | "bottom">;
 
 /** Says when the places that are kept may close. Only a further press prolongs it; moving the mouse does not. */
 export class Rest {
   private at = 0;
-  private box: Box | undefined;
+  private place: Point | undefined;
   private isDown = false;
   private isKept = false;
   private changedAt = 0;
@@ -25,11 +24,14 @@ export class Rest {
     this.close = close;
   }
 
-  /** `box`: the row or tile that was pressed, or the empty place of it. */
-  pressed(box: Box): void {
-    this.box = box;
+  pressed({ clientX, clientY }: Point): void {
+    this.place = { clientX, clientY };
     this.isDown = true;
     this.wait();
+  }
+  /** Whether the last press was here. Somewhere else a person needs longer to see that something has moved. */
+  wasHere({ clientX: x, clientY: y }: Point): boolean {
+    return this.place !== undefined && Math.hypot(x - this.place.clientX, y - this.place.clientY) <= SAME_PLACE_PX;
   }
   released(): void {
     if (!this.isDown) return;
@@ -37,17 +39,9 @@ export class Rest {
     this.at = performance.now();
     this.wait();
   }
-  /** Of the mouse. */
-  moved({ clientX: x, clientY: y, buttons }: Point & { buttons: number }): void {
-    if (buttons !== 0 || !this.box) return;
-    if (this.isDown) this.released(); // it came up somewhere else
-    const { left, right, top, bottom } = this.box;
-    if (x < left - AWAY_PX || x > right + AWAY_PX || y < top - AWAY_PX || y > bottom + AWAY_PX) this.away();
-  }
-  away(): void {
-    this.box = undefined;
-    this.stop();
-    this.close();
+  /** Of the mouse. Going to a neighbour closes nothing: it would glide away while somebody aims at it. */
+  moved(buttons: number): void {
+    if (buttons === 0) this.released(); // it may have come up somewhere else
   }
   changed(isKept: boolean): void {
     this.isKept = isKept;

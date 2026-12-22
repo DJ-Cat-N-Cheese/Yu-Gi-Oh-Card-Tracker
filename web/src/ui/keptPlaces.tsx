@@ -1,7 +1,7 @@
 import { createContext, type HTMLAttributes, type ReactElement, type ReactNode, type RefObject, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 
 import { Glide } from "./Glide";
-import { Rest } from "./rest";
+import { type Point, Rest } from "./rest";
 
 interface Rows {
   count: number;
@@ -65,7 +65,7 @@ function useStayingRows({ count, render, keyAt }: Rows): Rows & { stay: Stay } {
 
 /**
  * Nothing moves under the finger: from the first press on, the rows keep their order. The place of one that goes stays,
- * empty, until a moment after the last press or until the mouse is clearly away; then the others glide there. So fast
+ * empty, until a moment after the last press or until the mouse has left the list; then the others glide there. So fast
  * presses never reach the next card, and every press means the card that is seen there. `root` belongs on the list.
  */
 export function useKeptPlaces(all: Rows) {
@@ -89,6 +89,7 @@ export function useKeptPlaces(all: Rows) {
     return () => rest.stop();
   }, [rest, isKept, gaps]);
 
+  const [wasHere] = useState(() => (point: Point) => rest.wasHere(point));
   const isPressed = order !== undefined;
   useEffect(() => {
     if (!isPressed) return;
@@ -110,12 +111,12 @@ export function useKeptPlaces(all: Rows) {
       if (!row) return;
       setGapHeight(row.offsetHeight);
       if (!isKept) setOrder(Array.from({ length: count }, (_, index) => keyAt(index)));
-      rest.pressed(row.getBoundingClientRect());
+      rest.pressed(event);
     },
     onPointerUpCapture: () => rest.released(),
     onPointerCancelCapture: () => rest.released(),
-    onPointerMove: (event) => event.pointerType === "mouse" && rest.moved(event),
-    onPointerLeave: ({ pointerType }) => pointerType === "mouse" && rest.away(),
+    onPointerMove: (event) => event.pointerType === "mouse" && rest.moved(event.buttons),
+    onPointerLeave: ({ pointerType }) => pointerType === "mouse" && setOrder(undefined),
   } : {};
   return {
     count: places?.length ?? count,
@@ -125,7 +126,7 @@ export function useKeptPlaces(all: Rows) {
     },
     list,
     root,
-    around: (children: ReactNode) => <Staying value={stay}>{keyAt ? <Glide root={root} keyAt={(at) => (places ? order![at] : at < count ? keyAt(at) : undefined)}>{children}</Glide> : children}</Staying>,
+    around: (children: ReactNode) => <Staying value={stay}>{keyAt ? <Glide root={root} wasHere={wasHere} keyAt={(at) => (places ? order![at] : at < count ? keyAt(at) : undefined)}>{children}</Glide> : children}</Staying>,
   };
 }
 

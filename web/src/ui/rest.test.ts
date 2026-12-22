@@ -2,8 +2,7 @@ import { afterEach, beforeEach, expect, test, vi } from "vitest";
 
 import { Rest } from "./rest";
 
-const BOX = { left: 100, right: 200, top: 100, bottom: 160 };
-const move = (clientX: number, clientY: number, buttons = 0) => ({ clientX, clientY, buttons });
+const PLACE = { clientX: 100, clientY: 100 };
 const close = vi.fn();
 let rest: Rest;
 
@@ -15,7 +14,7 @@ beforeEach(() => {
 afterEach(() => void vi.useRealTimers());
 
 const press = () => {
-  rest.pressed(BOX);
+  rest.pressed(PLACE);
   rest.released();
 };
 const passes = (ms: number) => {
@@ -27,7 +26,7 @@ test("an empty place closes 300 ms after the last press, however much the mouse 
   press();
   rest.changed(true);
   for (let at = 0; at < 29; at++) {
-    rest.moved(move(110 + at, 120));
+    rest.moved(0);
     expect(passes(10)).toBe(0);
   }
   expect(passes(10)).toBe(1);
@@ -40,7 +39,7 @@ test("every further press prolongs it, and a button that is held stops the time"
     expect(passes(290)).toBe(0);
     press();
   }
-  rest.pressed(BOX);
+  rest.pressed(PLACE);
   expect(passes(2000)).toBe(0);
   rest.released();
   expect(passes(299)).toBe(0);
@@ -55,14 +54,19 @@ test("a card that goes long after the press leaves its place empty for a moment 
   expect(passes(1)).toBe(1);
 });
 
-test("the mouse clearly away closes it at once, a hand that slips does not", () => {
-  press();
+test("a button that came up somewhere else counts as released, one that is held does not", () => {
+  rest.pressed(PLACE);
   rest.changed(true);
-  rest.moved(move(210, 170));
-  expect(close).not.toHaveBeenCalled();
-  rest.moved(move(230, 120, 1)); // something is dragged
-  expect(close).not.toHaveBeenCalled();
-  rest.moved(move(230, 120));
-  expect(close).toHaveBeenCalledTimes(1);
-  expect(passes(2000)).toBe(1);
+  rest.moved(1);
+  expect(passes(2000)).toBe(0);
+  rest.moved(0);
+  expect(passes(299)).toBe(0);
+  expect(passes(1)).toBe(1);
+});
+
+test("a hand that slips is still at the place of the last press, the next row is not", () => {
+  expect(rest.wasHere(PLACE)).toBe(false);
+  press();
+  expect(rest.wasHere({ clientX: 115, clientY: 108 })).toBe(true);
+  expect(rest.wasHere({ clientX: 100, clientY: 140 })).toBe(false);
 });
