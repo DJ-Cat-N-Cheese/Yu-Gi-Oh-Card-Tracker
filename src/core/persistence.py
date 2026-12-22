@@ -299,6 +299,8 @@ class PersistenceManager:
             collection._base_snapshot = after
             collection._base_path = self._path_key(filepath)
             recorded = audit_snapshots.record_collection_change(filename, before, after)
+            self._tell_scans("collection_changed", filename, before and before["entries"], after["entries"],
+                             recorded[0]["correlation_id"] if recorded else None)
             saved = SavedChange(before, after, previous_revision, self.collection_revision(filename),
                                 recorded[0]["correlation_id"] if recorded else None)
             if saved.revision != previous_revision:
@@ -402,7 +404,9 @@ class PersistenceManager:
             before = self._collection_snapshot_on_disk(filename, filepath)
             os.remove(filepath)
             self._remember_collection_snapshot(filepath, None)
-            audit_snapshots.record_collection_change(filename, before, None)
+            recorded = audit_snapshots.record_collection_change(filename, before, None)
+            self._tell_scans("collection_changed", filename, before and before["entries"], None,
+                             recorded[0]["correlation_id"] if recorded else None)
             live.publish(f"collection:{filename}", "removed", {"file": filename})
 
     def rename_collection(self, old_filename: str, new_filename: str, new_name: Optional[str] = None,
@@ -469,8 +473,18 @@ class PersistenceManager:
                 if old_filename != new_filename:
                     audit.record("collection", old_filename, "rename", before=before, after=after, summary=summary,
                                  metadata={"renamed_to": new_filename})
+            self._tell_scans("collection_renamed", old_filename, new_filename)
             live.publish(f"collection:{old_filename}", "renamed", {"file": new_filename})
         return collection
+
+    def _tell_scans(self, what: str, *change: Any) -> None:
+        """Note which copies moved, for the scans linked to them. The collection is written
+        already, so nothing that fails here may reach the caller."""
+        try:
+            from src.services import card_scans
+            getattr(card_scans, what)(self.data_dir, *change)
+        except Exception:
+            logger.exception("Could not note for the scans what changed in %s", change[0])
 
     @staticmethod
     def _move_changelog(old_filename: str, new_filename: str) -> None:
