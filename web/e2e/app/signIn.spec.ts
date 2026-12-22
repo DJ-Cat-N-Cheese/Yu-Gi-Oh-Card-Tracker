@@ -1,4 +1,4 @@
-import { expect, test } from "@playwright/test";
+import { expect, type Page, test } from "@playwright/test";
 
 import { ACCOUNT, openSignedIn } from "./helpers";
 
@@ -12,7 +12,7 @@ test("sign in, stay signed in, sign out", async ({ page, context }) => {
   await page.getByLabel(password, { exact: true }).fill(ACCOUNT.password);
   await page.keyboard.press("Enter");
 
-  await expect(page.getByRole("heading", { name: "History" })).toBeVisible(); // the page that was asked for
+  await expect(page.getByRole("heading", { name: "History" })).toBeFocused(); // the page that was asked for
   const cookie = (await context.cookies()).find((entry) => entry.name === "openyugi_session");
   expect(cookie).toMatchObject({ httpOnly: true, sameSite: "Strict" });
 
@@ -66,11 +66,79 @@ test("a session that ended elsewhere leads to sign-in and back to the same page"
   expect(new URL(page.url()).pathname).toBe("/settings");
 });
 
+/** Ends the session of this browser as if another device had done it; the page itself does not know yet. */
+async function endElsewhere(page: Page): Promise<void> {
+  const device = await page.context().request.get("/api/v1/session/devices");
+  const current = (await device.json()).find((entry: { current: boolean }) => entry.current);
+  await page.request.delete(`/api/v1/session/devices/${current.id}`, { headers: { "X-OpenYuGi-Client": "web" } });
+}
+
+async function signInAgain(page: Page): Promise<void> {
+  const window = page.getByRole("dialog", { name: "Sign in again" });
+  await expect(window).toBeVisible();
+  await expect(window.getByText("What you typed is still there.")).toBeVisible();
+  await expect(window.getByLabel(name)).toBeFocused();
+  await page.keyboard.press("Escape");
+  await page.keyboard.press("Escape");
+  await expect(window).toBeVisible();
+  await window.getByLabel(name).fill(ACCOUNT.username);
+  await window.getByLabel(password, { exact: true }).fill(ACCOUNT.password);
+  await page.keyboard.press("Enter");
+  await expect(window).toBeHidden();
+}
+
+/** Coming back to the tab makes the page ask again; the clock saves waiting for the 60 s check. */
+async function noticeIt(page: Page): Promise<void> {
+  await page.clock.fastForward(61_000);
+}
+
+test("nothing typed is lost when the session ends, on the page", async ({ page }) => {
+  await page.clock.install();
+  await openSignedIn(page, "/dev/components?part=fields");
+  const field = page.getByLabel("Notes");
+  await field.fill("Bought at the fair, two are damaged");
+  await endElsewhere(page);
+  await noticeIt(page);
+  await signInAgain(page);
+  await expect(field).toHaveValue("Bought at the fair, two are damaged");
+  await expect(field).toBeFocused();
+});
+
+test("nothing typed is lost when the session ends, in an open window", async ({ page }) => {
+  await page.clock.install();
+  await openSignedIn(page, "/dev/components?part=windows");
+  await page.getByRole("button", { name: "Move cards" }).click();
+  const window = page.getByRole("dialog", { name: "Move 3 cards" });
+  await window.getByLabel("Storage").fill("Red Box, third row");
+  await endElsewhere(page);
+  await noticeIt(page);
+  await signInAgain(page);
+  await expect(window.getByLabel("Storage")).toHaveValue("Red Box, third row");
+  await expect(window.getByLabel("Storage")).toBeFocused();
+  await page.keyboard.press("Escape");
+  await expect(window).toBeHidden();
+});
+
+test("signing out in one tab asks in the other one, and signing in there is noticed", async ({ page, context }) => {
+  await page.clock.install();
+  await openSignedIn(page, "/settings");
+  const other = await context.newPage();
+  await other.goto("/more");
+  await other.getByRole("button", { name: "Log out" }).filter({ visible: true }).first().click();
+  await expect(other.getByRole("heading", { name: "Sign in to your collection" })).toBeVisible();
+  await noticeIt(page);
+  await expect(page.getByRole("dialog", { name: "Sign in again" })).toBeVisible();
+  await openSignedIn(other, "/more");
+  await page.clock.fastForward(61_000);
+  await page.evaluate(() => document.dispatchEvent(new Event("visibilitychange", { bubbles: true })));
+  await expect(page.getByRole("dialog", { name: "Sign in again" })).toBeHidden();
+});
+
 test("an answer of 401 during work shows why", async ({ page }) => {
   await page.route("**/api/v1/history/status", (route) => route.fulfill({ status: 401, json: { detail: "x", code: "not_authenticated" } }));
   await page.request.post("/api/v1/session", { data: ACCOUNT, headers: { "X-OpenYuGi-Client": "web" } });
   await page.goto("/settings");
-  await expect(page.getByText("Your session has ended. Sign in again to go on.")).toBeVisible();
+  await expect(page.getByText("Your session has ended.")).toBeVisible();
 });
 
 test("the old sign-in address never leads to another site", async ({ page }) => {

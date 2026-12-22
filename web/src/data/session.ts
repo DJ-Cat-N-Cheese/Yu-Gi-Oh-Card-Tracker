@@ -12,31 +12,41 @@ const KEY = ["session"];
 
 export const sessionQuery = queryOptions({
   queryKey: KEY,
-  queryFn: ({ signal }): Promise<Session> => take(api.GET("/api/v1/session", { signal })),
+  queryFn: async ({ signal, client }): Promise<Session> => {
+    const session = await take(api.GET("/api/v1/session", { signal }));
+    const before = client.getQueryData<Session>(KEY);
+    if (session.signed_in) {
+      if (before?.ended === "expired") refreshData(client); // signed in again in another tab
+      return session;
+    }
+    return { ...session, ended: before?.signed_in ? "expired" : before?.ended };
+  },
 });
 
 export function useSession() {
   return useQuery(sessionQuery);
 }
 
-/** Forget everything that was loaded and show the sign-in page. */
-export function endSession(client: QueryClient, ended: Session["ended"]): void {
-  client.setQueryData<Session>(KEY, (session) => (session?.signed_in === false ? session : { signed_in: false, ended }));
-  forgetData(client);
+/** The server no longer knows this browser. The open page stays as it is, behind the sign-in window. */
+export function sessionExpired(client: QueryClient): void {
+  client.setQueryData<Session>(KEY, (session) => (session?.signed_in === false ? session : { signed_in: false, ended: "expired" }));
 }
 
-function forgetData(client: QueryClient): void {
-  client.removeQueries({ predicate: (query) => query.queryKey[0] !== KEY[0] });
-}
+const isData = { predicate: (query: { queryKey: readonly unknown[] }) => query.queryKey[0] !== KEY[0] };
+const forgetData = (client: QueryClient): void => client.removeQueries(isData);
+const refreshData = (client: QueryClient): void => void client.invalidateQueries(isData);
 
 export function useSignIn() {
   const client = useQueryClient();
   return useMutation({
     mutationFn: (credentials: components["schemas"]["SignInRequest"]) =>
       take(api.POST("/api/v1/session", { body: credentials })),
-    onSuccess: (session) => {
-      forgetData(client);
+    onSuccess: async (session) => {
+      await client.cancelQueries(); // a late "not signed in" from before must not count any more
+      const again = client.getQueryData<Session>(KEY)?.ended === "expired";
       client.setQueryData<Session>(KEY, session);
+      if (again) refreshData(client);
+      else forgetData(client);
     },
   });
 }
@@ -45,6 +55,9 @@ export function useSignOut() {
   const client = useQueryClient();
   return useMutation({
     mutationFn: () => take(api.DELETE("/api/v1/session")),
-    onSuccess: () => endSession(client, "signed-out"),
+    onSuccess: () => {
+      client.setQueryData<Session>(KEY, { signed_in: false, ended: "signed-out" });
+      forgetData(client);
+    },
   });
 }

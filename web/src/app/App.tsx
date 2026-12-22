@@ -1,3 +1,4 @@
+import { useState } from "react";
 import { RouterProvider } from "react-router/dom";
 
 import { ConnectionError, messageOf } from "../api/errors";
@@ -8,7 +9,7 @@ import { Messages } from "../ui/Messages";
 import { Empty } from "../ui/Page";
 import { ConnectionLine } from "./ConnectionLine";
 import { appRouter } from "./router";
-import { SignInPage } from "./SignInPage";
+import { SignInAgain, SignInPage } from "./SignInPage";
 
 export function App() {
   return (
@@ -23,8 +24,18 @@ export function App() {
 /** No page of the app is even loaded before the server has confirmed the session. */
 function Gate() {
   const session = useSession();
+  const [open, setOpen] = useState(false);
   if (session.data) {
-    return session.data.signed_in ? <RouterProvider router={appRouter()} /> : <SignInPage ended={session.data.ended} />;
+    const { signed_in: signedIn, ended } = session.data;
+    const keep = signedIn || (open && ended === "expired"); // what was typed there must not be lost
+    if (open !== keep) setOpen(keep);
+    if (!keep) return <SignInPage />;
+    return (
+      <>
+        <RouterProvider router={appRouter()} />
+        {!signedIn && <SignInAgain />}
+      </>
+    );
   }
   if (!session.error) return null; // answers within milliseconds; a loading picture would only flash
   const offline = session.error instanceof ConnectionError;

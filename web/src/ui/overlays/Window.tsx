@@ -33,7 +33,8 @@ export function Window(props: WindowProps) {
   const root = {
     open,
     onOpenChange: (next: boolean) => {
-      if (!next) onClose();
+      // While the sign-in window is above it, keys and presses are not meant for this one.
+      if (!next && !document.querySelector("dialog:modal")) onClose();
     },
     onOpenChangeComplete: (next: boolean) => {
       if (!next) onClosed();

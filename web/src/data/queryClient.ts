@@ -2,10 +2,10 @@ import { MutationCache, QueryCache, QueryClient } from "@tanstack/react-query";
 
 import { onConnectionRestored } from "../api/connection";
 import { ApiError } from "../api/errors";
-import { endSession } from "./session";
+import { sessionExpired } from "./session";
 
 function onError(error: unknown): void {
-  if (error instanceof ApiError && error.status === 401) endSession(queryClient, "expired");
+  if (error instanceof ApiError && error.status === 401) sessionExpired(queryClient);
 }
 
 export const queryClient: QueryClient = new QueryClient({

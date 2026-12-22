@@ -1,16 +1,29 @@
-import type { ReactNode } from "react";
+import { type ReactNode, useEffect, useRef } from "react";
 
 import { Icon } from "./Icon";
 import type { IconName } from "./icons";
 
+let focusWanted = false;
+
+/** The next page that appears puts the focus on its heading, e.g. after signing in. */
+export function focusNextPage(): void {
+  focusWanted = true;
+}
+
 /** The frame of every page: its title in the browser tab, its heading, its main actions. */
 export function Page({ title, intro, actions, children }: { title: string; intro?: ReactNode; actions?: ReactNode; children?: ReactNode }) {
+  const heading = useRef<HTMLHeadingElement>(null);
+  useEffect(() => {
+    if (!focusWanted) return;
+    focusWanted = false;
+    heading.current?.focus({ preventScroll: true });
+  }, []);
   return (
     <div className="page">
       <title>{`${title} - OpenYuGi`}</title>
       <div className="page-head">
         <div>
-          <h1 tabIndex={-1}>{title}</h1>
+          <h1 ref={heading} tabIndex={-1}>{title}</h1>
           {intro && <p className="small">{intro}</p>}
         </div>
         {actions}

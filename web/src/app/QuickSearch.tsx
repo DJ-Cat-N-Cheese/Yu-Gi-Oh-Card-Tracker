@@ -26,6 +26,7 @@ export function QuickSearch({ look }: { look: "field" | "icon" }) {
     if (look !== "field") return; // one of the two looks listens
     const onKey = (event: KeyboardEvent) => {
       if (event.key.toLowerCase() !== "k" || !(event.metaKey || event.ctrlKey) || event.altKey || event.shiftKey) return;
+      if (document.querySelector("dialog:modal")) return; // signing in again
       event.preventDefault(); // the browser's own search field
       setText("");
       setOpen(true);

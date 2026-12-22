@@ -121,6 +121,7 @@
 /* Sign-in and pages outside the frame */
 .alone { display: grid; align-content: center; justify-content: center; min-height: 100dvh; padding: var(--s6) var(--page-x); }
 .sign-in { display: grid; grid-template-columns: minmax(0, 1.25fr) minmax(0, 1fr); min-height: 100dvh; }
+dialog.sign-in--again { width: 100%; max-width: none; height: 100%; max-height: none; margin: 0; padding: 0; border: 0; background: var(--bg); color: inherit; overflow: auto; }
 .sign-in-art { display: grid; place-items: center; background: linear-gradient(140deg, var(--bar), var(--up3)); }
 .sign-in-art img { width: min(86%, 600px); }
 .sign-in-form { display: grid; align-content: center; justify-content: center; grid-template-columns: minmax(0, 460px); gap: 18px; padding: var(--s6) var(--page-x); }
