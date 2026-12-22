@@ -17,7 +17,7 @@ from typing import Any, List, Optional
 from fastapi import HTTPException, Query, Request, status
 from fastapi.responses import FileResponse
 
-from src.api import common
+from src.api import common, uploads
 from src.api.common import _io_bound, bad_request, make_router, not_found
 from src.api.models import StorageCreateRequest, StorageUpdateRequest, StorageWithCount
 from src.api.routes_collections import _locked_apply
@@ -206,43 +206,24 @@ def _write_image(data: bytes, ext: str, storage_name: str) -> str:
     return image_name
 
 
-MAX_UPLOAD_BODY = MAX_IMAGE_BYTES + 64 * 1024  # image plus multipart headers
+MAX_UPLOAD_BODY = MAX_IMAGE_BYTES + uploads.FORM_HEADERS
+_TOO_LARGE = "Image is larger than 10 MB"
 _GENERATED_IMAGE = re.compile(r"^[A-Za-z0-9_-]+-[0-9a-f]{12}\.(jpg|png|gif|webp)$")
 
 
 def _too_large() -> HTTPException:
-    return HTTPException(status_code=413, detail="Image is larger than 10 MB")
+    return HTTPException(status_code=413, detail=_TOO_LARGE)
 
 
 async def _read_limited(request: Request) -> bytes:
-    """Read the body while counting: stop at the limit instead of spooling it all."""
-    length = request.headers.get("content-length")
-    if length and length.isdigit() and int(length) > MAX_UPLOAD_BODY:
-        raise _too_large()
-    body = bytearray()
-    async for chunk in request.stream():
-        body += chunk
-        if len(body) > MAX_UPLOAD_BODY:
-            raise _too_large()
-    return bytes(body)
+    return await uploads.read_limited(request, MAX_UPLOAD_BODY, _TOO_LARGE)
 
 
 async def _image_bytes(request: Request) -> bytes:
     body = await _read_limited(request)
-    content_type = request.headers.get("content-type", "")
-    if not content_type.startswith("multipart/form-data"):
+    if not uploads.is_form(request):
         return body  # raw image body (Content-Type: image/png, ...)
-    sent = False
-
-    async def replay() -> dict:
-        nonlocal sent
-        if sent:
-            return {"type": "http.disconnect"}
-        sent = True
-        return {"type": "http.request", "body": body, "more_body": False}
-
-    form = await Request(request.scope, replay).form()
-    upload = form.get("file")
+    upload = (await uploads.parse_form(request, body)).get("file")
     if upload is None or isinstance(upload, str):
         raise bad_request("Send the image as the multipart field 'file' or as the raw request body")
     return await upload.read()

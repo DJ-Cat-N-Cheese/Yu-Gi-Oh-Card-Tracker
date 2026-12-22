@@ -219,6 +219,7 @@ PRE_571_ROUTES = {  # covered by tests/test_api_keys.py since #581
     ("GET", "/api/v1/history/{entry_id}"),
 }
 
+SCAN = "0" * 32
 ROUTES = [  # (method, path, minimum scope)
     ("GET", "/api/v1/collections/main.json/export", "read"),
     ("PATCH", "/api/v1/collections/main.json", "write"),
@@ -269,6 +270,17 @@ ROUTES = [  # (method, path, minimum scope)
     ("POST", "/api/v1/scan", "write"),
     ("POST", "/api/v1/scan/X/commit", "write"),
     ("GET", "/api/v1/images/89631139.jpg", "read"),
+    ("GET", "/api/v1/card-pictures", "read"),
+    ("GET", "/api/v1/card-pictures/1", "read"),
+    ("GET", "/api/v1/card-scans", "read"),
+    ("POST", "/api/v1/card-scans", "write"),
+    ("POST", "/api/v1/card-scans/undo", "write"),
+    ("GET", f"/api/v1/card-scans/{SCAN}/picture", "read"),
+    ("PUT", f"/api/v1/card-scans/{SCAN}/printing", "write"),
+    ("PUT", f"/api/v1/card-scans/{SCAN}/link", "write"),
+    ("POST", f"/api/v1/card-scans/{SCAN}/bring-back", "write"),
+    ("DELETE", f"/api/v1/card-scans/{SCAN}", "admin"),  # removed for good after 30 days
+    ("POST", "/api/v1/db/cards/1/artworks", "admin"),
     ("GET", "/api/v1/images/sync", "admin"),
     ("POST", "/api/v1/images/sync", "admin"),
     ("POST", "/api/v1/images/sync/cancel", "admin"),
@@ -313,6 +325,8 @@ def test_all_new_routes_are_listed_in_the_scope_table():
         path = re.sub(r"\?.*$", "", path)
         path = path.replace("/collections/main.json", "/collections/{filename}").replace("Binder A", "{name}")
         path = path.replace("/purchases/cards/1", "/purchases/cards/{card_id}").replace("/purchases/PX", "/purchases/{order_id}")
+        path = path.replace(SCAN, "{scan_id}").replace("/card-pictures/1", "/card-pictures/{card_id}")
+        path = path.replace("/db/cards/1/", "/db/cards/{card_id}/")
         path = path.replace("/scan/X/", "/scan/{scan_id}/").replace("/images/89631139.jpg", "/images/{filename}")
         path = path.replace("/catalog/V/", "/catalog/{version}/").replace("/prices/V", "/prices/{version}")
         return re.sub(r"/decks/X(?=/|$)", "/decks/{filename}", path)
