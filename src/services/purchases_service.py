@@ -335,6 +335,11 @@ class PurchasesService:
         :func:`src.services.purchase_import.delete_order_with_cards`."""
         return self._change("delete order", order_id, partial(self._delete, release_sales=release_sales), summary=f"Deleted order {order_id}", action="delete", request_id=request_id)
 
+    def is_imported(self, order_id: str) -> bool:
+        """Saved from an import: its cards are in a collection, or will be, without being linked to the order."""
+        tx = self.ledger.records("tx", Transaction).get(order_id)
+        return tx is not None and any("import" in line.link for line in tx.lines)
+
     def add_attachment(self, order_id: str, filename: str, content: bytes) -> PurchaseOrder:
         safe = re.sub(r"[^A-Za-z0-9._-]+", "_", os.path.basename(filename or "order.pdf"))[:80] or "order.pdf"
         if not safe.lower().endswith(".pdf"):

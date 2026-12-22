@@ -73,7 +73,8 @@ def add_import_tools(tool: Callable[..., Any], call: Call) -> None:
         filename: Annotated[str, Field(description="Needed with a file; its ending says what it is")] = "",
         options: Annotated[Optional[Dict[str, Any]], Field(description=(
             "collection (file), mode, default_storage, missing_storages: create|map|unassigned|stop, record_purchase, arrived (false: "
-            "still on its way), overwrite_prices, again (only if the user says that they really got a saved order twice)"))] = None,
+            "still on its way), overwrite_prices, again (only if the user says that they really got a saved order "
+            "twice; while it is recorded as a purchase, record_purchase: false is needed too)"))] = None,
         request_id: REQUEST_ID = None,
     ) -> Dict[str, Any]:
         """Read an order, list or backup into a draft. Nothing is added yet. Next: import_rows for lines that need a

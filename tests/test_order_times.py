@@ -8,6 +8,8 @@ from src.services import order_times
 from src.services.import_drafts.service import DraftChange, OptionsInput, RowChange
 from src.services.ledger.service import ConflictError
 from src.services.order_times import Moments, days_in_transit, days_until_sent, news
+from src.services.price_history import PriceHistoryStore
+from src.services.purchase_import import delete_order_with_cards
 from tests.ledger_helpers import world  # noqa: F401
 from tests.test_cardmarket_text import PURCHASE
 from tests.test_import_drafts import api, imports, make_pdf, read  # noqa: F401
@@ -209,3 +211,11 @@ def test_an_order_saved_without_its_number_and_a_line_is_known_by_its_document(i
     row = next(plan.row for plan in bare.plan.rows if plan.row.kind == "card")
     first = save(imports, imports.change_rows(bare.draft.id, RowChange(exclude=True), row_ids=[row.id]))
     assert read(imports, ARRIVED, collection="main.json", arrived=True).plan.duplicate_of == first.result["transaction_id"]
+
+
+def test_deleting_an_imported_order_says_that_its_cards_stay(imports):  # noqa: F811
+    first = save(imports, read(imports, ARRIVED, collection="main.json", arrived=True)).result["transaction_id"]
+    orders = imports._entries().purchases
+    history = PriceHistoryStore(os.path.join(os.path.dirname(imports.ledger.path), "prices.json"), "none", "none")
+    done = delete_order_with_cards(orders, first, remove_cards=True, history=history)
+    assert not any(done["cards_removed"].values()) and "still there" in " ".join(done["warnings"])

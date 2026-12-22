@@ -114,7 +114,8 @@ function Choices({ row, busy, onChoose, onOpen }: { row: ImportRow; busy: boolea
   const [forEqual, setForEqual] = useState(false);
   const { alternatives: all } = row;
   if (all.length === 0) return <Button small onClick={onOpen}>Find the card</Button>;
-  if (all.length > FEW || row.alternatives_total > FEW) return <Button small onClick={onOpen}>Choose the printing</Button>;
+  const why = !row.reason.endsWith("printings fit; choose one.") && <span className="small import-why">{row.reason}</span>;
+  if (all.length > FEW || row.alternatives_total > FEW) return <>{why}<Button small onClick={onOpen}>Choose the printing</Button></>;
   const equal = row.equal_rows;
   const names = new Set(all.map(({ card_id }) => card_id)).size > 1;
   const codes = new Set(all.map(({ set_code }) => set_code)).size > 1;
@@ -123,7 +124,7 @@ function Choices({ row, busy, onChoose, onOpen }: { row: ImportRow; busy: boolea
   const images = [...new Set(all.map(({ image_id }) => image_id))];
   return (
     <>
-      {!row.reason.endsWith("printings fit; choose one.") && <span className="small import-why">{row.reason}</span>}
+      {why}
       {all.map((one) => (
         <Button key={`${one.card_id}/${one.variant_id}`} small disabled={busy} onClick={() => onChoose(one, forEqual)}>
           {images.length > 1 && <Thumb picture={cardPicture(one.image_id ?? one.card_id)} />}

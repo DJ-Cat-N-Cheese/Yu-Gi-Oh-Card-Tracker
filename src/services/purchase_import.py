@@ -272,6 +272,9 @@ def delete_order_with_cards(service: PurchasesService, order_id: str, *, remove_
             changes = as_named_now(without_undone(changes_since({filename}, now.created_at), done), renames(done, {filename}))
             removed[filename], notes = remove_order_cards(collection, now, filename, changes, own_copies_only(done))
             warnings.extend(notes)
+        if remove_cards and not files and not unread and service.is_imported(now.id):
+            warnings.append("The cards of this order are not linked to it, so none were removed. Those in a collection are still there; "
+                            "remove them on their card pages.")
         points = history.order_points(now.id)
         name = f"order {now.external_order_id or now.id}"
         return operations.Parts(
