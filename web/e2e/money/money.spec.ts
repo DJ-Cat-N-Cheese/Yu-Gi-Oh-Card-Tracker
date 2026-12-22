@@ -861,6 +861,7 @@ test("what is typed right after Add another item stays", async ({ page }) => {
   await openSignedIn(page, "/money/purchases");
   await page.getByRole("button", { name: "Add entry" }).first().click();
   const window = page.getByRole("dialog", { name: "Add entry" });
+  await expect(window.getByRole("combobox", { name: "Card", exact: true })).toBeVisible(); // the cards are loaded
   await window.getByRole("radio", { name: "Other", exact: true }).check({ force: true });
   await window.getByLabel("Name", { exact: true }).fill("Sleeves");
   await window.getByLabel("Paid", { exact: true }).fill("5");
