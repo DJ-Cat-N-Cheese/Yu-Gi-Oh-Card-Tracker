@@ -2,6 +2,7 @@ import { Tooltip } from "@base-ui/react/tooltip";
 import { useEffect, useState } from "react";
 
 const WAIT_MS = 400;
+const HOLD_MS = 450; // of a finger, as in `useHold`
 const MOVED_PX = 8;
 
 /**
@@ -31,7 +32,7 @@ export function Tips() {
       timer = setTimeout(() => {
         held = true;
         show(element);
-      }, WAIT_MS);
+      }, HOLD_MS);
     };
     const move = (event: PointerEvent) => {
       if (start && !held && Math.hypot(event.clientX - start.x, event.clientY - start.y) > MOVED_PX) clearTimeout(timer);
