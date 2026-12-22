@@ -315,7 +315,7 @@ class ScanSession:
         """
         said = self.catalog.by_id.get(card_id)
         if said is None:
-            raise KeyError(card_id)
+            raise ValueError("card not in the catalogue")
         crop = self._upright(crop, 0)
         gray = crop if crop.ndim == 2 else cv2.cvtColor(crop, cv2.COLOR_BGR2GRAY)
         placed = _Placed("crop", None, pictures=1)

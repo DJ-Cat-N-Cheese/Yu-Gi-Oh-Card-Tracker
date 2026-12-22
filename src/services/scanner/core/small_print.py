@@ -172,7 +172,7 @@ class GlyphNet:
         for crop in crops:
             log = _log_softmax(self._raw(crop), floor, temperature)
             free = float(log.max(1).sum())
-            found.append(View(log[:, self._kept].astype(np.float32), free))
+            found.append(View(log[:, self._kept].astype(np.float16), free))
         return found
 
     def explain(self, views: Sequence["View"], texts: Iterable[str], worst: float = -20.) -> Dict[str, float]:

@@ -1059,3 +1059,8 @@ def test_two_printed_lines_place_the_lower_card_when_the_artwork_is_hidden(tmp_p
     reader.show("Lantern Keeper Ondra", LANTERN)                    # placed, but nothing confirms the name
     reader.whole += [kind, values]
     assert [items(session.add_frame(blank, FrameMeta(name)))[-1].reason for name in "c"] == ["unconfirmed"]
+
+
+def test_few_reference_pictures_are_kept_in_memory():
+    from src.services.scanner.core.align import _reference
+    assert _reference.cache_info().maxsize <= 64            # nearly 1 MB each

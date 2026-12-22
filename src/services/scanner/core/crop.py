@@ -46,7 +46,7 @@ class CropMatch:
 def match_crop(session, crop: np.ndarray, card_id: int, owned: Collection[str] = (), limit: int = 6) -> CropMatch:
     """``owned``: variant IDs in the collection. They come first among the suggestions and prove nothing.
 
-    Raises ``KeyError`` for a card the catalogue does not have and ``ValueError`` for an unusable picture.
+    Raises ``ValueError`` for a card the catalogue does not have and for an unusable picture.
     """
     item, other = session.match_crop(crop, card_id)
     if other is not None:

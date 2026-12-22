@@ -91,7 +91,7 @@ def _serve(pipe, make_session, cards, images_dir, network_dir, state) -> None:
                     pipe.send(("ok", answer, state))
                 else:
                     pipe.send(("ok", answer))
-            except (ValueError, KeyError) as error:
+            except ValueError as error:
                 pipe.send(("invalid", str(error)))
             except Exception as error:                      # one bad picture must not end the session
                 logger.warning("Recognition failed (%s)", type(error).__name__, exc_info=True)

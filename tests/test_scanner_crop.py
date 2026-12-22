@@ -94,7 +94,7 @@ def test_the_card_on_the_table_is_not_touched(old):
 
 def test_unknown_cards_and_unusable_pictures_are_errors(old):
     session, _, crops = old
-    with pytest.raises(KeyError):
+    with pytest.raises(ValueError):
         match_crop(session, crops[10000001], 999)
     with pytest.raises(ValueError):
         match_crop(session, np.zeros((20, 20), np.uint8), 10000001)
