@@ -7,6 +7,7 @@ their own, with their day and the money that came back.
 
 from __future__ import annotations
 
+from datetime import date as date_type, timedelta
 from typing import Any, Dict, List, Literal, Optional
 
 from pydantic import BaseModel, ConfigDict, Field
@@ -68,3 +69,8 @@ def later_entry(ledger: LedgerService, tx: Transaction, day: str, note: str) -> 
 def tip_note(kind: str, note: str) -> str:
     """How another cost of the whole order is called."""
     return " - ".join(part for part in ("Tip" if kind == "tip" else "", note) if part)[:500]
+
+
+def is_to_come(day: str) -> bool:
+    """A day that is over nowhere: the server may still have yesterday where the person has today."""
+    return day > (date_type.today() + timedelta(days=1)).isoformat()

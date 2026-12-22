@@ -103,6 +103,8 @@ def test_what_does_not_add_up_waits(draft, api):  # noqa: F811
     row(api, draft, 1, 422, sent="changed", reset=True)
     amounts(api, draft, {"kind": "refund", "amount": "-1"}, status=422)
     amounts(api, draft, {"kind": "tip", "amount": "0"}, status=422)
+    amounts(api, draft, {"kind": "tip", "amount": "1", "date": "2090-01-01"}, status=422)
+    row(api, draft, 1, 422, refunded="1", refunded_on="2090-01-01")
     assert "More money" in amounts(api, draft, {"kind": "refund", "amount": "20"})["block_reason"]
     assert "before the day" in amounts(api, draft, {"kind": "tip", "amount": "1", "date": "2026-11-01"})["block_reason"]
     ok(api("POST", f"/imports/{draft}/rows", {"kind": "accessory", "name": "Sleeves"}), 201)
@@ -127,3 +129,14 @@ def test_another_currency_uses_the_rate_of_each_day(imports, draft, api):  # noq
     assert (preview["currency"], preview["total"], preview["refunded"]) == ("USD", "10.75", "3.00")
     backs = [one["fx_rate"] for one in ok(api("GET", "/ledger/transactions", scope="read"))["transactions"] if one["type"] == "adjust"]
     assert len(backs) == 2 and None not in backs
+
+
+@pytest.mark.parametrize("postage, amount, left_out, paid", [("0", {"kind": "tip", "amount": "5"}, 1, "7.10"), ("1.25", {"kind": "tip", "amount": "5"}, 1, "7.41"),
+                                                             ("1.25", {"kind": "other", "amount": "-1"}, 2, "6.34")])
+def test_a_row_left_out_takes_its_postage_with_it_and_no_tip(imports, draft, api, postage, amount, left_out, paid):  # noqa: F811
+    ok(api("PATCH", f"/imports/{draft}", {"order": {"shipping": postage, "fees": "0"}}))
+    row(api, draft, left_out, exclude=True)
+    money = amounts(api, draft, amount)["money"]
+    entry = detail(api, commit(api, draft))
+    assert entry["known"] == paid == f"{float(money['total']) - float(money['left_out']):.2f}"
+    assert entry["original_total"] == f"{float(paid) - float(amount['amount']):.2f}" and float(entry["postage"]) >= 0 and entry["fees"] == "0.00"

@@ -247,3 +247,22 @@ def test_an_agent_reads_the_message_and_changes_the_order(evening):  # noqa: F81
         assert (await use("purchases_change", **wish))["total_before"] == "9.75"
 
     evening.play(story)
+
+
+def test_something_that_came_before_the_rest_goes_where_the_rest_will(service, imports, api, monkeypatch):  # noqa: F811
+    monkeypatch.setattr(common, "persistence_manager", lambda: imports.store)
+    order = save(imports, read(imports, ORDER, record_purchase=True, collection="main.json", default_storage="New", arrived=False))
+    assert KNIGHT not in stacks(imports)
+    change(api, {"do": "add", "to": {"name": "Test Mage", "code": "TDE-EN002", "rarity": "Ultra Rare"}, "price": "0", "arrived": True})
+    assert detail(api, order)["on_the_way"] == 4
+    assert [count for (code, *_, place), (count, _) in stacks(imports).items() if (code, place) == ("TDE-EN002", "New")] == [1]
+
+
+@pytest.mark.parametrize("wrong", [{"do": "remove", "line": "TLK-EN004", "quantity": 1, "refund": "50"}, {"do": "tip", "amount": "1", "date": "2090-01-01"}])
+def test_more_than_was_paid_and_days_to_come_are_refused(order, api, wrong):  # noqa: F811
+    look(api, wrong, status=422)
+
+
+def test_all_of_it_can_come_back_but_not_more(order, api):  # noqa: F811
+    assert look(api, {"do": "remove", "line": "TLK-EN004", "refund": "3.35"}, {"do": "remove", "line": "TDE-EN001", "refund": "6.40"})["paid"] == "0.00"
+    look(api, {"do": "remove", "line": "TLK-EN004", "refund": "3.35"}, {"do": "remove", "line": "TDE-EN001", "refund": "6.41"}, status=422)

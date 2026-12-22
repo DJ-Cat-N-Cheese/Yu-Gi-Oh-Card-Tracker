@@ -26,7 +26,7 @@ from src.core.models import Collection, CollectionEntry, Deck, StorageDefinition
 from src.core.stack_cost import Cost, add_copies, take_copies
 from src.core.vocabulary import LANGUAGES
 from src.services import operations as combined
-from src.services.changed_orders import Changed, OrderChanges, later_entry, money_back, money_back_for_all, tip_note
+from src.services.changed_orders import Changed, OrderChanges, is_to_come, later_entry, money_back, money_back_for_all, tip_note
 from src.services.collection_editor import CollectionEditor, remove_entry
 from src.services.deck_summary import Catalog
 from src.services.import_drafts.model import Printing, Row
@@ -343,6 +343,11 @@ class _Work:
         self.placed = self._placed()
         self.links: Dict[str, Optional[Tuple[str, Optional[str]]]] = {}  # changed line -> file and storage of its copies; None: in no collection
         self.files = sorted({file for places in self.placed.values() for file, *_ in places} | {c.collection for c in changes if c.collection})
+        usual = self._usual()
+        if usual and usual[0] not in self.files and any(  # the order waits for a collection that nothing of it has reached yet
+                (c.do == "add" and c.arrived and not c.collection) or (c.do in ("change", "replace") and any(line.item.kind != "card" for line in self.tx.lines))
+                for c in changes):
+            self.files = sorted([*self.files, usual[0]])
 
     # ------------------------------------------------------------------ asking
     def ask(self, number: int, what: str, words: str, choices: List[Choice]) -> str:
@@ -380,6 +385,8 @@ class _Work:
         day = (change.date or date_type.today()).isoformat()
         if day < self.tx.date:
             raise ValueError(f"{day} is before the order ({self.tx.date})")
+        if is_to_come(day):
+            raise ValueError(f"{day} has not come yet")
         if change.do == "add":
             self._add(number, change, day, step)
         elif change.do in ("tip", "refund", "other"):
@@ -412,6 +419,8 @@ class _Work:
         foreign = any(one.type == "adjust" and one.currency != tx.currency and any(s.lot in lots for line in one.lines if line.amount for s in line.sources)
                       for one in self.draft.transactions().values())
         out.refunded = None if foreign else sum(line.amount or 0 for line in rows)
+        if out.total is not None and out.refunded is not None and out.refunded > out.total:
+            raise ValueError(f"{self._eur(out.refunded)} would have come back, but the order cost {self._eur(out.total)}")
         self._record(stated)
         self.draft.put(ORDER_CHANGES, self.entry.id, self.changes)
         self.draft.book()  # raises if it does not add up
@@ -493,6 +502,10 @@ class _Work:
         lot = self.draft.book().lots[f"{self.tx.id}:{line.id}"]
         here = count - min(count, lot.expected)
         back = None if change.refund is None else parse_amount(change.refund, self.tx.currency)
+        cost = None if line.amount is None else portion(line.amount, line.quantity, line.quantity - count, line.quantity)
+        most = None if cost is None else cost + sum(max(0, extra.amount) for extra in self.tx.extras)
+        if back and most is not None and back > most:
+            raise ValueError(f"{shown_label(line.item)}: {self._eur(back)} came back, but it cost {self._eur(cost)}, or {self._eur(most)} with all postage and other costs")
         self._adjust([LineInput(item=line.item, quantity=count, reason="not_sent", amount=self._text(back or None), sources=[Source(lot=lot.id, quantity=count)])],
                      day, change.note or "Not available")
         step.words.append(f"{shown_label(line.item)}: {_copies(count)} not sent. " + (

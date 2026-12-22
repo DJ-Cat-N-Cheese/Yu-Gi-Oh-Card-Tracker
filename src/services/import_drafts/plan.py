@@ -516,11 +516,11 @@ def _money(draft: Draft, rows: List[RowPlan]) -> Money:
     out.extras, out.others = order.shipping + order.fees, order.other_costs
     amounts = [p.row.line_amount for p in priced]
     if priced and not out.unknown_price_rows and not foreign:  # the ledger spreads them only once every price is known
-        shared = out.extras + out.others
-        _share(shared, priced)
+        # Tips and other amounts are about what is kept. A row left out takes only its part of the postage and fees with it.
+        _share(out.extras, priced)
         kept, gone = [p for p in priced if not p.row.excluded], [p for p in priced if p.row.excluded]
-        if kept and gone:  # the ledger will not see the rows left out: spread the rest as it will do
-            _share(shared - sum(p.extras for p in gone), kept)
+        if kept and (gone or out.others):  # the ledger will not see the rows left out: spread the rest as it will do
+            _share(out.extras + out.others - sum(p.extras for p in gone), kept)
     for plan in priced:
         row = plan.row
         if row.lost and row.quantity:

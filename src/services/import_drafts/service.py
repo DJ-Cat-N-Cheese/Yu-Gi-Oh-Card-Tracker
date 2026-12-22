@@ -31,6 +31,7 @@ from src.core.constants import CARD_CONDITIONS
 from src.core.file_locks import lock_for
 from src.core.models import Collection
 from src.core.persistence import PersistenceManager, persistence, sanitize_collection_filename
+from src.services.changed_orders import is_to_come
 from src.services.exchange_rates import exchange_rates, is_close
 from src.services.import_drafts import prices_paid
 from src.services.import_drafts.commit import change_collection, included, ledger_change, saved_rows, summary
@@ -680,6 +681,8 @@ class ImportDraftService:
                 minor = parse_amount(one.amount, order.currency, allow_negative=one.kind == "other")
                 if minor == 0 or (minor < 0 and one.kind != "other"):
                     raise ValueError(f"{one.kind}: enter an amount above 0")
+                if one.date and is_to_come(one.date.isoformat()):
+                    raise ValueError(f"{one.date} has not come yet")
                 order.amounts.append(OrderAmount(kind=one.kind, amount=minor, date=one.date and one.date.isoformat(), note=one.note.strip()))
         for name in ("shipping", "fees"):
             if name in given:
@@ -848,6 +851,8 @@ class ImportDraftService:
             row.note, row.refunded_on = "", None
         if data.note is not None:
             row.note = data.note.strip()
+        if data.refunded_on and is_to_come(data.refunded_on.isoformat()):
+            raise ValueError(f"{data.refunded_on} has not come yet")
         if "refunded_on" in given:
             row.refunded_on = data.refunded_on and data.refunded_on.isoformat()
         values: Dict[str, Any] = {}
