@@ -69,7 +69,7 @@ class OrderInput(_Input):
     seller: Optional[str] = Field(None, max_length=200)
     date: Optional[date_type] = None
     currency: Optional[str] = Field(None, pattern=r"^[A-Z]{3}$")
-    fx_rate: Optional[Amount] = Field(None, description="EUR for one unit of the currency on that day")
+    fx_rate: Optional[Amount] = Field(None, description="EUR for one unit of the currency. null: the rate of the order's day is used")
     rates: Optional[Dict[str, Optional[Amount]]] = Field(None, max_length=20, description="The same for each currency among the prices, "
                                                          "e.g. {\"USD\": \"0.92\"}; null: not known. Currencies left out stay as they are")
     shipping: Optional[Amount] = None

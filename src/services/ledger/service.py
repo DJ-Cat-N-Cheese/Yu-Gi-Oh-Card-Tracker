@@ -23,6 +23,7 @@ from pydantic import BaseModel, BeforeValidator, ConfigDict, Field, ValidationEr
 from src.core.actor_context import get_current_actor
 from src.core.audit import audit
 from src.core.work_done import note_replayed
+from src.services.exchange_rates import Rate, exchange_rates, is_close
 from src.services.ledger.book import Book, LedgerError, Lot, build_book, update_book
 from src.services.ledger.journal import Fault, Journal, JournalFault, Key, Operation
 from src.services.ledger.model import ADJUST_OUT, ESTIMATE, NEVER_ARRIVED, Extra, Hold, ItemRef, Line, Pull, Source, Transaction
@@ -102,7 +103,8 @@ class TransactionInput(_Input):
     type: Literal["buy", "sell", "expense", "adjust"]
     date: str = Field(description="YYYY-MM-DD")
     currency: str = Field("EUR", pattern=r"^[A-Z]{3}$")
-    fx_rate: Optional[Amount] = Field(None, description="EUR for one unit of the currency on that day")
+    fx_rate: Optional[Amount] = Field(None, description="EUR for one unit of the currency. Leave it out: the rate of that day is "
+                                                           "filled in (European Central Bank, or the one entered by hand)")
     lines: List[LineInput] = Field(min_length=1, max_length=5000)
     extras: List[ExtraInput] = Field(default_factory=list, max_length=50)
     platform: str = Field("", max_length=60)
@@ -122,6 +124,7 @@ class Outcome:
         return list(self.result.get("warnings") or [])
 
 
+FindRate = Callable[[str, str], Optional[Rate]]
 Complete = Callable[[TransactionInput, "Draft"], TransactionInput]
 
 
@@ -212,8 +215,10 @@ class Draft:
 
 
 class LedgerService:
-    def __init__(self, path: str = LEDGER_PATH) -> None:
+    def __init__(self, path: str = LEDGER_PATH, rates: Optional[FindRate] = None) -> None:
+        """``rates``: finds the exchange rate of a currency and day, for entries that name none."""
         self.journal = Journal(path)
+        self.rates = rates or (lambda currency, day: None)
         self._listeners: List[Callable[[Operation], None]] = []
         self._guards: List[Callable[[Draft], None]] = []
         self._clear_cache()
@@ -582,7 +587,7 @@ class LedgerService:
         tx = Transaction(
             id=old.id if old else new_id("tx-"), seq=old.seq if old else 0, revision=old.revision if old else 1,
             type=data.type, date=data.date, currency=data.currency,
-            fx_rate=None if data.fx_rate is None or data.currency == BASE_CURRENCY else parse_rate(data.fx_rate),
+            **self._rate(data, old),
             lines=lines, platform=platform, reference=reference, counterparty=data.counterparty.strip(),
             note=data.note, next_line=next_line, created_at=old.created_at if old else "",
             extras=[Extra(kind=e.kind, note=e.note, amount=self._extra_amount(e, data)) for e in data.extras])
@@ -593,6 +598,20 @@ class LedgerService:
         self._allocate(draft, tx, data.lines, previous)
         self._warn_about_dates(draft, tx)
         return tx
+
+    def _rate(self, data: TransactionInput, old: Optional[Transaction]) -> Dict[str, Optional[str]]:
+        """The exchange rate and where it is from. A stored rate stays, unless another one is sent; only one from the list
+        follows a new date. Without a stored one it is that of the day."""
+        if data.currency == BASE_CURRENCY:
+            return {}
+        given = None if data.fx_rate is None else parse_rate(data.fx_rate)
+        kept = {"fx_rate": old.fx_rate, "fx_source": old.fx_source, "fx_day": old.fx_day} if old and old.fx_rate and old.currency == data.currency else None
+        if kept and (given == old.fx_rate or (given is None and (old.date == data.date or old.fx_source not in ("ecb", "hand")))):
+            return kept
+        listed = self.rates(data.currency, data.date)
+        if listed and (given is None or is_close(given, listed.eur)):
+            return {"fx_rate": listed.eur, "fx_source": listed.source, "fx_day": listed.day}
+        return {"fx_rate": given, "fx_source": "typed"} if given else kept or {}
 
     def _warn_about_dates(self, draft: Draft, tx: Transaction) -> None:
         """Copies can only leave after they came. Said, not refused: either date may be the wrong one."""
@@ -761,4 +780,4 @@ def _describe(data: TransactionInput) -> str:
     return f"{verb} {f'{first.quantity}x ' if first.item and first.quantity else ''}{name}{more}"
 
 
-ledger_service = LedgerService()
+ledger_service = LedgerService(rates=exchange_rates.find)

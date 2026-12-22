@@ -12261,6 +12261,509 @@
         }
       }
     },
+    "/api/v1/exchange-rates": {
+      "get": {
+        "tags": [
+          "money"
+        ],
+        "summary": "Get Rates",
+        "description": "Today's rates, those entered by hand, and how the daily download went.",
+        "operationId": "get_rates_api_v1_exchange_rates_get",
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "allow_incomplete",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "boolean",
+              "description": "If the ledger is damaged: answer with what comes before the damaged line. The header X-Ledger-Incomplete then names that line; figures are incomplete.",
+              "default": false,
+              "title": "Allow Incomplete"
+            },
+            "description": "If the ledger is damaged: answer with what comes before the damaged line. The header X-Ledger-Incomplete then names that line; figures are incomplete."
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RatesOut"
+                }
+              }
+            }
+          },
+          "4XX": {
+            "description": "The request was refused",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "5XX": {
+            "description": "The server failed",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/exchange-rates/{currency}": {
+      "get": {
+        "tags": [
+          "money"
+        ],
+        "summary": "Get Rate",
+        "description": "The rate of a day: that by hand, else that of the ECB, else the last one before.",
+        "operationId": "get_rate_api_v1_exchange_rates__currency__get",
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "currency",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "pattern": "^[A-Z]{3}$",
+              "description": "Not EUR",
+              "title": "Currency"
+            },
+            "description": "Not EUR"
+          },
+          {
+            "name": "date",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string",
+                  "format": "date"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Default: today",
+              "title": "Date"
+            },
+            "description": "Default: today"
+          },
+          {
+            "name": "allow_incomplete",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "boolean",
+              "description": "If the ledger is damaged: answer with what comes before the damaged line. The header X-Ledger-Incomplete then names that line; figures are incomplete.",
+              "default": false,
+              "title": "Allow Incomplete"
+            },
+            "description": "If the ledger is damaged: answer with what comes before the damaged line. The header X-Ledger-Incomplete then names that line; figures are incomplete."
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RateOfDay"
+                }
+              }
+            }
+          },
+          "4XX": {
+            "description": "The request was refused",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "5XX": {
+            "description": "The server failed",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/exchange-rates/{currency}/{day}": {
+      "put": {
+        "tags": [
+          "money"
+        ],
+        "summary": "Set Rate",
+        "description": "Enter or change the rate of a day by hand. It counts before that of the ECB. Saved purchases and sales do not change.",
+        "operationId": "set_rate_api_v1_exchange_rates__currency___day__put",
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "day",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "date",
+              "title": "Day"
+            }
+          },
+          {
+            "name": "currency",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "pattern": "^[A-Z]{3}$",
+              "description": "Not EUR",
+              "title": "Currency"
+            },
+            "description": "Not EUR"
+          },
+          {
+            "name": "allow_incomplete",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "boolean",
+              "description": "If the ledger is damaged: answer with what comes before the damaged line. The header X-Ledger-Incomplete then names that line; figures are incomplete.",
+              "default": false,
+              "title": "Allow Incomplete"
+            },
+            "description": "If the ledger is damaged: answer with what comes before the damaged line. The header X-Ledger-Incomplete then names that line; figures are incomplete."
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/RateInput"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RateSaved"
+                }
+              }
+            }
+          },
+          "4XX": {
+            "description": "The request was refused",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "5XX": {
+            "description": "The server failed",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          }
+        }
+      },
+      "delete": {
+        "tags": [
+          "money"
+        ],
+        "summary": "Remove Rate",
+        "description": "Take a rate by hand away; that of the ECB counts again.",
+        "operationId": "remove_rate_api_v1_exchange_rates__currency___day__delete",
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "day",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "date",
+              "title": "Day"
+            }
+          },
+          {
+            "name": "currency",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "pattern": "^[A-Z]{3}$",
+              "description": "Not EUR",
+              "title": "Currency"
+            },
+            "description": "Not EUR"
+          },
+          {
+            "name": "allow_incomplete",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "boolean",
+              "description": "If the ledger is damaged: answer with what comes before the damaged line. The header X-Ledger-Incomplete then names that line; figures are incomplete.",
+              "default": false,
+              "title": "Allow Incomplete"
+            },
+            "description": "If the ledger is damaged: answer with what comes before the damaged line. The header X-Ledger-Incomplete then names that line; figures are incomplete."
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RateSaved"
+                }
+              }
+            }
+          },
+          "4XX": {
+            "description": "The request was refused",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "5XX": {
+            "description": "The server failed",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/exchange-rates/{currency}/{day}/undo": {
+      "post": {
+        "tags": [
+          "money"
+        ],
+        "summary": "Undo Rate",
+        "description": "Take a change back, with the answer to it. 409 if the rate was changed since.",
+        "operationId": "undo_rate_api_v1_exchange_rates__currency___day__undo_post",
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "day",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "date",
+              "title": "Day"
+            }
+          },
+          {
+            "name": "currency",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "pattern": "^[A-Z]{3}$",
+              "description": "Not EUR",
+              "title": "Currency"
+            },
+            "description": "Not EUR"
+          },
+          {
+            "name": "allow_incomplete",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "boolean",
+              "description": "If the ledger is damaged: answer with what comes before the damaged line. The header X-Ledger-Incomplete then names that line; figures are incomplete.",
+              "default": false,
+              "title": "Allow Incomplete"
+            },
+            "description": "If the ledger is damaged: answer with what comes before the damaged line. The header X-Ledger-Incomplete then names that line; figures are incomplete."
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/RateStep"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RateSaved"
+                }
+              }
+            }
+          },
+          "4XX": {
+            "description": "The request was refused",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "5XX": {
+            "description": "The server failed",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/exchange-rates/{currency}/{day}/entries": {
+      "post": {
+        "tags": [
+          "money"
+        ],
+        "summary": "Apply Rate",
+        "description": "Give the purchases and sales of this day the rate that counts now, except those with a rate typed for them.",
+        "operationId": "apply_rate_api_v1_exchange_rates__currency___day__entries_post",
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "day",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "date",
+              "title": "Day"
+            }
+          },
+          {
+            "name": "currency",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "pattern": "^[A-Z]{3}$",
+              "description": "Not EUR",
+              "title": "Currency"
+            },
+            "description": "Not EUR"
+          },
+          {
+            "name": "allow_incomplete",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "boolean",
+              "description": "If the ledger is damaged: answer with what comes before the damaged line. The header X-Ledger-Incomplete then names that line; figures are incomplete.",
+              "default": false,
+              "title": "Allow Incomplete"
+            },
+            "description": "If the ledger is damaged: answer with what comes before the damaged line. The header X-Ledger-Incomplete then names that line; figures are incomplete."
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RateApplied"
+                }
+              }
+            }
+          },
+          "4XX": {
+            "description": "The request was refused",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "5XX": {
+            "description": "The server failed",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/v1/ledger/old-orders": {
       "get": {
         "tags": [
@@ -35257,6 +35760,35 @@
             ],
             "title": "Fx Rate"
           },
+          "fx_source": {
+            "anyOf": [
+              {
+                "type": "string",
+                "enum": [
+                  "ecb",
+                  "hand",
+                  "typed"
+                ]
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Fx Source",
+            "description": "Of the exchange rate: the list (ECB, or entered there by hand), or typed for this entry. null: not known"
+          },
+          "fx_day": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Fx Day",
+            "description": "Day of a rate from the list; it can be before the entry"
+          },
           "total_eur": {
             "anyOf": [
               {
@@ -35393,6 +35925,8 @@
           "note",
           "received_on",
           "fx_rate",
+          "fx_source",
+          "fx_day",
           "total_eur",
           "items",
           "postage",
@@ -35490,7 +36024,7 @@
               }
             ],
             "title": "Fx Rate",
-            "description": "EUR for one unit of the currency on that day"
+            "description": "EUR for one unit of the currency. Leave it out: the rate of that day is filled in (European Central Bank, or the one entered by hand)"
           },
           "lines": {
             "items": {
@@ -36642,6 +37176,42 @@
           "limit"
         ],
         "title": "GenesysPoints"
+      },
+      "HandRate": {
+        "properties": {
+          "currency": {
+            "type": "string",
+            "title": "Currency"
+          },
+          "day": {
+            "type": "string",
+            "title": "Day"
+          },
+          "per_eur": {
+            "type": "string",
+            "title": "Per Eur"
+          },
+          "ecb": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Ecb",
+            "description": "Of the same day"
+          }
+        },
+        "type": "object",
+        "required": [
+          "currency",
+          "day",
+          "per_eur",
+          "ecb"
+        ],
+        "title": "HandRate"
       },
       "HandTraps": {
         "properties": {
@@ -41634,7 +42204,7 @@
               }
             ],
             "title": "Fx Rate",
-            "description": "EUR for one unit of the currency on that day"
+            "description": "EUR for one unit of the currency. null: the rate of the order's day is used"
           },
           "rates": {
             "anyOf": [
@@ -41752,6 +42322,33 @@
             ],
             "title": "Fx Rate"
           },
+          "fx_source": {
+            "anyOf": [
+              {
+                "type": "string",
+                "enum": [
+                  "ecb",
+                  "hand",
+                  "typed"
+                ]
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Fx Source"
+          },
+          "fx_day": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Fx Day"
+          },
           "rates": {
             "additionalProperties": {
               "type": "string"
@@ -41838,6 +42435,8 @@
           "date",
           "currency",
           "fx_rate",
+          "fx_source",
+          "fx_day",
           "rates",
           "shipping",
           "fees",
@@ -44993,6 +45592,342 @@
         ],
         "title": "RarityTerm"
       },
+      "RateApplied": {
+        "properties": {
+          "entries": {
+            "type": "integer",
+            "title": "Entries"
+          },
+          "operation_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Operation Id",
+            "description": "For `POST /ledger/undo`; null: nothing had to change"
+          }
+        },
+        "type": "object",
+        "required": [
+          "entries",
+          "operation_id"
+        ],
+        "title": "RateApplied"
+      },
+      "RateInput": {
+        "properties": {
+          "per_eur": {
+            "type": "string",
+            "maxLength": 30,
+            "title": "Per Eur",
+            "description": "Units of the currency for 1 euro, such as 1.08"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "per_eur"
+        ],
+        "title": "RateInput"
+      },
+      "RateOfDay": {
+        "properties": {
+          "currency": {
+            "type": "string",
+            "title": "Currency"
+          },
+          "date": {
+            "type": "string",
+            "title": "Date"
+          },
+          "rate": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/RateOut"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "null: not known"
+          },
+          "ecb": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Ecb",
+            "description": "What the ECB published for exactly this day, per euro, also if one by hand counts"
+          },
+          "by_hand": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "By Hand",
+            "description": "The rate entered for exactly this day, per euro"
+          }
+        },
+        "type": "object",
+        "required": [
+          "currency",
+          "date",
+          "rate",
+          "ecb",
+          "by_hand"
+        ],
+        "title": "RateOfDay"
+      },
+      "RateOut": {
+        "properties": {
+          "currency": {
+            "type": "string",
+            "title": "Currency"
+          },
+          "day": {
+            "type": "string",
+            "title": "Day",
+            "description": "Of the rate. Before the day asked for on weekends and holidays, or if nothing newer could be fetched"
+          },
+          "per_eur": {
+            "type": "string",
+            "title": "Per Eur",
+            "description": "Units of the currency for 1 euro, as published"
+          },
+          "eur": {
+            "type": "string",
+            "title": "Eur",
+            "description": "Euro for one unit, as `fx_rate` takes it"
+          },
+          "source": {
+            "type": "string",
+            "enum": [
+              "ecb",
+              "hand"
+            ],
+            "title": "Source",
+            "description": "European Central Bank, or entered by hand"
+          }
+        },
+        "type": "object",
+        "required": [
+          "currency",
+          "day",
+          "per_eur",
+          "eur",
+          "source"
+        ],
+        "title": "RateOut"
+      },
+      "RateSaved": {
+        "properties": {
+          "was": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Was",
+            "description": "The rate by hand before; null: there was none"
+          },
+          "now": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Now"
+          },
+          "entries": {
+            "type": "integer",
+            "title": "Entries",
+            "description": "Purchases and sales of this day with another listed rate, or none. They keep it until `POST .../entries`"
+          },
+          "own": {
+            "type": "integer",
+            "title": "Own",
+            "description": "Those with a rate typed for them alone; it stays in any case"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "was",
+          "now",
+          "entries",
+          "own"
+        ],
+        "title": "RateSaved"
+      },
+      "RateStep": {
+        "properties": {
+          "was": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Was",
+            "description": "The rate by hand before; null: there was none"
+          },
+          "now": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Now"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "was",
+          "now"
+        ],
+        "title": "RateStep",
+        "description": "What a change did, and what takes it back."
+      },
+      "RatesOut": {
+        "properties": {
+          "today": {
+            "items": {
+              "$ref": "#/components/schemas/RateOut"
+            },
+            "type": "array",
+            "title": "Today",
+            "description": "Every currency with a rate today"
+          },
+          "used": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Used",
+            "description": "Currencies of the purchases and sales, the most frequent first"
+          },
+          "first_day": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "First Day"
+          },
+          "newest_day": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Newest Day",
+            "description": "Newest day of the ECB"
+          },
+          "complete": {
+            "type": "boolean",
+            "title": "Complete",
+            "description": "Every day since 1999 is here; before the first complete download only the last 90 days"
+          },
+          "checked_at": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Checked At"
+          },
+          "problem": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Problem",
+            "description": "Why the last download failed; the rates that are here stay in use"
+          },
+          "on": {
+            "type": "boolean",
+            "title": "On",
+            "description": "Rates are fetched daily"
+          },
+          "by_hand": {
+            "items": {
+              "$ref": "#/components/schemas/HandRate"
+            },
+            "type": "array",
+            "title": "By Hand",
+            "description": "Newest first"
+          },
+          "hand_problem": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Hand Problem",
+            "description": "The file with the rates by hand cannot be read; no rate is filled in meanwhile"
+          },
+          "without_rate": {
+            "type": "integer",
+            "title": "Without Rate",
+            "description": "Purchases and sales whose exchange rate is not known"
+          }
+        },
+        "type": "object",
+        "required": [
+          "today",
+          "used",
+          "first_day",
+          "newest_day",
+          "complete",
+          "checked_at",
+          "problem",
+          "on",
+          "by_hand",
+          "hand_problem",
+          "without_rate"
+        ],
+        "title": "RatesOut"
+      },
       "RealPicture": {
         "properties": {
           "set_code": {
@@ -45120,7 +46055,7 @@
               }
             ],
             "title": "Fx Rate",
-            "description": "EUR for one unit of the currency on that day"
+            "description": "EUR for one unit of the currency. Leave it out: the rate of that day is filled in (European Central Bank, or the one entered by hand)"
           },
           "lines": {
             "items": {
@@ -55060,7 +55995,7 @@
               }
             ],
             "title": "Fx Rate",
-            "description": "EUR for one unit of the currency on that day"
+            "description": "EUR for one unit of the currency. Leave it out: the rate of that day is filled in (European Central Bank, or the one entered by hand)"
           },
           "lines": {
             "items": {
@@ -55176,6 +56111,33 @@
             ],
             "title": "Fx Rate"
           },
+          "fx_source": {
+            "anyOf": [
+              {
+                "type": "string",
+                "enum": [
+                  "ecb",
+                  "hand",
+                  "typed"
+                ]
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Fx Source"
+          },
+          "fx_day": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Fx Day"
+          },
           "lines": {
             "items": {
               "$ref": "#/components/schemas/LineOut"
@@ -55249,6 +56211,8 @@
           "date",
           "currency",
           "fx_rate",
+          "fx_source",
+          "fx_day",
           "lines",
           "extras",
           "total",

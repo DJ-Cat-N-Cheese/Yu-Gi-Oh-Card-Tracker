@@ -8,7 +8,7 @@ from __future__ import annotations
 from datetime import date as date_type
 from typing import Any, Dict, List, Literal, Optional
 
-from pydantic import BaseModel, ConfigDict, Field, field_validator
+from pydantic import BaseModel, ConfigDict, Field, SerializerFunctionWrapHandler, field_validator, model_serializer
 
 TransactionType = Literal["buy", "sell", "open", "expense", "adjust"]
 # What an ``adjust`` line does: copies come in, copies go out, or only money comes back.
@@ -132,6 +132,9 @@ class Transaction(_Record):
     date: str
     currency: str = Field("EUR", pattern=r"^[A-Z]{3}$")
     fx_rate: Optional[str] = None  # base units for one unit of ``currency`` on that day
+    # Where the rate is from: the list of rates (ECB, or entered there by hand) or typed for this entry. None: an older entry.
+    fx_source: Optional[Literal["ecb", "hand", "typed"]] = None
+    fx_day: Optional[str] = None  # day of a rate from the list
     lines: List[Line] = Field(min_length=1, max_length=5000)
     extras: List[Extra] = Field(default_factory=list)
     platform: str = Field("", max_length=60)
@@ -142,6 +145,11 @@ class Transaction(_Record):
     next_line: int = 1
     created_at: str = ""
     updated_at: str = ""
+
+    @model_serializer(mode="wrap")
+    def _short(self, write: SerializerFunctionWrapHandler) -> Dict[str, Any]:
+        """Entries without these details look as before, for the comparison with what is stored."""
+        return {name: value for name, value in write(self).items() if value is not None or name not in ("fx_source", "fx_day")}
 
     @property
     def finished_before_opening(self) -> bool:

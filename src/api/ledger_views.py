@@ -118,6 +118,8 @@ class TransactionOut(BaseModel):
     date: str
     currency: str
     fx_rate: Optional[str]
+    fx_source: Optional[Literal["ecb", "hand", "typed"]]
+    fx_day: Optional[str]
     lines: List[LineOut]
     extras: List[ExtraOut]
     total: Optional[str]
@@ -146,7 +148,7 @@ class TransactionOut(BaseModel):
                 sources=[SourceOut(lot=s.lot, quantity=s.quantity) for s in line.sources], label="" if line.item and only_number(line.label.strip(), line.item) else line.label,
                 link=line.link, expected=line.expected))
         return cls(id=tx.id, revision=tx.revision, type=tx.type, date=tx.date, currency=tx.currency,
-                   fx_rate=tx.fx_rate, lines=lines,
+                   fx_rate=tx.fx_rate, fx_source=tx.fx_source, fx_day=tx.fx_day, lines=lines,
                    extras=[ExtraOut(kind=e.kind, amount=money(e.amount), note=e.note) for e in tx.extras],
                    lines_without_price=amounts.count(None),
                    extras_not_spread=tx.type == "buy" and None in amounts and bool(extras),

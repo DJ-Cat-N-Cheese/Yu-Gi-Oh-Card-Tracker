@@ -62,6 +62,13 @@ def _catalog() -> Any:
     return ygo_service
 
 
+def _fill_rates() -> int:
+    from src.services import order_rates
+    from src.services.ledger.service import ledger_service
+
+    return order_rates.fill_missing(ledger_service)
+
+
 source_client = SourceClient()
 price_archive = PriceArchive()
 price_book = PriceBook(price_archive, source_client.store, _history)
@@ -73,5 +80,5 @@ persistence.back_listeners.append(collection_totals.reopen)
 value_job = ValueJob(price_book, collection_totals, _catalog)
 catalog_updates = CatalogUpdates(source_client)
 price_thinning = PriceThinning(price_book.series)
-update_scheduler = UpdateScheduler([*PriceCollection(source_client, price_archive).jobs(),
+update_scheduler = UpdateScheduler([*PriceCollection(source_client, price_archive, _fill_rates).jobs(),
                                     *MarketProducts(source_client).jobs(), *catalog_updates.jobs(), *banlist_service.jobs(), *value_job.jobs(), *price_thinning.jobs()], listener=_tell_jobs)
