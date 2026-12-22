@@ -34,7 +34,7 @@ import { NotSavedNote } from "../../ui/NotSavedNote";
 import { Note } from "../../ui/Note";
 import { Empty, Page } from "../../ui/Page";
 import { PartsSaved } from "../../ui/PartsSaved";
-import { say } from "../../ui/say";
+import { closeMessage, say } from "../../ui/say";
 import { signed } from "../../ui/Stepper";
 import { reloadPage } from "../../ui/reloadPage";
 import { RightClick } from "../../ui/RightClick";
@@ -66,6 +66,7 @@ export function Component() {
   /** Copies of several kinds: which one goes is asked, for this printing. */
   const [asked, setAsked] = useState<number>();
   const chosen = useRef(new Map<string, Kind>());
+  const none = useRef(0);
   const file = open.file ?? "";
   useOtherCollection(open.file, () => {
     setWindow(undefined);
@@ -116,7 +117,10 @@ export function Component() {
     const source = sourceToTake(sources, chosen.current.get(idOfPrinting(library, printing)));
     if (source) takeFromSource(printing, source);
     else if (sources.length > 0) setAsked(printing);
-    else say("None in this collection", { brief: true });
+    else {
+      closeMessage(none.current); // many quick presses say it once
+      none.current = say("None in this collection", { brief: true });
+    }
   };
   const putBack = ({ was }: AddedLine) => {
     const card = library.cards.id.indexOf(was.kind.card_id);

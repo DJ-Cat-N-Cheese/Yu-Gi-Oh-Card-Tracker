@@ -430,6 +430,25 @@ test("the minus takes copies out, fast and never too many; the list shows them, 
   await expect.poll(async () => (await places(page, file)).filter((one) => one.endsWith("Blue - x1")).length).toBe(2);
 });
 
+test("quick presses on the minus after the last copy do not add one", async ({ page }) => {
+  const [copy] = await demoCopies(page, 1);
+  const file = await stored(page, "Last", [], [{ copy: { ...copy!, quantity: 2 }, storage: null }]);
+  await openSignedIn(page, `/add?q=${copy!.set_code}`);
+  const tile = tileOf(page, copy!.set_code);
+  const { x, y, width, height } = (await tile.getByRole("button", { name: /^Remove one / }).boundingBox())!;
+  for (let time = 0; time < 7; time++) {
+    await page.mouse.click(x + width / 2, y + height / 2);
+    await page.waitForTimeout(60);
+  }
+  await expect(toast(page, "None in this collection")).toHaveCount(1);
+  await expect.poll(() => places(page, file)).toEqual([]);
+  await page.waitForTimeout(500);
+  expect(await places(page, file)).toEqual([]);
+  await expect(tile.locator(".count")).toContainText("0");
+  await tile.locator(".tile-open").click();
+  await expect.poll(async () => (await places(page, file)).length).toBe(1);
+});
+
 test("several kinds of a card, none like the new copies: the app asks which one goes, once", async ({ page }) => {
   const [copy] = await demoCopies(page, 1);
   const file = await stored(page, "Which", [{ name: "Blue" }], [

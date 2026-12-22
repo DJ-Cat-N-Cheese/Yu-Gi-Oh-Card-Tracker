@@ -4,9 +4,11 @@ import { useEffect, useRef, useState } from "react";
 import { api, take } from "../../api/client";
 import { type CollectionChange, keyOf, takeChange, useCollectionChange } from "../../data/collectionChange";
 import { useBatches } from "../../data/batches";
+import { collectionKey } from "../../data/keys";
 import { savingEnded, savingStarted } from "../../data/lastUndo";
 import { entryOf, type Library } from "../../data/library";
 import { usePreferences, useRememberChoice, withStorage } from "../../data/preferences";
+import { reload } from "../../data/refresh";
 import { sayDone } from "../../data/undo";
 import { counted } from "../../ui/Figures";
 import { rememberAdded } from "./added";
@@ -118,7 +120,7 @@ export function useAddCopies(file: string) {
       sayDone(client, text, saved, came > 0 && went > 0 ? undefined : same);
       goOn();
     },
-    onNotSaved: ({ saved }, { additions }) => {
+    onNotSaved: ({ saved }, { file: filename, additions }) => {
       if (awaited.current) savingEnded(false);
       awaited.current = false;
       if (saved === "unknown") return; // what was pressed since waits until it is known
@@ -128,6 +130,7 @@ export function useAddCopies(file: string) {
       queue.current = [];
       close(some);
       free.current = true;
+      void reload(client, { queryKey: collectionKey(filename) }); // what is shown may be old: another device took the copy
     },
   });
   const { run } = change;
