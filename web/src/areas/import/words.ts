@@ -36,6 +36,13 @@ export const KINDS: Record<Kind, string> = {
 export const isOrder = ({ source }: Pick<Draft, "source">): boolean => source.kind === "cardmarket_order" || source.kind === "shop_order";
 export const titleOf = ({ source: { kind, filename } }: Pick<Draft, "source">): string => (kind === "cardmarket_order" || kind === "shop_order" ? KINDS[kind] : filename || "Pasted text");
 
+const STEPS = { ordered: "Ordered", paid: "Paid", sent: "Sent", arrived: "Arrived" } as const;
+/** What a document says about the way of an order. */
+export function stepWords(moments: Partial<Record<string, string | null>>): (readonly [string, string])[] {
+  return Object.entries(STEPS).flatMap(([step, label]) => (moments[step] ? [[label, `${longDate(moments[step])}${moments[step].includes("T") ? `, ${moments[step].slice(11, 16)}` : ""}`] as const] : []));
+}
+export const AGAIN = "This order was saved before.";
+
 /** `price` in the main unit, as text from the server. */
 export const amount = (price: string, currency: string): string => money(Number(price), currency);
 
@@ -61,7 +68,7 @@ export function savedWords(saves: Saves, mode: Draft["options"]["mode"] = "add")
 }
 
 /** The page asks about these in a place of their own, so the server's sentence is not repeated. */
-export const askedElsewhere = (reason: string): boolean => reason.endsWith(" is already recorded.") || reason.startsWith("Say in which currency") || / (is|are) in [A-Z]{3}.*Enter the rate/.test(reason);
+export const askedElsewhere = (reason: string): boolean => reason.endsWith(" is already recorded.") || reason.startsWith(AGAIN) || reason.startsWith("Say in which currency") || / (is|are) in [A-Z]{3}.*Enter the rate/.test(reason);
 
 /** Parts of a long list. Only those with rows are offered. */
 export const PARTS = ["new", "more", "changed", "decide", "unread", "same", "left", "check", "saved"] as const;

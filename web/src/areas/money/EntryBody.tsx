@@ -18,6 +18,7 @@ import { documentAddress, type EntryDetail, type EntryLine, entryQuery, GONE, is
 import { EntryForm } from "./EntryForm";
 import { MoneyNotSaved } from "./MoneyNotSaved";
 import { Arrived, Remove, Report } from "./Questions";
+import { Steps } from "./Steps";
 import { useEntryPicture } from "./useEntryPicture";
 import { amount, copies, dayWords, isZero, lineWords, lookOf, number, REASONS, signed, some } from "./words";
 
@@ -59,6 +60,7 @@ function Shown({ entry, gone, onGone, onForm }: { entry: EntryDetail; gone: bool
       {entry.taken_out > 0 && <p className="small">{copies(entry.taken_out)} arrived and {entry.taken_out === 1 ? "was" : "were"} taken out of the collection again. The order still counts {entry.taken_out === 1 ? "it" : "them"} as received.</p>}
       {lines.length > 0 && <div className="money-lines"><List label="Items">{shown.map((line) => <LineRow key={line.id} line={line} entry={entry} />)}</List></div>}
       {shown.length < lines.length && <div className="money-flush"><Button look="quiet" small onClick={() => setAll(true)}>{some(lines.length - shown.length, "more line")}</Button></div>}
+      <Steps entry={entry} />
       <div className="money-foot">
         <Facts entry={entry} />
         <div className="money-buttons">
@@ -171,13 +173,14 @@ function Facts({ entry }: { entry: EntryDetail }) {
     currency !== "EUR" && entry.fx_rate !== null && show("In euro", amount(entry.total_eur)),
     (isSale || (type === "adjust" && entry.cost !== null && !isZero(entry.cost))) && show("Cost of the cards", amount(entry.cost)),
     (isSale || (type === "adjust" && entry.cost !== null && !isZero(entry.cost))) && show("Result", signed(entry.result), lookOf(entry.result)),
-    entry.received_on !== null && show("Received", dayWords(entry.received_on)),
+    type !== "buy" && entry.received_on !== null && show("Received", dayWords(entry.received_on)),
     show("Order", entry.reference),
     type === "buy" && entry.collections.length > 0 && show("Into", entry.collections.map(collectionName).join(", ")),
   ].filter((one) => one !== undefined && one !== false && one !== null);
   return (
     <dl className="money-facts">
       {facts.map(({ label, value, look }) => <div key={label}><dt>{label}</dt><dd className={look}>{value}</dd></div>)}
+      {entry.seller_id && <div><dt>Seller</dt><dd><Link to={`/money/purchases?seller=${encodeURIComponent(entry.seller_id)}`}>{entry.counterparty}</Link></dd></div>}
       {origin && <div><dt className="sr">Purchase</dt><dd><Link to={`/money/purchases/${origin}`}>The purchase</Link></dd></div>}
     </dl>
   );

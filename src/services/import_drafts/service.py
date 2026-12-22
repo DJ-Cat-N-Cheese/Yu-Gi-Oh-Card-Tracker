@@ -93,6 +93,8 @@ class OptionsInput(_Input):
     overwrite_prices: Optional[bool] = None
     record_purchase: Optional[bool] = Field(None, description="Also record a purchase in the ledger")
     without_prices: Optional[bool] = Field(None, description="Save although prices without an exchange rate stay empty")
+    again: Optional[bool] = Field(None, description="Only for an order that was saved before, and only if somebody really got its cards twice: add them "
+                                  "a second time. Its costs are never recorded twice")
     arrived: Optional[bool] = Field(None, description="False: still on its way; copies count as expected until confirmed")
 
 
@@ -384,6 +386,8 @@ class ImportDraftService:
             path = os.path.join(self.store.data_dir, name)
             signature = (path, *_signature(path)) if os.path.exists(path) else (path,)
         owned, unread = (), None
+        saved_before = draft.kind in ORDERS and any(
+            head.sha256 == draft.sha256 and head.id != draft.id and head.operation_id for head in self.list() if draft.sha256)
         if draft.options.mode == "prices_only" and draft.options.record_purchase:
             try:
                 owned = self._owned()
@@ -393,7 +397,7 @@ class ImportDraftService:
             book = self.ledger.book()
             products = self.ledger.records("product", SealedProduct)
             key = (draft.revision, draft.updated_at, signature, self.ledger.path, len(self.ledger.journal.operations),
-                   self._duplicate(draft), len(draft.warnings), owned, unread, exchange_rates.version(), date_type.today())
+                   self._duplicate(draft), len(draft.warnings), owned, unread, saved_before, exchange_rates.version(), date_type.today())
             known = self._plans.get(draft.id)
             if known is not None and known[0] == key:
                 return known[1]
@@ -406,7 +410,7 @@ class ImportDraftService:
             for lot in book.lots.values() if owned else ():
                 if lot.item.kind == "card" and lot.on_hand > 0:
                     bought[lot.item.key] = bought.get(lot.item.key, 0) + lot.on_hand
-        state = State(products=products, sealed_stock=stock, duplicate_of=key[5], new_dates=self._new_dates(draft, key[5]), owned=dict(owned), bought=bought, collection_problem=unread)
+        state = State(products=products, sealed_stock=stock, duplicate_of=key[5], saved_before=saved_before, new_dates=self._new_dates(draft, key[5]), owned=dict(owned), bought=bought, collection_problem=unread)
         if name:
             try:
                 if self._collection is None or self._collection[0] != signature:
@@ -660,7 +664,7 @@ class ImportDraftService:
 
     def _set_options(self, draft: Draft, data: OptionsInput) -> None:
         values = {name: getattr(data, name) for name in data.model_fields_set}
-        for name in ("mode", "missing_storages", "storage_map", "overwrite_prices", "record_purchase", "without_prices", "arrived"):
+        for name in ("mode", "missing_storages", "storage_map", "overwrite_prices", "record_purchase", "without_prices", "again", "arrived"):
             if name in values and values[name] is None:
                 raise ValueError(f"{name} must have a value")
         if values.get("collection"):

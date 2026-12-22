@@ -53829,6 +53829,11 @@
             "title": "Without Prices",
             "default": false
           },
+          "again": {
+            "type": "boolean",
+            "title": "Again",
+            "default": false
+          },
           "arrived": {
             "type": "boolean",
             "title": "Arrived",
@@ -53956,6 +53961,18 @@
             ],
             "title": "Without Prices",
             "description": "Save although prices without an exchange rate stay empty"
+          },
+          "again": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Again",
+            "description": "Only for an order that was saved before, and only if somebody really got its cards twice: add them a second time. Its costs are never recorded twice"
           },
           "arrived": {
             "anyOf": [

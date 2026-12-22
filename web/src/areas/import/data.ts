@@ -192,6 +192,20 @@ export function useSaveImport(id: string, onDone: (left: number) => void) {
   });
 }
 
+/** The order is recorded already: only what this document newly says about its way. */
+export function useAddDates(id: string) {
+  const client = useQueryClient();
+  return useChange({
+    send: ({ revision, base }: Shown, once) => told(take(api.POST("/api/v1/imports/{import_id}/dates", { params: { path: { import_id: id } }, body: { revision, base }, headers: once }))),
+    refreshes: EVERYTHING,
+    onSaved: (saved) => {
+      focusNextPage();
+      if (saved) client.setQueryData(draftKey(id), saved.draft);
+      sayDone(client, "Dates added to the order", { undo_id: saved?.operation_id ?? null });
+    },
+  });
+}
+
 /** The save that a press on Undo was about. Sent again, it is still that one, also if another part was saved meanwhile. */
 const undoing = new Map<string, string>();
 const CHANGED = "This import was changed somewhere else. Look at it again.";

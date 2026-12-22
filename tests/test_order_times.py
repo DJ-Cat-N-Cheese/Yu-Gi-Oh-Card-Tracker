@@ -5,6 +5,7 @@ import os
 import pytest
 
 from src.services import order_times
+from src.services.import_drafts.service import DraftChange, OptionsInput
 from src.services.ledger.service import ConflictError
 from src.services.order_times import Moments, days_in_transit, days_until_sent, news
 from tests.ledger_helpers import world  # noqa: F401
@@ -168,3 +169,19 @@ def test_the_cards_of_a_parcel_wait_and_go_where_the_import_said(imports, servic
     assert undone.status_code == 200, undone.text
     back = api("GET", f"/money/entries/{entry}", scope="read").json()
     assert back["on_the_way"] == 3 and back["received_on"] is None and count() == there + 3
+
+
+def test_the_same_order_a_second_time_needs_a_clear_yes(imports):  # noqa: F811
+    first = save(imports, read(imports, SENT, collection="main.json", arrived=True))
+    there = sum(quantity for _, _, quantity, *_ in copies_in(imports))
+    for text in (SENT, SENT + "\n"):  # the very same file, and the same order in another one
+        view = read(imports, text, collection="main.json", arrived=True)
+        assert view.plan.duplicate_of == first.result["transaction_id"] and "already recorded" in view.plan.block_reason
+        alone = imports.change(view.draft.id, DraftChange(options=OptionsInput(record_purchase=False)))
+        assert alone.plan.block_reason == "This order was saved before. Its cards would be added a second time."
+        with pytest.raises(ConflictError):
+            save(imports, alone)
+    twice = imports.change(view.draft.id, DraftChange(options=OptionsInput(record_purchase=False, again=True)))
+    assert twice.plan.block_reason is None
+    save(imports, twice)
+    assert sum(quantity for _, _, quantity, *_ in copies_in(imports)) == there + 6

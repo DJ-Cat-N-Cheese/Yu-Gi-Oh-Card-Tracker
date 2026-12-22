@@ -17,6 +17,7 @@ export const ALSO: Record<string, string> = {
   "/playtest": "playtest board tabletop sandbox duel hand master rule",
   "/money": "profit loss ledger sales spend cost basis value",
   "/money/purchases": "purchases orders spend totals cost basis invoices shipping",
+  "/money/sellers": "shops vendors dealers from whom delivery days transit",
   "/history": "audit log changes undo who when before after changelog",
   "/updates": "refresh download pictures images prices card database sync cardmarket yugipedia",
   "/catalog": "edit card db db_editor local card database variants inspect",

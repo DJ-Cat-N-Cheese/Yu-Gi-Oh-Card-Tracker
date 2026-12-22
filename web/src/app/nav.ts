@@ -53,6 +53,7 @@ export const AREAS: Area[] = [
     pages: [
       { label: "Profit and loss", to: "/money", icon: "money" },
       { label: "Purchases", to: "/money/purchases", icon: "tag" },
+      { label: "Sellers", to: "/money/sellers", icon: "list" },
     ],
   },
   { label: "History", to: "/history", icon: "history", pages: [] },

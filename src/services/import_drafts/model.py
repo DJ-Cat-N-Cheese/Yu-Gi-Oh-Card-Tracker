@@ -147,6 +147,7 @@ class Options(_Stored):
     overwrite_prices: bool = False
     record_purchase: bool = False
     without_prices: bool = False  # the owner knows that prices without an exchange rate stay empty
+    again: bool = False  # an order that was saved before: its cards are added a second time all the same
     arrived: bool = True  # False: the order is still on its way; nothing goes into the collection yet
 
 

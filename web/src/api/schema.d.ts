@@ -15183,6 +15183,11 @@ export interface components {
              */
             without_prices: boolean;
             /**
+             * Again
+             * @default false
+             */
+            again: boolean;
+            /**
              * Arrived
              * @default true
              */
@@ -15220,6 +15225,11 @@ export interface components {
              * @description Save although prices without an exchange rate stay empty
              */
             without_prices?: boolean | null;
+            /**
+             * Again
+             * @description Only for an order that was saved before, and only if somebody really got its cards twice: add them a second time. Its costs are never recorded twice
+             */
+            again?: boolean | null;
             /**
              * Arrived
              * @description False: still on its way; copies count as expected until confirmed

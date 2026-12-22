@@ -4,6 +4,7 @@ import { api, take } from "../../api/client";
 import { ApiError, messageOf } from "../../api/errors";
 import type { components } from "../../api/schema";
 import { useChange } from "../../data/change";
+import { collectionName } from "../../data/openCollection";
 import { sayDone } from "../../data/undo";
 import { say } from "../../ui/say";
 import { copies, titleOf } from "./words";
@@ -33,17 +34,19 @@ export interface Filter {
   platform: string | null;
   from: string | null;
   to: string | null;
+  /** Id of `sellersQuery`. */
+  seller?: string | null;
   q: string;
 }
 
 const PAGE = 50;
 /** `limit` for a single look at the totals. */
-export const entriesQuery = ({ show, platform, from, to, q }: Filter, limit = PAGE) => infiniteQueryOptions({
-  queryKey: ["purchases", "entries", show, platform, from, to, q, limit],
+export const entriesQuery = ({ show, platform, from, to, seller = null, q }: Filter, limit = PAGE) => infiniteQueryOptions({
+  queryKey: ["purchases", "entries", show, platform, from, to, seller, q, limit],
   queryFn: ({ signal, pageParam }) => {
     const only = show === "not_received" || show === "unknown" ? show : undefined;
     const type = only || !show ? undefined : (show as Entry["type"]);
-    return take(api.GET("/api/v1/money/entries", { params: { query: { type, only, platform, from, to, q: q.trim() || undefined, limit, offset: pageParam } }, signal }));
+    return take(api.GET("/api/v1/money/entries", { params: { query: { type, only, platform, from, to, seller, q: q.trim() || undefined, limit, offset: pageParam } }, signal }));
   },
   initialPageParam: 0,
   getNextPageParam: ({ total }, pages) => {
@@ -51,6 +54,12 @@ export const entriesQuery = ({ show, platform, from, to, q }: Filter, limit = PA
     return there < total ? there : undefined;
   },
   placeholderData: keepPreviousData,
+});
+
+export type Seller = Schemas["SellerOut"];
+export const sellersQuery = queryOptions({
+  queryKey: ["purchases", "sellers"],
+  queryFn: ({ signal }) => take(api.GET("/api/v1/money/sellers", { signal })),
 });
 
 const entryKey = (id: string) => ["purchases", "entry", id] as const;
@@ -164,6 +173,22 @@ export function useRecord(onDone: () => void) {
   });
 }
 
+/** Two names are one seller, or are not; or a joined seller is taken apart again. */
+export function useSellers() {
+  const client = useQueryClient();
+  return useChange({
+    send: (step: { join: string[]; name: string } | { apart: string[] } | { separate: string }, once) => take(
+      "join" in step ? api.POST("/api/v1/money/sellers/join", { body: { sellers: step.join, name: step.name }, headers: once })
+        : "apart" in step ? api.POST("/api/v1/money/sellers/apart", { body: { sellers: step.apart }, headers: once })
+          : api.POST("/api/v1/money/sellers/{seller_id}/separate", { params: { path: { seller_id: step.separate } }, headers: once })),
+    refreshes: MONEY,
+    onSaved: (done, step) => {
+      if (done) client.setQueryData(sellersQuery.queryKey, done.sellers);
+      sayMoney(client, "join" in step ? `Joined as ${step.name}` : "apart" in step ? "They stay different sellers" : "Taken apart", done);
+    },
+  });
+}
+
 export function useCorrect(id: string, onDone: () => void) {
   const client = useQueryClient();
   return useChange({
@@ -181,13 +206,13 @@ export function useCorrect(id: string, onDone: () => void) {
 export function useArrived(entry: Entry, onDone: () => void) {
   const client = useQueryClient();
   return useChange({
-    send: ({ body, revision }: { body: { received_on: string; lines: Record<string, number> }; revision: number | null }, once) =>
+    send: ({ body, revision }: { body: { received_on: string; lines: Record<string, number>; collection: string | null }; revision: number | null }, once) =>
       ofEntry(take(api.POST("/api/v1/money/entries/{entry_id}/arrived", { params: { path: { entry_id: entry.id }, query: { revision } }, body, headers: once }))),
     refreshes: MONEY,
-    onSaved: (done, { body: { lines } }) => {
+    onSaved: (done, { body: { lines, collection } }) => {
       // At once: the next question, "Something went wrong", may be opened before the entry is loaded again.
       if (done) client.setQueryData(entryKey(entry.id), done.entry);
-      sayMoney(client, `${copies(Object.values(lines).reduce((sum, one) => sum + one, 0))} arrived`, done);
+      sayMoney(client, `${copies(Object.values(lines).reduce((sum, one) => sum + one, 0))} arrived${collection ? `, the cards are in ${collectionName(collection)}` : ""}`, done);
       onDone();
     },
   });
