@@ -71,10 +71,15 @@ class GoodCopy(_Answer):
     at: Optional[str] = Field(description="Of the last change in it")
     missing: int = Field(description="Changes in the history that are not in it")
     cards: int = Field(description="Cards with own changes")
+    lost: Optional[int] = Field(None, description="Changes in it that the file lacks, although the file can be read. A person decides. Null: the file cannot be read")
+
+
+class KeepSmaller(BaseModel):
+    lost: int = Field(description="`lost` of the good copy, as the person has seen it")
 
 
 class GoodCopyUsed(_Answer):
-    kept: str = Field(description="The damaged file, in data/db/")
+    kept: str = Field(description="The file that is not used any more, in data/db/")
     used_at: str
 
 

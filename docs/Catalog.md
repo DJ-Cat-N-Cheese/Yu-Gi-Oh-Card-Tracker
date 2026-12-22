@@ -331,8 +331,11 @@ delete the other variant first.
 Every save also writes `data/db/overlay.last-good.json`, and so does the first reading of a file that came another way
 (with a backup, or changed by hand), but only if nothing is missing in it that the copy has. If a save takes away or
 replaces something, the former copy stays as `overlay.last-good-<time>.json` (the last five). A file counts as damaged
-if it cannot be read, has a wrong type or an unknown key anywhere, is gone, or has none of the own changes of a
-language left that the copy has. Then loading uses the last good copy and the card catalog and
+if it cannot be read, has a wrong type or an unknown key anywhere, or is gone. If it can be read but lacks own changes
+that the copy has, that is a question: OpenYuGi says how many are missing, and you choose **Use the last good copy** or
+**Keep it as it is** (both with Undo). There is no question if OpenYuGi took them away itself: it notes the checksum of
+what it writes, here and in the history, so another device with the same folder and history knows it too. Until the file
+is repaired or you have decided, nothing can be saved in it, so the copy stays, and loading uses the last good copy and the card catalog and
 `GET /api/v1/db/overlay/summary` (`overlay_error`) report the problem; one entry that
 cannot be applied is skipped and logged. A **refresh is refused** (history entry
 `catalog` / `refresh_failed`, API `409`) until the file is fixed or restored, so local
@@ -343,7 +346,7 @@ The pages Updates and Card catalog then offer **Use the last good copy**, with i
 in the history that are not in it. `overlay.last-good.info.json` has the id of the last history entry that is in the
 copy; they are counted from there. The damaged file stays as `data/db/overlay.damaged-<time>.json`. Everything else that
 needs the file answers `409` with the code `own_changes_damaged` until then. API (admin):
-`POST /api/v1/db/overlay/last-good`, and `POST /api/v1/db/overlay/last-good/undo` with its answer, as long as no own
+`POST /api/v1/db/overlay/last-good`, `POST /api/v1/db/overlay/last-good/keep-file` with `{lost}` (the number that you saw), and `POST /api/v1/db/overlay/last-good/undo` with its answer, as long as no own
 change was made since.
 
 ## One-time migration

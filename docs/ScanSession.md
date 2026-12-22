@@ -11,7 +11,7 @@ Server side of the new scan and review pages. The older pages are described in `
 | `src/services/scan_printings.py` | The printings an unclear card can be |
 | `src/services/review_desk.py` | Questions and answers. A question is a card of the session in the state `needs_review` |
 | `src/services/scan_saving.py` | Saving through `operations`: collection, list and undo as one step. The scans of the cards go to `card_scans` afterwards |
-| `src/services/scanning.py` | The instances of this installation, and the switch `OLDER_PAGES_ARE_GONE` |
+| `src/services/scanning.py` | The instances of this installation |
 
 ## Life of a card
 `reading` (better pictures may follow) -> `ready` or `needs_review` -> `ready` (answered) -> `saved`, or `removed`.
