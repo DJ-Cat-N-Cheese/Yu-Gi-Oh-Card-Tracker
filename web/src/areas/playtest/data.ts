@@ -1,32 +1,14 @@
 import { queryOptions } from "@tanstack/react-query";
 
 import { api, take } from "../../api/client";
+import { deckId as idOf, type DeckName, deckName, deckPlace as deckRef, NO_FOLDER } from "../../data/deckNames";
 import type { Duel, Setup } from "./duel";
 
-export interface DeckName {
-  /** As in the address: `Tournament/2026/Blue-Eyes.ydk`, without the folder if it lies in none. */
-  id: string;
-  name: string;
-  folder: string | undefined;
-}
 type Ref = Setup["you"];
-const NO_FOLDER = "main";
-
-export const deckId = ({ folder = NO_FOLDER, filename }: Ref): string => (folder === NO_FOLDER ? filename : `${folder}/${filename}`);
-export function deckRef(id: string): Ref {
-  const at = id.lastIndexOf("/");
-  return { filename: id.slice(at + 1), folder: at < 0 ? NO_FOLDER : id.slice(0, at) };
-}
-export const deckTitle = (ref: Ref): string => ref.filename.replace(/\.ydk$/i, "");
-
-export const deckNamesQuery = queryOptions({
-  queryKey: ["decks", "names"],
-  queryFn: async ({ signal }): Promise<DeckName[]> => {
-    const decks = await take(api.GET("/api/v1/decks", { signal }));
-    return decks.map((deck) => ({ id: deckId(deck), name: deckTitle(deck), folder: deck.folder === NO_FOLDER ? undefined : deck.folder }))
-      .toSorted((a, b) => a.name.localeCompare(b.name, "en", { numeric: true }));
-  },
-});
+export { type DeckName, deckNamesQuery } from "../../data/deckNames";
+export { deckRef };
+export const deckId = ({ folder = NO_FOLDER, filename }: Ref): string => idOf({ folder, filename });
+export const deckTitle = (ref: Ref): string => deckName(ref.filename);
 
 export const duelsQuery = queryOptions({
   queryKey: ["decks", "duels"],

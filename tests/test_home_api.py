@@ -1,6 +1,5 @@
 """``GET /home``: what waits, what was spent, and a part that cannot be read is named instead of looking like nothing."""
 
-import json
 from datetime import date
 from types import SimpleNamespace as Fake
 
@@ -17,7 +16,7 @@ from tests.web_helpers import WEB, server  # noqa: F401
 @pytest.fixture
 def home(server, tmp_path, monkeypatch):  # noqa: F811
     """Everything it asks is empty, until a test says otherwise."""
-    monkeypatch.setattr(routes_home, "REVIEW_FILE", str(tmp_path / "review.json"))
+    monkeypatch.setattr(routes_home, "scanning", Fake(scan_session=Fake(counts=lambda: {"needs_review": 0})))
     monkeypatch.setattr(routes_home, "openings", Fake(opening_service=Fake(views=lambda running: [])))
     monkeypatch.setattr(routes_home, "drafts", Fake(import_draft_service=Fake(list=list)))
     monkeypatch.setattr(routes_home, "updates", Fake(update_scheduler=Fake(status=lambda: {"sources": []})))
@@ -30,7 +29,7 @@ def home(server, tmp_path, monkeypatch):  # noqa: F811
         assert answer.status_code == 200, answer.text
         return answer.json()
 
-    return Fake(ask=ask, review=tmp_path / "review.json", patch=lambda name, value: monkeypatch.setattr(routes_home, name, value))
+    return Fake(ask=ask, patch=lambda name, value: monkeypatch.setattr(routes_home, name, value))
 
 
 def test_nothing_waits(home):
@@ -39,7 +38,7 @@ def test_nothing_waits(home):
 
 
 def test_what_waits_and_what_was_spent(home, world):  # noqa: F811
-    home.review.write_text(json.dumps({"items": [{"status": "pending"}, {"status": "resolved"}, {}]}))
+    home.patch("scanning", Fake(scan_session=Fake(counts=lambda: {"needs_review": 2, "skipped": 5})))
     product = world.product(packs=24, cards=9)
     world.stock(product, 1)
     world.start(product)
@@ -62,12 +61,14 @@ def test_what_waits_and_what_was_spent(home, world):  # noqa: F811
     assert answer["money"] == {"orders": 3, "total": {"EUR": 20.5, "USD": 4.0}, "this_month": {"EUR": 10.0}}
 
 
-def test_a_damaged_part_is_named_left_as_it_is_and_hides_nothing_else(home):
-    home.review.write_text("{broken")
+def test_a_part_that_cannot_be_read_is_named_and_hides_nothing_else(home):
+    def broken():
+        raise OSError("not readable")
+
+    home.patch("scanning", Fake(scan_session=Fake(counts=broken)))
     answer = home.ask()
     assert answer["scans_to_check"] is None and answer["failed"] == ["scans_to_check"]
     assert answer["openings"] == [] and answer["money"]["orders"] == 0
-    assert home.review.read_text() == "{broken"
 
 
 def test_added_counts_new_copies_only(tmp_path):

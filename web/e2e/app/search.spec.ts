@@ -1,9 +1,9 @@
 import { expect, type Page } from "@playwright/test";
 
 import { test } from "../quiet";
-import { expectAccessible, isPhone, openSignedIn } from "./helpers";
+import { change, expectAccessible, isPhone, openSignedIn } from "./helpers";
 
-const NAME = "Find a card, set or page";
+const NAME = "Find a card, set, deck or page";
 async function openSearch(page: Page) {
   await page.locator(".top").getByRole("button", { name: /^(Search|Find a card)/ }).filter({ visible: true }).click();
   const field = page.getByRole("combobox", { name: NAME });
@@ -34,6 +34,37 @@ test("finds a card, a set and a page, and opens them", async ({ page }) => {
   await field.fill("purchases");
   await field.press("Enter");
   await expect(page).toHaveURL(/\/money\/purchases$/);
+});
+
+test("finds a deck by its name and its folder, with the keys and by hand", async ({ page }) => {
+  const folder = `Quick ${test.info().project.name} ${Date.now()}`;
+  await openSignedIn(page, "/");
+  await change(page, "POST", "/deck-folders", { path: folder, color: "#5e86dc", description: "" });
+  for (const name of ["Quillfeather Storm", "Second Quillfeather"]) await change(page, "POST", "/decks", { name, folder, main: [1001], extra: [], side: [] });
+  let field = await openSearch(page);
+  await field.fill(`${folder} quillf`);
+  const options = page.getByRole("option");
+  await expect(options).toHaveCount(2);
+  await expect(page.getByRole("group", { name: "Decks" })).toContainText(folder);
+  await expect(options.first()).toContainText("Quillfeather Storm");
+  await expectAccessible(page);
+  await field.press("ArrowDown");
+  await field.press("Enter");
+  await expect(page).toHaveURL(new RegExp(`/decks/${encodeURIComponent(folder)}/Second%20Quillfeather$`));
+  await expect(page.getByRole("dialog")).toBeHidden();
+  field = await openSearch(page);
+  await field.fill(`${folder} storm`);
+  await options.first().click();
+  await expect(page).toHaveURL(/\/Quillfeather%20Storm$/);
+});
+
+test("without the decks it says so, and the rest is found", async ({ page }) => {
+  await page.route("**/api/v1/decks", (route) => route.fulfill({ status: 500, json: { detail: "No." } }));
+  await openSignedIn(page, "/");
+  const field = await openSearch(page);
+  await field.fill("azure knight");
+  await expect(page.getByRole("option").first()).toContainText("Azure Knight");
+  await expect(page.getByText("The decks could not be loaded.")).toBeVisible();
 });
 
 test("finds a page by what it is for and by its older name", async ({ page }) => {

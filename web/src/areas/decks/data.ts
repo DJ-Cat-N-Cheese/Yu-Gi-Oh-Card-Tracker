@@ -3,6 +3,7 @@ import { keepPreviousData, type QueryClient, queryOptions } from "@tanstack/reac
 import { api, take } from "../../api/client";
 import { ApiError } from "../../api/errors";
 import type { components } from "../../api/schema";
+import { deckAddress, deckId, type DeckPlace, NO_FOLDER } from "../../data/deckNames";
 import { forgetUndo, setLastUndo } from "../../data/lastUndo";
 import { dayNumber, shortDate, today } from "../../data/money";
 import { refresh } from "../../data/refresh";
@@ -10,7 +11,9 @@ import { Tries } from "../../data/tries";
 import { sayTakenBack } from "../../data/undo";
 import { say } from "../../ui/say";
 import type { Cards } from "./deck";
-import { type DeckItem, NO_FOLDER } from "./deckList";
+import type { DeckItem } from "./deckList";
+
+export { deckAddress, deckId, deckName } from "../../data/deckNames";
 
 type Schemas = components["schemas"];
 export type Deck = Schemas["DeckPage"];
@@ -29,20 +32,9 @@ export interface CountFrom {
   storage: string | undefined;
 }
 
-export interface Place {
-  folder: string;
-  filename: string;
-}
-
-export const deckName = (filename: string): string => filename.replace(/\.ydk$/i, "");
+export type Place = DeckPlace;
 export const folderName = (folder: string): string => (folder === NO_FOLDER ? "No folder" : folder);
 
-/** `/decks/Tournament/2026/Blue-Eyes` */
-export function deckAddress({ folder, filename }: Place): string {
-  return ["/decks", ...(folder === NO_FOLDER ? [] : folder.split("/")).map(encodeURIComponent), encodeURIComponent(deckName(filename))].join("/");
-}
-/** `Tournament/2026/Blue-Eyes.ydk`, without the folder if it lies in none. */
-export const deckId = ({ folder, filename }: Place): string => (folder === NO_FOLDER ? filename : `${folder}/${filename}`);
 export const playAddress = (place: Place): string => `/playtest?deck=${encodeURIComponent(deckId(place))}`;
 export function placeOf(path: string): Place {
   const parts = path.split("/").filter(Boolean);

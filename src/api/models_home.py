@@ -38,7 +38,7 @@ class HomeStatus(BaseModel):
     """What waits for a decision and what was spent. A part that could not be read is null and named in ``failed``;
     it never looks like nothing."""
 
-    scans_to_check: Optional[int] = Field(description="Cards of Review without an answer, scanned and imported")
+    scans_to_check: Optional[int] = Field(description="Cards of Review without an answer, scanned and imported, without the skipped ones")
     openings: Optional[List[RunningOpening]] = Field(description="Not finished, the one used last first")
     imports: Optional[List[WaitingImport]] = Field(description="Not saved yet, the newest first")
     failed_updates: Optional[List[str]] = Field(description="Names of sources whose last update failed")
