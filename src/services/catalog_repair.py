@@ -707,6 +707,10 @@ class CatalogRepair:
         """Look at everything and correct what is certain. Does nothing if nothing changed since the last time.
         ``without``: decisions that do not count yet; one that is made from now on waits as well, so that its own
         correction can be undone by itself."""
+        if damage := await io_bound(self.service.overlay.damage):
+            # A correction can change own changes too, so it waits; the update itself goes on with their good copy.
+            logger.info("Existing entries are checked later: %s in overlay.json", damage)
+            return {"corrected": 0, "questions": len(self.open_groups(await io_bound(self.state)))}
         known = await io_bound(lambda: self.store.review()["decided"])
         languages = [lang for lang in languages if await io_bound(self.service._is_migrated, lang)]
         if not self._busy.acquire(blocking=False):

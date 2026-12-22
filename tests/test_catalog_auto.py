@@ -15,7 +15,7 @@ import src.services.catalog_updates as cu
 import src.services.ygo_api as ygo_api
 from src.core.audit import audit
 from src.core.models import Collection, CollectionCard, CollectionVariant
-from src.services import catalog_auto
+from src.services import catalog_auto, catalog_overlay
 from src.services.catalog_base import Packed
 from src.services.catalog_printings import CardIndex, PrintingStore, region_of
 from src.services.catalog_updates import CatalogUpdates, UpdateRefused
@@ -274,6 +274,7 @@ def test_an_update_that_cannot_be_safe_changes_nothing(env, monkeypatch, damage)
     if damage == "overlay":
         with open(ygo_api.overlay_path(), "w", encoding="utf-8") as handle:
             handle.write("{broken")
+        os.remove(env.service.overlay.last_good_path)  # with it the update goes on
     elif damage == "unmigrated":
         monkeypatch.setattr(env.service, "_is_migrated", lambda _: False)
     else:
@@ -824,3 +825,37 @@ def test_what_is_left_out_has_its_english_name_if_there_is_one(env):
         env.store.save_left_out(language, [{"card_id": 3, "name": name, "set_code": "EPS-EN003", "set_name": "E", "rarity": "New"}])
     env.store.save_left_out("de", [{"card_id": n, "name": "Ritter", "set_code": "EPS-EN003", "set_name": "E", "rarity": "New"} for n in (3, 4)])
     assert {one["card_id"]: one["name"] for one in env.store.left_out()} == {3: "Knight", 4: "Ritter"}
+
+
+def _own_file(env, kind):
+    """Own texts for two cards, then the file lacks one or cannot be read, as after a restart. Returns its bytes and the copy's."""
+    service, db = env.service, env.tmp / "db"
+    run(service.update_card_fields(1, {"desc": "Mine 1"}))
+    run(service.update_card_fields(2, {"desc": "Mine 2"}))
+    path = db / "overlay.json"
+    if kind == "lost":
+        doc = json.loads(path.read_text())
+        doc["languages"]["en"]["cards"].pop("2")
+        path.write_text(json.dumps(doc))
+    else:
+        path.write_text("{cut")
+    service.overlay._kept = None
+    service._cards_cache.clear()
+    run(service.load_card_database("en"))
+    return path.read_bytes(), (db / "overlay.last-good.json").read_bytes()
+
+
+@pytest.mark.parametrize("kind", ["lost", "broken"])
+def test_updates_go_on_with_the_good_copy_while_the_own_changes_are_damaged(env, kind):
+    """V2-05: an update only reads the own changes; nobody has to do anything for it."""
+    before = _own_file(env, kind)
+    env.go(_changed(c1=lambda c: c.update(desc="New text 1"), c3=lambda c: c.update(desc="New text 3")))
+    now = _reloaded(env.service)
+    assert (now[1]["desc"], now[2]["desc"], now[3]["desc"]) == ("Mine 1", "Mine 2", "New text 3")
+    db = env.tmp / "db"
+    assert ((db / "overlay.json").read_bytes(), (db / "overlay.last-good.json").read_bytes()) == before
+    with pytest.raises(catalog_overlay.OverlayDamaged):  # whatever writes that file still waits for the answer
+        run(env.service.update_card_fields(3, {"desc": "Mine 3"}))
+    run(env.service.use_good_overlay())
+    after = _reloaded(env.service)
+    assert (after[1]["desc"], after[2]["desc"], after[3]["desc"]) == ("Mine 1", "Mine 2", "New text 3")

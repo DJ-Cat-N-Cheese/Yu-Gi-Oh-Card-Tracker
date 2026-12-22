@@ -236,10 +236,10 @@ test("the last good copy takes the place of a damaged file, with Undo", async ({
   await expectAccessible(page);
   await shot(page, "good-copy");
   await page.getByRole("button", { name: "Use the last good copy" }).click();
-  await expect(page.locator(".toast-text").first()).toHaveText("Last good copy used. Cards are updated again");
-  await expect(page.getByText("Cards are not updated until it is repaired.")).toBeHidden();
+  await expect(page.locator(".toast-text").first()).toHaveText("Last good copy used");
+  await expect(page.getByText("you cannot change cards until it is repaired.")).toBeHidden();
   await page.getByRole("button", { name: "Undo", exact: true }).first().click();
-  await expect(page.getByText("Cards are not updated until it is repaired.")).toBeVisible();
+  await expect(page.getByText("you cannot change cards until it is repaired.")).toBeVisible();
   expect(undone).toEqual(used);
 });
 
