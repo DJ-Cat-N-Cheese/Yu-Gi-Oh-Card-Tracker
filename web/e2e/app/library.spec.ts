@@ -2,7 +2,7 @@ import { expect, type Page, test } from "@playwright/test";
 
 import { expectAccessible, expectNoSidewaysScroll, openSignedIn } from "./helpers";
 
-const copies = async (page: Page) => Number((await page.getByRole("list", { name: "Figures" }).textContent())!.match(/([\d,]+) cop/)![1]!.replace(",", ""));
+const copies = async (page: Page) => Number((await page.getByRole("list", { name: "Figures" }).getByRole("listitem").filter({ hasText: /cop(y|ies)/ }).textContent())!.match(/([\d,]+) cop/)![1]!.replace(",", ""));
 
 test("a changed collection is shown without a reload", async ({ page }) => {
   await openSignedIn(page, "/dev/components?part=library");

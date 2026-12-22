@@ -49,8 +49,10 @@ test("marks say what is unusual, and in words on keyboard focus and while a fing
   await tile.getByRole("link").focus();
   await expect(async () => {
     // The part with the bubbles comes a moment after the page.
-    await page.keyboard.press("Shift+Tab");
-    await page.keyboard.press("Tab");
+    // Safari goes to links with Alt+Tab.
+    const tab = browserName === "webkit" ? "Alt+Tab" : "Tab";
+    await page.keyboard.press(`Shift+${tab}`);
+    await page.keyboard.press(tab);
     await expect(words).toContainText("German, Near Mint, 1st edition", { timeout: 500 });
   }).toPass();
   await page.keyboard.press("Escape");
@@ -309,12 +311,12 @@ test.describe("price history", () => {
   test("another time, another currency, and the table", async ({ page }) => {
     await open(page, "charts");
     const chart = page.locator(".dev-section").first();
-    await chart.getByRole("radio", { name: "Compare" }).click({ force: true });
+    await chart.locator("label", { hasText: "Compare" }).click();
     await expect(chart.getByRole("heading", { name: "Change in percent" })).toBeVisible();
-    await chart.getByRole("radio", { name: "US dollar" }).click({ force: true });
+    await chart.locator("label", { hasText: "US dollar" }).click();
     await expect(chart.locator(".chart-now b")).toContainText("$");
-    await chart.getByRole("radio", { name: "Euro" }).click({ force: true });
-    await chart.getByRole("radio", { name: "All" }).click({ force: true });
+    await chart.locator("label", { hasText: "Euro" }).click();
+    await chart.locator("label", { hasText: "All" }).click();
     await chart.getByText("As a table").click();
     await expect(chart.getByRole("row").filter({ hasText: "Sold 1 for €17.00" })).toContainText("23 October 2026");
     await expectAccessible(page);

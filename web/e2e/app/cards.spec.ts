@@ -153,6 +153,40 @@ test.describe("Card", () => {
     expect(sent).toMatchObject([{ entry: { expected_quantity: 1 }, changes: { quantity: 4 } }]);
   });
 
+  test("beside a changed number stands Undo: back to before the first press", async ({ page }) => {
+    await ownCollection(page, "Back", [WIZARD]);
+    await open(page);
+    const row = copies(page).getByRole("listitem");
+    const height = (await row.boundingBox())!.height;
+    await row.getByRole("button", { name: "One more" }).click();
+    await expect(page.getByRole("tab", { name: "My copies 2" })).toBeVisible(); // saved
+    await row.getByRole("button", { name: "One more" }).click();
+    await expect(page.getByRole("tab", { name: "My copies 3" })).toBeVisible();
+    expect((await row.boundingBox())!.height).toBe(height);
+    await row.getByRole("button", { name: "Undo" }).click();
+    await expect(page.getByRole("tab", { name: "My copies 1" })).toBeVisible();
+    await expect(row.getByRole("button", { name: "Undo" })).toHaveCount(0);
+    await expect(row.getByRole("button", { name: "One more" })).toBeFocused();
+  });
+
+  test("after a refusal the Undo of before is back, and the next press is a step of its own", async ({ page }) => {
+    await ownCollection(page, "Refused", [WIZARD]);
+    await open(page);
+    const row = copies(page).getByRole("listitem").first();
+    const more = row.getByRole("button", { name: "One more" });
+    await more.click();
+    await expect(page.getByRole("tab", { name: "My copies 2" })).toBeVisible();
+    await page.route("**/entries?response=summary", (route) => route.fulfill({ status: 422, json: { detail: "Not now.", code: "invalid" } }), { times: 1 });
+    await more.click();
+    await expect(page.getByText("Not saved. Not now.")).toBeVisible();
+    await expect(row.getByRole("textbox")).toHaveValue("2");
+    await expect(row.getByRole("button", { name: "Undo" })).toBeVisible();
+    await more.click();
+    await expect(page.getByRole("tab", { name: "My copies 3" })).toBeVisible();
+    await row.getByRole("button", { name: "Undo" }).click();
+    await expect(page.getByRole("tab", { name: "My copies 2" })).toBeVisible();
+  });
+
   test("a lost answer is saved once", async ({ page }) => {
     const file = await ownCollection(page, "Lost", [WIZARD]);
     await open(page);
