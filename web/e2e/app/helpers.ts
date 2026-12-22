@@ -1,5 +1,5 @@
 import { AxeBuilder } from "@axe-core/playwright";
-import { expect, type Page } from "@playwright/test";
+import { expect, type Locator, type Page } from "@playwright/test";
 
 import { test } from "../quiet";
 
@@ -71,6 +71,40 @@ export async function ownPreferences(page: Page, start: Record<string, unknown>)
     for (const [key, value] of Object.entries(changes)) stored[key] = typeof value === "object" && value !== null ? { ...(stored[key] as object), ...value } : value;
     await route.fulfill({ json: stored });
   });
+  // The page deletes the open one: the one before it is open now, and what was open is remembered.
+  await page.context().route(/\/api\/v1\/collections\/[^/?]+(\?|$)/, async (route) => {
+    const gone = decodeURIComponent(new URL(route.request().url()).pathname.split("/").at(-1)!);
+    if (route.request().method() !== "DELETE" || gone !== stored.collection) return route.fallback();
+    const answer = await route.fetch();
+    if (answer.ok()) {
+      const former = ((stored.former_collections ?? []) as unknown[]).filter((one) => one !== gone);
+      Object.assign(stored, { collection: former[0] ?? null, former_collections: former.slice(1), replaced_collection: gone });
+    }
+    return route.fulfill({ response: answer });
+  });
+}
+
+/** The mouse, all in one task: the page draws nothing in between. `escape`: pressed just before letting go. */
+export async function dragAtOnce(page: Page, from: readonly [number, number], to: readonly [number, number], escape = false): Promise<void> {
+  await page.evaluate(([start, end, isEscaped]) => {
+    const steps = [["mousedown", start], ["mousemove", end], ["Escape", end], ["mouseup", end]] as const;
+    for (const [name, [clientX, clientY]] of steps) {
+      const all = { bubbles: true, cancelable: true };
+      if (name !== "Escape") document.elementFromPoint(clientX, clientY)!.dispatchEvent(new MouseEvent(name, { ...all, clientX, clientY }));
+      else if (isEscaped) document.body.dispatchEvent(new KeyboardEvent("keydown", { ...all, key: name, code: name }));
+    }
+  }, [from, to, escape] as const);
+}
+
+export async function middleOf(what: Locator): Promise<readonly [number, number]> {
+  const box = (await what.boundingBox())!;
+  return [box.x + box.width / 2, box.y + box.height / 2];
+}
+
+/** This page hears nothing of what other tests change at the same time, and does not load again because of it. */
+export async function silent(page: Page): Promise<void> {
+  await page.routeWebSocket(/\/api\/v1\/live/, () => undefined);
+  await page.route("**/api/v1/live/poll*", (route) => route.abort());
 }
 
 /** Nothing on the page may be wider than the window. */

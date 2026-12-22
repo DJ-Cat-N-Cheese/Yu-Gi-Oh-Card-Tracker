@@ -77,10 +77,15 @@ test("the collection is chosen at the top and stays chosen", async ({ page }) =>
   await page.reload();
   await expect(figures(page)).toContainText("3 copies");
   await expect(page.locator(".chooser")).toBeInViewport();
+});
 
-  // Renamed on another device: the page goes on with it. Removed: it opens another one.
-  const renamed = second.replace("Second", "Renamed");
-  await change(page, "POST", `/collections/${encodeURIComponent(second)}/rename`, { new_name: renamed });
+test("the page goes on with a collection renamed on another device, and opens another one if it was removed", async ({ page }) => {
+  test.skip(isPhone(page), "On a phone the choice is only on the pages of cards; see wishes.spec.ts");
+  const file = await ownCollection(page, "Second", [{ ...COPY, quantity: 3 }]);
+  await openSignedIn(page, "/dev/components?part=library");
+  await expect(figures(page)).toContainText("3 copies");
+  const renamed = file.replace("Second", "Renamed");
+  await change(page, "POST", `/collections/${encodeURIComponent(file)}/rename`, { new_name: renamed });
   await expect(page.getByRole("button", { name: `Collection: ${nameOf(renamed)}` })).toBeVisible();
   await expect(figures(page)).toContainText("3 copies");
   await change(page, "DELETE", `/collections/${encodeURIComponent(renamed)}`, undefined);

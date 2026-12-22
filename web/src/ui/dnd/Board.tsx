@@ -8,6 +8,8 @@ import { sortableKeyboardCoordinates } from "@dnd-kit/sortable";
 import { type ComponentProps, type ReactNode, useState } from "react";
 import { createPortal } from "react-dom";
 
+import { useLetGo } from "./letGo";
+
 /** Where a card is put down: in an area, before one of its cards or at the end. */
 export interface Drop {
   area: string;
@@ -26,10 +28,8 @@ const cardFirst: CollisionDetection = (args) => {
   return found.toSorted((a, b) => Number(String(a.id).startsWith(AREA)) - Number(String(b.id).startsWith(AREA)));
 };
 
-const target = (over: DragEndEvent["over"]): Drop | undefined => {
-  const area = over?.data.current?.["area"] as string | undefined;
-  return over && area !== undefined ? { area, before: String(over.id).startsWith(AREA) ? undefined : String(over.id) } : undefined;
-};
+const dropAt = (id: string, area: string | undefined): Drop | undefined => (area === undefined ? undefined : { area, before: id.startsWith(AREA) ? undefined : id });
+const target = (over: DragEndEvent["over"]): Drop | undefined => (over ? dropAt(String(over.id), over.data.current?.["area"] as string | undefined) : undefined);
 
 /**
  * Cards that can be dragged between areas and to another place in one. With the mouse from 6 px on, with a finger after
@@ -43,6 +43,11 @@ export function Board({ onDrop, areaName, keyboard = true, children }: {
   children: ReactNode;
 }) {
   const [lifted, setLifted] = useState<CardInfo>();
+  const put = (card: string, place: string | undefined, to: Drop | undefined) => {
+    setLifted(undefined);
+    if (place !== card) onDrop(card, to);
+  };
+  const letGo = useLetGo((card, at) => put(card, at?.dataset.place, at && dropAt(at.dataset.place!, at.dataset.area)));
   const sensors = useSensors(
     useSensor(MouseSensor, { activationConstraint: { distance: 6 } }),
     useSensor(TouchSensor, { activationConstraint: { delay: 250, tolerance: 8 } }),
@@ -66,12 +71,15 @@ export function Board({ onDrop, areaName, keyboard = true, children }: {
     <DndContext
       sensors={sensors}
       collisionDetection={cardFirst}
-      onDragStart={({ active }) => setLifted(active.data.current as CardInfo)}
-      onDragCancel={() => setLifted(undefined)}
-      onDragEnd={({ active, over }) => {
-        setLifted(undefined);
-        if (over?.id !== active.id) onDrop(String(active.id), target(over));
+      onDragStart={({ active, activatorEvent }) => {
+        setLifted(active.data.current as CardInfo);
+        letGo.begin(String(active.id), activatorEvent);
       }}
+      onDragCancel={() => {
+        letGo.end();
+        setLifted(undefined);
+      }}
+      onDragEnd={({ active, over }) => letGo.end() && put(String(active.id), over ? String(over.id) : undefined, target(over))}
       accessibility={{ announcements, screenReaderInstructions: { draggable: !keyboard ? "" : "Press space to lift, the arrow keys to move, space again to put down, escape to cancel." } }}
     >
       {children}
@@ -83,7 +91,7 @@ export function Board({ onDrop, areaName, keyboard = true, children }: {
 /** `as="div"`: a place for one card instead of a list. */
 export function BoardArea({ area, as: Tag = "ul", className = "", children, ...rest }: { area: string; as?: "ul" | "div" } & Pick<ComponentProps<"ul">, "className" | "children" | "role" | "aria-label">) {
   const { setNodeRef, isOver } = useDroppable({ id: AREA + area, data: { area } });
-  return <Tag {...rest} ref={setNodeRef} className={isOver ? `${className} board-area--over` : className}>{children}</Tag>;
+  return <Tag {...rest} data-place={AREA + area} data-area={area} ref={setNodeRef} className={isOver ? `${className} board-area--over` : className}>{children}</Tag>;
 }
 
 interface BoardCardProps {
@@ -108,6 +116,7 @@ export function BoardCard({ id, area, name, picture, as: Tag = "li", className =
   return (
     <Tag
       className={classes}
+      {...(area !== undefined && { "data-place": id, "data-area": area })}
       ref={(element: HTMLElement | null) => {
         setNodeRef(element);
         setPlace(element);

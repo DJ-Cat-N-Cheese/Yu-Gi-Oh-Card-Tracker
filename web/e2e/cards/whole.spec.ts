@@ -1,7 +1,7 @@
 import { expect, type Page } from "@playwright/test";
 
 import { test } from "../quiet";
-import { change, expectAccessible, expectNoSidewaysScroll, makeCollection, openSignedIn, ownCollection } from "../app/helpers";
+import { change, expectAccessible, expectNoSidewaysScroll, makeCollection, openSignedIn, ownCollection, silent } from "../app/helpers";
 
 const CARD = { card_id: 1024, set_code: "DS18-EN024", rarity: "Common", storage_location: "Box" };
 const nameOf = (file: string) => file.replace(".json", "");
@@ -17,10 +17,6 @@ const task = async (page: Page, entry: string) => {
 /** Messages fade in; half transparent their colours are others. */
 const still = (page: Page) => page.evaluate(() => Promise.all(document.getAnimations().filter((one) => one.effect?.getComputedTiming().iterations !== Infinity).map((one) => one.finished.catch(() => undefined))).then(() => undefined));
 /** What another device does. This page does not hear of it. */
-const silent = async (page: Page) => {
-  await page.routeWebSocket(/\/api\/v1\/live/, () => undefined);
-  await page.route("**/api/v1/live/poll*", (route) => route.abort());
-};
 
 async function start(page: Page): Promise<string> {
   await page.mouse.move(5, 5); // a message under the pointer stays open
@@ -119,11 +115,20 @@ test("the whole collection is saved as JSON with its storages, and as a table", 
   await task(page, "Export");
   await expect(dialog(page).getByText("Everything, JSON")).toBeVisible();
   await expectAccessible(page, "[role=dialog]");
+  // The name the page gives. WebKit on Linux writes _ for each space, whatever a page asks for.
+  await page.evaluate(() => {
+    const click = HTMLElement.prototype.click;
+    HTMLAnchorElement.prototype.click = function (this: HTMLAnchorElement) {
+      document.documentElement.dataset.saved = this.download;
+      click.call(this);
+    };
+  });
   const save = async (button: string) => {
     const [download] = await Promise.all([page.waitForEvent("download"), dialog(page).getByRole("button", { name: button }).click()]);
     let text = "";
     for await (const part of (await download.createReadStream()) as unknown as AsyncIterable<{ toString: (code: string) => string }>) text += part.toString("utf8");
-    return { name: download.suggestedFilename(), text };
+    expect(download.suggestedFilename().replaceAll("_", " ")).toBe(await page.locator("html").getAttribute("data-saved"));
+    return { name: await page.locator("html").getAttribute("data-saved"), text };
   };
   const all = await save("Save everything, JSON");
   expect(all.name).toBe(file);

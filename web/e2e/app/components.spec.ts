@@ -1,7 +1,7 @@
 import { expect, type Page } from "@playwright/test";
 
 import { test } from "../quiet";
-import { expectAccessible, expectNoSidewaysScroll, isPhone, openSignedIn } from "./helpers";
+import { dragAtOnce, expectAccessible, expectNoSidewaysScroll, isPhone, middleOf, openSignedIn } from "./helpers";
 
 const PARTS = ["basics", "fields", "windows", "cards", "rows", "choices", "charts"];
 const open = (page: Page, part: string) => openSignedIn(page, `/dev/components?part=${part}`);
@@ -382,4 +382,12 @@ test("the mouse resting on a small card picture shows it large, a finger does no
   await expect(page.locator(".large-picture")).toHaveAttribute("src", /size=large/);
   await page.keyboard.press("Escape");
   await expect(page.locator(".large-picture")).toHaveCount(0);
+});
+
+test("a card dragged so fast that nothing was drawn lands where it was let go", async ({ page }) => {
+  await open(page, "rows");
+  const card = (name: string) => page.getByRole("button", { name, exact: true });
+  await card("Crimson").scrollIntoViewIfNeeded();
+  await dragAtOnce(page, await middleOf(card("Crimson")), await middleOf(card("Azure")));
+  await expect(page.getByRole("list", { name: "Left area" }).getByRole("button")).toHaveText(["Amber", "Crimson", "Azure"]);
 });
