@@ -330,13 +330,14 @@ Every save also writes `data/db/overlay.last-good.json`, and so does the first r
 replaces something, the former copy stays as `overlay.last-good-<time>.json` (the last five). A file counts as damaged
 if it cannot be read, has a wrong type or an unknown key anywhere, or is gone. If it can be read but lacks own changes
 that the copy has, that is a question: OpenYuGi says how many are missing, and you choose **Use the last good copy** or
-**Keep it as it is** (both with Undo). There is no question if OpenYuGi took them away itself: it notes the checksum of
-what it writes, here and in the history, so another device with the same folder and history knows it too. Until the file
+**Keep it as it is** (both with Undo). There is no question if OpenYuGi took them away itself, here or on another device:
+the file has its own checksum and those of the files it follows (`written`), and the history tells it for older versions.
+Both changed something offline: then the question comes. Until the file
 is repaired or you have decided, nothing can be saved in it, so the copy stays, and loading uses the last good copy and the DB Editor and
 `GET /api/v1/db/overlay/summary` (`overlay_error`) report the problem; one entry that
-cannot be applied is skipped and logged. A **refresh is refused** (history entry
-`catalog` / `refresh_failed`, API `409`) until the file is fixed or restored, so local
-edits are never dropped silently. `PUT /api/v1/db/overlay` validates a document and
+cannot be applied is skipped and logged. **Updates and a refresh go on** with the good copy, because they only read the
+own changes; the correction of existing entries waits. Without a good copy they are refused (history entry `catalog` /
+`refresh_failed`, API `409`) until the file is fixed or restored, so local edits are never dropped silently. `PUT /api/v1/db/overlay` validates a document and
 applies it to copies of the loaded databases before replacing the file.
 
 The pages Updates and Card catalog then offer **Use the last good copy**, with its date and the number of later changes

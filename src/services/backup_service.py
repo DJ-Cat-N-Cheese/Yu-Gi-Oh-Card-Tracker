@@ -73,6 +73,7 @@ REBUILT = frozenset({"prices/links.json.gz", "prices/current.json.gz", "prices/v
 PRODUCT_LISTS = tuple(f"sources/{name}.json.gz" for name in ("cardmarket_singles", "cardmarket_sealed", "tcgplayer_products"))
 # The photos of the cards that wait for a look: private (``src/services/review_frames.py``), each called like its card.
 REVIEW_QUEUE, REVIEW_PHOTOS = "review_queue.json", "review_queue.json.frames"
+SCAN_SESSION, SCAN_PICTURES = "scans/session.json", "scan_frames"
 # Moved from the old data/ into the restored one: secrets and local-only folders.
 CARRY_OVER = (".storage_secret", "sessions.json", "api_keys.json", ".api_keys.json.lock", ".nicegui", BACKUPS_DIR_NAME)
 
@@ -765,6 +766,14 @@ def _keep_review_photos(data_dir: str, staging: str) -> None:
             shutil.copy2(path, target)
 
 
+def _keep_scan_pictures(data_dir: str, staging: str) -> None:
+    """The pictures of an open scan session are private and in no bundle, but its cards are: they get the pictures that are
+    here. Copied, not moved, as the session removes those it does not know, and the data from before still needs them."""
+    source = os.path.join(data_dir, SCAN_PICTURES)
+    if os.path.isfile(os.path.join(staging, *SCAN_SESSION.split("/"))) and os.path.isdir(source) and not os.path.islink(source):
+        shutil.copytree(source, os.path.join(staging, SCAN_PICTURES), dirs_exist_ok=True, ignore=shutil.ignore_patterns("*.tmp"))
+
+
 def _make_photos_private(data_dir: str) -> None:
     folder = os.path.join(data_dir, REVIEW_PHOTOS)
     if os.path.isdir(folder):
@@ -959,6 +968,7 @@ def _prepare_new(bundle: zipfile.ZipFile, manifest: Dict[str, Any], data_dir: st
         move: List[str] = []
         if os.path.exists(data_dir):
             _keep_review_photos(data_dir, staging)
+            _keep_scan_pictures(data_dir, staging)
             move = _take_along(data_dir, staging, report, manifest.get("include_images", True))
         _make_photos_private(staging)
         waiting_restore.give_name(staging)

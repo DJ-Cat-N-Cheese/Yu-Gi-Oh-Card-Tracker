@@ -69,6 +69,7 @@ OVERLAY_FILENAME = "overlay.json"
 KEPT_DAMAGED = re.compile(r"overlay\.damaged-[0-9-]{22}\.json")
 FORMER_GOOD = re.compile(r"overlay\.last-good-[0-9-]{22}\.json")
 FORMER_KEPT = 5
+EARLIER_KEPT = 200
 
 # Card fields an overlay may override. Images, sets and prices are not text
 # edits: variants have their own operations and prices come from the sources.
@@ -117,7 +118,7 @@ def empty_language() -> Dict[str, Any]:
 
 _CARD_STUB = {"id": 1, "name": "x", "type": "x", "frameType": "x", "desc": ""}
 _VARIANT_STUB = {"set_name": "x", "set_code": "x", "set_rarity": "x"}
-_KEYS = frozenset({"schema_version", "updated_at", "languages"})
+_KEYS = frozenset({"schema_version", "updated_at", "languages", "written"})
 _LANGUAGE_KEYS = frozenset({"migrated_at", "migration", "set_rules", "cards"})
 _CARD_ENTRY_KEYS = frozenset({"fields", "card", "deleted", "variants"})
 _MIGRATION_STATES = ("pending", "deferred", "done", "failed")
@@ -308,7 +309,8 @@ class OverlayStore:
         try:
             stat = os.stat(path)
             with open(path, "r", encoding="utf-8") as handle:
-                doc = validate_overlay(json.load(handle))
+                raw = json.load(handle)
+                doc = validate_overlay(raw)
         except FileNotFoundError:
             if _own(self._read_good()):
                 with self.lock():
@@ -325,10 +327,10 @@ class OverlayStore:
             raise OverlayDamaged(str(exc)) from None
         except RecursionError:
             raise OverlayDamaged("It is nested too deeply") from None
-        self._keep_good(doc, (path, stat.st_mtime_ns, stat.st_size))
+        self._keep_good(doc, (path, stat.st_mtime_ns, stat.st_size), raw.get("written"))
         return doc
 
-    def _keep_good(self, doc: Dict[str, Any], version: Tuple[str, int, int]) -> None:
+    def _keep_good(self, doc: Dict[str, Any], version: Tuple[str, int, int], written: Any) -> None:
         """A file that came another way, for example with a backup, gets its copy when it is first read. If it lacks
         something that the copy has, a person decides (:meth:`put_good_back` or :meth:`keep_smaller`). Until then nothing
         can be saved, so the copy stays."""
@@ -341,11 +343,12 @@ class OverlayStore:
                     return  # changed meanwhile; whoever did that has kept a copy
                 # Never an earlier copy: it can have what was taken back since.
                 good, info, digest = self._read_copy(self.last_good_path), self._read_info(), _digest(doc)
-                lost = len(set(_own(good)) - set(_own(doc)))
-                if lost and digest != info.get("wrote") and not _is_recorded(digest, info.get("history")):
-                    raise OverlayLost(lost, doc)
+                lost = set(_own(good)) - set(_own(doc))
+                if good and lost and digest != info.get("wrote") and not (
+                        _follows(written, digest, _digest(good)) or _is_recorded(digest, info.get("history")) or _is_told(lost, doc, good, info.get("history"))):
+                    raise OverlayLost(len(lost), doc)
                 if good != doc:
-                    self._write_good(doc, good)
+                    self._write_good({**doc, "written": written} if written else doc, good)
                     self._write_info({"history": _last_entry(), "wrote": digest})
                 elif "history" not in info or info.get("wrote") != digest:
                     self._write_info({"history": info["history"] if "history" in info else _last_entry(), "wrote": digest})
@@ -359,7 +362,8 @@ class OverlayStore:
         if any(new.get(key) != value for key, value in old.items()):
             base, ext = os.path.splitext(self.last_good_path)
             former = f"{base}-{datetime.now(timezone.utc):%Y%m%d-%H%M%S-%f}{ext}"
-            _atomic_write_json(former, good)
+            with open(self.last_good_path, "r", encoding="utf-8") as handle:
+                _atomic_write_json(former, json.load(handle))  # with what it says about itself
             for path in self._former()[FORMER_KEPT:]:
                 os.remove(path)
         _atomic_write_json(self.last_good_path, doc)
@@ -531,6 +535,7 @@ class OverlayStore:
         good = self._read_copy(self.last_good_path)
         if set(_own(good)) - set(_own(doc)):
             self._write_info({**self._read_info(), "wrote": digest})
+        doc = {**doc, "written": {"sum": digest, "after": self._earlier(before, good)}}
         _atomic_write_json(path, doc)
         old_languages = (before.get("languages") or {}) if isinstance(before, Mapping) else {}
         self._note_unsaved(old_languages, doc["languages"])
@@ -544,6 +549,19 @@ class OverlayStore:
             self._write_info({"history": entry["id"] if entry else _last_entry(), "wrote": digest})
         except OSError as exc:
             logger.warning("Could not keep a copy of the catalog overlay: %s", exc)
+
+    def _earlier(self, before: Any, good: Optional[Dict[str, Any]]) -> List[str]:
+        """The checksums of the files that a new one follows."""
+        known = before.get("written") if isinstance(before, Mapping) else None
+        earlier = known.get("after") if isinstance(known, Mapping) else None
+        found = [one for one in earlier if isinstance(one, str)] if isinstance(earlier, list) else []
+        try:
+            found.append(_digest(validate_overlay(before)))
+        except Exception:  # there was none, or it is damaged
+            pass
+        if good is not None:
+            found.append(_digest(good))
+        return list(dict.fromkeys(found))[-EARLIER_KEPT:]
 
     def _note_unsaved(self, before: Mapping[str, Any], after: Mapping[str, Any]) -> None:
         for lang in set(before) | set(after):
@@ -597,6 +615,35 @@ def _is_recorded(digest: str, since: Optional[str]) -> bool:
         if entry.get("entity_type") == "catalog_overlay":
             found = found or (entry.get("metadata") or {}).get("file") == digest
     return False
+
+
+def _follows(written: Any, digest: str, good: str) -> bool:
+    """Whether OpenYuGi wrote this very file, here or on another device, starting from the good copy or from something
+    later. A file that lost a part no longer has its own checksum; one that never knew the copy does not name it."""
+    return isinstance(written, Mapping) and written.get("sum") == digest and isinstance(written.get("after"), list) and good in written["after"]
+
+
+def _is_told(lost: Iterable[Tuple[str, ...]], doc: Mapping[str, Any], good: Mapping[str, Any], since: Optional[str]) -> bool:
+    """Whether the history tells how each card that lacks something came to be as it is, for a version that writes no
+    checksums. The newest entry about it counts, and only one that is later than the good copy."""
+    from src.core.audit import audit
+
+    def now(lang: str, place: str) -> Any:
+        one = doc["languages"].get(lang) or {}
+        return one.get("set_rules") or [] if place == "set_rules" else (one.get("cards") or {}).get(place.partition("/")[2])
+
+    open_ = {(key[0], "set_rules" if key[1] == "set" else f"cards/{key[1]}") for key in lost}
+    for entry in audit.iter_entries():
+        if not open_ or entry["id"] == since or entry["timestamp"] <= (good.get("updated_at") or ""):
+            break
+        if entry.get("entity_type") != "catalog_overlay":
+            continue
+        before, after = entry.get("before") or {}, entry.get("after") or {}
+        for lang, place in [one for one in open_ if one[0] == entry["entity_id"] and (one[1] in before or one[1] in after)]:
+            if (after.get(place) or None) != (now(lang, place) or None):
+                return False
+            open_.discard((lang, place))
+    return not open_
 
 
 def _last_entry() -> Optional[str]:

@@ -18,6 +18,7 @@ from fastapi import FastAPI
 from fastapi.testclient import TestClient
 
 import src.services.catalog_updates as cu
+import src.services.ygo_api as ygo_api
 from src.api import common, routes_collections, routes_updates
 from src.api.auth import get_principal
 from src.core.audit import audit
@@ -236,6 +237,18 @@ def test_a_second_run_changes_nothing(world):
     assert world.go()["repair"]["corrected"] == 0 and world.files() == files
     cu.write_json(world.store.path("repair"), {**world.repair.state(), "stamp": None})
     assert run(world.repair.run(["en"]))["corrected"] == 0 and world.files() == files
+
+
+def test_a_correction_waits_while_the_own_changes_are_damaged_and_stops_no_update(world):
+    _faulty(world)
+    path = ygo_api.overlay_path()
+    whole = open(path, "rb").read() if os.path.exists(path) else b""
+    with open(path, "wb") as handle:
+        handle.write(b"{cut")
+    owned = world.owned()
+    assert world.go()["repair"]["corrected"] == 0 and world.owned() == owned and open(path, "rb").read() == b"{cut"
+    run(world.service.use_good_overlay()) if whole else os.remove(path)
+    assert world.go()["repair"]["corrected"] > 0
 
 
 def test_two_devices_write_the_same_files(world, monkeypatch):

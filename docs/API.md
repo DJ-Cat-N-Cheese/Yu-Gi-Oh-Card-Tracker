@@ -351,7 +351,7 @@ Every change is kept in the catalog overlay so it survives database refreshes (s
 | `GET /api/v1/db/duplicates` | Passcodes listed more than once (`language=`): copies, differences, printings, merged card (read) |
 | `POST /api/v1/db/duplicates/merge` | Merge them into one card each (`{"language", "ids", "dry_run"}`, default dry run); see [Catalog.md](Catalog.md#duplicate-passcodes) |
 | `POST /api/v1/db/duplicates/undo` | Undo a merge (`{"language", "merge_id"}`, default the last) |
-| `POST /api/v1/db/refresh` | Advanced: the old raw download (`{"language": "en"}`), not reviewed; local edits are re-applied; `409` if the overlay file is damaged. Prefer `/db/update` |
+| `POST /api/v1/db/refresh` | Advanced: the old raw download (`{"language": "en"}`), not reviewed; local edits are re-applied; `409` if the overlay file is damaged and has no good copy. Prefer `/db/update` |
 | `POST /api/v1/db/cards` | Add a custom card (`name`, `type`, optional `id`, text and stats) |
 | `PATCH /api/v1/db/cards/{id}` | Edit card fields (`name`, `desc`, `atk`, `def`, `level`, `archetype`, ...). Send the `undo` of the answer to `POST /api/v1/db/cards/{id}/undo` to take the edit back; `409` if the card was edited again |
 | `DELETE /api/v1/db/cards/{id}` | Delete a card (stays deleted after refreshes) |
