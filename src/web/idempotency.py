@@ -9,7 +9,7 @@ for every change under ``/api/v1``, also after a restart of the server.
 * The same key with another request is refused (``idempotency_key_reused``).
   The whole body counts, however large; only the boundary of a form does not,
   because a browser makes a new one every time.
-* A refused change (4xx, and 502 or 503 from a route) changed nothing, so its
+* A refused change (4xx, and 502, 503 or 507 from a route) changed nothing, so its
   key can be used again. If something was saved before the refusal, the answer
   is ``outcome_unknown`` with the reason.
 * If the first try ended without a known result (the server stopped or failed
@@ -23,7 +23,8 @@ nothing about an earlier try.
 The ledger, opened products, import drafts and Undo keep their keys themselves,
 together with what they save (``OWN_RECORD``), so nothing here repeats that. What
 they answer below 500 is the result; after a 5xx the same key may be sent again,
-and they finish the change or repeat its answer.
+and they finish the change or repeat its answer. A 5xx with
+``X-OpenYuGi-Nothing-Saved`` saved nothing itself.
 
 One small private file per key under ``data/idempotency``; never in a backup.
 """
@@ -48,7 +49,7 @@ from starlette.responses import JSONResponse, Response
 from starlette.types import ASGIApp, Message, Receive, Scope, Send
 
 from src.api.auth import PRINCIPAL_STATE_ATTR, READ_METHODS
-from src.api.errors import error_body
+from src.api.errors import NOTHING_SAVED, error_body
 from src.core import work_done
 from src.services.async_utils import io_bound
 
@@ -211,11 +212,17 @@ class IdempotencyMiddleware:
             return
         if keeps_own_record(scope["method"], path):
             async def send_marked(message: Message) -> None:
-                if message["type"] == "http.response.start" and message["status"] < 500:
-                    MutableHeaders(scope=message)[REPLAYED_HEADER] = "false"
+                if message["type"] == "http.response.start":
+                    answered = MutableHeaders(scope=message)
+                    if message["status"] < 500:
+                        answered[REPLAYED_HEADER] = "false"
+                    elif work.saved:  # a part of it was, so the route cannot say this
+                        for name in NOTHING_SAVED:
+                            del answered[name]
                 await send(message)
 
-            await self.app(scope, receive, send_marked)
+            with work_done.watch() as work:
+                await self.app(scope, receive, send_marked)
             return
         if not _KEY.fullmatch(key):
             await _error(400, "invalid_idempotency_key", f"{HEADER} must have 8 to 128 visible characters")(
@@ -252,7 +259,14 @@ class IdempotencyMiddleware:
                 return
             change = _Change(name, {"started": time.time(), "request": request, "body": body}, send)
             if small:
-                await change.begin()
+                try:
+                    await change.begin()
+                except OSError:  # without the note a second try could do it twice
+                    logger.exception("Could not write down that a change begins")
+                    refusal = _error(507, "not_saved", "The data folder cannot be written. Is the disk full?")
+                    refusal.headers[REPLAYED_HEADER] = "false"
+                    await refusal(scope, receive, send)
+                    return
             else:
                 receive = change.hashing(receive, body_hash)
             with work_done.watch() as change.work:
@@ -260,8 +274,9 @@ class IdempotencyMiddleware:
 
 
 def _is_refusal(status: int) -> bool:
-    """A route answers 502 or 503 on purpose, for a source that is away. Any other 5xx may have come in the middle."""
-    return 400 <= status < 500 or status in (502, 503)
+    """A route answers 502 or 503 on purpose, for a source that is away, and 507 if the disk is full. Any other 5xx may
+    have come in the middle."""
+    return 400 <= status < 500 or status in (502, 503, 507)
 
 
 def _reason(body: bytes) -> str:

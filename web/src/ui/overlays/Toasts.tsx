@@ -22,10 +22,15 @@ function List({ messages }: { messages: readonly Message[] }) {
   const { toasts, add, update, close } = Toast.useToastManager<Message>();
   const viewport = useRef<HTMLDivElement>(null);
   const shown = useRef(new Map<number, Message>());
-  useFocusByKey(viewport);
+  const endedAt = useRef(-Infinity);
+  useFocusByKey(viewport, endedAt);
   useEffect(() => {
     const now = new Map(messages.map((message) => [message.id, message]));
-    for (const id of shown.current.keys()) if (!now.has(id)) close(String(id));
+    for (const id of shown.current.keys()) {
+      if (now.has(id)) continue;
+      endedAt.current = performance.now();
+      close(String(id));
+    }
     for (const message of messages) {
       const before = shown.current.get(message.id);
       if (before === message) continue;
@@ -74,14 +79,26 @@ function List({ messages }: { messages: readonly Message[] }) {
   );
 }
 
-/** F6 goes to the button of the newest message, and back to where the focus was. The library only knows the way there. */
-function useFocusByKey(viewport: RefObject<HTMLDivElement | null>): void {
+const JUST_ENDED_MS = 2000;
+
+/**
+ * F6 goes to the button of the newest message, and back to where the focus was. The library only knows the way there.
+ * If the message has just ended, the focus goes to the page: the Enter that was meant for Undo must not press
+ * the button that had the focus before.
+ */
+function useFocusByKey(viewport: RefObject<HTMLDivElement | null>, endedAt: RefObject<number>): void {
   useEffect(() => {
     let before: Element | null = null;
     const onKey = (event: KeyboardEvent) => {
       const list = viewport.current;
       const newest = list?.querySelector<HTMLElement>(".toast:not([data-ending-style]) .toast-action");
-      if (event.key !== "F6" || !list || !newest) return;
+      if (event.key !== "F6" || !list) return;
+      if (!newest) {
+        if (performance.now() - endedAt.current > JUST_ENDED_MS) return; // F6 belongs to the browser again
+        event.preventDefault();
+        document.querySelector<HTMLElement>("#content")?.focus({ preventScroll: true });
+        return;
+      }
       event.preventDefault();
       event.stopImmediatePropagation();
       if (list.contains(document.activeElement)) {
@@ -93,5 +110,5 @@ function useFocusByKey(viewport: RefObject<HTMLDivElement | null>): void {
     };
     window.addEventListener("keydown", onKey, { capture: true });
     return () => window.removeEventListener("keydown", onKey, { capture: true });
-  }, [viewport]);
+  }, [viewport, endedAt]);
 }

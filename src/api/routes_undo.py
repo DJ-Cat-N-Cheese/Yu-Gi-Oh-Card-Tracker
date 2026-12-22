@@ -10,7 +10,7 @@ from typing import Any, Callable, Dict, List, Literal, Optional, TypeVar
 from fastapi import Query
 from pydantic import BaseModel, ConfigDict, Field
 
-from src.api.ledger_common import IdempotencyKey, _error, call, ledger_router
+from src.api.ledger_common import IdempotencyKey, _error, call, ledger_router, nothing_saved
 from src.core.persistence import SaveConflictError, sanitize_collection_filename
 from src.services import operations as combined
 from src.services.ledger.process_lock import LockTimeout
@@ -79,11 +79,11 @@ async def guarded(func: Callable[..., T], *args: Any, **kwargs: Any) -> T:
         except (UndoError, SaveConflictError) as exc:
             raise ConflictError(str(exc)) from None
         except combined.OperationPending as exc:
-            raise _error(503, "operation_pending", str(exc)) from None
+            raise (nothing_saved if exc.of_another else _error)(503, "operation_pending", str(exc)) from None
         except LockTimeout as exc:
-            raise _error(503, "busy", str(exc)) from None
+            raise nothing_saved(503, "busy", str(exc)) from None
         except OSError as exc:
-            raise _error(507, "not_saved", f"nothing was saved: {exc.strerror or exc}") from None
+            raise nothing_saved(507, "not_saved", f"nothing was saved: {exc.strerror or exc}") from None
 
     return await call(work)
 
