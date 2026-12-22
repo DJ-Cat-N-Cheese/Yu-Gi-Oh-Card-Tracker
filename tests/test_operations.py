@@ -274,7 +274,7 @@ def test_every_undo_takes_back_all_of_it(imports, api, way):  # noqa: F811
     else:
         assert ok(api("POST", "/undo", {"scope": "collection:main.json"}))["undone_operation_id"] == done.operation_id
     live.disconnect(receiver)
-    assert heard == [("collection:main.json", "changed")]  # open pages see the undo
+    assert heard == [("collection:main.json", "changed"), ("changes", "changed")]  # open pages see the undo, also those of imports
     assert everything(imports) == before and imports.get(view.draft.id).draft.state == "ready"
 
 
