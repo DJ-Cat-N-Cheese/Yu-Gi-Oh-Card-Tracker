@@ -223,10 +223,7 @@ def test_what_the_server_keeps_cannot_be_sent(web):
     ("POST", "/batch", {"operations": [{"op": "remove", "quantity": 1, "entry": {"card_id": 1, "set_code": "A-1", "rarity": "Common"}}]}),
     ("POST", "/storage", {"name": "Box", "type": "Box"}),
 ])
-def test_a_change_for_a_collection_that_is_gone_is_refused(web, method, path, body, monkeypatch):
-    async def cards(*_args, **_kwargs):
-        return []
-    monkeypatch.setattr(common.ygo_service, "load_card_database", cards)  # a correction looks its printing up
+def test_a_change_for_a_collection_that_is_gone_is_refused(web, method, path, body):
     choose(web, "beta")
     web("DELETE", "/collections/beta.json")
     before = {name: web("GET", f"/collections/{name}.json") for name in ("Alpha", "Gamma")}
