@@ -744,6 +744,44 @@ def test_only_another_card_an_empty_table_or_time_ends_the_reading(scanner, monk
     assert scanner.session.item("a").state == "needs_review"
 
 
+def later(scanner, card):
+    """What the second reader says about a card, without a new picture."""
+    scanner.session.core.on_item(scan_core._card(card))
+    scanner.work()
+
+
+def test_a_partial_answer_without_a_picture_does_not_end_the_reading(scanner, monkeypatch):
+    scanner.scan(shows(seen("a", reason="set_code", set_code=value(None), rarity=value(None)), more=True))
+    later(scanner, seen("a", reason="rarity", rarity=value(None)))
+    item = one(scanner)
+    assert (item.state, item.set_code, item.asked, scanner.session.undo_list()) == ("reading", "AAA-EN001", False, [])
+    monkeypatch.setattr(module, "SETTLE_SECONDS", -1)  # no further picture: the answers do not make it wait longer
+    later(scanner, seen("a", reason="rarity", rarity=value(None)))
+    assert (one(scanner).state, one(scanner).question, len(scanner.session.undo_list())) == ("needs_review", "rarity", 1)
+
+
+def test_an_answer_without_a_picture_gives_no_more_time(scanner):
+    scanner.scan(shows(seen("a", reason="rarity"), more=True))
+    began = scanner.session._busy_at
+    later(scanner, seen("a", reason="rarity"))
+    assert (one(scanner).state, scanner.session._busy_at) == ("reading", began)
+
+
+@pytest.mark.parametrize("answer, state", [(dict(first_edition=value(True)), "ready"), (dict(card_id=2, **HINT), "reading")])
+def test_only_a_certain_answer_without_a_picture_makes_it_ready_at_once(scanner, answer, state):
+    scanner.session.update_settings(FIRST)  # filled up with this, a card waits: a later picture may show something else
+    scanner.scan(shows(seen("a", card_id=2, reason="rarity", first_edition=value(True)), more=True))
+    later(scanner, seen("a", **answer))
+    assert one(scanner).state == state
+
+
+def test_an_answer_about_an_earlier_card_leaves_the_present_one_alone(scanner):
+    scanner.scan(shows(seen("a", reason="rarity"), more=True))
+    scanner.scan(shows(seen("b", reason="rarity"), more=True))
+    later(scanner, seen("a", reason="edition"))
+    assert [(item.id, item.state) for item in scanner.items()] == [("a", "needs_review"), ("b", "reading")]
+
+
 def test_undo_takes_back_step_after_step(scanner):
     session = scanner.session
     scanner.scan(shows(seen()))

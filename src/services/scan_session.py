@@ -1281,8 +1281,10 @@ class ScanSession:
         with self.lock:
             busy = set(self.being_saved())
             with self.change(by_person=False) as draft:
-                if self._put_card(draft, card, False, busy, None):
-                    self._settle_in(draft, next((item.id for item in draft.state.items.values() if item.state == "reading" and item.id != card.id), None))
+                # This ends no reading: pictures of the card may still come. What does is another card, an empty table or time.
+                old = draft.state.items.get(card.id)
+                if self._put_card(draft, card, old is not None and old.state == "reading", busy, None):
+                    self._settle_in(draft, next((item.id for item in draft.state.items.values() if item.state == "reading"), None))
 
     def confirm_copies(self, item_ids: Sequence[str], seen: Optional[Mapping[str, int]] = None) -> List[ScanItem]:
         """A person says: each of these is one more copy, not the card before once more. That is all it says; what else is
