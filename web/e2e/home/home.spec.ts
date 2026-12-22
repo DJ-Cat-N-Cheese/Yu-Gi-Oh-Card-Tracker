@@ -99,24 +99,74 @@ test("without cards it says how to begin; all collections count together", async
   await expect(part(page, "Added this week").getByRole("listitem")).toHaveCount(2);
 });
 
-test("five quick taps on the logo call the Cardmadillo; one setting keeps it away", async ({ page }) => {
+const logoOf = (page: Page) => page.locator(isPhone(page) ? ".top-logo" : ".brand");
+const runner = (page: Page) => page.locator(".cm-run");
+/** The part that listens to the logo comes after the start. */
+const guestIsThere = (page: Page) => expect.poll(() => page.evaluate(() => performance.getEntriesByType("resource").some(({ name }) => /cardmadillo[^/]*\.css/.test(name)))).toBe(true);
+
+test("on Home one press on the logo calls the Cardmadillo, one at a time and without loading Home again", async ({ page }) => {
   await ownCollection(page, "Guest", [DRAGON]);
   await openSignedIn(page, "/");
-  const logo = page.locator(isPhone(page) ? ".top-logo" : ".brand");
-  const tap = async () => { for (let time = 0; time < 5; time++) await logo.click(); };
-  await expect(async () => {
-    await tap();
-    await expect(page.locator(".cm-run")).toHaveCount(1, { timeout: 500 });
-  }).toPass();
-  await expect(page.locator(".cm-run")).toHaveAttribute("aria-hidden", "true");
+  await guestIsThere(page);
+  await page.evaluate(() => { (window as { same?: boolean }).same = true; });
+  const place = () => page.evaluate(() => (history.state as { key?: string } | null)?.key);
+  const before = await place();
+  await logoOf(page).click();
+  await expect(runner(page)).toHaveCount(1, { timeout: 500 });
+  await expect(runner(page)).toHaveAttribute("aria-hidden", "true");
+  await logoOf(page).click();
+  await expect(runner(page)).toHaveCount(1);
   await expectNoSidewaysScroll(page);
-  await expect(page.locator(".cm-run")).toHaveCount(0, { timeout: 10_000 }); // it leaves by itself
+  // What it runs over can be pressed.
+  expect(await page.evaluate(() => {
+    const box = document.querySelector(".cm-run")!.getBoundingClientRect();
+    return document.elementFromPoint(box.left + box.width / 2, box.bottom - 5)?.closest(".cm-run") ?? null;
+  })).toBeNull();
+  await expect(runner(page)).toHaveCount(0, { timeout: 10_000 }); // it leaves by itself, and the second press was not kept
+  await page.waitForTimeout(300);
+  await expect(runner(page)).toHaveCount(0);
+  expect(await place()).toBe(before);
+  expect(await page.evaluate(() => (window as { same?: boolean }).same)).toBe(true);
+  expect(await page.evaluate(() => JSON.parse(localStorage.getItem("openyugi-guest")!))).toMatchObject({ decided: expect.stringMatching(/^\d{4}-\d\d-\d\d$/) });
+  if (!isPhone(page)) {
+    await logoOf(page).focus();
+    await page.keyboard.press("Enter");
+    await expect(runner(page)).toHaveCount(1, { timeout: 500 });
+  }
   await ownPreferences(page, { guest: false });
   await page.reload();
   await expect(page.locator("h1")).toBeAttached();
   await page.waitForTimeout(1500);
-  await tap();
-  await expect(page.locator(".cm-run")).toHaveCount(0);
+  await logoOf(page).click();
+  await page.waitForTimeout(300);
+  await expect(runner(page)).toHaveCount(0);
+});
+
+test("on another page the logo leads to Home and calls nobody by that; with less motion only the head looks in", async ({ page }) => {
+  test.skip(isPhone(page), "there the logo stands on Home only");
+  await ownCollection(page, "Guest elsewhere", [DRAGON]);
+  await page.emulateMedia({ reducedMotion: "reduce" });
+  await openSignedIn(page, "/cards");
+  await guestIsThere(page);
+  await logoOf(page).click();
+  await expect(page).toHaveURL(/\/$/);
+  await expect(part(page, "What you own")).toBeVisible();
+  await page.waitForTimeout(300);
+  await expect(runner(page)).toHaveCount(0);
+  await logoOf(page).click();
+  await expect(runner(page)).toHaveCount(1, { timeout: 500 });
+  const drawing = () => page.locator(".cm-run svg").innerHTML();
+  await page.waitForTimeout(400);
+  const first = await drawing();
+  await page.waitForTimeout(400);
+  expect(await drawing()).toBe(first); // nothing moves
+  await expect(runner(page)).toHaveCount(0, { timeout: 5000 });
+  await page.goto("/storage");
+  await guestIsThere(page);
+  // Something keeps the page open: the five quick taps still work there.
+  await page.evaluate(() => document.querySelector(".brand")!.addEventListener("click", (event) => event.preventDefault()));
+  for (let time = 0; time < 5; time++) await logoOf(page).click();
+  await expect(runner(page)).toHaveCount(1, { timeout: 500 });
 });
 
 test("on a quiet day it walks over the bar, takes no room and leaves with the page", async ({ page }) => {
@@ -136,8 +186,11 @@ test("on a quiet day it walks over the bar, takes no room and leaves with the pa
   expect(await page.evaluate(() => document.documentElement.scrollHeight)).toBe(before);
   await expectNoSidewaysScroll(page);
   await expectAccessible(page);
+  await logoOf(page).click(); // it runs now, and there is only one
+  await expect(runner(page)).toHaveCount(1, { timeout: 500 });
+  await expect(page.locator(".cm.on")).toHaveCount(0);
   await page.locator("main").getByRole("link", { name: "Import" }).click();
-  await expect(page.locator(".cm")).toHaveCount(0);
+  await expect(page.locator(".cm, .cm-run")).toHaveCount(0);
 });
 
 test("what is only known as a price of the card stands beside the value and never in it", async ({ page }) => {
