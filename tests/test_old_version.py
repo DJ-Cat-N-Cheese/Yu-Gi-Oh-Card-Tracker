@@ -93,7 +93,8 @@ def _run(code, folder, **places):
     done = subprocess.run([sys.executable, "-c", code], cwd=folder, capture_output=True, text=True, timeout=120,
                           env={**clean, "OPENYUGI_AUTO_UPDATES": "off", **places})
     assert done.returncode == 0, done.stderr[-3000:]
-    return json.loads(done.stdout.splitlines()[-1]) if done.stdout.strip() else None
+    results = [line for line in done.stdout.splitlines() if line.startswith(("{", "["))]  # a slow backup says in words that it is finished
+    return json.loads(results[-1]) if results else None
 
 
 def test_the_version_before_reads_and_changes_the_data(tmp_path):
