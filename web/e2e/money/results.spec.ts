@@ -3,7 +3,7 @@ import { expect as plain, type Page } from "@playwright/test";
 import type { components } from "../../src/api/schema";
 import { expectAccessible, expectNoSidewaysScroll, isPhone, makeCollection, openSignedIn, ownPreferences, signIn } from "../app/helpers";
 import { test } from "../quiet";
-import { message, ownName, record, send } from "./helpers";
+import { message, ownName, product, record, send } from "./helpers";
 
 type Schemas = components["schemas"];
 const expect = plain.configure({ timeout: 15_000 });
@@ -77,8 +77,9 @@ test("copies without a cost get one amount together, and Undo takes it back", as
   await send(page, "POST", `/collections/${encodeURIComponent(file)}/batch`, { operations: owned });
   await ownPreferences(page, { collection: file });
   const query = `group_by=total&collection=${encodeURIComponent(file)}`;
-  // An entry of another test without a price has no cost either, and belongs to no collection.
-  const without = (await results(page, query)).totals.unknown.copies_held;
+  // Something of another test without a price lies in no collection.
+  const without = async () => (({ copies_held: all, copies_held_no_collection: elsewhere }) => all - elsewhere)((await results(page, query)).totals.unknown);
+  expect(await without()).toBe(3);
   await openSignedIn(page, `/money?collection=${encodeURIComponent(file)}`);
   await button(page, "Add opening amount").click();
   const window = page.getByRole("dialog", { name: "Opening amount" });
@@ -87,9 +88,25 @@ test("copies without a cost get one amount together, and Undo takes it back", as
   await expectAccessible(page, "[role=dialog]");
   await window.getByRole("button", { name: "Save" }).click();
   await expect(message(page).getByText("Opening amount shared over 3 copies")).toBeVisible();
-  expect((await results(page, query)).totals).toMatchObject({ estimated: true, unknown: { copies_held: without - 3 } });
+  expect((await results(page, query)).totals.estimated).toBe(true);
+  expect(await without()).toBe(0);
   await message(page).getByRole("button", { name: "Undo", exact: true }).click();
-  await expect.poll(async () => (await results(page, query)).totals.unknown.copies_held).toBe(without);
+  await expect.poll(without).toBe(3);
+});
+
+test("what has no price and no collection is named there, and shown under all collections", async ({ page }) => {
+  const file = await makeCollection(page, "Empty");
+  const box = await product(page, ownName("Box"));
+  await record(page, { type: "buy", counterparty: ownName("Shop"), lines: [{ item: { kind: "sealed", key: box, game: "yugioh", label: "" }, quantity: 2, amount: null }] });
+  await openSignedIn(page, `/money?collection=${encodeURIComponent(file)}`);
+  await expect(page.getByText("Something without a price belongs to no collection.")).toBeVisible();
+  await expect(page.getByText(/not counted because nobody recorded/)).toHaveCount(0);
+  await expect(page.getByText(/or exchange rates are missing/)).toHaveCount(0);
+  await expectAccessible(page);
+  await page.getByRole("main").getByRole("button", { name: "All collections", exact: true }).click();
+  await expect(page.getByText(/not counted because nobody recorded/)).toBeVisible();
+  await expect(page.getByText(/or exchange rates are missing/)).toBeVisible();
+  await expect(page.getByText("Something without a price belongs to no collection.")).toHaveCount(0);
 });
 
 test("the check: everything adds up, and a damaged file is repaired only after a look", async ({ page }) => {

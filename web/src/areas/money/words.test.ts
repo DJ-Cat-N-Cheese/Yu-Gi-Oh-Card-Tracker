@@ -7,7 +7,7 @@ type Entry = components["schemas"]["EntryRow"];
 const card = { kind: "card", key: "1001/v1-0", game: "yugioh", label: "Azure Dragon 1 DS10-EN001", facets: { language: "DE" }, info: { set_code: "DS10-EN001", rarity: "Rare" } };
 const entry = (more: Partial<Entry>): Entry => ({
   id: "a", transaction_id: "t", type: "buy", state: "counted", date: "2026-12-18", platform: "cardmarket", counterparty: "Example Card Shop", currency: "EUR", total: "121.47", known: "121.47",
-  costs: "2.20", without_price: 0, no_rate: false, lines: 11, copies: 14, cards: 14, first: { item: card, label: card.label, quantity: 1, image_id: 1001, reason: null }, on_the_way: 0, not_received: 0,
+  costs: "2.20", without_price: 0, no_rate: false, lines: 11, copies: 14, cards: 14, first: { item: card, label: card.label, quantity: 1, image_id: 1001, reason: null }, on_the_way: 0, not_received: 0, taken_out: 0,
   cost: null, result: null, ...more,
 });
 
@@ -16,6 +16,8 @@ test("a row says who, when, what and how much", () => {
   expect(titleOf(bought)).toBe("Example Card Shop");
   expect(detailOf(bought)).toEqual({ facts: "18 Dec 2026, Cardmarket, 14 cards", look: "1 not received" });
   expect(figureOf(bought).text).toBe("−€121.47");
+
+  expect(detailOf(entry({ taken_out: 1 })).look).toBe("1 taken out again");
 
   const sold = entry({ type: "sell", lines: 1, copies: 1, cards: 1, total: "44.00", costs: "4.00", cost: "26.00" });
   expect(titleOf(sold)).toBe("Sold: Azure Dragon 1");

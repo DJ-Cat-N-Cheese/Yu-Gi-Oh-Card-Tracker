@@ -8823,6 +8823,11 @@ export interface components {
              */
             not_received: number;
             /**
+             * Taken Out
+             * @description Copies that arrived by a scan and whose card was taken out of the collection again. They still count as received
+             */
+            taken_out: number;
+            /**
              * Cost
              * @description Sales and losses: what these copies had cost, EUR. null: not known for all of them
              */
@@ -9105,6 +9110,11 @@ export interface components {
              * @description Copies on their way, and those that never came as long as no money back is recorded
              */
             not_received: number;
+            /**
+             * Taken Out
+             * @description Copies that arrived by a scan and whose card was taken out of the collection again. They still count as received
+             */
+            taken_out: number;
             /**
              * Cost
              * @description Sales and losses: what these copies had cost, EUR. null: not known for all of them
@@ -10181,6 +10191,8 @@ export interface components {
             expected: number;
             /** Never Came */
             never_came: number;
+            /** Taken Out */
+            taken_out: number;
             /** Link */
             link: {
                 [key: string]: string;
@@ -16106,6 +16118,16 @@ export interface components {
             copies_held: number;
             /** Value Held */
             value_held: number;
+            /**
+             * Money Out No Collection
+             * @description With chosen collections: part of `money_out` that lies in no collection, so in none of them is it missing
+             */
+            money_out_no_collection: number;
+            /**
+             * Copies Held No Collection
+             * @description With chosen collections: part of `copies_held` that lies in no collection, such as sealed products
+             */
+            copies_held_no_collection: number;
         };
         /** UnpackInput */
         UnpackInput: {

@@ -78,6 +78,7 @@ export function detailOf(entry: Entry): { facts: string; look: string } {
     state === "undone" ? "import undone" : state === "no_date" && "not counted",
     entry.on_the_way > 0 && `${number(entry.on_the_way)} on the way`,
     entry.not_received > entry.on_the_way && `${number(entry.not_received - entry.on_the_way)} not received`,
+    entry.taken_out > 0 && `${number(entry.taken_out)} taken out again`,
     state !== "undone" && entry.total !== null && entry.no_rate && "no exchange rate",
   ];
   return { facts: facts.filter(Boolean).join(", "), look: look.filter(Boolean).join(", ") };
@@ -160,3 +161,6 @@ export function putInByMonth(months: readonly { month: string; net_so_far: strin
     return [{ day: Math.min(last, dayNumber(now)), cents: centsOf(net)! }];
   });
 }
+
+/** Sealed products belong to no collection. Under a chosen one they are not missing; All collections names them. */
+export const heldWithoutCost = ({ unknown }: components["schemas"]["ResultLineOut"]): number => unknown.copies_held - unknown.copies_held_no_collection;

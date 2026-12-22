@@ -26,7 +26,7 @@ import { OldOrdersNote } from "./OldOrders";
 import { OpeningAmount } from "./OpeningAmount";
 import { Dates } from "./PurchasesPage";
 import { ValueChart } from "./ValueChart";
-import { ALL_TIME, amount, centsOf, copies, dayIn, dayWords, isZero, lineWords, lookOf, number, periodWords, putInByMonth, signed, some, sum, textOf, valueByDay, yearPeriod } from "./words";
+import { ALL_TIME, amount, centsOf, copies, dayIn, dayWords, heldWithoutCost, isZero, lineWords, lookOf, number, periodWords, putInByMonth, signed, some, sum, textOf, valueByDay, yearPeriod } from "./words";
 
 const negative = (value: string | null): string | null => (value === null ? null : textOf(-centsOf(value)!));
 
@@ -81,13 +81,13 @@ export function Component() {
       ) : (
         <>
           <Panels results={data} isAll={isAll} />
-          <Notes results={data} isAll={isAll} onOpening={() => setAsks("opening")} />
+          <Notes results={data} isAll={isAll} onOpening={() => setAsks("opening")} onEverything={() => set({ collection: null })} />
           <Course results={data} filter={filter} files={files} title={isAll ? "" : `, ${words}`} />
           <div className="money-columns">
             <Lines filter={filter} areas={data} isAll={isAll} />
             <Openings filter={filter} />
           </div>
-          {data.totals.unknown.copies_held > 0 && <OpeningAmount open={asks === "opening"} totals={data.totals} collection={filter.collection} onClose={close} />}
+          {heldWithoutCost(data.totals) > 0 && <OpeningAmount open={asks === "opening"} totals={data.totals} collection={filter.collection} onClose={close} />}
         </>
       )}
       {error && data && <Note kind="bad" action={<Button small onClick={() => void refetch()}>Try again</Button>}>This may not be the newest state. {messageOf(error)}</Note>}
@@ -125,9 +125,12 @@ function Panels({ results: { totals, lines }, isAll }: { results: Results; isAll
   );
 }
 
-function Notes({ results: { totals, notes }, isAll, onOpening }: { results: Results; isAll: boolean; onOpening: () => void }) {
+function Notes({ results, isAll, onOpening, onEverything }: { results: Results; isAll: boolean; onOpening: () => void; onEverything: () => void }) {
+  const { totals, notes } = results;
   const { unknown, result, provisional } = totals;
-  const missing = unknown.money_out + unknown.money_in;
+  const held = heldWithoutCost(totals);
+  const missing = unknown.money_out - unknown.money_out_no_collection + unknown.money_in;
+  const elsewhere = unknown.copies_held_no_collection + unknown.money_out_no_collection > 0;
   const running = useQuery(openingsQuery).data?.filter(({ status }) => status === "running").length ?? 0;
   const ahead = result === null ? undefined : Number(result) < 0 ? "behind" : "ahead";
   return (
@@ -136,12 +139,13 @@ function Notes({ results: { totals, notes }, isAll, onOpening }: { results: Resu
         <p>If you sold everything at today’s prices, you would be {ahead} by <b className={lookOf(result)}>{amount(textOf(Math.abs(centsOf(result)!)))}</b>{provisional && " so far"}, before selling fees.</p>
       )) : <p>Sales of this time earned <b className={lookOf(totals.realized)}>{signed(totals.realized ?? "0.00")}</b> more than these cards had cost. What you still hold belongs to no time.</p>}
       {isAll && provisional && totals.held_value !== null && running > 0 && <p className="small">So far, because {some(running, "opening")} {running === 1 ? "is" : "are"} not finished. Cards that are recorded later can only add value.</p>}
-      {unknown.copies_held > 0 && (
+      {held > 0 && (
         <Note action={<Button look="quiet" small onClick={onOpening}>Add opening amount</Button>}>
-          <b>{copies(unknown.copies_held)}{totals.held_value_unknown_cost !== null && ` worth ${amount(totals.held_value_unknown_cost)}`} {unknown.copies_held === 1 ? "is" : "are"} not counted</b> because nobody recorded what they cost.
+          <b>{copies(held)}{totals.held_value_unknown_cost !== null && held === unknown.copies_held && ` worth ${amount(totals.held_value_unknown_cost)}`} {held === 1 ? "is" : "are"} not counted</b> because nobody recorded what they cost.
         </Note>
       )}
       {missing > 0 && <Note kind="warn" action={<ButtonLink small to="/money/purchases?show=unknown">Show them</ButtonLink>}><b>{some(missing, "price")} or exchange rates are missing.</b> The figures hold only what is known.</Note>}
+      {elsewhere && <Note action={<Button look="quiet" small onClick={onEverything}>All collections</Button>}>Something without a price belongs to no collection.</Note>}
       {unknown.value_held > 0 && <p className="small">{copies(unknown.value_held)} without a price today {unknown.value_held === 1 ? "is" : "are"} not in the value.</p>}
       {notes.filter((note) => !/older orders? (is|are)/.test(note)).map((note) => <Note key={note}>{note.replaceAll(".json", "")}</Note>)}
       <OldOrdersNote count={Number(/^(\d+) older orders? /.exec(notes.find((note) => /older orders? (is|are)/.test(note)) ?? "")?.[1] ?? 0)} />

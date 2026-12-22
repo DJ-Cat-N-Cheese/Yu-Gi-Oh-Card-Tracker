@@ -14,7 +14,7 @@ import { NotSavedNote } from "../../ui/NotSavedNote";
 import { fieldsReady } from "../../ui/useField";
 import { useAmount, useDay } from "../../ui/useReadField";
 import { type ResultLine, type Schemas, sayMoney } from "./data";
-import { amount, copies, lineWords, textOf } from "./words";
+import { amount, copies, heldWithoutCost, lineWords, textOf } from "./words";
 
 type Preview = Schemas["OpeningAmountOut"];
 const WAIT_MS = 400;
@@ -74,9 +74,10 @@ function Form({ id, totals, collection, onBusy, onDone }: { id: string; totals: 
     if (preview) change.run({ token: preview.token, value: textOf(paid.value)!, date: since.value! });
   };
   const value = totals.held_value_unknown_cost;
+  const held = heldWithoutCost(totals);
   return (
     <form id={id} className="money-form" noValidate onSubmit={submit}>
-      <p><b>{copies(totals.unknown.copies_held)}{value !== null && `, ${amount(value)} today,`}</b> have no cost. You can give them one amount together, or leave it.</p>
+      <p><b>{copies(held)}{value !== null && held === totals.unknown.copies_held && `, ${amount(value)} today,`}</b> have no cost. You can give them one amount together, or leave it.</p>
       <AmountField label="Paid for all of them, about" {...paid.props} />
       <DateField label="Owned since" hint="Earlier sales cannot use these copies" {...since.props} />
       {error && <Note kind="bad" action={<Button small onClick={() => void refetch()}>Try again</Button>}>The shares could not be worked out. {messageOf(error)}</Note>}

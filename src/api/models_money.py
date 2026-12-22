@@ -51,6 +51,7 @@ class EntryRow(BaseModel):
     first: Optional[FirstItem]
     on_the_way: int = Field(description="Copies")
     not_received: int = Field(description="Copies on their way, and those that never came as long as no money back is recorded")
+    taken_out: int = Field(description="Copies that arrived by a scan and whose card was taken out of the collection again. They still count as received")
     cost: Optional[str] = Field(description="Sales and losses: what these copies had cost, EUR. null: not known for all of them")
     result: Optional[str] = Field(description="Sales and losses, EUR, after fees")
 
@@ -66,7 +67,8 @@ class EntryRow(BaseModel):
             costs=money(entry.costs), without_price=entry.without_price, no_rate=entry.no_rate, lines=len(entry.lines), copies=entry.copies,
             cards=sum(line.quantity for line in entry.lines if line.item and line.item.kind == "card"),
             first=lead and FirstItem(item=lead.item, label=lead.label, quantity=lead.quantity, reason=lead.reason, image_id=_image(lead)),
-            on_the_way=sum(line.expected for line in entry.lines), not_received=entry.not_received, cost=eur(entry.cost), result=eur(entry.result))
+            on_the_way=sum(line.expected for line in entry.lines), not_received=entry.not_received,
+            taken_out=sum(line.taken_out for line in entry.lines), cost=eur(entry.cost), result=eur(entry.result))
 
 
 def _image(line: EntryLine) -> Optional[int]:
@@ -154,6 +156,7 @@ class LineDetail(BaseModel):
     reason: Optional[str]
     expected: int
     never_came: int
+    taken_out: int
     link: Dict[str, str]
     sources: List[TakenOut]
     unknown_quantity: int
@@ -165,7 +168,7 @@ class LineDetail(BaseModel):
         even = line.amount is not None and line.quantity and line.amount % line.quantity == 0
         return cls(id=line.id, item=line.item, label=line.label, image_id=_image(line), quantity=line.quantity, amount=format_amount(line.amount, currency),
                    unit_amount=format_amount(line.amount // line.quantity, currency) if even else None, share_of_extras=eur(line.extras),
-                   reason=line.reason, expected=line.expected, never_came=line.never_came, link=line.link, sources=[TakenOut.of(s) for s in line.sources],
+                   reason=line.reason, expected=line.expected, never_came=line.never_came, taken_out=line.taken_out, link=line.link, sources=[TakenOut.of(s) for s in line.sources],
                    unknown_quantity=line.unknown_quantity, collection=line.collection, added_to_collection=line.added)
 
 

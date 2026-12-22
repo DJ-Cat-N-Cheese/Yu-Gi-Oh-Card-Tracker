@@ -1,9 +1,11 @@
 import { expect as plain, type Locator, type Page } from "@playwright/test";
 
+import type { components } from "../../src/api/schema";
 import { expectAccessible, expectNoSidewaysScroll, makeCollection, openSignedIn, ownPreferences, signIn } from "../app/helpers";
 import { test } from "../quiet";
 import { entriesOf, entryOf, line, list, message, ownName, product, record, row, send } from "./helpers";
 
+type Schemas = components["schemas"];
 /** All tests share one server. */
 const expect = plain.configure({ timeout: 15_000 });
 const button = (page: Page | Locator, name: string | RegExp) => page.getByRole("button", { name, exact: typeof name === "string" }).filter({ visible: true }).first();
@@ -115,6 +117,63 @@ test("a sale names its copy, takes it out of the collection, and Undo brings bot
   await message(page).getByRole("button", { name: "Undo", exact: true }).click();
   await expect.poll(() => copiesIn(page, file)).toBe(2);
   expect((await entriesOf(page, buyer)).total).toBe(0);
+});
+
+test("copies in two places: the one that is chosen leaves the collection", async ({ page }) => {
+  const file = await withCopies(page, 2);
+  await send(page, "POST", `/collections/${encodeURIComponent(file)}/batch`, { operations: [{ op: "add", card_id: 1002, variant_id: "v2-0", set_code: "DS12-EN002", rarity: "Super Rare", quantity: 1 }] });
+  const buyer = ownName("Buyer");
+  await record(page, { type: "buy", date: "2026-02-12", counterparty: ownName("Shop"), lines: [line(2, 1, "3.00")] });
+  await open(page, buyer);
+  await button(page, "Add entry").click();
+  const window = dialog(page, "Add entry");
+  await kind(window, "Sold");
+  await chooseCard(window, page, "Silent Dragon 2", "DS12-EN002, Super Rare");
+  await window.getByLabel("Received", { exact: true }).fill("5");
+  const place = window.getByRole("combobox", { name: "From" });
+  await expect(place.getByRole("option")).toHaveCount(2);
+  await place.selectOption({ label: (await place.getByRole("option", { name: /Blue Binder/ }).textContent())! });
+  await window.getByLabel("Buyer", { exact: true }).fill(buyer);
+  await expectAccessible(page, "[role=dialog]");
+  await button(window, "Save sale").click();
+  await expect(message(page).getByText("Sale saved")).toBeVisible();
+  const { cards } = await send<{ cards: { variants: { entries: { quantity: number; storage_location: string | null }[] }[] }[] }>(page, "GET", `/collections/${encodeURIComponent(file)}`);
+  const left = cards[0]!.variants[0]!.entries.map(({ quantity, storage_location: storage }) => `${quantity} ${storage ?? "nowhere"}`);
+  expect(left.toSorted()).toEqual(["1 Blue Binder", "1 nowhere"]);
+});
+
+test("a card that arrived with an order and was taken out again is named on the order", async ({ page }) => {
+  const shop = ownName("Shop");
+  const file = await makeCollection(page, "Scanned");
+  const id = await record(page, { type: "buy", counterparty: shop, lines: [line(21, 2, "4.00", { expected: 2 })] });
+  const scan = ownName("scan");
+  const { set_code, rarity } = { set_code: "DS15-EN021", rarity: "Rare" };
+  await send(page, "POST", "/openings/cards/scan", { source_ref: scan, collection: file, order_lot_id: `${id}:${(await entryOf(page, id)).line_list[0]!.id}`, card: { card_id: 1021, variant_id: "v21-0", name: "Card 21", set_code, rarity, language: "EN", condition: "Near Mint", first_edition: false } });
+  await open(page, shop);
+  await expect(list(page)).toContainText("1 on the way");
+  const out = await send<Schemas["ChangeOut"]>(page, "POST", "/openings/cards/take-out", { card: scan });
+  await expect(list(page)).toContainText("1 taken out again"); // without loading the page again
+  await row(page, shop).click();
+  await expect(list(page).getByText("1 taken out of the collection again")).toBeVisible();
+  await expect(list(page).getByText(/The order still counts it as received/)).toBeVisible();
+  await expectAccessible(page);
+  await send(page, "POST", "/undo", { operation_id: out.operation_id });
+  await expect(list(page)).not.toContainText("taken out");
+});
+
+test("Undo of a deleted order says that it was recorded again since", async ({ page }) => {
+  const shop = ownName("Shop");
+  const order = { type: "buy", counterparty: shop, reference: ownName("no"), lines: [line(13, 1, "5.00")] } as const;
+  await record(page, { ...order, lines: [...order.lines] });
+  await open(page, shop);
+  await row(page, shop).click();
+  await button(list(page), "Delete").click();
+  await button(dialog(page, "Delete this order?"), "Delete order").click();
+  await expect(message(page).getByText(`Deleted: ${shop}`)).toBeVisible();
+  await record(page, { ...order, lines: [...order.lines] }); // on another device
+  await message(page).getByRole("button", { name: "Undo", exact: true }).click();
+  await expect(message(page).getByText(/recorded again since, so it is there twice now/)).toBeVisible();
+  expect((await entriesOf(page, shop)).total).toBe(2);
 });
 
 test("deleting a sale says that its card stays out of the collection", async ({ page }) => {

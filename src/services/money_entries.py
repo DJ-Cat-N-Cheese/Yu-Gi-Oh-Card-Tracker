@@ -12,9 +12,10 @@ from __future__ import annotations
 import os
 from collections import Counter, defaultdict
 from dataclasses import dataclass, field
-from typing import Any, Dict, Iterable, List, Literal, Mapping, NamedTuple, Optional, Sequence, Set, Tuple
+from typing import Any, Container, Dict, Iterable, List, Literal, Mapping, NamedTuple, Optional, Sequence, Set, Tuple
 
 from src.core.models import Collection
+from src.services import operations
 from src.services.ledger.book import Book, Lot, Movement
 from src.services.ledger.model import NEVER_ARRIVED, ItemRef, Line, Transaction
 from src.services.ledger.money import BASE_CURRENCY, convert, parse_amount, parse_rate, portion
@@ -24,6 +25,7 @@ from src.services.purchase_models import PurchaseItem, PurchaseOrder
 from src.services.purchase_orders import KIND, OrderRecord, Orders, card_ref, stated, to_minor, tx_total, write
 from src.services.purchases_service import PurchasesService
 from src.services.sales import _stacks
+from src.services.scan_into_opening import taken_out
 
 EntryType = Literal["buy", "sell", "expense", "adjust"]
 # ``no_date``: only a note, it lacks the date or the items. ``undone``: its import was undone. ``not_moved``: still in the
@@ -51,6 +53,7 @@ class EntryLine:
     unknown_quantity: int = 0
     collection: Optional[str] = None
     added: bool = False  # the order put the copies into that collection
+    taken_out: int = 0  # arrived by a scan, and that card was taken out of the collection again
 
 
 class EntryChanged(ConflictError):
@@ -221,15 +224,22 @@ class MoneyEntries:
         for move in book.movements:
             if move.reason in NEVER_ARRIVED and move.lot:
                 lost[move.lot].append(move)
-        entries, seen = [], set()
+        entries, seen, gone = [], set(), self._taken_out(orders)
         for order in orders.shown.values():
             record, tx = orders.parts(order.id)
             seen.add(tx.id if tx else None)
-            entries.append(_purchase(order, record, tx, book, lost))
+            entries.append(_purchase(order, record, tx, book, lost, gone))
         entries += [_other(tx, book, moves[tx.id]) for tx in orders.transactions.values()
                     if tx.id not in seen and tx.type in ("sell", "expense", "adjust")]
         entries.sort(key=lambda e: (e.date or "", e.transaction.seq if e.transaction else 0, e.order.created_at if e.order else ""), reverse=True)
         return entries, orders, book
+
+    def _taken_out(self, orders: Orders) -> Set[str]:
+        """Scanned cards of orders that were taken out again. The order stays as it is: only the owner knows why."""
+        combined = operations.operations
+        if combined.ledger is not self.ledger or not any(line.arrived for tx in orders.transactions.values() for line in tx.lines):
+            return set()
+        return taken_out(combined.list(limit=1_000_000))
 
     def list(self, *, type: Optional[EntryType] = None, only: Optional[Only] = None, platform: Optional[str] = None,
              since: Optional[str] = None, until: Optional[str] = None, query: str = "", limit: int = 50, offset: int = 0) -> EntryList:
@@ -467,7 +477,7 @@ def _line(line: Line) -> EntryLine:
 
 
 def _purchase(order: PurchaseOrder, record: Optional[OrderRecord], tx: Optional[Transaction], book: Book,
-              lost: Mapping[str, Sequence[Movement]]) -> Entry:
+              lost: Mapping[str, Sequence[Movement]], gone: Container[str] = ()) -> Entry:
     if tx is None:
         waiting = record is None and order.status == "active" and bool(order.order_date and order.items)
         state: State = "undone" if order.status == "undone" else "not_moved" if waiting else "no_date"
@@ -485,7 +495,9 @@ def _purchase(order: PurchaseOrder, record: Optional[OrderRecord], tx: Optional[
         note = record.lines.get(line.id)
         if note is not None and line.item is not None and note.key == line.item.key:
             links[line.id] = PurchaseItem.model_construct(**record.entered["items"][note.index])
+    scans = {line.id: line.arrived for line in tx.lines}
     for line in entry.lines:
+        line.taken_out = sum(ref in gone for ref in scans[line.id])
         lot = book.lots.get(f"{tx.id}:{line.id}")
         if lot is not None:
             line.expected, line.never_came = lot.expected, lot.never_came

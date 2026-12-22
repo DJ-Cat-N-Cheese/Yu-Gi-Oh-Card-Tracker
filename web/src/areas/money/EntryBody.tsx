@@ -48,6 +48,7 @@ function Shown({ entry, onGone }: { entry: EntryDetail; onGone: () => void }) {
       {isUndone && <p className="small">The import of this order was undone. It stays in the list and is marked, but counts nowhere. Its cards are not in your collection.</p>}
       {entry.state === "no_date" && <p className="small">{entry.date === null ? "Without a date" : "Without its items"} this order counts nowhere. Edit adds what is missing.</p>}
       {entry.state !== "undone" && entry.no_rate && <p className="small">Without an exchange rate it is not in Profit and loss. Edit adds it.</p>}
+      {entry.taken_out > 0 && <p className="small">{copies(entry.taken_out)} arrived and {entry.taken_out === 1 ? "was" : "were"} taken out of the collection again. The order still counts {entry.taken_out === 1 ? "it" : "them"} as received.</p>}
       {lines.length > 0 && <div className="money-lines"><List label="Items">{shown.map((line) => <LineRow key={line.id} line={line} entry={entry} />)}</List></div>}
       {shown.length < lines.length && <div className="money-flush"><Button look="quiet" small onClick={() => setAll(true)}>{some(lines.length - shown.length, "more line")}</Button></div>}
       <div className="money-foot">
@@ -88,7 +89,7 @@ function Shown({ entry, onGone }: { entry: EntryDetail; onGone: () => void }) {
 async function download(id: string, at: number, name: string): Promise<void> {
   try {
     const answer = await fetch(documentAddress(id, at));
-    if (!answer.ok) throw new Error(answer.status === 404 ? "The file is not there any more." : "The server did not send it.");
+    if (!answer.ok) return void say(`${name} could not be opened. ${answer.status === 404 ? "The file is not there any more." : "The server did not send it."}`, { bad: true });
     const link = document.createElement("a");
     link.href = URL.createObjectURL(await answer.blob());
     link.download = name;
@@ -108,6 +109,7 @@ function LineRow({ line, entry }: { line: EntryLine; entry: EntryDetail }) {
   const look = [
     line.expected > 0 && `${number(line.expected)} on the way`,
     line.never_came > 0 && `${number(line.never_came)} not received`,
+    line.taken_out > 0 && `${number(line.taken_out)} taken out of the collection again`,
   ].filter(Boolean).join(", ");
   const facts = [
     type === "adjust" && line.reason !== null && REASONS[line.reason],

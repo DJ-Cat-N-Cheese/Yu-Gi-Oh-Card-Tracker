@@ -670,6 +670,8 @@ class UnknownOut(BaseModel):
     copies_opened: int
     copies_held: int  # held, cost unknown: not in `held_cost` or `unrealized`
     value_held: int  # held, no price: not in `held_value` or `unrealized`
+    money_out_no_collection: int = Field(description="With chosen collections: part of `money_out` that lies in no collection, so in none of them is it missing")
+    copies_held_no_collection: int = Field(description="With chosen collections: part of `copies_held` that lies in no collection, such as sealed products")
 
 
 class ResultLineOut(BaseModel):

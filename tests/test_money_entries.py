@@ -7,6 +7,7 @@ from src.api.auth import iter_routes
 from src.services import operations, sales
 from tests.ledger_helpers import card, world  # noqa: F401
 from tests.test_ledger_api import api, ok  # noqa: F401
+from tests.test_scan_into_opening import scan  # noqa: F401
 from tests.test_old_orders import move, one, order, save_old, service  # noqa: F401
 
 SCOPES = {
@@ -294,3 +295,18 @@ def test_an_opened_product_keeps_its_order(world, service, api):  # noqa: F811
     assert entry(api, bought)["total"] == "20.00"
 
 
+
+
+def test_a_card_that_arrived_and_was_taken_out_is_named_on_its_order(world, service, api, scan):  # noqa: F811
+    bought = record(api, "buy", line(1, 2, "1.00", expected=2), line(2, 1, "3.00"))["id"]
+    saved = scan(card(1, first_edition=False, condition="Near Mint"), "a", order_lot_id=f"{bought}:1")
+    assert saved.result.status == "from_order" and entry(api, bought)["taken_out"] == 0
+
+    out = ok(api("POST", "/openings/cards/take-out", {"card": "a"}))
+    found = entry(api, bought)
+    assert (found["taken_out"], found["on_the_way"], [one["taken_out"] for one in found["line_list"]]) == (1, 1, [1, 0])  # it stays received
+    assert [one["taken_out"] for one in listed(api)["entries"] if one["transaction_id"] == bought] == [1]
+
+    ok(api("POST", "/undo", {"operation_id": out["operation_id"]}))
+    assert entry(api, bought)["taken_out"] == 0
+    balanced(api)

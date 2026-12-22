@@ -407,6 +407,7 @@ One list of purchases, sales, expenses and losses, for the web app. Openings are
 - `GET /money/entries/{id}` (read): one entry by the id of its order or of its transaction.
 - `PUT /money/entries/{id}?revision=…` (write): replace it, with the day it arrived and the stated total, as one operation. An order without a date counts as soon as it gets one.
 - `POST /money/entries/{id}/arrived` (write): ordered copies arrived on that day.
+- `taken_out` of an entry and its lines: copies that arrived by a scan and whose card was then taken out of the collection again. They still count as received, because only the owner knows whether the order was short.
 - `GET /money/entries/{id}/documents/{number}` (read): a PDF of the order, always as a download.
 - `GET /money/sale-options` (read): which purchases sold copies can come from, what each choice would earn, and where the copies lie.
 

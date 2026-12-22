@@ -12,7 +12,7 @@ from __future__ import annotations
 
 import hashlib
 from dataclasses import dataclass, field
-from typing import Any, Callable, ContextManager, Dict, List, Literal, Optional, Sequence, Tuple
+from typing import Any, Callable, ContextManager, Dict, List, Literal, Optional, Sequence, Set, Tuple
 
 from src.core.models import ApiCard, Collection, CollectionEntry, CollectionVariant
 from src.core.stack_cost import take_copies
@@ -69,6 +69,16 @@ class Place:
     undo_follow: Steps = field(default_factory=list)
     locks: Sequence[Callable[[], ContextManager[Any]]] = ()  # of those stores, taken before the collection
     check: Callable[[], None] = lambda: None  # under every lock: raises if the card is another one by now
+
+
+def taken_out(rows: Sequence[Dict[str, Any]]) -> Set[str]:
+    """The scans whose card was taken out again and did not come back. ``rows``: ``Operations.list()``, newest first."""
+    last: Dict[str, str] = {}
+    for row in rows:
+        ref = row["result"].get("source_ref")
+        if ref and row["name"] in (*NAMES, TAKEN_OUT) and row["state"] == "done" and not row["undone"]:
+            last.setdefault(ref, row["name"])
+    return {ref for ref, name in last.items() if name == TAKEN_OUT}
 
 
 def request_of(source_ref: str) -> str:

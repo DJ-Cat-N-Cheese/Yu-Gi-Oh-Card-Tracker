@@ -251,6 +251,27 @@ def test_only_the_chosen_collections_count(world, results, api):  # noqa: F811
     assert ok(api("POST", "/ledger/opening-amount", {**everything, "collections": ["trade.json"]}))["copies"] == 5
 
 
+def test_what_lies_in_no_collection_is_told_apart(world, results, api):  # noqa: F811
+    world.prices.cents = {"1001": 100}
+    collection_with(world, {card(1): 1}, "main.json")
+    collection_with(world, {card(2): 1}, "trade.json")
+    world.stock(world.product(), quantity=3, total=None)
+    buy(world, (card(1).item(), 1, None), (card(3).item(), 2, None))
+
+    def unknown(*names):
+        found = ok(api("GET", "/ledger/results" + "?" + "&".join(f"collection={name}" for name in names)))["totals"]["unknown"]
+        return [found[k] for k in ("copies_held", "copies_held_no_collection", "money_out", "money_out_no_collection")]
+
+    assert unknown() == unknown("main.json", "trade.json") == [7, 0, 3, 0]  # everything is there, so nothing is somewhere else
+    assert unknown("main.json") == [4, 3, 3, 2]
+    assert unknown("trade.json") == [4, 3, 3, 2]
+    ask = {"amount": "9.00", "date": "2026-12-01"}
+    whole, part = (ok(api("POST", "/ledger/opening-amount", {**ask, **more})) for more in ({}, {"collections": ["trade.json"]}))
+    assert sorted(row["quantity"] for row in whole["rows"]) == [1, 3]
+    assert [row["quantity"] for row in part["rows"]] == [1]
+    assert sorted((row["quantity"], "belongs to no collection" in row["reason"]) for row in part["left_out"]) == [(1, False), (2, True), (3, True)]
+
+
 def test_a_copied_collection_is_named(world, results, api):  # noqa: F811
     world.prices.cents = {"1001": 100}
     collection_with(world, {card(1): 3, card(2): 1}, "main.json")
@@ -633,7 +654,7 @@ def test_what_lies_only_in_other_files_is_left_out_with_the_reason(world, result
     body = {"amount": "10.00", "date": "2026-12-01", "collections": ["b.json"]}
     shared = ok(api("POST", "/ledger/opening-amount", body))
     assert [(row["item"]["key"], row["amount"]) for row in shared["rows"]] == [(card(2).item().key, "10.00")]
-    assert len(shared["left_out"]) == 2 and all("not in a chosen collection" in row["reason"] for row in shared["left_out"])
+    assert [("not in a chosen collection" in row["reason"], "belongs to no collection" in row["reason"]) for row in shared["left_out"]] == [(True, False), (False, True)]
 
 
 def test_a_repeated_file_does_not_take_the_known_copies(world, results):  # noqa: F811

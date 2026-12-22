@@ -35161,6 +35161,11 @@
             "title": "Not Received",
             "description": "Copies on their way, and those that never came as long as no money back is recorded"
           },
+          "taken_out": {
+            "type": "integer",
+            "title": "Taken Out",
+            "description": "Copies that arrived by a scan and whose card was taken out of the collection again. They still count as received"
+          },
           "cost": {
             "anyOf": [
               {
@@ -35362,6 +35367,7 @@
           "first",
           "on_the_way",
           "not_received",
+          "taken_out",
           "cost",
           "result",
           "revision",
@@ -35847,6 +35853,11 @@
             "title": "Not Received",
             "description": "Copies on their way, and those that never came as long as no money back is recorded"
           },
+          "taken_out": {
+            "type": "integer",
+            "title": "Taken Out",
+            "description": "Copies that arrived by a scan and whose card was taken out of the collection again. They still count as received"
+          },
           "cost": {
             "anyOf": [
               {
@@ -35893,6 +35904,7 @@
           "first",
           "on_the_way",
           "not_received",
+          "taken_out",
           "cost",
           "result"
         ],
@@ -38633,6 +38645,10 @@
             "type": "integer",
             "title": "Never Came"
           },
+          "taken_out": {
+            "type": "integer",
+            "title": "Taken Out"
+          },
           "link": {
             "additionalProperties": {
               "type": "string"
@@ -38680,6 +38696,7 @@
           "reason",
           "expected",
           "never_came",
+          "taken_out",
           "link",
           "sources",
           "unknown_quantity",
@@ -55499,6 +55516,16 @@
           "value_held": {
             "type": "integer",
             "title": "Value Held"
+          },
+          "money_out_no_collection": {
+            "type": "integer",
+            "title": "Money Out No Collection",
+            "description": "With chosen collections: part of `money_out` that lies in no collection, so in none of them is it missing"
+          },
+          "copies_held_no_collection": {
+            "type": "integer",
+            "title": "Copies Held No Collection",
+            "description": "With chosen collections: part of `copies_held` that lies in no collection, such as sealed products"
           }
         },
         "type": "object",
@@ -55509,7 +55536,9 @@
           "copies_gone",
           "copies_opened",
           "copies_held",
-          "value_held"
+          "value_held",
+          "money_out_no_collection",
+          "copies_held_no_collection"
         ],
         "title": "UnknownOut",
         "description": "Copies whose figure is missing in the sums next to it (expenses count as one)."

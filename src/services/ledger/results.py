@@ -24,7 +24,7 @@ from collections import defaultdict
 from dataclasses import dataclass, field
 from datetime import date as date_type
 from fractions import Fraction
-from typing import Callable, Dict, FrozenSet, Iterable, List, Literal, Mapping, NamedTuple, Optional, Sequence, Tuple
+from typing import Callable, Dict, FrozenSet, Iterable, List, Literal, Mapping, NamedTuple, Optional, Sequence, Set, Tuple
 
 from src.services.ledger.book import Book, Lot
 from src.services.ledger.model import ItemRef, Transaction, Valuation
@@ -44,7 +44,8 @@ COPIES = ("copies_bought", "copies_sold", "copies_opened", "copies_gone", "copie
           "packs_left", "copies_not_in_collection")
 # What a cent of ``cost`` became. The parts add up to it (without a period).
 COST_PARTS = ("sold_cost", "lost_cost", "expenses", "held_cost", "on_the_way_cost", "not_recorded_cost", "unassigned_cost")
-UNKNOWN = ("money_out", "money_in", "copies_sold", "copies_gone", "copies_opened", "copies_held", "value_held")
+UNKNOWN = ("money_out", "money_in", "copies_sold", "copies_gone", "copies_opened", "copies_held", "value_held",
+           "money_out_no_collection", "copies_held_no_collection")
 
 Key = Tuple[str, str, str]
 
@@ -148,6 +149,7 @@ class Held(NamedTuple):
     here: Dict[str, List[Span]]  # which copies of each card lot lie in the chosen files
     unknown: Dict[Key, int]  # copies there that the ledger does not know
     assumed: Dict[Key, int]  # copies there for which another cost would fit just as well
+    in_a_file: Set[str]  # card lots of which a copy lies in some file, chosen or not
 
     def notes(self, mine: Callable[[Key], bool] = lambda key: True) -> List[str]:
         count = sum(copies for key, copies in self.assumed.items() if mine(key))
@@ -162,9 +164,16 @@ def held_in(book: Book, chosen: Chosen) -> Held:
     for lot in book.lots.values():
         if lot.on_hand > 0 and lot.item.kind == "card":
             lots[identity(lot.item)].append(lot)
-    held = Held({lot.id: [] for of_card in lots.values() for lot in of_card}, {}, {})
+    held = Held({lot.id: [] for of_card in lots.values() for lot in of_card}, {}, {}, set())
     for key, by_file in chosen.counts.items():
         mine = lots.get(key, [])
+        if not by_file.keys() & chosen.names:
+            count = sum(copies for copies, _ in by_file.values())
+            for lot in mine:
+                if count > 0:
+                    held.in_a_file.add(lot.id)
+                count -= lot.on_hand
+            continue
         # With more copies than the ledger knows, a copied file must not take the known ones from the chosen file.
         which = 0 if sum(count for count, _ in by_file.values()) <= sum(lot.on_hand for lot in mine) else 1
         room = {file: by_file[file][which] for file in sorted(by_file)}
@@ -175,6 +184,7 @@ def held_in(book: Book, chosen: Chosen) -> Held:
             count, start = min(most, lot.on_hand - placed[lot.id], there.get(file, 0)), placed[lot.id]
             if count > 0:
                 placed[lot.id] += count
+                held.in_a_file.add(lot.id)
                 room[file], whole[file] = max(0, room[file] - count), whole[file] - count
                 if file in chosen.names:
                     held.here[lot.id].append((start, start + count))
@@ -257,6 +267,8 @@ def collect(transactions: Mapping[str, Transaction], book: Book, *, quote: Calla
             fact.money = {"money_out": paid, "cost": paid, "of_which_shipping_fees": extra.fees, "purchase_discounts": extra.discounts}
             if paid is None:
                 fact.unknown["money_out"] = lot.quantity
+                if held and lot.id not in held.in_a_file:
+                    fact.unknown["money_out_no_collection"] = lot.quantity
         elif paid is not None:  # what the owner says earlier copies cost
             fact.money = {"money_out": paid, "cost": paid, "of_which_opening_amount": paid}
     for tx in transactions.values():
@@ -361,6 +373,9 @@ def collect(transactions: Mapping[str, Transaction], book: Book, *, quote: Calla
                 fact.money, fact.unknown = _held_at(difference, None, quote(item))
             elif difference < 0 and item.kind == "card":
                 about(item, None, None).copies["copies_not_in_collection"] = -difference
+    for fact in facts if held else ():  # sealed products, packs and accessories lie in no file
+        if fact.place in ("sealed", "accessory") and "copies_held" in fact.unknown:
+            fact.unknown["copies_held_no_collection"] = fact.unknown["copies_held"]
     return facts
 
 

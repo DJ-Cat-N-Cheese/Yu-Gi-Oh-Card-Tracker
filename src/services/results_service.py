@@ -466,7 +466,8 @@ class ResultsService:
                 continue
             tx = state.transactions[lot.transaction_id]
             copies = sum(stop - start for start, stop in here.get(lot.id, [(0, lot.on_hand)]))
-            reason = "These copies are not in a chosen collection." if not copies \
+            reason = "This belongs to no collection. Choose all collections for it." if state.held and lot.id not in state.held.in_a_file \
+                else "These copies are not in a chosen collection." if not copies \
                 else f"Only {copies} of these {lot.on_hand} copies are in the chosen collections. Choose the others too, or enter the cost in the entry." \
                 if copies < lot.on_hand else "Enter the price in the purchase instead." if lot.origin == "buy" \
                 else "Enter what the opened product cost instead." if lot.origin == "open" \
@@ -495,7 +496,7 @@ class ResultsService:
 
 
 def _counts(files: Dict[str, _File], names: Set[str]) -> Dict[Key, Dict[str, Tuple[int, int]]]:
-    """Copies per printing and file, for the printings the files ``names`` have; see :class:`Chosen`."""
+    """Copies per printing and file; see :class:`Chosen`."""
     counts: Dict[Key, Dict[str, List[int]]] = {}
     seen: Dict[Stack, int] = {}
     for name in sorted(files, key=lambda n: (n not in names, n)):  # what two files have in common belongs to the chosen one
@@ -505,7 +506,7 @@ def _counts(files: Dict[str, _File], names: Set[str]) -> Dict[Key, Dict[str, Tup
             both = counts.setdefault(("card", GAME, f"{stack[0]}/{stack[1]}"), {}).setdefault(name, [0, 0])
             both[0] += quantity
             both[1] += new
-    return {key: {name: (both[0], both[1]) for name, both in by_file.items()} for key, by_file in counts.items() if by_file.keys() & names}
+    return {key: {name: (both[0], both[1]) for name, both in by_file.items()} for key, by_file in counts.items()}
 
 
 def _overlaps(files: Dict[str, _File]) -> List[Overlap]:
