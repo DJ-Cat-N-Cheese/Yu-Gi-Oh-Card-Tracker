@@ -34,7 +34,7 @@ function ReadField<Value>({ label, hint, error, read, wrong, before, after, ...i
   const reading = read(text);
   /** Whether what is wrong shows already. */
   const [strict, setStrict] = useState(false);
-  /** What was typed by hand last. The line about it stays when the field is left, so that nothing moves. */
+  /** What was typed by hand last. Its line keeps its place when the field is left, so that nothing moves. */
   const [typed, setTyped] = useState("");
   const isOwn = useRef(false);
   const put = (next: string) => {
@@ -83,7 +83,10 @@ function ReadField<Value>({ label, hint, error, read, wrong, before, after, ...i
         ))}
       </span>
     );
-  } else if (reading.is === "read" && typed !== "" && typed.trim() !== reading.words) answer = `= ${reading.words}`;
+  } else if (reading.is === "read" && typed !== "" && typed.trim() !== reading.words) {
+    // Once the field itself says it, only the place of the line stays.
+    answer = text.trim() === reading.words ? <span className="field-said">{reading.words}</span> : `= ${reading.words}`;
+  }
 
   return (
     <Field label={label} hint={hint} error={asks ? undefined : (ownError ?? error)} answer={answer}>

@@ -60,8 +60,13 @@ test("a question stays when the field is left", async ({ page }) => {
 test("a day is read, asked if two are possible, and not in the future", async ({ page }) => {
   const day = field(page, "Bought on");
   await day.fill("22.12.24");
+  await expect(page.getByText("= 22 December 2024")).toBeVisible();
+  const below = page.getByRole("button", { name: "Open the calendar" }).locator("xpath=following::*[self::input or self::button][1]");
+  const place = (await below.boundingBox())!.y;
   await day.blur();
   await expect(day).toHaveValue("22 December 2024");
+  await expect(page.getByText("22 December 2024")).toBeHidden(); // not said twice
+  expect((await below.boundingBox())!.y).toBe(place); // and nothing moves
   await day.fill("03/04/2024");
   await expect(page.getByText("Which day?")).toBeVisible();
   await page.getByRole("button", { name: "4 March 2024" })[press(page)]();
