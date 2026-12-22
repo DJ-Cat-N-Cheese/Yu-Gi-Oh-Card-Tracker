@@ -142,7 +142,10 @@ async def card_back(request: Request, v: Optional[str] = None) -> Response:
 @router.get("/sets/{code}")
 async def set_picture(request: Request, code: str = Path(..., pattern=r"^[A-Za-z0-9_-]{1,24}$"),
                       v: Optional[str] = None) -> Response:
-    own = (await ygo_service.get_set_info(code) or {}).get("picture")
+    try:
+        own = (await ygo_service.get_set_info(code) or {}).get("picture")
+    except (OSError, ValueError):  # the list of sets is not here and cannot be loaded; a stored picture needs none
+        own = None
     path: Optional[str] = set_pictures.own_path(own) if own else image_manager.get_set_image_path(code)
     if not own and not await io_bound(os.path.isfile, path):
         async def download() -> Optional[str]:
