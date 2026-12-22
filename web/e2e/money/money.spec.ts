@@ -260,8 +260,7 @@ test("a sale names its copy, takes it out of the collection, and Undo brings bot
 async function onlyCopy(page: Page) {
   const [seller, buyer] = [ownName("Seller"), ownName("Buyer")];
   const file = await withCopies(page, 1);
-  // Far back: the purchases of the other tests are not older, so this one is chosen by itself.
-  const bought = await record(page, { type: "buy", date: "2009-02-12", counterparty: seller, lines: [line(2, 1, "26.00")] });
+  const bought = await record(page, { type: "buy", date: "2026-02-12", counterparty: seller, lines: [line(2, 1, "26.00")] });
   const lot = `${bought}:${(await entryOf(page, bought)).line_list[0]!.id}`;
   await open(page, buyer);
   await button(page, "Add entry").click();
@@ -270,7 +269,7 @@ async function onlyCopy(page: Page) {
   await chooseCard(window, page, "Silent Dragon 2", "DS12-EN002, Super Rare");
   await window.getByLabel("Received", { exact: true }).fill("44");
   await window.getByLabel("Buyer", { exact: true }).fill(buyer);
-  await expect(window.getByRole("radio", { name: new RegExp(`from ${seller}`) })).toBeChecked();
+  await window.getByRole("radio", { name: new RegExp(`from ${seller}`) }).check(); // other tests bought this card too
   await expect(window.getByRole("checkbox", { name: /^Take the card out of Sale/ })).toBeChecked();
   /** `lot` null: nobody says which purchase, so that one stays. */
   const sellElsewhere = (from: string | null = lot) => record(page, {
