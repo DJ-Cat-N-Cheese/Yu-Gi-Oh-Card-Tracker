@@ -142,6 +142,21 @@ def test_review_steps(app):
     assert app.client.delete(f"{review}/frames").status_code == 422
 
 
+def test_undo_in_an_answer_is_this_change_or_nothing(app):
+    app.scanner.scan(shows(seen("a")))
+    app.scanner.scan(shows(seen("b", reason="rarity", rarity=value(None))))
+    same = app.client.patch(f"{API}/scan/items/a", json={"condition": "Near Mint", "revision": now(app, "a")[0]["revision"]}).json()
+    assert same["undo_id"] is None  # not "Scanned Test Dragon", which would remove the card
+    batch = {"action": "change", "condition": "Near Mint", "items": now(app, "a", "b")}
+    assert app.client.post(f"{API}/scan/items/batch", json=batch).json()["undo_id"] is None
+    copy = app.client.post(f"{API}/scan/items/a/copy").json()
+    assert copy["undo_id"] == app.scanner.session.undo_list()[0]["id"]
+    (answered,) = app.client.post(f"{API}/review/items/b/resolve", json={"rarity": "Common", "image_id": 1, "revision": now(app, "b")[0]["revision"]}).json()["items"]
+    undone = app.client.post(f"{API}/scan/session/undo", json={"id": answered["undo_id"]})  # the scan page takes back an answer
+    assert undone.json()["scope"] == "review" and app.scanner.session.item("b").state == "needs_review"
+    assert app.client.get(f"{API}/scan/items").json()["items"][0]["undo_id"]  # looking at a card names its latest change
+
+
 def test_an_answer_never_counts_for_a_card_that_was_not_seen(app):
     """While the group stands on the page, a further picture shows that one of its cards is another card."""
     unread = dict(reason="rarity", rarity=value(None))

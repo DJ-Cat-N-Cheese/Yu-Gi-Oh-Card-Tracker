@@ -10,7 +10,7 @@ from src.api import common
 from src.api import models_review as m
 from src.api.common import _io_bound, make_router
 from src.api.models_scan import ScanPrinting, ScanUndone, ScanUndoRequest
-from src.api.routes_scan_session import PICTURE, answers, item_out, picture_response
+from src.api.routes_scan_session import PICTURE, answers, item_out, one_step, picture_response
 from src.services import scanning
 from src.services.review_desk import Answer, status_of
 from src.services.scan_session import ScanItem, SessionError
@@ -96,14 +96,14 @@ async def resolve_review_item(request: m.ResolveRequest, item_id: str = ITEM_ID)
         items = scanning.review_desk.resolve([item_id], _answer(request, request.quantity), seen={item_id: request.revision})
         return m.ReviewAnswered(items=[item_out(item) for item in items])
 
-    return await _io_bound(work)
+    return await one_step(work)
 
 
 @router.post("/review/items/{item_id}/skip", response_model=m.ReviewItem)
 @answers
 async def skip_review_item(item_id: str = ITEM_ID) -> m.ReviewItem:
     """Later. The card is not saved until it is answered."""
-    return await _io_bound(lambda: m.ReviewItem(**_fields(scanning.review_desk.skip(item_id))))
+    return await one_step(lambda: m.ReviewItem(**_fields(scanning.review_desk.skip(item_id))))
 
 
 @router.post("/review/items/{item_id}/discard", response_model=m.ReviewItem)
@@ -114,14 +114,14 @@ async def discard_review_item(request: m.DiscardRequest, item_id: str = ITEM_ID)
         scanning.review_desk.discard([item_id], {item_id: request.revision})
         return m.ReviewItem(**_fields(scanning.review_desk.question(item_id)))
 
-    return await _io_bound(work)
+    return await one_step(work)
 
 
 @router.post("/review/items/{item_id}/reopen", response_model=m.ReviewItem)
 @answers
 async def reopen_review_item(item_id: str = ITEM_ID) -> m.ReviewItem:
     """Ask about a skipped or discarded card again."""
-    return await _io_bound(lambda: m.ReviewItem(**_fields(scanning.review_desk.reopen(item_id))))
+    return await one_step(lambda: m.ReviewItem(**_fields(scanning.review_desk.reopen(item_id))))
 
 
 @router.post("/review/batch", response_model=m.ReviewBatchDone)
@@ -145,7 +145,7 @@ async def change_review_items(request: m.ReviewBatch) -> m.ReviewBatchDone:
         return m.ReviewBatchDone(changed=len(items), items=[item_out(item) for item in items],
                                  undo_id=desk.session.undo_id(items[0].id) if items else None)
 
-    return await _io_bound(work)
+    return await one_step(work)
 
 
 @router.delete("/review/frames", response_model=m.ReviewPicturesDeleted)
@@ -160,5 +160,5 @@ async def delete_review_frames(completed: bool = Query(..., description="Has to 
 @router.post("/review/undo", response_model=ScanUndone)
 @answers
 async def undo_review(request: ScanUndoRequest) -> ScanUndone:
-    """Take back an answer, a skip or a discard."""
+    """Take back an answer, a skip or a discard; with an `id` any step, as `/scan/session/undo` does."""
     return ScanUndone(**await _io_bound(scanning.scan_session.undo, request.id, "review"))

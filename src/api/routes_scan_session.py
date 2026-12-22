@@ -8,7 +8,7 @@ from __future__ import annotations
 import json
 from datetime import datetime, timezone
 from functools import wraps
-from typing import Any, Awaitable, Callable, List, Literal, Optional
+from typing import Any, Awaitable, Callable, List, Literal, Optional, TypeVar
 
 from fastapi import APIRouter, File, Form, Path, Query, Response, UploadFile, status
 from pydantic import ValidationError
@@ -23,6 +23,7 @@ from src.services.scan_saving import saving_error
 from src.services.scan_session import ScanItem, SessionError
 
 router = APIRouter()
+T = TypeVar("T")
 PICTURE = {200: {"content": {"image/jpeg": {"schema": {"type": "string", "format": "binary"}}}, "description": "JPEG"}}
 CAPTURE_ID = Path(..., pattern=r"^[A-Za-z0-9_.:-]{1,128}$")
 
@@ -47,6 +48,15 @@ def picture_response(data: Optional[bytes]) -> Response:
         raise ApiError(404, "There is no picture.", "not_found")
     kind = {"png": "image/png", "webp": "image/webp"}.get(_sniff(data) or "", "image/jpeg")
     return Response(data, media_type=kind, headers={"Cache-Control": "private, no-store", "X-Content-Type-Options": "nosniff"})
+
+
+async def one_step(work: Callable[[], T]) -> T:
+    """Run what a person did. Every ``undo_id`` in the answer is that of this step, or null if nothing changed."""
+    def run() -> T:
+        with scanning.scan_session.one_step():
+            return work()
+
+    return await _io_bound(run)
 
 
 def item_out(item: ScanItem) -> m.ScanItemOut:
@@ -169,7 +179,8 @@ async def save_session(request: m.ScanSaveRequest) -> m.ScanSaved:
 @router.post("/scan/session/undo", response_model=m.ScanUndone)
 @answers
 async def undo_session(request: m.ScanUndoRequest) -> m.ScanUndone:
-    """Take back one step in the scan list. A save is undone with its `operation_id` instead."""
+    """Take back one step in the scan list. With an `id` also one made in Review. A save is undone with its
+    `operation_id` instead."""
     return m.ScanUndone(**await _io_bound(scanning.scan_session.undo, request.id, "scan"))
 
 
@@ -298,7 +309,7 @@ async def change_item(change: m.ScanItemChange, item_id: str = Path(..., max_len
             changes.update(scanning.review_desk.corrected(item_id, change.printing_id, change.card_id, change.image_id, change.language))
         return item_out(scanning.scan_session.edit([item_id], changes, seen={item_id: change.revision})[0])
 
-    return await _io_bound(work)
+    return await one_step(work)
 
 
 @router.post("/scan/items/batch", response_model=m.ScanItemsChanged)
@@ -308,19 +319,18 @@ async def change_items(request: m.ScanItemsBatch) -> m.ScanItemsChanged:
     def work() -> m.ScanItemsChanged:
         session, seen = scanning.scan_session, {item.id: item.revision for item in request.items}
         if request.action == "remove":
-            with session.lock:
-                return m.ScanItemsChanged(changed=session.remove(list(seen), seen=seen), items=[], undo_id=session.undo_id(next(iter(seen))))
+            return m.ScanItemsChanged(changed=session.remove(list(seen), seen=seen), items=[], undo_id=session.undo_id(next(iter(seen))))
         items = session.edit(list(seen), request.changes(), seen=seen)
         return m.ScanItemsChanged(changed=len(items), undo_id=session.undo_id(items[0].id), items=[item_out(i) for i in items])
 
-    return await _io_bound(work)
+    return await one_step(work)
 
 
 @router.post("/scan/items/{item_id}/copy", response_model=m.ScanItemOut, status_code=status.HTTP_201_CREATED)
 @answers
 async def copy_item(item_id: str = Path(..., max_length=120)) -> m.ScanItemOut:
     """One more copy: a card of its own with its own id."""
-    return await _io_bound(lambda: item_out(scanning.scan_session.add_copy(item_id)))
+    return await one_step(lambda: item_out(scanning.scan_session.add_copy(item_id)))
 
 
 @router.get("/scan/items/{item_id}/frame", response_class=Response, responses=PICTURE)

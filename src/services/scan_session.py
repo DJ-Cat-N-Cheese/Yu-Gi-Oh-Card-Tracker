@@ -337,6 +337,7 @@ class _Draft:
 
     def __init__(self, state: SessionState, now: str) -> None:
         self.now, self.touched = now, False
+        self.step_id: Optional[str] = None
         self.state = state.model_copy()
         for name in ("items", "captures", "results"):
             setattr(self.state, name, dict(getattr(state, name)))
@@ -450,6 +451,7 @@ class ScanSession:
         self.core.known = self.known_cards
         self._old_queue, self._old_settings, self._start_worker = old_queue, old_settings, start_worker
         self._takes_over = take_over
+        self._mine = threading.local()
         self.lock = threading.RLock()  # taken after the lock of an operation, never before it
         self._wake = threading.Condition(self.lock)
         self._state: Optional[SessionState] = None
@@ -585,12 +587,14 @@ class ScanSession:
             undone = [i for i in ids if not (i in old.items and old.items[i].state == "saved")]
             if undo and undone:
                 new.undo.append(self._undo_entry(undo, summary, undone, old, new, draft.now))
+                draft.step_id = new.undo[-1].id
             self._trim(new)
             new.revision = old.revision + 1
             text = new.model_dump_json()
             persistence._atomic_write_text(self.path, lambda file: file.write(text))
             work_done.note_saved()
             self._state = new
+            self._mine.step_id = draft.step_id or getattr(self._mine, "step_id", None)
             if old.taken_over != new.taken_over:
                 self._write_marks(new)  # if this fails, it is written at the next start
             if by_person and summary:
@@ -1072,8 +1076,8 @@ class ScanSession:
         """Empty the list of ready and saved cards. Returns the number of unsaved cards and the undo step. Open questions stay in Review, and pictures that were not read stay too."""
         with self.lock:
             self.settle()
+            self._mine.step_id = None
             leaving = [item for item in self.state.items.values() if item.state in ("ready", "saved") and not item.pictures_due]
-            before = self.undo_id()
             ready = sum(item.quantity for item in leaving if item.state == "ready")
             with self.change(f"Cleared {ready} scanned cards", undo="scan") as draft:
                 for item in leaving:
@@ -1081,8 +1085,7 @@ class ScanSession:
                 slot = draft.state.settings.auto_slot.model_copy(update={"page": 1, "slot": 1})
                 draft.set_settings(draft.state.settings.model_copy(update={"auto_slot": slot, "same_for_all": SameForAll()}))
             self._errand(self.core.clear)
-            latest = self.undo_id()
-            return ready, latest if latest != before else None
+            return ready, self._mine.step_id
 
     def _errand(self, work: Callable[[], None]) -> None:
         self._errands.append(work)
@@ -1102,9 +1105,20 @@ class ScanSession:
             return [{"id": e.id, "at": e.at, "scope": e.scope, "summary": e.summary, "possible": not why, "reason": why}
                     for e in entries for why in [self._why_not(e)]]
 
+    @contextmanager
+    def one_step(self) -> Iterator[None]:
+        """What is done inside, by this thread, is one thing a person did: :meth:`undo_id` then names its step, or nothing.
+        "Undo" in a message names it, so that never an earlier step or a card scanned meanwhile is taken back instead."""
+        self._mine.step_id, self._mine.inside = None, True
+        try:
+            yield
+        finally:
+            self._mine.inside = False
+
     def undo_id(self, item_id: Optional[str] = None) -> Optional[str]:
-        """The latest step, or the latest one that changed this card. "Undo" in a message names it: meanwhile another
-        card may have been scanned, and that must not be taken back instead."""
+        """The latest step, or the latest one that changed this card. While a person changes something: that step."""
+        if item_id is not None and getattr(self._mine, "inside", False):
+            return self._mine.step_id
         return next((e.id for e in reversed(self.state.undo) if item_id is None or item_id in e.after), None)
 
     def _why_not(self, entry: UndoEntry) -> str:
@@ -1118,9 +1132,9 @@ class ScanSession:
         return ""
 
     def undo(self, entry_id: Optional[str] = None, scope: Optional[Scope] = None) -> Dict[str, Any]:
-        """Take back one change, by default the latest one of ``scope``."""
+        """Take back one change, whichever page made it; without an id the latest one of ``scope``."""
         with self.lock:
-            entry = next((e for e in reversed(self.state.undo) if scope in (None, e.scope) and entry_id in (None, e.id)), None)
+            entry = next((e for e in reversed(self.state.undo) if (e.id == entry_id if entry_id else scope in (None, e.scope))), None)
             if entry is None:
                 raise SessionError("nothing_to_undo", "There is nothing to undo.", status=404)
             why = self._why_not(entry)

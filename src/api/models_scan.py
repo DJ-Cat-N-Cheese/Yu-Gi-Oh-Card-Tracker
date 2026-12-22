@@ -240,7 +240,7 @@ class ScanItemOut(BaseModel):
     collection: Optional[str] = Field(..., description="Where it was saved")
     operation_id: Optional[str] = Field(..., description="With which operation it was saved")
     picture_problem: Optional[str] = Field(..., description="The card is saved, but its picture could not be stored")
-    undo_id: Optional[str] = Field(..., description="Step that takes back the latest change of this card")
+    undo_id: Optional[str] = Field(..., description="Step that takes back the latest change of this card. In the answer to a change: this change; null if nothing changed")
 
 
 class ScanItemList(BaseModel):
