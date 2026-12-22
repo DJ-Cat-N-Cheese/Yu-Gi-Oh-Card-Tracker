@@ -355,7 +355,9 @@ class PrintEvidence:
     # average but add no weight, so waiting never turns a doubtful code into a certain one.
     MAX_WEIGHT = 6
 
-    def __init__(self, spellings: Dict[str, str], link: bool, net: Optional[GlyphNet], pendulum: bool = False):
+    def __init__(self, spellings: Dict[str, str], link: bool, net: Optional[GlyphNet], pendulum: bool = False,
+                 independent: bool = True):
+        self._independent = independent         # the text reader is no relative of the network
         self.spellings, self._link, self._pendulum, self._net = spellings, link, pendulum, net
         self.scores = dict.fromkeys(spellings, 0.)
         self.reads: Counter = Counter()     # pictures in which a code of this card was read at its place
@@ -428,7 +430,7 @@ class PrintEvidence:
         read = _is_first_edition(lines)
         other = any(_NOT_FIRST.search(reading) for line in lines for reading in line.readings)
         word = first = False
-        if self._net is not None and not read:      # a line read in full needs no second opinion
+        if self._net is not None and not (read and self._independent):   # in full: needs no second opinion
             seen = read_edition(gray, matrix, self._net, self._link or self._pendulum)
             word, first, other = seen.has_word, seen.is_first, other or seen.is_other
         return PrintLook(set(), True, found, free, letters, views, values, supported, read, word, first, other)
@@ -462,7 +464,8 @@ class PrintEvidence:
 
     def ranking(self) -> List[tuple]:
         weight = min(1., self.MAX_WEIGHT / max(1, self.pictures))
-        total = {code: weight * score + self.READ_BONUS * self.reads[code] for code, score in self.scores.items()}
+        bonus = self.READ_BONUS if self._independent else 0.
+        total = {code: weight * score + bonus * self.reads[code] for code, score in self.scores.items()}
         return sorted(total.items(), key=lambda item: (-item[1], -self.hints[item[0]], item[0]))
 
     def _by_letters(self) -> List[str]:
@@ -530,11 +533,11 @@ class PrintEvidence:
             return None
         if any(fold(read) != fold(code) for read in self.free):
             return None                             # read differently at the same place, if only once
-        if self.reads[code] >= 2:
+        if self.reads[code] >= 2 and self._independent:
             # The reader may repeat an error. Where the network clearly sees another code, it is a question.
             return code if self._net is None or not self._views or self._lead(code) > -self.NEIGHBOUR_LEAD else None
         fits = self._net is not None and self._views and self._best_fit > self.CODE_FIT
-        lead = self.NEIGHBOUR_LEAD if self.reads[code] else self.NEIGHBOUR_LEAD_UNREAD
+        lead = self.NEIGHBOUR_LEAD if self.reads[code] and self._independent else self.NEIGHBOUR_LEAD_UNREAD
         return code if fits and self._lead(code) > lead else None
 
     def _edition_looks(self) -> List[PrintLook]:
@@ -548,7 +551,7 @@ class PrintEvidence:
         if self._edition_other or not looks:
             return None
         by_network = any(look.edition_word for look in looks) and any(look.edition_first for look in looks)
-        return True if by_network or any(look.edition_read for look in looks) else None
+        return True if by_network or self._independent and any(look.edition_read for look in looks) else None
 
     def edition_hint(self) -> Optional[bool]:
         """What was seen of the line, for a person to confirm. False only if another line was read, such as "Limited

@@ -1,5 +1,7 @@
 """Recognition core on invented cards and drawn pictures."""
 import json
+import threading
+import time
 from types import SimpleNamespace
 
 import numpy as np
@@ -69,6 +71,7 @@ def photo(card, shift=(0, 0), angle=0., scale=2.6):
 class ScriptedReader:
     """Answers whole pictures and straightened lower cards with prepared lines."""
     name = "scripted"
+    independent = True
 
     def __init__(self):
         self.whole, self.lower, self.calls = [], [], 0
@@ -544,12 +547,90 @@ def test_a_damaged_network_file_is_not_used(tmp_path):
     assert GlyphNet.load(str(tmp_path)) is None
 
 
-def test_doctr_is_never_started_unasked(monkeypatch):
+@pytest.mark.parametrize("system, reader", [("darwin", None), ("linux", "doctr"), ("win32", "doctr")])
+def test_doctr_is_the_reader_outside_macos_only(monkeypatch, system, reader):
+    monkeypatch.setattr(readers.sys, "platform", system)
     monkeypatch.setattr(readers.AppleVisionReader, "command", staticmethod(lambda folder="": None))
     monkeypatch.setattr(readers.DoctrReader, "installed", staticmethod(lambda: True))
-    with pytest.raises(ReaderUnavailable):
-        readers.create_reader()
+    if reader is None:
+        with pytest.raises(ReaderUnavailable):
+            readers.create_reader()
+    else:
+        assert readers.create_reader().name == reader
     assert readers.create_reader("doctr").name == "doctr"
+
+
+class Page:
+    """What docTR returns for one line."""
+    def __init__(self, *words):
+        words = [SimpleNamespace(value=word, confidence=.9) for word in words]
+        self.pages = [SimpleNamespace(blocks=[SimpleNamespace(lines=[SimpleNamespace(words=words, geometry=((.1, .2), (.5, .3)))])])]
+
+
+def test_doctr_loads_beside_the_pictures_and_tries_again_after_a_failure(monkeypatch):
+    ready, answers = threading.Event(), [OSError("no connection"), lambda pictures: Page("TSTA-", "EN001")]
+
+    def load():
+        ready.wait(5)
+        answer = answers.pop(0)
+        if isinstance(answer, Exception):
+            raise answer
+        return answer
+
+    reader, picture = readers.DoctrReader(load), np.zeros((100, 200), np.uint8)
+    monkeypatch.setattr(reader, "WAIT", .05)
+    assert reader.state == "cold"
+    with pytest.raises(TimeoutError):
+        reader.read(picture)
+    assert reader.state == "preparing"
+    ready.set()
+    reader._loading.join(5)
+    with pytest.raises(TimeoutError):
+        reader.read(picture)
+    assert reader.state == "failing" and len(answers) == 1          # not again with every picture
+    monkeypatch.setattr(reader, "RETRY", 0.)
+    monkeypatch.setattr(reader, "WAIT", 5.)
+    assert [found.text for found in reader.read(picture)] == ["TSTA-EN001"] and reader.state == "ready"
+    reader.deadline = time.monotonic() - 1
+    with pytest.raises(TimeoutError):
+        reader.read(picture)
+
+
+@pytest.mark.parametrize("independent, code, first", [(True, "TSTA-EN023", True), (False, None, None)])
+def test_what_a_relative_of_the_network_read_is_a_proposal_and_no_proof(tmp_path, independent, code, first):
+    net = SeesText({"TSTA-EN023": -3., "TSTB-EN044": -19., "TSTA-EN025": -5.5})
+    printed = [line("TSTA-EN023", 760, 40), line("1st Edition", 200, 420)]
+    for network in (net, None):
+        evidence = evidence_of(tmp_path, ["TSTA-EN023", "TSTB-EN044"], network, 1 if network else 3, printed, independent=independent)
+        assert (evidence.code(), evidence.first_edition()) == (code, first)
+        assert evidence.ranking()[0][0] == "TSTA-EN023" and evidence.edition_hint() is True
+
+
+def test_repeating_it_or_a_small_lead_of_the_network_does_not_make_it_one(tmp_path):
+    printed = [line("TSTA-EN023", 760, 40)]
+    near = SeesText({"TSTA-EN023": -3., "TSTB-EN044": -3.4})
+    for codes, network in ((["TSTA-EN023"], None), (["TSTA-EN023", "TSTB-EN044"], near)):
+        found = [evidence_of(tmp_path, codes, network, 3, printed, independent=one).code() for one in (True, False)]
+        assert found == ["TSTA-EN023", None]
+
+
+def test_the_network_looks_at_an_edition_line_its_relative_has_read(tmp_path):
+    printed = [line("1st Edition", 200, 420)]
+    assert evidence_of(tmp_path, ["TSTA-EN001"], edition_net(["first"]), 1, printed, independent=False).first_edition()
+
+
+@pytest.mark.parametrize("independent, state", [(True, "ready"), (False, "needs_review"), (None, "needs_review")])
+def test_a_reader_that_does_not_say_it_is_independent_saves_nothing(table, monkeypatch, independent, state):
+    session, reader, cards = table
+    if independent is None:
+        monkeypatch.delattr(ScriptedReader, "independent")
+    else:
+        reader.independent = independent
+    reader.show(*A)
+    for name in "abc":
+        events = session.add_frame(photo(cards[10000001]), FrameMeta(name))
+    item = items(events)[-1] if items(events) else session._table.shown
+    assert item.state == state and item.proposal is None if state == "ready" else item.proposal.set_code == "TSTA-EN001"
 
 
 def test_likely_rarities_come_first_and_two_spellings_are_one():

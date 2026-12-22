@@ -511,7 +511,7 @@ class ScanSession:
         before = evidence.code() or next((code for code, _ in evidence.reads.most_common(1)), None)
         if before is None:
             return None
-        one = PrintEvidence(evidence.spellings, match.card.link, self.net, match.card.pendulum)
+        one = self._new_evidence(match.card, evidence.spellings)
         one.language = evidence.language
         one.count(look)
         now = set(look.found or [code for code in [one.code()] if code] or look.free)
@@ -540,6 +540,9 @@ class ScanSession:
         if placed.done and placed.evidence is not None:
             placed.evidence.release()
         return [Event("item", meta.capture_id, item=item, item_id=item.id)]
+
+    def _new_evidence(self, card, spellings) -> PrintEvidence:
+        return PrintEvidence(spellings, card.link, self.net, card.pendulum, getattr(self.reader, "independent", False))
 
     def _photograph(self, placed, seen, image, meta) -> None:
         if seen.where is not None:
@@ -707,7 +710,7 @@ class ScanSession:
         match, where = seen.match, seen.where
         if placed.card is None:
             placed.card, placed.certain, placed.where = match.card, False, None
-            placed.evidence = PrintEvidence(match.card.spellings(), match.card.link, self.net, match.card.pendulum)
+            placed.evidence = self._new_evidence(match.card, match.card.spellings())
         if match.text >= .3 or not placed.language_read:
             placed.language, placed.language_read = match.language, match.text >= .3
         placed.evidence.language = placed.language if placed.language_read else None

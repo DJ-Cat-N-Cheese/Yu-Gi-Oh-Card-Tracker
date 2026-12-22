@@ -5,6 +5,7 @@ import importlib.util
 import json
 import logging
 import os
+import re
 import selectors
 import subprocess
 import sys
@@ -12,7 +13,7 @@ import threading
 import time
 from dataclasses import dataclass
 from pathlib import Path
-from typing import List, Optional, Protocol, Tuple
+from typing import Callable, List, Optional, Protocol, Tuple
 
 import cv2
 import numpy as np
@@ -46,6 +47,8 @@ class Line:
 
 
 class TextReader(Protocol):
+    """``independent``: its mistakes are not those of the small print network. Then what it read of the printing may
+    prove something; without the attribute it counts as such a reader."""
     name: str
 
     def read(self, gray: np.ndarray) -> List[Line]: ...
@@ -101,6 +104,7 @@ class AppleVisionReader:
     ``ready``, or ``failing`` when that did not come or a helper follows one that failed.
     """
     name = "apple_vision"
+    independent = True
 
     def __init__(self, folder: str = "", first_timeout: float = PREPARING, timeout: float = 10.):
         self._folder, self._first_timeout, self._timeout = folder, first_timeout, timeout
@@ -214,28 +218,86 @@ class AppleVisionReader:
         return Line(str(text), float(score), tuple(map(float, corners)), tuple(map(str, others)))
 
 
-class DoctrReader:
-    """The slower reader for Linux and Windows. Loads its models on the first picture."""
-    name = "doctr"
+# docTR sometimes sees two words in one set code: "LOB- EN001".
+_SPLIT_CODE = re.compile(r"\b([A-Z0-9]{2,4}) ?- ?([A-Z]{0,2}[0-9O]{3})\b")
 
-    def __init__(self):
-        self._model = None
+
+class DoctrReader:
+    """The slower reader for Windows and Linux. Its models are loaded in the background when scanning starts, the very
+    first time after a download of 165 MB. Pictures of that time are not lost: they are asked for again.
+
+    The small print network comes from the same weights as this reader, so both make the same mistakes. What only this
+    reader read of the printing is therefore a proposal, never a proof: ``independent`` is false.
+    """
+    name = "doctr"
+    independent = False
+    WAIT, RETRY = 20., 60.               # seconds a picture waits for the models; until a failed start is repeated
+
+    def __init__(self, load: Optional[Callable] = None):
+        self.deadline = float("inf")
+        self._load, self._model = load or self._models, None
+        self._loading: Optional[threading.Thread] = None
+        self._failed: Optional[float] = None
+        self._slowest = 0.
         self._lock = threading.Lock()
+
+    @property
+    def state(self) -> str:
+        if self._model is not None:
+            return "ready"
+        return "failing" if self._failed is not None else "preparing" if self._loading else "cold"
 
     @staticmethod
     def installed() -> bool:
         return all(importlib.util.find_spec(name) is not None for name in ("doctr", "torch"))
 
+    @staticmethod
+    def _models():
+        import torch
+        from doctr.models import crnn_vgg16_bn, db_resnet50, ocr_predictor
+        from doctr.models.detection.differentiable_binarization.pytorch import default_cfgs as detection
+        from doctr.models.recognition.crnn.pytorch import default_cfgs as recognition
+
+        from .network import weights
+
+        torch.set_num_threads(max(2, min(6, (os.cpu_count() or 4) // 2)))
+        finder = db_resnet50(pretrained=False, pretrained_backbone=False)
+        finder.from_pretrained(weights("db_resnet50", detection["db_resnet50"]["url"]))
+        letters = crnn_vgg16_bn(pretrained=False, pretrained_backbone=False)
+        letters.from_pretrained(weights("crnn_vgg16_bn", recognition["crnn_vgg16_bn"]["url"]))
+        return ocr_predictor(det_arch=finder, reco_arch=letters, assume_straight_pages=True)
+
+    def _start(self) -> None:
+        def work():
+            try:
+                self._model = self._load()
+            except Exception as error:
+                logger.warning("Text recognition could not be loaded (%s: %s)", type(error).__name__, error)
+                self._failed = time.monotonic()
+
+        self._failed = None
+        self._loading = threading.Thread(target=work, name="doctr", daemon=True)
+        self._loading.start()
+
     def close(self) -> None:
         self._model = None
+
+    def prepare(self) -> None:
+        self.read(np.full((240, 640), 235, np.uint8))
 
     def read(self, gray: np.ndarray) -> List[Line]:
         with self._lock:
             if self._model is None:
-                from doctr.models import ocr_predictor
-                self._model = ocr_predictor(det_arch="db_resnet50", reco_arch="crnn_vgg16_bn", pretrained=True,
-                                            assume_straight_pages=True)
+                if self._loading is None or self._failed is not None and time.monotonic() - self._failed >= self.RETRY:
+                    self._start()
+                self._loading.join(max(0., min(self.WAIT, self.deadline - time.monotonic())))
+                if self._model is None:
+                    raise TimeoutError("text recognition is not ready yet")
+            began = time.monotonic()
+            if began + self._slowest > self.deadline:       # it cannot be interrupted, so it is not begun
+                raise TimeoutError("no time left for this picture")
             page = self._model([cv2.cvtColor(gray, cv2.COLOR_GRAY2RGB)]).pages[0]
+            self._slowest = max(self._slowest, time.monotonic() - began)
         height, width = gray.shape[:2]
         lines = []
         for block in page.blocks:
@@ -244,7 +306,8 @@ class DoctrReader:
                     continue
                 points = np.array(line.geometry, float).reshape(-1, 2) * [width, height]
                 (x0, y0), (x1, y1) = points.min(0), points.max(0)
-                lines.append(Line(" ".join(word.value for word in line.words),
+                text = " ".join(word.value for word in line.words)
+                lines.append(Line(_SPLIT_CODE.sub(r"\1-\2", text),
                                   min(float(word.confidence) for word in line.words),
                                   (x0, y0, x1, y0, x1, y1, x0, y1)))
         return lines
@@ -255,14 +318,13 @@ def create_reader(prefer: Optional[str] = None, folder: str = "") -> TextReader:
 
     Raises ReaderUnavailable with a message for the user.
 
-    docTR only runs when asked for by name: it downloads model weights whose
-    licence its project does not state.
+    On a Mac that is always the built-in one; docTR only when asked for by name.
     """
     if prefer in (None, "apple_vision") and AppleVisionReader.command(folder):
         return AppleVisionReader(folder)
-    if prefer == "doctr" and DoctrReader.installed():
+    if (prefer == "doctr" or prefer is None and sys.platform != "darwin") and DoctrReader.installed():
         return DoctrReader()
     raise ReaderUnavailable(
         "reader_missing",
-        "Scanning needs a text reader, and there is none for this computer yet. On a Mac it is built in. "
-        "Cards can still be added by search, list or import.")
+        "Scanning needs a text reader. On a Mac it is built in, on Windows and Linux it is the package "
+        "python-doctr: install the requirements and start OpenYuGi again. Cards can still be added by search, list or import.")
