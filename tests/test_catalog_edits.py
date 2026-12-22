@@ -329,6 +329,20 @@ def test_a_set_comes_by_link(api, hand, monkeypatch):
     assert _normal(_view(hand.service)) == _normal(view)
 
 
+@pytest.mark.parametrize("day, released", [("2099-01-01", "announced"), ("2002-03-08", "yes"), (None, "unknown")])
+def test_a_set_that_is_not_released_is_added_with_a_warning(api, hand, monkeypatch, day, released):
+    async def details(_):
+        return {"name": "Alpha", "code": "ALP", "date": day, "image_url": None,
+                "cards": [{"name": "Second Mage", "set_code": "ALP-EN060", "set_rarity": "Common"}]}
+
+    monkeypatch.setattr(routes_db.yugipedia_service, "get_set_details", details)
+    body = {"url": "https://yugipedia.com/wiki/Alpha"}
+    assert _ok(api.post("/api/v1/db/import/set/preview", json=body))["released"] == released
+    warnings = _ok(api.post("/api/v1/db/import/set", json=body))["warnings"]
+    assert [day in warning for warning in warnings] == ([True] if released == "announced" else [])
+    assert "ALP-EN060" in {s["set_code"] for s in _view(hand.service)[2]["card_sets"]}
+
+
 def test_a_new_picture_is_kept_and_then_given_to_a_printing(api, hand, tmp_path, monkeypatch):
     monkeypatch.setattr(card_pictures.image_manager, "images_dir", str(tmp_path / "pictures"))
     (tmp_path / "pictures").mkdir()

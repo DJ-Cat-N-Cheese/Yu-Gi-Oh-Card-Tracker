@@ -7,8 +7,9 @@ from types import SimpleNamespace
 
 import pytest
 from fastapi.testclient import TestClient
+from PIL import Image
 
-from tests.api_coverage_helpers import build_env, client, env, history  # noqa: F401
+from tests.api_coverage_helpers import build_env, client, env, history, picture  # noqa: F401
 
 from src.api import routes_settings
 from src.api.errors import install_error_handlers
@@ -20,7 +21,7 @@ from src.services import auth_middleware
 from src.services import storage as storage_module
 from src.services.api_key_service import ApiKeyService, FailedAttemptLimiter
 
-PNG = b"\x89PNG\r\n\x1a\n" + b"\0" * 32
+PNG = picture()
 
 
 @pytest.fixture
@@ -75,6 +76,27 @@ def test_storage_crud_rename_moves_cards_and_delete_unassigns(client, env, image
     assert ("main.json/Box 1", "create") in actions and ("main.json/Binder A", "delete") in actions
 
 
+def test_an_older_storage_with_a_slash_can_be_read_renamed_and_deleted(client, env, images):
+    """#593: new names have no slash, but the old pages allowed it."""
+    env.pm.save_collection(Collection(name="Main", storage_definitions=[
+        StorageDefinition(name="A/B"), StorageDefinition(name="C/D/E"), StorageDefinition(name="A")]), "main.json")
+    client.post("/api/v1/collections/main.json/cards", json={
+        "card_id": 1, "set_code": "LOB-001", "rarity": "Ultra Rare", "quantity": 2, "storage_location": "A/B"})
+    one = "/api/v1/collections/main.json/storage/A%2FB"
+    assert client.get(one).json()["card_count"] == 2
+    assert client.get("/api/v1/collections/main.json/storage/A").json()["name"] == "A"
+    assert client.get(f"{one}/image").status_code == 404
+    assert client.post(f"{one}/image", content=PNG, headers={"Content-Type": "image/png"}).status_code == 200
+    assert client.get(f"{one}/image").content == PNG
+    assert client.patch(one, json={"description": "Trades"}).json()["name"] == "A/B"  # the name may stay
+    assert client.patch(one, json={"name": "F/G"}).status_code == 400
+    renamed = client.patch(one, json={"name": "A and B"})
+    assert renamed.status_code == 200 and renamed.json()["card_count"] == 2 and renamed.json()["image_path"]
+    assert client.get(one).status_code == 404
+    assert client.delete("/api/v1/collections/main.json/storage/C%2FD%2FE").status_code == 200
+    assert [s.name for s in env.pm.load_collection("main.json").storage_definitions] == ["A and B", "A"]
+
+
 def test_half_an_emoji_is_refused_before_it_is_stored(client, env, images):
     client.app.middleware_stack = None  # built anew, with the handlers of the real app
     install_error_handlers(client.app)
@@ -116,6 +138,34 @@ def test_storage_image_upload_is_sniffed_and_named_by_server(client, env, images
         os.utime(file, (0, 0))
     assert client.patch("/api/v1/collections/main.json/storage/Binder A", json={"image_path": None}).json()["image_path"] is None
     assert [p.name for p in images.iterdir()] == [second]
+
+
+def test_a_damaged_picture_is_refused_and_every_whole_one_is_taken(client, env, images):
+    _seed(env)
+    send = lambda data: client.post("/api/v1/collections/main.json/storage/Binder A/image", content=data, headers={"Content-Type": "image/png"})  # noqa: E731
+    whole = [picture(kind) for kind in ("JPEG", "PNG", "GIF", "WEBP")]
+    for data in (*whole, b"\x89PNG\r\n\x1a\n" + b"\0" * 32):
+        cut = send(data[:len(data) // 2])
+        assert cut.status_code == 400 and "damaged" in cut.json()["detail"]
+    assert not images.exists() or not list(images.iterdir())
+    several = picture("MPO", save_all=True, append_images=[Image.new("RGB", (64, 48), "red")])  # as some phones save a photo
+    for data in (*whole, several):
+        answer = send(data)
+        assert answer.status_code == 200, answer.text
+        assert (images / answer.json()["image_path"]).read_bytes() == data
+
+
+def test_a_picture_that_would_fill_the_memory_is_refused_unpacked(client, env, images, monkeypatch):
+    from src.api import routes_storage
+
+    _seed(env)
+    monkeypatch.setattr(routes_storage, "MAX_PIXELS", 64 * 48 - 1)
+    send = lambda data: client.post("/api/v1/collections/main.json/storage/Binder A/image", content=data, headers={"Content-Type": "image/png"})  # noqa: E731
+    with monkeypatch.context() as patched:
+        patched.setattr("PIL.PngImagePlugin.PngImageFile.load", lambda self: pytest.fail("it was unpacked"))
+        answer = send(PNG)
+    assert answer.status_code == 400 and "too many pixels" in answer.json()["detail"]
+    assert send(picture("JPEG")).status_code == 200  # is read in an eighth of its size, so a large photo fits
 
 
 def test_image_still_used_by_another_storage_is_kept(client, env, images):
@@ -415,7 +465,7 @@ def test_all_new_routes_are_listed_in_the_scope_table():
 
     def to_template(path: str) -> str:
         path = re.sub(r"\?.*$", "", path)
-        path = path.replace("/collections/main.json", "/collections/{filename}").replace("Binder A", "{name}")
+        path = path.replace("/collections/main.json", "/collections/{filename}").replace("Binder A", "{name:path}")
         path = path.replace("/purchases/cards/1", "/purchases/cards/{card_id}").replace("/purchases/PX", "/purchases/{order_id}")
         path = path.replace(SCAN, "{scan_id}").replace("/card-pictures/1", "/card-pictures/{card_id}")
         path = path.replace("/db/cards/1/", "/db/cards/{card_id}/")

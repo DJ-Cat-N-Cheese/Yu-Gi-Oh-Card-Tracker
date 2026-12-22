@@ -441,7 +441,7 @@ def build_server(api: OpenYuGiApi, *, output_dir: Optional[str] = None) -> MCPSe
         request_id: REQUEST_ID = None,
     ) -> Dict[str, Any]:
         """Add copies of a card printing to a collection. Take set_code and rarity from catalog_get_card:
-        unlisted printings are not refused. exact_code: no letters on the card."""
+        unlisted printings only warn. exact_code: no letters on the card."""
         body = {"card_id": card_id, "set_code": set_code, "rarity": rarity, "quantity": quantity,
                 "condition": condition, "language": language, "first_edition": first_edition,
                 "storage_location": storage_location, "image_id": image_id, "variant_id": variant_id, "exact_code": exact_code or None}
@@ -462,12 +462,13 @@ def build_server(api: OpenYuGiApi, *, output_dir: Optional[str] = None) -> MCPSe
         first_edition: bool = False,
         storage_location: Optional[str] = None,
         variant_id: Optional[str] = None,
+        exact_code: bool = False,
     ) -> Dict[str, Any]:
-        """DESTRUCTIVE when lowering (removes copies; ask the user first): set the quantity of one entry. An entry is
-        printing + condition + language + edition + storage; what you leave out means Near Mint, EN, not first edition, no storage."""
+        """DESTRUCTIVE when lowering (removes copies; ask the user first): set the quantity of one entry
+        (printing, condition, language, edition, storage); no storage_location means the copies in none."""
         body = {"card_id": card_id, "set_code": set_code, "rarity": rarity, "quantity": quantity,
                 "condition": condition, "language": language, "first_edition": first_edition,
-                "storage_location": storage_location, "variant_id": variant_id}
+                "storage_location": storage_location, "variant_id": variant_id, "exact_code": exact_code or None}
         r = await call("PATCH", f"/collections/{seg(collection)}/cards/{seg(card_id)}",
                        json={k: v for k, v in body.items() if v is not None})
         return changed(r, f"Set {card_id} {set_code} {rarity} to {quantity} in {collection}",

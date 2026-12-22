@@ -19,7 +19,7 @@ try:
 except ImportError:
     aiofiles = None
     HAS_AIOFILES = False
-from typing import List, Optional, Callable, Dict, Any, Iterable, Iterator, Tuple, Union
+from typing import List, Optional, Callable, Dict, Any, FrozenSet, Iterable, Iterator, Set, Tuple, Union
 from src.core.models import ApiCard, ApiCardSet
 from src.services.image_manager import image_manager
 from src.services.yugipedia_service import yugipedia_service
@@ -63,9 +63,9 @@ def set_registry_path() -> str:
 
 logger = logging.getLogger(__name__)
 
-# True while the current task holds the catalog write lock (so nested service
+# The languages whose catalog write lock the current task holds (so nested service
 # calls such as ensure_card_variant -> add_card_variant do not deadlock).
-_HOLDS_CATALOG_LOCK: contextvars.ContextVar[bool] = contextvars.ContextVar("openyugi_catalog_lock", default=False)
+_HELD_CATALOGS: contextvars.ContextVar[FrozenSet[str]] = contextvars.ContextVar("openyugi_catalog_lock", default=frozenset())
 
 
 MIGRATION_SETTING = "OPENYUGI_OVERLAY_MIGRATION"
@@ -174,25 +174,28 @@ class YugiohService:
         self.overlay = OverlayStore(overlay_path)
         self.overlay_error: Optional[str] = None
         self._migration_tasks: Dict[str, "asyncio.Task[Any]"] = {}
+        self._migrating: Set[str] = set()  # languages whose overlay migration works right now
         self._migrate_old_db_files()
 
     # ------------------------------------------------------------------ catalog writes
 
     @contextlib.asynccontextmanager
     async def _catalog_write(self, language: str = "en"):
-        """Serialize catalog changes per language (re-entrant within one task)."""
-        if _HOLDS_CATALOG_LOCK.get():
+        """Serialize catalog changes per language (re-entrant within one task). Who needs several takes them in
+        alphabetical order."""
+        held = _HELD_CATALOGS.get()
+        if language in held:
             yield
             return
         loop = asyncio.get_running_loop()
         locks = self._write_locks.setdefault(loop, {})
         lock = locks.setdefault(language, asyncio.Lock())
         async with lock:
-            token = _HOLDS_CATALOG_LOCK.set(True)
+            token = _HELD_CATALOGS.set(held | {language})
             try:
                 yield
             finally:
-                _HOLDS_CATALOG_LOCK.reset(token)
+                _HELD_CATALOGS.reset(token)
 
     async def _record_overlay(self, language: str, mutate: Callable[[Dict[str, Any]], None],
                               summary: Optional[str] = None) -> None:
@@ -684,32 +687,41 @@ class YugiohService:
         async with self._catalog_write(language):
             if await self._run_off_loop(self._is_migrated, language):
                 return await self._run_off_loop(self.migration_status, language)
-            db_file = self._get_db_file(language)
-            if not os.path.exists(db_file):
-                return await self._run_off_loop(self._migrate_language_sync, language, [], [], {})
-            # Keep the pre-migration copy even if the download fails below.
-            await self._run_off_loop(catalog_migration.keep_pre_migration_copy, db_file, DB_DIR)
-            params = {"language": language} if language != "en" else {}
+            self._migrating.add(language)
             try:
-                upstream = await self._run_off_loop(_download_upstream_cards, params)
-            except Exception as exc:
-                await self._run_off_loop(self._record_migration_deferred, language, str(exc))
-                raise CatalogMigrationDeferred(str(exc)) from exc
-            # Peak memory (#612): only parsed cards stay alive, never the raw JSON next to them.
-            local_cards = await self._run_off_loop(_read_cards_file, db_file)
-            set_dates = await self._set_dates()
-            try:
-                return await self._run_off_loop(self._migrate_language_sync, language, local_cards, upstream, set_dates)
+                return await self._migrate_language_locked(language)
             finally:
-                del local_cards, upstream
-                gc.collect()
+                self._migrating.discard(language)
+
+    async def _migrate_language_locked(self, language: str) -> Dict[str, Any]:
+        db_file = self._get_db_file(language)
+        if not os.path.exists(db_file):
+            return await self._run_off_loop(self._migrate_language_sync, language, [], [], {})
+        # Keep the pre-migration copy even if the download fails below.
+        await self._run_off_loop(catalog_migration.keep_pre_migration_copy, db_file, DB_DIR)
+        params = {"language": language} if language != "en" else {}
+        try:
+            upstream = await self._run_off_loop(_download_upstream_cards, params)
+        except Exception as exc:
+            await self._run_off_loop(self._record_migration_deferred, language, str(exc))
+            raise CatalogMigrationDeferred(str(exc)) from exc
+        # Peak memory (#612): only parsed cards stay alive, never the raw JSON next to them.
+        local_cards = await self._run_off_loop(_read_cards_file, db_file)
+        set_dates = await self._set_dates()
+        try:
+            return await self._run_off_loop(self._migrate_language_sync, language, local_cards, upstream, set_dates)
+        finally:
+            del local_cards, upstream
+            gc.collect()
 
     def migration_status(self, language: str = "en") -> Dict[str, Any]:
         doc, error = self.overlay.load_with_fallback()
         lang_doc = doc["languages"].get(language) or {}
         migration = dict(lang_doc.get("migration") or {})
         status = migration.pop("status", None) or ("done" if lang_doc.get("migrated_at") else "pending")
-        if status == "pending" and migration_deferred_by_setting():
+        if language in self._migrating and status != "done":  # also with the setting, if it was started by hand
+            status = "running"
+        elif status == "pending" and migration_deferred_by_setting():
             status = "deferred"
             migration["deferred_by"] = f"{MIGRATION_SETTING}=defer"
         has_db = os.path.exists(self._get_db_file(language))

@@ -293,7 +293,7 @@ async def get_baked_edits(language: str = Depends(_language)) -> Dict[str, Any]:
 
 @router.get("/db/overlay/migration", response_model=MigrationStatus, response_model_exclude_unset=True)
 async def get_migration_status(language: str = Depends(_language)) -> Dict[str, Any]:
-    """Whether the one-time overlay migration ran (``status``: pending, deferred, done).
+    """Whether the one-time overlay migration ran (``status``: pending, deferred, running, failed, done).
     Backups (#572) should only export an overlay whose status is ``done``."""
     return await _io(ygo_service.migration_status, language)
 

@@ -6,4 +6,5 @@ import { api, take } from "../api/client";
 export const migrationQuery = queryOptions({
   queryKey: ["app", "migration"],
   queryFn: ({ signal }) => take(api.GET("/api/v1/db/overlay/migration", { signal })),
+  refetchInterval: ({ state }) => (state.data?.status === "running" ? 5000 : false),
 });

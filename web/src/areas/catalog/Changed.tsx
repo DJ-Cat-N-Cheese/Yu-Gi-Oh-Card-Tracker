@@ -79,6 +79,7 @@ function OldVersion() {
     onSaved: () => say("Taken over"),
   });
   if (!status?.has_database) return null;
+  if (status.status === "running") return <Note>Changes from the old version are being taken over.</Note>;
   if (status.status === "deferred" || status.status === "failed") {
     return (
       <Note kind="warn" action={<Button small busy={retry.busy} onClick={() => retry.run(null)}>Try now</Button>}>

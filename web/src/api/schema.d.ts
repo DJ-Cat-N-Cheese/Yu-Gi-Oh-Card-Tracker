@@ -285,7 +285,7 @@ export interface paths {
         };
         /**
          * Get Migration Status
-         * @description Whether the one-time overlay migration ran (``status``: pending, deferred, done).
+         * @description Whether the one-time overlay migration ran (``status``: pending, deferred, running, failed, done).
          *     Backups (#572) should only export an overlay whose status is ``done``.
          */
         get: operations["get_migration_status_api_v1_db_overlay_migration_get"];
@@ -1405,7 +1405,10 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /** Import Set From Yugipedia */
+        /**
+         * Import Set From Yugipedia
+         * @description Adds the set also before its release, with a warning: its list may still change.
+         */
         post: operations["import_set_from_yugipedia_api_v1_db_import_set_post"];
         delete?: never;
         options?: never;
@@ -7305,7 +7308,7 @@ export interface components {
             collection: components["schemas"]["Collection"];
             /**
              * Warnings
-             * @description Codes that were stored in another way than they were sent, see `exact_code`
+             * @description Codes that were stored in another way than they were sent, see `exact_code`, and printings that the catalog does not have
              */
             warnings?: string[];
         };
@@ -9010,6 +9013,11 @@ export interface components {
              * @description `operation_id` for `POST /undo`, in the answer to the change
              */
             undo_id?: string | null;
+            /**
+             * Warnings
+             * @description As in the whole answer: codes stored in another way, printings the catalog does not have
+             */
+            warnings?: string[];
         };
         /** CollectionCreateRequest */
         CollectionCreateRequest: {
@@ -11077,6 +11085,31 @@ export interface components {
             /** @description Missing if nothing was changed */
             undo?: components["schemas"]["CardEditUndo"] | null;
         };
+        /** EditedCollection */
+        EditedCollection: {
+            /** Name */
+            name: string;
+            /**
+             * Description
+             * @default
+             */
+            description: string | null;
+            /**
+             * Cards
+             * @default []
+             */
+            cards: components["schemas"]["CollectionCard"][];
+            /**
+             * Storage Definitions
+             * @default []
+             */
+            storage_definitions: components["schemas"]["StorageDefinition"][];
+            /**
+             * Warnings
+             * @description As in `MutationResponse`
+             */
+            warnings?: string[];
+        };
         /** EntriesOut */
         EntriesOut: {
             /** Entries */
@@ -12576,6 +12609,8 @@ export interface components {
              * @description For ``POST /db/edits/{edit_id}/undo``
              */
             undo_id?: string | null;
+            /** Warnings */
+            warnings?: string[];
         };
         /** ImportUrlRequest */
         ImportUrlRequest: {
@@ -14071,7 +14106,7 @@ export interface components {
             language: string;
             /**
              * Status
-             * @description pending, deferred, failed or done
+             * @description pending, deferred, running, failed or done
              */
             status: string;
             /** Migrated At */
@@ -14198,7 +14233,7 @@ export interface components {
             collection: components["schemas"]["Collection"];
             /**
              * Warnings
-             * @description Codes that were stored in another way than they were sent, see `exact_code`
+             * @description Codes that were stored in another way than they were sent, see `exact_code`, and printings that the catalog does not have
              */
             warnings?: string[];
         };
@@ -18704,7 +18739,7 @@ export interface components {
             collection: components["schemas"]["Collection"];
             /**
              * Warnings
-             * @description Codes that were stored in another way than they were sent, see `exact_code`
+             * @description Codes that were stored in another way than they were sent, see `exact_code`, and printings that the catalog does not have
              */
             warnings?: string[];
             /**
@@ -19797,6 +19832,11 @@ export interface components {
             code: string | null;
             /** Date */
             date: string | null;
+            /**
+             * Released
+             * @enum {string}
+             */
+            released: "yes" | "announced" | "unknown";
             /** Cards */
             cards: components["schemas"]["SetPreviewCard"][];
         };
@@ -24990,7 +25030,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["Collection"] | components["schemas"]["CollectionChange"];
+                    "application/json": components["schemas"]["EditedCollection"] | components["schemas"]["CollectionChange"];
                 };
             };
             /** @description The request was refused */

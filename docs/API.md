@@ -112,7 +112,7 @@ Authentication errors:
 - **API keys**: only failed attempts are throttled. A valid key always authenticates, even from a throttled address, so nobody can lock a key holder out by sending bad keys. Guessing is prevented by the key itself (a 256-bit random secret), not by the throttle, which only limits noise and log volume.
 - **Sign-in page**: 10 failed attempts per client within 5 minutes block further sign-ins from that client until the window passes, even with the right password (passwords can be weak). The block is per address, so someone on the same network can delay the owner's sign-in for that time.
 - Limits are kept in memory per client address and reset on restart.
-- **Client address behind a proxy**: uvicorn rewrites the client address from `X-Forwarded-For` when the connection comes from an address in `FORWARDED_ALLOW_IPS` (default `127.0.0.1`). With a reverse proxy on the same host that *appends* the real client address, limits are per real client. A proxy that passes a client-supplied `X-Forwarded-For` through unchanged lets clients choose their own address and evade the limit; configure the proxy to overwrite it. A proxy on another host is not trusted by default, so all its clients share one address. See #580.
+- **Client address behind a proxy**: uvicorn rewrites the client address from `X-Forwarded-For` when the connection comes from an address in `FORWARDED_ALLOW_IPS` (default `127.0.0.1`). With a reverse proxy on the same host that *appends* the real client address, limits are per real client. A proxy that passes a client-supplied `X-Forwarded-For` through unchanged lets clients choose their own address and evade the limit; configure the proxy to overwrite it. A proxy on another host is not trusted by default, so all its clients share one address; start OpenYuGi with `FORWARDED_ALLOW_IPS=<address of the proxy>` (several with commas) to trust it.
 
 ## Routes by area
 
@@ -206,7 +206,7 @@ collection (`file#number`) has no record: a second time it says 409 `already_und
 
 ### Cards and entries
 
-A `set_code` without letters that neither the catalog nor the collection has, but whose sister the catalog lists (`DS11-012`, there `DS11-EN012`), means that sister, written in the language of the copy (`DS11-DE012`). This holds for adding, setting and correcting copies, alone and in a batch; `warnings` says it. `exact_code: true` stores the code as written.
+A `set_code` without letters that neither the catalog nor the collection has, but whose sister the catalog lists (`DS11-012`, there `DS11-EN012`), means that sister, written in the language of the copy (`DS11-DE012`). This holds for adding, setting and correcting copies, alone and in a batch; `warnings` says it, also in the summary. If the collection has that sister already, setting is refused (`409`), so that its number is not replaced by mistake. `exact_code: true` stores the code as written. A printing (`set_code` and `rarity`) that the catalog does not have for the card is stored too, and `warnings` names the ones it has.
 
 - `GET/POST /collections/{f}/cards`
 - `GET/PATCH/DELETE /collections/{f}/cards/{card_id}`
@@ -218,7 +218,7 @@ A `set_code` without letters that neither the catalog nor the collection has, bu
 ### Storage
 
 - `GET/POST /collections/{f}/storage`
-- `GET/PATCH/DELETE /collections/{f}/storage/{name}` (a rename moves the cards, and the last choices and scanned cards that wait go along; delete unassigns them or `remap_to`; `POST /undo` brings back storage and cards)
+- `GET/PATCH/DELETE /collections/{f}/storage/{name}` (a rename moves the cards, and the last choices and scanned cards that wait go along; delete unassigns them or `remap_to`; `POST /undo` brings back storage and cards). New names have no `/`; an older name that has one is sent as `%2F`
 - `GET/POST /collections/{f}/storage/{name}/image` (JPEG/PNG/GIF/WebP as the multipart field `file` or the raw body, max 10 MB, else `413`; stored under a generated name; the replaced image is deleted)
 
 ### Decks
@@ -482,7 +482,7 @@ Edits that could not be saved when the app stopped:
 - `POST /backup/go-back` with `{folder}` (uses it again, in the same way: 202)
 - `GET/POST /backup/automatic` (the one of the last update; `after_update` says that it was made after the new version had started). See `docs/Settings.md`
 
-Every change is recorded in the history with the calling key as actor. A key's mutating request is one history batch: its correlation id is returned in the `X-OpenYuGi-Correlation-Id` response header (a client may propose one in the request header of the same name, 8–64 letters, digits, `-`, `_`; it is accepted only if no other key used it), so `GET /history?correlation_id=...` finds exactly that call's entries. A change of one collection also answers `X-OpenYuGi-Undo-Id` (percent-encoded), the `operation_id` for `POST /undo`. Conflicts give `409`
+Every change is recorded in the history with the calling key as actor. A key's mutating request is one history batch: its correlation id is returned in the `X-OpenYuGi-Correlation-Id` response header (a client may propose one in the request header of the same name, 8–64 letters, digits, `-`, `_`; it is accepted only if nobody else used it, also before a restart), so `GET /history?correlation_id=...` finds exactly that call's entries. A change of one collection also answers `X-OpenYuGi-Undo-Id` (percent-encoded), the `operation_id` for `POST /undo`. Conflicts give `409`
 (name taken, nothing changed), missing things `404`. Values are checked: `language` is a code the
 UI knows (`EN`, `DE`, `FR`, `IT`, `ES`, `PT`, `JP`, `KR`, ...), `purchase_date` an ISO date
 (`2026-12-01`) or date-time, and copies can only be added to a storage location that exists;
@@ -621,7 +621,7 @@ Every change is kept in the catalog overlay so it survives database refreshes (s
 | `GET /api/v1/db/overlay`, `GET /api/v1/db/overlay/summary` | The overlay document (for export/backups) and counts of local edits |
 | `PUT /api/v1/db/overlay` | Validate, replace and apply the overlay (e.g. from a backup) |
 | `POST /api/v1/db/overlay/last-good` (admin) | Use the last good copy instead of an `overlay.json` that is damaged or lacks own changes; `/keep-file` with `{lost}` uses the file although changes are missing; `/undo` with the answer as the body puts it back |
-| `GET /api/v1/db/overlay/migration` | One-time migration status (`pending`, `deferred`, `done`, `failed`); `good_copy` if `overlay.json` is damaged |
+| `GET /api/v1/db/overlay/migration` | One-time migration status (`pending`, `deferred`, `running`, `done`, `failed`); `good_copy` if `overlay.json` is damaged |
 | `GET /api/v1/db/overlay/migration/report` (admin) | What the migration kept, with items to review |
 | `GET /api/v1/db/overlay/migration/kept` (admin) | The same by kind, for people: own values beside those of the source, and whether they are still in use |
 | `POST /api/v1/db/overlay/migration` | Run the migration now (`503` while upstream is unreachable) |
@@ -645,7 +645,7 @@ Every change is kept in the catalog overlay so it survives database refreshes (s
 | `POST /api/v1/db/sets/{prefix}/rename` | Rename a set prefix (`{"new_prefix": "LOB2"}`); `409` if it would duplicate printings |
 | `POST /api/v1/db/sets/{prefix}/rarities` | Add a rarity to every card of a set (`{"rarity": "Starlight Rare"}`) |
 | `DELETE /api/v1/db/sets/{prefix}` | Delete every variant of a set |
-| `POST /api/v1/db/import/card`, `POST /api/v1/db/import/set` | Import from Yugipedia (`{"url": ...}`) |
+| `POST /api/v1/db/import/card`, `POST /api/v1/db/import/set` | Import from Yugipedia (`{"url": ...}`). `warnings` says so if a set is not released yet; its `preview` has `released` |
 | `GET /api/v1/banlists`, `GET /api/v1/banlists/{name}` | Banlist names (`?details=true`: with date, kind and size) and one banlist |
 | `PUT /api/v1/banlists/{name}` | Create or replace a banlist (`{"cards": {"<id>": "Forbidden"}, "date"?, "type"?, "max_points"?}`). Unknown values and the names of the official lists are refused |
 | `POST /api/v1/banlists/refresh` | Download the TCG, OCG, Goat and Genesys banlists again |

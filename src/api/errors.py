@@ -15,6 +15,7 @@ import errno
 import logging
 from typing import Any, Dict, List, Optional, Union
 
+import requests
 from fastapi import FastAPI, HTTPException, Request
 from fastapi.encoders import jsonable_encoder
 from fastapi.exceptions import RequestValidationError
@@ -27,6 +28,7 @@ from starlette.types import ASGIApp, Message, Receive, Scope, Send
 from src.core.persistence import CollectionBusyError
 from src.core.seen import ChangedMeanwhile
 from src.services.catalog_overlay import OverlayDamaged, OverlayLost
+from src.services.sources import SourceError
 
 logger = logging.getLogger(__name__)
 
@@ -132,6 +134,13 @@ async def _disk_error(request: Request, exc: OSError) -> Response:
     return JSONResponse(error_body(507, _DISK[exc.errno]), status_code=507, headers=NOTHING_SAVED)
 
 
+async def _no_answer(request: Request, exc: Exception) -> Response:
+    """Something has to come from the internet first, for example the card database of a new installation."""
+    logger.warning("%s %s: %s", request.method, request.url.path, exc)
+    detail = str(exc) if isinstance(exc, SourceError) else "This needs data from the internet, and no usable answer came. Connect the server to the internet and try again."
+    return JSONResponse(error_body(503, detail), status_code=503)
+
+
 async def _validation_error(request: Request, exc: RequestValidationError) -> Response:
     issues = [dict(issue) for issue in exc.errors()]
     if request.url.path.startswith(SECRET_INPUT_PREFIX):
@@ -202,3 +211,5 @@ def install_error_handlers(app: FastAPI) -> None:
     app.add_exception_handler(StarletteHTTPException, _http_error)
     app.add_exception_handler(RequestValidationError, _validation_error)
     app.add_exception_handler(OSError, _disk_error)
+    app.add_exception_handler(requests.RequestException, _no_answer)
+    app.add_exception_handler(SourceError, _no_answer)

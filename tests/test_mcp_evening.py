@@ -200,6 +200,13 @@ def test_the_way_back_of_every_change_works(app_env, tmp_path, monkeypatch):  # 
                 await use("undo_apply", operation_id=done["operation_id"])
                 assert await stacks() == start, tool
 
+            other = await use("collection_batch", collection="main.json", operations=[
+                {"op": "edit", "entry": entry, "changes": {}, "printing": {"set_code": "NOPE-EN999", "rarity": "Rare"}}])
+            assert "NOPE-EN999" in other["warnings"][0]  # an assistant hears what was special about a correction
+            await use("undo_apply", operation_id=other["operation_id"])
+            exact = await use("collection_set_quantity", **{**card, "set_code": "LOB-002"}, quantity=1, exact_code=True)
+            await use("undo_apply", operation_id=exact["operation_id"])
+
             await use("deck_create", name="Dragons", main=[1, 1, 2])
             saved = await use("deck_save", name="Dragons", main=[2])
             assert saved["previous"] == {"main": [1, 1, 2], "extra": [], "side": []}

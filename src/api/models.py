@@ -122,7 +122,11 @@ class MessageResponse(BaseModel):
 class MutationResponse(BaseModel):
     modified: bool
     collection: Collection
-    warnings: List[str] = Field(default_factory=list, description="Codes that were stored in another way than they were sent, see `exact_code`")
+    warnings: List[str] = Field(default_factory=list, description="Codes that were stored in another way than they were sent, see `exact_code`, and printings that the catalog does not have")
+
+
+class EditedCollection(Collection):
+    warnings: List[str] = Field(default_factory=list, description="As in `MutationResponse`")
 
 
 class CollectionListResponse(BaseModel):
@@ -142,6 +146,7 @@ class ImportResponse(BaseModel):
     success: bool
     message: str
     undo_id: Optional[str] = Field(None, description="For ``POST /db/edits/{edit_id}/undo``")
+    warnings: List[str] = Field(default_factory=list)
 
 
 ChangeAction = Literal["ADD", "REMOVE", "SET"]
@@ -326,7 +331,7 @@ class LastChanges(BaseModel):
 class BatchResponse(BaseModel):
     applied: int
     collection: Collection
-    warnings: List[str] = Field(default_factory=list, description="Codes that were stored in another way than they were sent, see `exact_code`")
+    warnings: List[str] = Field(default_factory=list, description="Codes that were stored in another way than they were sent, see `exact_code`, and printings that the catalog does not have")
 
 
 class CollectionExport(BaseModel):

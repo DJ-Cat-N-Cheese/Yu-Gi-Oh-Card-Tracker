@@ -240,6 +240,25 @@ test("a card comes by link, with only the chosen printings", async ({ page }) =>
   expect(asked).toEqual({ url: "https://yugipedia.com/wiki/Harbor_Owl", language: "en", printings: [{ set_code: "HRB-EN001", set_rarity: "Common" }] });
 });
 
+test("a set that is not released yet says so before it is added", async ({ page }) => {
+  await open(page, { add: "set" });
+  let released = "announced";
+  await page.route("**/api/v1/db/import/set/preview", (route) => route.fulfill({ json: { name: "Harbor Lights", code: "HRB", date: "2099-01-01", released, cards: [{ set_code: "HRB-EN001", name: "Harbor Owl", set_rarity: "Common", is_new_card: true, is_known: false }] } }));
+  const window = page.getByRole("dialog", { name: "Add by link" });
+  const look = async () => {
+    await window.getByLabel("Yugipedia page").fill("https://yugipedia.com/wiki/Harbor_Lights");
+    await window.getByRole("button", { name: "Look" }).click();
+    await expect(window.getByRole("button", { name: "Add 1 printing" })).toBeEnabled();
+  };
+  await look();
+  await expect(window.getByText("This set is not released yet.")).toBeVisible();
+  await expectAccessible(page, "[role=dialog]");
+  released = "yes";
+  await window.getByLabel("Yugipedia page").fill("");
+  await look();
+  await expect(window.getByText("This set is not released yet.")).toHaveCount(0);
+});
+
 test("the address opens Add by link, for a card or a set, and closing takes it out", async ({ page }) => {
   for (const [add, kind] of [["link", "Card"], ["set", "Set"]] as const) {
     await open(page, { add, view: "sets" });

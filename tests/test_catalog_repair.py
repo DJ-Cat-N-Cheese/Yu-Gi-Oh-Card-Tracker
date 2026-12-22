@@ -759,6 +759,48 @@ def test_a_card_that_cannot_be_corrected_does_not_hold_up_the_others(world, monk
     assert ("GAM-DE050", "Super Rare", 2) in world.owned()
 
 
+@pytest.mark.parametrize("place", ["printing", "own change", "card", "collection"])
+def test_an_unexpected_error_in_one_card_does_not_stop_the_others(world, monkeypatch, place):
+    _other_card(world)
+    run(world.service.update_card_fields(1, {"desc": "My text."}))
+    _update_only(world, monkeypatch)
+    owner, name, card_of = {
+        "printing": (catalog_repair.catalog_faults, "judge", lambda lists, card_id, *_: card_id),
+        "own change": (catalog_repair.LanguageRepair, "_edits", lambda self, card, entry: card["id"]),
+        "card": (catalog_repair.LanguageRepair, "_card", lambda self, card: card["id"]),
+        "collection": (catalog_repair.CollectionEditor, "correct_printing", lambda collection, card_id, *_: card_id)}[place]
+    real = getattr(owner, name)
+
+    def broken(*args, **more):
+        if card_of(*args) == 1:
+            raise KeyError("something nobody thought of")
+        return real(*args, **more)
+
+    monkeypatch.setattr(owner, name, staticmethod(broken) if place == "collection" else broken)
+    before = totals(world.persistence.load_collection("Main.json"))
+    run(world.repair.run(["en"]))
+    assert world.owned() == {("GAM-G050", "Super Rare", 2), ("GAM-DE060", "Super Rare", 3)}
+    assert totals(world.persistence.load_collection("Main.json")) == before
+    ((question,),) = [group["entries"] for group in world.repair.status()["groups"]]
+    assert (question["topic"], question["card_id"], question["name"]) == ("left", 1, CARD) and "unexpected error" in question["reason"]
+
+
+def test_the_same_unexpected_error_in_many_cards_stops_early_and_is_explained_once(world, monkeypatch, caplog):
+    _other_card(world)
+    _update_only(world, monkeypatch)
+    start = world.files()
+    monkeypatch.setattr(catalog_repair, "LEFT_AT_MOST", 1)
+
+    def broken(*_):
+        raise KeyError("something nobody thought of")
+
+    monkeypatch.setattr(catalog_repair.catalog_faults, "judge", broken)
+    with pytest.raises(RepairRefused, match="More than 1 cards"):
+        run(world.repair.run(["en"]))
+    lines = [one for one in caplog.records if "could not be looked at" in one.getMessage()]
+    assert [bool(one.exc_info) for one in lines] == [True, False] and world.files() == start
+
+
 def test_a_question_is_answered_while_another_card_cannot_be_corrected(world, monkeypatch):
     _lists(world, *_regions((50,)), *[(code, region, ["Short Print"], "Second Mage") for code, region, _ in _regions((60,))])
     world.own(_stack("GAM-G050", "Super Rare", 2), _stack("GAM-DE060", "Common", 3, card=2, image=2))

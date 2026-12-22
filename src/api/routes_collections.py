@@ -3,7 +3,7 @@
 import os
 from contextlib import contextmanager
 from datetime import datetime, timezone
-from typing import Any, Callable, Dict, Iterable, Iterator, List, Optional, Tuple
+from typing import Any, Callable, Dict, Iterable, Iterator, List, Optional, Set, Tuple
 from urllib.parse import quote
 
 from fastapi import HTTPException, Query, Response, status
@@ -37,6 +37,7 @@ from src.api.models import (
     CollectionListResponse,
     CollectionRenameRequest,
     CollectionUpdateRequest,
+    EditedCollection,
     EntryEditRequest,
     EntryMoveRequest,
     EntryRefModel,
@@ -105,18 +106,27 @@ async def _refuse_if_gone(filename: str) -> None:
 
 
 class _TypedCodes:
-    """What typed set codes without letters mean, for the requests of one change. See ``exact_code``."""
+    """What typed set codes without letters mean (see ``exact_code``), and which printings the catalog does not
+    have, for the requests of one change."""
 
     def __init__(self, cards: Dict[int, Dict[str, List[Any]]]) -> None:
         self._cards = cards
+        self._checked: Set[Tuple[int, str, str]] = set()
         self.warnings: List[str] = []
 
     @classmethod
     async def of(cls, requests: Iterable[Any]) -> "_TypedCodes":
-        wanted = {card_id for card_id, _code, _language in filter(None, map(_typed_code, requests))}
+        requests = list(requests)
+        typed = {found[0] for found in map(_typed_code, requests) if found}
+        wanted = typed | {found[0] for found in map(_named_printing, requests) if found}
         cards: Dict[int, Dict[str, List[Any]]] = {card_id: {} for card_id in wanted}
         if wanted:
-            database = await common.card_database()
+            try:
+                database = await common.card_database()
+            except Exception:
+                if typed:
+                    raise
+                return cls({})  # only the warning needs it, and a correction works without the catalog
             for name, every in {**ygo_service._cards_cache, "loaded": database}.items():
                 for card in every:
                     if card.id in wanted:
@@ -125,6 +135,31 @@ class _TypedCodes:
 
     def meant(self, collection: Collection, request: Any) -> Any:
         """The request with the code that is stored."""
+        request = self._lettered(collection, request)
+        self._warn_if_unlisted(collection, request)
+        return request
+
+    def _warn_if_unlisted(self, collection: Collection, request: Any) -> None:
+        """Stored all the same: the catalog may lack a printing that somebody holds in the hand."""
+        found = _named_printing(request)
+        if found is None:
+            return
+        card_id, named = found
+        code, rarity = code_of(named.set_code), named.rarity.strip().casefold()
+        if card_id not in self._cards or (card_id, code, rarity) in self._checked:
+            return
+        self._checked.add((card_id, code, rarity))
+        printings = Printings(lambda: self._cards[card_id])
+        if any(one.rarity.casefold() == rarity for one in printings.with_code(card_id, code)) or any(
+                code_of(variant.set_code) == code and variant.rarity.casefold() == rarity
+                for card in collection.cards if card.card_id == card_id for variant in card.variants):
+            return
+        listed = list(dict.fromkeys(f"{one.set_code} ({one.rarity})" for one in printings.of(card_id)))
+        more = f" and {len(listed) - 5} more" if len(listed) > 5 else ""
+        self.warnings.append(f"The catalog has no {named.set_code} ({named.rarity}) for {printings.name(card_id) or card_id}. It was stored as sent. "
+                             f"The catalog has: {', '.join(listed[:5]) or 'no printings of this card'}{more}.")
+
+    def _lettered(self, collection: Collection, request: Any) -> Any:
         typed = _typed_code(request)
         if typed is None:
             return request
@@ -134,6 +169,12 @@ class _TypedCodes:
         stored = Printings(lambda: self._cards[card_id]).on_copy(card_id, code, language)
         if stored == code:
             return request
+        if isinstance(request, CardSetQuantityRequest) and any(
+                variant.set_code == stored and variant.rarity.casefold() == request.rarity.strip().casefold()
+                for card in collection.cards if card.card_id == card_id for variant in card.variants):
+            # Adding is safe to guess; a new number would replace that of another printing.
+            raise ops.OperationError(f"The collection has {stored}, not {code}. Send {stored} to set its number, or exact_code for a printing "
+                                     "without letters", status=409)
         warning = f"{code} was stored as {stored}: the catalog has it only with letters. Send exact_code to keep it as written."
         if warning not in self.warnings:
             self.warnings.append(warning)
@@ -141,6 +182,15 @@ class _TypedCodes:
             assert request.printing is not None
             return request.model_copy(update={"printing": request.printing.model_copy(update={"set_code": stored})})
         return request.model_copy(update={"set_code": stored})
+
+
+def _named_printing(request: Any) -> Optional[Tuple[int, Any]]:
+    """Card, and what names the printing, if the request puts copies into a printing."""
+    if isinstance(request, EntryEditRequest):
+        return (request.entry.card_id, request.printing) if request.printing else None
+    if isinstance(request, (CardAddRequest, CardSetQuantityRequest)) and request.quantity > 0:
+        return request.card_id, request
+    return None
 
 
 def _typed_code(request: Any) -> Optional[Tuple[int, str, str]]:
@@ -361,7 +411,7 @@ async def add_collection_card(filename: str, request: CardAddRequest) -> Any:
     collection = await _io_bound(
         _locked_apply, filename, lambda col: _apply_request(col, api_card, codes.meant(col, request), mode="ADD")
     )
-    return common.saved_summary() or MutationResponse(modified=True, collection=collection, warnings=codes.warnings)
+    return common.saved_summary(codes.warnings) or MutationResponse(modified=True, collection=collection, warnings=codes.warnings)
 
 
 @router.patch("/collections/{filename}/cards/{card_id}", **common.changes_collection(MutationResponse))
@@ -377,7 +427,7 @@ async def set_collection_card_quantity(
     collection = await _io_bound(
         _locked_apply, filename, lambda col: _apply_request(col, api_card, codes.meant(col, request), mode="SET")
     )
-    return common.saved_summary() or MutationResponse(modified=True, collection=collection, warnings=codes.warnings)
+    return common.saved_summary(codes.warnings) or MutationResponse(modified=True, collection=collection, warnings=codes.warnings)
 
 
 @router.delete("/collections/{filename}/cards/{card_id}", **common.changes_collection(MutationResponse))
@@ -630,7 +680,7 @@ async def export_collection(filename: str, response: Response, download: bool = 
 # --------------------------------------------------------------------------- entries, moves, batches
 
 
-@router.patch("/collections/{filename}/entries", **common.changes_collection(Collection))
+@router.patch("/collections/{filename}/entries", **common.changes_collection(EditedCollection))
 async def edit_collection_entry(filename: str, request: EntryEditRequest) -> Any:
     """Edit one entry: condition, language, edition, storage, purchase fields or quantity.
 
@@ -639,7 +689,7 @@ async def edit_collection_entry(filename: str, request: EntryEditRequest) -> Any
     await _refuse_if_gone(filename)
     codes = await _TypedCodes.of([request])
     collection = await _apply_edits(filename, lambda col: _edit(col, codes.meant(col, request)), "API entry edit", request.printing is not None)
-    return common.saved_summary() or collection
+    return common.saved_summary(codes.warnings) or EditedCollection(**dict(collection), warnings=codes.warnings)
 
 
 @router.post("/collections/{filename}/entries/move", **common.changes_collection(Collection))
@@ -697,7 +747,7 @@ async def batch_collection_operations(filename: str, request: BatchRequest) -> A
 
     description = request.description or f"API batch ({len(request.operations)} operations)"
     collection = await _apply_edits(filename, mutate, description, reprints)
-    return common.saved_summary() or BatchResponse(applied=len(request.operations), collection=collection, warnings=codes.warnings)
+    return common.saved_summary(codes.warnings) or BatchResponse(applied=len(request.operations), collection=collection, warnings=codes.warnings)
 
 
 @contextmanager

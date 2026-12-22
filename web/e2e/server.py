@@ -44,6 +44,18 @@ def _keep_edits(file: str, quantity: int, interrupted: bool = False, condition: 
     return name
 
 
+def _old_storage(file: str, name: str) -> None:
+    """A storage as an older version could name it, with the copies that have none yet."""
+    from src.core.models import StorageDefinition
+    from src.core.persistence import persistence
+
+    collection = persistence.load_collection(file)
+    collection.storage_definitions.append(StorageDefinition(name=name))
+    for entry in (entry for card in collection.cards for variant in card.variants for entry in variant.entries):
+        entry.storage_location = entry.storage_location or name
+    persistence.save_collection(collection, file)
+
+
 def _ask(name: str, kinds: str, card: int = 1200) -> int:
     """Open questions about the card database, one for each of ``kinds``; ``name`` makes them the test's own."""
     from src.services.updates import catalog_updates as catalog
@@ -104,6 +116,7 @@ def main() -> None:
         app = create_app()
         app.router.routes.insert(0, APIRoute("/e2e/keep-edits", _keep_edits, methods=["POST"]))
         app.router.routes.insert(0, APIRoute("/e2e/ask", _ask, methods=["POST"]))
+        app.router.routes.insert(0, APIRoute("/e2e/old-storage", _old_storage, methods=["POST"]))
         install_money_scenes(app)
         # The requests of the tests themselves use a connection again without looking whether the server closes it just then
         # (after 5 s), and fail with "socket hang up". What the page does when an answer is lost is tested in cards.spec.

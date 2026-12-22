@@ -10,6 +10,7 @@ import { Button } from "../../ui/Button";
 import { Dialog } from "../../ui/Dialog";
 import { TextField } from "../../ui/Field";
 import { counted } from "../../ui/Figures";
+import { Note } from "../../ui/Note";
 import { NotSavedNote } from "../../ui/NotSavedNote";
 import { List, Row } from "../../ui/Row";
 import { Segmented } from "../../ui/Segmented";
@@ -135,6 +136,7 @@ function SetFound({ url, set, onClose }: { url: string; set: SetPreview; onClose
           <List label="New printings">{fresh.map(({ set_code, name, set_rarity, is_new_card }, at) => <Row key={`${set_code}${at}`} title={name} detail={`${set_code}, ${set_rarity}`} state={is_new_card ? "new" : undefined} />)}</List>
         </div>
       )}
+      {fresh.length > 0 && set.released === "announced" && <Note kind="warn">This set is not released yet. Its cards and rarities may still change, and you would have to correct them by hand.</Note>}
       <NotSavedNote change={add} />
       <div className="actions">
         <Button onClick={onClose}>{fresh.length === 0 ? "Close" : "Cancel"}</Button>

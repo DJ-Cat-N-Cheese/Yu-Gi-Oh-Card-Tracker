@@ -199,7 +199,7 @@ def test_import_card_from_yugipedia(api_client, monkeypatch):
     response = api_client.post("/api/v1/db/import/card", json={"url": "https://yugipedia.test/card"})
 
     assert response.status_code == 200
-    assert response.json() == {"success": True, "message": "Imported card", "undo_id": None}
+    assert response.json() == {"success": True, "message": "Imported card", "undo_id": None, "warnings": []}
 
 
 def test_import_set_from_yugipedia(api_client, monkeypatch):
@@ -217,4 +217,4 @@ def test_import_set_from_yugipedia(api_client, monkeypatch):
     response = api_client.post("/api/v1/db/import/set", json={"url": "https://yugipedia.test/set"})
 
     assert response.status_code == 200
-    assert response.json() == {"success": True, "message": "Imported set", "undo_id": None}
+    assert response.json() == {"success": True, "message": "Imported set", "undo_id": None, "warnings": []}
