@@ -34,7 +34,7 @@ from collections import Counter, defaultdict
 from contextlib import contextmanager
 from dataclasses import dataclass, field
 from types import MappingProxyType
-from typing import Any, Callable, Dict, Iterable, Iterator, List, Mapping, Optional, Set, Tuple
+from typing import Any, Callable, Container, Dict, Iterable, Iterator, List, Mapping, Optional, Set, Tuple
 
 from src.core import rarities
 from src.core.audit import audit
@@ -58,6 +58,7 @@ logger = logging.getLogger(__name__)
 RULES = 1  # raise it when the rules change, so that everything is looked at again
 KEEP_REPAIRS = 10  # with copies of the files; the first one stays for good
 ASK_AT_MOST = 500  # cards per run that Yugipedia is asked about, ten per request
+LEFT_AT_MOST = 50  # cards that are left alone; with more of them something is wrong with the repair itself
 NAME = "Catalog repair"
 STORE = "catalog_repair"
 RawCard = Dict[str, Any]
@@ -100,6 +101,18 @@ class Findings:
     movers: Dict[Tuple[int, str], Set[str]] = field(default_factory=lambda: defaultdict(set))  # old id: the collections with it
     right: Dict[Tuple[int, str, str, str], Key] = field(default_factory=dict)  # see :func:`correct_collection`
     stacks: Dict[Tuple[int, str], Set[Target]] = field(default_factory=lambda: defaultdict(set))  # id: what stacks with it are called
+    left: Mapping[int, "Refusal"] = field(default_factory=dict)  # cards that stay as they are everywhere
+    refused: Dict[int, "Refusal"] = field(default_factory=dict)  # further ones, found in the collections
+
+
+@dataclass(frozen=True)
+class Refusal:
+    """Why one card cannot be corrected. The others are, and this one becomes a question."""
+
+    name: str
+    reason: str
+    set_code: str = ""
+    rarity: str = ""
 
 
 def _same(rarity: Optional[str]) -> str:
@@ -118,20 +131,25 @@ def _digest(path: str) -> Optional[str]:
         return None
 
 
-def totals(collection: Collection) -> Tuple[int, float]:
-    entries = [e for c in collection.cards for v in c.variants for e in v.entries]
+def totals(what: Any) -> Tuple[int, float]:
+    """Copies and their cost, of a collection or of one of its cards."""
+    entries = [e for c in getattr(what, "cards", [what]) for v in c.variants for e in v.entries]
     return sum(e.quantity for e in entries), round(sum(entry_cost(e).total for e in entries), 2)
 
 
 def correct_collection(collection: Collection, corrections: Mapping[Key, Target], always: Set[Key], alone: Set[str],
-                       decided: Mapping[str, Any], right: Mapping[Tuple[int, str, str, str], Key] = MappingProxyType({})) -> Tuple[List[Dict[str, Any]], Set[Key], List[Move]]:
+                       decided: Mapping[str, Any], right: Mapping[Tuple[int, str, str, str], Key] = MappingProxyType({}),
+                       left: Container[int] = ()) -> Tuple[List[Dict[str, Any]], Set[Key], List[Move]]:
     """Apply the corrections to a loaded collection. Returns what was done, the keys that could not be done, and the
     printings that have another id now. ``right``: card, inner id, code and rarity of stacks that have the right name
-    already, but share the inner id of a corrected one; they get the new id with it, because their purchases do."""
+    already, but share the inner id of a corrected one; they get the new id with it, because their purchases do. ``left``: cards that
+    stay as they are."""
     moves: Dict[Tuple[int, str], Move] = {}
     done: List[Dict[str, Any]] = []
     held: Set[Key] = set()
     for card in collection.cards:
+        if card.card_id in left:
+            continue
         for variant in list(card.variants):
             key = (card.card_id, variant.set_code, variant.rarity)
             target = corrections.get(key)
@@ -195,7 +213,7 @@ class LanguageRepair:
         self._rename_rarities()
         for cid, entry in list(self.overlay["cards"].items()):
             card = self.view.get(int(cid))
-            if card is not None and not entry.get("deleted"):
+            if card is not None and not entry.get("deleted") and int(cid) not in self.found.left:
                 new = self._edits(card, copy.deepcopy(dict(entry)))
                 if new != entry:
                     self.overlay["cards"][cid] = new
@@ -203,7 +221,7 @@ class LanguageRepair:
         for number, card in enumerate(self.base):
             if number % 500 == 0:
                 self.stop()
-            self.new_base.append(card if card["id"] in doubled else self._card(card))
+            self.new_base.append(card if card["id"] in doubled or card["id"] in self.found.left else self._card(card))
         self.overlay["cards"] = {cid: e for cid, e in self.overlay["cards"].items()
                                  if e or cid in (self.old_overlay.get("cards") or {}) and e == self.old_overlay["cards"][cid]}
         return self
@@ -322,7 +340,7 @@ class LanguageRepair:
                 name = self.names.get((cid, code, s.get("set_rarity") or ""))
                 if name and self.change("spelling", entry_id("spelling", cid, *here), card, here, [here[0], name], "one name per rarity"):
                     s = {k: v for k, v in s.items() if k != "set_rarity_code"} | {"set_rarity": name}
-                elif rarities.is_junk(here[1]) and code in real and not self._owned_as_junk(cid, code, here[1]) and self.change(
+                elif rarities.is_junk(here[1]) and code in real and not self._in_use(cid, code, here[1], vid) and self.change(
                         "junk", entry_id("junk", cid, *here, vid), card, here, None, "no rarity, and the real one is known"):
                     continue
             place = (code, _same(s.get("set_rarity")), s.get("card_image_id") or first, "" if code else s.get("set_name"))
@@ -342,8 +360,9 @@ class LanguageRepair:
             new["card_sets"] = kept
         return new if new != card else card
 
-    def _owned_as_junk(self, cid: int, code: str, rarity: str) -> bool:
-        return any(k[:2] == (code, rarity.lower()) for k in self.found.owned.get(cid) or ())
+    def _in_use(self, cid: int, code: str, rarity: str, vid: Optional[str]) -> bool:
+        """Owned, or named by a purchase, a scan or a question of Review: it stays until nothing uses it."""
+        return vid in self.found.used or any(k[:2] == (code, rarity.lower()) for k in self.found.owned.get(cid) or ())
 
     def _own_ids(self, card: RawCard, view: RawCard, first: Optional[int], kept: List[RawCard], edits: Mapping[str, Any],
                  places: Mapping[Tuple[Any, ...], int]) -> None:
@@ -375,35 +394,46 @@ class LanguageRepair:
 
     # check -----------------------------------------------------------------------
 
-    def check(self, before: List[RawCard], after: List[RawCard], ids: Tuple[List[int], List[int]]) -> None:
-        """A second look that shares nothing with the steps above: only what is on the list of changes may differ."""
+    def check(self, before: List[RawCard], after: List[RawCard], ids: Tuple[List[int], List[int]]) -> Dict[int, Refusal]:
+        """A second look that shares nothing with the steps above: only what is on the list of changes may differ.
+        Returns the cards for which that is not so."""
         if ids[0] != ids[1] or self.new_base.ids != self.base.ids:
             raise RepairRefused("the repair would drop, add or reorder cards")
         allowed: Dict[int, List[Dict[str, Any]]] = defaultdict(list)
         for change in self.changes:
             allowed[change["card_id"]].append(change)
-        now_ = {card["id"]: card for card in after}
+        now_, refused = {card["id"]: card for card in after}, {}
         for old in before:
-            new, mine = now_[old["id"]], allowed[old["id"]]
-            values = {name for c in mine if c["kind"] in ("value", "card") for name in (
-                c["to"] if c["kind"] == "value" else catalog_overlay.EDITABLE_CARD_FIELDS)}
-            if any(old.get(k) != new.get(k) for k in {*old, *new} - {"card_sets", "card_prices"} - values):
-                raise RepairRefused(f"the repair would change other values of card {old['id']}")
-            moved = {(c["from"][0], _same(c["from"][1])): (c["to"][0], _same(c["to"][1])) for c in mine if c["kind"] in ("edit", "spelling")}
-            junk = {(c["from"][0], _same(c["from"][1])) for c in mine if c["kind"] == "junk"}
-            extra = {(c["to"][0], _same(c["to"][1])) for c in mine if c["kind"] == "missing"}
-            had = {(s.get("set_code"), _same(s.get("set_rarity"))) for s in old.get("card_sets") or []}
-            has = {(s.get("set_code"), _same(s.get("set_rarity"))) for s in new.get("card_sets") or []}
-            # A corrected code or a junk rarity can still be there from another entry.
-            if {moved.get(p, p) for p in had - junk} - has or has - {moved.get(p, p) for p in had} - had - extra:
-                raise RepairRefused(f"the repair would change other printings of card {old['id']}")
-            pictures = [{s.get("card_image_id") for s in card.get("card_sets") or []} | {None} for card in (old, new)]
-            if pictures[1] - pictures[0] - {i["id"] for i in new.get("card_images") or []} or (pictures[0] - pictures[1] and not mine):
-                raise RepairRefused(f"the repair would change artworks of card {old['id']}")
-            kept_ids = {s.get("variant_id") for s in new.get("card_sets") or []}
-            lost = {s.get("variant_id") for s in old.get("card_sets") or []} & (self.found.owned_ids | self.found.used) - kept_ids
-            if lost:
-                raise RepairRefused(f"the catalog would lose a printing of card {old['id']} that is in use")
+            new = now_[old["id"]]
+            reason = self._wrong(old, new, allowed[old["id"]])
+            if reason:
+                rows = old.get("card_sets") or []
+                row = next((s for s in rows if s not in (new.get("card_sets") or [])), rows[0] if rows else {})
+                refused[old["id"]] = Refusal(old.get("name") or "", reason, row.get("set_code") or "", row.get("set_rarity") or "")
+        return refused
+
+    def _wrong(self, old: RawCard, new: RawCard, mine: List[Dict[str, Any]]) -> Optional[str]:
+        """What the repair would do to this card without having it on its list."""
+        values = {name for c in mine if c["kind"] in ("value", "card") for name in (
+            c["to"] if c["kind"] == "value" else catalog_overlay.EDITABLE_CARD_FIELDS)}
+        if any(old.get(k) != new.get(k) for k in {*old, *new} - {"card_sets", "card_prices"} - values):
+            return f"the repair would change other values of card {old['id']}"
+        moved = {(c["from"][0], _same(c["from"][1])): (c["to"][0], _same(c["to"][1])) for c in mine if c["kind"] in ("edit", "spelling")}
+        junk = {(c["from"][0], _same(c["from"][1])) for c in mine if c["kind"] == "junk"}
+        extra = {(c["to"][0], _same(c["to"][1])) for c in mine if c["kind"] == "missing"}
+        had = {(s.get("set_code"), _same(s.get("set_rarity"))) for s in old.get("card_sets") or []}
+        has = {(s.get("set_code"), _same(s.get("set_rarity"))) for s in new.get("card_sets") or []}
+        # A corrected code or a junk rarity can still be there from another entry.
+        if {moved.get(p, p) for p in had - junk} - has or has - {moved.get(p, p) for p in had} - had - extra:
+            return f"the repair would change other printings of card {old['id']}"
+        pictures = [{s.get("card_image_id") for s in card.get("card_sets") or []} | {None} for card in (old, new)]
+        if pictures[1] - pictures[0] - {i["id"] for i in new.get("card_images") or []} or (pictures[0] - pictures[1] and not mine):
+            return f"the repair would change artworks of card {old['id']}"
+        kept_ids = {s.get("variant_id") for s in new.get("card_sets") or []}
+        lost = {s.get("variant_id") for s in old.get("card_sets") or []} & (self.found.owned_ids | self.found.used) - kept_ids
+        if lost:
+            return f"the catalog would lose a printing of card {old['id']} that is in use"
+        return None
 
 
 def _packed(overlay: Mapping[str, Any], cards: Mapping[str, Any], unlisted: List[str]) -> bytes:
@@ -522,7 +552,8 @@ class CatalogRepair:
             found.update(m.decode() for m in _ID.findall(json.dumps(record).encode()))
         return found
 
-    def _look(self, check: Check) -> Findings:
+    def _look(self, left: Mapping[int, Refusal], check: Check) -> Findings:
+        """``left``: these cards are not corrected."""
         lists, decided = Lists(self.store), self.store.review()["decided"]
         loaded = {f: self.collections.load_collection(f) for f in sorted(self.collections.list_collections())}
         uses: Dict[Key, Use] = defaultdict(Use)
@@ -549,7 +580,7 @@ class CatalogRepair:
         for collection in loaded.values():
             files.update({v.variant_id for card in collection.cards for v in card.variants})
         alone = {vid for vid in used if files[vid] > 1}
-        found = Findings({}, {}, set(), used, alone, [], defaultdict(dict), set(), {}, decided, defaultdict(list))
+        found = Findings({}, {}, set(), used, alone, [], defaultdict(dict), set(), {}, decided, defaultdict(list), left=left)
         reasons: Dict[Key, Tuple[str, Tuple[Target, ...], str]] = {}
         for key in sorted(uses, key=lambda k: (catalog_faults.prefix_of(k[1].upper()), k)):
             check()
@@ -558,6 +589,8 @@ class CatalogRepair:
             if verdict.state == FINE and lists.rarities(key[0], key[1].upper())[0]:
                 verdict = Verdict(FINE, "listed")
             found.verdicts[key] = verdict
+            if key[0] in left:
+                continue
             decision = decided.get(printing_id(*key))
             if decision:
                 if decision.get("decision") == "applied" and decision.get("to") and tuple(decision["to"]) != key[1:]:
@@ -575,7 +608,7 @@ class CatalogRepair:
             for filename, collection in loaded.items():
                 check()
                 after[filename] = collection.working_copy()
-                done, not_done, moved = correct_collection(after[filename], found.corrections, found.always, alone, decided, found.right)
+                done, not_done, moved = correct_collection(after[filename], found.corrections, found.always, alone, decided, found.right, left)
                 moves += [(filename, move) for move in moved]
                 found.collections[filename] = done
                 held |= not_done
@@ -587,6 +620,7 @@ class CatalogRepair:
             for card in collection.cards:
                 for variant in card.variants:
                     found.stacks[card.card_id, variant.variant_id].add((variant.set_code or "", variant.rarity or ""))
+        found.refused = self._refused_owned(loaded, after, moves, found)
         for filename, move in moves:
             found.movers[move.card_id, move.old_id].add(filename)
         found.used = used - {m.old_id for _, m in moves} | {m.new_id for _, m in moves if m.old_id in used}  # they follow
@@ -599,7 +633,44 @@ class CatalogRepair:
                 "id": printing_id(*key), "topic": topic, "card_id": key[0], "name": uses[key].name, "language": None, "field": None,
                 "current": {"set_code": key[1], "rarity": key[2]}, "proposed": None, "copies": uses[key].copies, "reason": reason,
                 "options": [{"set_code": code, "rarity": rarity} for code, rarity in targets]})
+        copies = Counter()
+        for collection in loaded.values():
+            for card in collection.cards:
+                copies[card.card_id] += sum(v.total_quantity for v in card.variants)
+        for card_id, refusal in sorted(left.items()):
+            change_id = entry_id("left", card_id)
+            if change_id not in decided:
+                found.questions.append({
+                    "id": change_id, "topic": "left", "card_id": card_id, "name": refusal.name, "language": None, "field": None,
+                    "current": {"set_code": refusal.set_code, "rarity": refusal.rarity}, "proposed": None, "copies": copies[card_id],
+                    "reason": refusal.reason, "options": []})
         return found
+
+    def _refused_owned(self, loaded: Mapping[str, Collection], after: Mapping[str, Collection], moves: List[Tuple[str, Move]],
+                       found: Findings) -> Dict[int, Refusal]:
+        """Cards whose copies would change in number or cost, or whose purchases could not follow. One that is left
+        alone already is not named again: then the write refuses the whole collection."""
+        refused: Dict[int, Refusal] = {}
+
+        def refuse(card_id: int, name: str, reason: str) -> None:
+            of = next((key for key in found.corrections if key[0] == card_id), (card_id, "", ""))
+            refused[card_id] = Refusal(name, reason, *of[1:])
+
+        for filename, collection in loaded.items():
+            for old, new in zip(collection.cards, after[filename].cards):
+                if totals(old) != totals(new):
+                    refuse(old.card_id, old.name, f"copies or cost of {old.name} in {filename} would change")
+            mine = [move.beside(found.stacks.get((move.card_id, move.old_id), ())) for name, move in moves if name == filename]
+            try:
+                ledger_changes(self.operations.ledger, Moves(mine))
+            except ValueError:
+                names = {card.card_id: card.name for card in collection.cards}
+                for card_id in sorted({move.card_id for move in mine}):
+                    try:
+                        ledger_changes(self.operations.ledger, Moves(move for move in mine if move.card_id == card_id))
+                    except ValueError as exc:
+                        refuse(card_id, names.get(card_id, ""), f"its purchases cannot follow: {exc}")
+        return {card_id: refusal for card_id, refusal in refused.items() if card_id not in found.left}
 
     @staticmethod
     def _own(found: Findings, lists: Lists, card: Any, variant: Any) -> None:
@@ -635,9 +706,9 @@ class CatalogRepair:
         if state.get("stamp") == stamp:
             return {"corrected": 0, "questions": len(self.groups(state))}
         progress("checking existing entries")
-        found = await stoppable(self._look)
         upstream = {lang: await io_bound(self._upstream, lang) for lang in languages}
         records, all_asked = await self._ask(languages, upstream)
+        found = await self._prepare(languages, upstream, records)
         record = {"id": str(uuid.uuid4()), "at": iso(now()), "order": time.time_ns(), "state": "started", "files": {}, "changes": [],
                   "languages": []}
         questions = list(found.questions)
@@ -647,6 +718,32 @@ class CatalogRepair:
         if problems:
             raise RepairRefused("; ".join(problems))
         return {"corrected": self.count(record["changes"]), "questions": len({q["topic"] for q in questions})}
+
+    async def _prepare(self, languages: List[str], upstream: Mapping[str, Mapping[int, RawCard]], records: Mapping[int, Any]) -> Findings:
+        """Everything is tried once before anything is written. A card that cannot be corrected is left alone in every
+        file, so that it does not hold up the others."""
+        left: Dict[int, Refusal] = {}
+        while True:
+            found = await stoppable(self._look, dict(left))
+            refused = dict(found.refused)
+            for language in languages if not refused else ():
+                try:
+                    async with self.service._catalog_write(language):
+                        current = await io_bound(self.updates._now, language)
+                    refused.update(await stoppable(self._try, language, current, found, upstream[language], records))
+                except (RepairRefused, catalog_base.CatalogGuardError, catalog_overlay.OverlayError) as exc:
+                    logger.info("%s: %s", language, exc)  # not about single cards: the correction says so when it comes to it
+            if not refused:
+                return found
+            left.update(refused)
+            for card_id, refusal in refused.items():
+                logger.warning("Card %s is left as it is: %s", card_id, refusal.reason)
+            if len(left) > LEFT_AT_MOST:
+                raise RepairRefused(f"{len(left)} cards could not be corrected, the first one because {next(iter(left.values())).reason}")
+
+    def _try(self, language: str, current: Any, found: Findings, upstream: Mapping[int, RawCard], records: Mapping[int, Any],
+             check: Check) -> Dict[int, Refusal]:
+        return self._plan(language, current, found, upstream, records, check)[-1]
 
     async def _apply(self, languages: List[str], progress: Callable[[str], None], found: Findings,
                      upstream: Mapping[str, Mapping[int, RawCard]], records: Mapping[int, Any], all_asked: bool,
@@ -801,7 +898,9 @@ class CatalogRepair:
         service = self.service
         async with service._catalog_write(language):
             current = await io_bound(self.updates._now, language)
-            plan, view, before, after = await stoppable(self._plan, language, current, found, upstream, records)
+            plan, view, before, after, refused = await stoppable(self._plan, language, current, found, upstream, records)
+            if refused:  # something changed since it was tried
+                raise RepairRefused(next(iter(refused.values())).reason)
             if plan.changes:
                 try:
                     await to_the_end(self._write, language, current, plan, before, after, set(found.owned_ids), record)
@@ -816,20 +915,25 @@ class CatalogRepair:
         return self.service._view_of(self.service._read_db_file(language), doc)[0]
 
     def _plan(self, language: str, current: Any, found: Findings, upstream: Mapping[int, RawCard], records: Mapping[int, Any],
-              check: Check) -> Tuple[LanguageRepair, Any, List[RawCard], List[RawCard]]:
+              check: Check) -> Tuple[LanguageRepair, Any, List[RawCard], List[RawCard], Dict[int, Refusal]]:
+        """The last one: cards for which it cannot be done. Raises if one is among them that is left alone already."""
         plan = LanguageRepair(language, current.base, current.view, current.overlay, found, Lists(self.store), upstream, records, check).run()
         if not plan.changes and plan.overlay == plan.old_overlay:
-            return plan, None, [], []
+            return plan, None, [], [], {}
         preferred = {s["variant_id"] for c in current.view for s in c.get("card_sets") or [] if s.get("variant_id")}
         view, stats = self.service._view_of(plan.new_base, plan.overlay, preferred | found.owned_ids)
-        if stats.get("errors"):
-            raise RepairRefused(f"{stats['errors']} local edits could not be applied")
+        # An edit of a card that is left alone could not be applied before either.
+        failed = {cid: Refusal((plan.view.get(cid) or {}).get("name") or "", "its local edits could not be applied")
+                  for cid in stats.get("error_cards", ()) if cid not in found.left}
         check()
         from src.services.catalog_updates import _Shown
 
         before, after = catalog_base.changed_cards(_Shown(current.view), view)
-        plan.check(before, after, (list(current.view.ids), [card.id for card in view]))
-        return plan, view, before, after
+        refused = {**plan.check(before, after, (list(current.view.ids), [card.id for card in view])), **failed}
+        again = [refusal for cid, refusal in refused.items() if cid in found.left]
+        if again or len(refused) > LEFT_AT_MOST:
+            raise RepairRefused((again or list(refused.values()))[0].reason)
+        return plan, view, before, after, refused
 
     # write -------------------------------------------------------------------------
 
@@ -904,7 +1008,8 @@ class CatalogRepair:
 
         def prepare(collection: Optional[Collection]) -> Parts:
             before = totals(collection)
-            done, _, moved = correct_collection(collection, found.corrections, found.always, found.alone, found.decided, found.right)
+            done, _, moved = correct_collection(collection, found.corrections, found.always, found.alone, found.decided,
+                                                found.right, found.left)
             moves = Moves(m.beside(found.stacks.get((m.card_id, m.old_id), ())) for m in moved)
             if totals(collection) != before:
                 raise RepairRefused(f"copies or cost of {filename} would change")
