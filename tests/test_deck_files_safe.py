@@ -1,5 +1,6 @@
 """Ways to lose a deck, its notes or other files, and what keeps them."""
 
+import json
 import threading
 import unicodedata
 from concurrent.futures import ThreadPoolExecutor
@@ -295,7 +296,7 @@ def sidecar(env):  # noqa: F811
     return env.tmp / "decks" / ".deck_library.json"
 
 
-@pytest.mark.parametrize("damage", [lambda text: text[:-5], lambda text: "[]", lambda text: '{"decks": {"main/A.ydk": 1}}'])
+@pytest.mark.parametrize("damage", [lambda text: text[:-5], lambda text: "[]"])
 def test_a_damaged_details_file_is_put_aside(client, env, damage):  # noqa: F811
     make(client, "A", notes="mine")
     damaged = damage(sidecar(env).read_text())
@@ -306,6 +307,53 @@ def test_a_damaged_details_file_is_put_aside(client, env, damage):  # noqa: F811
     assert [path.read_text() for path in kept] == [damaged]
     assert kept[0].name in library.details_problem()
     assert kept[0].name in history("deck_folder")[0]["summary"]
+
+
+@pytest.mark.parametrize("bad", [None, 1, {"cover_card_id": "x"}, {"tags": [5]}])
+def test_one_damaged_entry_costs_only_that_entry(client, env, bad):  # noqa: F811
+    from src.api import common
+
+    make(client, "A", notes="mine")
+    make(client, "B", notes="gone")
+    data = json.loads(sidecar(env).read_text())
+    data["decks"]["main/B.ydk"] = bad
+    damaged = json.dumps({**data, "folders": []})
+    sidecar(env).write_text(damaged)
+    library = common.deck_library()
+    library._meta_cache = None
+    assert {deck["key"]: deck["notes"] for deck in client.get(f"{API}/decks").json()} \
+        == {"main/A.ydk": "mine", "main/B.ydk": ""}
+    assert notes_after_restart(env) == {"main/A.ydk": "mine", "main/B.ydk": ""}
+    kept = list((env.tmp / "decks").glob(".deck_library.damaged-*.json"))
+    assert [path.read_text() for path in kept] == [damaged]  # one copy, however often it is read
+
+
+def test_a_partly_damaged_file_on_a_full_disk_is_kept_once(client, env, monkeypatch):  # noqa: F811
+    make(client, "A", notes="mine")
+    damaged = json.dumps({**json.loads(sidecar(env).read_text()), "folders": {"Old": None}})
+    sidecar(env).write_text(damaged)
+    full_disk_for_details(env, monkeypatch, 0)
+    library = DeckLibraryService(env.pm)
+    for _ in range(3):
+        assert [entry.notes for entry in library.list_deck_entries()] == ["mine"]
+    assert sidecar(env).read_text() == damaged
+    assert len(list((env.tmp / "decks").glob(".deck_library.damaged-*.json"))) == 1
+
+
+def test_missing_details_are_explained_on_the_page_and_in_the_answer(client, env):  # noqa: F811
+    from src.api import common
+    from src.ui.components.deck_library_view import DeckLibraryController
+
+    make(client, "A", notes="mine")
+    page = DeckLibraryController(common.deck_library())
+    page.refresh()
+    assert page.details_problem is None
+    assert client.get(f"{API}/decks/tree").json()[0]["problem"] is None
+    sidecar(env).write_text("cut off {")
+    page.refresh()
+    for told in (page.details_problem, client.get(f"{API}/decks/tree").json()[0]["problem"],
+                 client.get(f"{API}/deck-folders").json()[0]["problem"]):
+        assert "damaged" in told and next((env.tmp / "decks").glob(".deck_library.damaged-*")).name in told
 
 
 def test_a_details_file_that_cannot_be_read_is_never_replaced(client, env):  # noqa: F811

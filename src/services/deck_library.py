@@ -14,6 +14,7 @@ import copy
 import json
 import logging
 import os
+import shutil
 import threading
 import time
 import uuid
@@ -187,6 +188,19 @@ def _has_details(entry: Mapping[str, Any]) -> bool:
     return any(entry.get(field, value) != value for field, value in _default_deck_meta().items())
 
 
+def _is_usable(section: str, entry: Any) -> bool:
+    """Whether an entry of the details file can be shown; ``section`` is ``folders`` or ``decks``."""
+    if not isinstance(entry, dict):
+        return False
+    if section == "folders":
+        return True
+    try:
+        int(entry.get("cover_card_id") or 0)
+        return all(isinstance(tag, str) for tag in entry.get("tags") or [])
+    except (TypeError, ValueError, OverflowError):
+        return False
+
+
 def _normalize_tags(tags: Sequence[str]) -> List[str]:
     cleaned: List[str] = []
     seen_lower: set[str] = set()
@@ -282,7 +296,7 @@ class DeckLibraryService:
     def _load_metadata(self) -> Dict[str, Any]:
         """Load ``.deck_library.json`` using an mtime-validated in-memory cache.
 
-        A file that is damaged is put aside. One that is there but cannot be read raises
+        A file that is damaged is put aside; if only some entries are, a copy is, and the others stay. One that is there but cannot be read raises
         :class:`DeckDetailsUnreadable`: it is not the same as an empty one, and must not be replaced.
         """
         path = self.sidecar_path
@@ -305,13 +319,24 @@ class DeckLibraryService:
             raise DeckDetailsUnreadable(exc) from exc
         try:
             raw = json.loads(content)
-            folders, decks = raw.get("folders") or {}, raw.get("decks") or {}
-            if not all(isinstance(entry, dict) for section in (folders, decks) for entry in section.values()):
-                raise ValueError("an entry is not an object")
-            data = {"version": SIDECAR_VERSION, "folders": folders, "decks": decks}
+            data, bad = _empty_metadata(), []
+            for section in ("folders", "decks"):
+                entries = raw.get(section) or {}
+                if not isinstance(entries, dict):
+                    bad.append(section)
+                    continue
+                data[section] = {key: entry for key, entry in entries.items() if _is_usable(section, entry)}
+                bad += [f"{section}: {key}" for key in entries if key not in data[section]]
         except (ValueError, AttributeError, RecursionError) as exc:
             self._put_aside(path, exc)
             data, stat_key = _empty_metadata(), None
+        else:
+            if bad:
+                self._put_aside(path, ValueError(f"not usable: {', '.join(bad[:5])}"), keep=True)
+                self._tidy_metadata(data)
+                with contextlib.suppress(OSError):  # also if it was not saved: one copy is enough
+                    st = os.stat(path)
+                    stat_key = (st.st_mtime_ns, st.st_size)
         self._meta_cache = data
         self._meta_stat = stat_key
         return data
@@ -324,15 +349,16 @@ class DeckLibraryService:
             logger.error("Decks are shown without details: %s", exc.__cause__)
             return _empty_metadata(), False
 
-    def _put_aside(self, path: str, reason: Exception) -> None:
+    def _put_aside(self, path: str, reason: Exception, *, keep: bool = False) -> None:
+        """Move a damaged file out of the way, or with ``keep`` make a copy of it."""
         aside = f"{DAMAGED_PREFIX}{time.strftime('%Y%m%d-%H%M%S')}-{uuid.uuid4().hex[:4]}.json"
         try:
-            os.replace(path, os.path.join(os.path.dirname(path), aside))
+            (shutil.copyfile if keep else os.replace)(path, os.path.join(os.path.dirname(path), aside))
         except OSError as exc:
             raise DeckDetailsUnreadable(exc) from exc
         logger.error("Deck details at %s are damaged (%s); kept as %s", path, reason, aside)
         audit.record("deck_folder", "main", "update", before={"details": SIDECAR_FILENAME}, after={"details": aside},
-                     summary=f"The file with the deck details was damaged and is kept as {aside}")
+                     summary=f"The file with the deck details was {'partly ' if keep else ''}damaged and is kept as {aside}")
 
     def details_problem(self) -> Optional[str]:
         """What to tell the user about notes, tags and folder colours that are missing right now."""
@@ -348,7 +374,8 @@ class DeckLibraryService:
             return None
         if age > TELL_DAMAGED_SECONDS:
             return None
-        return f"The file with notes, tags and folder colours was damaged. It is kept as {aside} in the decks folder."
+        return ("The file with notes, tags and folder colours was damaged, so some or all of them are missing. "
+                f"The damaged file is kept as {aside} in the decks folder.")
 
     def _save_metadata(self, data: Dict[str, Any]) -> None:
         """Atomically persist ``.deck_library.json`` via temp file + ``os.replace``."""

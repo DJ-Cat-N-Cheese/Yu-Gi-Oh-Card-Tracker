@@ -155,6 +155,7 @@ class DeckLibraryController:
         self.favorites_count: int = 0
         self.main_count: int = 0
         self.folder_color_map: Dict[str, str] = {}
+        self.details_problem: Optional[str] = None
 
     def active_target_folder(self) -> str:
         """Return the concrete folder path where new/imported decks should land."""
@@ -279,6 +280,7 @@ class DeckLibraryController:
             filtered.sort(key=lambda e: (-e.main_count, -e.total_count, e.display_name.lower()))
 
         self.decks = filtered
+        self.details_problem = self.service.details_problem()
 
         # Prune any selected keys that no longer exist on disk
         live_all_keys = {e.key for e in all_entries}
@@ -462,6 +464,7 @@ class DeckLibraryView:
             return
         self._sync_sidebar_layout()
         self._render_sidebar.refresh()
+        self._render_details_problem.refresh()
         self._render_toolbar_chips.refresh()
         self._render_bulk_bar.refresh()
         self._render_deck_list.refresh()
@@ -551,6 +554,7 @@ class DeckLibraryView:
                         on_click=_import_ydk,
                     ).props("dense outline no-caps color=white")
 
+            self._render_details_problem()
             self._render_toolbar_chips()
             self._render_bulk_bar()
 
@@ -565,6 +569,16 @@ class DeckLibraryView:
                     self._render_deck_list()
 
             self._sync_sidebar_layout()
+
+    @ui.refreshable
+    def _render_details_problem(self) -> None:
+        if not self.controller.details_problem:
+            return
+        with ui.row().classes("w-full items-center gap-2 q-pa-sm rounded-lg bg-red-10 no-wrap").props(
+            'data-testid="deck-details-problem" role="alert"'
+        ):
+            ui.icon("warning")
+            ui.label(self.controller.details_problem).classes("text-sm")
 
     @ui.refreshable
     def _render_toolbar_chips(self) -> None:
