@@ -1,0 +1,134 @@
+import { keepPreviousData, type QueryClient, queryOptions } from "@tanstack/react-query";
+
+import { api, take } from "../../api/client";
+import { ApiError } from "../../api/errors";
+import type { components } from "../../api/schema";
+import { setLastUndo } from "../../data/lastUndo";
+import { dayNumber, shortDate, today } from "../../data/money";
+import { refresh } from "../../data/refresh";
+import { Tries } from "../../data/tries";
+import { say } from "../../ui/say";
+import type { Cards } from "./deck";
+import { type DeckItem, NO_FOLDER } from "./deckList";
+
+type Schemas = components["schemas"];
+export type Deck = Schemas["DeckPage"];
+export type Summary = Schemas["DeckSummary"];
+export type BanListInfo = Schemas["BanListInfo"];
+
+/** What the server calls "in no storage". */
+export const NO_STORAGE = "__UNASSIGNED__";
+
+/** Where owned copies are counted. Without a file nothing is counted. */
+export interface CountFrom {
+  collection: string | undefined;
+  storage: string | undefined;
+}
+
+export interface Place {
+  folder: string;
+  filename: string;
+}
+
+export const deckName = (filename: string): string => filename.replace(/\.ydk$/i, "");
+export const folderName = (folder: string): string => (folder === NO_FOLDER ? "No folder" : folder);
+
+/** `/decks/Tournament/2026/Blue-Eyes` */
+export function deckAddress({ folder, filename }: Place): string {
+  return ["/decks", ...(folder === NO_FOLDER ? [] : folder.split("/")).map(encodeURIComponent), encodeURIComponent(deckName(filename))].join("/");
+}
+export function placeOf(path: string): Place {
+  const parts = path.split("/").filter(Boolean);
+  const name = parts.pop() ?? "";
+  return { folder: parts.join("/") || NO_FOLDER, filename: /\.ydk$/i.test(name) ? name : `${name}.ydk` };
+}
+
+export const decksQuery = (count: CountFrom, banlist: string | undefined) =>
+  queryOptions({
+    queryKey: ["decks", "list", count, banlist ?? ""],
+    queryFn: ({ signal }) =>
+      take(api.GET("/api/v1/decks", { params: { query: { summary: true, ...given(count), ...(banlist && { banlist }) } }, signal })) as Promise<DeckItem[]>,
+    placeholderData: keepPreviousData,
+  });
+
+export const foldersQuery = queryOptions({
+  queryKey: ["decks", "folders"],
+  queryFn: ({ signal }) => take(api.GET("/api/v1/decks/tree", { signal })),
+});
+
+export const deckKey = ({ folder, filename }: Place) => ["decks", "deck", folder, filename] as const;
+export const deckQuery = (place: Place) =>
+  queryOptions({
+    queryKey: deckKey(place),
+    queryFn: ({ signal }) => take(api.GET("/api/v1/decks/{filename}", { params: { path: { filename: place.filename }, query: { folder: place.folder } }, signal })),
+  });
+
+/** Counted by the server for exactly these cards, saved or not. The last answer stays until the next one is there. */
+export const summaryQuery = (cards: Cards, count: CountFrom, banlist: string | undefined, cover: number | null) =>
+  queryOptions({
+    queryKey: ["decks", "summary", cards, count, banlist ?? "", cover],
+    queryFn: ({ signal }) =>
+      take(api.POST("/api/v1/decks/summary", {
+        body: { main: [...cards.main], extra: [...cards.extra], side: [...cards.side], ...given(count), ...(banlist && { banlist }), cover_card_id: cover },
+        signal,
+      })),
+    placeholderData: keepPreviousData,
+  });
+
+export const pullListQuery = ({ folder, filename }: Place, collection: string) =>
+  queryOptions({
+    queryKey: ["decks", "pull-list", folder, filename, collection],
+    queryFn: ({ signal }) => take(api.GET("/api/v1/decks/{filename}/pull-list", { params: { path: { filename }, query: { folder, collection } }, signal })),
+  });
+
+export const banListsQuery = queryOptions({
+  queryKey: ["decks", "ban-lists"],
+  queryFn: ({ signal }) => take(api.GET("/api/v1/banlists", { params: { query: { details: true } }, signal })) as Promise<BanListInfo[]>,
+});
+export const banListQuery = (name: string) =>
+  queryOptions({
+    queryKey: ["decks", "ban-list", name],
+    queryFn: ({ signal }) => take(api.GET("/api/v1/banlists/{name}", { params: { path: { name } }, signal })),
+  });
+
+const given = ({ collection, storage }: CountFrom) => ({ ...(collection && { collection }), ...(collection && storage && { storage }) });
+
+/** `today`, `19 Dec` */
+export function changedDay(seconds: number): string {
+  const date = new Date(seconds * 1000);
+  const day = `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, "0")}-${String(date.getDate()).padStart(2, "0")}`;
+  const ago = dayNumber(today()) - dayNumber(day);
+  return ago === 0 ? "today" : ago === 1 ? "yesterday" : shortDate(day) + (day.slice(0, 4) === today().slice(0, 4) ? "" : ` ${day.slice(0, 4)}`);
+}
+
+export const decksCounted = (number: number): string => `${number.toLocaleString("en-US")} ${number === 1 ? "deck" : "decks"}`;
+export const cardsCounted = (number: number): string => `${number.toLocaleString("en-US")} ${number === 1 ? "card" : "cards"}`;
+
+/** Says that decks were deleted and offers to bring them back, also after the page was left. `after` runs when they are back. */
+export function sayDeleted(client: QueryClient, text: string, ids: readonly string[], after?: () => Promise<unknown>): void {
+  if (ids.length === 0) {
+    say(text);
+    return;
+  }
+  const tries = new Tries<readonly string[]>();
+  let running = false;
+  const undo = async () => {
+    if (running) return;
+    running = true;
+    const attempt = tries.attempt(ids, undefined);
+    try {
+      const { errors } = await take(api.POST("/api/v1/decks/restore", { body: { undo: [...ids] }, headers: { "Idempotency-Key": attempt.key } }));
+      await after?.();
+      if (errors.length === 0) say("Undone");
+      else say(`${errors.map(({ filename }) => deckName(filename)).join(", ")} cannot be brought back. ${errors[0]!.error}.`, { bad: true });
+    } catch (error) {
+      if (error instanceof ApiError && error.code === "already_done") say("Undone");
+      else say(tries.failed(attempt, error).text.replace("Not saved", "Not undone"), { bad: true, action: { label: "Try again", run: () => void undo() } });
+    } finally {
+      running = false;
+      void refresh(client, ["decks"]);
+    }
+  };
+  setLastUndo(() => void undo());
+  say(text, { undo: () => void undo() });
+}

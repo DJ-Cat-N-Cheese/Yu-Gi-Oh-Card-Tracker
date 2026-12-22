@@ -134,6 +134,9 @@ run (`0`: cached answers only); the rest are reported as pending. API and MCP: `
   When the catalog overlay exists, export waits until its migration is `done` for every language,
   unless `allow_pending_migration` is set (see `docs/Catalog.md`, "Small servers"): the restored
   instance then runs the migration itself.
+  Collections, their changelogs, purchases, imports and decks are copied at one moment, so a change is in
+  the bundle completely or not at all; pictures follow afterwards. A file whose name no restore would accept
+  (for example with a backslash) is left out; the page, the CLI, the history and `left_out` in the manifest name it.
 - **Automatic backup**: the first start of a version that changes how data is stored makes a backup before anything
   is changed: `data/backups/openyugi-before-update-<time>.zip`, without card images. The pages open when it is
   finished, which can take minutes with a few GB; the console says so, with the size. It is checked before it counts.

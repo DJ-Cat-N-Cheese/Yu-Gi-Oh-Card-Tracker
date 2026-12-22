@@ -96,6 +96,7 @@ def test_only_the_last_three_of_its_own_stay(data):
     others = ["openyugi-backup-20250101-120000.zip", "my openyugi-before-update-20250101-120000-000000.zip"]
     for name in [*old, *others, old[0] + ".tmp"]:
         (folder / name).write_bytes(b"")
+    (folder / ".openyugi-backup-killed" / "decks").mkdir(parents=True)  # an app that was killed left its copies
     automatic_backup.make(JobRun("backup", "Backup"))
     left = set(os.listdir(folder)) - {"status.json"}
     assert set(others) < left and {*old[2:], automatic_backup.status()["file"]} == left - set(others)

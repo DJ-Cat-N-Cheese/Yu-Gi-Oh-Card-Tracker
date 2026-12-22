@@ -71,7 +71,8 @@ def _note(**values: Any) -> None:
 
 
 def _require_space(needed: int) -> None:
-    """Never fill the disk: the files must fit even if nothing gets smaller."""
+    """Never fill the disk: the files must fit even if nothing gets smaller, and most are copied before they are packed."""
+    needed *= 2
     free = shutil.disk_usage(persistence_module.DATA_DIR).free
     if free < needed:
         raise backup_service.BackupError(f"There is not enough free space: {needed // 1_000_000 + 1} MB are needed, {free // 1_000_000} MB are free")
@@ -101,6 +102,9 @@ def _remove_old() -> None:
 
 def _remove_unfinished() -> None:
     for name in os.listdir(_folder()):
+        if name.startswith(backup_service.STAGING_PREFIX):  # copies of files, left by an app that was killed
+            shutil.rmtree(os.path.join(_folder(), name), ignore_errors=True)
+            continue
         whole = name.removesuffix(".tmp").removesuffix(UNCHECKED)
         if whole != name and OURS.fullmatch(whole):
             _remove(name)

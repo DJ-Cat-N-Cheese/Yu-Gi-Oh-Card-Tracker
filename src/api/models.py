@@ -306,10 +306,13 @@ DeckCardList = List[int]
 MAX_SECTION = 200  # hard cap per section; play limits (60/15/15) only produce warnings
 
 
+CardId = Annotated[int, Field(ge=1, le=2**31)]
+
+
 class DeckContent(BaseModel):
-    main: List[int] = Field(default_factory=list, max_length=MAX_SECTION)
-    extra: List[int] = Field(default_factory=list, max_length=MAX_SECTION)
-    side: List[int] = Field(default_factory=list, max_length=MAX_SECTION)
+    main: List[CardId] = Field(default_factory=list, max_length=MAX_SECTION)
+    extra: List[CardId] = Field(default_factory=list, max_length=MAX_SECTION)
+    side: List[CardId] = Field(default_factory=list, max_length=MAX_SECTION)
 
 
 class DeckCreateRequest(DeckContent):
@@ -384,6 +387,7 @@ class FolderNodeModel(BaseModel):
     color: str = ""
     icon: str = "folder"
     description: str = ""
+    problem: Optional[str] = Field(None, description="Only on `main`: why notes, tags and folder colours are missing right now")
     children: List["FolderNodeModel"] = Field(default_factory=list)
 
 
@@ -410,6 +414,8 @@ class FolderDeleteResponse(BaseModel):
     deleted: str
     mode: str
     moved: List[Dict[str, str]]
+    left: List[str] = Field([], description="Other files in the folder. If there are any, the folder stays with them")
+    errors: List[Dict[str, str]] = Field([], description="Decks that could not be moved or deleted: `folder`, `filename` and `error`")
 
 
 class OwnershipLineModel(BaseModel):

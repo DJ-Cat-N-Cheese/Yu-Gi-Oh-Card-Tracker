@@ -70,9 +70,10 @@ def export_to_temp(include_images: bool, data_dir: str | None = None,
         raise
     audit.record("backup", "export", "export", after=manifest["counts"],
                  summary=f"Exported a backup ({manifest['counts']['files']} files, "
-                         f"{'with' if include_images else 'without'} card images)",
+                         f"{'with' if include_images else 'without'} card images"
+                         + (f", {len(manifest['left_out'])} left out because of their names)" if manifest["left_out"] else ")"),
                  metadata={"format_version": manifest["format_version"], "bytes": manifest["total_bytes"],
-                           "overlay_migration": manifest.get("overlay_migration")})
+                           "overlay_migration": manifest.get("overlay_migration"), "left_out": manifest["left_out"][:50]})
     return path, manifest
 
 
