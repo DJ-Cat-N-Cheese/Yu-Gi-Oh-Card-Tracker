@@ -161,7 +161,7 @@ export function useSaveImport(id: string, onDone: (left: number) => void) {
       if (saved) {
         // The button is gone; keyboard and screen reader go on at the top. The live updates may have shown the end already.
         if (client.getQueryData<Draft>(draftKey(id))?.state === "committed") {
-          if (document.activeElement === document.body) document.querySelector<HTMLElement>("#content h1")?.focus({ preventScroll: true });
+          if (document.activeElement?.matches("body, #content")) document.querySelector<HTMLElement>("#content h1")?.focus({ preventScroll: true });
         } else if (saved.draft.state === "committed") focusNextPage();
         client.setQueryData(draftKey(id), saved.draft);
         sayDone(client, savedWords(saved.summary, saved.draft.options.mode), { undo_id: saved.operation_id });
