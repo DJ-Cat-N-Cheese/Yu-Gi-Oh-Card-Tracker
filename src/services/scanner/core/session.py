@@ -247,6 +247,11 @@ class ScanSession:
             rivals = [match for match in matches if match is not named[0] and (match.named or match.heading)]
             if all(named[0].score - rival.score >= .25 or named[0].title - rival.title >= .1 for rival in rivals):
                 return named[0], None
+        # Title hidden by a reflection: a nearly complete effect text that fits no other card.
+        by_text = sorted(matches, key=lambda match: -match.text)
+        if by_text and not named and by_text[0].text >= .8 and (
+                len(by_text) == 1 or by_text[0].text - by_text[1].text >= .3):
+            return by_text[0], None
         return None, None
 
     def _by_fragment(self, picture, lines, matches) -> Tuple[Optional[NameMatch], Optional[Placement]]:

@@ -172,7 +172,8 @@ def test_a_quoted_name_or_a_family_text_is_not_a_name(table):
     blank = np.full((1920, 1080), 140, np.uint8)
     quoted = [line(t, 200, y) for t, y in (("Another Unknown Card", 100), ("SPELLCASTER", 900), ("adds one", 1100),
                                            ("Lantern Keeper Ondra", 1200))]
-    for number, lines in enumerate((quoted, [line("Unknown Title Words", 200, 100), line(LANTERN, 200, 1200)])):
+    for number, lines in enumerate((quoted, [line("Unknown Title Words", 200, 100),
+                                               line("Reveal one lantern and turn the sails", 200, 1200)])):
         session.clear()
         reader.whole = lines
         session.add_frame(blank, FrameMeta(f"{number}a"))
@@ -306,6 +307,19 @@ def test_a_card_lying_still_is_read_on_at_a_slower_pace(table):
     reader.show("Lantern Keeper Ondra", LANTERN)
     answers = [session.add_frame(photo(cards[10000001]), FrameMeta(f"s{number}"))[0] for number in range(12)]
     assert [a.after for a in answers] == [0.] * 5 + [2.] * 6 + [0.] and [a.more for a in answers] == [True] * 11 + [False]
+
+
+def test_a_complete_text_names_a_card_whose_title_is_hidden_unless_another_shares_it(tmp_path):
+    blank, reader = np.full((1920, 1080), 140, np.uint8), ScriptedReader()
+    reader.whole = [line(LANTERN, 200, 1200)]
+    one = record(1, "Lantern Keeper Ondra", LANTERN, [("TSTA-EN001", "Common")])
+    other = record(2, "Clockwork Heron", CLOCK, [("TSTA-EN002", "Common")])
+    twin = record(3, "Lantern Keeper Bruna", LANTERN + " silently", [("TSTA-EN003", "Common")])
+    for cards, name in (([one, other], "Lantern Keeper Ondra"), ([one, other, twin], None)):
+        session = ScanSession(CoreCatalog({"en": cards}), reader, str(tmp_path))
+        session.add_frame(blank, FrameMeta("a"))
+        item = session._placed.shown or items(session.add_frame(blank, FrameMeta("b")))[-1]
+        assert (item.name, item.state) == (name, "needs_review")
 
 
 def test_the_title_of_a_covered_card_is_not_the_name(table):
