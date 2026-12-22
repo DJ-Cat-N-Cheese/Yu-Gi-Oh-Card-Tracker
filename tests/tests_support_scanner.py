@@ -198,6 +198,8 @@ folder, simple = sys.argv[1], "fast" in sys.argv
 with open(os.path.join(folder, "simple" if simple else "accurate"), "a") as file:
     file.write(f"{os.getpid()}\\n")
 state = lambda name: os.path.exists(os.path.join(folder, name))
+if simple and state("break fast"):
+    sys.exit(1)
 refused = not simple and state("refuse")            # as seen on a Mac: a helper refused once never recovers
 for _ in sys.stdin:
     while state("hang") and not simple or state("hang all"):
@@ -236,3 +238,36 @@ class MacSession(ReadingSession):
 
 def on_a_mac(cards, images_dir, network_dir):
     return MacSession(images_dir)
+
+
+def mac_helpers(folder):
+    """The command of every reader of macOS here is then the helper of our own."""
+    import sys
+    mac_reader(folder)
+    return staticmethod(lambda _="": [sys.executable, os.path.join(folder, "helper.py"), folder])
+
+
+class ChoosingSession(MacSession):
+    """With the real choice between readers. The answer to a picture is what was read."""
+
+    def __init__(self, folder):
+        from src.services.scanner.core import readers
+        from src.services.scanner.core.session import ScanSession
+        readers.AppleVisionReader.command = mac_helpers(folder)
+        readers.DoctrReader.installed = staticmethod(lambda: False)
+        super().__init__(folder)
+        self.reader, self._reader_folder, self._upright = readers.create_reader(), "", ScanSession._upright
+        self._use, self._each = ScanSession.use_reader, ScanSession.read_with_each
+
+    def use_reader(self, name):
+        return self._use(self, name)
+
+    def read_with_each(self, image):
+        return self._each(self, image)
+
+    def add_frame(self, image, meta):
+        return [Event("frame", meta.capture_id, item_id=self.reader.read(image)[0].text)]
+
+
+def choosing(cards, images_dir, network_dir):
+    return ChoosingSession(images_dir)

@@ -19,14 +19,14 @@ import time
 from collections import deque, namedtuple
 from contextlib import contextmanager
 from dataclasses import dataclass, field
-from typing import Any, Callable, Dict, Iterable, List, Optional, Sequence, Union
+from typing import Any, Callable, Dict, Iterable, List, Optional, Sequence, Tuple, Union
 
 import numpy as np
 
 from .crop import CropMatch, match_crop
 from .network import NetworkSetup
 from .portrait import CardPicture
-from .readers import PICTURE, PREPARING, ReaderUnavailable
+from .readers import PICTURE, PREPARING, ReaderUnavailable, available_readers
 from .session import Event, FrameMeta, Item, Known, ScanSession
 
 logger = logging.getLogger(__name__)
@@ -66,8 +66,8 @@ def _default_session(cards: Cards, images_dir: str, network_dir: str):
     cv2.setNumThreads(2)
     # Beside the network, whose own folder is replaced as a whole.
     beside = os.path.dirname(os.path.abspath(network_dir)) if network_dir else ""
-    reader = create_reader(folder=beside and os.path.join(beside, "text_reader"))
-    return ScanSession(CoreCatalog(cards), reader, images_dir, GlyphNet.load(network_dir))
+    folder = beside and os.path.join(beside, "text_reader")
+    return ScanSession(CoreCatalog(cards), create_reader(folder=folder), images_dir, GlyphNet.load(network_dir), reader_folder=folder)
 
 
 _CHANGES = {"add_frame", "unread", "forget", "confirm_copy", "remember", "clear"}       # commands that change the memory
@@ -144,25 +144,24 @@ def _serve(pipe, make_session, cards, images_dir, network_dir, memory) -> None:
         del cards
         if memory:
             _go_on(session, memory)
-        reader = session.reader
-        pipe.send(("ready", reader.name, session.net is not None, _state(reader)))
+        pipe.send(("ready", session.reader.name, session.net is not None, _state(session.reader)))
         while True:
             limit, command, *values = pipe.recv()
             if command == "stop":
                 return
-            reader.deadline = time.monotonic() + limit
+            session.reader.deadline = time.monotonic() + limit
             try:
                 answer = (match_crop(session, *values) if command == "match_crop"
                           else getattr(session, command)(*values))
                 change = _change(session) if command in _CHANGES else None
                 if change:
                     memory.update(change)
-                pipe.send(("ok", answer, change, _state(reader)))
+                pipe.send(("ok", answer, change, _state(session.reader)))
             except ValueError as error:
                 pipe.send(("invalid", str(error)))
             except (OSError, EOFError) as error:            # the text reader, even at the second try
                 logger.warning("Picture not read (%s)", type(error).__name__)
-                pipe.send(("not_read", _state(reader)))
+                pipe.send(("not_read", _state(session.reader)))
             except Exception as error:                      # one bad picture must not end the session
                 logger.warning("Recognition failed (%s)", type(error).__name__, exc_info=True)
                 _go_on(session, memory)                     # undo what the picture may have changed halfway
@@ -186,6 +185,10 @@ class ScanEngine:
     GETTING_READY = "Getting text recognition ready. This can take a few minutes the first time."
     SIMPLER = ("Text recognition of this Mac does not answer at the moment. A simpler one helps out, so more cards need "
                "your confirmation. It changes back by itself.")
+    REPLACED = ("The text reader you chose does not answer at the moment. The automatic choice reads instead. It changes "
+                "back by itself.")
+    # What the page is told in these states of the reader. In all but the first an open result may only be due to it.
+    WORKING = {"ready": None, "simple": SIMPLER, "chosen": None, "replaced": REPLACED}
     FAILURES, PAUSE = 3, 60.            # after so many unread pictures in a row, one try in so many seconds
     PREPARE_AGAIN = 5.
     TAP = 1.                            # seconds a tap waits before it is only accepted
@@ -213,6 +216,8 @@ class ScanEngine:
         self._new_catalog = False
         self._limits: Dict[str, float] = {}
         self._new_limits = False
+        self._chosen: Optional[str] = None
+        self._new_reader = False
         self._failures, self._paused_until = 0, 0.
         self._used = 0.
         self.status, self.message = "stopped", None
@@ -224,7 +229,34 @@ class ScanEngine:
     def details(self) -> Dict[str, Any]:
         """For the status line of the page: which reader works, and what became of the small print network."""
         return dict(status=self.status, message=self.message, reader=self.reader,
-                    simple=self._reader_state == "simple", network=self.network.details())
+                    simple=self._weaker, chosen=self._chosen, network=self.network.details())
+
+    @property
+    def _weaker(self) -> bool:
+        return self._reader_state in self.WORKING and self._reader_state != "ready"
+
+    @staticmethod
+    def readers() -> Tuple[str, ...]:
+        """The text readers a person can choose here, out of ``accurate``, ``fast`` and ``doctr``. Starts nothing."""
+        return available_readers()
+
+    def set_reader(self, name: Optional[str]) -> None:
+        """Read with this one from the next picture on, until the app ends. ``None``: automatic. Never waits.
+
+        ``ValueError`` if it is not one of ``readers()``. If it stops answering later, the automatic choice reads.
+        """
+        if name is not None and name not in self.readers():
+            raise ValueError(f"The text reader {name} is not available on this computer.")
+        if name != self._chosen:
+            self._chosen, self._new_reader = name, True
+
+    def read_with_each(self, image: np.ndarray) -> List[Dict[str, Any]]:
+        """For the lab: what each of ``readers()`` sees in this picture, one after the other. Decides nothing.
+
+        One dict each: ``reader``, ``ms``, ``lines`` (``text``, ``confidence``) and ``error`` in words, or ``None``.
+        """
+        with self._answering():
+            return self._ask("read_with_each", image)
 
     def _network_changed(self) -> None:
         self._new_network = self.network.state == "ready"
@@ -294,8 +326,9 @@ class ScanEngine:
         """The exact printing of a saved scan, by the same rules as a live one. The card on the table is not touched."""
         with self._answering():
             found = self._read("match_crop", crop, card_id, tuple(owned))
-            if self._reader_state == "simple" and found.state != "certain":
-                raise EngineError("reader_simple", self.SIMPLER)        # open only for now: later again
+            if self._weaker and found.state != "certain":
+                raise EngineError("reader_simple", self.WORKING[self._reader_state] or
+                                  "Old scans wait until the automatic text reader is chosen again.")    # later again
             return found
 
     def forget(self, item_id: str) -> None:
@@ -473,6 +506,9 @@ class ScanEngine:
             if self._new_limits:
                 self._new_limits = False
                 self._command("set_limits", self._limits)
+            if self._new_reader:
+                self._new_reader = False
+                self.reader = self._command("use_reader", self._chosen)
             if self._remembered:
                 known, self._remembered = self._remembered, []      # once, whatever becomes of it
                 try:
@@ -505,8 +541,8 @@ class ScanEngine:
             self._works()
 
     def _works(self) -> None:
-        if self._reader_state in ("ready", "simple"):
-            message = self.SIMPLER if self._reader_state == "simple" else None
+        if self._reader_state in self.WORKING:
+            message = self.WORKING[self._reader_state]
             if (self.status, self.message) != ("ready", message):
                 self._set_status("ready", message)
 
@@ -558,7 +594,7 @@ class ScanEngine:
             self._set_status("unavailable", answer[2])
             raise ReaderUnavailable(answer[1], answer[2])
         self._used = time.monotonic()
-        self._new_limits = bool(self._limits)
+        self._new_limits, self._new_reader = bool(self._limits), self._chosen is not None
         self.reader, self._new_network, self._reader_state = answer[1], False, answer[3]
         if self._network_dir:
             self.network.found(answer[2])

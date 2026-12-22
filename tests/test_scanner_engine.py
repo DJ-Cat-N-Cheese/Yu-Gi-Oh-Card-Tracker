@@ -4,6 +4,7 @@ import os
 import sys
 import threading
 import time
+from types import SimpleNamespace
 
 import numpy as np
 import pytest
@@ -12,10 +13,11 @@ pytest.importorskip("cv2")
 
 from src.services.scanner.core.engine import EngineError, ScanEngine, _Memory, _serve, slim
 from src.services.scanner.core import network
+from src.services.scanner.core import readers
 from src.services.scanner.core.network import NetworkSetup, NetworkUnavailable, convert
 from src.services.scanner.core.readers import ReaderUnavailable
 from src.services.scanner.core.session import FrameMeta
-from tests_support_scanner import confirming, crashing, limited, mac_reader, on_a_mac, memory_breaks, network_crashes, network_download_fails, network_works, reading, reading_soon, real, unavailable
+from tests_support_scanner import choosing, confirming, crashing, limited, mac_helpers, mac_reader, on_a_mac, memory_breaks, network_crashes, network_download_fails, network_works, reading, reading_soon, real, unavailable
 
 PICTURE = np.zeros((300, 300), np.uint8)
 
@@ -541,6 +543,9 @@ def test_a_refusing_or_hanging_helper_is_replaced_by_the_simple_one_until_it_rec
     (tmp_path / trouble).unlink()
     wait_for(lambda: read(mac) == ("ACCURATE", True))
     assert mac.state == "ready"
+    assert all(gone(int(number)) for number in (tmp_path / "simple").read_text().split())      # nobody needs it now
+    (tmp_path / "hang").touch()
+    assert read(mac) == ("SIMPLE", False)                                           # and it comes back when needed
 
 
 def test_a_helper_that_hangs_while_it_works_costs_no_picture(mac, tmp_path):
@@ -613,3 +618,90 @@ def test_preparing_without_a_reader_says_so_and_does_no_harm(engine):
     scanner.prepare()
     wait_for(lambda: scanner.status == "unavailable")
     assert scanner.message == "No reader here."
+
+
+@pytest.fixture
+def on_mac(monkeypatch, tmp_path):
+    monkeypatch.setattr(readers.AppleVisionReader, "command", mac_helpers(str(tmp_path)))
+    monkeypatch.setattr(readers.DoctrReader, "installed", staticmethod(lambda: False))
+
+
+def seen(scanner, name):
+    return scanner.add_frame(PICTURE, FrameMeta(name))[0].item_id
+
+
+def test_a_person_can_choose_the_text_reader(engine, on_mac, tmp_path):
+    scanner = engine(choosing)
+    assert scanner.readers() == ("accurate", "fast") and scanner.status == "stopped"
+    assert not (tmp_path / "accurate").exists()                     # asking starts nothing
+    assert seen(scanner, "a") == "ACCURATE"
+    scanner.set_reader("fast")
+    assert seen(scanner, "b") == "SIMPLE"
+    assert scanner.message is None and scanner.details()["simple"] and scanner.details()["chosen"] == "fast"
+    with pytest.raises(EngineError) as error:                       # not settled by a weaker reader, chosen or not
+        scanner.match_crop(PICTURE, 1)
+    assert error.value.code == "reader_simple"
+    scanner.stop()
+    assert seen(scanner, "c") == "SIMPLE"                           # also after the process ended
+    scanner.set_reader(None)
+    assert seen(scanner, "d") == "ACCURATE" and not scanner.details()["simple"]
+    with pytest.raises(ValueError):
+        scanner.set_reader("doctr")                                 # not installed here
+    assert seen(scanner, "e") == "ACCURATE"
+
+
+def test_automatic_takes_over_while_the_chosen_reader_does_not_answer(engine, on_mac, tmp_path, monkeypatch):
+    scanner = engine(choosing)
+    scanner.set_reader("fast")
+    (tmp_path / "break fast").touch()
+    assert seen(scanner, "a") == "ACCURATE"
+    assert (scanner.status, scanner.message) == ("ready", scanner.REPLACED)
+    (tmp_path / "break fast").unlink()
+    assert seen(scanner, "b") == "SIMPLE" and scanner.message is None
+    assert all(gone(int(number)) for number in (tmp_path / "accurate").read_text().split())
+
+
+def test_the_lab_sees_what_each_reader_reads_and_changes_nothing(engine, on_mac, tmp_path):
+    scanner = engine(choosing)
+    assert seen(scanner, "a") == "ACCURATE"
+    found = scanner.read_with_each(PICTURE)
+    assert [(one["reader"], one["lines"], one["error"]) for one in found] == [
+        ("accurate", [{"text": "ACCURATE", "confidence": 1.0}], None), ("fast", [{"text": "SIMPLE", "confidence": 1.0}], None)]
+    assert len((tmp_path / "accurate").read_text().split()) == 1    # the helper in use, no second one
+    assert all(gone(int(number)) for number in (tmp_path / "simple").read_text().split())
+    assert seen(scanner, "b") == "ACCURATE" and not scanner.details()["simple"]
+
+
+def test_the_lab_names_what_cannot_be_read_now(mac, tmp_path, monkeypatch):
+    monkeypatch.setattr(readers, "available_readers", lambda: ("accurate", "doctr"))
+    (tmp_path / "refuse").touch()
+    read(mac)
+    before = (tmp_path / "accurate").read_text()
+    accurate, doctr = readers.read_with_each(PICTURE, mac)
+    assert "not ready" in accurate["error"] and "memory" in doctr["error"] and not accurate["lines"] + doctr["lines"]
+    assert (tmp_path / "accurate").read_text() == before
+
+
+def test_a_failure_in_the_lab_costs_the_next_picture_nothing(mac, tmp_path, monkeypatch):
+    monkeypatch.setattr(readers, "available_readers", lambda: ("accurate",))
+    mac.WAIT = 20.
+    read(mac)
+    (tmp_path / "hang").touch()
+    assert readers.read_with_each(PICTURE, mac)[0]["error"]
+    mac.WAIT = 1.
+    began = time.monotonic()
+    assert read(mac) == ("SIMPLE", False) and time.monotonic() - began < 6.
+
+
+def test_doctr_in_use_is_not_loaded_twice(monkeypatch):
+    monkeypatch.setattr(readers, "available_readers", lambda: ("doctr",))
+    loads = []
+
+    def load():
+        loads.append(1)
+        line = SimpleNamespace(words=[SimpleNamespace(value="Kuriboh", confidence=.9)], geometry=((0, 0), (1, 1)))
+        return lambda pictures: SimpleNamespace(pages=[SimpleNamespace(blocks=[SimpleNamespace(lines=[line])])])
+    chosen = readers.ChosenReader(readers.DoctrReader(load), lambda: pytest.fail("the automatic choice is not needed"))
+    assert chosen.read(PICTURE)[0].text == "Kuriboh" and (chosen.name, chosen.state) == ("doctr", "chosen")
+    found = readers.read_with_each(PICTURE, chosen)
+    assert (found[0]["lines"], found[0]["error"], loads) == ([{"text": "Kuriboh", "confidence": .9}], None, [1])

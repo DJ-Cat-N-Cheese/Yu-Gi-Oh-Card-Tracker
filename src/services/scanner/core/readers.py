@@ -14,7 +14,7 @@ import time
 from dataclasses import dataclass
 from itertools import chain, repeat
 from pathlib import Path
-from typing import Callable, List, Optional, Protocol, Sequence, Tuple
+from typing import Any, Callable, Dict, List, Optional, Protocol, Sequence, Tuple
 
 import cv2
 import numpy as np
@@ -221,6 +221,10 @@ class AppleVisionReader:
                     not self._simple)
 
 
+def _fast(folder: str) -> AppleVisionReader:
+    return AppleVisionReader(folder, first_timeout=8., timeout=5., simple=True)
+
+
 class MacReader:
     """Text recognition of macOS, with a weaker reader for the time in which it does not answer.
 
@@ -237,11 +241,35 @@ class MacReader:
         self.deadline = float("inf")
         self._best = best or AppleVisionReader(folder, timeout=6.)
         self._others = others if others is not None else [
-            AppleVisionReader(folder, first_timeout=8., timeout=5., simple=True),
+            _fast(folder),
             *([DoctrReader()] if DoctrReader.installed() else [])]
         self._ready, self._closed = threading.Event(), threading.Event()
         self._preparing: Optional[threading.Thread] = None
         self._helped: Optional[bool] = None
+        self._helping = False               # a weaker reader runs
+
+    @property
+    def inner(self) -> Sequence:
+        return self._others
+
+    def read_accurate(self, gray: np.ndarray) -> List[Line]:
+        """With the accurate level or not at all. When it stops answering, it is prepared again in the background."""
+        if not self._ready.is_set():
+            raise TimeoutError("The accurate text recognition of macOS is not ready at the moment.")
+        try:
+            self._best.deadline = self.deadline
+            return self._best.read(gray)
+        except (OSError, EOFError):
+            self._best.close()
+            self._start()
+            raise
+
+    def _release_others(self) -> None:
+        """The accurate level reads again: the memory of those that helped out is given back."""
+        if self._helping:
+            self._helping = False
+            for reader in self._others:
+                reader.close()
 
     @property
     def state(self) -> str:
@@ -281,11 +309,12 @@ class MacReader:
             self._ready.wait(max(0., min(self.WAIT, self.deadline - time.monotonic())))
         if self._ready.is_set():
             try:
-                self._best.deadline = self.deadline
-                return self._best.read(gray)
+                lines = self.read_accurate(gray)
+                self._release_others()
+                return lines
             except (OSError, EOFError):
-                self._best.close()
-                self._start()
+                pass
+        self._helping = True
         for reader in self._others:
             try:
                 reader.deadline = self.deadline
@@ -403,6 +432,120 @@ class DoctrReader:
                                   min(float(word.confidence) for word in line.words),
                                   (x0, y0, x1, y0, x1, y1, x0, y1), proof=False))
         return lines
+
+
+class ChosenReader:
+    """A weaker text reader that a person chose on a Mac. While it does not answer, the automatic choice reads.
+
+    ``state``: ``chosen`` while it works, ``replaced`` while the other one reads for it.
+    """
+    WAIT = 3.                               # seconds a picture waits for the models of docTR
+
+    def __init__(self, chosen, automatic: Callable[[], TextReader]):
+        self.deadline = float("inf")
+        self._chosen, self._make_automatic = chosen, automatic
+        self._automatic: Optional[TextReader] = None
+        self.name = chosen.name
+        self._state = "cold"
+        if isinstance(chosen, DoctrReader):
+            chosen.WAIT = self.WAIT
+
+    @property
+    def state(self) -> str:
+        return self._state
+
+    @property
+    def inner(self) -> Sequence:
+        return [reader for reader in (self._chosen, self._automatic) if reader]
+
+    def prepare(self) -> None:
+        self.read(_test_picture())
+
+    def read(self, gray: np.ndarray) -> List[Line]:
+        self._chosen.deadline = self.deadline
+        try:
+            lines = self._chosen.read(gray)
+        except (OSError, EOFError, ReaderUnavailable) as error:
+            logger.warning("The chosen text reader does not answer (%s)", type(error).__name__)
+            if isinstance(self._chosen, AppleVisionReader):
+                self._chosen.close()
+        else:
+            self._state = "chosen"
+            self._release_automatic()
+            return lines
+        self._state = "failing"
+        self._automatic = self._automatic or self._make_automatic()
+        self._automatic.deadline = self.deadline
+        lines = self._automatic.read(gray)
+        self._state = "replaced"
+        return lines
+
+    def _release_automatic(self) -> None:
+        reader, self._automatic = self._automatic, None
+        if reader:
+            reader.close()
+
+    def close(self) -> None:
+        self._chosen.close()
+        self._release_automatic()
+        self._state = "cold"
+
+
+def available_readers() -> Tuple[str, ...]:
+    """What a person can choose here. Starts and loads nothing."""
+    found = ("accurate", "fast") if AppleVisionReader.command() else ()
+    return (*found, "doctr") if DoctrReader.installed() else found
+
+
+def choose_reader(name: Optional[str] = None, folder: str = "") -> TextReader:
+    """The reader with this name from ``available_readers``, or the automatic choice: also when it is that one, or not here."""
+    def automatic():
+        return create_reader(folder=folder)
+    if "accurate" not in available_readers() or name not in ("fast", "doctr") or name not in available_readers():
+        return automatic()
+    return ChosenReader(DoctrReader() if name == "doctr" else _fast(folder), automatic)
+
+
+def read_with_each(gray: np.ndarray, current: TextReader, folder: str = "") -> List[Dict[str, Any]]:
+    """What every reader of this computer sees in one picture, one after the other. For people to look at only.
+
+    It never loads docTR, and never starts a second accurate helper beside one that is being prepared: both are an
+    ``error`` in words. The reader in use goes on as before.
+    """
+    running = [current, *getattr(current, "inner", ())]
+    running += [one for reader in running[1:] for one in getattr(reader, "inner", ())]
+    mac = next((one for one in running if isinstance(one, MacReader)), None)
+    loaded = next((one for one in running if isinstance(one, DoctrReader) and (one is current or one.state == "ready")), None)
+
+    def with_own(reader: AppleVisionReader) -> List[Line]:
+        reader.deadline = current.deadline
+        try:
+            return reader.read(gray)
+        finally:
+            reader.close()
+
+    def accurate():
+        if mac is None:
+            return with_own(AppleVisionReader(folder, first_timeout=20.))
+        mac.deadline = current.deadline
+        return mac.read_accurate(gray)
+
+    def doctr():
+        if loaded is None:
+            raise TimeoutError("Not loaded, because it needs about 3 GB of memory. Choose it as the text reader first.")
+        loaded.deadline = current.deadline
+        return loaded.read(gray)
+
+    ways = {"accurate": accurate, "fast": lambda: with_own(_fast(folder)), "doctr": doctr}
+    found = []
+    for name in available_readers():
+        began, lines, error = time.monotonic(), [], None
+        try:
+            lines = [{"text": line.text, "confidence": round(line.confidence, 3)} for line in ways[name]()]
+        except (OSError, EOFError, ReaderUnavailable) as problem:
+            error = str(problem) or "no answer"
+        found.append({"reader": name, "ms": round((time.monotonic() - began) * 1000, 1), "lines": lines, "error": error})
+    return found
 
 
 def create_reader(prefer: Optional[str] = None, folder: str = "") -> TextReader:
