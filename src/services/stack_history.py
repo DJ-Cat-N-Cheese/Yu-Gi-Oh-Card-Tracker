@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import itertools
 import logging
 import threading
 from collections import Counter
@@ -34,6 +35,38 @@ def changes_since(files: Set[Any], at: str) -> List[Change]:
         if entry.get("entity_type") == "collection" and entry.get("entity_id") in files:
             out.append(_whole(entry))
     return out[::-1]
+
+
+class FileNames:
+    """What the collection was called over time that had this name at that moment. Another one may have the name since.
+    The history is read only if somebody asks."""
+
+    def __init__(self, name: str, at: str) -> None:
+        self._first, self._since = name, moment_of(at)
+        self._names: List[Tuple[datetime, Optional[str]]] = []  # from when on; None: it was deleted
+
+    def _all(self) -> List[Tuple[datetime, Optional[str]]]:
+        if not self._names:
+            newer = itertools.takewhile(lambda entry: moment_of(entry["timestamp"]) >= self._since, audit.iter_entries())
+            names: List[Tuple[datetime, Optional[str]]] = [(self._since, self._first)]
+            last = self._first
+            for entry in reversed([one for one in newer if one.get("entity_type") == "collection"]):
+                about, now = entry.get("metadata") or {}, names[-1][1]
+                if now is None and about.get("restores") and (about.get("was") or entry["entity_id"]) == last:
+                    now = entry["entity_id"]
+                elif now is not None and entry["entity_id"] == now:
+                    now = None if entry.get("action") == "delete" else about.get("renamed_to") or now
+                if now != names[-1][1]:
+                    names.append((moment_of(entry["timestamp"]), now))
+                last = now or last
+            self._names = names
+        return self._names
+
+    def at(self, moment: datetime) -> Optional[str]:
+        return next((name for since, name in reversed(self._all()) if since <= moment), None)
+
+    def every(self) -> Set[str]:
+        return {name for _, name in self._all() if name}
 
 
 class Departures:

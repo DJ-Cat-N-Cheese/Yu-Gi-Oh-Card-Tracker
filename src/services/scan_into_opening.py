@@ -26,7 +26,7 @@ from src.services.operations import Done, Operations, Parts, operations
 from src.services.sealed.matching import TICKED
 from src.services.sealed.openings import AssignResult, Assignment, OpeningService, StateChanged, _card_of, opening_service
 from src.services.sealed.yugioh import CardInput, code_language, corrected_to, in_language, same_language
-from src.services.stack_history import as_named_now, certain_copies, changes_since, moment_of, own_copies_only, printing_now, renames, without_undone
+from src.services.stack_history import FileNames, as_named_now, certain_copies, changes_since, moment_of, own_copies_only, printing_now, renames, without_undone
 
 NAMES = ("scan card", "correct scan")
 TICK = "tick contents"
@@ -321,20 +321,21 @@ class OpeningScanner:
         merged = self._merged(saved)
         if merged is not None and merged.file != now:
             merged = None  # it was brought back
-        files = {saved["collection"], now, *(merged.names if merged else ())}
+        names = FileNames(saved["collection"], saved["at"])
+        files = {saved["collection"], now, *((*merged.names, *names.every()) if merged else ())}
         renamed = renames(rows, files)  # the catalog was corrected since
         printing = printing_now((copy["card_id"], copy["variant_id"]), moment_of(saved["at"]), renamed)
         changes = as_named_now(without_undone(changes_since(files, saved["at"]), rows), renamed)
         if merged is None:
             there = certain_copies({put: 1}, printing, changes, own_copies_only(rows))
         else:
-            there = self._through(merged, saved["collection"], {put: 1}, printing, changes, own_copies_only(rows))
+            there = self._through(merged, names, {put: 1}, printing, changes, own_copies_only(rows))
         return {**copy, "variant_id": printing[1], **dict(zip(("condition", "language", "first_edition", "storage", "position"), next(iter(there))))} if there else None
 
-    def _through(self, merged: Merged, old: str, copies: Dict[Any, int], printing: Tuple[int, str], changes: List[Any], others: Set[Any]) -> Dict[Any, int]:
+    def _through(self, merged: Merged, old: FileNames, copies: Dict[Any, int], printing: Tuple[int, str], changes: List[Any], others: Set[Any]) -> Dict[Any, int]:
         """Where the copy lay when its collection was merged, and from there on in the merged one."""
         at = moment_of(merged.at)
-        there = certain_copies(copies, printing, [one for one in changes if one["entity_id"] == old and moment_of(one["timestamp"]) < at], others)
+        there = certain_copies(copies, printing, [one for one in changes if moment_of(one["timestamp"]) < at and one["entity_id"] == old.at(moment_of(one["timestamp"]))], others)
         names = [None, *(one.name for one in self.operations.store.load_collection(merged.file).storage_definitions)]
         moved: Dict[Any, int] = {}
         for (condition, language, first_edition, storage, position), count in there.items():
@@ -385,8 +386,7 @@ class OpeningScanner:
 
     def _merged(self, saved: Dict[str, Any]) -> Optional[Merged]:
         """The collection of this scan was merged into another one after it was saved, and deleted since."""
-        found = CollectionMerges(self.operations.store).after(saved["collection"])
-        return found if found is not None and moment_of(found.at) > moment_of(saved["at"]) else None
+        return CollectionMerges(self.operations.store).after(FileNames(saved["collection"], saved["at"]), saved["at"])
 
 
 # --------------------------------------------------------------------------- one copy in a collection

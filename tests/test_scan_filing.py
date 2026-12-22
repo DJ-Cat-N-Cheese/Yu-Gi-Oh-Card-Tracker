@@ -557,15 +557,15 @@ def test_scans_of_an_opened_product_are_not_saved_as_others_while_it_is_open_whe
         box.saver.save("other.json")
 
 
-def merged(box, into="all.json"):
+def merged(box, into="all.json", name="main.json"):
     """``main`` becomes a part of ``into``, where its storage has another name, and is deleted."""
     box.store.save_collection(Collection(name="other", storage_definitions=[StorageDefinition(name="Box A")]), "other.json")
     moved, storages = ({}, {}), {}
-    together = CollectionMerger.merge(*map(box.store.load_collection, ("other.json", "main.json")), name="all", moved=moved, renamed_storages=storages,
+    together = CollectionMerger.merge(*map(box.store.load_collection, ("other.json", name)), name="all", moved=moved, renamed_storages=storages,
                                       storage_conflict_policy=MergeStorageConflictPolicy.RENAME_B)
     box.store.save_collection(together, into)
     merges = CollectionMerges(box.store)
-    merge_id = merges.add(into, {"other.json": moved[0], "main.json": moved[1]}, {"main.json": storages})
+    merge_id = merges.add(into, {"other.json": moved[0], name: moved[1]}, {name: storages})
     merges.delete_sources(merge_id)
     return merge_id
 
@@ -602,6 +602,31 @@ def test_a_filed_card_can_be_taken_out_after_its_collection_was_merged_and_delet
     assert in_file(box, name) == [("TDE-EN002", place, 1)] and packs(box, opening) == {"b": 1} and box.session.item("a").state == "removed"
     undo_last(box)
     assert len(in_file(box, name)) == 2 and packs(box, opening) == {"a": 1, "b": 1}
+
+
+@pytest.mark.parametrize("then", ["", "another one took its old name", "renamed after the merge"])
+def test_a_card_can_be_taken_out_if_its_collection_was_renamed_before_the_merge(box, monkeypatch, then):
+    monkeypatch.setattr("src.core.changelog_manager.changelog_manager", box.operations.changelog)
+    opening = box.running_box()
+    box.desk.scan(tde("a", 1))
+    box.store.rename_collection("main.json", "mine.json")
+    if then.startswith("another"):  # an equal card, which is not the scanned one
+        box.store.save_collection(Collection(name="main", cards=box.store.load_collection("mine.json").cards), "main.json")
+        merged(box, "wrong.json")
+        box.store.save_collection(Collection(name="mine", cards=box.store.load_collection("mine.json").cards), "main.json")
+    if then.startswith("renamed"):
+        moved = {}
+        box.store.save_collection(CollectionMerger.merge(Collection(name="none"), box.store.load_collection("mine.json"), name="all", moved=({}, moved)), "all.json")
+        merges = CollectionMerges(box.store)
+        merge_id = merges.add("all.json", {"mine.json": moved})
+        box.store.rename_collection("mine.json", "later.json")
+        merges.delete_sources(merge_id)
+    else:
+        merged(box, name="mine.json")
+    box.filer.take_out("a", box.session.item("a").revision)
+    assert in_file(box, "all.json") == [] and packs(box, opening) == {}
+    if then.startswith("another"):
+        assert in_file(box, "wrong.json") == in_file(box, "main.json") == [("TDE-EN001", None, 1)]
 
 
 def test_a_card_scanned_after_the_merge_is_not_looked_for_in_the_merged_one(box):
