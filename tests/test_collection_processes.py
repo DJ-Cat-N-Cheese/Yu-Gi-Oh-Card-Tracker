@@ -6,6 +6,7 @@ import os
 import shutil
 import threading
 import time
+import types
 import zipfile
 
 import pytest
@@ -123,7 +124,9 @@ def test_a_drive_that_refuses_locks_saves_and_backs_up_at_once(store, tmp_path, 
     for folder in ("operations", "imports", "ledger"):  # purchases are in use
         (tmp_path / folder).mkdir()
     _refusing(monkeypatch, number)
-    monkeypatch.setattr(time, "sleep", lambda _s: pytest.fail("waited for a lock that nobody holds"))
+    # Only the pauses of the locks count: ``git`` is asked for the version, and waiting for its answer sleeps too.
+    clock = types.SimpleNamespace(monotonic=time.monotonic, sleep=lambda _s: pytest.fail("waited for a lock that nobody holds"))
+    monkeypatch.setattr(process_lock, "time", clock)
     store.update_collection("main.json", lambda c: c.storage_definitions.append(StorageDefinition(name="Box")) or True)
     assert len(store.load_collection("main.json").storage_definitions) == 1
     out = tmp_path / "out" / "b.zip"

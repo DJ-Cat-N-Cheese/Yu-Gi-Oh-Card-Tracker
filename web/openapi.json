@@ -21119,11 +21119,13 @@
           "scope": {
             "type": "string",
             "enum": [
+              "suggest",
               "read",
               "write",
               "admin"
             ],
-            "title": "Scope"
+            "title": "Scope",
+            "description": "suggest: read decks and cards, send suggestions, nothing else"
           },
           "expires_in_days": {
             "anyOf": [
@@ -28618,13 +28620,47 @@
             ],
             "title": "Reason",
             "description": "Why it cannot be undone"
+          },
+          "at": {
+            "type": "number",
+            "title": "At",
+            "description": "Unix time"
+          },
+          "by": {
+            "type": "string",
+            "title": "By",
+            "description": "Name of the user or of the API key; empty: not known",
+            "default": ""
+          },
+          "by_key": {
+            "type": "boolean",
+            "title": "By Key",
+            "default": false
+          },
+          "source": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Source",
+            "description": "As in the history, such as `ui` or `mcp`"
+          },
+          "before": {
+            "$ref": "#/components/schemas/DeckContent",
+            "description": "The cards before it"
           }
         },
         "type": "object",
         "required": [
           "undo_id",
           "summary",
-          "reason"
+          "reason",
+          "at",
+          "before"
         ],
         "title": "DeckLastChange"
       },
@@ -29509,6 +29545,18 @@
           },
           "deck": {
             "$ref": "#/components/schemas/DeckPage"
+          },
+          "undo_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Undo Id",
+            "description": "After an undo that changed the deck: `operation_id` for `POST /undo`, which applies it again"
           }
         },
         "type": "object",

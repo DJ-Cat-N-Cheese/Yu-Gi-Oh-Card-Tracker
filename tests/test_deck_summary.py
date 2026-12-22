@@ -256,8 +256,8 @@ def test_an_unknown_price_is_unknown_and_nothing_missing_costs_nothing():
 @pytest.mark.parametrize("deck, text", [
     (Deck(), ""),
     (Deck(main=[7] * 6 + [1], extra=[6], side=[1]), "Mostly Fiend monsters, 6 of 7."),
-    (Deck(main=[2, 2, 7]), "No archetype has more than 3 cards. No Extra Deck and no Side Deck."),
-    (Deck(main=[7, 1, 3], extra=[5, 5, 5, 6, 6]), "No archetype has more than 3 cards. 3 of 5 Extra Deck cards are Link monsters."),
+    (Deck(main=[2, 2, 7]), ""),  # what stands beside it anyway is not said again
+    (Deck(main=[7, 1, 3], extra=[5, 5, 5, 6, 6]), "3 of 5 Extra Deck cards are Link monsters."),
 ])
 def test_the_automatic_text_only_counts(deck, text):
     assert summarize(deck)["automatic_text"] == text

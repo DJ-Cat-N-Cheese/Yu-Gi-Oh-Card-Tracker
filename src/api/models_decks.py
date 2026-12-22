@@ -175,6 +175,11 @@ class DeckLastChange(BaseModel):
     undo_id: str = Field(..., description="`operation_id` for `POST /undo`")
     summary: str
     reason: Optional[str] = Field(..., description="Why it cannot be undone")
+    at: float = Field(..., description="Unix time")
+    by: str = Field("", description="Name of the user or of the API key; empty: not known")
+    by_key: bool = False
+    source: Optional[str] = Field(None, description="As in the history, such as `ui` or `mcp`")
+    before: DeckContent = Field(..., description="The cards before it")
 
 
 class DeckPage(DeckDetail):
@@ -321,6 +326,7 @@ class SuggestionApplyRequest(BaseModel):
 
 class DeckSuggestionDone(DeckSuggestionList):
     deck: DeckPage
+    undo_id: Optional[str] = Field(None, description="After an undo that changed the deck: `operation_id` for `POST /undo`, which applies it again")
 
 
 class DeckProposalInput(DeckContent):

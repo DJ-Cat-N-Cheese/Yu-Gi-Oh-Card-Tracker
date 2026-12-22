@@ -158,7 +158,8 @@ finds the change to undo. Entries written before that have none; they are undone
 `data/decks/.undo/` (the newest 3,000 are kept, the backup contains them). It holds the parts of the action with what was there
 before and after. Its id starts with `deck-` and contains the correlation id, so its event in the history has the same undo.
 
-- Undo is a change like any other, made with the same functions. It takes back every part or none.
+- Undo is a change like any other, made with the same functions, and can be undone itself: the first change stands again ("Done again").
+  It takes back every part or none. A record also keeps who made the change, from where (`by`).
 - Files, notes, tags, stars and styles come back exactly. If other cards of the deck changed since, only the cards of this action
   are taken back. Everything else must be as the action left it; if not, the answer says what changed.
 - Later names of decks and folders are followed.

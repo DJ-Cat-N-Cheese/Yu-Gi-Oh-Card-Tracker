@@ -76,12 +76,17 @@ class Suggestion(BaseModel):
     before: Optional[Dict[Section, List[int]]] = None  # the deck, before it was applied
     after_revision: Optional[str] = None
     undo_id: Optional[str] = None  # what ``deck_undo`` takes the change of the deck back with
+    again: Optional[Dict[str, Any]] = None  # what it had while it was applied, in case the undo is taken back
     unfinished: Optional[Unfinished] = None
     together: List[str] = []  # open suggestions that were made for the same deck and still fit it afterwards
 
 
 class DeckChangedSince(ValueError):
     """The deck is not the one the suggestion, or its Undo, was meant for."""
+
+
+class AlreadyDecided(DeckChangedSince):
+    """Somebody was faster. Trying again cannot help."""
 
 
 class TooMany(ValueError):
@@ -161,12 +166,14 @@ def _check(deck: Deck, changes: Sequence[DeckChange], catalog: Catalog) -> None:
         raise ValueError("This changes nothing")
 
 
-def _reopen(suggestions: List[Suggestion], one: Suggestion, deck: Deck) -> None:
+def _reopen(suggestions: List[Suggestion], one: Suggestion, deck: Deck, library: DeckLibraryService) -> None:
     """The deck does not have it any more. If it has other new cards, the suggestion was made for an older deck."""
     now, same, one.unfinished = deck._revision or "", _sections(deck) == one.before, None
     for other in suggestions:
         if same and other.id in one.together and other.state == "open" and other.revision == one.after_revision:
             other.revision = now
+    if one.undo_id and not library.undo.stands(one.undo_id):  # else the undo was cut off before it was written down
+        one.again = one.model_dump(include={"undo_id", "event", "decided_at", "before", "together"})
     one.state, one.decided_at, one.event, one.before, one.after_revision, one.undo_id, one.together = "open", None, None, None, None, None, []
     one.revision = now if same else ""
 
@@ -179,6 +186,11 @@ def _taken_back(library: DeckLibraryService, suggestions: List[Suggestion]) -> L
     return [one for one in suggestions if one.state == "applied" and one.undo_id in undone]
 
 
+def _applied_again(library: DeckLibraryService, suggestions: List[Suggestion]) -> List[Suggestion]:
+    """Those whose undo was taken back: the deck has their change again."""
+    return [one for one in suggestions if one.state == "open" and one.again and library.undo.stands(one.again["undo_id"])]
+
+
 class DeckSuggestions:
     def __init__(self, library: DeckLibraryService):
         self.library = library
@@ -189,7 +201,7 @@ class DeckSuggestions:
             raise FileNotFoundError("Deck not found")
         details = self.library._load_metadata()["decks"].get(_deck_key(folder, filename)) or {}
         deck, suggestions = self.library.persistence.load_deck(filename, folder), stored(details)
-        if any(one.unfinished for one in suggestions) or _taken_back(self.library, suggestions):
+        if any(one.unfinished for one in suggestions) or _taken_back(self.library, suggestions) or _applied_again(self.library, suggestions):
             self._after_a_stop(folder, filename, deck, suggestions)
         return folder, filename, deck, suggestions
 
@@ -254,27 +266,28 @@ class DeckSuggestions:
 
     def dismiss(self, folder: str, filename: str, suggestion_id: str) -> None:
         with self._deciding(folder, filename, suggestion_id, "open") as (folder, filename, _, suggestions, one, event):
-            one.state, one.decided_at, one.event = "dismissed", time.time(), event
+            one.state, one.decided_at, one.event, one.again = "dismissed", time.time(), event, None
             self._save(folder, filename, suggestions)
             self._record(folder, filename, "update", "Dismissed a suggestion for", [one], decided=True)
 
-    def undo(self, folder: str, filename: str, suggestion_id: str) -> None:
-        """Take a decision back: the suggestion is open again, and the deck as it was before."""
+    def undo(self, folder: str, filename: str, suggestion_id: str) -> Optional[str]:
+        """Take a decision back: the suggestion is open again, and the deck as it was before. With what the change of
+        the deck can be undone itself, if there was one."""
         with self._deciding(folder, filename, suggestion_id, "applied", "dismissed") as (folder, filename, deck, suggestions, one, event):
             problem = undo_problem(deck, one)
             if problem:
                 raise DeckChangedSince(problem)
             if one.state == "applied":
                 now = _sections(deck)
-                self._change_deck(folder, filename, deck, suggestions, one, Unfinished(
+                return self._change_deck(folder, filename, deck, suggestions, one, Unfinished(
                     to="open", cards=one.before or now, before=now, revision=deck._revision or "", at=time.time(), event=event))
-                return
             undone = one.event
             one.state, one.decided_at, one.event = "open", None, None
             self._save(folder, filename, suggestions)
             self._record(folder, filename, "undo", "Brought back a suggestion for", [one], undone=undone)
+            return None
 
-    def _change_deck(self, folder: str, filename: str, deck: Deck, suggestions: List[Suggestion], one: Suggestion, step: Unfinished) -> None:
+    def _change_deck(self, folder: str, filename: str, deck: Deck, suggestions: List[Suggestion], one: Suggestion, step: Unfinished) -> Optional[str]:
         """The deck and its suggestions are two files. What is about to happen is written down first, so after a stop
         at any point the cards of the deck say whether it did (:meth:`_finish`)."""
         one.unfinished = step
@@ -283,10 +296,10 @@ class DeckSuggestions:
         told = False
         try:
             if step.to == "open" and one.undo_id and self.library.undo.has(one.undo_id):
-                self.library.undo.undo(one.undo_id)
+                operation = self.library.undo.undo(one.undo_id)
                 deck, told = self.library.persistence.load_deck(filename, folder), True
             else:
-                with self.library.undo.operation(f"{'Applied' if step.to == 'applied' else 'Took back'} a suggestion for {filename[:-4]}"):
+                with self.library.undo.operation(f"{'Applied' if step.to == 'applied' else 'Took back'} a suggestion for {filename[:-4]}") as operation:
                     self.library.save_cards(deck, filename, folder, expected=[step.revision])
         except BaseException as exc:
             one.unfinished = None
@@ -297,6 +310,7 @@ class DeckSuggestions:
             raise
         self._finish(folder, filename, deck, suggestions, one, step, told=told)
         self._save_later(folder, filename, suggestions)
+        return operation.id
 
     def _finish(self, folder: str, filename: str, deck: Deck, suggestions: List[Suggestion], one: Suggestion, step: Unfinished,
                 *, told: bool = False) -> None:
@@ -304,13 +318,13 @@ class DeckSuggestions:
         one.unfinished = None
         if step.to == "open":
             undone = one.event
-            _reopen(suggestions, one, deck)
+            _reopen(suggestions, one, deck, self.library)
             if not told:
                 self._record(folder, filename, "undo", "Undone: a suggestion was applied to", [one], undone=undone, event=step.event)
             return
         # The others were made together with it. That this one was applied does not make them old.
         together = [other for other in suggestions if other.state == "open" and other is not one and other.revision == one.revision == step.revision]
-        one.state, one.decided_at, one.event = "applied", step.at, step.event
+        one.state, one.decided_at, one.event, one.again = "applied", step.at, step.event, None
         one.before, one.after_revision, one.together = step.before, deck._revision or "", [other.id for other in together]
         key = _deck_key(folder, filename)
         one.undo_id = next((change.id for change in reversed(self.library.undo.of_event(step.event)) if not change.undoes
@@ -330,7 +344,15 @@ class DeckSuggestions:
     def _after_a_stop(self, folder: str, filename: str, deck: Deck, suggestions: List[Suggestion]) -> None:
         """Finish or drop what was cut off between the two files, and follow an undo that was made for the deck itself."""
         for one in _taken_back(self.library, suggestions):
-            _reopen(suggestions, one, deck)
+            _reopen(suggestions, one, deck, self.library)
+        for one in _applied_again(self.library, suggestions):
+            for other in suggestions:
+                if other.id in one.again["together"] and other.state == "open" and other.revision == one.revision:
+                    other.revision = deck._revision or ""
+            one.state, one.after_revision = "applied", deck._revision or ""
+            for name, value in one.again.items():
+                setattr(one, name, value)
+            one.again = None
         for one in [one for one in suggestions if one.unfinished]:
             step, key = one.unfinished, _deck_key(folder, filename)
             if _sections(deck) != step.cards:
@@ -348,7 +370,7 @@ class DeckSuggestions:
         """At the start of the app, before anybody changes one of the decks, and after an undo."""
         with self.library._names_locked():
             for key, details in list(self.library._load_metadata()["decks"].items()):
-                if any(row.get("unfinished") or row.get("undo_id") for row in _suggestion_rows(details)):
+                if any(row.get("unfinished") or row.get("undo_id") or row.get("again") for row in _suggestion_rows(details)):
                     folder, _, filename = key.rpartition("/")
                     try:
                         self._load(folder or "main", filename)
@@ -364,7 +386,7 @@ class DeckSuggestions:
             if one is None:
                 raise FileNotFoundError("This suggestion is not there any more")
             if one.state not in states:
-                raise DeckChangedSince({"applied": "This suggestion was applied already", "dismissed": "This suggestion was dismissed",
+                raise AlreadyDecided({"applied": "This suggestion was applied already", "dismissed": "This suggestion was dismissed",
                                         "open": "This suggestion is open; there is nothing to undo"}[one.state])
             with audit.batch() as event:
                 yield folder, filename, deck, suggestions, one, event

@@ -201,3 +201,54 @@ def test_only_the_newest_are_kept_and_many_stay_fast(web, env, monkeypatch):  # 
     undo_id = web("PATCH", "/decks/Tide.ydk/metadata", {"notes": "x"}, folder="Cup")["undo_id"]
     assert len(os.listdir(folder)) == 100
     web("POST", "/undo", {"operation_id": undo_id})
+
+
+def look(env):  # noqa: F811
+    """``state``, where a folder that never had a look and one with the usual look are the same."""
+    files, details, styles = state(env)
+    return files, details, {path: style or {"color": "", "icon": "folder", "description": ""} for path, style in styles.items()}
+
+
+@pytest.mark.parametrize("change", CHANGES)
+def test_an_undo_can_be_undone_and_that_again(web, env, change):  # noqa: F811
+    before = look(env)
+    method, path, body, params = CHANGES[change]
+    first = web(method, path, body, None, **params)["undo_id"]
+    changed = look(env)
+    undo = web("POST", "/undo", {"operation_id": first})["operation_id"]
+    assert look(env) == before
+    first_event, undo_event = (next(one for one in web("GET", "/history/events", kind="decks")["events"] if one["id"] in name) for name in (first, undo))
+    detail = web("GET", f"/history/events/{undo_event['id']}")["undo"]
+    assert (detail["possible"], detail["operation_id"], detail["reason"]) == (True, undo, "") and first_event["undone"]
+
+    again = web("POST", "/undo", {"operation_id": undo})["operation_id"]
+    assert look(env) == changed
+    rows = {one["id"]: one for one in web("GET", "/history/events", kind="decks")["events"]}
+    assert (rows[first_event["id"]]["undone"], rows[undo_event["id"]]["undone"]) == (False, True)
+    assert next(iter(rows.values()))["summary"].startswith("Done again: ")
+    web("POST", "/undo", {"operation_id": undo}, 409)
+
+    web("POST", "/undo", {"operation_id": again})
+    assert look(env) == before
+    rows = {one["id"]: one for one in web("GET", "/history/events", kind="decks")["events"]}
+    assert rows[first_event["id"]]["undone"] and len(rows) >= 4
+
+
+def test_the_last_change_says_who_made_it_when_and_what_was_there(web, env):  # noqa: F811
+    started = time.time()
+    web("PUT", "/decks/Tide.ydk", {"main": MAIN + [3], "extra": [], "side": [2]}, folder="Cup")
+    last = web("GET", "/decks/Tide.ydk", folder="Cup")["last_change"]
+    assert last["before"] == {"main": MAIN, "extra": [], "side": [2]} and started - 1 <= last["at"] <= time.time() + 1
+    assert last["by"] and last["source"] and last["by_key"] is (last["source"] == "api" and last["by_key"])
+
+
+@pytest.mark.parametrize("old, new, now, back", [
+    ([2, 3, 3], [2, 3], [2, 2, 3], [2, 2, 3, 3]),       # to its other copies
+    ([1, 2, 3], [1, 3], [1, 1, 3], [1, 1, 2, 3]),       # behind the one it lay behind
+    ([2, 3], [3], [3, 4], [2, 3, 4]),                   # at the front
+    ([1, 2, 3], [1], [1, 4], [1, 2, 3, 4]),             # several, in their order
+    ([1, 2], [1], [4], [4, 2]),                         # its neighbour is gone
+])
+def test_a_card_comes_back_to_its_place(old, new, now, back):
+    text = lambda main: "\n".join(["#main", *map(str, main), "#extra", "!side", ""])
+    assert deck_undo.cards_back(text(now), text(old), text(new))["main"] == back

@@ -182,3 +182,16 @@ def test_free_copies(client, env):
     assert copies(limit=1) == {1: (3, 2, 1)} and copies(limit=1, offset=1) == {2: (1, 2, 0)}
     assert client.get("/api/v1/deck-copies", params={"collection": "main.json", "deck": "Gone"}).status_code == 404
     assert client.get("/api/v1/deck-copies", params={"collection": "none.json"}).status_code == 404
+
+
+def test_a_deck_that_was_made_of_it_comes_back_when_the_undo_is_undone(client):
+    one = propose(client)
+    decide(client, one, "apply")
+    event = client.get("/api/v1/history/events").json()["events"][0]["id"]
+    way = client.get(f"/api/v1/history/events/{event}").json()["undo"]["operation_id"]
+    undone = client.post("/api/v1/undo", json={"operation_id": way}).json()["operation_id"]
+    assert client.get(PROPOSALS).json()["proposals"][0]["state"] == "open" and names(client) == []
+    assert client.post("/api/v1/undo", json={"operation_id": undone}).status_code == 200
+    [row] = client.get(PROPOSALS).json()["proposals"]
+    assert (row["state"], row["deck"]) == ("applied", {"folder": "main", "filename": "Wave.ydk"}) and names(client) == ["main/Wave"]
+    assert decide(client, one, "undo")["proposals"][0]["state"] == "open" and names(client) == []
