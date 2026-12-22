@@ -700,6 +700,7 @@ test("a lost answer is asked for again and saves only once; another device sees 
 test("the list says when it cannot be loaded", async ({ page }) => {
   await signIn(page);
   let fails = true;
+  await page.routeWebSocket("**/api/v1/live", () => undefined); // with news of another test the list would load by itself, before the press
   await page.route("**/api/v1/money/entries?*", (route) => (fails ? route.fulfill({ status: 500, json: { detail: "The server failed.", code: "internal" } }) : route.continue()));
   await page.goto("/money/purchases");
   await expect(page.getByRole("heading", { name: "Purchases and sales could not be loaded" })).toBeVisible();

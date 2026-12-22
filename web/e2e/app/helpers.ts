@@ -125,12 +125,19 @@ export async function expectNoSidewaysScroll(page: Page): Promise<void> {
 export async function expectAccessible(page: Page, part = "html"): Promise<void> {
   // What fades in has not its contrast yet.
   await page.waitForFunction(() => document.getAnimations().every((one) => one.playState !== "running" || one.effect?.getComputedTiming().endTime === Infinity));
+  // Neither has what begins to fade in only now, e.g. the words at the mouse 400 ms after a press. For the check it is there at once.
+  await page.evaluate(() => {
+    const atOnce = new CSSStyleSheet();
+    atOnce.replaceSync("*, ::before, ::after { transition-duration: 0s !important; }");
+    document.adoptedStyleSheets.push(atOnce);
+  });
   // The page object is the same; only the declared type of @axe-core/playwright is behind @playwright/test.
   const axe = new AxeBuilder({ page: page as unknown as ConstructorParameters<typeof AxeBuilder>[0]["page"] }).include(part)
     // Two invisible elements of the library at the ends of an open window. They pass the focus on at once; in Safari
     // they need a role and have no name.
     .exclude("[data-base-ui-focus-guard]");
   const { violations } = await axe.analyze();
+  await page.evaluate(() => void document.adoptedStyleSheets.pop());
   expect(violations.map(({ id, nodes }) => `${id}: ${nodes.map((node) => node.html.slice(0, 160)).join(" | ")}`)).toEqual([]);
 }
 
