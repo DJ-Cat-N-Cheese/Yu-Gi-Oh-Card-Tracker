@@ -108,3 +108,30 @@ New: a price that can be read in two ways is left open and asked, in the file an
 | 19 Recognition over recall | own picture beside catalog pictures, also for ready cards; artworks as pictures | Er, Es |
 | 20 Wayfinding | `/scan`, `/scan/session`, `/review?card=` | Es, Er |
 | 21 Scent | "Review 7", "12 more", "Look at 4 cards and save" | Er |
+
+## Sealed products and openings
+Written before building. The older pages know sealed products only as a type of storage (`src/ui/storage.py`); everything else here is the service (`routes_sealed`, `routes_openings`) and the approved screens sealed, openstart, open, scanopen, scanone, scanbulk, suggest, twolist, twoask, finish, early. Status: planned, built, or why not.
+
+| Function | Route | Page | Status |
+|---|---|---|---|
+| Storage type "Sealed Product" with its set and picture | `GET /sealed/old-storages`, `POST .../convert` | Sealed: offered once, one storage at a time, with Undo; nothing is converted unasked | planned |
+| List of products: closed, on the way, being opened, opened, sold, gone; value, paid, difference | `GET /sealed/products`, `GET /openings` | Sealed, tabs with numbers; unknown cost and price are named, never 0 | planned |
+| Add, change, delete a product | `POST`, `PUT`, `DELETE /sealed/products` | dialog; what the catalog does not know is asked once | planned |
+| Add copies with day, price, language, seller | `POST /sealed/products/{id}/stock` | with the new product, and "More copies" | planned |
+| Contents of a deck: proposal, list, ticking off | `GET .../contents-proposal`, `POST /openings/{id}/contents` | product: contents; opening: tick off | planned |
+| Unpack a case into boxes | `POST .../unpack` | "Unpack" instead of "Open it" | planned |
+| Price, its sources and history | `price`, `GET /prices/history` | product: figure, sources, chart | planned |
+| Open one copy; packs, cards per pack, name; which purchase | `POST /openings`, `PATCH /openings/{id}` | dialog: Open and scan, or scan later | planned |
+| The product scanned into is remembered on every device | `GET`, `PUT /openings/scan-target` | Scan: product and pack, Change | planned |
+| Packs left, cards of the pack in progress, a pack that ends early | `packs`, `PUT /openings/{id}/packs/{n}` | opening and Scan: pack with its places, "Pack ends here" | planned |
+| Scanned cards go to product and pack by themselves, each once | `scan_into_opening`, from the scan session | Scan: each row names product and pack | planned |
+| Two products fit, or none is certain | `needs_choice` | asked, in Scan and Review; the card is not saved before | planned |
+| A card nobody has recognised keeps its place in the pack | `hold`, `drop` | opening: "in Review" at that place | planned |
+| The product is still marked closed | `closed_products` | "Did you open it?", once for a session | planned |
+| Not from a product, another product, another pack, several at once | `POST /openings/cards/move`, `/release` | chip of the row; opening: several | planned |
+| Wrong printing or value, scanned twice | `PATCH /openings/cards/{id}`, `/take-out` | Look and change; Remove | planned |
+| Take packs out, put them back | `POST .../packs/take-out`, `/put-back` | opening, menu | planned |
+| Worth it so far, best cards, pack by pack, how the cost is shared | `result`, `pulls`, `cost` | opening | planned |
+| Finish; what became of the other packs; missing cards | `POST .../finish` | Finish: kept, not scanned, sold, given away; one answer for all packs, because the service takes one | planned |
+| Open again; it was not opened after all; prices once more | `/reopen`, `DELETE`, `/prices` | opening, menu | planned |
+| Undo of all of these | `operation_id`, `POST /undo` | message and History | planned |
