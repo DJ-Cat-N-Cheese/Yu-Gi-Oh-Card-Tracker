@@ -8,10 +8,10 @@ import type { components } from "../api/schema";
 import { messageOf } from "../api/errors";
 import { cardAddress, cardPicture } from "../data/addresses";
 import { type CopyTraits, groupOf, traitsOf } from "../data/library";
-import { useLibrary } from "../data/catalog";
 import { useChange } from "../data/change";
+import { takeChange, useCollectionChange } from "../data/collectionChange";
 import { dayNumber, dayOf, type PriceValue, today } from "../data/money";
-import { usePreferences } from "../data/preferences";
+import { useOpenLibrary } from "../data/openCollection";
 import { evaluate, rowPrice, sortBy, type View } from "../data/query/evaluate";
 import { EMPTY_FILTER } from "../data/query/filter";
 import { Button, ButtonLink, IconButton } from "../ui/Button";
@@ -82,7 +82,10 @@ function Saving() {
   const create = useChange({
     send: (body: { name: string }, once) => take(api.POST("/api/v1/collections", { body, headers: once })),
     refreshes: ["collections"],
-    onSaved: (_, { name: made }) => say(`${made} created`),
+    onSaved: (_, { name: made }) => {
+      say(`${made} created`);
+      setName("");
+    },
   });
   return (
     <Section title="A change that can fail">
@@ -346,13 +349,12 @@ function LongLists() {
 
 /** The real way from the server to the list: catalog, prices and collection joined, sorted and drawn. */
 function LibraryWall() {
-  const file = usePreferences()?.collection ?? undefined;
-  const { library, error, pricesError } = useLibrary(file);
+  const { library, error, pricesError, open: { file: filename = null } } = useOpenLibrary();
   const [view, setView] = useState<View>("cards");
   const result = useMemo(() => library && evaluate(library, { filter: EMPTY_FILTER, sort: sortBy("name"), view }), [library, view]);
-  const add = useChange({
-    send: (body: Schemas["CardAddRequest"], once) => take(api.POST("/api/v1/collections/{filename}/cards", { params: { path: { filename: file! } }, headers: once, body })),
-    refreshes: ["collections"],
+  const add = useCollectionChange({
+    send: (body: Schemas["CardAddRequest"], once) =>
+      takeChange(take(api.POST("/api/v1/collections/{filename}/cards", { params: { path: { filename: filename! }, query: { response: "summary" } }, headers: once, body }))),
   });
   if (error) return <Note kind="bad">{messageOf(error)}</Note>;
   if (!library || !result) return <Loading lines={6} label="Loading the cards" />;

@@ -130,6 +130,18 @@ def test_a_stack_that_differs_from_what_was_seen_is_not_changed(app, method, pat
     assert app.pm.collection_revision("Main.json") == before
 
 
+def test_a_batch_is_compared_with_the_state_before_it(app):
+    seen = {**ENTRY, "expected_quantity": 2}
+    batch = lambda *steps, **more: _send(app, "POST", "/batch", {"operations": steps}, response="summary", **more)  # noqa: E731
+    error = batch({"op": "add", **ENTRY, "quantity": 1},
+                  {"op": "move", "entry": {**ENTRY, "expected_quantity": 9}, "to_storage": "Box"}, status=409).json()
+    assert error["current"]["quantity"] == 2 and "Operation 1 (move)" in error["detail"]
+    # Two steps on one stack, both with what the page showed.
+    done = batch({"op": "add", **seen, "quantity": 1}, {"op": "move", "entry": seen, "to_storage": "Box", "quantity": 2},
+                 status=200).json()
+    assert sorted(stack["quantity"] for stack in done["changed"]) == [1, 2]
+
+
 def test_a_stack_that_is_gone_says_so(app):
     _change(app, "PATCH", "/entries", {"entry": ENTRY, "changes": {"quantity": 0}})
     error = _send(app, "PATCH", "/cards/1", {**ENTRY, "quantity": 5, "expected_quantity": 2}, status=409).json()

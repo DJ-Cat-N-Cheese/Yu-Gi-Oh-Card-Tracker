@@ -130,7 +130,7 @@ the deck as it is now in `current`.
 
 **What you saw (`expected_quantity`).** Changing one stack does not need the revision of the whole collection. Give the
 stack's `expected_quantity`; if it has another number of copies now, nothing is changed and the answer is 409 with
-`code: stack_changed` and the stack in `current` (missing: it is gone). Leave it out when you add copies.
+`code: stack_changed` and the stack in `current` (missing: it is gone). In a batch it means the state before the batch. Leave it out when you add copies.
 
 **Short answers (`?response=summary`).** Changes to a collection answer with the whole collection. With this parameter
 they answer only with the change: `{file, previous_revision, revision, complete, changed, removed, name, storages,
@@ -140,7 +140,7 @@ correlation_id}`. `complete: false` means that too much changed to list it; load
 every change). If the connection breaks before the answer, send the same request with the same key: it is made once, and
 you get the first answer with the header `Idempotency-Replayed: true`. Keys count per user or API key, for 24 hours, also
 after a restart. Every answer with this header, `true` or `false`, is the result for the key; one without it (401, 413,
-429 ...) was refused before and says nothing about an earlier try, so keep the key. A refused change (4xx) frees its
+429 ...) was refused before and says nothing about an earlier try, so keep the key. `If-Match` may be a newer one. A refused change (4xx, 502, 503) frees its
 key. The whole body counts, whatever its size, but not the boundary of a form. Special answers:
 
 | Status, `code` | Meaning |

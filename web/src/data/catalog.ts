@@ -18,28 +18,28 @@ export const manifestQuery = queryOptions({
 
 const cardsQuery = (version: string) =>
   queryOptions({
-    queryKey: ["app", "cards", version],
+    queryKey: ["content", "cards", version],
     queryFn: ({ signal }) => take(api.GET("/api/v1/app/catalog/{version}/cards", { params: { path: { version } }, signal })),
     ...FOREVER,
   });
 
 const printingsQuery = (version: string) =>
   queryOptions({
-    queryKey: ["app", "printings", version],
+    queryKey: ["content", "printings", version],
     queryFn: ({ signal }) => take(api.GET("/api/v1/app/catalog/{version}/printings", { params: { path: { version } }, signal })),
     ...FOREVER,
   });
 
 const pricesQuery = (version: string) =>
   queryOptions({
-    queryKey: ["app", "prices", version],
+    queryKey: ["content", "prices", version],
     queryFn: ({ signal }) => take(api.GET("/api/v1/app/prices/{version}", { params: { path: { version } }, signal })),
     ...FOREVER,
   });
 
 const vocabularyQuery = (version: string) =>
   queryOptions({
-    queryKey: ["app", "vocabulary", version],
+    queryKey: ["content", "vocabulary", version],
     queryFn: ({ signal }) => take(api.GET("/api/v1/app/vocabulary", { signal })),
     ...FOREVER,
   });
@@ -47,7 +47,7 @@ const vocabularyQuery = (version: string) =>
 /** Card texts of one language, in the order of the cards. Load it when the first text is shown, not before. */
 export const textsQuery = (version: string, language = "en") =>
   queryOptions({
-    queryKey: ["app", "texts", version, language],
+    queryKey: ["content", "texts", version, language],
     queryFn: ({ signal }) =>
       take(api.GET("/api/v1/app/catalog/{version}/texts", { params: { path: { version }, query: { language } }, signal })),
     ...FOREVER,

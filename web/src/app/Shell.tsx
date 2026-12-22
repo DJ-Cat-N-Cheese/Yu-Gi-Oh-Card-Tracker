@@ -2,10 +2,12 @@ import { lazy, Suspense, useEffect, useRef, useState } from "react";
 import { Link, Outlet, ScrollRestoration, useLocation } from "react-router";
 
 import { useQueryClient } from "@tanstack/react-query";
+import { useLiveChannel } from "../data/live";
 import { useSession, useSignOut } from "../data/session";
 import { Icon } from "../ui/Icon";
 import { Logo } from "../ui/Logo";
 import { loadOverlays, useOverlays } from "../ui/overlays/load";
+import { CollectionChooser } from "./CollectionChooser";
 import { HistoryWarning } from "./HistoryWarning";
 import { whenQuiet } from "./idle";
 import { AREAS, DOCUMENTATION_URL, type Here, isAt, MORE, whereIs } from "./nav";
@@ -22,6 +24,7 @@ export function Shell() {
   const here = whereIs(pathname);
   useFocusOnNewPage(pathname);
   useLoadAhead();
+  useLiveChannel(useQueryClient());
   const { module: parts } = useOverlays(false);
   return (
     <div className="shell">
@@ -118,6 +121,7 @@ function TopBar({ here }: { here: Here }) {
       <span className="top-title">{here.area?.label ?? "OpenYuGi"}</span>
       <QuickSearch look="field" />
       <QuickSearch look="icon" />
+      <CollectionChooser />
     </header>
   );
 }

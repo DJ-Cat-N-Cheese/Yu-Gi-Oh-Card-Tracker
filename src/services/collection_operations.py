@@ -125,8 +125,10 @@ def _find_entry(collection: Collection, ref: EntryRef) -> Tuple[CollectionCard, 
     raise OperationError("Matching card entry not found", status=404)
 
 
-def _expect(collection: Collection, ref: EntryRef) -> None:
-    """Like ``find_entry``, but no copies are fine if none were expected."""
+def expect(collection: Collection, ref: EntryRef) -> None:
+    """Raise ``StackChangedError`` unless the stack has ``ref.expected_quantity`` copies; none are fine for 0."""
+    if ref.expected_quantity is None:
+        return
     try:
         find_entry(collection, ref)
     except StackChangedError:
@@ -281,11 +283,10 @@ def apply_quantity_change(
     """
     if quantity > 0:
         require_storage(collection, storage_location)
-    if expected_quantity is not None:
-        _expect(collection, EntryRef(
-            card_id=api_card.id, variant_id=variant_id or generate_variant_id(api_card.id, set_code, rarity, image_id),
-            condition=condition, language=language, first_edition=first_edition, storage_location=storage_location,
-            storage_position=storage_position, expected_quantity=expected_quantity))
+    expect(collection, EntryRef(
+        card_id=api_card.id, variant_id=variant_id or generate_variant_id(api_card.id, set_code, rarity, image_id),
+        condition=condition, language=language, first_edition=first_edition, storage_location=storage_location,
+        storage_position=storage_position, expected_quantity=expected_quantity))
     return _recorded(collection, api_card.id, lambda: CollectionEditor.apply_change(
         collection=collection, api_card=api_card, set_code=set_code, rarity=rarity, language=language,
         quantity=quantity, condition=condition, first_edition=first_edition, image_id=image_id,

@@ -1,15 +1,71 @@
 import { AxeBuilder } from "@axe-core/playwright";
-import { expect, type Page } from "@playwright/test";
+import { expect, type Page, test } from "@playwright/test";
+
+declare const process: { pid: number }; // no Node types are installed
+
+const WEB = { "X-OpenYuGi-Client": "web" };
 
 /** The account of the test server, see e2e/server.py. */
 export const ACCOUNT = { username: "admin", password: "fictional-password" };
 
+export async function signIn(page: Page): Promise<void> {
+  const answer = await page.request.post("/api/v1/session", { data: ACCOUNT, headers: WEB });
+  expect(answer.status()).toBe(200);
+}
+
 /** Sign in without the form, then open `address`. */
 export async function openSignedIn(page: Page, address: string): Promise<void> {
-  const answer = await page.request.post("/api/v1/session", { data: ACCOUNT, headers: { "X-OpenYuGi-Client": "web" } });
-  expect(answer.status()).toBe(200);
+  await signIn(page);
   await page.goto(address);
   await expect(page.locator("h1")).toBeVisible();
+}
+
+export interface TestCopy {
+  card_id: number;
+  set_code: string;
+  rarity: string;
+  quantity?: number;
+  condition?: string;
+  language?: string;
+  first_edition?: boolean;
+  storage_location?: string;
+  purchase_price?: number;
+}
+
+/**
+ * A collection and last choices for this test alone; all tests share one server. Call it before the page opens.
+ * Returns the file name.
+ */
+export async function ownCollection(page: Page, name: string, copies: TestCopy[] = [], storages: string[] = []): Promise<string> {
+  const file = await makeCollection(page, name, copies, storages);
+  await ownPreferences(page, { collection: file });
+  return file;
+}
+
+let made = 0;
+export async function makeCollection(page: Page, name: string, copies: TestCopy[] = [], storages: string[] = []): Promise<string> {
+  await signIn(page);
+  const own = `${name} ${test.info().project.name} ${process.pid} ${made++}`;
+  const path = `/collections/${encodeURIComponent(own)}.json`;
+  await change(page, "POST", "/collections", { name: own });
+  for (const storage of storages) await change(page, "POST", `${path}/storage`, { name: storage, type: "Binder" });
+  if (copies.length > 0) await change(page, "POST", `${path}/batch`, { operations: copies.map((copy) => ({ op: "add", quantity: 1, ...copy })) });
+  return `${own}.json`;
+}
+
+/** Something changes behind the back of the page: another device, the scanner, an agent. */
+export async function change(page: Page, method: string, path: string, data: unknown): Promise<void> {
+  const answer = await page.request.fetch(`/api/v1${path}`, { method, data, headers: WEB });
+  expect(answer.ok(), await answer.text()).toBe(true);
+}
+
+export async function ownPreferences(page: Page, start: Record<string, unknown>): Promise<void> {
+  const stored: Record<string, unknown> = { cards: {}, new_copies: {}, ...start };
+  await page.context().route("**/api/v1/preferences", async (route) => {
+    const changes = (route.request().method() === "PATCH" ? route.request().postDataJSON() : {}) as Record<string, unknown>;
+    for (const [key, value] of Object.entries(changes)) stored[key] = typeof value === "object" && value !== null ? { ...(stored[key] as object), ...value } : value;
+    await route.fulfill({ json: stored });
+  });
 }
 
 /** Nothing on the page may be wider than the window. */

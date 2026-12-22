@@ -1,7 +1,8 @@
 """Collection routes (``/api/v1/collections``): collections and their cards."""
 
+from contextlib import contextmanager
 from datetime import datetime, timezone
-from typing import Any, Callable, Dict, List, Optional
+from typing import Any, Callable, Dict, Iterator, List, Optional
 from urllib.parse import quote
 
 from fastapi import HTTPException, Query, Response, status
@@ -43,7 +44,9 @@ from src.api.models import (
 from src.core.changelog_manager import changelog_manager
 from src.core.models import ApiCard, Collection, CollectionCard
 from src.core.persistence import RevisionError
+from src.core.utils import generate_variant_id
 from src.services import collection_operations as ops
+from src.services import preferences
 from src.services.undo_service import log_records
 from src.services.ygo_api import ygo_service
 
@@ -335,6 +338,7 @@ async def rename_collection(filename: str, request: CollectionRenameRequest) -> 
     except ValueError as exc:
         raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(exc)) from exc
     if old_name != new_name:
+        await _io_bound(preferences.collection_renamed, old_name, new_name)
         state = await _io_bound(pm.load_ui_state)
         updates = {key: new_name for key in UI_STATE_COLLECTION_KEYS if state.get(key) == old_name}
         if updates:
@@ -401,13 +405,14 @@ async def batch_collection_operations(filename: str, request: BatchRequest) -> A
                                 detail=f"Cards not found in database: {', '.join(map(str, missing))}")
 
     def mutate(collection: Collection) -> ops.OperationResult:
+        # What the caller saw is the collection before the batch, not between two of its steps.
+        for index, op in enumerate(request.operations):
+            with _naming(index, op):
+                ops.expect(collection, _seen_stack(op))
         total = ops.OperationResult()
         for index, op in enumerate(request.operations):
-            try:
-                result = _apply_batch_op(collection, op, api_cards)
-            except ops.OperationError as exc:
-                exc.args = (f"Operation {index} ({op.op}): {exc}",)
-                raise
+            with _naming(index, op):
+                result = _apply_batch_op(collection, _without_expectation(op), api_cards)
             total.changed = total.changed or result.changed
             total.records.extend(result.records)
         return total
@@ -415,6 +420,31 @@ async def batch_collection_operations(filename: str, request: BatchRequest) -> A
     description = request.description or f"API batch ({len(request.operations)} operations)"
     collection = await _io_bound(_locked_apply, filename, mutate, description)
     return common.saved_summary() or BatchResponse(applied=len(request.operations), collection=collection)
+
+
+@contextmanager
+def _naming(index: int, op: Any) -> Iterator[None]:
+    try:
+        yield
+    except ops.OperationError as exc:
+        exc.args = (f"Operation {index} ({op.op}): {exc}",)
+        raise
+
+
+def _seen_stack(op: Any) -> ops.EntryRef:
+    if not isinstance(op, (BatchAdd, BatchSet)):
+        return _entry_ref(op.entry)
+    return ops.EntryRef(
+        card_id=op.card_id, variant_id=op.variant_id or generate_variant_id(op.card_id, op.set_code, op.rarity, op.image_id),
+        condition=op.condition, language=op.language, first_edition=op.first_edition,
+        storage_location=op.storage_location, storage_position=op.storage_position,
+        expected_quantity=op.expected_quantity)
+
+
+def _without_expectation(op: Any) -> Any:
+    if isinstance(op, (BatchAdd, BatchSet)):
+        return op.model_copy(update={"expected_quantity": None})
+    return op.model_copy(update={"entry": op.entry.model_copy(update={"expected_quantity": None})})
 
 
 def _apply_batch_op(collection: Collection, op: Any, api_cards: Dict[int, ApiCard]) -> ops.OperationResult:
@@ -425,7 +455,6 @@ def _apply_batch_op(collection: Collection, op: Any, api_cards: Dict[int, ApiCar
             condition=op.condition, first_edition=op.first_edition, storage_location=op.storage_location,
             storage_position=op.storage_position, image_id=op.image_id, variant_id=op.variant_id,
             purchase_price=op.purchase_price, market_value=op.market_value, purchase_date=op.purchase_date,
-            expected_quantity=op.expected_quantity,
         )
     if isinstance(op, BatchRemove):
         ref = _entry_ref(op.entry)
