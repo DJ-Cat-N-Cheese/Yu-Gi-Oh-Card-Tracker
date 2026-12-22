@@ -30,16 +30,21 @@ export const unlessDecided = <Output,>(answer: Promise<Output>): Promise<Output 
     return null;
   });
 
-/** Says what was decided about something of an assistant; Undo opens it again, also after the page was left. */
-export function sayDecided(client: QueryClient, text: string, bringBack: () => Promise<unknown>): void {
+/** Says what was decided about something of an assistant; Undo opens it again, Redo decides the same again, also after the page was left. */
+export function sayDecided(client: QueryClient, text: string, bringBack: () => Promise<unknown>, decide: () => Promise<unknown>): void {
+  const attempt = (send: () => Promise<unknown>, done: () => void, not: string) => {
+    const run = () => {
+      send()
+        .then(done, (error: unknown) => say(`${not}. ${messageOf(error)}`, { bad: true, action: { label: "Try again", run } }))
+        .finally(() => void refresh(client, ["decks"]));
+    };
+    return run;
+  };
+  const redo = attempt(decide, () => sayDecided(client, text, bringBack, decide), "Not done again");
+  const takeBack = attempt(bringBack, () => say(`Taken back: ${text}`, { action: { label: "Redo", run: redo } }), "Not undone");
   const undo = () => {
     forgetUndo(undo);
-    bringBack()
-      .then(
-        () => say(`Taken back: ${text}`, { brief: true }),
-        (error: unknown) => say(`Not undone. ${messageOf(error)}`, { bad: true, action: { label: "Try again", run: undo } }),
-      )
-      .finally(() => void refresh(client, ["decks"]));
+    takeBack();
   };
   setLastUndo(undo);
   say(text, { undo });

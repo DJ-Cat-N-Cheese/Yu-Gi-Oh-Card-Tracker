@@ -86,6 +86,11 @@ test("a proposed deck is looked at, created, and undone", async ({ page }) => {
   await page.getByRole("button", { name, exact: true }).click();
   await page.getByRole("dialog", { name }).getByRole("button", { name: "Dismiss" }).click();
   await expect(page.getByRole("button", { name, exact: true })).toHaveCount(0);
+  const toast = (text: string) => page.locator(".toast").filter({ hasText: text });
+  await toast(`${name} dismissed`).getByRole("button", { name: "Undo", exact: true }).click();
+  await expect(page.getByRole("button", { name, exact: true })).toBeVisible();
+  await toast(`Taken back: ${name} dismissed`).getByRole("button", { name: "Redo", exact: true }).click();
+  await expect(page.getByRole("button", { name, exact: true })).toHaveCount(0);
   await page.getByRole("button", { name: "How to connect" }).click();
   await expect(page.getByRole("dialog", { name: "Connect your assistant" })).toContainText("Read and suggest only");
   await expect(page.getByRole("dialog", { name: "Connect your assistant" })).toContainText("With a “write” key it can change your decks itself.");
