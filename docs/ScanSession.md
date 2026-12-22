@@ -20,7 +20,7 @@ Server side of the new scan and review pages. The older pages are described in `
 - The owner can say `same_for_all`: "1st Edition" or a language for all cards of this list. It is off at the start, a chip on the page, and off again when the list is saved or cleared. It fills only what the scanner could not read. If the picture shows something else, the card becomes a question.
 - Its `id` stays the same all the way and is the `source_ref` for the ledger. Each physical card has its own.
 - What a person changed, answered or removed is not changed by later pictures.
-- An answer has to say every part in `open`; otherwise `422 <part>_needed`. If it names another set code, the language read counts only if the region of the new code says the same; otherwise `422 language_needed`.
+- An answer has to say every part in `open`; otherwise `422 <part>_needed`. If it names another set code, the language is taken from the region of the new code and stands in `derived`. `422 language_needed` if the code has no region or the picture showed another language.
 - Every change names the `revision` of each card as it was shown. If a picture changed one meanwhile, nothing is done: `409 item_changed`.
 - A printing that a person chose and the catalog lacks (`new_printing`) is added to the catalog after saving, with `origin: scan, confirmed: false` in the overlay.
 

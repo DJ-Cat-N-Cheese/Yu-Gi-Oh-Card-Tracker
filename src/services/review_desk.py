@@ -61,11 +61,14 @@ def status_of(item: ScanItem) -> Optional[str]:
     return {"ready": "resolved", "saved": "resolved", "removed": "discarded"}.get(item.state)
 
 
-def still_fits(item: ScanItem, new_code: str) -> bool:
-    """Whether the language read may be kept with another set code. It often comes from the region in the code that turned
-    out to be wrong, so only a region that says the same confirms it."""
-    region = language_of_code(code_of(new_code))
-    return region == item.language if region or item.set_code else True
+def language_with(item: ScanItem, new_code: str) -> Tuple[Optional[str], bool]:
+    """The language of a card whose set code a person corrected, and whether it follows from the new code. ``None``: ask.
+    A language that came from the wrong code counts for nothing; one the picture showed must not contradict the new code."""
+    region, from_old_code = language_of_code(code_of(new_code)), item.set_code and language_of_code(code_of(item.set_code)) == item.language
+    shown = item.language if "language" in item.certain and "language" not in item.derived and not from_old_code else None
+    if region and shown in (None, region):
+        return region, True
+    return (None if region else shown), False
 
 
 class ReviewDesk:
@@ -231,8 +234,11 @@ class ReviewDesk:
                 raise SessionError("answers_differ", f"{item.name or 'One card'} was read differently ({', '.join(against)}). Answer it on its own.",
                                    status=422, field=against[0], current={"item_id": item.id})
         other_code = said["printing"] is not None and code_of(said["printing"]) != code_of(item.set_code)
-        if said["language"] is None and other_code and not still_fits(item, said["printing"]):
-            raise self._needed(item, "language")
+        concluded = False
+        if said["language"] is None and other_code:
+            said["language"], concluded = language_with(item, said["printing"])
+            if said["language"] is None:
+                raise self._needed(item, "language")
         full: Dict[str, Any] = {}
         for part in ("card", "printing", "rarity", "language", "edition"):
             # What was read belongs to the card that was read; another card needs its own printing.
@@ -246,7 +252,7 @@ class ReviewDesk:
         fields = dict(card_id=full["card"], name=printing.name, set_code=printing.set_code, rarity=printing.rarity,
                       image_id=printing.image_id if printing.image_id is not None else self._artwork(item, full["card"], artwork),
                       variant_id=printing.variant_id, language=full["language"], first_edition=full["edition"], new_printing=printing.source in ("region", "said"),
-                      derived=() if answer.language is not None else item.derived)
+                      derived=("language",) if concluded else () if answer.language is not None or other_code else item.derived)
         if answer.condition:
             fields["condition"] = answer.condition
         if answer.storage_given:
@@ -312,11 +318,15 @@ class ReviewDesk:
         found = next((p for p in self.printings.choices(card_id or item.card_id) if p.id == printing_id), None)
         if found is None:
             raise SessionError("printing_unknown", "The catalog does not have this printing any more.", status=422, field="printing_id")
-        if language is None and code_of(found.set_code) != code_of(item.set_code) and not still_fits(item, found.set_code):
-            raise self._needed(item, "language")
+        spoken: Dict[str, Any] = {}
+        if language is None and code_of(found.set_code) != code_of(item.set_code):
+            now, concluded = language_with(item, found.set_code)
+            if now is None:
+                raise self._needed(item, "language")
+            spoken = {"language": now, "derived": ("language",) if concluded else ()}
         artwork = found.image_id if found.image_id is not None else self._artwork(item, found.card_id, image_id)
         return dict(card_id=found.card_id, name=found.name, set_code=found.set_code, rarity=found.rarity, image_id=artwork,
-                    variant_id=found.variant_id, new_printing=False)
+                    variant_id=found.variant_id, new_printing=False, **spoken)
 
     # ------------------------------------------------------------------ later, never, again
     def skip(self, item_id: str) -> ScanItem:

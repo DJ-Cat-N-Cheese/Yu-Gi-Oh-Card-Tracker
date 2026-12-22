@@ -1124,7 +1124,7 @@ class ScanSession:
                 for item in items:
                     if any(getattr(item, name) != value for name, value in changes.items()):
                         draft.change(item, **changes, **({"edited": True} if item.state == "ready" else {}),
-                                     **({"derived": ()} if "language" in changes else {}))
+                                     **({"derived": ()} if "language" in changes and "derived" not in changes else {}))
             self.done_with(item.id for item in items if item.state == "ready")
             return [self.item(item.id) for item in items]
 
