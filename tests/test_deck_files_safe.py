@@ -249,3 +249,48 @@ def test_details_wait_for_a_file_that_is_missing_for_a_while(client, env, monkey
     assert notes_after_restart(env) == {}
     path.write_bytes(content)
     assert notes_after_restart(env) == {"main/A.ydk": ""}
+
+
+# --------------------------------------------------------------------------- the details file
+
+
+def sidecar(env):  # noqa: F811
+    return env.tmp / "decks" / ".deck_library.json"
+
+
+@pytest.mark.parametrize("damage", [lambda text: text[:-5], lambda text: "[]", lambda text: '{"decks": {"main/A.ydk": 1}}'])
+def test_a_damaged_details_file_is_put_aside(client, env, damage):  # noqa: F811
+    make(client, "A", notes="mine")
+    damaged = damage(sidecar(env).read_text())
+    sidecar(env).write_text(damaged)
+    library = DeckLibraryService(env.pm)
+    assert [entry.key for entry in library.list_deck_entries()] == ["main/A.ydk"]
+    kept = list((env.tmp / "decks").glob(".deck_library.damaged-*.json"))
+    assert [path.read_text() for path in kept] == [damaged]
+    assert kept[0].name in library.details_problem()
+    assert kept[0].name in history("deck_folder")[0]["summary"]
+
+
+def test_a_details_file_that_cannot_be_read_is_never_replaced(client, env):  # noqa: F811
+    from src.api import common
+
+    make(client, "A", notes="mine")
+    saved = sidecar(env).read_bytes()
+    sidecar(env).chmod(0)
+    try:
+        common.deck_library()._meta_cache = None
+        assert [deck["key"] for deck in client.get(f"{API}/decks").json()] == ["main/A.ydk"]
+        assert client.get(f"{API}/decks/tree").status_code == 200
+        assert "cannot be read" in DeckLibraryService(env.pm).details_problem()
+        for answer in (client.patch(f"{API}/decks/A/metadata", json={"notes": "new"}),
+                       client.post(f"{API}/decks/A/rename", json={"new_name": "B"}),
+                       client.post(f"{API}/decks/A/move", json={"destination_folder": "New"}),
+                       client.delete(f"{API}/decks/A"),
+                       client.patch(f"{API}/deck-folders", json={"path": "main", "color": "red"})):
+            assert answer.status_code == 503 and "cannot be read" in answer.json()["detail"]
+        assert decks_on_disk(env) == ["A.ydk"]
+    finally:
+        sidecar(env).chmod(0o600)
+    assert sidecar(env).read_bytes() == saved
+    assert notes_after_restart(env) == {"main/A.ydk": "mine"}
+    assert DeckLibraryService(env.pm).details_problem() is None

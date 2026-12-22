@@ -16,10 +16,12 @@ import logging
 import os
 import threading
 import time
+import uuid
 from dataclasses import dataclass, field
 from typing import Any, Dict, Iterable, Iterator, List, Mapping, Optional, Sequence, Tuple
 
 from src.core import audit_snapshots
+from src.core.audit import audit
 from src.core.file_locks import lock_for
 from src.core.persistence import (
     MAX_DECK_FOLDER_DEPTH,
@@ -32,6 +34,8 @@ logger = logging.getLogger(__name__)
 SIDECAR_FILENAME = ".deck_library.json"
 SIDECAR_VERSION = 1
 MAX_SAMPLE_CARD_IDS = 8
+DAMAGED_PREFIX = ".deck_library.damaged-"
+TELL_DAMAGED_SECONDS = 7 * 24 * 3600
 KEEP_MISSING_DETAILS_SECONDS = 30 * 24 * 3600
 
 
@@ -241,6 +245,14 @@ def _record_metadata_changes(before: Dict[str, Dict[str, Any]], after: Dict[str,
             )
 
 
+class DeckDetailsUnreadable(ValueError):
+    """The details file is there but cannot be read right now. Nothing may be written over it."""
+
+    def __init__(self, cause: OSError):
+        super().__init__("Notes, tags and folder colours cannot be read right now, so nothing was changed "
+                         f"({cause.strerror or type(cause).__name__}). Try again in a moment.")
+
+
 class DeckLibraryService:
     """Indexed deck catalog, nested folder tree, and atomic metadata manager."""
 
@@ -268,39 +280,75 @@ class DeckLibraryService:
             yield
 
     def _load_metadata(self) -> Dict[str, Any]:
-        """Load ``.deck_library.json`` using an mtime-validated in-memory cache."""
+        """Load ``.deck_library.json`` using an mtime-validated in-memory cache.
+
+        A file that is damaged is put aside. One that is there but cannot be read raises
+        :class:`DeckDetailsUnreadable`: it is not the same as an empty one, and must not be replaced.
+        """
         path = self.sidecar_path
         try:
             st = os.stat(path)
-            stat_key = (st.st_mtime_ns, st.st_size)
-        except OSError:
+        except FileNotFoundError:
             self._meta_cache = _empty_metadata()
             self._meta_stat = None
             return self._meta_cache
-
+        except OSError as exc:
+            raise DeckDetailsUnreadable(exc) from exc
+        stat_key = (st.st_mtime_ns, st.st_size)
         if self._meta_cache is not None and self._meta_stat == stat_key:
             return self._meta_cache
 
         try:
-            with open(path, "r", encoding="utf-8") as f:
-                raw = json.load(f)
-            if not isinstance(raw, dict):
-                raise ValueError("Sidecar root must be a JSON object")
-            folders = raw.get("folders") if isinstance(raw.get("folders"), dict) else {}
-            decks = raw.get("decks") if isinstance(raw.get("decks"), dict) else {}
-            data = {
-                "version": SIDECAR_VERSION,
-                "folders": folders,
-                "decks": decks,
-            }
-            self._meta_cache = data
-            self._meta_stat = stat_key
-            return data
-        except Exception as exc:
-            logger.warning("Corrupt deck library metadata at %s (%s); resetting index", path, exc)
-            self._meta_cache = _empty_metadata()
-            self._meta_stat = None
-            return self._meta_cache
+            with open(path, "rb") as f:
+                content = f.read()
+        except OSError as exc:
+            raise DeckDetailsUnreadable(exc) from exc
+        try:
+            raw = json.loads(content)
+            folders, decks = raw.get("folders") or {}, raw.get("decks") or {}
+            if not all(isinstance(entry, dict) for section in (folders, decks) for entry in section.values()):
+                raise ValueError("an entry is not an object")
+            data = {"version": SIDECAR_VERSION, "folders": folders, "decks": decks}
+        except (ValueError, AttributeError, RecursionError) as exc:
+            self._put_aside(path, exc)
+            data, stat_key = _empty_metadata(), None
+        self._meta_cache = data
+        self._meta_stat = stat_key
+        return data
+
+    def _metadata_to_show(self) -> Tuple[Dict[str, Any], bool]:
+        """The details for a list, and whether they are the real ones: decks are shown without them if need be."""
+        try:
+            return self._load_metadata(), True
+        except DeckDetailsUnreadable as exc:
+            logger.error("Decks are shown without details: %s", exc.__cause__)
+            return _empty_metadata(), False
+
+    def _put_aside(self, path: str, reason: Exception) -> None:
+        aside = f"{DAMAGED_PREFIX}{time.strftime('%Y%m%d-%H%M%S')}-{uuid.uuid4().hex[:4]}.json"
+        try:
+            os.replace(path, os.path.join(os.path.dirname(path), aside))
+        except OSError as exc:
+            raise DeckDetailsUnreadable(exc) from exc
+        logger.error("Deck details at %s are damaged (%s); kept as %s", path, reason, aside)
+        audit.record("deck_folder", "main", "update", before={"details": SIDECAR_FILENAME}, after={"details": aside},
+                     summary=f"The file with the deck details was damaged and is kept as {aside}")
+
+    def details_problem(self) -> Optional[str]:
+        """What to tell the user about notes, tags and folder colours that are missing right now."""
+        with self._lock:
+            try:
+                self._load_metadata()
+            except DeckDetailsUnreadable as exc:
+                return str(exc)
+        try:
+            aside = max(name for name in os.listdir(self.persistence.decks_dir) if name.startswith(DAMAGED_PREFIX))
+            age = time.time() - os.stat(os.path.join(self.persistence.decks_dir, aside)).st_ctime
+        except (OSError, ValueError):
+            return None
+        if age > TELL_DAMAGED_SECONDS:
+            return None
+        return f"The file with notes, tags and folder colours was damaged. It is kept as {aside} in the decks folder."
 
     def _save_metadata(self, data: Dict[str, Any]) -> None:
         """Atomically persist ``.deck_library.json`` via temp file + ``os.replace``."""
@@ -445,7 +493,7 @@ class DeckLibraryService:
     ) -> List[DeckSummary]:
         """Return filtered, sorted ``DeckSummary`` objects using the mtime-validated index."""
         with self._lock:
-            meta = self._load_metadata()
+            meta, readable = self._metadata_to_show()
             decks_meta: Dict[str, Dict[str, Any]] = meta["decks"]
             _, scanned_files = self._scan_filesystem()
 
@@ -573,7 +621,7 @@ class DeckLibraryService:
                     decks_meta.pop(key)
                     dirty = True
 
-            if dirty and os.path.isdir(self.persistence.decks_dir):
+            if dirty and readable and os.path.isdir(self.persistence.decks_dir):
                 self._tidy_metadata(meta)
 
         # Sorting
@@ -596,7 +644,7 @@ class DeckLibraryService:
     def get_folder_tree(self) -> List[FolderNode]:
         """Return a hierarchical ``FolderNode`` tree with direct and recursive deck counts."""
         with self._lock:
-            meta = self._load_metadata()
+            meta, _ = self._metadata_to_show()
             folders_meta: Dict[str, Dict[str, Any]] = meta["folders"]
             folder_paths, scanned_files = self._scan_filesystem()
 
