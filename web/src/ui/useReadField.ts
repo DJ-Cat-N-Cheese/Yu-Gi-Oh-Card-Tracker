@@ -38,9 +38,9 @@ function useReadField<Value>(readText: (text: string) => Reading<Value>, wrong: 
   };
 }
 
-/** An amount in cents, for `AmountField`, and so is `start`. `currency` is the sign that is allowed beside the number. */
-export function useAmount({ currency = "€", start, ...options }: Options<number> & { currency?: string } = {}) {
-  const field = useReadField((text) => amountIn(text, currency), "Enter an amount, for example 12.50", start === undefined ? "" : plain(start), options);
+/** An amount in cents, for `AmountField`, and so is `start`. `currency` is the sign that is allowed beside the number. `strict`: see `amountIn`. */
+export function useAmount({ currency = "€", strict = false, start, ...options }: Options<number> & { currency?: string; strict?: boolean } = {}) {
+  const field = useReadField((text) => amountIn(text, currency, strict), "Enter an amount, for example 12.50", start === undefined ? "" : plain(start), options);
   return { ...field, props: { ...field.props, currency } };
 }
 
