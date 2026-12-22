@@ -6,10 +6,12 @@ import threading
 from datetime import datetime, timedelta, timezone
 
 import pytest
+from fastapi.testclient import TestClient
 
 from src.services.api_key_service import FailedAttemptLimiter
 from src.services.auth_service import auth_service
 from src.web import sessions
+from src.web.server import server_config
 from src.web.session_cookie import COOKIE_NAME
 from src.web.sessions import LIFETIME, SessionStore, device_label
 from tests.web_helpers import ACCOUNT, WEB, server  # noqa: F401  (fixture)
@@ -154,6 +156,48 @@ def test_too_many_wrong_passwords_block_even_the_right_one(server):
     blocked = client.post(SESSION, json=ACCOUNT, headers=WEB)
     assert blocked.status_code == 429 and blocked.json()["code"] == "too_many_attempts"
     assert int(blocked.headers["retry-after"]) > 0
+
+
+@pytest.fixture(params=["password", "key"])
+def behind(request, server, monkeypatch):
+    """One wrong attempt through uvicorn as OpenYuGi starts it: ``(peer, X-Forwarded-For)`` -> status."""
+    def attempt(peer: str, forwarded: str = "", trusted: str = "") -> int:
+        if trusted:
+            monkeypatch.setenv("FORWARDED_ALLOW_IPS", trusted)
+        else:
+            monkeypatch.delenv("FORWARDED_ALLOW_IPS", raising=False)
+        config = server_config(server.app)
+        config.load()
+        client = TestClient(config.loaded_app, client=(peer, 50000))
+        headers = {**WEB, **({"X-Forwarded-For": forwarded} if forwarded else {})}
+        if request.param == "key":
+            return client.get(DATA, headers={**headers, "Authorization": "Bearer oyk_wrong"}).status_code
+        return client.post(SESSION, json={**ACCOUNT, "password": "nope"}, headers=headers).status_code
+
+    attempt.wrong = 401 if request.param == "key" else 403
+    return attempt
+
+
+PROXY, VISITOR, OTHER = "10.0.0.2", "203.0.113.5", "203.0.113.6"
+
+
+def test_behind_a_trusted_proxy_each_client_has_its_own_limit(behind):
+    """#580: ``FORWARDED_ALLOW_IPS`` names the proxy."""
+    # The proxy appends the address it sees, so what the client wrote before it changes nothing.
+    assert [behind(PROXY, f"198.51.100.{n}, {VISITOR}", trusted=PROXY) for n in range(4)] == [behind.wrong] * 3 + [429]
+    assert behind(PROXY, OTHER, trusted=PROXY) == behind.wrong
+    assert behind(VISITOR) == 429  # the same client without the proxy
+
+
+@pytest.mark.parametrize("trusted", ["", "10.0.0.9"])
+def test_an_untrusted_sender_cannot_choose_the_address_of_its_limit(behind, trusted):
+    assert [behind(PROXY, f"198.51.100.{n}", trusted=trusted) for n in range(4)] == [behind.wrong] * 3 + [429]
+    assert behind("198.51.100.0", trusted=trusted) == behind.wrong  # nor block somebody else
+
+
+def test_only_a_proxy_on_the_same_computer_is_trusted_without_the_setting(behind):
+    assert [behind("127.0.0.1", VISITOR) for _ in range(4)] == [behind.wrong] * 3 + [429]
+    assert behind("127.0.0.1", OTHER) == behind.wrong
 
 
 def test_a_successful_sign_in_clears_the_count(server):
