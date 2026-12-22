@@ -23959,7 +23959,7 @@
           "scan"
         ],
         "summary": "Read References Again",
-        "description": "Read all card pictures again, in the background.",
+        "description": "Read all card pictures as the scanner does and find those it cannot use, in the background (the job\n`scan_pictures`). If that runs already, it goes on.",
         "operationId": "read_references_again_api_v1_scan_lab_index_post",
         "responses": {
           "202": {
@@ -48377,7 +48377,28 @@
               }
             ],
             "title": "References",
-            "description": "Card pictures the scanner compares with"
+            "description": "Card pictures on this computer that the scanner compares with"
+          },
+          "unusable": {
+            "items": {
+              "$ref": "#/components/schemas/LabHit"
+            },
+            "type": "array",
+            "title": "Unusable",
+            "description": "Cards with a damaged or empty picture, at most 50, from the last time all were read",
+            "default": []
+          },
+          "unusable_pictures": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Unusable Pictures",
+            "description": "All of these pictures. Null: not read since the start of the app"
           },
           "cards": {
             "type": "integer",
@@ -48394,7 +48415,7 @@
           "building": {
             "type": "boolean",
             "title": "Building",
-            "description": "They are being read again",
+            "description": "They are being read again: the job `scan_pictures`",
             "default": false
           },
           "labelled": {

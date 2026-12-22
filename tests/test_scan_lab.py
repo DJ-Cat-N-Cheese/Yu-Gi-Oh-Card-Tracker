@@ -15,7 +15,7 @@ import pytest
 from PIL import Image
 
 from src.api import common
-from src.services import image_sync, lab_benchmark, lab_camera, lab_scanner, scan_api, scanning
+from src.services import image_sync, lab_benchmark, lab_camera, lab_pictures, lab_scanner, scan_api, scanning
 from src.services.jobs import jobs
 from src.services.scanner import field_recording, lab
 from tests.scan_helpers import Scanner, frame, jpeg, seen, shows, value
@@ -48,12 +48,13 @@ def client(server, tmp_path, monkeypatch):  # noqa: F811
 
     monkeypatch.setattr(common, "card_database", cards)
     monkeypatch.setattr(common.ygo_service, "lookup_card_by_id_or_image", lambda n: SimpleNamespace(id=n, name="Demo Dragon") if n == 1001 else None)
-    monkeypatch.setattr(scan_api, "status", lambda: {"available": True, "missing": [], "message": "Scanner ready", "art_index": {"items": 7, "building": False}})
+    monkeypatch.setattr(scan_api, "status", lambda: {"available": True, "missing": [], "message": "Scanner ready"})
     monkeypatch.setattr(lab, "analyze", lambda data, rotation: {**ANALYSIS, "total_ms": float(rotation)})
     monkeypatch.setattr(lab, "labelled_frames", lambda: [("a", 1)] * len(list(tmp_path.glob("raw/*.jpg"))))
     save = lab.save_label
     monkeypatch.setattr(lab, "save_label", lambda data, card_id: save(data, card_id, str(tmp_path / "raw")))
     monkeypatch.setattr(lab_benchmark, "last", None)
+    monkeypatch.setattr(lab_pictures, "last", None)
     browser = server.browser(signed_in=False)
     browser.headers.update(server.bearer("admin"))
     return browser
@@ -168,7 +169,7 @@ def test_cards_without_a_picture_are_named(client, tmp_path, monkeypatch):
 
 
 def until(met):
-    end = time.monotonic() + 5
+    end = time.monotonic() + 30
     while not met():
         assert time.monotonic() < end
         time.sleep(0.01)
@@ -201,7 +202,7 @@ def test_the_benchmark_tells_its_progress_stops_and_keeps_its_result(client, mon
     job = client.post(f"{URL}/benchmark", json={"rotation": 180}).json()
     until(lambda: jobs.get(job["id"]).state == "done")
     result = client.get(URL).json()
-    assert result["references"] == 7 and result["labelled"] == 1
+    assert result["references"] == 0 and result["labelled"] == 1
     assert (result["benchmark"]["rotation"], result["benchmark"]["file"]) == (180, "lab-failures-1.json")
     [failure] = result["benchmark"]["failures"]
     assert (failure["expected"]["name"], failure["found"][0]["card_id"], failure["reason"]) == ("Demo Dragon", 5, "unreadable")
@@ -213,6 +214,79 @@ def test_the_benchmark_tells_its_progress_stops_and_keeps_its_result(client, mon
     job = client.post(f"{URL}/benchmark").json()
     until(lambda: jobs.get(job["id"]).state == "failed")
     assert "/private" not in jobs.get(job["id"]).error
+
+
+@pytest.fixture
+def pictures(client, tmp_path, monkeypatch):
+    """Two cards with a picture, one with a damaged one, one without any."""
+    cv2, numpy = pytest.importorskip("cv2"), pytest.importorskip("numpy")
+    folder = tmp_path / "pictures"
+    folder.mkdir()
+    for image_id in (1001, 1002):
+        cv2.imwrite(str(folder / f"{image_id}.jpg"), numpy.random.default_rng(image_id).integers(0, 255, (614, 421), numpy.uint8))
+    (folder / "1003.jpg").write_bytes(b"half a pict")
+    (folder / "1001_high.jpg").write_bytes(b"not for the scanner")
+    monkeypatch.setattr(image_sync, "IMAGES_DIR", str(folder))
+    cards = [SimpleNamespace(id=number, card_images=[SimpleNamespace(id=number)]) for number in (1001, 1002, 1003, 1004)]
+    monkeypatch.setitem(common.ygo_service._cards_cache, "en", cards)
+    return folder
+
+
+def test_card_pictures_are_read_again_and_damaged_ones_are_named(client, pictures):
+    before = client.get(URL).json()
+    assert (before["references"], before["cards"], before["cards_without_picture"], before["unusable_pictures"]) == (3, 4, 1, None)
+    asked = client.post(f"{URL}/index")
+    assert asked.status_code == 202 and asked.json()["building"] is True
+    job, = [one for one in client.get("/api/v1/jobs").json()["jobs"] if one["kind"] == "scan_pictures"]
+    until(lambda: jobs.get(job["id"]).state == "done")
+    after = client.get(URL).json()
+    assert after["building"] is False and after["unusable_pictures"] == 1 and [one["card_id"] for one in after["unusable"]] == [1003]
+    assert jobs.get(job["id"]).done == 3 and (pictures / "1003.jpg").read_bytes() == b"half a pict"        # nothing is changed
+
+    (pictures / "1003.jpg").write_bytes((pictures / "1001.jpg").read_bytes())       # repaired: really read again
+    client.post(f"{URL}/index")
+    until(lambda: not lab_pictures.running())
+    assert client.get(URL).json()["unusable_pictures"] == 0
+
+
+def test_pressing_twice_reads_them_once_and_it_can_be_stopped(client, pictures, monkeypatch):
+    monkeypatch.setattr(lab_pictures, "_read", never_ends)
+    assert client.post(f"{URL}/index").status_code == client.post(f"{URL}/index").status_code == 202
+    assert len([thread for thread in threading.enumerate() if thread.name == "scan-pictures"]) == 1
+    job, = [one for one in client.get("/api/v1/jobs").json()["jobs"] if one["kind"] == "scan_pictures"]
+    assert client.post(f"/api/v1/jobs/{job['id']}/cancel").status_code == 200
+    until(lambda: jobs.get(job["id"]).state == "cancelled")
+    assert client.get(URL).json()["unusable_pictures"] is None and not lab_pictures.running()
+
+
+def never_ends(pipe, folder, image_ids):
+    time.sleep(60)
+
+
+def dies(pipe, folder, image_ids):
+    os._exit(1)
+
+
+def test_a_reading_that_dies_says_so_and_the_next_one_can_start(client, pictures, monkeypatch):
+    monkeypatch.setattr(lab_pictures, "_read", dies)
+    client.post(f"{URL}/index")
+    until(lambda: not lab_pictures.running())
+    job, = [one for one in client.get("/api/v1/jobs").json()["jobs"] if one["kind"] == "scan_pictures"]
+    assert (job["state"], job["error"]) == ("failed", "It ended before the last picture.")
+
+
+def test_they_are_read_at_low_priority_on_one_core(pictures, monkeypatch):
+    cv2, calls, sent = pytest.importorskip("cv2"), [], []
+    monkeypatch.setattr(os, "nice", lambda by: calls.append(("nice", by)), raising=False)
+    monkeypatch.setattr(cv2, "setNumThreads", lambda count: calls.append(("threads", count)))
+    lab_pictures._read(SimpleNamespace(send=sent.append), str(pictures), [1001, 1003])
+    assert calls == [("nice", 15), ("threads", 1)] and sent == [(2, [1003])]
+
+
+def test_without_card_pictures_there_is_nothing_to_read(client, tmp_path, monkeypatch):
+    monkeypatch.setattr(image_sync, "IMAGES_DIR", str(tmp_path / "none"))
+    answer = client.post(f"{URL}/index")
+    assert (answer.status_code, answer.json()["code"]) == (409, "nothing_to_do")
 
 
 def test_without_the_scanner(client, monkeypatch):

@@ -15,7 +15,7 @@ from src.api.common import ADMIN, _io_bound, make_router
 from src.api.errors import ApiError
 from src.api.routes_jobs import JobOut
 from src.api.routes_scan import _photo_bytes
-from src.services import image_sync, lab_benchmark, lab_camera, lab_scanner, scan_api
+from src.services import image_sync, lab_benchmark, lab_camera, lab_pictures, lab_scanner, scan_api
 from src.services.scanner import field_recording
 
 router = make_router("scan")
@@ -136,10 +136,12 @@ class LabLimitIn(BaseModel):
 class LabState(BaseModel):
     available: bool
     message: str
-    references: Optional[int] = Field(None, description="Card pictures the scanner compares with")
+    references: Optional[int] = Field(None, description="Card pictures on this computer that the scanner compares with")
+    unusable: List[LabHit] = Field([], description="Cards with a damaged or empty picture, at most 50, from the last time all were read")
+    unusable_pictures: Optional[int] = Field(None, description="All of these pictures. Null: not read since the start of the app")
     cards: int = Field(0, description="Cards in the card database")
     cards_without_picture: int = Field(0, description="Of these, those without a picture on this computer: the scanner can only find them by their text")
-    building: bool = Field(False, description="They are being read again")
+    building: bool = Field(False, description="They are being read again: the job `scan_pictures`")
     labelled: int = Field(description="Pictures with the right answer")
     camera: bool = Field(description="Whether the private folder for camera pictures and recordings is there, see docs/CardScanning.md")
     benchmark: Optional[LabBenchmark] = Field(None, description="The last one since the start of the app")
@@ -177,27 +179,29 @@ def _benchmark() -> Optional[LabBenchmark]:
                              reason=one.get("review_reason") or one.get("error")) for one in last["failures"][:200]])
 
 
-def _without_picture() -> tuple[int, int]:
-    """All cards, and those of which no picture is on this computer."""
+def _pictures() -> tuple[int, int, List[int]]:
+    """All cards, those of which no picture is on this computer, and the pictures that are."""
     cards = common.ygo_service._cards_cache.get("en") or []
     try:
         there = {name.partition(".")[0] for name in os.listdir(image_sync.IMAGES_DIR) if name.endswith(".jpg")}
     except FileNotFoundError:
         there = set()
-    return len(cards), sum(not any(str(one.id) in there for one in card.card_images or []) for card in cards)
+    here = [[one.id for one in card.card_images or [] if str(one.id) in there] for card in cards]
+    return len(cards), sum(not images for images in here), list(dict.fromkeys(image for images in here for image in images))
 
 
 def _state() -> LabState:
     state = scan_api.status()
-    index = state.get("art_index") or {}
     labelled = 0
     if state["available"]:
         from src.services.scanner import lab
 
         labelled = len(lab.labelled_frames())
-    cards, without = _without_picture()
-    return LabState(cards=cards, cards_without_picture=without, available=state["available"], message=state["message"], references=index.get("items"),
-                    building=bool(index.get("building")), labelled=labelled,
+    cards, without, pictures = _pictures()
+    checked = lab_pictures.last
+    return LabState(cards=cards, cards_without_picture=without, available=state["available"], message=state["message"], references=len(pictures),
+                    unusable=[_hit(found) for found in checked.unusable[:50]] if checked else [],
+                    unusable_pictures=len(checked.unusable) if checked else None, building=lab_pictures.running(), labelled=labelled,
                     camera=lab_camera.enabled(), benchmark=_benchmark())
 
 
@@ -331,9 +335,14 @@ async def run_benchmark(body: LabBenchmarkIn = LabBenchmarkIn()) -> JobOut:
 
 @router.post("/scan/lab/index", response_model=LabState, status_code=status.HTTP_202_ACCEPTED, dependencies=ADMIN)
 async def read_references_again() -> LabState:
-    """Read all card pictures again, in the background."""
+    """Read all card pictures as the scanner does and find those it cannot use, in the background (the job
+    `scan_pictures`). If that runs already, it goes on."""
     _ready()
-    await _io_bound(lambda: scan_api._manager().rebuild_art_index(force=True))
+    await common.card_database()
+    pictures = (await _io_bound(_pictures))[2]
+    if not pictures:
+        raise ApiError(409, "There is no card picture on this computer yet.", "nothing_to_do")
+    lab_pictures.start(image_sync.IMAGES_DIR, pictures)
     return await _io_bound(_state)
 
 
