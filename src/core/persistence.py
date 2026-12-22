@@ -649,7 +649,7 @@ class PersistenceManager:
             names.append(known)
         return "/".join(names)
 
-    def _new_place_of_group(self, old_group: str, new_group: str) -> str:
+    def new_place_of_group(self, old_group: str, new_group: str) -> str:
         """Where a folder shall go: the parent as it is on the disk, the last name as it was typed."""
         parent, slash, leaf = str(new_group or '').strip().rpartition('/')
         if not slash and leaf.lower() == 'main':
@@ -703,7 +703,7 @@ class PersistenceManager:
     def rename_deck_group(self, old_group: str, new_group: str) -> str:
         """Atomically rename or relocate a deck group folder."""
         clean_old = self.normalize_deck_group(old_group)
-        clean_new = self._new_place_of_group(clean_old, new_group)
+        clean_new = self.new_place_of_group(clean_old, new_group)
 
         if clean_old == 'main' or clean_new == 'main':
             raise ValueError("Cannot rename the root 'main' deck group")
@@ -813,7 +813,7 @@ class PersistenceManager:
         """
         moved: List[Tuple[str, str, str]] = []
         deleted = 0
-        taken = {_same_name(f) for f in os.listdir(self.decks_dir)}
+        new_names = {(old_dir, name): new_name for old_dir, name, new_name in self.names_in_main(group_dir)}
         with audit.batch():
             for old_dir, name, path in self._decks_below(group_dir):
                 deck_id = f"{old_dir}/{name}"
@@ -825,15 +825,11 @@ class PersistenceManager:
                                      summary=f"Deleted deck {deck_id} with its folder")
                         deleted += 1
                         continue
-                    new_name, suffix = name, 2
-                    while _same_name(new_name) in taken:
-                        new_name = f"{name[:-4]} ({suffix}).ydk"
-                        suffix += 1
+                    new_name = new_names[old_dir, name]
                     os.replace(path, self._resolve_safe_deck_path(new_name))
                 except OSError as exc:
                     logger.error(f"Deck {deck_id} stays in its folder: {exc}")
                     continue
-                taken.add(_same_name(new_name))
                 moved.append((old_dir, name, new_name))
                 audit.record("deck", deck_id, "move", before={"deck": deck_id}, after={"deck": f"main/{new_name}"},
                              summary=f"Moved deck {name} from {old_dir} to main (folder deleted)")
@@ -848,6 +844,19 @@ class PersistenceManager:
                                   if stays else f"Deleted deck folder {clean_group} ({mode})"),
                          metadata={"moved": len(moved), "deleted_decks": deleted})
         return moved
+
+    def names_in_main(self, group_dir: str) -> List[Tuple[str, str, str]]:
+        """``(folder, filename, new filename)`` of a folder's decks if they are all moved to the root."""
+        taken = {_same_name(f) for f in os.listdir(self.decks_dir)}
+        found: List[Tuple[str, str, str]] = []
+        for old_dir, name, _path in self._decks_below(group_dir):
+            new_name, suffix = name, 2
+            while _same_name(new_name) in taken:
+                new_name = f"{name[:-4]} ({suffix}).ydk"
+                suffix += 1
+            taken.add(_same_name(new_name))
+            found.append((old_dir, name, new_name))
+        return found
 
     def _decks_below(self, group_dir: str) -> List[Tuple[str, str, str]]:
         """``(folder, filename, path)`` of the decks the app lists in a folder and its subfolders."""
