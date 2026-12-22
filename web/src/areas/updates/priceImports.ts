@@ -20,7 +20,7 @@ export const importsQuery = queryOptions({
 
 export const prices = (count: number): string => `${count.toLocaleString("en-US")} ${count === 1 ? "price" : "prices"}`;
 
-/** `after`: the end of the last run, because the server then has new names of pages that could not be used. */
+/** `after`: the end of the last run, because the server then can say what became of each page. */
 export const linkedPagesQuery = (after?: string | null) => queryOptions({
   queryKey: ["updates", "price-pages", after ?? null],
   placeholderData: keepPreviousData,

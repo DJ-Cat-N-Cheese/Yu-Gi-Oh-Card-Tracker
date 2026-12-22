@@ -177,60 +177,7 @@ def test_an_import_never_goes_to_a_collection_selected_meanwhile(files, monkeypa
     assert "nothing was imported" in shown(files.ui)
 
 
-# ------------------------------------------------------------------ scan page
-
-
-def scan_page(*scans):
-    from src.ui import scan
-
-    page = scan.ScanPage.__new__(scan.ScanPage)
-    page.target_collection_file = "a.json"
-    page.recent_collection = make("Recent Scans", *scans)
-    page.pending_review_count = 0
-    for name in ("state_machine", "render_session_stats", "check_undo_add_all_availability"):
-        setattr(page, name, MagicMock())
-    page.save_recent_scans_async = AsyncMock()
-    page.load_data = AsyncMock()
-    return page
-
-
-def test_add_all_from_scan_adds_once_on_a_double_click_and_keeps_new_scans(files, monkeypatch):
-    page = scan_page(owned(1, {"quantity": 2}))
-    write = files.pm._atomic_write_text
-
-    def write_while_scanning(*args):
-        add(page.recent_collection, 1)
-        page.target_collection_file = "b.json"  # another target is picked meanwhile
-        return write(*args)
-
-    async def go():
-        with monkeypatch.context() as patched:
-            patched.setattr(files.pm, "_atomic_write_text", write_while_scanning)
-            await asyncio.gather(page.commit_cards(), page.commit_cards())
-        assert (copies(files.on_disk("a.json")), copies(files.on_disk("b.json"))) == (3, 9)
-        assert copies(page.recent_collection) == 1
-        page.target_collection_file = "a.json"
-        await page.undo_add_all()
-        assert (copies(files.on_disk("a.json")), copies(page.recent_collection)) == (1, 3)
-
-    asyncio.run(go())
-
-
-@pytest.mark.parametrize("tabs", [1, 2])
-def test_undoing_add_all_twice_puts_the_scans_back_once(files, tabs):
-    async def go():
-        page = scan_page(owned(1, {"quantity": 2}))
-        await page.commit_cards()
-        assert copies(files.on_disk("a.json")) == 3
-        other = page if tabs == 1 else scan_page()
-        await asyncio.gather(page.undo_add_all(), other.undo_add_all())
-        assert copies(files.on_disk("a.json")) == 1
-        assert sum(copies(p.recent_collection) for p in {id(p): p for p in (page, other)}.values()) == 2
-
-    asyncio.run(go())
-
-
-def test_a_conflict_while_adding_scans_or_importing_offers_no_overwrite(files, monkeypatch):
+def test_a_conflict_while_importing_offers_no_overwrite(files, monkeypatch):
     """It would save the cards while the page still lists them: the next click adds them again."""
     from src.ui import save_conflict
 
@@ -239,12 +186,11 @@ def test_a_conflict_while_adding_scans_or_importing_offers_no_overwrite(files, m
     monkeypatch.setattr(files.pm, "save_collection", MagicMock(side_effect=SaveConflictError("a.json", ["x"])))
 
     async def go():
-        scans, importing = scan_page(owned(1, {"quantity": 2})), import_page(files)
+        importing = import_page(files)
         waiting = len(importing.session.get_committable_items())
-        await scans.commit_cards()
         await importing.commit_import()
-        assert asked == [False, False]
-        assert copies(scans.recent_collection) == 2 and len(importing.session.get_committable_items()) == waiting > 0
+        assert asked == [False]
+        assert len(importing.session.get_committable_items()) == waiting > 0
         assert files.log.load_history("a.json") == []
 
     asyncio.run(go())

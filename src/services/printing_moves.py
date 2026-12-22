@@ -15,7 +15,6 @@ import logging
 import os
 import re
 import threading
-import weakref
 from contextlib import contextmanager
 from dataclasses import astuple, dataclass, replace
 from typing import Any, Callable, Dict, Iterable, Iterator, List, Mapping, Optional, Tuple
@@ -31,7 +30,6 @@ logger = logging.getLogger(__name__)
 
 _DRAFT = re.compile(r"^imp-[0-9a-f]{12}$")
 _held = threading.local()
-open_scan_pages: "weakref.WeakSet[Any]" = weakref.WeakSet()  # they hold the last scans in memory
 Place = Dict[str, Any]  # {"at": the way to the object, "old": values, "new": values}
 
 
@@ -266,9 +264,6 @@ def _edit(data_dir: str, path: str, edit: Callable[[Any], bool], before_write: C
         mode = os.stat(path).st_mode & 0o777
         os.close(os.open(f"{path}.part", os.O_WRONLY | os.O_CREAT, mode))
         write_atomic(path, json.dumps(document, ensure_ascii=False, indent=1 if orders else None).encode("utf-8"))
-        for page in list(open_scan_pages):  # or its next save would bring the old names back
-            if os.path.abspath(page.temp_scans_path) == os.path.abspath(path):
-                page.load_recent_scans()
 
 
 def _prices(data_dir: str) -> Any:

@@ -1,0 +1,293 @@
+"""What the catalogue says about a card, prepared for recognition.
+
+The catalogue supplies *candidates*, never evidence. Records with the same
+English name are one card here: the catalogue sometimes lists a card twice
+under two passcodes, with the printed code on only one of them.
+"""
+import math
+import re
+from array import array
+from collections import defaultdict
+from dataclasses import dataclass, field, replace
+from typing import Dict, Iterable, List, Optional, Sequence, Set, Tuple
+
+import numpy as np
+from rapidfuzz import fuzz, process
+
+from src.core.utils import normalize_card_name
+
+REGIONS = ("EN", "DE", "FR", "IT", "SP", "PT")
+LEGACY_REGIONS = {"E": "EN", "G": "DE", "F": "FR", "I": "IT", "S": "SP", "P": "PT"}
+_REGIONAL = re.compile(r"([A-Z0-9]+)-(EN|DE|FR|IT|SP|PT)([A-Z]*\d+)")
+_LEGACY = re.compile(r"([A-Z0-9]+)-([EGFISP]?)(\d+)")
+_WORD = re.compile(r"[a-z]{4,}")
+# Glyphs a reader confuses at this print size. Used to compare, never to report.
+_FOLD = str.maketrans("OQDILSZBG", "000115286")
+
+
+def fold(text: str) -> str:
+    """One spelling for look-alike glyphs, without punctuation."""
+    return re.sub(r"[^A-Z0-9]", "", text.upper()).translate(_FOLD)
+
+
+def _rarity(text: Optional[str]) -> str:
+    """The rarity, or "" where the catalogue has a note about the print run instead (``New``, ``Reprint``, ``2``)."""
+    text = (text or "").strip()
+    return "" if text.isdigit() or text.casefold() in ("new", "reprint") else text
+
+
+_NO_FIRST = re.compile(r"duel terminal|\blimited (?:edition|pack)", re.IGNORECASE)
+
+
+def words(text: str) -> List[str]:
+    from src.core.utils import _CARD_NAME_TRANS_TABLE
+    return _WORD.findall((text or "").translate(_CARD_NAME_TRANS_TABLE).lower())
+
+
+@dataclass(frozen=True)
+class Printing:
+    card_id: int
+    code: str
+    rarity: str
+    image_id: Optional[int]
+    variant_id: Optional[str]
+    no_first: bool = False          # a Duel Terminal or Limited printing: there is no first edition of it
+
+
+@dataclass
+class Card:
+    """All catalogue records of one card name."""
+    name: str
+    ids: List[int] = field(default_factory=list)
+    images: List[int] = field(default_factory=list)
+    owners: Dict[int, int] = field(default_factory=dict)      # artwork -> catalogue record
+    link: bool = False
+    pendulum: bool = False
+    printings: Dict[str, List[Printing]] = field(default_factory=dict)
+    _spellings: Optional[Dict[str, str]] = None
+
+    def spellings(self) -> Dict[str, str]:
+        """Every code this card can carry -> the catalogue code it belongs to.
+
+        The local catalogue is mostly English; a German card shows the same
+        code with another region.
+        """
+        if self._spellings is None:
+            found = {code: code for code in self.printings}
+            for code in self.printings:
+                match = _REGIONAL.fullmatch(code)
+                if match:
+                    for region in REGIONS:
+                        found.setdefault(f"{match[1]}-{region}{match[3]}", code)
+                    continue
+                match = _LEGACY.fullmatch(code)
+                if match:
+                    for region in LEGACY_REGIONS:
+                        if region != "E":
+                            found.setdefault(f"{match[1]}-{region}{match[3]}", code)
+            self._spellings = found
+        return self._spellings
+
+    def rarities(self, code: str) -> Tuple[Set[str], bool]:
+        """The rarities a printed code can have, and whether the catalogue is clear about them.
+
+        Regional listings are often incomplete. When the English code of the same number has
+        rarities the regional one lacks, all of them are possible and none is certain.
+        """
+        listed = {p.rarity for p in self.printings.get(self.spellings().get(code, code), ())}
+        match = _REGIONAL.fullmatch(code) or _LEGACY.fullmatch(code)
+        english = {p.rarity for region in ("EN", "E", "") for p in self.printings.get(
+            f"{match[1]}-{region}{match[3]}", ())} if match else set()
+        found = (listed | english) - {""}
+        return found, bool(listed) and "" not in listed and not (english - {""}) - listed
+
+
+def code_language(code: str) -> Optional[str]:
+    """The language a printed code states, or None when it carries no region."""
+    match = _REGIONAL.fullmatch(code)
+    if match:
+        return match[2]
+    match = _LEGACY.fullmatch(code)
+    return LEGACY_REGIONS.get(match[2]) if match and match[2] else None
+
+
+@dataclass(frozen=True)
+class NameMatch:
+    card: Card
+    title: float      # 0..1 similarity of a read line to the printed name
+    text: float       # 0..1 overlap of the read effect text
+    passcode: bool
+    language: str
+    heading: bool = False     # the title was read where a title stands, above everything else
+    tied: bool = False        # another language, none of them English, fits just as well
+
+    @property
+    def score(self) -> float:
+        return self.title + self.text + (1.0 if self.passcode else 0.0)
+
+    @property
+    def language_read(self) -> bool:
+        """Whether the effect text says which language it is."""
+        return self.text >= .3 and not self.tied
+
+    @property
+    def named(self) -> bool:
+        """Enough to show a name for review: a strong title in its place, or two areas that agree.
+
+        A name further down may be quoted by another card's text, and the text
+        alone is shared by whole families.
+        """
+        if self.heading and self.title >= .9:
+            return True
+        if self.passcode:
+            return self.title >= .8 or self.text >= .3
+        return self.title >= .85 and self.text >= .3 or self.title >= .97 and self.text >= .2
+
+
+class CoreCatalog:
+    def __init__(self, cards_by_language: Dict[str, Iterable]):
+        self.by_name: Dict[str, Card] = {}
+        self.by_id: Dict[int, Card] = {}
+        self.codes: Dict[str, Card] = {}
+        languages = sorted(cards_by_language, key=lambda lang: (lang.lower() != "en", lang))
+        titles: Dict[str, List[Tuple[Card, str]]] = defaultdict(list)
+        vocabulary: Dict[str, int] = {}
+        pairs_word, pairs_doc = array("i"), array("i")
+        self._docs: List[Tuple[Card, str]] = []
+        for name in languages:
+            language = {"ES": "SP"}.get(name.upper(), name.upper())       # as printed in the set code
+            for record in cards_by_language[name]:
+                card = self.by_id.get(record.id)
+                if card is None:
+                    key = normalize_card_name(record.name) or str(record.id)
+                    card = self.by_name.get(key)
+                    if card is None:
+                        card = self.by_name[key] = Card(name=record.name)
+                    self.by_id[record.id] = card
+                    card.ids.append(record.id)
+                self._add_printings(card, record)
+                title = normalize_card_name(record.name)
+                if len(title) >= 3:
+                    titles[title].append((card, language))
+                document = len(self._docs)
+                self._docs.append((card, language))
+                for word in dict.fromkeys(words(record.desc)):
+                    pairs_word.append(vocabulary.setdefault(word, len(vocabulary)))
+                    pairs_doc.append(document)
+        self._titles = dict(titles)
+        self._title_keys = [key for key in self._titles if len(key) >= 5]
+        self._index_text(vocabulary, pairs_word, pairs_doc)
+
+    def _add_printings(self, card: Card, record) -> None:
+        card.link = card.link or "link" in (record.type or "").lower()
+        card.pendulum = card.pendulum or "pendulum" in (record.type or "").lower()
+        for image in record.card_images or ():
+            if image.id not in card.images:
+                card.images.append(image.id)
+                card.owners[image.id] = record.id
+        for entry in record.card_sets or ():
+            code = (entry.set_code or "").strip().upper()
+            if not code:
+                continue
+            printing = Printing(record.id, code, _rarity(entry.set_rarity), entry.image_id, entry.variant_id,
+                                bool(_NO_FIRST.search(f"{getattr(entry, 'set_name', None)} {entry.set_rarity}")))
+            known = card.printings.setdefault(code, [])
+            if not any((p.rarity, p.image_id) == (printing.rarity, printing.image_id) for p in known):
+                known.append(printing)
+            self.codes.setdefault(code, card)
+        if record.id not in card.images and not record.card_images:
+            card.images.append(record.id)
+
+    def _index_text(self, vocabulary, pairs_word, pairs_doc) -> None:
+        self._vocabulary = vocabulary
+        word, doc = np.frombuffer(pairs_word, np.int32), np.frombuffer(pairs_doc, np.int32)
+        order = np.argsort(word, kind="stable") if len(word) else np.zeros(0, int)
+        self._postings = doc[order].copy() if len(doc) else np.zeros(0, np.int32)
+        counts = np.bincount(word, minlength=len(vocabulary)) if len(word) else np.zeros(0, int)
+        self._starts = np.concatenate([[0], np.cumsum(counts)]).astype(np.int64)
+        total = max(1, len(self._docs))
+        self._weights = np.array([math.log(total / c) if c else 0. for c in counts], np.float32)
+        squares = np.zeros(total, np.float64)
+        if len(word):
+            np.add.at(squares, doc, self._weights[word].astype(np.float64) ** 2)
+        self._norms = np.sqrt(np.maximum(squares, 1e-9))
+
+    def _text_scores(self, lines: Sequence[str]) -> Dict[int, float]:
+        known = sorted({self._vocabulary[w] for w in words(" ".join(lines)) if w in self._vocabulary})
+        if len(known) < 3:
+            return {}
+        scores = np.zeros(len(self._docs))
+        norm = 0.
+        for index in known:
+            weight = float(self._weights[index]) ** 2
+            norm += weight
+            scores[self._postings[self._starts[index]:self._starts[index + 1]]] += weight
+        scores /= self._norms * math.sqrt(max(norm, 1e-9))
+        best = np.argpartition(-scores, min(12, len(scores) - 1))[:12]
+        return {int(i): round(float(scores[i]), 6) for i in sorted(best) if scores[i] >= .15}
+
+    def identify(self, lines: Sequence[str], limit: int = 5, headings: Sequence[str] = ()) -> List[NameMatch]:
+        """Rank cards for the lines of one full read. Uses title, effect text and passcode.
+
+        ``headings`` are the lines at the top of the picture, where a title is expected.
+        """
+        title_scores: Dict[Tuple[int, str], Tuple[float, Card, str]] = {}
+        top = {normalize_card_name(line) for line in headings}
+        in_place, used = set(), set()
+
+        def add(key, score, read):
+            if score >= .85:
+                used.add(read)      # one line is one piece of evidence: a title is not text as well
+            for card, language in self._titles[key]:
+                slot = id(card), language
+                if score > title_scores.get(slot, (0.,))[0]:
+                    title_scores[slot] = score, card, language
+                    (in_place.add if read in top else in_place.discard)(slot)
+
+        # In the order of the lines, never in that of a set: the same picture must always give the same answer.
+        keys = [k for k in dict.fromkeys(normalize_card_name(line) for line in lines if len(line) <= 70) if len(k) >= 5]
+        exact = [key for key in keys if key in self._titles]
+        for key in exact:
+            add(key, 1., key)
+        # Similar names are only worth a search when no line is a name as printed.
+        for key in () if exact else keys:
+            for title, score, _ in process.extract(key, self._title_keys, scorer=fuzz.ratio,
+                                                   score_cutoff=76, limit=3):
+                add(title, score / 100, key)
+        text_scores: Dict[Tuple[int, str], Tuple[float, Card, str]] = {}
+        for document, score in self._text_scores([x for x in lines if normalize_card_name(x) not in used]).items():
+            card, language = self._docs[document]
+            slot = id(card), language
+            if score > text_scores.get(slot, (0.,))[0]:
+                text_scores[slot] = score, card, language
+        numbers = {int(n) for n in re.findall(r"(?<!\d)\d{8}(?!\d)", " ".join(lines))}
+        passcodes = {id(self.by_id[n]): self.by_id[n] for n in numbers if n in self.by_id}
+
+        best: Dict[int, NameMatch] = {}
+        slots = set(title_scores) | set(text_scores) | {(key, "") for key in passcodes}
+        for slot in sorted(slots, key=lambda slot: (not slot[1], slot[1] != "EN", slot[1])):
+            title, text = title_scores.get(slot), text_scores.get(slot)
+            card = (title or text or (0, passcodes.get(slot[0])))[1]
+            match = NameMatch(card, title[0] if title else 0., text[0] if text else 0.,
+                              slot[0] in passcodes, slot[1] or "EN", slot in in_place)
+            old = best.get(slot[0])
+            if old is None or match.score > old.score:
+                best[slot[0]] = match
+            elif match.score == old.score and slot[1] and old.language != "EN":
+                best[slot[0]] = replace(old, tied=True)     # English comes first: other records often have its text
+        return sorted(best.values(), key=lambda m: (-m.score, m.card.name))[:limit]
+
+    def by_title_fragment(self, lines: Sequence[str], limit: int = 4) -> List[Card]:
+        """Cards whose name contains a damaged title. A shortlist to check against the artwork."""
+        scores: Dict[int, Tuple[float, Card]] = {}
+        for line in lines[:6]:
+            key = normalize_card_name(line)
+            if not 6 <= len(key) <= 60:
+                continue
+            for title, score, _ in process.extract(key, self._title_keys, scorer=fuzz.partial_ratio,
+                                                   score_cutoff=80, limit=limit * 2):
+                rank = score / 100 * min(1., len(key) / max(6, .5 * len(title)))
+                for card, _ in self._titles[title]:
+                    if rank > scores.get(id(card), (0.,))[0]:
+                        scores[id(card)] = rank, card
+        return [card for _, card in sorted(scores.values(), key=lambda x: (-x[0], x[1].name))[:limit]]

@@ -1,44 +1,31 @@
-"""Photo scan API (#575): validation, missing scanner deps, real card photos, commit, event loop."""
+"""Photo scan API (#575): validation, what is certain and what is asked, commit, event loop."""
 
 import asyncio
-import base64
+import io
 import os
-import re
 import threading
 import time
+from types import SimpleNamespace
 
 import httpx
+import numpy as np
 import pytest
 from fastapi.testclient import TestClient
+from PIL import Image
 
 import main
-from src.api import common, routes_scan
+from src.api import common
 from src.core.audit import audit
 from src.core.models import Collection
 from src.services import auth_middleware, scan_api
 from src.services.api_key_service import ApiKeyService, FailedAttemptLimiter
+from src.services.scan_core import ScanCore
 from tests.api_coverage_helpers import build_env
-
-# tests/conftest.py runs tests in a temporary directory; card images live in the checkout.
-REPO = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-IMAGES = os.path.join(REPO, "data", "images")
-REAL_LOAD = type(common.ygo_service).load_card_database.__get__(common.ygo_service)
-ASH, CAT, ABAKI = 14558127, 24140059, 12694768
+from tests.scan_helpers import EngineError, FakeEngine, ReaderUnavailable, catalog, jpeg, seen, value
 
 
-def have_images(*ids):
-    return (scan_api.SCANNER_AVAILABLE and os.path.exists(os.path.join(REPO, "data", "db", "card_db.json"))
-            and all(os.path.exists(os.path.join(IMAGES, f"{i}.jpg")) for i in ids))
-
-
-needs_scanner = pytest.mark.skipif(not have_images(ASH, CAT, ABAKI),
-                                   reason="scanner dependencies, local card images (data/images) or card database not available")
-
-
-def _app(tmp_path, monkeypatch, *, real_db):
+def _app(tmp_path, monkeypatch):
     env = build_env(tmp_path, monkeypatch)
-    if real_db:
-        monkeypatch.setattr(common.ygo_service, "load_card_database", REAL_LOAD)
     keys = ApiKeyService(tmp_path / "api_keys.json")
     monkeypatch.setattr(auth_middleware, "api_key_service", keys)
     monkeypatch.setattr(auth_middleware, "api_key_auth_limiter", FailedAttemptLimiter(max_failures=50))
@@ -51,18 +38,9 @@ def _app(tmp_path, monkeypatch, *, real_db):
 
 
 @pytest.fixture
-def api(tmp_path, monkeypatch):
-    """main.app with an isolated key store, collections dir, audit log and the real card database."""
-    env = _app(tmp_path, monkeypatch, real_db=True)
-    yield env
-    env.client.close()
-    audit.set_directory(None)
-
-
-@pytest.fixture
 def fake_api(tmp_path, monkeypatch):
-    """Like ``api`` but with the helpers' three-card database (no data files, no ML)."""
-    env = _app(tmp_path, monkeypatch, real_db=False)
+    """main.app with an isolated key store, collections dir, audit log and the helpers' three-card database."""
+    env = _app(tmp_path, monkeypatch)
     yield env
     env.client.close()
     audit.set_directory(None)
@@ -97,39 +75,17 @@ def quantity(pm, filename="main.json"):
     return sum(e.quantity for c in pm.load_collection(filename).cards for v in c.variants for e in v.entries)
 
 
-def photo(card_id, *, mode="table", rotate_to=0):
-    """A synthetic 'phone photo' of a cached card image: on a table, tilted, or cropped to the card."""
-    import cv2
-    import numpy as np
-
-    card = cv2.imread(os.path.join(IMAGES, f"{card_id}.jpg"))
-    card = cv2.resize(card, None, fx=2.5, fy=2.5, interpolation=cv2.INTER_CUBIC)
-    if mode == "cropped":
-        frame = card
-    else:
-        h, w = card.shape[:2]
-        frame = np.full((int(h * 1.6), int(w * 1.6), 3), (40, 90, 60), np.uint8)
-        frame[int(h * 0.3):int(h * 0.3) + h, int(w * 0.3):int(w * 0.3) + w] = card
-        if mode == "tilted":
-            m = cv2.getRotationMatrix2D((frame.shape[1] / 2, frame.shape[0] / 2), 12, 1.0)
-            frame = cv2.warpAffine(frame, m, (frame.shape[1], frame.shape[0]), borderValue=(40, 90, 60))
-    if rotate_to == 90:
-        frame = cv2.rotate(frame, cv2.ROTATE_90_COUNTERCLOCKWISE)
-    return cv2.imencode(".jpg", frame)[1].tobytes()
-
-
 # --------------------------------------------------------------------------- no ML needed
 
 def scanner_present(monkeypatch):
     """Pretend the optional scanner stack is installed (CI has none of it); the tests that
     use this never reach the models."""
-    monkeypatch.setattr(scan_api, "SCANNER_AVAILABLE", True)
     monkeypatch.setattr(scan_api, "status", lambda: {"available": True, "missing": [], "message": "Scanner ready"})
 
 
 def test_upload_validation(fake_api, monkeypatch):
     scanner_present(monkeypatch)
-    monkeypatch.setattr(scan_api, "_manager", lambda: pytest.fail("invalid uploads must not reach the scanner"))
+    monkeypatch.setattr(scan_api, "_core", lambda: pytest.fail("invalid uploads must not reach the scanner"))
     c = fake_api.client
     assert c.post("/api/v1/scan", content=b"GIF89a" + b"\0" * 64, headers={"Content-Type": "image/gif"}).status_code == 415
     assert c.post("/api/v1/scan", content=b"").status_code == 400
@@ -149,46 +105,17 @@ def test_decompression_bomb_is_refused_from_the_header_without_decoding(fake_api
     data = bomb_png()
     assert len(data) < 100_000
 
-    def no_decode(*args, **kwargs):
-        raise AssertionError("imdecode must not run for an oversized image")
-
-    import types
-
-    cv2_stub = types.SimpleNamespace(imdecode=no_decode, IMREAD_COLOR=1)
-    monkeypatch.setitem(__import__("sys").modules, "cv2", cv2_stub)
+    monkeypatch.setattr(Image.Image, "convert", lambda *_a, **_k: pytest.fail("nothing may be decoded"))
     with pytest.raises(scan_api.ImageTooLarge):
         scan_api.check_dimensions(data)
     with pytest.raises(scan_api.ImageTooLarge):
-        scan_api._decode(data)
-    monkeypatch.setattr(scan_api, "SCANNER_AVAILABLE", True)
+        scan_api._decode(data, 0)
     monkeypatch.setattr(scan_api, "status", lambda: {"available": True, "missing": [], "message": "ok"})
-    monkeypatch.setattr(scan_api, "_manager", lambda: pytest.fail("the scanner must not be reached"))
+    monkeypatch.setattr(scan_api, "_core", lambda: pytest.fail("the scanner must not be reached"))
     r = fake_api.client.post("/api/v1/scan", content=data, headers={"Content-Type": "image/png"})
     assert r.status_code == 413 and "megapixels" in r.json()["detail"]
     # Normal sizes still pass the header check.
     assert scan_api.check_dimensions(bomb_png(side=300)) == (300, 300)
-
-
-def test_api_scans_share_the_scan_page_inference_lock(monkeypatch):
-    """R1-06: the API takes the same lock as the Scan page worker around inference."""
-    import types
-
-    held = []
-    lock = threading.Lock()
-    manager = types.SimpleNamespace(scanner=object(), inference_lock=lock)
-    monkeypatch.setattr(scan_api, "SCANNER_AVAILABLE", True)
-    monkeypatch.setattr(scan_api, "_manager", lambda: manager)
-    monkeypatch.setattr(scan_api, "check_dimensions", lambda data: (100, 100))
-    monkeypatch.setattr(scan_api, "_decode", lambda data: held.append(("decode", lock.locked())) or "frame")
-    monkeypatch.setattr(scan_api, "_run_pipeline", lambda m, f: held.append(("scan", lock.locked())) or
-                        {"no_card_detected": True})
-    monkeypatch.setattr(scan_api, "_with_border", lambda frame: frame)
-    scan_api.identify(b"x")
-    assert held[0] == ("decode", True) and all(locked for _, locked in held) and not lock.locked()
-    monkeypatch.setattr(scan_api, "QUEUE_TIMEOUT", 0.05)
-    with lock:  # the Scan page is busy: the API waits, then reports busy
-        with pytest.raises(scan_api.ScannerBusy):
-            scan_api.identify(b"x")
 
 
 def test_commit_rejects_bad_fields_with_422_and_changes_nothing(fake_api):
@@ -222,49 +149,6 @@ def test_commit_is_idempotent_per_scan(fake_api):
     assert len(adds) == 1
 
 
-def test_fuzzy_name_is_labelled_and_alternatives_are_reported():
-    """R1-03: an OCR slip close to two real names is fuzzy with an alternative; a unique one is fuzzy alone."""
-    from src.services.scanner.pipeline import CardScanner
-
-    scanner = CardScanner.__new__(CardScanner)
-    scanner.ensure_validation_data = lambda: None
-    scanner.TRANS_TABLE = str.maketrans({})
-    names = ["Harvest Angel of Doom", "Harvest Angel of Wisdom", "Ash Blossom & Joyous Spring", "Dark Magician"]
-    scanner.valid_card_names_norm = {scanner._normalize_card_name(n): n for n in names}
-
-    assert scanner._match_card_name_detail(["Dark Magician"]) == ("Dark Magician", False, [])
-    name, fuzzy, others = scanner._match_card_name_detail(["Ash Blossom Joyous Sprinq"])
-    assert (name, fuzzy, others) == ("Ash Blossom & Joyous Spring", True, [])
-    name, fuzzy, others = scanner._match_card_name_detail(["Harvest Angel of Wdoom"])
-    assert (name, fuzzy, others) == ("Harvest Angel of Doom", True, ["Harvest Angel of Wisdom"])
-    assert scanner._match_card_name_texts(["Harvest Angel of Wdoom"]) == name
-
-    from src.services.scanner.models import OCRResult
-
-    ocr = OCRResult(engine="t", raw_text="", card_name=name, card_name_fuzzy=True, card_name_alternatives=others)
-    why = scan_api._why({"name": name, "card_id": 1}, {"best_ocr": ocr})
-    assert why[0].startswith("fuzzy name: read approximately as") and others[0] in why[0]
-
-
-def test_weak_art_similarity_is_not_called_a_match():
-    """R1-04."""
-    weak = scan_api._why({"name": "X", "image_id": 7}, {"art_match_yolo": {"image_id": 7, "score": 0.63, "method": "orb"}})
-    strong = scan_api._why({"name": "X", "image_id": 7}, {"art_match_yolo": {"image_id": 7, "score": 0.91}})
-    assert weak == ["weak art similarity (orb, score 0.63)"]
-    assert strong[0].startswith("artwork matches")
-
-
-def test_missing_scanner_dependencies_report_503(api, monkeypatch):
-    monkeypatch.setattr(scan_api, "SCANNER_AVAILABLE", False)
-    monkeypatch.setattr(scan_api, "_missing_modules", lambda: ["easyocr", "ultralytics"])
-    state = api.client.get("/api/v1/scan/status").json()
-    assert state["available"] is False and state["missing"] == ["easyocr", "ultralytics"]
-    r = api.client.post("/api/v1/scan", content=b"\xff\xd8\xff" + b"\0" * 64, headers={"Content-Type": "image/jpeg"})
-    assert r.status_code == 503 and "easyocr" in r.json()["detail"]["message"]
-    with pytest.raises(scan_api.ScannerUnavailable):
-        scan_api.identify(b"\xff\xd8\xff")
-
-
 def test_scans_run_off_the_event_loop(fake_api, monkeypatch):
     """A slow scan must not block other requests (the UI shares the event loop)."""
     scanner_present(monkeypatch)
@@ -294,115 +178,186 @@ def test_scans_run_off_the_event_loop(fake_api, monkeypatch):
     assert all(r.json()["thread"] != threading.main_thread().name for r in results)
 
 
-# --------------------------------------------------------------------------- real pipeline
+# --------------------------------------------------------------------------- what the scanner says
+
+
+class PhotoEngine(FakeEngine):
+    """The core as far as a single photo needs it."""
+
+    def read_picture(self, image):
+        self.pictures = [*getattr(self, "pictures", []), image]
+        answer = self.answers.pop(0)
+        if isinstance(answer, Exception):
+            raise answer
+        return answer
+
 
 @pytest.fixture
-def reference_images(api, monkeypatch):
-    """A fixed reference set (#626 R1-02): the three test cards plus the first 60 other images by
-    name, copied to a temporary directory, so results don't depend on how many images a checkout has."""
-    import shutil
-
-    from src.services.image_manager import image_manager
-
-    ref_dir = api.tmp / "ref-images"
-    ref_dir.mkdir()
-    wanted = [f"{cid}.jpg" for cid in (ASH, CAT, ABAKI)]
-    others = sorted(n for n in os.listdir(IMAGES) if re.fullmatch(r"\d+\.jpg", n) and n not in wanted)[:60]
-    for name in wanted + others:
-        shutil.copy(os.path.join(IMAGES, name), ref_dir / name)
-    manager = scan_api._manager()
-    monkeypatch.setattr(manager, "images_dir", str(ref_dir))
-    monkeypatch.setattr(image_manager, "images_dir", str(ref_dir))
-    monkeypatch.setattr(manager._state, "verifier", None)
-    return str(ref_dir)
+def engine(monkeypatch):
+    engine = PhotoEngine()
+    core = ScanCore(SimpleNamespace(_cards_cache=catalog()), make_engine=lambda *_a, **_k: engine)
+    monkeypatch.setattr(scan_api, "_core", lambda: core)
+    engine.core = core
+    return engine
 
 
-@needs_scanner
-def test_identifies_real_card_photos_and_commits_the_chosen_candidate(api, monkeypatch, reference_images):
-    # The pipeline reads data/images and its art-index cache relative to the working directory.
-    # Collections, keys and the audit log stay isolated by the fixture.
-    monkeypatch.chdir(REPO)
-    # Match against the checkout's card database (read only): ygo_api fixed its data dir at
-    # import (pytest's temporary cwd), and other tests may leave a fake card list in the cache
-    # or a catalog overlay there.
-    from src.services import ygo_api
-    from src.services.catalog_overlay import OverlayStore
+def proposal(set_code, rarity, exists=True):
+    return SimpleNamespace(set_code=set_code, rarity=rarity, image_id=1, exists=exists)
 
-    monkeypatch.setattr(ygo_api, "DB_DIR", os.path.join(REPO, "data", "db"))
-    monkeypatch.setattr(common.ygo_service, "_cards_cache", {})
-    monkeypatch.setattr(common.ygo_service, "overlay", OverlayStore(lambda: str(api.tmp / "overlay.json")))
-    # #613: the art index is built from the checkout's images into a temporary directory
-    # (synchronously here; the app builds it in the background on the first scan).
-    manager = scan_api._manager()
-    monkeypatch.setattr(manager, "debug_dir", str(api.tmp / "scans-debug"))
-    monkeypatch.setattr(manager, "art_index", None)
-    os.makedirs(manager.debug_dir, exist_ok=True)
-    manager._build_art_index()
-    indexed = len(manager.art_index or ())
-    assert indexed > 1, "every reference image must get its own art vector, not only the first"
-    c = api.client
-    r = c.post("/api/v1/scan", files={"file": ("ash.jpg", photo(ASH), "image/jpeg")})
-    assert r.status_code == 200, r.text
-    body = r.json()
-    assert body["card_detected"] and body["best"]["card_id"] == ASH and body["photo_stored"] is False
-    best = body["best"]
-    assert {"card_id", "set_code", "rarity", "language", "confidence", "why", "rank"} <= set(best)
-    assert any("name" in reason or "artwork" in reason for reason in best["why"])
-    if any(name.startswith(f"{ASH}.") for name in manager.art_index.filenames):
-        assert any(reason.startswith("artwork matches") for reason in best["why"]), best["why"]
-    assert body["art_index"] == {"ready": True, "building": False}
 
-    # #616 R1-01 calibration: degraded copies of indexed images (70 %, blur, JPEG 60) still
-    # find themselves above the art-only floor...
-    import random
+def test_a_certain_card_has_one_candidate(engine):
+    engine.answers = [seen(variant_id="AAA-EN001-Ultra Rare-1", rarity=value("Ultra Rare", options=("Ultra Rare", "Common")), proposal=proposal("AAA-EN001", "Ultra Rare"))]
+    result = scan_api.identify(jpeg())
+    assert (result["auto_accept"], result["ambiguous"], result["open_questions"], len(result["candidates"])) == (True, False, [], 1)
+    best = result["best"]
+    assert (best["card_id"], best["set_code"], best["rarity"], best["variant_id"]) == (1, "AAA-EN001", "Ultra Rare", "AAA-EN001-Ultra Rare-1")
+    assert (best["language"], best["first_edition"], result["photo_stored"]) == ("EN", False, False)
+    assert not engine.metas, "the card on the table is not touched"
 
-    import cv2
-    import numpy as np
-    from src.services.scanner import manager as manager_module
 
-    sample = random.Random(616).sample(manager.art_index.filenames, min(25, indexed))
-    hits, scores = 0, []
-    for name in sample:
-        img = cv2.imread(os.path.join(reference_images, name))
-        h, w = img.shape[:2]
-        img = cv2.GaussianBlur(cv2.resize(img, (int(w * 0.7), int(h * 0.7))), (5, 5), 0)
-        img = cv2.imdecode(cv2.imencode(".jpg", img, [cv2.IMWRITE_JPEG_QUALITY, 60])[1], cv2.IMREAD_COLOR)
-        top = manager.search_art_index(manager.scanner.extract_yolo_features(
-            manager._prepare_art_reference_image(img, name)), top_k=1)[0]
-        hits += top["filename"] == name
-        scores.append(top["score"])
-    assert hits >= len(sample) - 2, f"top-1 {hits}/{len(sample)}"
-    assert min(scores) >= manager_module.ART_ONLY_MIN_SCORE, scores
-    # ...while a card-shaped photo of something that is not a card (a flyer) proposes no card.
-    canvas = np.full((1000, 1300, 3), (40, 90, 60), np.uint8)
-    grad = np.linspace(30, 230, 420, dtype=np.uint8)
-    flyer = np.stack([grad, grad[::-1], np.full(420, 128, np.uint8)], axis=-1)[None].repeat(612, 0)
-    cv2.rectangle(flyer, (0, 0), (419, 611), (15, 15, 15), 14)
-    cv2.putText(flyer, "SALE 50%", (30, 60), cv2.FONT_HERSHEY_SIMPLEX, 1.4, (255, 255, 255), 3)
-    cv2.putText(flyer, "Contact us today", (30, 470), cv2.FONT_HERSHEY_SIMPLEX, 0.9, (20, 20, 20), 2)
-    canvas[120:732, 430:850] = flyer
-    non_card = c.post("/api/v1/scan", content=cv2.imencode(".jpg", canvas)[1].tobytes(),
-                      headers={"Content-Type": "image/jpeg"}).json()
-    assert non_card["card_detected"] is True  # reaches the art match...
-    assert non_card["candidates"] == [] and non_card["auto_accept"] is False, non_card  # ...and proposes nothing
+def test_a_certain_printing_in_another_language_is_a_candidate_though_the_english_catalog_lacks_it(engine):
+    engine.answers = [seen(set_code=value("AAA-DE001"), language=value("DE"), proposal=proposal("AAA-DE001", "Ultra Rare"))]
+    result = scan_api.identify(jpeg())
+    assert [(row["set_code"], row["language"]) for row in result["candidates"]] == [("AAA-DE001", "DE")]
 
-    tilted = c.post("/api/v1/scan", content=photo(ABAKI, mode="tilted"), headers={"Content-Type": "image/jpeg"}).json()
-    assert ABAKI in [cand["card_id"] for cand in tilted["candidates"]]
 
-    cropped = c.post("/api/v1/scan", json={"image_base64": base64.b64encode(photo(CAT, mode="cropped")).decode()}).json()
-    assert cropped["best"]["card_id"] == CAT and cropped["added_border"] is True
+def test_an_open_printing_offers_the_likely_one_first_and_never_decides(engine):
+    engine.answers = [
+        seen(reason="set_code", set_code=value(), rarity=value(), open=("set_code", "rarity"), evidence=("name",),
+             proposal=proposal("BBB-EN007", "Rare")),
+        seen(reason="rarity", rarity=value("Common", "suggested", ("Common", "Ultra Rare")), open=("rarity",)),
+        seen(reason="set_code", set_code=value(None, options=("BBB-EN007",)), rarity=value(), open=("set_code",),
+             proposal=proposal("XXX-EN001", "Rare", exists=False)),
+    ]
+    first = scan_api.identify(jpeg())
+    assert not first["auto_accept"] and first["ambiguous"] and first["open_questions"] == ["set_code", "rarity"]
+    assert first["best"]["set_code"] == "BBB-EN007" and first["best"]["confidence"] == 0.5
+    assert {row["set_code"] for row in first["candidates"]} == {"AAA-EN001", "BBB-EN007"}
+    assert [(row["set_code"], row["rarity"]) for row in scan_api.identify(jpeg())["candidates"]] == [
+        ("AAA-EN001", "Common"), ("AAA-EN001", "Ultra Rare")], "the code is certain, only its rarities are asked"
+    third = scan_api.identify(jpeg(), max_candidates=1)
+    assert [row["set_code"] for row in third["candidates"]] == ["BBB-EN007"], "what does not exist is not offered"
 
-    sideways = c.post("/api/v1/scan?rotation=90", content=photo(CAT, rotate_to=90),
-                      headers={"Content-Type": "image/jpeg"}).json()
-    assert sideways["best"]["card_id"] == CAT
 
-    commit = c.post(f"/api/v1/scan/{body['scan_id']}/commit",
-                    json={"collection": "main.json", "rank": 1, "quantity": 2, "condition": "Excellent"})
-    assert commit.status_code == 201, commit.text
-    card = next(x for x in commit.json()["collection"]["cards"] if x["card_id"] == ASH)
-    variant = card["variants"][0]
-    assert variant["set_code"] == best["set_code"] and variant["entries"][0]["quantity"] == 2
-    assert variant["entries"][0]["condition"] == "Excellent"
-    entries = [e for e in audit.query(entity_type="collection", limit=50)["items"] if e.get("source") == "scan"]
-    assert entries and entries[0]["actor"]["name"] == "scan-agent" and entries[0]["via"] == "api"
-    assert c.post(f"/api/v1/scan/{body['scan_id']}/commit", json={"collection": "main.json", "rank": 99}).status_code == 400
+def test_a_proposal_that_leaves_the_rarity_open_adds_no_candidate_without_one(engine):
+    engine.answers = [seen(reason="rarity", rarity=value(None, options=("Common", "Ultra Rare")), open=("rarity",),
+                           proposal=proposal("AAA-EN001", None))]
+    rows = scan_api.identify(jpeg())["candidates"]
+    assert [(row["set_code"], row["rarity"]) for row in rows] == [("AAA-EN001", "Common"), ("AAA-EN001", "Ultra Rare")]
+
+
+def test_no_card_is_no_candidate(engine):
+    engine.answers = [seen(reason="no_card", card_id=None, name=None, evidence=())]
+    result = scan_api.identify(jpeg())
+    assert (result["card_detected"], result["best"], result["candidates"], result["auto_accept"]) == (False, None, [], False)
+    assert result["review_reason"] == "no_card"
+
+
+def test_what_is_not_clear_has_to_be_said_when_adding(fake_api, engine):
+    """An unclear edition or language is asked for, never entered as the usual one."""
+    engine.answers = [seen(reason="first_edition", first_edition=value(True, "suggested"), language=value("DE", "suggested"),
+                           open=("first_edition", "language"), proposal=proposal("AAA-EN001", "Ultra Rare"))]
+    scan = fake_api.client.post("/api/v1/scan", content=jpeg(), headers={"Content-Type": "image/jpeg"})
+    assert scan.status_code == 200, scan.text
+    assert (scan.json()["first_edition"], scan.json()["language"]) == (None, None)
+    path, body = f"/api/v1/scan/{scan.json()['scan_id']}/commit", {"collection": "main.json"}
+    refused = fake_api.client.post(path, json=body)
+    assert refused.status_code == 422 and refused.json()["detail"].startswith("language: the photo does not show it clearly")
+    refused = fake_api.client.post(path, json={**body, "language": "EN"})
+    assert refused.status_code == 422 and refused.json()["detail"].startswith("first_edition: the photo does not show it clearly")
+    assert quantity(fake_api.pm) == 0
+    added = fake_api.client.post(path, json={**body, "language": "EN", "first_edition": False})
+    assert added.status_code == 201, added.text
+    assert quantity(fake_api.pm) == 1
+
+
+def test_a_photo_is_turned_and_its_colours_are_in_the_order_of_the_core(engine):
+    picture = Image.new("RGB", (300, 200), (250, 0, 0))
+    picture.paste((0, 0, 250), (0, 0, 60, 200))  # blue on the left
+    out = io.BytesIO()
+    picture.save(out, "PNG")
+    engine.answers = [seen(), seen()]
+    scan_api.identify(out.getvalue())
+    scan_api.identify(out.getvalue(), rotation=90)
+    straight, turned = engine.pictures
+    assert straight.shape == (200, 300, 3) and tuple(straight[100, 10]) == (250, 0, 0) and tuple(straight[100, 200]) == (0, 0, 250)
+    assert turned.shape == (300, 200, 3) and tuple(turned[10, 100]) == (250, 0, 0), "a quarter to the right: left is now at the top"
+
+
+def test_outages_are_said_and_nothing_is_guessed(fake_api, engine):
+    headers = {"Content-Type": "image/jpeg"}
+    engine.answers = [EngineError("reader_preparing"), ReaderUnavailable("There is no text reader for this computer.")]
+    busy = fake_api.client.post("/api/v1/scan", content=jpeg(), headers=headers)
+    assert busy.status_code == 503 and busy.headers["retry-after"]
+    missing = fake_api.client.post("/api/v1/scan", content=jpeg(), headers=headers)
+    assert missing.status_code == 503 and "text reader" in missing.json()["detail"]
+
+
+def test_missing_packages_are_named(fake_api, monkeypatch):
+    monkeypatch.setattr(scan_api, "missing_modules", lambda: ["cv2"])
+    state = fake_api.client.get("/api/v1/scan/status").json()
+    assert state["available"] is False and state["missing"] == ["cv2"]
+    refused = fake_api.client.post("/api/v1/scan", content=jpeg(), headers={"Content-Type": "image/jpeg"})
+    assert refused.status_code == 503 and "cv2" in refused.json()["detail"]["message"]
+    with pytest.raises(scan_api.ScannerUnavailable):
+        scan_api.identify(jpeg())
+
+
+def test_the_photo_scan_uses_the_engine_of_the_scan_page():
+    """A second engine would be a second text reader."""
+    from src.services.scanning import scan_session
+
+    assert scan_api._core() is scan_session.core
+
+
+def test_a_photo_after_an_update_is_read_with_the_new_catalog(engine):
+    engine.answers = [seen(), seen(), seen()]
+    scan_api.identify(jpeg())
+    scan_api.identify(jpeg())
+    assert ("catalog_changed",) not in engine.told
+    engine.core._service._cards_cache = catalog()
+    scan_api.identify(jpeg())
+    assert engine.told.count(("catalog_changed",)) == 1
+
+
+def test_a_real_answer_of_the_core_arrives_whole(monkeypatch, tmp_path):
+    """Everything above uses a card made up here; this one comes from the recognition itself."""
+    pytest.importorskip("cv2")
+    from src.services.scanner.core.catalog import CoreCatalog
+    from src.services.scanner.core.session import ScanSession
+    from tests.test_scanner_core import LANTERN, ScriptedReader, photo, picture_of, record
+
+    cards = {"en": [record(10000001, "Lantern Keeper Ondra", LANTERN, [("TSTA-EN001", "Super Rare"), ("TSTB-EN044", "Common")])]}
+    reader, engine = ScriptedReader(), PhotoEngine()
+    reader.show("Lantern Keeper Ondra", LANTERN, "TSTA-EN001")
+    engine.read_picture = ScanSession(CoreCatalog(cards), reader, str(tmp_path)).read_picture
+    core = ScanCore(SimpleNamespace(_cards_cache=cards), make_engine=lambda *_a, **_k: engine)
+    monkeypatch.setattr(scan_api, "_core", lambda: core)
+    out = io.BytesIO()
+    Image.fromarray(photo(picture_of(10000001, tmp_path))).save(out, "PNG")
+    result = scan_api.identify(out.getvalue())
+    assert not result["auto_accept"] and result["open_questions"][0] == result["review_reason"] == "set_code"
+    best = result["best"]
+    assert (best["card_id"], best["set_code"], best["rarity"], best["confidence"]) == (10000001, "TSTA-EN001", "Super Rare", 1.0)
+    assert result["language"] is None and "language" in result["open_questions"] and "artwork matches" in best["why"]
+
+
+def test_a_copy_confirmed_by_a_person_comes_at_once_or_later():
+    late, engine = [], PhotoEngine()
+
+    def make(*_a, on_status=None, on_item=None):
+        engine.on_item = on_item
+        return engine
+
+    core = ScanCore(SimpleNamespace(_cards_cache=catalog()), make_engine=make)
+    assert core.confirm_copy("a") is None  # nothing was scanned yet
+    engine.answers = [seen()]
+    core.identify(np.zeros((9, 9, 3), "uint8"))
+    core.on_item = late.append
+    engine.on_item(seen("b", likely=("one", "two")))
+    assert (late[0].id, late[0].likely) == ("b", ("one", "two"))
+    for answer, expected in ((True, True), (None, None)):
+        engine.confirm_copy = lambda _id, answer=answer: answer
+        assert core.confirm_copy("a") is expected
+    engine.confirm_copy = lambda item_id: seen(item_id, proposal="whole")
+    assert core.confirm_copy("c").id == "c" and core.confirm_copy("c").proposal == "whole"

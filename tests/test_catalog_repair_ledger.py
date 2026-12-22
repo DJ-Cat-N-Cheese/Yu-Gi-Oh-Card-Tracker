@@ -507,20 +507,6 @@ def test_what_names_the_right_code_always_follows(shop):
     assert booked(shop) == owned(shop) == {RIGHT: (*REAL, 3)} and owned(shop, "Other.json") == {OLD: (*REAL, 2)}
 
 
-def test_an_open_scan_page_does_not_bring_the_old_names_back(shop):
-    from src.ui.scan import ScanPage
-
-    page = ScanPage.__new__(ScanPage)
-    page.temp_scans_path = str(shop.data / "scans" / "scans_temp.json")
-    page.recent_collection = shop.persistence.load_collection("Main.json")
-    page.save_recent_scans()
-    page.load_recent_scans()
-    for change, name in ((fix, RIGHT), (undo, OLD)):
-        change(shop)
-        page.save_recent_scans()
-        assert {v["variant_id"] for c in json.loads((shop.data / "scans" / "scans_temp.json").read_text())["cards"] for v in c["variants"]} == {name}
-
-
 def test_only_names_change_in_a_record():
     move = printing_moves.Move(1, OLD, RIGHT, *REAL, *WRONG)
     record = {"lines": {"1": {"key": f"1/{OLD}", "amount": 5}, "2": {"key": "1", "amount": 6}}, "entered": {"items": [

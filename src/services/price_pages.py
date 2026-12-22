@@ -2,7 +2,7 @@
 
 A printing with a price of the last :data:`FRESH_DAYS` days is left alone. If the site refuses programs, the job ends
 and says so; nothing tries to get around that. The next run then goes on after the last page tried. A page that is gone
-or has no price is named, and the job goes on.
+or has no price does not end it. What became of each page is kept until the next run.
 """
 
 from __future__ import annotations
@@ -25,7 +25,8 @@ from src.services.ygo_api import ygo_service
 KIND = "price_pages"
 FRESH_DAYS = 5
 PAUSE_SECONDS = (2.0, 4.0)
-MAX_FAILED = 200
+MAX_NAMED = 200  # of each result
+RESULTS = ("failed", "loaded", "fresh")
 
 Page = Tuple[str, str, str]  # card id, variant id, address
 
@@ -42,9 +43,11 @@ def linked(cards: List[Any]) -> List[Page]:
     return sorted(found)
 
 
-def _is_fresh(card_id: str, variant_id: str) -> bool:
+def _last_price(card_id: str, variant_id: str) -> Optional[str]:
+    """The day of the last price, if it is still fresh."""
     days = ((pricing_service.daily_pricing.get(card_id) or {}).get(variant_id) or {}).get("cardmarket") or {}
-    return bool(days) and max(days) >= (date.today() - timedelta(days=FRESH_DAYS)).isoformat()
+    last = max(days, default="")
+    return last if last >= (date.today() - timedelta(days=FRESH_DAYS)).isoformat() else None
 
 
 def _path() -> str:
@@ -52,59 +55,70 @@ def _path() -> str:
 
 
 def report() -> Dict[str, Any]:
-    """Of the last run: ``last``, the page it tried last if it did not come to the end, and ``failed`` with the reasons."""
+    """Of the last run: ``last``, the page it tried last if it did not come to the end, and for each of :data:`RESULTS`
+    how many pages (``count``) and the first of them by name with the reason (``pages``)."""
     try:
         with open(_path(), encoding="utf-8") as file:
             kept = json.load(file)
-        return {"last": kept["last"], "failed": list(kept["failed"])}
+        return {"last": kept["last"], **{result: {"count": int(kept[result]["count"]), "pages": list(kept[result]["pages"])} for result in RESULTS}}
     except (OSError, ValueError, KeyError, TypeError):
-        return {"last": None, "failed": []}
+        return {"last": None, **_nothing()}
 
 
-def _keep(last: Optional[Sequence[str]], failed: List[Dict[str, str]]) -> None:
+def _nothing() -> Dict[str, Any]:
+    return {result: {"count": 0, "pages": []} for result in RESULTS}
+
+
+def _keep(last: Optional[Sequence[str]], kept: Dict[str, Any]) -> None:
     os.makedirs(os.path.dirname(_path()), exist_ok=True)
-    write_json(_path(), {"last": last, "failed": failed})
+    write_json(_path(), {**kept, "last": last})
 
 
 def _work(job: JobRun) -> Iterator[None]:
     cards = asyncio.run(ygo_service.load_card_database("en"))
     pages, kept = linked(cards), report()
     if job.position is None:  # a new run, not one that goes on after a restart: it begins after the last page tried
-        job.position, kept["failed"] = {"after": kept["last"], "done": 0}, []
+        job.position = {"after": kept["last"], "done": 0}
+        kept.update(_nothing())
     after = job.position["after"]
     first = next((at for at, page in enumerate(pages) if after is None or list(page[:2]) > list(after)), 0)
     pages = pages[first:] + pages[:first]
     job.total, job.done = len(pages), min(job.position["done"], len(pages))
-    for card_id, variant_id, address in pages[job.done:]:
-        asked = not _is_fresh(card_id, variant_id)
-        if asked:
-            problem = None
-            try:
-                price_import.save_page(asyncio.run(public_file.fetch(address)).content, card_id, variant_id)
-                job.counts["loaded"] += 1
-            except public_file.NotFetched as error:
-                if error.refused:
-                    _keep([card_id, variant_id], kept["failed"])
-                    raise RuntimeError(str(error)) from None
-                problem = str(error)
-            except price_import.Refused as error:
-                problem = str(error)
-            if problem:  # a link that is dead says nothing about the next one
-                job.counts["failed"] += 1
-                if len(kept["failed"]) < MAX_FAILED:
-                    kept["failed"].append({**_names(cards, card_id, variant_id), "reason": problem})
+    by_id = {str(card.id): card for card in cards}
+
+    def say(page: Page, result: str, reason: str) -> None:
+        job.counts[result] += 1
+        kept[result]["count"] += 1
+        if len(kept[result]["pages"]) < MAX_NAMED:
+            kept[result]["pages"].append({**_names(by_id.get(page[0]), page[0], page[1]), "reason": reason})
+
+    for page in pages[job.done:]:
+        card_id, variant_id, address = page
+        day = _last_price(card_id, variant_id)
+        asked = day is None
+        if day is not None:
+            say(page, "fresh", f"Last price {day}")
         else:
-            job.counts["fresh"] += 1
+            try:
+                new = price_import.save_page(asyncio.run(public_file.fetch(address)).content, card_id, variant_id)
+                say(page, "loaded", f"{new} new {'price' if new == 1 else 'prices'}" if new else "Nothing new")
+            except public_file.NotFetched as error:
+                say(page, "failed", str(error))  # a link that is dead says nothing about the next one
+                if error.refused:
+                    _keep([card_id, variant_id], kept)
+                    raise RuntimeError(str(error)) from None
+            except price_import.Refused as error:
+                say(page, "failed", str(error))
         job.done += 1
         job.position = {"after": after, "done": job.done}
-        _keep([card_id, variant_id] if job.done < job.total else None, kept["failed"])
+        if asked or job.done == job.total or job.done % 100 == 0:  # those that are fresh follow each other fast
+            _keep([card_id, variant_id] if job.done < job.total else None, kept)
         yield
         if asked and job.done < job.total:
             time.sleep(random.uniform(*PAUSE_SECONDS))
 
 
-def _names(cards: List[Any], card_id: str, variant_id: str) -> Dict[str, str]:
-    card = next((card for card in cards if str(card.id) == card_id), None)
+def _names(card: Any, card_id: str, variant_id: str) -> Dict[str, str]:
     one = next((one for one in (card.card_sets or [] if card else []) if one.variant_id == variant_id), None)
     return {"name": card.name if card else card_id, "set_code": one.set_code if one else "", "rarity": (one.set_rarity or "") if one else ""}
 

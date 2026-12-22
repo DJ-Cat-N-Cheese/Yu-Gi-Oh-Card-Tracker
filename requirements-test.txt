@@ -1,5 +1,5 @@
 # Lightweight runtime and test dependencies for fast CI and local pytest runs.
-# Excludes heavy optional CV/ML scanner stacks (PyTorch/CUDA, EasyOCR, DocTR, YOLO, OpenCV)
+# Excludes heavy optional CV/ML scanner stacks (PyTorch, DocTR, OpenCV)
 # which are mocked in unit tests.
 fastapi==0.168.3
 uvicorn==0.58.0
@@ -14,7 +14,6 @@ aiohttp>=3.12
 aiofiles
 httpx
 Pillow
-langdetect
 pypdf
 numpy<2
 orjson

@@ -50,6 +50,9 @@ const PAGES = "price_pages";
 const pageResults = ({ loaded = 0, fresh = 0, failed = 0 }: Job["counts"]): string[] =>
   Object.entries({ loaded, "still fresh": fresh, failed }).filter(([, count]) => count > 0).map(([word, count]) => `${count.toLocaleString("en-US")} ${word}`);
 
+/** What became of a page, what matters most first. */
+const RESULTS = [["failed", "Failed"], ["loaded", "Loaded"], ["fresh", "Still fresh"]] as const;
+
 /** The Cardmarket pages of all printings that have a link, one after the other. */
 function LinkedPages() {
   const job = useQuery(jobsQuery).data?.jobs.find(({ kind }) => kind === PAGES);
@@ -61,11 +64,16 @@ function LinkedPages() {
       <NotSavedNote change={load} />
       <Button small busy={load.busy || (job !== undefined && isRunning(job))} onClick={() => load.run(null)}><Icon name="refresh" />Load {data.pages.toLocaleString("en-US")} Cardmarket {data.pages === 1 ? "page" : "pages"}</Button>
       {job && <JobStatus job={job} results={pageResults} />}
-      {data.failed.length > 0 && (
-        <Fold title={<>Pages that could not be used <small>{data.failed.length.toLocaleString("en-US")}</small></>}>
-          <List label="Pages that could not be used">
-            {data.failed.map(({ name, set_code: code, rarity, reason }, at) => <Row key={`${at} ${code}`} title={name} detail={[code, rarity, reason].filter(Boolean).join(", ")} />)}
-          </List>
+      {RESULTS.some(([result]) => data[result].count > 0) && (
+        <Fold title={<>Each page {data.failed.count > 0 && <small>{data.failed.count.toLocaleString("en-US")} failed</small>}</>}>
+          {RESULTS.filter(([result]) => data[result].count > 0).map(([result, word]) => (
+            <section key={result} className="updates-files-result" aria-label={word}>
+              <h4>{word} <small>{data[result].count.toLocaleString("en-US")}{data[result].pages.length < data[result].count && `, the first ${data[result].pages.length}`}</small></h4>
+              <List label={word}>
+                {data[result].pages.map(({ name, set_code: code, rarity, reason }, at) => <Row key={`${at} ${code}`} title={name} detail={[code, rarity, reason].filter(Boolean).join(", ")} />)}
+              </List>
+            </section>
+          ))}
         </Fold>
       )}
     </>

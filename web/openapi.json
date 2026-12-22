@@ -21360,7 +21360,7 @@
           "scan"
         ],
         "summary": "Scan Status",
-        "description": "Whether photo scanning is available on this install (optional ML dependencies).",
+        "description": "Whether photo scanning is available on this install, and why not.",
         "operationId": "scan_status_api_v1_scan_status_get",
         "responses": {
           "200": {
@@ -21409,7 +21409,7 @@
           "scan"
         ],
         "summary": "Scan Photo",
-        "description": "Identify the card on one photo. Returns ranked candidates; nothing is added.\n\nCheck ``best``, ``auto_accept`` and ``review_reason``, confirm the printing\nwith the user when unsure, then call ``POST /scan/{scan_id}/commit``. The\nphoto is not stored; the candidates are kept in memory for 30 minutes.\n503 when the scanner dependencies are missing or the scanner stays busy.",
+        "description": "Identify the card on one photo. Returns ranked candidates; nothing is added.\n\nCheck ``best``, ``auto_accept`` and ``review_reason``, confirm the printing\nwith the user when unsure, then call ``POST /scan/{scan_id}/commit``. The\nphoto is not stored; the candidates are kept in memory for 30 minutes.\n503 when cards cannot be recognised here, or not at the moment.",
         "operationId": "scan_photo_api_v1_scan_post",
         "security": [
           {
@@ -39771,34 +39771,6 @@
         ],
         "title": "ExtraOut"
       },
-      "FailedPage": {
-        "properties": {
-          "name": {
-            "type": "string",
-            "title": "Name"
-          },
-          "set_code": {
-            "type": "string",
-            "title": "Set Code"
-          },
-          "rarity": {
-            "type": "string",
-            "title": "Rarity"
-          },
-          "reason": {
-            "type": "string",
-            "title": "Reason"
-          }
-        },
-        "type": "object",
-        "required": [
-          "name",
-          "set_code",
-          "rarity",
-          "reason"
-        ],
-        "title": "FailedPage"
-      },
       "Features": {
         "properties": {
           "scanner": {
@@ -44237,6 +44209,34 @@
         ],
         "title": "LinkPrinting"
       },
+      "LinkedPage": {
+        "properties": {
+          "name": {
+            "type": "string",
+            "title": "Name"
+          },
+          "set_code": {
+            "type": "string",
+            "title": "Set Code"
+          },
+          "rarity": {
+            "type": "string",
+            "title": "Rarity"
+          },
+          "reason": {
+            "type": "string",
+            "title": "Reason"
+          }
+        },
+        "type": "object",
+        "required": [
+          "name",
+          "set_code",
+          "rarity",
+          "reason"
+        ],
+        "title": "LinkedPage"
+      },
       "LinkedPages": {
         "properties": {
           "pages": {
@@ -44245,18 +44245,23 @@
             "description": "Printings with a link to their page at Cardmarket"
           },
           "failed": {
-            "items": {
-              "$ref": "#/components/schemas/FailedPage"
-            },
-            "type": "array",
-            "title": "Failed",
-            "description": "Of the last run: pages that could not be used, the first 200"
+            "$ref": "#/components/schemas/PagesOfRun",
+            "description": "Of the last run: pages that could not be used, and why"
+          },
+          "loaded": {
+            "$ref": "#/components/schemas/PagesOfRun"
+          },
+          "fresh": {
+            "$ref": "#/components/schemas/PagesOfRun",
+            "description": "Not asked for, because the last price is at most 5 days old"
           }
         },
         "type": "object",
         "required": [
           "pages",
-          "failed"
+          "failed",
+          "loaded",
+          "fresh"
         ],
         "title": "LinkedPages"
       },
@@ -47812,6 +47817,28 @@
           "closed_worth"
         ],
         "title": "PacksOut"
+      },
+      "PagesOfRun": {
+        "properties": {
+          "count": {
+            "type": "integer",
+            "title": "Count"
+          },
+          "pages": {
+            "items": {
+              "$ref": "#/components/schemas/LinkedPage"
+            },
+            "type": "array",
+            "title": "Pages",
+            "description": "The first 200"
+          }
+        },
+        "type": "object",
+        "required": [
+          "count",
+          "pages"
+        ],
+        "title": "PagesOfRun"
       },
       "Part": {
         "properties": {
@@ -56436,7 +56463,7 @@
               }
             ],
             "title": "Language",
-            "description": "Defaults to the language detected on the photo"
+            "description": "Defaults to the language read on the photo; needed when that was not clear"
           },
           "first_edition": {
             "anyOf": [
@@ -56448,7 +56475,7 @@
               }
             ],
             "title": "First Edition",
-            "description": "Defaults to the edition detected on the photo"
+            "description": "Defaults to the edition read on the photo; needed when that was not clear"
           },
           "storage_location": {
             "anyOf": [
@@ -58559,49 +58586,6 @@
       },
       "ScannerSettings": {
         "properties": {
-          "ocr_tracks": {
-            "items": {
-              "type": "string",
-              "enum": [
-                "easyocr",
-                "doctr"
-              ]
-            },
-            "type": "array",
-            "title": "Ocr Tracks"
-          },
-          "preprocessing_mode": {
-            "type": "string",
-            "enum": [
-              "classic",
-              "classic_white_bg",
-              "yolo",
-              "yolo26"
-            ],
-            "title": "Preprocessing Mode",
-            "default": "classic"
-          },
-          "art_match_yolo": {
-            "type": "boolean",
-            "title": "Art Match Yolo",
-            "default": true
-          },
-          "art_match_threshold": {
-            "anyOf": [
-              {
-                "type": "number"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Art Match Threshold"
-          },
-          "ambiguity_threshold": {
-            "type": "number",
-            "title": "Ambiguity Threshold",
-            "default": 10.0
-          },
           "rotation": {
             "type": "integer",
             "title": "Rotation",
@@ -58640,79 +58624,6 @@
       },
       "ScannerSettingsUpdate": {
         "properties": {
-          "ocr_tracks": {
-            "anyOf": [
-              {
-                "items": {
-                  "type": "string",
-                  "enum": [
-                    "easyocr",
-                    "doctr"
-                  ]
-                },
-                "type": "array",
-                "minItems": 1
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Ocr Tracks"
-          },
-          "preprocessing_mode": {
-            "anyOf": [
-              {
-                "type": "string",
-                "enum": [
-                  "classic",
-                  "classic_white_bg",
-                  "yolo",
-                  "yolo26"
-                ]
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Preprocessing Mode"
-          },
-          "art_match_yolo": {
-            "anyOf": [
-              {
-                "type": "boolean"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Art Match Yolo"
-          },
-          "art_match_threshold": {
-            "anyOf": [
-              {
-                "type": "number",
-                "maximum": 1.0,
-                "minimum": 0.0
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Art Match Threshold"
-          },
-          "ambiguity_threshold": {
-            "anyOf": [
-              {
-                "type": "number",
-                "maximum": 100.0,
-                "minimum": 0.0
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Ambiguity Threshold"
-          },
           "rotation": {
             "anyOf": [
               {

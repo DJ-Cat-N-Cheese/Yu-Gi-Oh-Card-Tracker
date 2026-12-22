@@ -4352,7 +4352,7 @@ export interface paths {
         };
         /**
          * Scan Status
-         * @description Whether photo scanning is available on this install (optional ML dependencies).
+         * @description Whether photo scanning is available on this install, and why not.
          */
         get: operations["scan_status_api_v1_scan_status_get"];
         put?: never;
@@ -4379,7 +4379,7 @@ export interface paths {
          *     Check ``best``, ``auto_accept`` and ``review_reason``, confirm the printing
          *     with the user when unsure, then call ``POST /scan/{scan_id}/commit``. The
          *     photo is not stored; the candidates are kept in memory for 30 minutes.
-         *     503 when the scanner dependencies are missing or the scanner stays busy.
+         *     503 when cards cannot be recognised here, or not at the moment.
          */
         post: operations["scan_photo_api_v1_scan_post"];
         delete?: never;
@@ -10384,17 +10384,6 @@ export interface components {
             /** Note */
             note: string;
         };
-        /** FailedPage */
-        FailedPage: {
-            /** Name */
-            name: string;
-            /** Set Code */
-            set_code: string;
-            /** Rarity */
-            rarity: string;
-            /** Reason */
-            reason: string;
-        };
         /** Features */
         Features: {
             /**
@@ -12121,6 +12110,17 @@ export interface components {
              */
             is_known: boolean;
         };
+        /** LinkedPage */
+        LinkedPage: {
+            /** Name */
+            name: string;
+            /** Set Code */
+            set_code: string;
+            /** Rarity */
+            rarity: string;
+            /** Reason */
+            reason: string;
+        };
         /** LinkedPages */
         LinkedPages: {
             /**
@@ -12128,11 +12128,11 @@ export interface components {
              * @description Printings with a link to their page at Cardmarket
              */
             pages: number;
-            /**
-             * Failed
-             * @description Of the last run: pages that could not be used, the first 200
-             */
-            failed: components["schemas"]["FailedPage"][];
+            /** @description Of the last run: pages that could not be used, and why */
+            failed: components["schemas"]["PagesOfRun"];
+            loaded: components["schemas"]["PagesOfRun"];
+            /** @description Not asked for, because the last price is at most 5 days old */
+            fresh: components["schemas"]["PagesOfRun"];
         };
         /** LiveEvent */
         LiveEvent: {
@@ -13413,6 +13413,16 @@ export interface components {
             /** Started */
             started: components["schemas"]["PackOut"][];
             closed_worth: components["schemas"]["ClosedPacksOut"] | null;
+        };
+        /** PagesOfRun */
+        PagesOfRun: {
+            /** Count */
+            count: number;
+            /**
+             * Pages
+             * @description The first 200
+             */
+            pages: components["schemas"]["LinkedPage"][];
         };
         /** Part */
         Part: {
@@ -16397,12 +16407,12 @@ export interface components {
             condition: "Mint" | "Near Mint" | "Excellent" | "Good" | "Light Played" | "Played" | "Poor" | "Damaged";
             /**
              * Language
-             * @description Defaults to the language detected on the photo
+             * @description Defaults to the language read on the photo; needed when that was not clear
              */
             language?: string | null;
             /**
              * First Edition
-             * @description Defaults to the edition detected on the photo
+             * @description Defaults to the edition read on the photo; needed when that was not clear
              */
             first_edition?: boolean | null;
             /** Storage Location */
@@ -17199,26 +17209,6 @@ export interface components {
         };
         /** ScannerSettings */
         ScannerSettings: {
-            /** Ocr Tracks */
-            ocr_tracks?: ("easyocr" | "doctr")[];
-            /**
-             * Preprocessing Mode
-             * @default classic
-             * @enum {string}
-             */
-            preprocessing_mode: "classic" | "classic_white_bg" | "yolo" | "yolo26";
-            /**
-             * Art Match Yolo
-             * @default true
-             */
-            art_match_yolo: boolean;
-            /** Art Match Threshold */
-            art_match_threshold?: number | null;
-            /**
-             * Ambiguity Threshold
-             * @default 10
-             */
-            ambiguity_threshold: number;
             /**
              * Rotation
              * @default 0
@@ -17236,16 +17226,6 @@ export interface components {
         };
         /** ScannerSettingsUpdate */
         ScannerSettingsUpdate: {
-            /** Ocr Tracks */
-            ocr_tracks?: ("easyocr" | "doctr")[] | null;
-            /** Preprocessing Mode */
-            preprocessing_mode?: ("classic" | "classic_white_bg" | "yolo" | "yolo26") | null;
-            /** Art Match Yolo */
-            art_match_yolo?: boolean | null;
-            /** Art Match Threshold */
-            art_match_threshold?: number | null;
-            /** Ambiguity Threshold */
-            ambiguity_threshold?: number | null;
             /** Rotation */
             rotation?: (0 | 90 | 180 | 270) | null;
             /** Scan Overlay Duration */

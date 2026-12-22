@@ -16,7 +16,7 @@ from src.core.save_merge import SaveConflictError
 from src.services.pending_changelog import PendingChangelog
 from tests.api_coverage_helpers import client, env  # noqa: F401
 from tests.page_env import KINDS, copies, make, owned, pages, shown, stacks  # noqa: F401
-from src.ui import collection, deck_builder, import_tools, save_conflict, scan
+from src.ui import collection, deck_builder, import_tools, save_conflict
 
 CARD = {"card_id": 1, "name": "Card", "set_code": "LOB-001", "rarity": "Common", "language": "EN",
         "condition": "Near Mint", "first_edition": False}
@@ -137,20 +137,6 @@ def test_undo_marks_undone_only_after_its_save_and_reverts_once(pages, refused, 
     from src.core.audit import audit
     if kind != "browse_sets":  # has no Undo button; the others name their operation (R1-01)
         assert _undo_operations(audit) == ["Undo last change"]
-
-
-def test_scan_add_all_logs_after_save(cm):
-    page = scan.ScanPage.__new__(scan.ScanPage)
-    page.target_collection_file = "c.json"
-    page.recent_collection = Collection.model_validate({"name": "Recent", "cards": [{
-        "card_id": 1, "name": "Card", "variants": [{"variant_id": "v", "set_code": "LOB-001", "rarity": "Common",
-                                                     "entries": [{"quantity": 1}]}]}]})
-    with patch.object(scan, "changelog_manager", cm), patch.object(scan, "ui"), \
-            patch.object(scan, "run", MagicMock(io_bound=AsyncMock(return_value=Collection(name="c")))), \
-            patch.object(scan, "ygo_service", MagicMock(get_card=MagicMock(return_value=None))), \
-            patch.object(scan, "save_collection_from_ui", AsyncMock(side_effect=SaveConflictError("c", ["x"]))):
-        run(page.commit_cards())
-    assert _ids(cm) == [99]
 
 
 def test_deck_builder_logs_after_save(tmp_path):

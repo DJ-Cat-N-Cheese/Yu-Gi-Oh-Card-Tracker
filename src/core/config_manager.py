@@ -10,10 +10,6 @@ logger = logging.getLogger(__name__)
 CONFIG_PATH = "data/scanner_config.json"
 
 DEFAULT_CONFIG = {
-    "ocr_tracks": ["doctr"],
-    "preprocessing_mode": "classic",
-    "art_match_yolo": True,
-    "ambiguity_threshold": 10.0,
     "rotation": 0,
     "scan_overlay_duration": 1000
 }

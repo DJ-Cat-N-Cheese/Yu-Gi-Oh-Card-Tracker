@@ -50,3 +50,33 @@ jobs:
             echo "Tests wrote to repository root data/ or config.json"
             exit 1
           fi
+
+  text-reader:
+    # Scanning on Linux and Windows: docTR with its real models reads a drawn card.
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest]
+    runs-on: ${{ matrix.os }}
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+          cache: 'pip'
+          cache-dependency-path: requirements.txt
+
+      - name: Install the app
+        run: |
+          python -m pip install --upgrade pip
+          pip install -r requirements.txt pytest pytest-asyncio
+          python -c "import torch; assert not torch.version.cuda, 'the large torch was installed'"
+
+      - name: Read a drawn card
+        run: python -m pytest tests/test_scanner_doctr.py
+        env:
+          OPENYUGI_READ_WITH_DOCTR: '1'
