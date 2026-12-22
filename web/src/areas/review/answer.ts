@@ -3,7 +3,7 @@ import type { components } from "../../api/schema";
 type Schemas = components["schemas"];
 export type Question = Schemas["ReviewItem"];
 export type Details = Schemas["ReviewDetails"];
-export type Printing = Schemas["ScanPrinting"];
+export type Printing = Schemas["PossiblePrinting"];
 export type Asked = Question["asks"]["field"];
 export type Answer = Partial<Schemas["ReviewAnswer"]> & { quantity?: number };
 
