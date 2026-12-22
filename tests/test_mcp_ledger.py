@@ -147,3 +147,21 @@ def test_a_parcel_that_an_assistant_reports_brings_its_cards(world, agent):  # n
         got = _data(agent("ledger_receive", transaction_id=order["id"], received_on="2026-12-04", request_id="there"))
         assert got["collection"] == "main.json" and got["transaction"]["lines"][0]["expected"] == 0
         assert copies(world) == before + 2
+
+
+def test_the_box_of_a_parcel_can_arrive_after_its_cards(world, agent):  # noqa: F811
+    box = {"item": {"kind": "sealed", "key": world.product()}, "quantity": 1, "amount": "9.00", "expected": 1}
+    cards = {"item": card(1).item().model_dump(), "quantity": 2, "amount": "1.00", "expected": 2, "link": {"into": "main.json"}}
+    order = _data(agent("ledger_record", transaction={"type": "buy", "date": "2026-12-01", "lines": [cards, box]}, request_id="both"))["transaction"]
+    first, second = (line["id"] for line in order["lines"])
+    before = copies(world)
+    _data(agent("ledger_receive", transaction_id=order["id"], lines={first: 2}, received_on="2026-12-04", request_id="cards"))
+    assert copies(world) == before + 2
+    for _ in range(2):
+        rest = _data(agent("ledger_receive", transaction_id=order["id"], received_on="2026-12-05", request_id="box"))
+        assert "collection" not in rest and [line["expected"] for line in rest["transaction"]["lines"]] == [0, 0]
+        assert copies(world) == before + 2
+    assert "nothing of these" in _error(agent("ledger_receive", transaction_id=order["id"], request_id="more")).lower()
+    _data(agent("undo_apply", operation_id=rest["operation_id"]))
+    lines = _data(agent("ledger_list", type="buy"))["transactions"][0]["lines"]
+    assert {line["id"]: line["expected"] for line in lines} == {first: 0, second: 1} and copies(world) == before + 2

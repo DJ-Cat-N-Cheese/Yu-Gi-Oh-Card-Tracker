@@ -74,7 +74,7 @@ def _update(*args: Any, **kwargs: Any) -> Outcome:
 async def _changed(outcome: Outcome) -> EntryChange:
     detail = await call(_detail, outcome.result["id"])
     fields = change_fields(outcome)
-    return EntryChange(**{**fields, "warnings": fields["warnings"] + detail.taken_from}, entry=detail)
+    return EntryChange(**{**fields, "warnings": fields["warnings"] + detail.taken_from}, entry=detail, added=outcome.result.get("added") or 0)
 
 
 @router.put("/money/entries/{entry_id}", response_model=EntryChange)
