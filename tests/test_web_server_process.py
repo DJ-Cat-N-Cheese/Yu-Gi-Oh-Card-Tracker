@@ -88,3 +88,26 @@ def test_the_connection_survives_an_unexpected_error(process):
     assert response.status == 200 and json.loads(response.read()) == {"next": 1}
     assert connection.sock is used and used is not None
     assert "RuntimeError: on purpose" in process.log()
+
+
+# --------------------------------------------------------------------------- large bodies
+
+
+def _memory_kb(pid: int) -> int:
+    return int(subprocess.check_output(["ps", "-o", "rss=", "-p", str(pid)]))
+
+
+def test_a_stranger_cannot_fill_the_memory(process):
+    before = _memory_kb(process.server.pid)
+    size = 200 * 1024 * 1024
+    with socket.create_connection(("127.0.0.1", process.port), timeout=30) as raw:
+        raw.sendall(f"POST {SESSION} HTTP/1.1\r\nHost: x\r\nX-OpenYuGi-Client: web\r\n"
+                    f"Content-Type: application/json\r\nContent-Length: {size}\r\n\r\n".encode())
+        assert raw.recv(100).startswith(b"HTTP/1.1 413")  # before a single byte of the body
+        chunk = b"x" * (1024 * 1024)
+        try:
+            for _ in range(size // len(chunk)):
+                raw.sendall(chunk)
+        except OSError:
+            pass  # hanging up would be fine too
+    assert _memory_kb(process.server.pid) - before < 60 * 1024

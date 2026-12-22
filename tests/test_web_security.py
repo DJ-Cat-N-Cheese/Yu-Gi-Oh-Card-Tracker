@@ -1,5 +1,7 @@
 """Everything a stranger, another website or a weaker key must not be able to do."""
 
+import asyncio
+
 import pytest
 from starlette.datastructures import Headers
 from starlette.routing import WebSocketRoute
@@ -190,3 +192,49 @@ def test_nobody_else_can_open_a_live_channel(live, path, signed_in, headers):
 def test_a_key_does_not_open_a_live_channel_for_another_site(live):
     with pytest.raises(WebSocketDisconnect):
         _connect(live.browser(signed_in=False), origin=EVIL, **live.bearer("admin"))
+
+
+# --------------------------------------------------------------------------- large requests
+
+
+async def _post_in_pieces(app, path, headers, pieces=1024, size=1024):
+    """Ask the app directly, to count how much of the body it takes. Returns the status and that count."""
+    taken, status = 0, None
+
+    async def receive():
+        nonlocal taken
+        taken += 1
+        return {"type": "http.request", "body": b"x" * size, "more_body": taken < pieces}
+
+    async def send(message):
+        nonlocal status
+        status = message.get("status", status)
+
+    raw = [(name.lower().encode(), value.encode()) for name, value in headers.items()]
+    await app({"type": "http", "method": "POST", "path": path, "raw_path": path.encode(), "query_string": b"",
+               "headers": raw, "scheme": "http", "server": ("testserver", 80), "client": ("10.0.0.9", 1),
+               "http_version": "1.1", "root_path": ""}, receive, send)
+    return status, taken
+
+
+@pytest.mark.parametrize(("length", "most"), [({"Content-Length": "1048576"}, 0), ({}, 17), ({"Content-Length": "5"}, 17)])
+@pytest.mark.parametrize("signed_in", [True, False])
+def test_a_large_sign_in_is_refused_without_reading_it(server, length, most, signed_in):
+    client = server.browser(signed_in)
+    cookie = {"Cookie": f"{COOKIE_NAME}={client.cookies[COOKIE_NAME]}"} if signed_in else {}
+    status, taken = asyncio.run(_post_in_pieces(server.app, "/api/v1/session", {
+        "Host": "testserver", "Content-Type": "application/json", **WEB, **cookie, **length}))
+    assert status == 413 and taken <= most
+
+
+def test_a_sign_in_sent_in_pieces_works(server):
+    pieces = iter([b'{"username": "admin",', b' "password": "admin"}'])
+    response = server.browser(signed_in=False).post("/api/v1/session", content=pieces,
+                                                    headers={**WEB, "Content-Type": "application/json"})
+    assert response.status_code == 200 and response.json()["signed_in"]
+
+
+@pytest.mark.parametrize("path", ["/api/v1/collections", "/api/v1/session/account", "/media/cards/1", "/", "/login"])
+def test_nothing_else_reads_a_body_without_signing_in(server, path):
+    status, taken = asyncio.run(_post_in_pieces(server.app, path, {"Host": "testserver", **WEB}))
+    assert status in {401, 404, 405} and taken == 0

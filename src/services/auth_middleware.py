@@ -23,6 +23,8 @@ from src.web.session_cookie import cookie_header, sets_session_cookie
 PROTECTED_PREFIXES = ('/api', '/media')
 # Signing in, asking whether one is signed in, and signing out work without a session.
 SESSION_PATH = '/api/v1/session'
+# Without a session nobody can send more than a sign-in needs.
+MAX_PUBLIC_BODY_BYTES = 16 * 1024
 SOURCE_HEADER = 'x-openyugi-source'
 # A key's mutating request runs in one history batch; its correlation id is returned in this
 # header (a client such as the MCP server may propose one) so the caller can find its entries.
@@ -144,6 +146,12 @@ class AuthenticationMiddleware:
             response = json_error(403, 'This change did not come from the OpenYuGi page', code='cross_site')
             await response(scope, receive, send)
             return
+        if public:
+            small = await security.receive_small_body(request.headers, receive, MAX_PUBLIC_BODY_BYTES)
+            if small is None:
+                await json_error(413, 'The request is too large')(scope, receive, send)
+                return
+            receive = small
         if principal is None:
             await self.app(scope, receive, send)
             return

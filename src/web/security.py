@@ -79,6 +79,35 @@ def is_same_site_change(headers: Headers) -> bool:
     return is_web_client(headers) and ("origin" not in headers or origin_allowed(headers))
 
 
+async def receive_small_body(headers: Headers, receive: Receive, limit: int) -> Receive | None:
+    """Read the request's body, at most ``limit`` bytes, and return a ``receive`` that replays it.
+
+    ``None`` if it is larger; the rest is then never read into memory.
+    """
+    try:
+        if int(headers.get("content-length", "0")) > limit:
+            return None
+    except ValueError:
+        return None
+    body = b""
+    while True:
+        message = await receive()
+        if message["type"] != "http.request":
+            break  # the client left; the app gets to know it
+        body += message.get("body", b"")
+        if len(body) > limit:
+            return None
+        if not message.get("more_body", False):
+            message = {"type": "http.request", "body": body, "more_body": False}
+            break
+    waiting = [message]
+
+    async def replay() -> Message:
+        return waiting.pop() if waiting else await receive()
+
+    return replay
+
+
 class SecurityHeadersMiddleware:
     """Add :data:`SECURITY_HEADERS` to every HTTP response that does not set them itself."""
 
