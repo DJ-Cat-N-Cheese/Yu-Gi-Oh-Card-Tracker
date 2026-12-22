@@ -580,6 +580,7 @@ class PersistenceManager:
             audit_snapshots.record_collection_change(filename, None, after, {"restores": deleted_by})
             self._tell_scans("collection_back", filename, self.collection_revision(filename), deleted_by, list((after or {}).get("entries", {})))
             live.publish(f"collection:{filename}", "changed", {"file": filename})
+            self._merges("back", filename, deleted_by)
             self._tell(self.back_listeners, filename)
 
     def _merges(self, what: str, *names: Any) -> Any:

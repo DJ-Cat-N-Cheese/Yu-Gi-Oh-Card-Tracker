@@ -72,3 +72,4 @@ button.card-gallery-big { cursor: zoom-in; }
   .card-gallery-price { display: grid; justify-items: start; gap: 6px; font-size: var(--t-ui); }
   .card-gallery-price .price { font-size: var(--t-figure); font-weight: 700; color: var(--ink); }
 }
+.card-gallery-departed { color: var(--ink); font-weight: 650; }

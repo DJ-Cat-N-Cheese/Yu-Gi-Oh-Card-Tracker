@@ -116,9 +116,25 @@ class CollectionMerges:
                     source["gone"] = change or "deleted"
                     changed = True
             if record["file"] == filename:  # it may have been merged again itself
+                record["before"] = {"change": change, "moved": [dict(source["moved"]) for source in record["sources"]]}
                 record["file"], changed = into and into.file, True
                 for source in record["sources"] if into else ():
                     source["moved"] = {old: into.moved[new] for old, new in source["moved"].items() if new in into.moved}
+            if changed:
+                self._write(record)
+
+    def back(self, filename: str, change: str) -> None:
+        """A collection is there again that the history group ``change`` had deleted."""
+        for record in self._all():
+            changed, before = False, record.get("before")
+            for source in record["sources"]:
+                if source["file"] == filename and source["gone"] == change:
+                    source.update(gone=None, content=None)
+                    changed = True
+            if before and before["change"] == change:
+                record["file"], changed = filename, True
+                for source, moved in zip(record["sources"], record.pop("before")["moved"]):
+                    source["moved"] = moved
             if changed:
                 self._write(record)
 

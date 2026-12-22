@@ -5,9 +5,9 @@ import { api, take } from "../../api/client";
 import { messageOf } from "../../api/errors";
 import { collectionQuery } from "../../data/catalog";
 import { useChange } from "../../data/change";
+import { nameProblem } from "../../data/collectionNames";
 import type { Library } from "../../data/library";
 import { collectionName, useOpenCollection } from "../../data/openCollection";
-import { fold } from "../../data/text";
 import { Button } from "../../ui/Button";
 import { Dialog } from "../../ui/Dialog";
 import { CheckBox, Select, TextField } from "../../ui/Field";
@@ -45,7 +45,7 @@ function CopiesForm({ library: { vocabulary }, copies, onChoose, onClose }: Prop
   const [place, setPlace] = useState(copies.storage ?? "");
   const [isDone, setIsDone] = useState(false);
   const isNew = into === NEW;
-  const name = useField("", (text) => (!isNew ? undefined : text.trim() === "" ? "Enter a name" : files.some((one) => fold(collectionName(one)) === fold(text)) ? "There is a collection with this name" : undefined));
+  const name = useField("", (text) => (isNew ? nameProblem(text, files) : undefined));
   const collection = useQuery({ ...collectionQuery(into), enabled: !isNew });
   const storages = isNew ? [] : (collection.data?.storages ?? []);
   const finish = (target: string) => {

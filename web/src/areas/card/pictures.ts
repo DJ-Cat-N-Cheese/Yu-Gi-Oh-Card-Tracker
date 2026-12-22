@@ -52,7 +52,17 @@ export function goneOn({ deleted_at: at }: Pick<CardScan, "deleted_at">): string
   return day.format(date);
 }
 
-export const dayText = (at: string): string => day.format(new Date(at));
+/** Of a moment, or of a day without a time, which is the same day everywhere. */
+export const dayText = (at: string): string => day.format(new Date(at.length === 10 ? `${at}T00:00` : at));
+
+const DEPARTED: Record<NonNullable<CardScan["departure"]>["how"], string> = { sold: "Sold", lost: "Lost", damaged: "Damaged", given_away: "Given away", removed: "Removed" };
+/** `Sold`, if the copies on a scan are not here any more. Without a sale or loss that is known: `Removed`. */
+export const departed = ({ departure, link }: CardScan): string | undefined => (departure ? DEPARTED[departure.how] : link?.gone_at ? DEPARTED.removed : undefined);
+/** `Sold on 21 Dec 2026` */
+export function departedOn(scan: CardScan): string | undefined {
+  const word = departed(scan);
+  return word && `${word} on ${dayText(scan.departure?.date ?? scan.link!.gone_at!)}`;
+}
 
 export const POOR: Record<string, string> = { blurry: "Blurry", cut_off: "Cut off", too_bright: "Too bright" };
 

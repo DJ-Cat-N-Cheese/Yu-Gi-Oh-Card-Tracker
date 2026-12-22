@@ -7,7 +7,7 @@ import { Flag } from "../../ui/Flag";
 import { Icon } from "../../ui/Icon";
 import { Link } from "../../ui/Link";
 import { RarityStamp } from "../../ui/Rarity";
-import { pictureId, POOR, scanDate, scanDay, scanPicture } from "./pictures";
+import { departed, departedOn, pictureId, POOR, scanDate, scanDay, scanPicture } from "./pictures";
 
 const sourceOf = (picture: Picture, size: "small" | "full"): string =>
   picture.kind === "scan" ? scanPicture(picture.scan, size) : cardPicture(picture.picture, size === "full" ? "large" : "normal");
@@ -85,12 +85,12 @@ function StripWords({ library, picture, scan, named }: { library: Library; pictu
   const { set_code: code, language } = picture.printing;
   const rarity = library.rarities.find(({ label }) => label.toLowerCase() === picture.printing.rarity.toLowerCase());
   const flag = language && <Flag language={language} />;
-  if (!named) return <small>{flag} {scan ? scanDay(scan) : "Real"}</small>;
+  if (!named) return <small>{flag} {scan ? departed(scan) ?? scanDay(scan) : "Real"}</small>;
   return (
     <>
       <small>{code}</small>
       <small>{flag} {rarity && <RarityStamp rarity={rarity} />}</small>
-      <small>{scan ? scanDay(scan) : "Real"}</small>
+      <small>{scan ? departed(scan) ?? scanDay(scan) : "Real"}</small>
     </>
   );
 }
@@ -99,7 +99,7 @@ function StripWords({ library, picture, scan, named }: { library: Library; pictu
 function spokenOf(library: Library, { set_code: code, rarity, language, first_edition: first }: ExactPrinting, scan: CardScan | undefined, named: boolean): string {
   const spoken = library.vocabulary.languages.find(({ id }) => id === language)?.label;
   return [
-    scan && "your card", !named && code, !named && rarity, spoken, first && "1st edition", scan && scanDate(scan),
+    scan && "your card", scan && departedOn(scan), !named && code, !named && rarity, spoken, first && "1st edition", scan && scanDate(scan),
     scan?.quality === "poor" && (POOR[scan.quality_reason ?? ""] ?? "Hard to read"),
   ].filter(Boolean).join(", ");
 }
