@@ -1,16 +1,15 @@
 import { type ReactNode, type RefObject, useEffect, useLayoutEffect, useRef, useState } from "react";
 
-import { cardPicture } from "../../data/addresses";
 import type { Library } from "../../data/library";
 import { recordingWords } from "../../data/useRecording";
 import { Button, IconButton } from "../../ui/Button";
 import { Icon } from "../../ui/Icon";
-import { Thumb } from "../../ui/Row";
 import type { Rotation } from "./capture";
 import { GUIDE, type Outline } from "./follow";
 import { onPlane, placeInView, type Plane } from "./frames";
 import { SOUND } from "./icons";
-import { ItemPrinting, ItemProduct, Place } from "./ItemRow";
+import { ItemPrinting, ItemProduct, ItemThumb, Place } from "./ItemRow";
+import { nameOrState } from "./list";
 import { NotFromHere } from "./ProductPanel";
 import { cameraPossible, type Camera } from "../../ui/useCamera";
 import type { Scanner } from "./useScanner";
@@ -51,9 +50,9 @@ export function CameraView({ scanner, video, library, rotation, sound, onSound, 
           {camera.status === "blocked" && <BlockedHelp />}
           {latest && (
             <div className="scan-latest" key={latest.id}>
-              <Thumb picture={latest.image_id === null ? undefined : cardPicture(latest.image_id)} />
+              <ItemThumb item={latest} />
               <span className="txt">
-                <b>{latest.name ?? "Not recognized"}</b>
+                <b>{nameOrState(latest)}</b>
                 <ItemPrinting item={latest} library={library} />
                 {latest.product ? <ItemProduct item={latest} /> : latest.position && <Place storage={latest.storage} position={latest.position} />}
               </span>

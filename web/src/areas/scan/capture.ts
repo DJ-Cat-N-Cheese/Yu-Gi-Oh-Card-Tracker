@@ -1,5 +1,5 @@
 import type { components } from "../../api/schema";
-import { PlacementFollower, SharpestPicture, type Step, whiteShare } from "./follow";
+import { CARD_FROM, PlacementFollower, printed, SharpestPicture, type Step, whiteShare } from "./follow";
 import type { Outbox, Stuck } from "./outbox";
 
 type Schemas = components["schemas"];
@@ -11,6 +11,12 @@ export interface CaptureMeta {
   trigger: "auto" | "button" | "file";
   placement?: string;
   covered?: number;
+  /** A card can be seen, so it gets its line in the list before the picture is read. */
+  card?: boolean;
+  /** Sure how this placement began: a hand only moved the card that lay there, or laid another one down. */
+  began?: "moved" | "laid";
+  /** It was looked at without a gap since it was put down, and it did not change. */
+  watched?: boolean;
   /** Laid down while this device was scanning: taken also after a pause, or when another device scans by now. */
   camera?: "held";
   /** Where the page says new cards go. */
@@ -63,6 +69,8 @@ interface Tools {
   onChange: (state: CaptureState) => void;
   /** A card was laid down, and no picture of it was of use. */
   onMissed: () => void;
+  /** The first picture of a card that was laid down is taken: the next card may come. */
+  onTaken?: (placement: string, picture: Promise<Blob>) => void;
 }
 
 export interface CaptureState {
@@ -76,17 +84,27 @@ export interface CaptureState {
   full: boolean;
   /** Rises with every card that is put down. */
   placement: number;
+  /** There is a picture of the card that lies there. It may go. */
+  taken: boolean;
+  /** The line in the list of the card that lies there. */
+  item: string | undefined;
   /** The card whose edition a mirrored lamp hides, as long as the lamp is seen on it. */
   lamp: string | undefined;
 }
-export const NOTHING_YET: CaptureState = { reading: false, stuck: undefined, waiting: 0, full: false, placement: 0, lamp: undefined };
+export const NOTHING_YET: CaptureState = { reading: false, stuck: undefined, waiting: 0, full: false, placement: 0, taken: false, item: undefined, lamp: undefined };
 
 const ASK_AFTER = 8; // seconds without news about a picture
 const BETWEEN = 0.5; // seconds the button waits for a card that is just being laid down
 const LAMP_GONE = 0.03; // of the card is still white: no lamp mirrors on it
 const LAMP_GONE_FOR = 0.3; // seconds, or a hand in front of the lamp would do
 const LAMP_TRIES = 3; // more pictures of one card because its light got better
+const GAP = 0.6; // seconds without a look: a card may have been changed in the meantime
 const KEPT = 50; // earlier placements whose pictures may still be read
+
+interface Taken {
+  shot: Shot;
+  card: boolean;
+}
 
 /** What became of a card that was laid down. */
 interface Laid {
@@ -95,6 +113,11 @@ interface Laid {
   open: Set<string>;
   /** One of them was of use. */
   good: boolean;
+  /** A picture of it with a card on it is taken. */
+  taken: boolean;
+  began: CaptureMeta["began"];
+  /** There was a gap in looking at it. */
+  gap: boolean;
 }
 
 /**
@@ -104,7 +127,7 @@ interface Laid {
  */
 export class Capturer {
   private follower = new PlacementFollower();
-  private pictures: SharpestPicture<Shot>;
+  private pictures: SharpestPicture<Taken>;
   /** Goes into the name of a placement: after a restart the counter begins again, the names do not. */
   private round = 1;
   private sequence = 0;
@@ -143,7 +166,9 @@ export class Capturer {
     const { outbox } = this.tools;
     outbox.tell({
       onChange: () => this.change({}),
-      onSent: () => undefined,
+      onSent: (id, item) => {
+        if (item && this.latest.has(id)) this.change({ item });
+      },
       onRefused: (id) => this.heard({ capture_id: id, state: "done", accepted: false, reason: "refused", more: true, after: 0.5 }),
     });
     this.change({});
@@ -164,20 +189,22 @@ export class Capturer {
 
   /** About 15 times a second. `now` in seconds. */
   look(view: View, now: number): Step {
+    if (this.laid && now - this.now > GAP) this.laid.gap = true;
     this.now = now;
     const step = this.follower.add(view.gray);
     if (step.isNew) {
+      const { gap = true } = this.laid ?? {};
       this.finish(now);
       this.pictures = this.empty();
       // Without an earlier card nobody knows what was covered.
       this.covered = this.placement === 0 ? undefined : step.covered;
       this.placement = step.placement;
-      this.laid = { name: `${this.tools.page}${this.round}.${this.placement}`, open: new Set(), good: false };
+      this.laid = { name: `${this.tools.page}${this.round}.${this.placement}`, open: new Set(), good: false, taken: false, began: gap ? undefined : step.began, gap: false };
       this.wanted = this.handsFree;
       this.asked = undefined;
       this.notBefore = 0;
       this.lampTries = 0;
-      this.change({ placement: this.placement, reading: this.wanted });
+      this.change({ placement: this.placement, reading: this.wanted, taken: false, item: undefined });
     }
     if (!step.gone) this.lookForLamp(view, step, now);
     // Between two cards a picture belongs to neither: for the one before it would count the next one twice.
@@ -185,10 +212,10 @@ export class Capturer {
       this.pressed = undefined;
       if (!this.tools.outbox.full) {
         this.wanted = !step.gone;
-        this.post(view.shot(), "button", now, step.gone ? undefined : this.laid);
+        this.post({ shot: view.shot(), card: printed(view.gray) >= CARD_FROM }, "button", now, step.gone ? undefined : this.laid);
       }
     } else {
-      if (this.wanted && step.steady && !step.gone) this.pictures.add(view.shot(), view.sharp(), now);
+      if (this.wanted && step.steady && !step.gone) this.pictures.add({ shot: view.shot(), card: printed(view.gray) >= CARD_FROM }, view.sharp(), now);
       this.next(now);
     }
     this.lookAfter(now);
@@ -242,7 +269,7 @@ export class Capturer {
     this.pressed = undefined;
     this.asked = undefined;
     this.lampGoneSince = undefined;
-    this.change({ reading: false, placement: 0, lamp: undefined });
+    this.change({ reading: false, placement: 0, taken: false, item: undefined, lamp: undefined });
   }
 
   /** The card is gone or covered. If another picture of it was wanted, the best one there is goes now; there is no later. */
@@ -250,8 +277,8 @@ export class Capturer {
     const card = this.laid;
     if (!card) return;
     if (this.wanted && !this.asked && !this.tools.outbox.full) {
-      const shot = this.pictures.best();
-      if (shot) this.post(shot, "auto", now);
+      const taken = this.pictures.best();
+      if (taken) this.post(taken, "auto", now);
     }
     this.pictures.clear();
     this.laid = undefined;
@@ -267,11 +294,11 @@ export class Capturer {
     if (!card.good) this.tools.onMissed();
   }
 
-  private empty(): SharpestPicture<Shot> {
-    return new SharpestPicture<Shot>((shot) => shot.free());
+  private empty(): SharpestPicture<Taken> {
+    return new SharpestPicture<Taken>(({ shot }) => shot.free());
   }
 
-  private change(changes: Partial<Pick<CaptureState, "reading" | "placement" | "lamp">>): void {
+  private change(changes: Partial<Pick<CaptureState, "reading" | "placement" | "taken" | "item" | "lamp">>): void {
     const { stuck, count: waiting, full } = this.tools.outbox;
     const next: CaptureState = { ...this.state, ...changes, stuck, waiting, full };
     if ((Object.keys(next) as (keyof CaptureState)[]).every((key) => next[key] === this.state[key])) return;
@@ -301,23 +328,32 @@ export class Capturer {
 
   private next(now: number): void {
     if (!this.wanted || this.asked || this.tools.outbox.full || now < this.notBefore) return;
-    const shot = this.pictures.take(now);
-    if (shot) this.post(shot, "auto", now);
+    const taken = this.pictures.take(now);
+    if (taken) this.post(taken, "auto", now);
   }
 
-  private post(shot: Shot, trigger: CaptureMeta["trigger"], now: number, card = this.laid): void {
+  private post({ shot, card: isCard }: Taken, trigger: CaptureMeta["trigger"], now: number, card = this.laid): void {
     const id = this.tools.newId();
     const meta: CaptureMeta = {
       capture_id: id, device_id: this.tools.device, sequence: this.sequence++, trigger, camera: "held", at: now, rotation: this.rotation,
       ...(card?.name && { placement: card.name }),
+      ...(isCard && { card: true }),
+      ...(card?.began && { began: card.began }),
+      ...(card && !card.gap && { watched: true }),
       ...(this.covered !== undefined && { covered: Math.min(1, this.covered) }),
       ...this.tools.mark?.(),
     };
     this.asked = id;
     card?.open.add(id);
     this.latest.add(id);
-    this.tools.outbox.add(shot.jpeg().finally(shot.free), this.tools.place(), meta);
-    this.change({ reading: true });
+    const picture = shot.jpeg().finally(shot.free);
+    this.tools.outbox.add(picture, this.tools.place(), meta);
+    const first = isCard && card !== undefined && !card.taken;
+    if (first) {
+      card.taken = true;
+      this.tools.onTaken?.(card.name ?? id, picture);
+    }
+    this.change({ reading: true, ...(first && card === this.laid && { taken: true }) });
   }
 
   /** News may get lost, also about a card that is gone already. */

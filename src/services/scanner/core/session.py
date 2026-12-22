@@ -816,7 +816,9 @@ class ScanSession:
             return (table if tapped else self._start(meta, forced=self._capture(meta))), None
         if table is None:
             return self._start(meta), None
-        if meta.began == "moved" and not self._same_placement(table, meta) and self._find(meta) is None:
+        # Another name and its artwork in the picture weigh more than what the device saw of the movement.
+        another = card is not None and card is not table.card is not None and seen.where is not None
+        if meta.began == "moved" and not another and not self._same_placement(table, meta) and self._find(meta) is None:
             self._rename(table, meta)
         if not self._same_placement(table, meta):
             late = self._find(meta)
@@ -856,6 +858,8 @@ class ScanSession:
             # Hardly covered: a nudge or a shadow. Covered or unknown: a hand moved the card or put a second
             # copy on it, perhaps exactly on top. A picture cannot tell, so that is a card of its own at first.
             still = meta.covered is not None and meta.covered < self.NUDGED
+        # The page gave this card an entry of its own, and nothing can be read on it: it may be the next one after all.
+        arriving = arriving and meta.began != "laid" and (card is not None or meta.item is None or meta.began == "moved")
         if same and (arriving or still and meta.began != "laid"):
             self._rename(table, meta)
             self._nudges += 1

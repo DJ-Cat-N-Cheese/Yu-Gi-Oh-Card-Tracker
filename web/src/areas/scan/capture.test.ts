@@ -13,7 +13,7 @@ const CARDS = Array.from({ length: 6 }, (_, at) => at + 1).map((card) => Float64
 }));
 
 let sent: CaptureMeta[];
-let answers: (Error | { accepted: boolean; reason?: "queue_full" | "paused"; queue: number })[];
+let answers: (Error | { accepted: boolean; reason?: "queue_full" | "paused"; queue: number; item_id?: string })[];
 let states: CaptureState[];
 let freed: number;
 let missed: number;
@@ -50,9 +50,9 @@ beforeEach(() => {
 });
 
 /** The camera shows this card for so many pictures. */
-async function show(card: number, pictures = 6, between = 0.066): Promise<void> {
+async function show(card: number, pictures = 6, between = 0.066, all = CARDS): Promise<void> {
   const view: View = {
-    gray: CARDS[card]!, sharp: () => 1,
+    gray: all[card]!, sharp: () => 1,
     shot: () => ({ jpeg: () => Promise.resolve(new Blob(["x"])), free: () => freed++ }),
   };
   for (let i = 0; i < pictures; i++) {
@@ -350,4 +350,54 @@ test("the hint goes when no card lies there, however white the table is, but not
   capturer.heard({ capture_id: "c3", state: "done", accepted: false, reason: "no_card" }, now);
   expect(sent).toHaveLength(3);
   expect(states.at(-1)!.lamp).toBeUndefined();
+});
+
+/** With fine print on them; a hand and an empty table have none. */
+const PRINTED = CARDS.map((card) => card.map((gray, at) => gray + (((at % WIDTH) >> 1) + (Math.floor(at / WIDTH) >> 1)) % 2 * 40));
+
+test("a card in the picture is said, so that it gets its line before it is read; a hand is none", async () => {
+  await show(0, 6, 0.066, PRINTED);
+  await show(1);
+  expect(sent.map(({ card, watched }) => [card, watched])).toEqual([[true, true], [undefined, true]]);
+  expect(states.map(({ taken }) => taken)).toContain(true);
+  expect(states.at(-1)!.taken).toBe(false);
+});
+
+test("the card that lies there at the start, after a pause and when the page comes back is taken like any other", async () => {
+  await show(0, 6, 0.066, PRINTED); // it lay there before the camera went on
+  expect(sent).toHaveLength(1);
+  now += 60; // a pause: nothing is looked at, and another card is laid down
+  capturer.resume();
+  await show(1, 6, 0.066, PRINTED);
+  expect(sent[1]).toMatchObject({ card: true, placement: "1.2", watched: true });
+  expect(sent[1]!.began).toBeUndefined(); // nobody saw it
+  done("c1");
+  done("c2", true);
+  now += 60; // a pause in which nothing is changed: it is the same line, but nobody can be sure
+  await show(1, 40, 0.066, PRINTED);
+  expect(sent).toHaveLength(3);
+  expect(sent[2]).toMatchObject({ placement: "1.2" });
+  expect(sent[2]).not.toHaveProperty("watched");
+});
+
+test("no news of an earlier card stops the first card of a page that is opened again", async () => {
+  const names = new Set<string | undefined>();
+  for (const page of ["a.", "b."]) {
+    const again = new Capturer({ outbox, mayPass, page, onMissed: () => undefined, ask: () => Promise.reject(new Error("lost")), place: () => place(), newId: () => `${page}1`, device: "d", onChange: () => undefined });
+    again.open();
+    const first = capturer;
+    capturer = again;
+    await show(0, 6, 0.066, PRINTED);
+    capturer = first;
+    names.add(sent.at(-1)!.placement);
+  }
+  expect([...names]).toEqual(["a.1.1", "b.1.1"]);
+});
+
+test("the line of the card that lies there is known from the answer to its picture", async () => {
+  answers = [{ accepted: true, queue: 1, item_id: "i1" }];
+  await show(0, 6, 0.066, PRINTED);
+  expect(states.at(-1)!.item).toBe("i1");
+  await show(1, 6, 0.066, PRINTED);
+  expect(states.at(-1)!.item).toBeUndefined();
 });

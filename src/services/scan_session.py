@@ -63,7 +63,7 @@ CAMERA_SECONDS = 60.0  # a device that sent nothing for so long no longer holds 
 KEPT_UNDO, KEPT_RESULTS, KEPT_GONE, KEPT_FINISHED_CARDS, KEPT_LAID = 50, 500, 5000, 300, 100
 KEPT_SHOWN = 300
 BLURRED_TRIES = 3  # pictures of one card that are read before those of the next, as long as nothing can be seen on them
-FRAME_SIDE = 1920
+FRAME_SIDE, ROW_SIDE = 1920, 240
 
 State = Literal["reading", "needs_review", "ready", "saved", "removed"]
 Scope = Literal["scan", "review"]
@@ -100,6 +100,17 @@ class Proposal(LikelyPrinting):
 
     language: str
     first_edition: bool
+
+
+class Fits(BaseModel):
+    """``language`` and ``first_edition`` are ``None`` if nothing is known about them: then agreeing is not enough."""
+
+    set_code: str
+    rarity: str
+    image_id: Optional[int]
+    variant_id: Optional[str]
+    language: Optional[str]
+    first_edition: Optional[bool]
 
 
 class ScanItem(BaseModel):
@@ -168,6 +179,19 @@ class ScanItem(BaseModel):
     def saved_as(self) -> Optional[str]:
         """Names its scan: the first save, also when that was undone and the card saved again."""
         return self.scan_of or self.operation_id
+
+    def fits(self) -> Optional["Fits"]:
+        """The one printing that goes with everything that was read, as something to agree to. Never chosen by itself."""
+        if self.state not in ("reading", "needs_review") or self.card_id is None or self.question in ("card", "possible_copy", "product"):
+            return None
+        read = [one for one in self.likely if one.read]
+        one = self.proposal or (read[0] if len(read) == 1 else self.likely[0] if len(self.likely) == 1 else None)
+        if one is None:
+            return None
+        named = self.proposal
+        return Fits(set_code=one.set_code, rarity=one.rarity, image_id=one.image_id or self.image_id, variant_id=one.variant_id,
+                    language=named.language if named else self.language or language_of_code(one.set_code),
+                    first_edition=named.first_edition if named else True if self.first_edition is None and self.looks_first else self.first_edition)
 
     @property
     def open_parts(self) -> List[str]:
@@ -241,7 +265,6 @@ class SessionSettings(BaseModel):
     auto_slot: AutoSlot = AutoSlot()
     paused: bool = False
     hands_free: bool = True
-    stack_mode: bool = False
     sound: bool = True
     vibration: bool = True
     rotation: Literal[0, 90, 180, 270] = 0
@@ -393,15 +416,16 @@ def remove_file(path: str) -> bool:
         return False
 
 
-def _small(picture: bytes, rotation: int = 0) -> bytes:
+def _small(picture: bytes, rotation: int = 0, side: int = FRAME_SIDE) -> bytes:
     """For looking at in a question: upright, no metadata, at most full HD. ``rotation``: clockwise."""
     from PIL import Image, ImageOps
 
     with Image.open(io.BytesIO(picture)) as image:
+        image.draft("RGB", (side, side))  # a large JPEG is read smaller at once
         view = ImageOps.exif_transpose(image).convert("RGB")
     if rotation:
         view = view.rotate(-rotation, expand=True)
-    view.thumbnail((FRAME_SIDE, FRAME_SIDE))
+    view.thumbnail((side, side))
     out = io.BytesIO()
     view.save(out, "JPEG", quality=85)
     return out.getvalue()
@@ -1015,6 +1039,11 @@ class ScanSession:
         """The camera picture, or with ``card`` the straightened card."""
         return os.path.join(self.frames, _card_file(item_id, card))
 
+    def small_frame(self, item_id: str) -> Optional[bytes]:
+        """For a row of the list."""
+        picture = self.frame(item_id, card=True) or self.frame(item_id)
+        return _small(picture, side=ROW_SIDE) if picture else None
+
     def frame(self, item_id: str, card: bool = False) -> Optional[bytes]:
         item = self.state.items.get(item_id)
         if item is None:
@@ -1105,7 +1134,7 @@ class ScanSession:
             if known is not None:
                 if known.digest != digest:
                     raise SessionError("capture_id_reused", "This capture_id belongs to another picture.", field="capture_id")
-                return self._answer(True)
+                return self._answer(True, item_id=self._entry_of(known.meta) if isinstance(known, Capture) else known.item_id)
             holder = self.camera_now()
             earlier = meta.get("camera")  # the card was laid down while this device was scanning: it must not get lost
             if holder and holder.id != device_id and not earlier:
@@ -1140,10 +1169,16 @@ class ScanSession:
                 self.camera = Camera(device_id, "Another device", now, now)
             live.publish("scan", "capture.queued", {"capture_id": capture_id})
             self._ensure_worker()
-            return self._answer(True)
+            return self._answer(True, item_id=self._entry_of(capture.meta))
 
-    def _answer(self, accepted: bool, reason: Optional[str] = None) -> Dict[str, Any]:
-        return {"accepted": accepted, "reason": reason, "queue": self.counts()["waiting_pictures"]}
+    def _answer(self, accepted: bool, reason: Optional[str] = None, item_id: Optional[str] = None) -> Dict[str, Any]:
+        return {"accepted": accepted, "reason": reason, "queue": self.counts()["waiting_pictures"], "item_id": item_id}
+
+    def _entry_of(self, meta: Mapping[str, Any]) -> Optional[str]:
+        """The entry of the card on this picture, if there is one already."""
+        name = meta.get("item") or ""
+        item_id = self.state.laid[name].item_id if name in self.state.laid else name
+        return item_id if item_id in self.state.items else None
 
     def _capture_path(self, capture: Capture) -> str:
         return os.path.join(self.frames, capture.file_name)

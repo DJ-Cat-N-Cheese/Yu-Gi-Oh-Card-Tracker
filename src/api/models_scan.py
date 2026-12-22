@@ -84,7 +84,6 @@ class ScanSettings(BaseModel):
     auto_slot: ScanAutoSlot
     paused: bool
     hands_free: bool
-    stack_mode: bool
     sound: bool
     vibration: bool
     rotation: Literal[0, 90, 180, 270]
@@ -190,7 +189,7 @@ class ScanSessionChange(Strict):
     auto_slot: Optional[ScanAutoSlotChange] = None
     paused: Optional[bool] = None
     hands_free: Optional[bool] = None
-    stack_mode: Optional[bool] = None
+    stack_mode: Optional[bool] = Field(None, deprecated=True, description="Does nothing any more: cards on a stack and cards laid down one by one are told apart by themselves")
     sound: Optional[bool] = None
     vibration: Optional[bool] = None
     rotation: Optional[Literal[0, 90, 180, 270]] = None
@@ -203,7 +202,7 @@ class ScanSessionChange(Strict):
 
     def changes(self) -> Dict[str, object]:
         """``null`` empties the collection or the storage; for everything else it means "not sent"."""
-        sent = self.model_dump(exclude_unset=True)
+        sent = self.model_dump(exclude_unset=True, exclude={"stack_mode"})
         for part in ("defaults", "auto_slot"):
             if sent.get(part):
                 sent[part] = {name: value for name, value in sent[part].items() if value is not None or name == "storage"}
@@ -257,6 +256,7 @@ class CaptureAnswer(BaseModel):
     accepted: bool = Field(..., description="true: stored on the server and will be read")
     reason: Optional[Literal["paused", "other_camera", "scanner_unavailable", "queue_full"]] = None
     queue: int = Field(..., description="Pictures waiting to be read")
+    item_id: Optional[str] = Field(None, description="The entry of this card, if there is one already")
 
 
 class CaptureStatus(BaseModel):
@@ -285,6 +285,17 @@ class ItemProduct(BaseModel):
     pull_id: str
 
 
+class FittingPrinting(BaseModel):
+    """The one printing that goes with everything that was read. Not chosen: a person agrees by answering with it."""
+
+    set_code: str
+    rarity: str
+    image_id: Optional[int]
+    variant_id: Optional[str]
+    language: Optional[str] = Field(..., description="null: has to be said")
+    first_edition: Optional[bool] = Field(..., description="null: has to be said")
+
+
 class ScanItemOut(BaseModel):
     """One physical card."""
 
@@ -311,6 +322,7 @@ class ScanItemOut(BaseModel):
     quantity: int = Field(..., description="1, except for a question of the older review queue")
     question: Optional[QuestionField] = Field(..., description="What is or was unclear first")
     open: List[CardPart] = Field(..., description="Everything that is not certain")
+    fits: Optional[FittingPrinting] = Field(None, description="A proposal while something is open")
     for_all: List[CardPart] = Field(..., description="Certain, but not read on this card: said about all of them")
     derived: List[CardPart] = Field(..., description="Certain, but not read: it follows from the rest, for example English from a set code without a region")
     evidence: List[str] = Field(..., description="What agreed: name, artwork, set_code")

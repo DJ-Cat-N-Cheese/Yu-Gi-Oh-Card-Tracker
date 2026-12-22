@@ -4689,7 +4689,7 @@ export interface paths {
         };
         /**
          * Get Item Frame
-         * @description The camera picture of a card, or the straightened card. Private: browsers must not store it.
+         * @description The camera picture of a card, the straightened card, or a small one of it for a row of a list. Private: browsers must not store it.
          */
         get: operations["get_item_frame_api_v1_scan_items__item_id__frame_get"];
         put?: never;
@@ -7533,6 +7533,11 @@ export interface components {
              * @description Pictures waiting to be read
              */
             queue: number;
+            /**
+             * Item Id
+             * @description The entry of this card, if there is one already
+             */
+            item_id?: string | null;
         };
         /**
          * CaptureStatus
@@ -11852,6 +11857,30 @@ export interface components {
              * @description Of an `adjust`: opening_balance, found, missing, not_sent, cancelled, lost, damaged, given_away, refund
              */
             reason: string | null;
+        };
+        /**
+         * FittingPrinting
+         * @description The one printing that goes with everything that was read. Not chosen: a person agrees by answering with it.
+         */
+        FittingPrinting: {
+            /** Set Code */
+            set_code: string;
+            /** Rarity */
+            rarity: string;
+            /** Image Id */
+            image_id: number | null;
+            /** Variant Id */
+            variant_id: string | null;
+            /**
+             * Language
+             * @description null: has to be said
+             */
+            language: string | null;
+            /**
+             * First Edition
+             * @description null: has to be said
+             */
+            first_edition: boolean | null;
         };
         /**
          * FixedCard
@@ -17686,8 +17715,14 @@ export interface components {
             /** Revision */
             revision: number;
             /**
+             * Person Revision
+             * @description The last revision that a person made. Above it, a reading came later: an answer about the card as it was before is still taken
+             * @default 0
+             */
+            person_revision: number;
+            /**
              * Order
-             * @description Scan order
+             * @description In the order the cards were put down
              */
             order: number;
             /** Created At */
@@ -17744,6 +17779,8 @@ export interface components {
              * @description Everything that is not certain
              */
             open: ("card" | "printing" | "rarity" | "artwork" | "language" | "edition")[];
+            /** @description A proposal while something is open */
+            fits?: components["schemas"]["FittingPrinting"] | null;
             /**
              * For All
              * @description Certain, but not read on this card: said about all of them
@@ -17904,8 +17941,14 @@ export interface components {
             /** Revision */
             revision: number;
             /**
+             * Person Revision
+             * @description The last revision that a person made. Above it, a reading came later: an answer about the card as it was before is still taken
+             * @default 0
+             */
+            person_revision: number;
+            /**
              * Order
-             * @description Scan order
+             * @description In the order the cards were put down
              */
             order: number;
             /** Created At */
@@ -17962,6 +18005,8 @@ export interface components {
              * @description Everything that is not certain
              */
             open: ("card" | "printing" | "rarity" | "artwork" | "language" | "edition")[];
+            /** @description A proposal while something is open */
+            fits?: components["schemas"]["FittingPrinting"] | null;
             /**
              * For All
              * @description Certain, but not read on this card: said about all of them
@@ -18940,8 +18985,14 @@ export interface components {
             /** Revision */
             revision: number;
             /**
+             * Person Revision
+             * @description The last revision that a person made. Above it, a reading came later: an answer about the card as it was before is still taken
+             * @default 0
+             */
+            person_revision: number;
+            /**
              * Order
-             * @description Scan order
+             * @description In the order the cards were put down
              */
             order: number;
             /** Created At */
@@ -18998,6 +19049,8 @@ export interface components {
              * @description Everything that is not certain
              */
             open: ("card" | "printing" | "rarity" | "artwork" | "language" | "edition")[];
+            /** @description A proposal while something is open */
+            fits?: components["schemas"]["FittingPrinting"] | null;
             /**
              * For All
              * @description Certain, but not read on this card: said about all of them
@@ -19317,7 +19370,11 @@ export interface components {
             paused?: boolean | null;
             /** Hands Free */
             hands_free?: boolean | null;
-            /** Stack Mode */
+            /**
+             * Stack Mode
+             * @deprecated
+             * @description Does nothing any more: cards on a stack and cards laid down one by one are told apart by themselves
+             */
             stack_mode?: boolean | null;
             /** Sound */
             sound?: boolean | null;
@@ -19413,8 +19470,6 @@ export interface components {
             paused: boolean;
             /** Hands Free */
             hands_free: boolean;
-            /** Stack Mode */
-            stack_mode: boolean;
             /** Sound */
             sound: boolean;
             /** Vibration */
@@ -34106,7 +34161,7 @@ export interface operations {
     get_item_frame_api_v1_scan_items__item_id__frame_get: {
         parameters: {
             query?: {
-                view?: "camera" | "card";
+                view?: "camera" | "card" | "row";
             };
             header?: {
                 /** @description The page's own `device_id`: what it does here is offered to it for the undo */

@@ -376,6 +376,18 @@ def test_a_card_still_arriving_and_the_same_card_at_rest_are_one_item(table, pau
     assert len({item.id for item in items(first + second)}) == count
 
 
+def test_a_card_that_cannot_be_read_right_after_another_is_not_taken_for_that_one(table):
+    session, reader, cards = table
+    reader.show("Lantern Keeper Ondra", LANTERN, "TSTA-EN001")
+    first = items(session.add_frame(photo(cards[10000001]), FrameMeta("a", device="p", placement="7", at=50.)))[-1]
+    reader.show("Illegible", "smeared")
+    blank = np.full((1920, 1080), 140, np.uint8)
+    frame = session.add_frame(blank, FrameMeta("u", device="p", placement="8", at=50.7, covered=1., item="laid-8"))[0]
+    assert frame.item_id == "laid-8" != first.id
+    pushed = session.add_frame(blank, FrameMeta("v", device="p", placement="9", at=51., covered=1., item="laid-9", began="moved"))[0]
+    assert pushed.item_id == "laid-8"
+
+
 def test_a_nudge_without_a_hand_over_the_card_is_the_same_card(table):
     session, reader, cards = table
     ready(session, reader, cards)
@@ -2110,6 +2122,13 @@ def test_the_device_knows_that_the_card_was_only_moved_or_that_one_more_was_laid
     assert second.id != first.id and (second.state, second.repeats) == ("ready", None)
     asked = items(lay(session, reader, cards, A, "6", covered=.9, device="p"))[-1]
     assert (asked.reason, asked.repeats) == ("same_card", second.id)
+
+
+def test_a_card_that_is_seen_clearly_is_never_taken_for_the_one_below_it(table):
+    session, reader, cards = table
+    first = items(lay(session, reader, cards, A, "1", covered=.9, device="p"))[-1]
+    wrong = items(lay(session, reader, cards, B, "2", covered=.9, device="p", began="moved"))[-1]
+    assert first.id != wrong.id and (first.name, wrong.name) == (A[0], B[0])
 
 
 def test_a_card_that_nobody_touched_is_never_two_whatever_is_read(table):

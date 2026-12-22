@@ -176,6 +176,24 @@ export function byPack(groups: readonly Group[]): Pack[] | undefined {
   if (![...packs.values()].some(({ name }) => name !== undefined)) return undefined;
   return [...packs.values()].toSorted((a, b) => Number(a.name === undefined) - Number(b.name === undefined));
 }
+/** Cards one after the other that are from the same pack. The list stays in its order, so a pack can come twice. */
+export interface Run extends Omit<Pack, "groups"> {
+  items: Item[];
+}
+export function runsOf(items: readonly Item[]): Run[] {
+  const runs: Run[] = [];
+  let before: string | undefined;
+  for (const item of items) {
+    const { product } = item;
+    const key = product ? `${product.opening_id} ${product.pack}` : "";
+    const run = runs.at(-1);
+    if (run && key === before) run.items.push(item);
+    else runs.push({ key: "", name: product?.name, pack: product?.pack ?? 0, items: [item] });
+    before = key;
+  }
+  // Named after its first card: the next ones come in above it.
+  return runs.map((run) => ({ ...run, key: run.items.at(-1)!.id }));
+}
 export const packName = ({ name, pack }: Pick<Pack, "name" | "pack">): string => (name === undefined ? "From no product" : pack === 0 ? "In every copy" : `Pack ${pack}`);
 
 /** The cards that will be saved and what they are worth. Undefined while prices load. */
@@ -201,10 +219,14 @@ export function ago(at: string, now: number): string {
   return days === 1 ? "1 day" : `${days} days`;
 }
 
+export const nameOrState = ({ name, state }: Pick<Item, "name" | "state">): string => name ?? (state === "reading" ? "Being read" : "Not recognized");
+/** Whether yes to the only fitting printing answers everything. */
+export const canAgree = ({ fits, state }: Pick<Item, "fits" | "state">): boolean => state === "needs_review" && !!fits && fits.language !== null && fits.first_edition !== null;
+
 /** What is unsure, and in one word for a phone. */
 const DOUBTS: Record<NonNullable<Item["question"]>, readonly [string, string]> = {
   card: ["Card unsure", "Card?"], printing: ["Printing unsure", "Printing?"], rarity: ["Rarity unsure", "Rarity?"], artwork: ["Artwork unsure", "Artwork?"],
-  language: ["Language unsure", "Language?"], edition: ["Edition unsure", "Edition?"], possible_copy: ["Same card again?", "Again?"], product: ["Which product?", "Product?"],
+  language: ["Language unsure", "Language?"], edition: ["Edition unsure", "Edition?"], possible_copy: ["Same card again, or one more?", "Again?"], product: ["Which product?", "Product?"],
 };
 export const doubtOf = ({ state, question }: Pick<Item, "state" | "question">): readonly [string, string] | undefined =>
   state === "needs_review" ? DOUBTS[question ?? "card"] : state === "reading" ? ["Reading", "Reading"] : undefined;

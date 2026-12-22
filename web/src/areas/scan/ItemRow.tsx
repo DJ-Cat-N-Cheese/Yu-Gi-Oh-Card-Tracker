@@ -13,7 +13,7 @@ export function ItemPrinting({ item, library }: { item: Item; library: Library |
   const rarity = rarityOf(library, item.rarity);
   return (
     <span className="scan-printing">
-      <span>{item.set_code ?? (item.state === "reading" ? "Reading the code" : "No set code yet")}</span>
+      <span>{item.set_code ?? (item.state === "reading" ? "Being read" : "No set code yet")}</span>
       {rarity && <><span className="scan-stamp"><RarityStamp rarity={rarity} /></span><span className="scan-rarity">{rarity.label}</span></>}
     </span>
   );
@@ -56,7 +56,9 @@ export function ItemProduct({ item: { name, product, state }, inPack = false, on
   );
 }
 
-export const ItemThumb = ({ item }: { item: Item }) => <Thumb picture={item.image_id === null ? undefined : cardPicture(item.image_id)} />;
+/** The catalog's picture; as long as nobody knows the card, what the camera saw. */
+export const pictureOfItem = ({ image_id: image, frame_url: frame }: Pick<Item, "image_id" | "frame_url">): string | undefined => (image !== null ? cardPicture(image) : frame ? `${frame}?view=row` : undefined);
+export const ItemThumb = ({ item }: { item: Item }) => <Thumb picture={pictureOfItem(item)} />;
 
 /** What is unsure about a card, instead of its price: one word below the sign, so that the row keeps its lines. The whole of it for a screen reader. */
 export function ItemDoubt({ item }: { item: Item }) {

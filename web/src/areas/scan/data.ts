@@ -116,6 +116,22 @@ export function useSameAgain() {
   });
 }
 
+/** Yes to the only printing that goes with what was read. */
+export function useAgree() {
+  const client = useQueryClient();
+  return useChange({
+    send: ({ id, revision, card_id, fits }: Item, once) => {
+      const { set_code, rarity, image_id, variant_id, language, first_edition } = fits!;
+      return take(api.POST("/api/v1/review/items/{item_id}/resolve", {
+        params: { path: { item_id: id } }, headers: mine(once),
+        body: { revision, card_id, set_code, rarity, image_id, variant_id, language, first_edition, not_in_catalog: false, edition_for_all: false },
+      }));
+    },
+    refreshes: REFRESHES,
+    onSaved: (saved, { name, fits }) => sayStep(client, [name, fits?.set_code, fits?.rarity].filter(Boolean).join(", "), saved?.items[0]?.undo_id),
+  });
+}
+
 /** What becomes of a picture that could not be read. */
 export function usePictureStep() {
   const client = useQueryClient();

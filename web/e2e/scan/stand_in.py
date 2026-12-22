@@ -28,6 +28,9 @@ class Meta:
     covered: Optional[float] = None
     force: bool = False
     at: Optional[float] = None
+    item: Optional[str] = None
+    began: Optional[str] = None
+    watched: bool = False
 
 
 def _part(value: Any, *options: Any) -> Any:
@@ -69,7 +72,7 @@ class StandIn:
         lamp = kind == CARD and _mirrors(area)
         kind = EDITION if lamp else kind
         place = (meta.device, meta.placement or meta.capture_id)
-        item_id = self._ids.setdefault(place, uuid.uuid4().hex)
+        item_id = self._ids.setdefault(place, meta.item or uuid.uuid4().hex)
         self._pictures[item_id] = area
         self._kinds[item_id] = number, kind
         item = self._item(item_id, number, kind)

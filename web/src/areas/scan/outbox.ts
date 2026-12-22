@@ -9,6 +9,8 @@ interface Tools {
   send: (picture: Blob, meta: CaptureMeta) => Promise<Answer>;
   /** An error that may pass: the same picture is sent again. */
   mayPass: (error: unknown) => boolean;
+  /** It is there, or refused for good. `item`: the line of this card, if it has one already. Also while no page listens. */
+  onAnswer?: (meta: CaptureMeta, item: string | undefined) => void;
   after: (seconds: number, run: () => void) => void;
 }
 interface Waiting {
@@ -19,8 +21,8 @@ interface Waiting {
 }
 export interface Listener {
   onChange: () => void;
-  /** The server has it. */
-  onSent: (id: string) => void;
+  /** The server has it. `item`: the line of this card, if it has one already. */
+  onSent: (id: string, item: string | undefined) => void;
   /** Refused for good, for example too large: another picture may do. */
   onRefused: (id: string) => void;
 }
@@ -89,16 +91,24 @@ export class Outbox {
     let pause = 0;
     try {
       const place = await first.place;
-      const { accepted, reason } = await this.tools.send(await first.picture, { ...meta, ...(place && { place }) });
+      const { accepted, reason, item_id: item } = await this.tools.send(await first.picture, { ...meta, ...(place && { place }) });
       this.stuck = accepted ? undefined : (reason ?? "refused");
       // Whatever the reason, the card was laid down before: its picture stays until the server takes it.
-      if (accepted) this.gone(meta.capture_id, "onSent");
+      if (accepted) {
+        this.gone(meta.capture_id);
+        this.tools.onAnswer?.(meta, item ?? undefined);
+        this.listener?.onSent(meta.capture_id, item ?? undefined);
+      }
       else pause = first.pause;
     } catch (error) {
       const passes = this.tools.mayPass(error);
       this.stuck = passes ? "connection" : "refused";
       if (passes) pause = first.pause;
-      else this.gone(meta.capture_id, "onRefused");
+      else {
+        this.gone(meta.capture_id);
+        this.tools.onAnswer?.(meta, undefined);
+        this.listener?.onRefused(meta.capture_id);
+      }
     } finally {
       this.sending = false;
     }
@@ -116,8 +126,7 @@ export class Outbox {
     this.watchers.forEach((watcher) => watcher());
   }
 
-  private gone(id: string, what: "onSent" | "onRefused"): void {
+  private gone(id: string): void {
     this.waiting = this.waiting.filter(({ meta }) => meta.capture_id !== id);
-    this.listener?.[what](id);
   }
 }

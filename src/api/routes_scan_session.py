@@ -89,7 +89,8 @@ def item_out(item: ScanItem, places: Optional[Mapping[str, InProduct]] = None) -
     place = (products_of([item]) if places is None else places).get(item.id) if item.filed else None
     session, url = scanning.scan_session, f"/api/v1/scan/items/{item.id}/frame"
     return m.ScanItemOut(
-        **item.model_dump(include=set(m.ScanItemOut.model_fields) - {"open", "evidence", "derived", "for_all", "product"}), product=m.ItemProduct(**vars(place)) if place else None, undo_id=session.undo_id(item.id), open=item.open_parts if item.state != "ready" else [],
+        **item.model_dump(include=set(m.ScanItemOut.model_fields) - {"open", "fits", "evidence", "derived", "for_all", "product"}), product=m.ItemProduct(**vars(place)) if place else None, undo_id=session.undo_id(item.id), open=item.open_parts if item.state != "ready" else [],
+        fits=m.FittingPrinting(**fits.model_dump()) if (fits := item.fits()) else None,
         derived=[part for part in item.derived if part in item.certain], for_all=list(item.for_all), evidence=list(item.evidence), frame_url=url if session.has_frame(item) else None,
         card_url=f"{url}?view=card" if session.has_frame(item, card=True) else None)
 
@@ -471,6 +472,7 @@ async def copy_item(item_id: str = Path(..., max_length=120)) -> m.ScanItemOut:
 
 @router.get("/scan/items/{item_id}/frame", response_class=Response, responses=PICTURE)
 @answers
-async def get_item_frame(item_id: str = Path(..., max_length=120), view: Literal["camera", "card"] = "camera") -> Response:
-    """The camera picture of a card, or the straightened card. Private: browsers must not store it."""
-    return picture_response(await _io_bound(scanning.scan_session.frame, item_id, view == "card"))
+async def get_item_frame(item_id: str = Path(..., max_length=120), view: Literal["camera", "card", "row"] = "camera") -> Response:
+    """The camera picture of a card, the straightened card, or a small one of it for a row of a list. Private: browsers must not store it."""
+    session = scanning.scan_session
+    return picture_response(await (_io_bound(session.small_frame, item_id) if view == "row" else _io_bound(session.frame, item_id, view == "card")))

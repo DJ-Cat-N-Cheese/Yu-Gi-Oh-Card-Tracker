@@ -55,7 +55,7 @@ def send(client, picture=None, name="p1", **meta):
 def test_from_picture_to_collection(app):
     app.scanner.engine.answers = [shows(seen("a")), shows(seen("b", reason="rarity", rarity=value(None, options=("Common",))))]
     answer = send(app.client, placement="1", covered=0.4, at=1.5)
-    assert (answer.status_code, answer.json()) == (202, {"accepted": True, "reason": None, "queue": 1})
+    assert (answer.status_code, answer.json()) == (202, {"accepted": True, "reason": None, "queue": 1, "item_id": None})
     send(app.client, name="p2")
     app.scanner.work()
     meta = app.scanner.engine.metas[0]

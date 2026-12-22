@@ -26,7 +26,6 @@ Status "page": built and tested in the browser (Es = `web/e2e/scan/scan.spec.ts`
 | `export_scans` | `GET /scan/session/export` | page: Export in the menu | A, not tested in the browser |
 | Language, condition, storage and edition for new cards | `defaults`, `same_for_all` | page: New cards; remembered | S, A, Es page and slot, new cards |
 | Hands-Free | `hands_free` | page: scan settings, Take picture | A, no browser test for off |
-| Stack mode | `stack_mode` | page: scan settings; the same card again is asked about | S, Es the same card scanned again |
 | Picture of the scan beside the card | `card_url` | page: Look and change | Es a ready card can be compared |
 | Camera list, start, stop | page; `POST/DELETE /scan/session/camera` decides who sends | page | S one device, Es one device, blocked camera; a real phone is not tested |
 | `open_single_view_collection`: number of copies, add and subtract | `more_copies` in `PATCH /scan/items/{id}`; to subtract: Remove, also for several | page: Look and change, "More copies of it"; Review: Copies, up to 100 | S more copies, Es thirty equal cards |

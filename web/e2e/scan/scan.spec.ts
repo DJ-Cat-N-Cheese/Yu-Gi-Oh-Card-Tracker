@@ -9,7 +9,7 @@ async function startScanningAgain(page: Page): Promise<void> {
   await page.goto("/scan");
   await page.getByRole("button", { name: "Start scanning" }).click();
 }
-const recent = (page: Page) => page.getByRole("list", { name: "Scanned last" }).getByRole("listitem");
+const recent = (page: Page) => page.getByRole("list", { name: "Cards of this session" }).getByRole("listitem");
 const line = (page: Page) => page.getByRole("region", { name: "Camera" }).getByRole("status");
 
 async function startScanning(page: Page): Promise<void> {
@@ -95,7 +95,7 @@ test("the same card scanned again is asked about, not counted", async ({ page })
   await scanned(page, { number: 31 });
   await startScanning(page);
   await lay(page, 31, "sameCard");
-  await expect(line(page)).toContainText("Same card again?");
+  await expect(line(page)).toContainText("Same card again, or one more?");
   await expect(page.getByRole("button", { name: "Save 1 of 2 cards" })).toBeVisible();
   await page.getByRole("button", { name: "Yes, one more" }).click();
   await page.getByRole("button", { name: "Save 2 cards" }).click();
@@ -404,12 +404,12 @@ test("a card laid down right after Done goes to the new storage, or to the old o
   await choose("New Box");
   await lay(page, 12);
   await expect(recent(page)).toHaveCount(1);
-  expect(await items(page)).toMatchObject([{ storage: "New Box" }]);
+  await expect.poll(() => items(page)).toMatchObject([{ storage: "New Box" }]); // its line was there before the server had it
   refuse = true;
   await choose("Old Box");
   await lay(page, 13);
   await expect(recent(page)).toHaveCount(2);
-  expect(await items(page)).toMatchObject([{ storage: "New Box" }, { storage: "New Box" }]);
+  await expect.poll(() => items(page)).toMatchObject([{ storage: "New Box" }, { storage: "New Box" }]);
   await expect(page.locator("#content").getByText("New Box").first()).toBeVisible(); // and the page says so
 });
 
@@ -457,14 +457,99 @@ test("a card every 1.2 seconds on a slow line: none is lost, none is twice, also
   await expect.poll(async () => (await items(page)).map(({ name }) => String(name).split(" ").at(-1)), { timeout: 40_000 }).toEqual(["60", "61", "62", "63", "64", "65"]);
 });
 
-test("a card that could not be read is said, also when the next one lies there already", async ({ page }) => {
+test("a card that could not be read has a line all the same, also when the next one lies there already", async ({ page }) => {
   await emptySession(page, "Said");
   await startScanning(page);
   await lay(page, 60, "blurry");
   await expect(line(page)).toHaveText("Hold still");
   await lay(page, 61);
-  await expect(page.getByRole("region", { name: "Messages" }).getByText("One card was not read. Lay it down again.")).toBeVisible();
+  await expect(recent(page)).toHaveCount(2);
+  await expect(recent(page).nth(0)).toContainText("EN061");
+  await expect(recent(page).nth(1)).toContainText("Not recognized");
+  await expect(recent(page).nth(1)).toContainText("Choose the card");
+  await expect.poll(() => recent(page).nth(1).locator("img").evaluate((image: HTMLImageElement) => image.naturalWidth)).toBeGreaterThan(0); // what the camera saw
+  await expect(page.getByRole("heading", { name: "This session 2 cards" })).toBeVisible();
+  await expectAccessible(page);
+  await recent(page).nth(1).getByRole("button", { name: /^More for/ }).click();
+  await page.getByRole("menuitem", { name: /^Take it again/ }).click();
   await expect(recent(page)).toHaveCount(1);
+  await lay(page, 62);
+  await expect(recent(page)).toHaveCount(2);
+});
+
+test("a card that lies there unread is taken again at once", async ({ page }) => {
+  await emptySession(page, "Take again");
+  await startScanning(page);
+  await lay(page, 63, "nothingClear");
+  await expect(recent(page).first()).toContainText("Choose the card");
+  await recent(page).first().getByRole("button", { name: /^More for/ }).click();
+  await page.evaluate(() => window.fakeCamera.lay(63));
+  await page.getByRole("menuitem", { name: /^Take it again/ }).click();
+  await expect(recent(page).first()).toContainText("EN063");
+  await expect(recent(page)).toHaveCount(1);
+});
+
+test("a line stands from the moment the picture is taken, also on a line that is cut, and stays the same line", async ({ page }) => {
+  await emptySession(page, "At once");
+  await startScanning(page);
+  let cut = true;
+  await page.route("**/api/v1/scan/captures", (route) => (cut ? route.abort("connectionreset") : route.fallback()));
+  await lay(page, 60);
+  await expect(recent(page)).toHaveCount(1);
+  await expect(recent(page).first()).toContainText("Being read");
+  await recent(page).first().evaluate((row) => row.setAttribute("data-mark", "first"));
+  await lay(page, 61);
+  await expect(recent(page)).toHaveCount(2);
+  cut = false;
+  await expect(recent(page).nth(1)).toContainText("EN060", { timeout: 40_000 });
+  await expect(recent(page).nth(0)).toContainText("EN061", { timeout: 40_000 });
+  await expect(recent(page)).toHaveCount(2);
+  await expect(recent(page).nth(1)).toHaveAttribute("data-mark", "first"); // the very same line, never away
+});
+
+test("the only fitting printing is a proposal: one press says yes", async ({ page }) => {
+  await emptySession(page, "Fits");
+  await scanned(page, { number: 62, shows: "rarityUnclear" });
+  await page.goto("/scan");
+  await expect(recent(page).first()).toContainText(/DS\d+-EN062, .+\?/);
+  await recent(page).first().getByRole("button", { name: /^Yes, / }).click();
+  await expect.poll(async () => (await items(page)).map(({ state }) => state)).toEqual(["ready"]);
+});
+
+test("five hundred cards: the camera stays in view, and a new card pushes nothing away from whoever has scrolled down", async ({ page }) => {
+  test.slow();
+  await emptySession(page, "Five hundred");
+  await scanned(page, { number: 60 });
+  const [first] = await items(page);
+  for (let made = 1; made < 500; ) {
+    const some = Math.min(99, 500 - made);
+    const [now] = (await items(page)).filter(({ id }) => id === first!.id);
+    const answer = await page.request.patch(`/api/v1/scan/items/${now!.id}`, { data: { revision: now!.revision, more_copies: some }, headers: { "X-OpenYuGi-Client": "web" } });
+    expect(answer.ok(), await answer.text()).toBe(true);
+    made += some;
+  }
+  await startScanning(page);
+  await expect(page.getByRole("heading", { name: "This session 500 cards" })).toBeVisible();
+  const list = page.getByRole("list", { name: "Cards of this session" });
+  const row = recent(page).nth(45);
+  await row.evaluate((element) => {
+    element.setAttribute("data-mark", "seen");
+    element.scrollIntoView({ block: "center", behavior: "instant" });
+  });
+  if (!isPhone(page)) await expect(page.getByRole("region", { name: "Camera" })).toBeInViewport({ ratio: 0.95 });
+  const seen = page.locator("[data-mark=seen]");
+  await page.waitForTimeout(400);
+  const before = await seen.boundingBox();
+  await lay(page, 61);
+  await expect(page.getByRole("heading", { name: "This session 501 cards" })).toBeAttached();
+  await expect(recent(page).first()).toContainText("EN061");
+  await page.waitForTimeout(400);
+  expect(Math.abs((await seen.boundingBox())!.y - before!.y)).toBeLessThan(2);
+  // All of them can be reached.
+  await expect(async () => {
+    await list.evaluate((element) => (element.scrollHeight > element.clientHeight + 4 ? element.scrollTo({ top: element.scrollHeight }) : window.scrollTo({ top: document.documentElement.scrollHeight })));
+    expect(await recent(page).count()).toBe(501);
+  }).toPass();
 });
 
 const undoButton = (page: Page) => page.getByRole("button", { name: /^Undo( Z)?$/ }).and(page.locator("#content *"));
@@ -729,7 +814,7 @@ test("reading can wait: the pictures are seen, one is taken away, the others are
   await pictures.first().getByRole("button", { name: "Discard" }).click();
   await expect(pictures).toHaveCount(1);
   await window.getByRole("button", { name: "Done" }).click();
-  expect(await items(page)).toHaveLength(0);
+  expect(await items(page)).toMatchObject([{ state: "reading" }]); // its line stands there, the discarded one is gone
   await page.getByRole("button", { name: "Read them" }).click();
   await expect(recent(page)).toHaveCount(1);
   await expect(recent(page).first()).toContainText("EN072");

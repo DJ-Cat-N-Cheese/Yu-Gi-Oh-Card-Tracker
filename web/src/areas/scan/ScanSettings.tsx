@@ -42,7 +42,6 @@ export function ScanSettings({ session, scanner, onChange }: ScanSettingsProps) 
       </Part>
       <PictureButton scanner={scanner} wide />
       <Switch label={<Words title="Hands-free" hint="Takes the picture when a card lies still" />} checked={settings.hands_free} onChange={({ target }) => onChange({ hands_free: target.checked })} />
-      <Switch label={<Words title="Stack" hint="Cards are placed on top of each other" />} checked={settings.stack_mode} onChange={({ target }) => onChange({ stack_mode: target.checked })} />
       <Switch label="Sound" checked={settings.sound} onChange={({ target }) => onChange({ sound: target.checked })} />
       {canVibrate() && <Switch label="Vibration" checked={settings.vibration} onChange={({ target }) => onChange({ vibration: target.checked })} />}
       <Select label="Show the result for" value={settings.result_ms} onChange={({ target }) => onChange({ result_ms: Number(target.value) })}>

@@ -184,6 +184,14 @@ class Patch {
     return { outline: this.moved(pose), match: alike(there, this.values), hidden: hidden / CELLS, pose };
   }
 
+  /** From its last place; after a jerk of the hand further around. */
+  follow(gray: ArrayLike<number>, last: Pose): Found {
+    const found = this.find(gray, last);
+    if (found.match >= GONE) return found;
+    const again = this.find(gray, START, 24);
+    return again.match > found.match ? again : found;
+  }
+
   private improve(there: Float64Array): number[] {
     const error = there.map((value, cell) => value - this.values[cell]!);
     const middle = median(error);
@@ -248,6 +256,8 @@ export interface Step {
   gone: boolean;
   /** Largest hidden share since the last placement. */
   covered: number;
+  /** With `isNew`: sure what the movement before it was. */
+  began: "moved" | "laid" | undefined;
   outline: Outline;
 }
 
@@ -256,6 +266,122 @@ const GONE = 0.55; // surely not
 const COVERED = 0.3; // hidden share that counts as a hand over the card
 const CALM = 0.035; // movement between two pictures, as a share of the outline's height
 const CONTRAST = 6; // an empty, even table has nothing to follow
+
+const TILE = 10;
+const DETAIL = 6; // gray levels, second difference
+const ALIKE = 0.6;
+const [LEFT, TOP, RIGHT, BOTTOM] = [GUIDE[0][0], GUIDE[0][1], GUIDE[2][0], GUIDE[2][1]];
+
+/** Whether something is printed in the tile that begins there. */
+function hasPrint(gray: ArrayLike<number>, left: number, top: number): boolean {
+  let sum = 0;
+  for (let y = top; y < top + TILE; y++) {
+    for (let x = left; x < left + TILE; x++) {
+      const at = y * WIDTH + x;
+      sum += Math.abs(gray[at]! * 4 - gray[at - WIDTH]! - gray[at + WIDTH]! - gray[at - 1]! - gray[at + 1]!);
+    }
+  }
+  return sum > DETAIL * TILE * TILE;
+}
+
+/**
+ * Share of the guide in which something is printed. A hand or an empty table is smooth: under .2 in pictures of real
+ * tables and hands, over .37 with any card, also one in shadow.
+ */
+export function printed(gray: ArrayLike<number>): number {
+  let tiles = 0;
+  let full = 0;
+  for (let y = TOP + 1; y + TILE < BOTTOM; y += TILE) {
+    for (let x = LEFT + 1; x + TILE < RIGHT; x += TILE) {
+      tiles++;
+      if (hasPrint(gray, x, y)) full++;
+    }
+  }
+  return full / tiles;
+}
+
+/** Share of the guide that is printed and shows nothing of the pictures `known`, not even a little beside it. */
+export function foreign(gray: ArrayLike<number>, ...known: ArrayLike<number>[]): number {
+  const here = soften(gray);
+  const others = known.map(soften);
+  const beside = [-2, 0, 2];
+  let tiles = 0;
+  let full = 0;
+  for (let y = TOP; y + TILE <= BOTTOM; y += TILE) {
+    for (let x = LEFT; x + TILE <= RIGHT; x += TILE) {
+      tiles++;
+      if (!hasPrint(gray, x + 1, y + 1)) continue;
+      const tile = tileOf(here, x, y);
+      if (!others.some((other) => beside.some((dy) => beside.some((dx) => alike(tile, tileOf(other, x + dx, y + dy)) >= ALIKE)))) full++;
+    }
+  }
+  return full / tiles;
+}
+const tileOf = (soft: Float64Array, left: number, top: number): Float64Array =>
+  Float64Array.from({ length: TILE * TILE }, (_, at) => soft[(top + Math.floor(at / TILE)) * WIDTH + left + (at % TILE)]!);
+
+export const CARD_FROM = 0.3;
+
+const NEAR = { match: 0.97, shift: 1.5 }; // as alike and as near: nobody touched it
+const SEEN = 0.72; // this card, wherever it is
+const UNSEEN_LEAST = 2; // pictures without either of the two
+const STRANGE = 0.2; // strange print in one of them. Real pictures: hands up to .15, cards from .23
+const LONGEST = 45; // pictures
+
+/**
+ * What happened between two pictures at rest: was the card only moved, or one more laid on it, also if it is the same?
+ *
+ * The card before is followed forwards and the one that lies there now backwards. A hand that pushes a card leaves most
+ * of it in view, so at every moment one of the two is seen. A card that is laid down hides the one below, and is itself
+ * still tilted, blurred and far away then: for some pictures neither is seen, but print that lies in no picture at rest.
+ * Without such print a hand covered everything, and what it did there nobody knows.
+ */
+class Movement {
+  readonly card: Patch;
+  private readonly rest: ArrayLike<number>;
+  private pose = START;
+  private pictures: { gray: ArrayLike<number>; match: number }[] = [];
+  /** A picture in which it was not seen is gone from the memory. */
+  private lost = false;
+
+  constructor(card: Patch, rest: ArrayLike<number>) {
+    this.card = card;
+    this.rest = rest;
+  }
+
+  /** `match`: of the card, if it was looked for already. */
+  add(gray: ArrayLike<number>, match?: number): void {
+    let now = match;
+    if (now === undefined) {
+      const found = this.card.follow(gray, this.pose);
+      if (found.match >= GONE) this.pose = found.pose;
+      now = found.match;
+    }
+    this.pictures.push({ gray, match: now });
+    if (this.pictures.length > LONGEST) this.lost ||= this.pictures.shift()!.match < SEEN;
+  }
+
+  was(now: Patch): Step["began"] {
+    const { outline, match } = this.card.find(this.pictures.at(-1)!.gray, START, 24);
+    const shift = Math.max(...outline.map(([x, y], at) => Math.max(Math.abs(x - this.card.outline[at]![0]), Math.abs(y - this.card.outline[at]![1]))));
+    if (match >= NEAR.match && shift <= NEAR.shift) return "moved";
+    const first = this.pictures.findIndex((picture) => picture.match < SEEN);
+    let pose = START;
+    let unseen = 0;
+    let strange = 0;
+    const last = this.pictures.at(-1)!.gray;
+    for (const picture of first < 0 ? [] : this.pictures.slice(first).toReversed()) {
+      const found = now.follow(picture.gray, pose);
+      if (found.match >= GONE) pose = found.pose;
+      if (Math.max(picture.match, found.match) >= SEEN) continue;
+      unseen++;
+      strange = Math.max(strange, foreign(picture.gray, this.rest, last));
+    }
+    if (this.lost || (unseen > 0 && unseen < UNSEEN_LEAST)) return undefined;
+    return unseen === 0 ? "moved" : strange >= STRANGE ? "laid" : undefined;
+  }
+}
+const AT_REST = 8; // pictures in which nothing moved
 
 /** Feed it about 15 pictures a second. Send one when `isNew`, then the sharpest steady ones. */
 export class PlacementFollower {
@@ -266,6 +392,8 @@ export class PlacementFollower {
   private calm = 0;
   private changed = true;
   private covered = 0;
+  /** Since a card lay still, with nothing in front of it. */
+  private movement: Movement | undefined;
 
   add(gray: ArrayLike<number>): Step {
     let steady = false;
@@ -281,11 +409,7 @@ export class PlacementFollower {
 
     let outline = GUIDE;
     if (this.card) {
-      let found = this.card.find(gray, this.pose);
-      if (found.match < GONE) {
-        const again = this.card.find(gray, START, 24); // a jerk of the hand: look further around
-        if (again.match > found.match) found = again;
-      }
+      const found = this.card.follow(gray, this.pose);
       if (found.match >= GONE) {
         this.pose = found.pose;
         outline = found.outline;
@@ -294,9 +418,17 @@ export class PlacementFollower {
         this.covered = 1;
       }
       this.changed ||= this.covered >= COVERED;
+      this.movement?.add(gray, this.movement.card === this.card ? found.match : undefined);
     }
     const isNew = this.changed && this.calm >= 2 && this.before.contrast >= CONTRAST;
     const { covered } = this;
+    let began: Step["began"];
+    if (isNew && printed(gray) >= CARD_FROM) { // a hand that lies still is no card
+      began = this.movement?.was(this.before);
+      this.movement = new Movement(this.before, gray);
+    } else if (this.movement && !this.changed && this.calm >= AT_REST) {
+      this.movement = new Movement(this.before, gray); // better than the first picture, where the hand was still there
+    }
     if (isNew) {
       this.placement++;
       this.card = this.before;
@@ -305,7 +437,7 @@ export class PlacementFollower {
       this.covered = 0;
       outline = GUIDE;
     }
-    return { placement: this.placement, isNew, steady, gone: this.changed, covered, outline };
+    return { placement: this.placement, isNew, steady, gone: this.changed, covered, began, outline };
   }
 }
 
