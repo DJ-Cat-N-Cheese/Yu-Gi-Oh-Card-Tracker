@@ -9,6 +9,7 @@ import type { PriceValue } from "../data/money";
 import { LanguageFlags, type OwnScans, ScansMark, SharedMarks } from "./CopyMarks";
 import { Tick } from "./Field";
 import { counted } from "./Figures";
+import { Icon } from "./Icon";
 import { Price } from "./Price";
 import { RarityStamp } from "./Rarity";
 import { useHold } from "./useHold";
@@ -35,6 +36,8 @@ export interface CardTileProps {
   scans?: OwnScans | undefined;
   /** In select mode a press ticks the card instead of opening it. */
   select?: { checked: boolean; onChange: (checked: boolean) => void } | undefined;
+  /** A press does this instead of opening the card, which a button on the picture does then. `label` says what: "Add ...". */
+  press?: { label: string; run: () => void } | undefined;
   onHold?: ((element: HTMLElement) => void) | undefined;
   /** From `useDrag`, where the tile can be put somewhere else. */
   drag?: HTMLAttributes<HTMLElement> & { ref?: RefCallback<HTMLElement> };
@@ -43,7 +46,7 @@ export interface CardTileProps {
 }
 
 /** A card. The card itself is the tile; there is no box around it. */
-export function CardTile({ name, to, picture, count, rarity, price, showPrice = true, code, copies, scans, select, onHold, drag, first = false }: CardTileProps) {
+export function CardTile({ name, to, picture, count, rarity, price, showPrice = true, code, copies, scans, select, press, onHold, drag, first = false }: CardTileProps) {
   const [failed, setFailed] = useState<string>();
   const shown = picture !== undefined && picture !== failed;
   const hold = useHold(onHold);
@@ -69,6 +72,11 @@ export function CardTile({ name, to, picture, count, rarity, price, showPrice = 
           <Tick name={name} {...select} bare />
           {inside}
         </label>
+      ) : press ? (
+        <>
+          <button type="button" className="tile-open" onClick={press.run}><span className="sr">{press.label}</span><span className="tile-inside" aria-hidden="true">{inside}</span></button>
+          <span className="tile-corner"><Link className="tile-look" to={to} aria-label={`Open ${name}`} data-tip="Open the card"><Icon name="expand" /></Link></span>
+        </>
       ) : (
         <Link className="tile-open" to={to} draggable={false}>{inside}</Link>
       )}

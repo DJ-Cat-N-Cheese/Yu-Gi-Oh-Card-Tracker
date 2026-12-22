@@ -271,7 +271,7 @@ class StorageCreateRequest(BaseModel):
 
 
 class BatchRequest(BaseModel):
-    operations: List[BatchOperation] = Field(..., min_length=1, max_length=1000)
+    operations: List[BatchOperation] = Field(..., min_length=1, max_length=10_000)
     description: Optional[str] = Field(None, max_length=200, description="Shown in the undo log")
     new_storage: Optional[StorageCreateRequest] = Field(
         None, description="Made before the operations. One undo takes back all of it; the storage only if it is empty then")

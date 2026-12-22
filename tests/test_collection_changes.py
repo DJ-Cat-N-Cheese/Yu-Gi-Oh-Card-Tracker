@@ -367,3 +367,15 @@ def test_last_changes_are_those_that_were_not_undone(app, log):
     assert both["1"] == both["2"] > first["cards"]["1"]
     _undo(app, change)
     assert last() == first
+
+
+def test_a_whole_collection_changes_in_one_step(app):
+    numbers = range(1, 2501)
+    app.pm.save_collection(Collection(name="Main", storage_definitions=[StorageDefinition(name="Box")], cards=[
+        CollectionCard(card_id=number, name=f"Card {number}", variants=[_variant(number, quantity=2)]) for number in numbers]), "Main.json")
+    _change(app, "POST", "/batch", {"operations": [
+        {"op": "edit", "entry": {**ENTRY, "card_id": number, "expected_quantity": 2},
+         "changes": {"condition": "Good", "storage_location": "Box"}} for number in numbers]})
+    cards = app.pm.load_collection("Main.json").cards
+    assert len(cards) == 2500
+    assert {(e.condition, e.storage_location, e.quantity) for c in cards for v in c.variants for e in v.entries} == {("Good", "Box", 2)}

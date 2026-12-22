@@ -14,7 +14,7 @@ import { sayDone } from "./undo";
 type Schemas = components["schemas"];
 type Collection = Schemas["CompactCollection"];
 /** The server takes this many in one change, and one change is one Undo. */
-export const MOST_AT_ONCE = 1000;
+export const MOST_AT_ONCE = 10_000;
 
 export const copiesIn = (library: Library, stacks: readonly number[]): number => stacks.reduce((sum, stack) => sum + library.stacks.quantity[stack]!, 0);
 
