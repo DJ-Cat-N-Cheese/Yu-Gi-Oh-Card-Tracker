@@ -32,7 +32,7 @@ from src.services.sealed.matching import (
 )
 from src.services.sealed.scan_target import ScanTarget
 from src.services.sealed.products import SealedProduct
-from src.services.sealed.yugioh import CardInput, check_language, same_language, same_printing, set_prefix
+from src.services.sealed.yugioh import CardInput, check_language, corrected_to, same_language, same_printing, set_prefix
 
 
 class StateChanged(ConflictError):
@@ -798,13 +798,14 @@ class OpeningService:
             tx = self._opening(draft, pull.opening_id)
             if card is not None:
                 was = pull.item.facets  # what is not said stays as it is
-                pull.item = card.item()
+                right = corrected_to(card, was.get("language"), pull.item.info.get("set_code"))
+                pull.item = right.item()
                 pull.item.facets = {**{name: value for name, value in was.items() if name in ("condition", "edition", "language")}, **pull.item.facets}
                 self._correct_uses(draft, pull)
                 state = self._state(draft, tx, [pull.id])
                 if state.info.fixed_slots and pull.unit == 0:
-                    pull.slot = state.free_slot(card)[1]
-                if place(state, card)[0] is None:
+                    pull.slot = state.free_slot(right)[1]
+                if place(state, right)[0] is None:
                     draft.warnings.append(f"{pull.item.label} does not look like a card of {state.name}")
             if value is not None or market_value or (
                     card is not None and (pull.valuation is None or pull.valuation.set_by == "market")):

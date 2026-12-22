@@ -1080,3 +1080,19 @@ def test_a_merge_adds_no_photo_without_its_card(instance, tmp_path, has_queue):
     report = bs.restore_bundle(bundle, str(instance), "merge", convert_legacy=False)
     assert report["verified"], report["mismatched"]
     assert sorted(os.listdir(instance / "review_queue.json.frames")) == (["b.jpg"] if has_queue else ["a.jpg", "b.jpg"])
+
+
+@pytest.mark.parametrize("session", [True, False], ids=["with its session", "older backup"])
+def test_the_cards_of_an_open_scan_session_keep_their_pictures(instance, tmp_path, monkeypatch, session):
+    """No bundle has the pictures. They stay with the data from before too, for the way back."""
+    if session:
+        _write(str(instance / "scans" / "session.json"), "{}")
+    monkeypatch.setattr(bs, "LOCAL_ONLY_DIRS", bs.LOCAL_ONLY_DIRS | {"scan_frames"})  # as where the scan session is
+    bundle = _bundle(instance, tmp_path)
+    _write(str(instance / "scans" / "session.json"), '{"later": true}')
+    _write(str(instance / "scan_frames" / "a.jpg"), b"picture", "wb")
+    report = bs.restore_bundle(bundle, str(instance), convert_legacy=False)
+    assert report["verified"], report["mismatched"]
+    # Pictures without a session would look like a session that was lost.
+    assert [p.name for p in (instance / "scan_frames").glob("*")] == (["a.jpg"] if session else [])
+    assert (Path(report["pre_restore_backup"]) / "scan_frames" / "a.jpg").read_bytes() == b"picture"

@@ -152,7 +152,7 @@ function Form({ id, row, revision, draft, library, change, onNothing }: Props & 
         <Select label="This is" value={kind} onChange={({ target }) => setKind(target.value as Kind)}><option value="card">A card</option><option value="sealed">A sealed product</option><option value="accessory">An accessory, e.g. sleeves</option></Select>
       )}
       {kind === "card" && (
-        <PrintingPicker key={picker} library={library} start={row.printing} offered={offered} offersLoading={ofRow.isLoading} onChoose={setChosen} />
+        <PrintingPicker key={picker} library={library} start={row.printing} offered={offered} offersLoading={ofRow.isLoading} language={row.language} onChoose={setChosen} />
       )}
       {kind === "sealed" && (
         <Select label="Product" value={product} onChange={({ target }) => setProduct(target.value)}>

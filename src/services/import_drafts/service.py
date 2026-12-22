@@ -41,7 +41,7 @@ from src.services.ledger.model import Transaction
 from src.services.ledger.money import BASE_CURRENCY, MoneyError, exponent, parse_amount, parse_rate
 from src.core.process_lock import process_lock
 from src.core.work_done import note_replayed
-from src.services.ledger.service import Amount, ConflictError, LedgerService, NotFoundError, fingerprint, ledger_service, new_id
+from src.services.ledger.service import Amount, ConflictError, LedgerService, NotFoundError, RevisionChanged, fingerprint, ledger_service, new_id
 from src.services.operations import Done, Operations, Parts
 from src.services.operations import operations as shared_operations
 from src.services.results_service import ResultsService
@@ -501,7 +501,7 @@ class ImportDraftService:
                 "order": before.order.model_copy(), "options": before.options.model_copy(deep=True), "rows": list(before.rows),
                 "requests": dict(before.requests), "warnings": list(before.warnings)})
             if revision is not None and revision != draft.revision:
-                raise ConflictError(f"changed meanwhile (now revision {draft.revision}); load it again", draft.id)
+                raise RevisionChanged(f"changed meanwhile (now revision {draft.revision}); load it again", draft.id)
             summary = change(draft)
             if draft == before:
                 return self._view(before)
@@ -713,7 +713,7 @@ class ImportDraftService:
             if draft.state == "committed":
                 raise ConflictError("this import was already saved", draft.operation_id)
             if draft.revision != revision or draft.options.collection != seen.options.collection:
-                raise ConflictError(f"changed meanwhile (now revision {draft.revision}); look at it again", draft.id)
+                raise RevisionChanged(f"changed meanwhile (now revision {draft.revision}); look at it again", draft.id)
             plan = self._plan(draft)
             if plan.base != base:
                 raise ConflictError("the collection, a product or a purchase changed meanwhile, so saving would do something "

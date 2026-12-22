@@ -805,3 +805,66 @@ def test_a_correction_keeps_what_the_copy_is_now(world, scan):  # noqa: F811
     [entry] = [e for c in world.store.load_collection("main.json").cards for v in c.variants for e in v.entries]
     assert (entry.condition, entry.first_edition) == ("Played", False)
     assert world.view(opening).pulls[0].item.facets["condition"] == "Played"
+
+
+def _entries(world):  # noqa: F811
+    return [(v.set_code, e.condition, e.language, e.first_edition, e.storage_location, e.storage_position)
+            for c in world.store.load_collection("main.json").cards for v in c.variants for e in v.entries]
+
+
+GERMAN = dict(region="DE", condition="Played", first_edition=True)
+
+
+@pytest.mark.parametrize("how", ["scanned", "ticked"])
+def test_a_german_copy_stays_german_when_its_printing_is_corrected(world, scan, how):  # noqa: F811
+    """L2-01: the window names the printing as the catalog does, with its English code."""
+    if how == "scanned":
+        opening = world.running_box()
+        scan(card(1, **GERMAN), "a", storage="Box A", opening_id=opening)
+    else:
+        opening = deck(world)
+        world.scanner.tick(opening, {"0": 1}, Place("main.json", "Box A"), condition="Played", language="DE", first_edition=True)
+    collection = world.store.load_collection("main.json")
+    collection.cards[0].variants[0].entries[0].storage_position = "P1-S2"
+    world.store.save_collection(collection, "main.json")
+    before, [pull] = _entries(world), world.view(opening).pulls
+    english = any_card(2, "TDE" if how == "scanned" else "TSD")
+    _, operation, _ = world.scanner.correct(pull.id, english)
+    code = english.set_code.replace("-EN", "-DE")
+    assert _entries(world) == [(code, "Played", "DE", True, "Box A", "P1-S2")]
+    [now] = world.view(opening).pulls
+    assert now.item.info["set_code"] == code and now.item.facets == {"condition": "Played", "edition": "1st", "language": "DE"}
+    world.operations.undo(operation)
+    assert _entries(world) == before and world.view(opening).pulls[0].item == pull.item
+
+    world.scanner.correct(pull.id, any_card(2, "TDE" if how == "scanned" else "TSD", language="EN"))  # said, so it counts
+    assert _entries(world) == [(english.set_code, "Played", "EN", True, "Box A", "P1-S2")]
+
+
+def test_a_correction_asks_for_the_language_if_the_printing_is_only_english(world, scan):  # noqa: F811
+    opening = world.running_box()
+    scan(card(1, **GERMAN), "a", opening_id=opening)
+    before, old = _entries(world), any_card(2).model_copy(update={"set_code": "TDE-002"})
+    with pytest.raises(ValueError, match="say the language"):
+        world.scanner.correct("a", old)
+    assert _entries(world) == before
+    world.scanner.correct("a", old.model_copy(update={"language": "EN"}))
+    assert _entries(world)[0][:3] == ("TDE-002", "Played", "EN")
+
+
+def test_the_language_said_in_a_correction_counts_before_the_code(world, scan):  # noqa: F811
+    opening = world.running_box()
+    scan(card(1), "a", opening_id=opening)
+    world.scanner.correct("a", any_card(2, language="DE"))
+    assert _entries(world)[0][:3] == ("TDE-DE002", "Near Mint", "DE")
+
+
+def test_a_german_card_that_is_only_in_the_books_stays_german(world, scan, api):  # noqa: F811
+    opening = world.running_box()
+    world.assign(card(1, **GERMAN), opening_id=opening)
+    [pull] = world.view(opening).pulls
+    ok(api("PATCH", f"/openings/cards/{pull.id}", {"card": {"card_id": 1002, "variant_id": "vTDE2C", "set_code": "TDE-EN002", "rarity": "Common"}}))
+    [now] = world.view(opening).pulls
+    assert now.item.info["set_code"] == "TDE-DE002" and now.item.facets == pull.item.facets
+    refused = api("PATCH", f"/openings/cards/{pull.id}", {"card": {"card_id": 1002, "variant_id": "x", "set_code": "TDE-002", "rarity": "Common"}})
+    assert refused.status_code == 422 and "say the language" in refused.text

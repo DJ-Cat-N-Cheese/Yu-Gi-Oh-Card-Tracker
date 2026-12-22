@@ -17,14 +17,13 @@ from typing import Any, Callable, ContextManager, Dict, List, Literal, Optional,
 
 from src.core.models import ApiCard, Collection, CollectionEntry, CollectionVariant
 from src.core.stack_cost import take_copies
-from src.core.utils import generate_variant_id, transform_set_code
 from src.services.collection_editor import CollectionEditor, remove_entry
 from src.services.ledger.model import Hold, ItemRef, Pull
 from src.services.ledger.service import Amount, ConflictError, Draft, NotFoundError
 from src.services.operations import Done, Operations, Parts, operations
 from src.services.sealed.matching import TICKED
 from src.services.sealed.openings import AssignResult, Assignment, OpeningService, StateChanged, _card_of, opening_service
-from src.services.sealed.yugioh import CardInput, code_language, same_language
+from src.services.sealed.yugioh import CardInput, code_language, corrected_to, in_language, same_language
 from src.services.stack_history import as_named_now, certain_copies, changes_since, moment_of, own_copies_only, printing_now, renames, without_undone
 
 NAMES = ("scan card", "correct scan")
@@ -175,15 +174,10 @@ class OpeningScanner:
             info = item.info
             if not info.get("set_code") or not info.get("variant_id"):
                 raise ConflictError(f"the list of contents does not say which printing of {item.label or item.key} it is; choose it there first")
-            code, variant, printed = info["set_code"], info["variant_id"], code_language(info["set_code"])
-            spoken = language or opened or printed or "EN"
-            if printed == "AE" and spoken == "EN":  # Asian English is English, but another printing
-                spoken = printed
-            if printed not in (None, spoken):
-                code = transform_set_code(code, spoken)
-                variant = generate_variant_id(info["card_id"], code, info.get("rarity") or "", info.get("image_id"))
-            one = CardInput(card_id=info["card_id"], variant_id=variant, name=item.label.removesuffix(info["set_code"]).strip(), set_code=code,
-                            rarity=info.get("rarity") or "", image_id=info.get("image_id"), language=spoken, condition=condition, first_edition=first_edition)
+            one = CardInput(card_id=info["card_id"], variant_id=info["variant_id"], name=item.label.removesuffix(info["set_code"]).strip(),
+                            set_code=info["set_code"], rarity=info.get("rarity") or "", image_id=info.get("image_id"), condition=condition,
+                            first_edition=first_edition)
+            one = in_language(one, language or opened or code_language(one.set_code) or "EN")
             return one.item(), f"{TICKED}{call}:{number}"
 
         change = self.openings.ticking(opening_id, slots, copy_of)
@@ -240,16 +234,16 @@ class OpeningScanner:
             taken, why = self._remove(collection, pull, saved)
             entry, scanned_at = taken or (saved["result"]["copy"], None)
             # What is not said stays as the copy is now, not as it was scanned.
-            given = card.model_copy(update={"condition": card.condition or entry["condition"],
-                                            "language": card.language or code_language(card.set_code) or entry["language"],
+            right = corrected_to(card, entry["language"], pull.item.info.get("set_code") if pull else None)
+            given = right.model_copy(update={"condition": card.condition or entry["condition"],
                                             "first_edition": entry["first_edition"] if card.first_edition is None else card.first_edition})
             change = self.openings.correcting(pull.id, given, value, market_value) if pull else None
             if taken:
-                copy = vars(_add(collection, given, _checked(given), Place("", entry["storage"], entry["position"], scanned_at)))
+                copy = vars(_add(collection, given, str(given.language), Place("", entry["storage"], entry["position"], scanned_at)))
             else:  # nothing in the collection belongs to this scan any more
-                copy = {**entry, "card_id": card.card_id, "variant_id": card.variant_id, "gone": True}
+                copy = {**entry, "card_id": given.card_id, "variant_id": given.variant_id, "gone": True}
             return Parts({"source_ref": saved["result"]["source_ref"], "copy": copy, **why},
-                         f"Corrected a scanned card to {card.name or card.set_code}",
+                         f"Corrected a scanned card to {given.name or given.set_code}",
                          self._ledger("correct scan", change, card) if change else None, list(follow), list(undo_follow),
                          history=("opening", "create"))
 

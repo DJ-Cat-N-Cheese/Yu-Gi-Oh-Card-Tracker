@@ -1,7 +1,7 @@
 import { expect, test } from "vitest";
 
 import cases from "./setCodes.cases.json"; // the server's own answers, see tests/test_app_data_api.py
-import { anySetCodeIn, knownCodes, printedCode, splitSetCode, withoutRegion } from "./setCodes";
+import { anySetCodeIn, asksLanguage, knownCodes, printedCode, splitSetCode, withoutRegion } from "./setCodes";
 
 test.each(Object.entries(cases.stripped))("%s without its region is %s", (code, stripped) => {
   expect(withoutRegion(code, cases.regions)).toBe(stripped);
@@ -29,4 +29,12 @@ test("the letter O for a zero is asked, also in a code written in full; the same
   const meant = { "ds23-eno61": "DS23-EN061", "ds23 eno61": "DS23-EN061", "L0B-EN999": "LOB-EN999", "ZZ99-ENOO7": "ZZ99-EN007" };
   for (const [typed, code] of Object.entries(meant)) expect(anySetCodeIn(typed, codes)).toMatchObject({ is: "ask", choices: [{ text: code }] });
   expect(anySetCodeIn("DS23-EN099", codes)).toMatchObject({ is: "read", value: "DS23-EN099" });
+});
+
+test("a printing that is only English asks for the language of a copy in another one", () => {
+  const german = { code: "LOB-DE001", language: "DE" };
+  expect(asksLanguage("SDY-006", german, cases.regions)).toBe(true);
+  expect(asksLanguage("SDY-EN006", german, cases.regions)).toBe(false); // a German one is SDY-DE006
+  expect(asksLanguage("SDY-006", { code: "LOB-EN001", language: "EN" }, cases.regions)).toBe(false);
+  expect(asksLanguage("SDY-006", { code: "LOB-001", language: "DE" }, cases.regions)).toBe(false); // the owner has said so before
 });

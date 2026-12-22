@@ -376,7 +376,7 @@ class CatalogUpdates:
         """What is there: the file, the overlay and the catalog as the owner sees it."""
         service = self.service
         stamp = self._stamp(language)
-        doc = service._strict_overlay()["languages"].get(language)
+        doc = service._overlay_to_read()["languages"].get(language)
         with open(service._get_db_file(language), "rb") as handle:
             base = Packed(json_items(handle))
         shown = service._cards_cache.get(language)
@@ -656,7 +656,7 @@ class CatalogUpdates:
         with exclusive_files(*collections), lock_for(path):
             record = self._record(update_id)
             used_cards, used_printings = self._references()
-            doc = service._strict_overlay()["languages"].get(language) or {}
+            doc = service._overlay_to_read()["languages"].get(language) or {}
             edited = doc.get("cards") or {}
             with open(path, "rb") as handle:
                 base = Packed(json_items(handle))

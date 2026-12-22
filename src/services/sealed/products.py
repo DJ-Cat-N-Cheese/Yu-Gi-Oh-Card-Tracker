@@ -235,8 +235,6 @@ class ProductService:
                 values[name], origin[name] = known[name], "catalog"
             elif name in by_type:
                 values[name], origin[name] = by_type[name], "product type"
-        if data.stored_in is None and old is not None:  # from a client that does not know it
-            values["stored_in"] = old.stored_in
         return SealedProduct(**values, id=old.id if old else new_id("sp-"), origin=origin)
 
     def _check(self, draft: Draft, product: SealedProduct) -> None:
@@ -269,6 +267,8 @@ class ProductService:
         def change(draft: Draft) -> Dict[str, Any]:
             now = draft.get("product", product_id, SealedProduct)
             product = self.complete(_with_items(data, draft), now)
+            if data.stored_in is None:  # from a client that does not know the field; not in complete(), as null in a PATCH empties it
+                product.stored_in = now.stored_in
             if revision not in (None, revision_of(now)) and revision_of(product) != revision_of(now):
                 raise ProductChanged(self._earlier(product_id, revision), now)
             self._check(draft, product)

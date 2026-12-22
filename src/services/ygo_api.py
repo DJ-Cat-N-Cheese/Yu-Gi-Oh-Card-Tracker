@@ -235,6 +235,12 @@ class YugiohService:
                 "Fix or restore it before refreshing, or local edits would be lost."
             ) from exc
 
+    def _overlay_to_read(self) -> Dict[str, Any]:
+        """For whatever only reads the own changes, like the update of the catalog: with a damaged file, or while a person
+        has to decide about it, its last good copy. ``OverlayError`` if there is none, so an update never drops them."""
+        doc, error = self.overlay.load_with_fallback()
+        return doc if error is None or self.overlay.good_copy() is not None else self._strict_overlay()
+
     def get_overlay(self) -> Dict[str, Any]:
         """The whole overlay document (all languages), e.g. for backups."""
         return self.overlay.load()
@@ -466,7 +472,7 @@ class YugiohService:
         """Downloads the full database from the API, merges it with local data and
         applies the catalog overlay, so local edits survive the refresh.
 
-        Raises ``OverlayError`` (and changes nothing) if the overlay is damaged."""
+        Raises ``OverlayError`` (and changes nothing) if the overlay is damaged and has no good copy."""
         async with self._catalog_write(language):
             try:
                 return await self._fetch_card_database_locked(language)
@@ -477,8 +483,8 @@ class YugiohService:
                 raise
 
     async def _fetch_card_database_locked(self, language: str = "en") -> int:
-        # A damaged overlay stops the refresh before anything changes.
-        await self._run_off_loop(self._strict_overlay)
+        # Without the own changes the refresh stops before anything changes.
+        await self._run_off_loop(self._overlay_to_read)
         logger.info(f"Fetching card database for language: {language}")
         params = {"language": language} if language != "en" else {}
         # ``cards`` hands on the only reference, so that the download is gone from memory when it is no longer needed.
@@ -491,7 +497,7 @@ class YugiohService:
             await self._run_off_loop(lambda: self._migrate_language_sync(
                 language, self._local_cards(language), cards[0], set_dates))
 
-        lang_doc = (await self._run_off_loop(self._strict_overlay))["languages"].get(language)
+        lang_doc = (await self._run_off_loop(self._overlay_to_read))["languages"].get(language)
         await self._store_refreshed(language, cards, lang_doc)
         return len(self._cards_cache[language])
 
@@ -604,7 +610,7 @@ class YugiohService:
     MIGRATION_RETRY_SECONDS = 900
 
     def _is_migrated(self, language: str) -> bool:
-        lang_doc = self._strict_overlay()["languages"].get(language) or {}
+        lang_doc = self._overlay_to_read()["languages"].get(language) or {}
         return bool(lang_doc.get("migrated_at"))
 
     async def _set_dates(self) -> Dict[str, Optional[str]]:
@@ -1982,7 +1988,7 @@ class YugiohService:
         if language in self._cards_cache:
             return True
         quoted = json.dumps(variant_id)
-        if quoted in json.dumps(self._strict_overlay()["languages"].get(language)):
+        if quoted in json.dumps(self._overlay_to_read()["languages"].get(language)):
             return True
         try:
             with open(self._get_db_file(language), "rb") as handle, mmap(handle.fileno(), 0, access=ACCESS_READ) as text:

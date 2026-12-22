@@ -7769,7 +7769,7 @@ export interface components {
             image_id?: number | null;
             /**
              * Language
-             * @description Printed language; used when the set code names none
+             * @description Printed language; used when the set code names none. In a correction it counts before the code; without it the copy keeps its language
              */
             language?: string | null;
             /** Condition */

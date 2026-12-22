@@ -15,7 +15,7 @@ from src.services.ledger import service as ledger
 from src.services.ledger.book import LedgerError
 from src.services.ledger.journal import JournalError, JournalFault
 from src.services.ledger.repair import RepairRefused
-from src.services.ledger.service import ConflictError, LedgerService, NotFoundError, Outcome
+from src.services.ledger.service import ConflictError, LedgerService, NotFoundError, Outcome, RevisionChanged
 from src.services.sealed.openings import IncompleteOpening, MissingValues, StateChanged
 from src.services.sealed.products import ProductChanged, SealedProduct, revision_of
 from src.services.ygo_api import ygo_service
@@ -57,6 +57,8 @@ def refusal(exc: Exception) -> HTTPException:
         return _error(409, "revision_changed", str(exc), existing_id=exc.existing_id, current={**_state(exc.now), "seen": exc.seen and _state(exc.seen)})
     if isinstance(exc, StateChanged):
         return _error(409, "state_changed", str(exc), existing_id=exc.existing_id)
+    if isinstance(exc, RevisionChanged):
+        return _error(409, "revision_changed", str(exc), existing_id=exc.existing_id)
     if isinstance(exc, ConflictError):
         return _error(409, "conflict", str(exc), existing_id=exc.existing_id, **({"current": {"existing_id": exc.existing_id}} if exc.existing_id else {}))
     if isinstance(exc, LedgerError):

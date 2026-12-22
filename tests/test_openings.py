@@ -1070,3 +1070,21 @@ def test_closed_packs_have_a_value_today_only_if_there_is_a_price(world, monkeyp
     assert (closed.value.amount, closed.by_share) == (450, False)  # one is left; a loose pack has its own price
     world.openings.finish(opening, FinishOpening(packs={"kept": 1}))
     assert world.view(opening).closed is None
+
+
+def test_the_place_of_a_product_stays_with_an_old_client_and_a_patch_empties_it(world):
+    """``PATCH`` came on another branch, where null empties a field. Fails if both are joined so that the place comes back."""
+    whole = {"name": "Test Box", "type": "booster_box", "set_codes": ["TDE"], "packs_per_box": 3, "cards_per_pack": 4}
+    made = world.products.create(ProductInput(**whole, stored_in="shelf")).result["id"]
+    world.products.update(made, ProductInput(**whole, note="changed"))
+    assert (world.products.get(made).stored_in, world.products.get(made).note) == ("shelf", "changed")
+    if hasattr(world.products, "patch"):
+        from src.services.sealed import products
+
+        world.products.patch(made, products.ProductPatch(note="again"))
+        assert world.products.get(made).stored_in == "shelf"
+        world.products.patch(made, products.ProductPatch(stored_in=None))
+        assert not world.products.get(made).stored_in
+    else:
+        world.products.update(made, ProductInput(**whole, stored_in=""))
+        assert not world.products.get(made).stored_in
