@@ -1,7 +1,8 @@
+import { useQueryClient } from "@tanstack/react-query";
 import { useEffect, useEffectEvent } from "react";
 
 import { BEST_KNOWN } from "../../data/copies";
-import { useChosenStorage } from "../../data/chosenStorage";
+import { isChoiceLost, useChosenStorage } from "../../data/chosenStorage";
 import type { Library } from "../../data/library";
 import { usePreferences, useRememberChoice } from "../../data/preferences";
 import { say } from "../../ui/say";
@@ -17,9 +18,18 @@ export function useNewCopies(library: Library | undefined): [NewCopies, (next: N
   const remember = useRememberChoice();
   const place = params.get("storage") ?? last?.storage ?? null;
   const { storage, gone } = useChosenStorage(library?.collection?.file, library?.collection?.storages, place); // one of another collection is none
+  const client = useQueryClient();
+  const isInAddress = params.has("storage"); // then it is only chosen here, and nothing follows
   useEffect(() => {
-    if (gone) say(`'${gone}' was deleted. New copies now go to no storage.`, { bad: true });
-  }, [gone]);
+    if (!gone) return;
+    let isLeft = false;
+    void (async () => {
+      if ((isInAddress || (await isChoiceLost(client, gone))) && !isLeft) say(`'${gone}' was deleted. New copies now go to no storage.`, { bad: true });
+    })();
+    return () => {
+      isLeft = true;
+    };
+  }, [client, gone, isInAddress]);
   const setAddress = (name: string | null) => setParams((before) => {
     const address = new URLSearchParams(before);
     if (name) address.set("storage", name);

@@ -1,4 +1,8 @@
+import type { QueryClient } from "@tanstack/react-query";
 import { useState } from "react";
+
+import { preferencesQuery } from "./preferences";
+import { reload } from "./refresh";
 
 /**
  * What became of `name` when the storages of its collection changed: null if it was deleted. A renamed one keeps its
@@ -35,4 +39,15 @@ export function useChosenStorage(file: string | null | undefined, storages: read
     if (now && now !== known) setKnown(now);
   }
   return { storage: names ? (now?.now ?? null) : null, gone: names && now?.now === null ? now.chosen : undefined };
+}
+
+const FOLLOWED_MS = 1000;
+/**
+ * Whether new copies really have no storage after `name` was deleted. If its cards were moved to another one, the choice
+ * follows them on the server, but the news of the collection comes first.
+ */
+export async function isChoiceLost(client: QueryClient, name: string): Promise<boolean> {
+  await new Promise((resolve) => setTimeout(resolve, FOLLOWED_MS));
+  await reload(client, { queryKey: preferencesQuery.queryKey });
+  return client.getQueryData(preferencesQuery.queryKey)?.new_copies?.storage === name;
 }
