@@ -50,6 +50,26 @@ test("a new collection is made and open, and a name with other capitals is refus
   expect(sent).toBe(1);
 });
 
+test("a new collection can get the storages of the open one, without its cards", async ({ page }) => {
+  const file = await start(page);
+  await task(page, "New collection");
+  const name = nameOf(file).replace("Whole", "Boxed");
+  await dialog(page).getByLabel("Name").fill(name);
+  const copies = dialog(page).getByRole("checkbox", { name: `Copy storages from ${nameOf(file)}` });
+  await expect(copies).not.toBeChecked();
+  await expect(copies).toBeEnabled();
+  await copies.check({ force: true });
+  await still(page);
+  await expectAccessible(page, "[role=dialog]");
+  await expectNoSidewaysScroll(page);
+  await dialog(page).getByRole("button", { name: "Create" }).click();
+  await expect(chooser(page)).toHaveAccessibleName(`Collection: ${name}`);
+  await expect(page.getByText("No cards yet")).toBeVisible();
+  await page.goto("/storage");
+  await expect(page.getByText("Box", { exact: true }).first()).toBeVisible();
+  await expect(chooser(page)).toHaveAccessibleName(`Collection: ${name}`);
+});
+
 test("a rename keeps the collection open, also only with other capitals, and Undo gives the old name back", async ({ page }) => {
   const file = await start(page);
   for (const name of [nameOf(file).replace("Whole", "Renamed"), nameOf(file).replace("Whole", "RENAMED")]) {

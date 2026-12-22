@@ -546,6 +546,20 @@ test("open rows are saved as a file, and a new collection is made for an import"
   await expect.poll(() => copiesIn(page, `${name}.json`)).toBe(4);
 });
 
+test("the lines of an order that nobody could match are saved as a file, with the reason", async ({ page }) => {
+  const id = await makeImport(page, await ownFile(page, "Open lines"), order(reference()));
+  await page.goto(`/import/${id}`);
+  const waiting = page.waitForEvent("download");
+  await page.getByRole("button", { name: "Open rows as a file" }).click();
+  const saved = await waiting;
+  expect(saved.suggestedFilename()).toBe("import-open.txt");
+  const parts: string[] = [];
+  for await (const part of await saved.createReadStream()) parts.push(`${part}`);
+  expect(parts.join("")).toMatch(/^# .+\n1 Unknown Thing 999 EN NM XYZ C 1,00 EUR$/m);
+  await expectNoSidewaysScroll(page);
+  await expectAccessible(page);
+});
+
 test("the kind of a file can be said when it is not recognized", async ({ page }) => {
   await ownFile(page, "Kind", [], ["Blue Binder"]);
   await page.goto("/import");

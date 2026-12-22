@@ -37622,6 +37622,18 @@
             "type": "string",
             "minLength": 1,
             "title": "Name"
+          },
+          "storages_from": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Storages From",
+            "description": "File of a collection whose storages the new one gets as well, without their cards"
           }
         },
         "type": "object",

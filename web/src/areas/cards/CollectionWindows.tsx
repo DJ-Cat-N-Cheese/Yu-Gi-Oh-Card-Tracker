@@ -13,12 +13,13 @@ import { collectionName, useOpenCollection } from "../../data/openCollection";
 import { evaluate } from "../../data/query/evaluate";
 import { EMPTY_FILTER } from "../../data/query/filter";
 import { fileNow } from "../../data/renames";
+import { storagesQuery } from "../../data/storages";
 import { timeWords } from "../../data/text";
 import { sayWithUndo } from "../../data/undo";
 import { Button } from "../../ui/Button";
 import { DeleteCollection, NowCalled } from "../../ui/DeleteCollection";
 import { Dialog } from "../../ui/Dialog";
-import { TextField } from "../../ui/Field";
+import { CheckBox, TextField } from "../../ui/Field";
 import { counted } from "../../ui/Figures";
 import { Loading } from "../../ui/Loading";
 import { Note } from "../../ui/Note";
@@ -47,11 +48,14 @@ interface Props {
   onClose: () => void;
 }
 
-function NewCollection({ onClose }: Props) {
+function NewCollection({ file: opened, onClose }: Props) {
+  // The tick stands there from the start, so that nothing below it moves when the storages have loaded.
+  const storages = useQuery({ ...storagesQuery(opened), enabled: opened !== "" }).data?.filter(({ type }) => type !== "Sealed Product").length ?? 0;
+  const [copies, setCopies] = useState(false);
   const { files = [], choose } = useOpenCollection();
   const client = useQueryClient();
   const change = useChange({
-    send: (body: { name: string }, once) => take(api.POST("/api/v1/collections", { body, headers: once })),
+    send: (body: { name: string; storages_from?: string }, once) => take(api.POST("/api/v1/collections", { body, headers: once })),
     refreshes: ["collections"],
     onSaved: (_, { name }) => {
       const file = `${name}.json`;
@@ -61,7 +65,11 @@ function NewCollection({ onClose }: Props) {
       onClose();
     },
   });
-  return <NameWindow title="New collection" save="Create" start="" files={files} change={change} onSave={(name) => change.run({ name })} onClose={onClose} />;
+  return (
+    <NameWindow title="New collection" save="Create" start="" files={files} change={change} onSave={(name) => change.run({ name, ...(copies && storages > 0 && { storages_from: opened }) })} onClose={onClose}>
+      {opened !== "" && <CheckBox label={`Copy storages from ${collectionName(opened)}`} disabled={storages === 0} checked={copies} onChange={({ target }) => setCopies(target.checked)} />}
+    </NameWindow>
+  );
 }
 
 const rename = (from: string, to: string, headers: Once) =>
@@ -105,9 +113,10 @@ interface NameWindowProps {
   change: Parameters<typeof NotSavedNote>[0]["change"] & { busy: boolean };
   onSave: (name: string) => void;
   onClose: () => void;
+  children?: ReactNode;
 }
 
-function NameWindow({ note, title, save, start, files, self, change, onSave, onClose }: NameWindowProps) {
+function NameWindow({ note, title, save, start, files, self, change, onSave, onClose, children }: NameWindowProps) {
   const form = useId();
   const name = useField(start, (text) => nameProblem(text, files, self));
   const submit = (event: FormEvent<HTMLFormElement>) => {
@@ -120,6 +129,7 @@ function NameWindow({ note, title, save, start, files, self, change, onSave, onC
       <form id={form} className="cards-merge" onSubmit={submit} noValidate>
         {note}
         <TextField label="Name" autoComplete="off" {...name.props} />
+        {children}
         <NotSavedNote change={change} />
       </form>
     </Dialog>

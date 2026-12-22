@@ -50,7 +50,7 @@ function Facts({ label, facts }: { label: string; facts: readonly (readonly [str
 
 function FilePage({ draft, library, save }: WithSave) {
   const { counts, saves, preview, csv, source, new_storages: storages } = draft;
-  const open = (counts.needs_decision ?? 0) + (counts.unread ?? 0);
+  const open = openRows(draft);
   const { data: noted = 0, isPending } = useQuery(countQuery(draft.id, "noted"));
   const arrived = useArrived(isPending);
   const saved = counts.saved ?? 0;
@@ -76,7 +76,7 @@ function FilePage({ draft, library, save }: WithSave) {
           )}
           <SaveTo draft={draft} library={library} />
           <Remarks draft={draft} />
-          {open > 0 && <div><Button look="quiet" onClick={() => void saveOpenLines(draft.id).catch(() => say("The file could not be made. Try again.", { bad: true }))}>Open rows as a file</Button></div>}
+          <OpenLines draft={draft} />
         </div>
         <section className="import-aside" aria-label="Before you save">
           <h2>Before you save</h2>
@@ -133,6 +133,7 @@ function OrderPage({ draft, library, save }: WithSave) {
             <OrderDetails draft={draft} />
           </Fold>
           <Remarks draft={draft} />
+          <OpenLines draft={draft} />
         </section>
         {!draft.block_reason && <div className="import-bar import-bar--phone">
           <span>{lost ? <><b>{sum(money.not_received)}</b><small>to claim back</small></> : <><b>{sum(money.total)}</b><small>paid</small></>}</span>
@@ -173,6 +174,14 @@ function Remarks({ draft: { warnings, ignored_lines: lines } }: { draft: Draft }
       {lines.length > 0 && <Fold title={<>Lines without an article<small>{number(lines.length)}</small></>}><ul className="import-lines">{[...new Set(lines)].map((text) => <li key={text}>{text}</li>)}</ul></Fold>}
     </div>
   );
+}
+
+const openRows = ({ counts }: Draft): number => (counts.needs_decision ?? 0) + (counts.unread ?? 0);
+
+/** What could not be read or decided, with the reasons, to put it right elsewhere. */
+function OpenLines({ draft }: { draft: Draft }) {
+  if (openRows(draft) === 0) return null;
+  return <div><Button look="quiet" onClick={() => void saveOpenLines(draft.id).catch(() => say("The file could not be made. Try again.", { bad: true }))}>Open rows as a file</Button></div>;
 }
 
 function SavedPart({ draft, saved }: { draft: Draft; saved: number }) {
