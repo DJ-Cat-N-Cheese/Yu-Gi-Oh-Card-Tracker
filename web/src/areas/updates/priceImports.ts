@@ -1,4 +1,4 @@
-import { type QueryClient, queryOptions } from "@tanstack/react-query";
+import { keepPreviousData, type QueryClient, queryOptions } from "@tanstack/react-query";
 
 import { api, take } from "../../api/client";
 import { messageOf } from "../../api/errors";
@@ -21,8 +21,10 @@ export const importsQuery = queryOptions({
 
 export const prices = (count: number): string => `${count.toLocaleString("en-US")} ${count === 1 ? "price" : "prices"}`;
 
-export const linkedPagesQuery = queryOptions({
-  queryKey: ["updates", "price-pages"],
+/** `after`: the end of the last run, because the server then has new names of pages that could not be used. */
+export const linkedPagesQuery = (after?: string | null) => queryOptions({
+  queryKey: ["updates", "price-pages", after ?? null],
+  placeholderData: keepPreviousData,
   queryFn: ({ signal }) => take(api.GET("/api/v1/prices/imports/pages", { signal })),
 });
 

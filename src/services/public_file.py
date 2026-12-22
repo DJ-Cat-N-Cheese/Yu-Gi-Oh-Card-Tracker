@@ -76,7 +76,7 @@ async def _fetch(address: str) -> PublicFile:
 
 
 async def _content(url: URL, response: Any) -> bytes:
-    if response.status in (401, 403) or "challenge" in response.headers.get("cf-mitigated", "").lower():
+    if response.status in (401, 403, 429) or "challenge" in response.headers.get("cf-mitigated", "").lower():
         await io_bound(remember_refusal, str(url), response.status)
         raise _refused()
     chunks, size = [], 0

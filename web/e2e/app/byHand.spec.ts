@@ -8,7 +8,8 @@ declare const process: { env: Record<string, string | undefined> };
 
 test.describe.configure({ mode: "serial" }); // one import of prices at a time
 
-const PAGE = "/dev/components?part=byHand";
+const PAGE = "/updates";
+const byHand = (page: Page) => page.getByText("Do it by hand").click();
 const IMPORTS = "**/api/v1/prices/imports";
 let number = 0;
 
@@ -20,6 +21,7 @@ function guide(...more: object[]) {
 
 async function openWindow(page: Page) {
   await openSignedIn(page, PAGE);
+  await byHand(page);
   await page.getByRole("button", { name: "Import prices" }).click();
   const window = page.getByRole("dialog", { name: "Import prices" });
   await expect(window).toBeVisible();
@@ -109,6 +111,7 @@ test("prices without a currency are asked about; dollars never become euros", as
   await window.getByRole("button", { name: "Remove dollars.csv" }).click();
   await window.getByLabel("Choose files").setInputFiles(table("plain.csv", fileText(nextPrice())));
   await press.click();
+  await expect(window.getByText("Its columns: Name, Set Code, Rarity, Price.")).toBeVisible();
   const euros = window.getByRole("button", { name: "They are euros" });
   await expect(euros).toBeVisible();
   await expectAccessible(page, "[role=dialog]");
@@ -136,14 +139,17 @@ test("linked Cardmarket pages are loaded with progress, and a refusal is said", 
   let job: object | undefined;
   await signIn(page);
   await page.route(`${IMPORTS}/pages`, (route) => {
-    if (route.request().method() === "GET") return route.fulfill({ json: { pages: 12 } });
+    if (route.request().method() === "GET") return route.fulfill({ json: { pages: 12, failed: job ? [{ name: "Ashen Guardian 7", set_code: "DS18-EN007", rarity: "Common", reason: "The website answered with an error (404)." }] : [] } });
     job = { id: "pages-1", kind: "price_pages", title: "Cardmarket pages", state: "failed", step: null, done: 1, total: 12, counts: { loaded: 1 }, can_cancel: true, error: "This site refuses programs.", started_at: null, ended_at: "2026-01-02T10:00:00+00:00" };
     return route.fulfill({ status: 202, json: job });
   });
   await page.route("**/api/v1/jobs", (route) => route.fulfill({ json: { jobs: job ? [job] : [] } }));
   await page.goto(PAGE);
+  await byHand(page);
   await page.getByRole("button", { name: "Load 12 Cardmarket pages" }).click();
   await expect(page.getByText(/This site refuses programs/)).toBeVisible();
+  await page.getByText("Pages that could not be used").click();
+  await expect(page.getByRole("listitem").filter({ hasText: "Ashen Guardian 7" })).toContainText("DS18-EN007, Common, The website answered with an error (404).");
 });
 
 test("an address: wrong, private, and refused by the site", async ({ page }) => {
@@ -179,7 +185,8 @@ test("set pictures: started once, with progress and Stop", async ({ page }) => {
     return route.fulfill({ json: job });
   });
   await page.goto(PAGE);
-  const start = page.getByRole("button", { name: "Download missing" });
+  await byHand(page);
+  const start = page.getByRole("region", { name: "Set pictures" }).getByRole("button", { name: "Download missing" });
   await start.click();
   await expect(page.getByText("3 of 40")).toBeVisible();
   await expect(start).toHaveAttribute("aria-busy", "true");
@@ -189,7 +196,7 @@ test("set pictures: started once, with progress and Stop", async ({ page }) => {
 
 test("the sample collection opens when it is there", async ({ page }) => {
   await ownPreferences(page, {});
-  await openSignedIn(page, PAGE);
+  await openSignedIn(page, "/dev/components?part=byHand");
   await page.getByRole("button", { name: "Create a sample collection" }).click();
   await expect(page).toHaveURL(/\/cards/);
   await expect(page.getByText(/Sample Collection.* created/).first()).toBeVisible();

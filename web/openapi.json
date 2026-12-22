@@ -39605,6 +39605,34 @@
         ],
         "title": "ExtraOut"
       },
+      "FailedPage": {
+        "properties": {
+          "name": {
+            "type": "string",
+            "title": "Name"
+          },
+          "set_code": {
+            "type": "string",
+            "title": "Set Code"
+          },
+          "rarity": {
+            "type": "string",
+            "title": "Rarity"
+          },
+          "reason": {
+            "type": "string",
+            "title": "Reason"
+          }
+        },
+        "type": "object",
+        "required": [
+          "name",
+          "set_code",
+          "rarity",
+          "reason"
+        ],
+        "title": "FailedPage"
+      },
       "Features": {
         "properties": {
           "scanner": {
@@ -43928,11 +43956,20 @@
             "type": "integer",
             "title": "Pages",
             "description": "Printings with a link to their page at Cardmarket"
+          },
+          "failed": {
+            "items": {
+              "$ref": "#/components/schemas/FailedPage"
+            },
+            "type": "array",
+            "title": "Failed",
+            "description": "Of the last run: pages that could not be used, the first 200"
           }
         },
         "type": "object",
         "required": [
-          "pages"
+          "pages",
+          "failed"
         ],
         "title": "LinkedPages"
       },

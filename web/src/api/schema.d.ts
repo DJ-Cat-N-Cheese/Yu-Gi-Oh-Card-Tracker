@@ -10299,6 +10299,17 @@ export interface components {
             /** Note */
             note: string;
         };
+        /** FailedPage */
+        FailedPage: {
+            /** Name */
+            name: string;
+            /** Set Code */
+            set_code: string;
+            /** Rarity */
+            rarity: string;
+            /** Reason */
+            reason: string;
+        };
         /** Features */
         Features: {
             /**
@@ -11983,6 +11994,11 @@ export interface components {
              * @description Printings with a link to their page at Cardmarket
              */
             pages: number;
+            /**
+             * Failed
+             * @description Of the last run: pages that could not be used, the first 200
+             */
+            failed: components["schemas"]["FailedPage"][];
         };
         /** LiveEvent */
         LiveEvent: {

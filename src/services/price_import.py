@@ -9,6 +9,7 @@ into the card database, where they were always kept; they stay.
 from __future__ import annotations
 
 import copy
+import csv
 import gzip
 import json
 import logging
@@ -153,12 +154,12 @@ def _read_file(service: Any, file: PriceFile, ygo_service: Any, catalog: Any, da
                                                    snapshot_date=day, save_daily=daily, save_offers=offers, currency=currency)
     except price_page.Unreadable as error:
         return {**result, "problem": str(error)}
-    except (ValueError, TypeError, AttributeError, KeyError, RecursionError) as error:  # any content can be in a file
+    except (ValueError, TypeError, AttributeError, KeyError, RecursionError, csv.Error) as error:  # any content can be in a file
         logger.warning("The price file could not be read: %s", type(error).__name__)
         return {**result, "problem": "This is not a price file OpenYuGi knows."}
     prices = len(history.points) + sum(len(one[3]) for one in history.offers) - before
     if read.unknown_currency:
-        result["unclear"] = "currency", "The file does not say in which currency its prices are."
+        result["unclear"] = "currency", "The file does not say in which currency its prices are." + (f" Its columns: {', '.join(read.columns)}." if read.columns else "")
     elif read.unknown_day:
         result["unclear"] = "day", f"It is not clear which day “{read.unknown_day}” in the file is. Enter the date."
     link = cardmarket_link(read.page["url"] or address) if read.page else None
