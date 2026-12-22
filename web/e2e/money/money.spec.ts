@@ -90,6 +90,12 @@ test("an expense in another currency keeps it, and says that its rate is missing
   await expect(list(page)).not.toContainText("no exchange rate");
 });
 
+/** `fill("")` presses Delete, which finds nothing chosen if the page draws the field before in that very moment. */
+const empty = (field: Locator) => expect(async () => {
+  await field.fill("");
+  await expect(field).toHaveValue("", { timeout: 100 });
+}).toPass();
+
 test("the exchange rate fills itself, follows the day until somebody types, and names one the wrong way round", async ({ page }) => {
   const shop = ownName("Club");
   const RATES: Record<string, string> = { "2026-11-02": "1.0412", "2026-11-03": "1.0823" };
@@ -147,7 +153,7 @@ test("a typed rate can be taken back although the list of rates cannot be asked"
   await rate.blur();
   await expect(window).toContainText("The rate could not be looked up", { timeout: 20_000 });
   await rate.fill("4");
-  await rate.fill("");
+  await empty(rate);
   await rate.press("Enter");
   await expect(page.getByRole("main")).toContainText("€12.50");
   expect(await entryOf(page, id)).toMatchObject({ fx_source: "hand", fx_day: "2026-11-16", total_eur: "12.50" });
@@ -190,7 +196,7 @@ test("a saved entry has the rate of its day, which goes with the day; one that w
   await button(page, "Edit").click();
   await window.getByLabel("Date", { exact: true }).fill("10.11.2026");
   await expect(rate).toHaveValue("12");
-  await rate.fill(""); // back to that of the day, with Enter while the field is still empty
+  await empty(rate); // back to that of the day, with Enter while the field is still empty
   await rate.press("Enter");
   await expect(page.getByRole("main")).toContainText("€8.89");
   expect(await entryOf(page, id)).toMatchObject({ fx_source: "hand", fx_day: "2026-11-10" });
