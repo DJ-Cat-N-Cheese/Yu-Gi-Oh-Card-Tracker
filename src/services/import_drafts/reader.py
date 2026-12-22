@@ -26,7 +26,7 @@ from src.services.cardmarket_parser import CardmarketParser, OrderLine, parse_or
 from src.services.import_drafts.model import MAX_ALTERNATIVES, Csv, Draft, Kind, Printing, Row
 from src.services.import_drafts.pdf import UnreadablePdf, pdf_text
 from src.services.import_drafts.shop_order import ShopOrder, record_of, shown
-from src.services.import_drafts.which_printing import ask_again
+from src.services.import_drafts.which_printing import ask_again, of_ending
 from src.services.importers.adapters import (
     CSV_PRESETS, CardmarketAdapter, CsvColumnMapperAdapter, JsonBackupAdapter, ScanExportAdapter,
 )
@@ -50,7 +50,7 @@ _MOMENTS = {"ordered": "Ordered", "paid": "Paid", "sent": "Sent", "arrived": "Ar
 SECRET, PRISMATIC = "Secret Rare", "Prismatic Secret Rare"
 # Short forms that mean something else on Cardmarket than elsewhere.
 _CARDMARKET_RARITY = {"PSCR": "Platinum Secret Rare"}
-_REGION = re.compile(r"-(?:KR|JP|AE|CN|TC|SC)$")  # the set in a language of its own; the line names the language too
+_REGION = re.compile(r"-(?:25TH|KR|JP|AE|CN|TC|SC)$")  # the set in a language of its own; the line names the language too
 IDENTIFIERS = ("name", "set_code", "card_id", "passcode")
 CSV_FIELDS = tuple(CSV_PRESETS["custom"])
 
@@ -360,6 +360,7 @@ def _order_row(line: OrderLine, number: int, currency: str, resolver: VariantRes
         _match(row, record, resolver)
         if row.problem and record.rarity == SECRET:
             _match_prismatic(row, record, resolver)
+        of_ending(row, card.number, resolver)
     return row
 
 

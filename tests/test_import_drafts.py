@@ -842,3 +842,21 @@ def test_the_only_collection_is_taken_unless_the_page_wants_to_ask(imports):
     assert read(imports, text).draft.options.collection == "main.json"
     asked = read(imports, text + "\n", collection=None)
     assert asked.draft.options.collection is None and asked.plan.block_reason == "Choose the collection."
+
+
+def test_the_letters_of_a_font_are_read_once_for_all_pages():
+    import pypdf
+
+    from pypdf.generic import DictionaryObject, IndirectObject, NameObject
+
+    from src.services.import_drafts import pdf_child
+
+    read, calls = pypdf._cmap._parse_to_unicode, []
+    pypdf._cmap._parse_to_unicode = lambda font: calls.append(font) or ({"a": "b"}, [1])
+    try:
+        pdf_child._read_fonts_once(pypdf)
+        fonts = [DictionaryObject({NameObject("/ToUnicode"): IndirectObject(number, 0, None)}) for number in (7, 7, 8)]
+        first, again, _ = (pypdf._cmap._parse_to_unicode(font) for font in fonts)
+        assert first == again == ({"a": "b"}, [1]) and first[0] is not again[0] and len(calls) == 2
+    finally:
+        pypdf._cmap._parse_to_unicode = read

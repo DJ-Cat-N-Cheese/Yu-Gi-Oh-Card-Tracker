@@ -119,13 +119,16 @@ function Choices({ row, busy, onChoose, onOpen }: { row: ImportRow; busy: boolea
   const equal = row.equal_rows;
   const names = new Set(all.map(({ card_id }) => card_id)).size > 1;
   const codes = new Set(all.map(({ set_code }) => set_code)).size > 1;
+  const sets = new Set(all.map(({ set_name }) => set_name)).size > 1;
+  const isValued = all.some(({ value }) => value !== null);
   const images = [...new Set(all.map(({ image_id }) => image_id))];
   return (
     <>
+      {!row.reason.endsWith("printings fit; choose one.") && <span className="small import-why">{row.reason}</span>}
       {all.map((one) => (
         <Button key={`${one.card_id}/${one.variant_id}`} small disabled={busy} onClick={() => onChoose(one, forEqual)}>
           {images.length > 1 && <Thumb picture={cardPicture(one.image_id ?? one.card_id)} />}
-          {[names && one.name, codes && one.set_code, one.rarity || "No rarity", !names && images.length > 1 && `artwork ${images.indexOf(one.image_id) + 1}`, one.value !== null && amount(one.value, "EUR")].filter(Boolean).join(", ")}
+          {[names && one.name, (codes || !one.in_catalog) && one.set_code, sets && one.set_name, one.rarity || "No rarity", !names && images.length > 1 && `artwork ${images.indexOf(one.image_id) + 1}`, one.value !== null ? amount(one.value, "EUR") : isValued && "value unknown"].filter(Boolean).join(", ")}
         </Button>
       ))}
       <Button small look="quiet" onClick={onOpen}>Another</Button>

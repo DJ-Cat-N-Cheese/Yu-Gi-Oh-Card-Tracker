@@ -44,6 +44,8 @@ export function PrintingPicker<P extends CardPrinting>({ library, start = null, 
   const isStart = (one: CardPrinting) => alike.includes(one) && (one.image_id === start?.image_id || (alike.length === 1 && (one.image_id ?? start?.image_id ?? null) === (start?.image_id ?? one.image_id ?? null)));
   const all = [...new Map([...(start && card === own ? [start, ...every.filter((one) => !isStart(one))] : every)].filter(({ variant_id: variant }) => variant !== null).map((one) => [idOf(one), one])).values()];
   const several = new Set(all.map(({ card_id: one }) => one)).size > 1;
+  const sets = !several && isOffered && new Set(all.map(({ set_name: set }) => set)).size > 1;
+  const isValued = all.some(({ value }) => value);
   const images = several ? [] : [...new Set(all.map(({ image_id: image }) => image))].flatMap((image) => image ?? []);
   const chosen = all.find((one) => idOf(one) === printing);
   const shows = chosen?.image_id ?? artwork;
@@ -66,7 +68,7 @@ export function PrintingPicker<P extends CardPrinting>({ library, start = null, 
         <Select label="Printing" value={printing} onChange={({ target }) => choose(all.find((one) => idOf(one) === target.value))}>
           {printing === "" && <option value="" disabled>{offersLoading || ofCard.isLoading ? "Loading the printings" : "Choose the printing"}</option>}
           {options.map((one) => (
-            <option key={idOf(one)} value={idOf(one)}>{[several && one.name, codeOn(one), one.rarity, images.length > 1 && shows === null && typeof one.image_id === "number" && `artwork ${images.indexOf(one.image_id) + 1}`, one.value && money(Number(one.value), "EUR")].filter(Boolean).join(", ")}</option>
+            <option key={idOf(one)} value={idOf(one)}>{[several && one.name, codeOn(one), sets && one.set_name, one.rarity, images.length > 1 && shows === null && typeof one.image_id === "number" && `artwork ${images.indexOf(one.image_id) + 1}`, one.value ? money(Number(one.value), "EUR") : isValued && "value unknown"].filter(Boolean).join(", ")}</option>
           ))}
         </Select>
       )}
