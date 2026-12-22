@@ -47122,6 +47122,42 @@
             ],
             "title": "Guest",
             "description": "Whether the Cardmadillo of the logo comes by now and then; unset counts as yes"
+          },
+          "choices": {
+            "patternProperties": {
+              "^[a-z][a-z0-9_]*\\.[a-z0-9_.]+$": {
+                "anyOf": [
+                  {
+                    "type": "boolean"
+                  },
+                  {
+                    "type": "integer"
+                  },
+                  {
+                    "type": "string",
+                    "maxLength": 200
+                  },
+                  {
+                    "items": {
+                      "type": "string",
+                      "maxLength": 200
+                    },
+                    "type": "array",
+                    "maxItems": 50
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              }
+            },
+            "propertyNames": {
+              "maxLength": 60
+            },
+            "type": "object",
+            "maxProperties": 200,
+            "title": "Choices",
+            "description": "What the pages remember besides, by page and choice, such as `storages.sort`. Only the page knows what a value means"
           }
         },
         "additionalProperties": false,
