@@ -139,7 +139,11 @@ def play(dice, store, env, combined):  # noqa: F811
                 change(env.pm, save.run)
             story.append((*save.names, "operation" if as_operation else "save"))
             if {stack: row["quantity"] for stack, row in entry_rows(env.pm.load_collection(FILE).cards).items()} != stock:
-                saves.append((save, before))  # else there is nothing to undo
+                saves.append((save, before))
+            elif as_operation:  # nothing changed in all, so it saved nothing
+                continue
+            else:  # a sold copy and a new one in its place: there is nothing to undo, and no older undo takes it back
+                said = dict.fromkeys(said, len(saves))
             possible = {scan: {to for place in places for to in (save.to.get(place, {place}) if place else {GONE})}
                         for scan, places in possible.items()}
         if dice.random() < 0.5:
