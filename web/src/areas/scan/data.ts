@@ -1,71 +1,26 @@
-import { type QueryClient, queryOptions, useQueryClient } from "@tanstack/react-query";
+import { queryOptions, useQueryClient } from "@tanstack/react-query";
 import { useEffect, useEffectEvent, useRef } from "react";
 
 import { api, take } from "../../api/client";
-import { ApiError, ConnectionError, messageOf } from "../../api/errors";
-import type { LiveEvent } from "../../api/live";
+import { messageOf } from "../../api/errors";
 import type { components } from "../../api/schema";
 import { useChange } from "../../data/change";
+import { groupOf, type Library, printingPrice } from "../../data/library";
 import type { PriceValue } from "../../data/money";
-import { groupOf, type Library, printingPrice, type Rarity } from "../../data/library";
-import { setLastUndo } from "../../data/lastUndo";
-import { useLive } from "../../data/live";
+import { collectionName } from "../../data/openCollection";
+import { cardsOf, DEVICE, type Item, type ScanSession, sayStep, sessionQuery } from "../../data/scan";
 import { withoutRegion } from "../../data/setCodes";
-import { newKey } from "../../data/tries";
+import { sayDone } from "../../data/undo";
 import { say } from "../../ui/say";
 
 type Schemas = components["schemas"];
-export type Session = Schemas["ScanSessionOut"];
-export type Settings = Session["settings"];
+export type Settings = ScanSession["settings"];
 export type SettingsChange = Schemas["ScanSessionChange"];
-export type Item = Schemas["ScanItemOut"];
-
-/** This page, as the server knows it. New with every load, because the counting of placements starts again too. */
-export const DEVICE = newKey();
-
-export const sessionQuery = queryOptions({
-  queryKey: ["scan", "session"],
-  queryFn: ({ signal }) => take(api.GET("/api/v1/scan/session", { params: { query: { device_id: DEVICE } }, signal })),
-});
-
-/** Everything that is not saved yet, in the order of scanning. */
-export const itemsQuery = queryOptions({
-  queryKey: ["scan", "items"],
-  queryFn: async ({ signal }) => (await take(api.GET("/api/v1/scan/items", { params: { query: { limit: 5000 } }, signal }))).items,
-});
 
 export const printingsQuery = (card: number) => queryOptions({
   queryKey: ["scan", "printings", card],
   queryFn: async ({ signal }) => (await take(api.GET("/api/v1/scan/printings", { params: { query: { card_id: card } }, signal }))).printings,
 });
-
-/**
- * Keeps session and list up to date with what the server tells. Many events in a row lead to one request after the
- * other, never to one that is cut off each time by the next event.
- */
-export function useScanNews(listener: (event: LiveEvent) => void = () => undefined): void {
-  const client = useQueryClient();
-  const loading = useRef(false);
-  const again = useRef(false);
-  const load = async () => {
-    if (loading.current) {
-      again.current = true;
-      return;
-    }
-    loading.current = true;
-    do {
-      again.current = false;
-      const what = [sessionQuery.queryKey, itemsQuery.queryKey];
-      await Promise.all(what.map((queryKey) => client.invalidateQueries({ queryKey })));
-      // oxlint-disable-next-line typescript/no-unnecessary-condition -- an event may have come in the meantime
-    } while (again.current);
-    loading.current = false;
-  };
-  useLive("scan", (event) => {
-    listener(event);
-    void load();
-  });
-}
 
 /** Saves settings at once and shows them before the answer. If the server refuses, the page shows the true ones again. */
 export function useSettings(): (change: SettingsChange) => void {
@@ -98,27 +53,6 @@ export function changed(settings: Settings, { defaults, same_for_all, auto_slot,
   };
 }
 
-/** Takes one step of the list back. It is named by its id, because another card may have been scanned since. */
-export async function takeBack(client: QueryClient, id: string, done = "Undone", key = newKey()): Promise<void> {
-  try {
-    await take(api.POST("/api/v1/scan/session/undo", { body: { id }, headers: { "Idempotency-Key": key } }));
-    say(done);
-  } catch (error) {
-    if (error instanceof ApiError && error.code === "already_done") say(done);
-    else if (error instanceof ConnectionError) say("Not undone, the connection is lost.", { bad: true, action: { label: "Try again", run: () => void takeBack(client, id, done, key) } });
-    else say(`Cannot be undone. ${messageOf(error)}`, { bad: true });
-  }
-  void client.invalidateQueries({ queryKey: ["scan"] });
-}
-
-/** Says what was done to the list and offers to take it back. */
-export function sayStep(client: QueryClient, text: string, id: string | null | undefined): void {
-  if (!id) return void say(text);
-  const undo = () => void takeBack(client, id);
-  setLastUndo(undo);
-  say(text, { undo });
-}
-
 const REFRESHES = ["scan", "review"] as const;
 
 export function useItemsChange(onDone?: () => void, onNotSaved?: () => void) {
@@ -144,6 +78,64 @@ export function useOneMore() {
   });
 }
 
+/** "Same card again?" answered with yes: it is saved as one more copy. */
+export function useSameAgain() {
+  const client = useQueryClient();
+  return useChange({
+    send: ({ id, revision }: Item, once) => take(api.POST("/api/v1/review/items/{item_id}/resolve", { params: { path: { item_id: id } }, body: { revision, not_in_catalog: false }, headers: once })),
+    refreshes: REFRESHES,
+    onSaved: (saved, { name }) => sayStep(client, `One more ${name ?? "card"}`, saved?.items[0]?.undo_id),
+  });
+}
+
+/** What becomes of a picture that could not be read. */
+export function usePictureStep() {
+  const client = useQueryClient();
+  return useChange({
+    send: ({ id, action }: { id: string; action: Schemas["CaptureAction"]["action"] }, once) =>
+      take(api.POST("/api/v1/scan/captures/{capture_id}", { params: { path: { capture_id: id } }, body: { action }, headers: once })),
+    refreshes: REFRESHES,
+    onSaved: (saved, { action }) => {
+      if (action !== "try_again") sayStep(client, action === "ask" ? "Picture sent to Review" : "Picture discarded", saved?.undo_id);
+    },
+  });
+}
+
+export function useClear() {
+  const client = useQueryClient();
+  return useChange({
+    send: (_: { count: number }, once) => take(api.DELETE("/api/v1/scan/session", { headers: once })),
+    refreshes: REFRESHES,
+    onSaved: (cleared, { count }) => sayStep(client, `${cardsOf(cleared?.removed ?? count)} removed from the session`, cleared?.undo_id),
+  });
+}
+
+/** Saves exactly the cards that were shown. Only the answer of the server says that they are saved. */
+export function useSave(onSaved?: () => void) {
+  const client = useQueryClient();
+  return useChange({
+    send: (body: Schemas["ScanSaveRequest"], once) => take(api.POST("/api/v1/scan/session/commit", { body, headers: once })),
+    refreshes: [...REFRESHES, "collections"],
+    onSaved: (saved, { items, collection }) => {
+      const text = `${cardsOf(saved?.cards ?? items.length)} saved to ${collectionName(saved?.collection ?? collection ?? "the collection")}`;
+      sayDone(client, text, saved && { undo_id: saved.operation_id });
+      saved?.warnings.forEach((warning) => say(warning, { bad: true }));
+      onSaved?.();
+    },
+  });
+}
+
+/** After a damaged session file: whether cards of the older scan page are taken over. */
+export function useOlderCards() {
+  return useChange({
+    send: (action: "take" | "leave", once) => take(api.POST("/api/v1/scan/session/older", { body: { action }, headers: once })),
+    refreshes: REFRESHES,
+    onSaved: (_, action) => say(action === "take" ? "Older cards taken over" : "Older cards left out"),
+  });
+}
+
+export const seen = (items: readonly Item[]): Schemas["ItemSeen"][] => items.map(({ id, revision }) => ({ id, revision }));
+
 /** For what has to be given back when the page is left or closed. */
 export function useLeaving(work: () => void): void {
   const latest = useEffectEvent(work);
@@ -157,16 +149,7 @@ export function useLeaving(work: () => void): void {
   }, []);
 }
 
-export const cardsOf = (count: number): string => `${count.toLocaleString("en-US")} ${count === 1 ? "card" : "cards"}`;
-
 // ---------------------------------------------------------------- what the catalog knows about a scanned card
-/** The rarity with its short form; the name alone while the catalog is loading. */
-export function rarityOf(library: Library | undefined, name: string | null): Rarity | undefined {
-  if (!name) return undefined;
-  const wanted = name.toLowerCase();
-  return library?.rarities.find(({ label }) => label.toLowerCase() === wanted) ?? { label: name, short: name, known: true };
-}
-
 /** Undefined while prices load. A printing the catalog lists in no region has no price; another one is never shown for it. */
 export function priceOf(library: Library | undefined, item: Pick<Item, "card_id" | "set_code" | "rarity" | "image_id">): PriceValue | undefined {
   if (!library) return undefined;

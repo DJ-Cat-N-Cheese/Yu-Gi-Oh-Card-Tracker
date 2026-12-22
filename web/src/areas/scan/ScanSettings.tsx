@@ -1,12 +1,13 @@
 import type { ReactNode } from "react";
 
+import type { ScanSession } from "../../data/scan";
 import { Button } from "../../ui/Button";
 import { Select, Switch, TextField } from "../../ui/Field";
 import { Fold } from "../../ui/Fold";
 import { Segmented } from "../../ui/Segmented";
 import { useField } from "../../ui/useField";
 import { PictureButton } from "./CameraView";
-import type { Session, Settings, SettingsChange } from "./data";
+import type { Settings, SettingsChange } from "./data";
 import { canVibrate } from "./signals";
 import type { Scanner } from "./useScanner";
 
@@ -32,11 +33,12 @@ export function ScanSettings({ settings, scanner, onChange }: ScanSettingsProps)
       </Part>
       <PictureButton scanner={scanner} wide />
       <Switch label={<Words title="Hands-free" hint="Takes the picture when a card lies still" />} checked={settings.hands_free} onChange={({ target }) => onChange({ hands_free: target.checked })} />
+      <Switch label={<Words title="Stack" hint="Cards are placed on top of each other" />} checked={settings.stack_mode} onChange={({ target }) => onChange({ stack_mode: target.checked })} />
       <Switch label="Sound" checked={settings.sound} onChange={({ target }) => onChange({ sound: target.checked })} />
       {canVibrate() && <Switch label="Vibration" checked={settings.vibration} onChange={({ target }) => onChange({ vibration: target.checked })} />}
       <NextSlot slot={settings.auto_slot} onChange={onChange} />
       <Switch label="Keep a picture of each card" checked={settings.keep_card_pictures} onChange={({ target }) => onChange({ keep_card_pictures: target.checked })} />
-      <Switch label={<Words title="Keep whole camera pictures" hint="Shows your table too" />} checked={settings.keep_camera_pictures} onChange={({ target }) => onChange({ keep_camera_pictures: target.checked })} />
+      <Switch label={<Words title="Keep whole camera pictures" hint="Shows your table too, also in backups" />} checked={settings.keep_camera_pictures} onChange={({ target }) => onChange({ keep_camera_pictures: target.checked })} />
     </div>
   );
 }
@@ -80,10 +82,10 @@ function Count({ label, value, most, onChange }: { label: string; value: number;
   );
 }
 
-const ENGINE: Record<Session["engine"]["status"], string> = { stopped: "starts with the first card", starting: "starting", ready: "ready", unavailable: "not working" };
+const ENGINE: Record<ScanSession["engine"]["status"], string> = { stopped: "starts with the first card", starting: "starting", ready: "ready", unavailable: "not working" };
 
 /** What works and what does not, for the times when something does not. */
-export function Diagnostics({ session: { engine, counts }, scanner: { camera } }: { session: Session; scanner: Scanner }) {
+export function Diagnostics({ session: { engine, counts }, scanner: { camera } }: { session: ScanSession; scanner: Scanner }) {
   const { width, height, frameRate } = camera.details ?? {};
   const facts: [string, string][] = [
     ["Recognition", engine.message ?? ENGINE[engine.status]],

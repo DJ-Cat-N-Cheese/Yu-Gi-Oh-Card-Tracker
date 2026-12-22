@@ -3,7 +3,7 @@ import { useQuery } from "@tanstack/react-query";
 import { useLibrary } from "../../data/catalog";
 import type { Library } from "../../data/library";
 import { collectionName, useOpenCollection } from "../../data/openCollection";
-import { sessionQuery } from "./data";
+import { sessionQuery } from "../../data/scan";
 
 export interface Target {
   /** Where the cards go. undefined: not known yet; null: there is no collection. */

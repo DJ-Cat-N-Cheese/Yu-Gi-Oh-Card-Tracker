@@ -1,5 +1,5 @@
+import type { Item, ScanSession } from "../../data/scan";
 import type { CaptureState } from "./capture";
-import type { Item, Session } from "./data";
 
 export type CameraStatus = "off" | "starting" | "on" | "blocked" | "none" | "gone";
 export type Doing = "retry" | "takeOver" | "oneMore" | "resume";
@@ -14,11 +14,11 @@ export interface Line {
 export interface Situation {
   camera: CameraStatus;
   capture: CaptureState;
-  session: Pick<Session, "engine" | "camera" | "counts" | "settings"> | undefined;
+  session: Pick<ScanSession, "engine" | "camera" | "counts" | "settings"> | undefined;
   /** Why the last picture was of no use, as long as the same card lies there. */
   problem: string | undefined;
   /** The card that was just read; undefined after a moment. */
-  latest: Pick<Item, "state" | "question" | "name"> | undefined;
+  latest: Pick<Item, "state" | "question" | "name" | "open"> | undefined;
 }
 
 const PROBLEMS: Record<string, string> = {
@@ -28,6 +28,10 @@ const PROBLEMS: Record<string, string> = {
   not_read: "Not readable, take another picture",
 };
 const BUSY_FROM = 3;
+
+/** Everything about the card is clear; only a person knows whether it is one more copy. */
+export const isSameAgain = ({ state, question, open }: Pick<Item, "state" | "question" | "open">): boolean =>
+  state === "needs_review" && question === "possible_copy" && open.length === 0;
 
 export function cameraLine({ camera, capture, session, problem, latest }: Situation): Line {
   if (camera === "blocked") return { tone: "bad", text: "The browser blocks the camera", action: { label: "Try again", does: "retry" } };
@@ -46,7 +50,7 @@ export function cameraLine({ camera, capture, session, problem, latest }: Situat
   if (session.engine.status === "starting") return { tone: "warn", text: "The scanner is starting" };
   if (capture.stuck === "queue_full") return { tone: "warn", text: `Wait a moment, ${waiting} pictures to read` };
   if (latest?.state === "needs_review") {
-    if (latest.question === "possible_copy") return { tone: "warn", text: "Same card again?", action: { label: "Yes, one more", does: "oneMore" } };
+    if (isSameAgain(latest)) return { tone: "warn", text: "Same card again?", action: { label: "Yes, one more", does: "oneMore" } };
     return { tone: "warn", text: latest.name ? `${latest.name}: to Review` : "Not recognized: to Review" };
   }
   if (latest?.state === "ready") return { tone: "good", text: `Got it: ${latest.name ?? "card"}` };

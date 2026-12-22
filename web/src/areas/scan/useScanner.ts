@@ -3,13 +3,14 @@ import { type RefObject, useCallback, useEffect, useEffectEvent, useRef, useStat
 
 import { api, CLIENT_HEADERS, take } from "../../api/client";
 import { ApiError, ConnectionError, messageOf } from "../../api/errors";
+import { cardsOf, DEVICE, type Item, itemsQuery, sessionQuery, useScanNews } from "../../data/scan";
 import { newKey } from "../../data/tries";
 import { say } from "../../ui/say";
 import { Capturer, type CaptureMeta, type CaptureState, type Heard } from "./capture";
-import { cardsOf, DEVICE, type Item, itemsQuery, sessionQuery, useLeaving, useScanNews, useSettings } from "./data";
+import { useLeaving, useSettings } from "./data";
 import type { Outline } from "./follow";
 import { Frames, pictureOf, type Plane, planeOf } from "./frames";
-import { cameraLine, type Doing, type Line } from "./line";
+import { cameraLine, type Doing, isSameAgain, type Line } from "./line";
 import { Signals } from "./signals";
 import { type Camera, useCamera } from "./useCamera";
 
@@ -100,7 +101,7 @@ export function useScanner(video: RefObject<HTMLVideoElement | null>, onOneMore:
 
   // A card is news for a moment; one that is still being read, until it is read.
   const latest = items?.find(({ id }) => id === latestId);
-  const settled = latest && latest.state !== "reading" && latest.question !== "possible_copy";
+  const settled = latest && latest.state !== "reading" && !isSameAgain(latest);
   useEffect(() => {
     if (!settled) return;
     const timer = setTimeout(() => setLatestId((id) => (id === latestId ? undefined : id)), SHOWN_MS);
@@ -164,19 +165,32 @@ export function useScanner(video: RefObject<HTMLVideoElement | null>, onOneMore:
     setSendingFiles(true);
     let sent = 0;
     let trouble: string | undefined;
+    const refused: File[] = [];
+    let because: "paused" | "other_camera" | undefined;
     for (const [number, file] of files.entries()) {
       try {
         const picture = await pictureOf(file);
         const capture_id = newKey();
         const meta: CaptureMeta = { capture_id, device_id: DEVICE, sequence: number, trigger: "file", placement: `file.${capture_id}`, rotation: 0 };
-        if (await sendUntilTaken(picture, meta)) sent++;
-        else trouble = "The scanner is paused or another device is scanning.";
+        const reason = await sendUntilTaken(picture, meta);
+        if (!reason) sent++;
+        else {
+          refused.push(file);
+          because = reason;
+          trouble = reason === "paused" ? "The scanner is paused." : "Another device is scanning.";
+        }
       } catch (error) {
         trouble = error instanceof ApiError || error instanceof ConnectionError ? messageOf(error) : "This browser cannot open the file as a picture.";
       }
     }
     setSendingFiles(false);
-    if (trouble) say(`${sent} of ${files.length} pictures sent. ${trouble}`, { bad: true });
+    // Also without a live camera there is a way on: go on, or take over, and then send the refused ones.
+    const again = async () => {
+      if (because === "other_camera") await holdCamera(true);
+      else await take(api.PATCH("/api/v1/scan/session", { body: { paused: false } })).catch(() => undefined); // still paused: it says so again
+      await sendFiles(refused);
+    };
+    if (trouble) say(`${sent} of ${files.length} pictures sent. ${trouble}`, { bad: true, ...(because && { action: { label: because === "paused" ? "Go on and send" : "Scan here", run: () => void again() } }) });
     else say(files.length === 1 ? "Picture sent, reading" : `${cardsOf(sent).replace("card", "picture")} sent, reading`);
   };
 
@@ -199,13 +213,13 @@ export function useScanner(video: RefObject<HTMLVideoElement | null>, onOneMore:
 
 const wait = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
 
-/** False: it was refused and will not be read. A full queue is waited for; a broken connection is tried five times. */
-async function sendUntilTaken(picture: Blob, meta: CaptureMeta): Promise<boolean> {
+/** The reason if it was refused and will not be read. A full queue is waited for; a broken connection is tried five times. */
+async function sendUntilTaken(picture: Blob, meta: CaptureMeta): Promise<"paused" | "other_camera" | undefined> {
   for (let failures = 0; ; ) {
     try {
       const { accepted, reason } = await send(picture, meta);
-      if (accepted) return true;
-      if (reason !== "queue_full") return false;
+      if (accepted) return undefined;
+      if (reason === "paused" || reason === "other_camera") return reason;
     } catch (error) {
       if (!mayPass(error) || ++failures >= 5) throw error;
     }

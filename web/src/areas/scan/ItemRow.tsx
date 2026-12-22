@@ -1,10 +1,10 @@
 import { cardPicture } from "../../data/addresses";
 import { editionOf } from "../../data/copies";
 import { isLimited, type Library } from "../../data/library";
+import { type Item, rarityOf } from "../../data/scan";
 import { CopyMarks, StoragePlace } from "../../ui/CopyMarks";
 import { RarityStamp } from "../../ui/Rarity";
 import { Thumb } from "../../ui/Row";
-import { type Item, rarityOf } from "./data";
 
 /** Set code and rarity: the full name where there is room, its stamp on a phone. */
 export function ItemPrinting({ item, library }: { item: Item; library: Library | undefined }) {

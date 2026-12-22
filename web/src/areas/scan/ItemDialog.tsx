@@ -5,11 +5,12 @@ import { api, take } from "../../api/client";
 import type { components } from "../../api/schema";
 import { useChange } from "../../data/change";
 import type { Library } from "../../data/library";
+import { cardsOf, type Item, sayStep } from "../../data/scan";
 import { Button, ButtonLink } from "../../ui/Button";
 import { Dialog } from "../../ui/Dialog";
 import { Select, TextField } from "../../ui/Field";
 import { NotSavedNote } from "../../ui/NotSavedNote";
-import { cardsOf, type Item, printingsQuery, sayStep, useItemsChange } from "./data";
+import { printingsQuery, seen, useItemsChange } from "./data";
 
 type Schemas = components["schemas"];
 type Condition = Schemas["ScanItemsBatch"]["condition"];
@@ -131,7 +132,7 @@ function SeveralForm({ id, items, library, onBusy, onDone }: FormProps & { items
     };
     if (Object.keys(what).length === 0) return onDone();
     onBusy(true);
-    change.run({ action: "change", items: items.map((item) => ({ id: item.id, revision: item.revision })), ...what });
+    change.run({ action: "change", items: seen(items), ...what });
   };
   const keep = <option value={KEEP}>Leave as it is</option>;
   return (

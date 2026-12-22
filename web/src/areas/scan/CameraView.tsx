@@ -36,11 +36,13 @@ export function CameraView({ scanner, video, library, rotation, sound, onSound, 
       {on && (
         <>
           <div className="scan-top">
-            <p className="scan-line" role="status">
-              <i className={`scan-dot scan-dot--${line.tone}`} aria-hidden="true" />
-              <span>{line.text}</span>
-            </p>
-            {line.action && <Button small onClick={() => scanner.act(line.action!.does)}>{line.action.label}</Button>}
+            <div className="scan-top-text">
+              <p className="scan-line" role="status">
+                <i className={`scan-dot scan-dot--${line.tone}`} aria-hidden="true" />
+                <span>{line.text}</span>
+              </p>
+              {line.action && <Button small onClick={() => scanner.act(line.action!.does)}>{line.action.label}</Button>}
+            </div>
             <span className="scan-top-end">
               <IconButton icon={sound ? SOUND.on : SOUND.off} look="quiet" label="Sound" aria-pressed={sound} onClick={() => onSound(!sound)} />
               <IconButton icon="system" label="Scan settings" onClick={onSettings} />
