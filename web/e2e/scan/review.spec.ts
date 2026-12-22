@@ -255,7 +255,8 @@ test("equal cards get one answer, others are selected and discarded together", a
   await waiting(page).nth(0).getByRole("checkbox").check();
   await page.getByRole("group", { name: "Selection" }).getByRole("button", { name: "Discard" }).click();
   await expect(page.getByRole("heading", { name: "Nothing to review" })).toBeVisible();
-  await undo(page).click();
+  // Its own message, which can come a moment later; the one about the two cards still stands there.
+  await page.locator(".toast").filter({ hasText: "discarded" }).getByRole("button", { name: "Undo", exact: true }).click();
   await expect(waiting(page)).toHaveCount(1);
 });
 

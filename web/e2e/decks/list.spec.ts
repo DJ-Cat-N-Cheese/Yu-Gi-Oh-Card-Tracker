@@ -159,6 +159,7 @@ test("a folder is made, changed and deleted; its decks stay unless that is chose
 
 test("an empty folder is deleted without a question and comes back with Undo", async ({ page }) => {
   const folder = await ownDecks(page, []);
+  await silent(page); // the folders of other tests come and go, and move this one under the press
   await open(page, folder);
   await page.getByRole("button", { name: `Folder ${folder}` }).click();
   await page.getByRole("menuitem", { name: "Delete folder" }).click();
