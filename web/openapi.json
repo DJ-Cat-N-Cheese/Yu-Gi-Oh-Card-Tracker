@@ -32915,7 +32915,7 @@
             },
             "type": "array",
             "title": "Warnings",
-            "description": "Codes that were stored in another way than they were sent, see `exact_code`"
+            "description": "Codes that were stored in another way than they were sent, see `exact_code`, and printings that the catalog does not have"
           }
         },
         "type": "object",
@@ -50877,7 +50877,7 @@
             },
             "type": "array",
             "title": "Warnings",
-            "description": "Codes that were stored in another way than they were sent, see `exact_code`"
+            "description": "Codes that were stored in another way than they were sent, see `exact_code`, and printings that the catalog does not have"
           }
         },
         "type": "object",
@@ -63576,7 +63576,7 @@
             },
             "type": "array",
             "title": "Warnings",
-            "description": "Codes that were stored in another way than they were sent, see `exact_code`"
+            "description": "Codes that were stored in another way than they were sent, see `exact_code`, and printings that the catalog does not have"
           },
           "already_committed": {
             "type": "boolean",

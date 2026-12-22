@@ -121,7 +121,7 @@ class MessageResponse(BaseModel):
 class MutationResponse(BaseModel):
     modified: bool
     collection: Collection
-    warnings: List[str] = Field(default_factory=list, description="Codes that were stored in another way than they were sent, see `exact_code`")
+    warnings: List[str] = Field(default_factory=list, description="Codes that were stored in another way than they were sent, see `exact_code`, and printings that the catalog does not have")
 
 
 class CollectionListResponse(BaseModel):
@@ -326,7 +326,7 @@ class LastChanges(BaseModel):
 class BatchResponse(BaseModel):
     applied: int
     collection: Collection
-    warnings: List[str] = Field(default_factory=list, description="Codes that were stored in another way than they were sent, see `exact_code`")
+    warnings: List[str] = Field(default_factory=list, description="Codes that were stored in another way than they were sent, see `exact_code`, and printings that the catalog does not have")
 
 
 class CollectionExport(BaseModel):

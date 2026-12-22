@@ -3,7 +3,7 @@
 import os
 from contextlib import contextmanager
 from datetime import datetime, timezone
-from typing import Any, Callable, Dict, Iterable, Iterator, List, Optional, Tuple
+from typing import Any, Callable, Dict, Iterable, Iterator, List, Optional, Set, Tuple
 from urllib.parse import quote
 
 from fastapi import HTTPException, Query, Response, status
@@ -104,18 +104,27 @@ async def _refuse_if_gone(filename: str) -> None:
 
 
 class _TypedCodes:
-    """What typed set codes without letters mean, for the requests of one change. See ``exact_code``."""
+    """What typed set codes without letters mean (see ``exact_code``), and which printings the catalog does not
+    have, for the requests of one change."""
 
     def __init__(self, cards: Dict[int, Dict[str, List[Any]]]) -> None:
         self._cards = cards
+        self._checked: Set[Tuple[int, str, str]] = set()
         self.warnings: List[str] = []
 
     @classmethod
     async def of(cls, requests: Iterable[Any]) -> "_TypedCodes":
-        wanted = {card_id for card_id, _code, _language in filter(None, map(_typed_code, requests))}
+        requests = list(requests)
+        typed = {found[0] for found in map(_typed_code, requests) if found}
+        wanted = typed | {found[0] for found in map(_named_printing, requests) if found}
         cards: Dict[int, Dict[str, List[Any]]] = {card_id: {} for card_id in wanted}
         if wanted:
-            database = await common.card_database()
+            try:
+                database = await common.card_database()
+            except Exception:
+                if typed:
+                    raise
+                return cls({})  # only the warning needs it, and a correction works without the catalog
             for name, every in {**ygo_service._cards_cache, "loaded": database}.items():
                 for card in every:
                     if card.id in wanted:
@@ -124,6 +133,31 @@ class _TypedCodes:
 
     def meant(self, collection: Collection, request: Any) -> Any:
         """The request with the code that is stored."""
+        request = self._lettered(collection, request)
+        self._warn_if_unlisted(collection, request)
+        return request
+
+    def _warn_if_unlisted(self, collection: Collection, request: Any) -> None:
+        """Stored all the same: the catalog may lack a printing that somebody holds in the hand."""
+        found = _named_printing(request)
+        if found is None:
+            return
+        card_id, named = found
+        code, rarity = code_of(named.set_code), named.rarity.strip().casefold()
+        if card_id not in self._cards or (card_id, code, rarity) in self._checked:
+            return
+        self._checked.add((card_id, code, rarity))
+        printings = Printings(lambda: self._cards[card_id])
+        if any(one.rarity.casefold() == rarity for one in printings.with_code(card_id, code)) or any(
+                code_of(variant.set_code) == code and variant.rarity.casefold() == rarity
+                for card in collection.cards if card.card_id == card_id for variant in card.variants):
+            return
+        listed = list(dict.fromkeys(f"{one.set_code} ({one.rarity})" for one in printings.of(card_id)))
+        more = f" and {len(listed) - 5} more" if len(listed) > 5 else ""
+        self.warnings.append(f"The catalog has no {named.set_code} ({named.rarity}) for {printings.name(card_id) or card_id}. It was stored as sent. "
+                             f"The catalog has: {', '.join(listed[:5]) or 'no printings of this card'}{more}.")
+
+    def _lettered(self, collection: Collection, request: Any) -> Any:
         typed = _typed_code(request)
         if typed is None:
             return request
@@ -140,6 +174,15 @@ class _TypedCodes:
             assert request.printing is not None
             return request.model_copy(update={"printing": request.printing.model_copy(update={"set_code": stored})})
         return request.model_copy(update={"set_code": stored})
+
+
+def _named_printing(request: Any) -> Optional[Tuple[int, Any]]:
+    """Card, and what names the printing, if the request puts copies into a printing."""
+    if isinstance(request, EntryEditRequest):
+        return (request.entry.card_id, request.printing) if request.printing else None
+    if isinstance(request, (CardAddRequest, CardSetQuantityRequest)) and request.quantity > 0:
+        return request.card_id, request
+    return None
 
 
 def _typed_code(request: Any) -> Optional[Tuple[int, str, str]]:

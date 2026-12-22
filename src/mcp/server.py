@@ -441,7 +441,7 @@ def build_server(api: OpenYuGiApi, *, output_dir: Optional[str] = None) -> MCPSe
         request_id: REQUEST_ID = None,
     ) -> Dict[str, Any]:
         """Add copies of a card printing to a collection. Take set_code and rarity from catalog_get_card:
-        unlisted printings are not refused. exact_code: no letters on the card."""
+        unlisted printings only warn. exact_code: no letters on the card."""
         body = {"card_id": card_id, "set_code": set_code, "rarity": rarity, "quantity": quantity,
                 "condition": condition, "language": language, "first_edition": first_edition,
                 "storage_location": storage_location, "image_id": image_id, "variant_id": variant_id, "exact_code": exact_code or None}

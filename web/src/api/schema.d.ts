@@ -7308,7 +7308,7 @@ export interface components {
             collection: components["schemas"]["Collection"];
             /**
              * Warnings
-             * @description Codes that were stored in another way than they were sent, see `exact_code`
+             * @description Codes that were stored in another way than they were sent, see `exact_code`, and printings that the catalog does not have
              */
             warnings?: string[];
         };
@@ -14198,7 +14198,7 @@ export interface components {
             collection: components["schemas"]["Collection"];
             /**
              * Warnings
-             * @description Codes that were stored in another way than they were sent, see `exact_code`
+             * @description Codes that were stored in another way than they were sent, see `exact_code`, and printings that the catalog does not have
              */
             warnings?: string[];
         };
@@ -18704,7 +18704,7 @@ export interface components {
             collection: components["schemas"]["Collection"];
             /**
              * Warnings
-             * @description Codes that were stored in another way than they were sent, see `exact_code`
+             * @description Codes that were stored in another way than they were sent, see `exact_code`, and printings that the catalog does not have
              */
             warnings?: string[];
             /**

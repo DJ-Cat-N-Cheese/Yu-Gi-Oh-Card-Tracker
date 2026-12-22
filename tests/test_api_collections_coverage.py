@@ -298,7 +298,52 @@ def test_a_code_without_letters_means_the_printing_the_catalog_has_with_them(let
         answer = lettered.post(CARDS_URL, json=body) if way == "add" else lettered.patch(f"{CARDS_URL}/1", json=body)
     assert answer.status_code in (200, 201), answer.text
     assert _codes(env) == [(stored, language, 1)]
-    assert [stored in text for text in answer.json()["warnings"]] == ([True] if stored != typed else [])
+    assert [stored in text for text in answer.json()["warnings"]] == ([True] if stored != typed or typed == "ZZ99-012" else [])
+
+
+@pytest.mark.parametrize("way", ["add", "set", "batch"])
+def test_a_printing_the_catalog_does_not_have_is_stored_with_a_warning(lettered, env, way):
+    """#609"""
+    def send(code, rarity, quantity=1):
+        body = {**NEW, "set_code": code, "rarity": rarity, "quantity": quantity}
+        if way == "batch":
+            answer = lettered.post("/api/v1/collections/main.json/batch", json={"operations": [{"op": "set", **body}] * 2})
+        else:
+            answer = lettered.post(CARDS_URL, json=body) if way == "add" else lettered.patch(f"{CARDS_URL}/1", json=body)
+        assert answer.status_code in (200, 201), answer.text
+        return answer.json()["warnings"]
+
+    assert send("DS11-EN012", "Ultra Rare") == [] and send("ds11-fr012", "ultra rare") == []  # a sister in another language
+    unlisted = send("NOPE-EN999", "Ultra Rare")
+    assert len(unlisted) == 1 and "no NOPE-EN999 (Ultra Rare)" in unlisted[0] and "DS11-EN012 (Ultra Rare)" in unlisted[0]
+    assert send("NOPE-EN999", "Ultra Rare", 2) == []  # the collection has it by now
+    assert "no DS11-EN012 (Starlight Rare)" in send("DS11-EN012", "Starlight Rare")[0]
+    assert ("NOPE-EN999", "EN", 3 if way == "add" else 2) in _codes(env)
+
+
+def test_setting_a_code_without_letters_to_none_takes_the_meant_copies_out(lettered, env):
+    assert lettered.post(CARDS_URL, json={**NEW, "set_code": "DS11-012", "language": "DE"}).status_code == 201
+    answer = lettered.patch(f"{CARDS_URL}/1", json={**NEW, "set_code": "DS11-012", "language": "DE", "quantity": 0})
+    assert answer.status_code == 200 and _codes(env) == []
+
+
+def test_a_correction_works_without_the_card_database(lettered, env, monkeypatch):
+    assert lettered.post(CARDS_URL, json={**NEW, "set_code": "OLD-012"}).status_code == 201
+
+    async def offline(language="en"):
+        raise ConnectionError("offline")
+
+    monkeypatch.setattr(common.ygo_service, "load_card_database", offline)
+    edit = {"entry": {"card_id": 1, "set_code": "OLD-012", "rarity": "Ultra Rare"}, "changes": {}, "printing": {"set_code": "DS11-EN012", "rarity": "Ultra Rare"}}
+    assert lettered.patch("/api/v1/collections/main.json/entries", json=edit).status_code == 200
+    assert _codes(env) == [("DS11-EN012", "EN", 1)]
+
+
+def test_correcting_copies_to_a_printing_the_catalog_does_not_have_warns(lettered):
+    assert lettered.post(CARDS_URL, json={**NEW, "set_code": "OLD-012"}).json()["warnings"] == []
+    edit = {"op": "edit", "entry": {"card_id": 1, "set_code": "OLD-012", "rarity": "Ultra Rare"}, "changes": {}, "printing": {"set_code": "NOPE-EN999", "rarity": "Rare"}}
+    answer = lettered.post("/api/v1/collections/main.json/batch", json={"operations": [edit]})
+    assert answer.status_code == 200 and "NOPE-EN999 (Rare)" in answer.json()["warnings"][0]
 
 
 @pytest.mark.parametrize("batch", [False, True])
