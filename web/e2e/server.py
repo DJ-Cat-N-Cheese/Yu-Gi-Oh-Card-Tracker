@@ -24,6 +24,9 @@ def main() -> None:
         os.chdir(folder)  # data/ and config.json are relative to the working directory
         import uvicorn
 
+        from demo import write_demo_data
+
+        write_demo_data(Path(folder) / "data", int(os.environ.get("DEMO_CARDS", "300")))
         from src.services.api_key_service import FailedAttemptLimiter
         from src.services.ygo_api import ygo_service
         from src.web import pages, sessions
