@@ -769,11 +769,30 @@ def evidence_of(tmp_path, codes, net, frames=1, lower=(), whole=(), **options):
     return evidence
 
 
-@pytest.mark.parametrize("neighbour, accepted", [(-9., None), (-3.5, None), (-5.5, "TSTA-EN023")])
+@pytest.mark.parametrize("neighbour, accepted", [(-9., None), (-3.5, None), (-6.5, "TSTA-EN023")])
 def test_a_code_one_digit_off_is_not_taken_for_the_listed_one(tmp_path, neighbour, accepted):
     """...025 is printed and missing in the catalogue; ...023 is listed. Its score alone looks fine."""
     net = SeesText({"TSTA-EN023": -3., "TSTB-EN044": -19., "TSTA-EN025": 0. if neighbour == -9. else neighbour})
     assert evidence_of(tmp_path, ["TSTA-EN023", "TSTB-EN044"], net).code() == accepted
+
+
+@pytest.mark.parametrize("language, other, accepted", [
+    (None, 0., None), ("EN", 0., "TSTA-EN023"), ("FR", 0., None),   # the text says which region it can be
+    ("EN", -4.5, None),                                             # but the neighbour one digit away still counts
+])
+def test_the_language_of_the_text_rules_out_other_regions(tmp_path, language, other, accepted):
+    near = -20. if other == 0. else other
+    net = SeesText({"TSTA-EN023": -3., "TSTA-FR023": -5., "TSTB-EN044": -19., "TSTA-EN025": near})
+    evidence = evidence_of(tmp_path, ["TSTA-EN023", "TSTA-FR023", "TSTB-EN044"], net)
+    evidence.language = language
+    assert evidence.code() == accepted
+
+
+@pytest.mark.parametrize("read, accepted", [(False, None), (True, "TSTA-EN023")])
+def test_without_any_reading_the_lead_over_neighbours_must_be_larger(tmp_path, read, accepted):
+    net = SeesText({"TSTA-EN023": -3., "TSTB-EN044": -19., "TSTA-EN025": -5.5})
+    lower = [line("TSTA-EN023", 760, 40)] if read else []
+    assert evidence_of(tmp_path, ["TSTA-EN023", "TSTB-EN044"], net, lower=lower).code() == accepted
 
 
 def test_a_single_reading_of_another_code_stops_the_network(tmp_path):
@@ -845,6 +864,97 @@ def test_an_incomplete_regional_listing_does_not_decide_the_rarity(tmp_path, set
 def test_only_a_line_that_says_first_is_a_first_edition(tmp_path, text, first):
     evidence = evidence_of(tmp_path, ["TSTA-EN001"], None, 3, lower=[line(text, 200, 420)])
     assert evidence.first_edition() is first
+
+
+@pytest.mark.parametrize("word, one, limited, first", [
+    (30., 5., -20., True),
+    (30., -1., -20., None),         # the word alone does not say "1st"
+    (-5., 5., -20., None),
+    (30., 5., -4., None),           # may just as well be "Limited Edition"
+])
+def test_the_network_must_see_the_word_the_first_and_no_other_line(tmp_path, word, one, limited, first):
+    class Net(SeesText):
+        def explain(self, views, texts, worst=-20.):
+            if "1st" in texts:
+                return {text: one if text == "1st" else 0. if text == "" else -50. for text in texts}
+            if "LimitedEdit" in texts:
+                return {text: limited if text == "LimitedEdit" else 0. if text == "1stEdition" else -99. for text in texts}
+            if "Edition" in texts:
+                return {text: word if text == "Edition" else 0. if text == "" else -50. for text in texts}
+            return super().explain(views, texts, worst)
+
+    evidence = evidence_of(tmp_path, ["TSTA-EN001"], Net({}), 3)
+    assert evidence.first_edition() is first
+    assert evidence.looks_like_first_edition() is (word > 0 and limited < -10)
+
+
+def edition_net(states):
+    """One answer per picture: ``word`` only, the ``first`` too, or ``other`` wording."""
+    class Net(SeesText):
+        turn = -1
+
+        def explain(self, views, texts, worst=-20.):
+            if "" in texts and "1st" not in texts:                  # the word comes first in every picture
+                self.turn += 1
+                return {text: 30. if text == "Edition" else 0. if text == "" else -50. for text in texts}
+            state = states[self.turn]
+            if "1st" in texts:
+                return {text: 5. if text == "1st" and state == "first" else 0. if text == "" else -50. for text in texts}
+            if "LimitedEdit" in texts:
+                return {text: (9. if state == "other" else -20.) if text == "LimitedEdit"
+                        else 0. if text == "1stEdition" else -99. for text in texts}
+            return super().explain(views, texts, worst)
+    return Net({})
+
+
+@pytest.mark.parametrize("states, first, hint", [
+    (["word", "word", "word"], None, True),
+    (["word", "first", "word"], True, True),                        # once clearly is enough
+    (["word", "first", "other"], None, False),                      # unless another picture contradicts
+])
+def test_the_edition_is_collected_over_pictures(tmp_path, states, first, hint):
+    evidence = evidence_of(tmp_path, ["TSTA-EN001"], edition_net(states), len(states))
+    assert (evidence.first_edition(), evidence.looks_like_first_edition()) == (first, hint)
+
+
+def test_a_likely_first_edition_is_a_hint_not_a_choice(table):
+    session, reader, cards = table
+    session.net = edition_net(["word"] * 9)
+    reader.show("Lantern Keeper Ondra", LANTERN, "TSTA-EN001", edition=False)
+    for name in "ab":
+        session.add_frame(photo(cards[10000001]), FrameMeta(name))
+    item = session._table.shown
+    assert (item.reason, item.first_edition.value, item.first_edition.options) == ("edition", None, (True,))
+
+
+@pytest.mark.parametrize("set_name, rarity, state", [
+    ("Invented Set", "Common", "ready"), ("Duel Terminal 9", "Common", "needs_review"),
+    ("Invented Limited Edition 1", "Common", "needs_review"),
+    ("Invented Set", "Duel Terminal Normal Parallel Rare", "needs_review")])
+def test_a_printing_that_never_had_a_first_edition_is_not_read_as_one(tmp_path, set_name, rarity, state):
+    card, reader = photo(picture_of(10000001, tmp_path)), ScriptedReader()
+    catalogue = record(10000001, A[0], LANTERN, [("TSTA-EN001", rarity)])
+    catalogue.card_sets[0].set_name = set_name
+    from src.services.scanner.core.engine import slim
+    session = ScanSession(CoreCatalog(slim({"en": [catalogue]})), reader, str(tmp_path))
+    reader.show(*A)
+    for name in "ab":
+        session.add_frame(card, FrameMeta(name))
+    item = session._table.shown
+    assert item.state == state and (state == "ready" or (item.reason, item.first_edition.value) == ("edition", None))
+
+
+@pytest.mark.parametrize("cover, expected", [(None, False), (255, None), (0, None), (120, None)])
+def test_a_hidden_edition_line_is_never_a_missing_one(tmp_path, cover, expected):
+    """Burnt out, black or under a finger, while the number beside it stays readable."""
+    card = picture_of(10000001, tmp_path)
+    if cover is not None:
+        card[366:391, 47:96] = cover
+    where = Picture(photo(card)).locate([10000001], str(tmp_path))
+    evidence = PrintEvidence({"TSTA-EN001": ""}, False, SeesText({"": 0.}, lambda text: -9.))
+    for _ in range(4):
+        evidence.add(photo(card), where.matrix, [], [line("10000001", 40, 420)], [10000001])
+    assert evidence.first_edition() is expected
 
 
 def test_a_damaged_artwork_file_is_a_question_like_a_missing_one(tmp_path):

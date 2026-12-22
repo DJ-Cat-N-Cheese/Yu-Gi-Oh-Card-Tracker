@@ -56,7 +56,11 @@ class Known:
 
 @dataclass(frozen=True)
 class Value:
-    """A field with how sure it is: ``certain``, ``suggested`` or ``unknown``."""
+    """A field with how sure it is: ``certain``, ``suggested`` or ``unknown``.
+
+    ``options`` are for a person to choose from. For the edition, ``(True,)`` means "looks like 1st Edition":
+    say so next to the question, but do not choose it beforehand.
+    """
     value: Any = None
     state: str = "unknown"
     options: Tuple[Any, ...] = ()
@@ -574,7 +578,9 @@ class ScanSession:
             placed.repeats = self._earlier_copy(placed)
         if match.text >= .3 or not placed.language_read:
             placed.language, placed.language_read = match.language, match.text >= .3
-        placed.evidence.add(seen.gray, seen.place, seen.lines, seen.lower, match.card.ids)
+        placed.evidence.language = placed.language if placed.language_read else None
+        placed.evidence.add(seen.gray, seen.place, seen.lines, seen.lower, match.card.ids,
+                            exact=where is not None)
         if where is not None:
             placed.where, placed.certain = where, True
         elif placed.evidence.reads:
@@ -614,7 +620,12 @@ class ScanSession:
         spoken = code_language(code) if code else None
         language = Value(spoken or placed.language, "suggested")
         first = evidence.first_edition()
-        edition = Value(first, "unknown" if first is None else "certain")
+        if first and any(p.no_first for p in printings):
+            first = None
+            edition = Value(None, "unknown")
+        else:
+            hint = (True,) if first is None and evidence.looks_like_first_edition() else ()
+            edition = Value(first, "unknown" if first is None else "certain", hint)
         chosen = printings if one_rarity else []
         possible = {placed.where.image_id, *placed.where.others} if placed.where else set(card.images)
         if chosen:

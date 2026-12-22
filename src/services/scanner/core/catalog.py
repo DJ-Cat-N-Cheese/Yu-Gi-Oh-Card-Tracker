@@ -36,6 +36,9 @@ def _rarity(text: Optional[str]) -> str:
     return "" if text.isdigit() or text.casefold() in ("new", "reprint") else text
 
 
+_NO_FIRST = re.compile(r"duel terminal|\blimited (?:edition|pack)", re.IGNORECASE)
+
+
 def words(text: str) -> List[str]:
     from src.core.utils import _CARD_NAME_TRANS_TABLE
     return _WORD.findall((text or "").translate(_CARD_NAME_TRANS_TABLE).lower())
@@ -48,6 +51,7 @@ class Printing:
     rarity: str
     image_id: Optional[int]
     variant_id: Optional[str]
+    no_first: bool = False          # a Duel Terminal or Limited printing: there is no first edition of it
 
 
 @dataclass
@@ -144,8 +148,9 @@ class CoreCatalog:
         vocabulary: Dict[str, int] = {}
         pairs_word, pairs_doc = array("i"), array("i")
         self._docs: List[Tuple[Card, str]] = []
-        for language in languages:
-            for record in cards_by_language[language]:
+        for name in languages:
+            language = {"ES": "SP"}.get(name.upper(), name.upper())       # as printed in the set code
+            for record in cards_by_language[name]:
                 card = self.by_id.get(record.id)
                 if card is None:
                     key = normalize_card_name(record.name) or str(record.id)
@@ -157,9 +162,9 @@ class CoreCatalog:
                 self._add_printings(card, record)
                 title = normalize_card_name(record.name)
                 if len(title) >= 3:
-                    titles[title].append((card, language.upper()))
+                    titles[title].append((card, language))
                 document = len(self._docs)
-                self._docs.append((card, language.upper()))
+                self._docs.append((card, language))
                 for word in set(words(record.desc)):
                     pairs_word.append(vocabulary.setdefault(word, len(vocabulary)))
                     pairs_doc.append(document)
@@ -178,7 +183,8 @@ class CoreCatalog:
             code = (entry.set_code or "").strip().upper()
             if not code:
                 continue
-            printing = Printing(record.id, code, _rarity(entry.set_rarity), entry.image_id, entry.variant_id)
+            printing = Printing(record.id, code, _rarity(entry.set_rarity), entry.image_id, entry.variant_id,
+                                bool(_NO_FIRST.search(f"{getattr(entry, 'set_name', None)} {entry.set_rarity}")))
             known = card.printings.setdefault(code, [])
             if not any((p.rarity, p.image_id) == (printing.rarity, printing.image_id) for p in known):
                 known.append(printing)
