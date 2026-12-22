@@ -193,7 +193,10 @@ class PrintEvidence:
     """Everything read about the printing of one placed card, added up over its pictures."""
     # Fixed on three recorded sessions (research round 1). Units: log likelihood.
     CODE_MARGIN, CODE_FIT, EDITION_MARGIN, READ_BONUS = 8., -9., 8., 12.
-    MAX_ABSENT_SAMPLES = 2
+    ABSENT_READS = 2
+    # Pictures of a card lying still repeat the same error. Beyond this many they refine the
+    # average but add no weight, so waiting never turns a doubtful code into a certain one.
+    MAX_WEIGHT = 6
 
     def __init__(self, spellings: Dict[str, str], link: bool, net: Optional[GlyphNet]):
         self.spellings, self._link, self._net = spellings, link, net
@@ -243,7 +246,8 @@ class PrintEvidence:
             self._absent += 1
 
     def ranking(self) -> List[tuple]:
-        total = {code: score + self.READ_BONUS * self.reads[code] for code, score in self.scores.items()}
+        weight = min(1., self.MAX_WEIGHT / max(1, self.pictures))
+        total = {code: weight * score + self.READ_BONUS * self.reads[code] for code, score in self.scores.items()}
         return sorted(total.items(), key=lambda item: (-item[1], item[0]))
 
     def unknown_code(self) -> Optional[str]:
@@ -269,9 +273,9 @@ class PrintEvidence:
         return code if seen >= 2 or fits else None
 
     def first_edition(self) -> Optional[bool]:
-        if self._edition_read or self._edition >= self.EDITION_MARGIN:
+        if self._edition_read or self._edition * min(1., self.MAX_WEIGHT / max(1, self.pictures)) >= self.EDITION_MARGIN:
             return True
-        return False if self._absent >= self.MAX_ABSENT_SAMPLES else None
+        return False if self._absent >= self.ABSENT_READS else None
 
 
 def prepare(folder: str) -> bool:

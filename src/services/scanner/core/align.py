@@ -1,7 +1,7 @@
 """Find a known card in a picture by its artwork, and with it the place of every printed line."""
 import functools
 import os
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from typing import Iterable, Optional, Tuple
 
 import cv2
@@ -19,6 +19,7 @@ class Placement:
     matrix: np.ndarray              # card coordinates -> picture pixels
     inliers: int
     image_id: int
+    others: Tuple[int, ...] = ()    # artworks of the card that fit nearly as well or have no local picture
 
     @property
     def outline(self) -> np.ndarray:
@@ -83,23 +84,30 @@ class Picture:
             return None
         return matrix @ np.diag([_REF_W / CARD_W, _REF_H / CARD_H, 1.]), int(mask.sum())
 
-    def locate(self, image_ids: Iterable[int], images_dir: str, enough: int = 40) -> Optional[Placement]:
-        """The best placement over all artworks of a card. Never downloads a picture."""
-        best = None
+    def locate(self, image_ids: Iterable[int], images_dir: str) -> Optional[Placement]:
+        """The best placement over all artworks of a card. Never downloads a picture.
+
+        Artworks of one card are often recoloured or redrawn: every one is
+        compared, and those not ruled out are named in ``others``.
+        """
+        image_ids = list(image_ids)
+        best, fits, missing = None, {}, set()
         for strong in (False, True):
             for image_id in image_ids:
                 path = os.path.join(images_dir, f"{image_id}.jpg")
                 try:
                     reference = _reference(path, os.stat(path).st_mtime_ns, strong)
                 except OSError:
+                    missing.add(image_id)
                     continue
                 found = self._fit(reference, strong) if reference else None
                 if found and (best is None or found[1] > best.inliers):
                     best = Placement(found[0], found[1], image_id)
-                    if best.inliers >= enough:
-                        return best
+                if found:
+                    fits[image_id] = max(found[1], fits.get(image_id, 0))
             if best:
-                return best
+                near = {i for i, inliers in fits.items() if best.inliers < 1.5 * inliers} | missing
+                return replace(best, others=tuple(sorted(near - {best.image_id})))
         return None
 
 

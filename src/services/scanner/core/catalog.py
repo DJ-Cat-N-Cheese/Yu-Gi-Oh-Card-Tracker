@@ -50,6 +50,7 @@ class Card:
     name: str
     ids: List[int] = field(default_factory=list)
     images: List[int] = field(default_factory=list)
+    owners: Dict[int, int] = field(default_factory=dict)      # artwork -> catalogue record
     link: bool = False
     printings: Dict[str, List[Printing]] = field(default_factory=dict)
     _spellings: Optional[Dict[str, str]] = None
@@ -93,6 +94,7 @@ class NameMatch:
     text: float       # 0..1 overlap of the read effect text
     passcode: bool
     language: str
+    heading: bool = False     # the title was read where a title stands, above everything else
 
     @property
     def score(self) -> float:
@@ -100,11 +102,13 @@ class NameMatch:
 
     @property
     def named(self) -> bool:
-        """Two separate areas of the card agree, or one of them with its passcode.
+        """Enough to show a name for review: a strong title in its place, or two areas that agree.
 
-        A name alone also appears inside the text of other cards, and the text
+        A name further down may be quoted by another card's text, and the text
         alone is shared by whole families.
         """
+        if self.heading and self.title >= .9:
+            return True
         if self.passcode:
             return self.title >= .8 or self.text >= .3
         return self.title >= .85 and self.text >= .3 or self.title >= .97 and self.text >= .2
@@ -148,6 +152,7 @@ class CoreCatalog:
         for image in record.card_images or ():
             if image.id not in card.images:
                 card.images.append(image.id)
+                card.owners[image.id] = record.id
         for entry in record.card_sets or ():
             code = (entry.set_code or "").strip().upper()
             if not code:
@@ -188,25 +193,31 @@ class CoreCatalog:
         best = np.argpartition(-scores, min(12, len(scores) - 1))[:12]
         return {int(i): float(scores[i]) for i in best if scores[i] >= .15}
 
-    def identify(self, lines: Sequence[str], limit: int = 5) -> List[NameMatch]:
-        """Rank cards for the lines of one full read. Uses title, effect text and passcode."""
-        title_scores: Dict[Tuple[int, str], Tuple[float, Card, str]] = {}
+    def identify(self, lines: Sequence[str], limit: int = 5, headings: Sequence[str] = ()) -> List[NameMatch]:
+        """Rank cards for the lines of one full read. Uses title, effect text and passcode.
 
-        def add(key, score):
+        ``headings`` are the lines at the top of the picture, where a title is expected.
+        """
+        title_scores: Dict[Tuple[int, str], Tuple[float, Card, str]] = {}
+        top = {normalize_card_name(line) for line in headings}
+        in_place = set()
+
+        def add(key, score, read):
             for card, language in self._titles[key]:
                 slot = id(card), language
                 if score > title_scores.get(slot, (0.,))[0]:
                     title_scores[slot] = score, card, language
+                    (in_place.add if read in top else in_place.discard)(slot)
 
         keys = {k for k in (normalize_card_name(line) for line in lines if len(line) <= 70) if len(k) >= 5}
         exact = keys & self._titles.keys()
         for key in exact:
-            add(key, 1.)
+            add(key, 1., key)
         # Similar names are only worth a search when no line is a name as printed.
         for key in () if exact else keys:
             for title, score, _ in process.extract(key, self._title_keys, scorer=fuzz.ratio,
                                                    score_cutoff=76, limit=3):
-                add(title, score / 100)
+                add(title, score / 100, key)
         text_scores: Dict[Tuple[int, str], Tuple[float, Card, str]] = {}
         for document, score in self._text_scores(lines).items():
             card, language = self._docs[document]
@@ -222,7 +233,7 @@ class CoreCatalog:
             title, text = title_scores.get(slot), text_scores.get(slot)
             card = (title or text or (0, passcodes.get(slot[0])))[1]
             match = NameMatch(card, title[0] if title else 0., text[0] if text else 0.,
-                              slot[0] in passcodes, slot[1] or "EN")
+                              slot[0] in passcodes, slot[1] or "EN", slot in in_place)
             if slot[0] not in best or match.score > best[slot[0]].score:
                 best[slot[0]] = match
         return sorted(best.values(), key=lambda m: (-m.score, m.card.name))[:limit]

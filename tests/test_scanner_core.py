@@ -157,18 +157,98 @@ def test_a_clearly_read_name_is_reported_without_the_artwork_but_never_ready(tab
     reader.show("Lantern Keeper Ondra", LANTERN)
     blank = np.full((1920, 1080), 140, np.uint8)
     item = items(session.add_frame(blank, FrameMeta("a")))[-1]
-    assert (item.name, item.state, item.reason) == ("Lantern Keeper Ondra", "needs_review", "artwork")
+    assert (item.name, item.state, item.reason) == ("Lantern Keeper Ondra", "needs_review", "unconfirmed")
 
 
-def test_a_name_alone_or_a_text_alone_is_not_enough(table):
+def test_a_strong_title_in_its_place_names_the_card_for_review(table):
+    session, reader, _ = table
+    reader.show("Lantern Keeper Ondra", "nothing else readable")
+    item = items(session.add_frame(np.full((1920, 1080), 140, np.uint8), FrameMeta("a")))[-1]
+    assert (item.name, item.state, item.set_code.value) == ("Lantern Keeper Ondra", "needs_review", None)
+
+
+def test_a_quoted_name_or_a_family_text_is_not_a_name(table):
     session, reader, _ = table
     blank = np.full((1920, 1080), 140, np.uint8)
-    for name, text in (("Lantern Keeper Ondr", "nothing known here"), ("Unknown Title Words", LANTERN)):
+    quoted = [line(t, 200, y) for t, y in (("Another Unknown Card", 100), ("SPELLCASTER", 900), ("adds one", 1100),
+                                           ("Lantern Keeper Ondra", 1200))]
+    for number, lines in enumerate((quoted, [line("Unknown Title Words", 200, 100), line(LANTERN, 200, 1200)])):
         session.clear()
-        reader.show(name, text)
-        session.add_frame(blank, FrameMeta(name + "1"))
-        found = items(session.add_frame(blank, FrameMeta(name + "2")))
+        reader.whole = lines
+        session.add_frame(blank, FrameMeta(f"{number}a"))
+        found = items(session.add_frame(blank, FrameMeta(f"{number}b")))
         assert all(item.card_id is None and item.state == "needs_review" for item in found)
+
+
+@pytest.mark.parametrize("code, language, reason", [
+    ("TSTA-FR001", "FR", None),               # no French catalogue: the printed code decides
+    ("TSTA-DE001", "DE", "language"),         # German code under an English text
+])
+def test_the_language_comes_from_the_code_and_must_not_contradict_the_text(table, code, language, reason):
+    session, reader, cards = table
+    reader.show("Lantern Keeper Ondra", "unreadable" if reason is None else LANTERN, code)
+    for name in "ab":
+        events = session.add_frame(photo(cards[10000001]), FrameMeta(name))
+    item = items(events)[-1]
+    assert (item.language.value, item.reason) == (language, reason)
+
+
+def test_two_artworks_that_fit_alike_go_to_review(tmp_path):
+    picture_of(501, tmp_path)
+    (tmp_path / "502.jpg").write_bytes((tmp_path / "501.jpg").read_bytes())
+    cards = CoreCatalog({"en": [record(10000005, "Lantern Keeper Ondra", LANTERN, [("TSTA-EN001", "Common")],
+                                       images=[501, 502])]})
+    reader = ScriptedReader()
+    session = ScanSession(cards, reader, str(tmp_path))
+    reader.show("Lantern Keeper Ondra", LANTERN, "TSTA-EN001")
+    for name in "ab":
+        events = session.add_frame(photo(cv2.imread(str(tmp_path / "501.jpg"), 0)), FrameMeta(name))
+    item = items(events)[-1]
+    assert (item.state, item.reason, item.variant_id) == ("needs_review", "artwork", None)
+
+
+def test_an_artwork_the_catalogue_does_not_list_for_the_code_goes_to_review(tmp_path):
+    picture_of(501, tmp_path), picture_of(502, tmp_path)
+    cards = CoreCatalog({"en": [record(10000005, "Lantern Keeper Ondra", LANTERN, [("TSTA-EN001", "Common")],
+                                       images=[501, 502])]})
+    reader = ScriptedReader()
+    session = ScanSession(cards, reader, str(tmp_path))
+    reader.show("Lantern Keeper Ondra", LANTERN, "TSTA-EN001")
+    for name in "ab":
+        events = session.add_frame(photo(cv2.imread(str(tmp_path / "502.jpg"), 0)), FrameMeta(name))
+    assert (items(events)[-1].reason, items(events)[-1].image_id) == ("artwork", 502)
+
+
+def test_late_pictures_improve_their_own_card_until_the_user_took_over(table):
+    session, reader, cards = table
+    reader.show("Lantern Keeper Ondra", LANTERN, "TSTA-EN001")
+    first = items(session.add_frame(photo(cards[10000001]), FrameMeta("a", placement="1")))[-1]
+    reader.show("Clockwork Heron", CLOCK, "TSTA-EN002")
+    second = items(session.add_frame(photo(cards[10000002]), FrameMeta("b", placement="2", covered=.9)))[-1]
+    wrong = session.add_frame(photo(cards[10000002]), FrameMeta("c", placement="1"))
+    assert [(e.accepted, e.reason) for e in wrong] == [(False, "late")]
+    reader.show("Lantern Keeper Ondra", LANTERN, "TSTA-EN001")
+    late = items(session.add_frame(photo(cards[10000001]), FrameMeta("d", placement="1")))[-1]
+    assert (late.id, late.state) == (first.id, "ready")
+    reader.show("Clockwork Heron", CLOCK, "TSTA-EN002")
+    assert session.add_frame(photo(cards[10000002]), FrameMeta("e", placement="2"))[0].item_id == second.id
+    session.forget(first.id)
+    reader.show("Lantern Keeper Ondra", LANTERN, "TSTA-EN001")
+    assert not items(session.add_frame(photo(cards[10000001]), FrameMeta("f", placement="1")))
+
+
+def test_repeating_a_doubtful_reading_never_makes_it_certain(tmp_path):
+    where = Picture(photo(picture_of(1, tmp_path))).locate([1], str(tmp_path))
+    reader = ScriptedReader()
+
+    class Doubtful:
+        def advantage(self, crops, texts, **_):
+            return {t: {"TSTA-EN001": -3., "TSTA-EN007": -4.2}.get(t, 0.) for t in texts}
+
+    evidence = PrintEvidence({"TSTA-EN001": "", "TSTA-EN007": ""}, False, Doubtful())
+    for _ in range(30):
+        evidence.add(np.full((1920, 1080), 90, np.uint8), where.matrix, reader, [1])
+    assert evidence.code() is None
 
 
 def test_german_names_and_codes(table):
@@ -190,23 +270,42 @@ def ready(session, reader, cards, placement="1"):
     return items(events)[-1]
 
 
-def test_an_unmoved_card_is_not_announced_again(table):
+def test_an_unmoved_and_uncovered_card_is_not_announced_again(table):
     session, reader, cards = table
     ready(session, reader, cards)
-    events = session.add_frame(photo(cards[10000001], (4, 3)), FrameMeta("later", placement="2", covered=.9))
-    assert [e.type for e in events] == ["frame"]
+    for number, covered in ((2, None), (3, .1)):
+        events = session.add_frame(photo(cards[10000001], (4, 3)),
+                                   FrameMeta(f"later{number}", placement=str(number), covered=covered))
+        assert [e.type for e in events] == ["frame"]
 
 
-def test_a_moved_card_asks_once_and_adds_nothing(table):
+@pytest.mark.parametrize("shift, reason", [((120, 80), "moved"), ((4, 3), "same_place")])
+def test_the_same_card_after_a_hand_is_a_question_not_an_entry(table, shift, reason):
+    """Also for a copy laid exactly on top: it must not vanish without a trace."""
     session, reader, cards = table
     first = ready(session, reader, cards)
-    kinds = []
-    for number, shift in enumerate(((120, 80), (-90, 40)), 2):
-        events = session.add_frame(photo(cards[10000001], shift, 6), FrameMeta(f"n{number}", placement=str(number),
-                                                                                covered=.8))
-        kinds += [e.type for e in events]
-        assert all(e.item_id == first.id for e in events)
-    assert kinds == ["copy_question", "frame", "frame"]
+    events = session.add_frame(photo(cards[10000001], shift), FrameMeta("n", placement="2", covered=.8))
+    assert [(e.type, e.item_id, e.reason) for e in events] == [
+        ("copy_question", first.id, reason), ("frame", first.id, "same_card")]
+
+
+def test_pictures_taken_while_the_camera_refocuses_do_not_use_up_the_budget(table):
+    session, reader, cards = table
+    reader.show("Lantern Keeper Ondra", LANTERN)
+    sharp = photo(cards[10000001])
+    blurred = cv2.GaussianBlur(sharp, (0, 0), 9)
+    for number in range(7):
+        assert session.add_frame(blurred, FrameMeta(f"b{number}"))[0].more
+    answers = [session.add_frame(sharp, FrameMeta(f"s{number}"))[0] for number in range(5)]
+    assert answers[0].more and answers[0].after == 0
+    assert not answers[-1].more                           # and it ends: twelve pictures at most
+
+
+def test_a_card_lying_still_is_read_on_at_a_slower_pace(table):
+    session, reader, cards = table
+    reader.show("Lantern Keeper Ondra", LANTERN)
+    answers = [session.add_frame(photo(cards[10000001]), FrameMeta(f"s{number}"))[0] for number in range(12)]
+    assert [a.after for a in answers] == [0.] * 5 + [2.] * 6 + [0.] and [a.more for a in answers] == [True] * 11 + [False]
 
 
 def test_a_nudge_without_a_hand_over_the_card_is_the_same_card(table):

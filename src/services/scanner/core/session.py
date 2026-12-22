@@ -19,7 +19,7 @@ import numpy as np
 
 from .align import Picture, Placement, outline_shift
 from .catalog import Card, CoreCatalog, NameMatch, Printing, code_language
-from .light import Light, measure
+from .light import BLUR, Light, measure
 from .readers import Line, TextReader
 from .small_print import GlyphNet, PrintEvidence
 
@@ -72,6 +72,7 @@ class Event:
     accepted: bool = True
     reason: Optional[str] = None
     more: bool = False                  # another picture of the same card would help
+    after: float = 0.                   # seconds to wait for it: the card is lying still and nothing changes fast
     light: Optional[Light] = None
 
     def to_dict(self) -> Dict[str, Any]:
@@ -86,13 +87,14 @@ class _Placed:
     names: Dict[int, List[NameMatch]] = field(default_factory=dict)
     card: Optional[Card] = None
     language: str = "EN"
+    language_read: bool = False         # the effect text was matched in this language
     certain: bool = False               # name confirmed by artwork or by a printed code
     evidence: Optional[PrintEvidence] = None
     where: Optional[Placement] = None
     thumbnail: Optional[np.ndarray] = None
     lines: List[Sequence[Line]] = field(default_factory=list)
     pictures: int = 0
-    asked: bool = False
+    sharp_pictures: int = 0
     shown: Optional[Item] = None
 
 
@@ -111,7 +113,9 @@ def _stretch(gray):
 
 
 class ScanSession:
-    ENOUGH_PICTURES = 6
+    ENOUGH_PICTURES, MOST_PICTURES = 6, 12     # sharp ones at full pace; all of them
+    SLOW = 2.                           # seconds between further pictures of a card lying still
+    KEEP = 12                           # earlier cards that late pictures can still improve
     MIN_LINES = 2                       # fewer lines and no name: hand, table or blur, not a card
     UNMOVED, NUDGED = .02, .35
     SAME_VIEW = .8
@@ -121,6 +125,7 @@ class ScanSession:
         self.catalog, self.reader, self.images_dir, self.net = catalog, reader, images_dir, net
         self._new_id = new_id
         self._placed: Optional[_Placed] = None
+        self._earlier: "OrderedDict[str, _Placed]" = OrderedDict()
         self._answered: "OrderedDict[Tuple[str, int], List[Event]]" = OrderedDict()
 
     # -- pictures ---------------------------------------------------------
@@ -137,8 +142,16 @@ class ScanSession:
         return events
 
     def clear(self) -> None:
-        """Forget the card on the table, for example after the user corrected or removed it."""
+        """Forget all cards seen, for example when the collection changes."""
         self._placed = None
+        self._earlier.clear()
+
+    def forget(self, item_id: str) -> None:
+        """The user corrected, saved or removed this item: later pictures must not change it."""
+        if self._placed and self._placed.id == item_id:
+            self._placed = None
+        for key in [k for k, placed in self._earlier.items() if placed.id == item_id]:
+            self._earlier[key] = None
 
     @staticmethod
     def _upright(image, rotation):
@@ -154,13 +167,13 @@ class ScanSession:
     def _read(self, gray, meta) -> List[Event]:
         light = measure(gray)
         lines = self.reader.read(gray)
-        matches = self.catalog.identify([line.text for line in lines])
+        matches = self._identify(lines)
         picture = Picture(gray)
         match, where = self._name(picture, lines, matches)
         if match is None:
             again = self.reader.read(_stretch(gray))
             both = [*lines, *again]
-            matches = self.catalog.identify([line.text for line in both])
+            matches = self._identify(both)
             match, where = self._name(picture, both, matches)
             if match is None:
                 match, where = self._by_fragment(picture, both, matches)
@@ -170,8 +183,15 @@ class ScanSession:
 
         if match is None and len(lines) < self.MIN_LINES:
             return [Event("frame", meta.capture_id, accepted=False, light=light, more=True,
-                          reason="blurry" if light.sharpness < 20 else "no_card")]
-        placed, question = self._placement(match, where, gray, meta)
+                          reason="blurry" if light.sharpness < BLUR else "no_card")]
+        late = meta.placement in self._earlier and not meta.force
+        if late:
+            # Taken before the next card came and read when there was time. It may only add to its own card.
+            placed, question = self._earlier[meta.placement], None
+            if placed is None or placed.card and match and match.card is not placed.card:
+                return [Event("frame", meta.capture_id, accepted=False, light=light, reason="late")]
+        else:
+            placed, question = self._placement(match, where, gray, meta)
         if question is not None:
             return question + [Event("frame", meta.capture_id, item_id=placed.id, reason="same_card", light=light)]
         if placed.shown is not None and placed.shown.state == "ready":
@@ -179,13 +199,16 @@ class ScanSession:
             placed.where, placed.thumbnail = where or placed.where, _thumbnail(gray)
             return [Event("frame", meta.capture_id, item_id=placed.id, light=light)]
         placed.pictures += 1
+        # Cameras refocus after every card. Those pictures may name it but do not use up its chances.
+        placed.sharp_pictures += light.sharpness >= BLUR
         placed.lines.append(lines)
         if match is not None:
             self._add_evidence(placed, match, where, lines, gray)
         placed.thumbnail = _thumbnail(gray)
         item = self._item(placed)
-        more = item.state != "ready" and placed.pictures < self.ENOUGH_PICTURES and item.reason != "rarity"
-        events = [Event("frame", meta.capture_id, item_id=placed.id, more=more, light=light)]
+        more = item.state != "ready" and item.reason != "rarity" and placed.pictures < self.MOST_PICTURES
+        after = self.SLOW if more and placed.sharp_pictures >= self.ENOUGH_PICTURES else 0.
+        events = [Event("frame", meta.capture_id, item_id=placed.id, more=more, after=after, light=light)]
         # A picture without any name is shown only when a second one agrees that something lies there.
         changed = placed.shown is None or replace(item, pictures=placed.shown.pictures) != placed.shown
         if changed and (item.card_id is not None or placed.pictures >= 2 or placed.shown):
@@ -194,6 +217,11 @@ class ScanSession:
         return events
 
     # -- which card -------------------------------------------------------
+
+    def _identify(self, lines):
+        # The title is the topmost printed line; what lies around the card may add a few more.
+        top = sorted(lines, key=lambda line: line.top)[:3]
+        return self.catalog.identify([line.text for line in lines], headings=[line.text for line in top])
 
     def _name(self, picture, lines, matches) -> Tuple[Optional[NameMatch], Optional[Placement]]:
         """The name counts when two areas of the text agree, or when the artwork confirms it."""
@@ -204,8 +232,9 @@ class ScanSession:
             if where is not None:
                 return match, where
         if matches and matches[0].named:
-            second = matches[1].score if len(matches) > 1 else 0.
-            if matches[0].score - second >= .25:
+            second = matches[1] if len(matches) > 1 else None
+            if (second is None or matches[0].score - second.score >= .25
+                    or matches[0].heading and matches[0].title - second.title >= .1 and matches[0].score > second.score):
                 return matches[0], None
         return None, None
 
@@ -247,17 +276,20 @@ class ScanSession:
         if not moved:
             return old, None
         old.device_placement = meta.placement
-        if where is not None and old.where is not None and outline_shift(where.outline, old.where.outline) < self.UNMOVED:
+        unmoved = (where is not None and old.where is not None
+                   and outline_shift(where.outline, old.where.outline) < self.UNMOVED)
+        # Hardly covered: a nudge or a shadow. Covered: a hand moved the card, or put a second copy on it,
+        # perhaps exactly on top. A picture cannot tell, so the item gets a question and nothing is added.
+        if meta.covered < self.NUDGED if meta.covered is not None else unmoved:
             return old, None
-        if meta.covered is not None and meta.covered < self.NUDGED:
-            return old, None
-        # Moved by a finger, or a second copy on top? A picture cannot tell. Ask once, add nothing.
-        if old.asked:
-            return old, []
-        old.asked = True
-        return old, [Event("copy_question", meta.capture_id, item_id=old.id, reason="same_card_again")]
+        return old, [Event("copy_question", meta.capture_id, item_id=old.id,
+                           reason="same_place" if unmoved else "moved")]
 
     def _start(self, meta) -> _Placed:
+        if self._placed is not None and self._placed.device_placement not in (None, meta.placement):
+            self._earlier[self._placed.device_placement] = self._placed
+            while len(self._earlier) > self.KEEP:
+                self._earlier.popitem(last=False)
         self._placed = _Placed(self._new_id(), meta.placement)
         return self._placed
 
@@ -269,7 +301,8 @@ class ScanSession:
             placed.evidence = PrintEvidence(match.card.spellings(), match.card.link, self.net)
             for earlier in placed.lines[:-1]:
                 placed.evidence.add_whole_read(earlier)
-        placed.language = match.language if match.text >= .3 or placed.pictures == 1 else placed.language
+        if match.text >= .3 or not placed.language_read:
+            placed.language, placed.language_read = match.language, match.text >= .3
         placed.evidence.add_whole_read(lines)
         if where is not None:
             placed.where, placed.certain = where, True
@@ -305,27 +338,41 @@ class ScanSession:
         else:
             rarity = Value(None, "unknown", rarities)
         spoken = code_language(code) if code else None
-        language = Value(spoken or placed.language, "certain" if spoken else "suggested")
+        language = Value(spoken or placed.language, "suggested")
         first = evidence.first_edition()
         edition = Value(first, "unknown" if first is None else "certain")
+        chosen = printings if len(rarities) == 1 else []
+        possible = {placed.where.image_id, *placed.where.others} if placed.where else set(card.images)
+        if chosen:
+            # A card listed twice shows its artwork twice; the code says which record is meant.
+            records = {p.card_id for p in chosen}
+            possible = {i for i in possible if card.owners.get(i) in records} or possible
+        seen = next(iter(possible)) if len(possible) == 1 else None
+        listed = {p.image_id for p in chosen if p.image_id}
+        # A code without region is English on paper; the text must not say otherwise.
+        language_open = placed.language_read and spoken != placed.language if spoken else (
+            not placed.language_read or placed.language != "EN")
 
         if unknown:
             reason = "code_not_in_catalog"
         elif not placed.certain:
-            reason = "artwork"
+            reason = "unconfirmed"
         elif not code:
             reason = "set_code"
         elif first is None:
             reason = "edition"
         elif rarity.state != "certain":
             reason = "rarity"
-        elif not spoken and placed.language != "EN":
+        elif language_open:
             reason = "language"
+        elif seen is None or listed and seen not in listed:
+            reason = "artwork"
         else:
             reason = None
-        chosen = printings if len(rarities) == 1 else []
-        image = placed.where.image_id if placed.where else next((p.image_id for p in chosen if p.image_id), None)
-        exact = [p for p in chosen if p.image_id == image] or chosen
+        image = seen or (placed.where.image_id if placed.where else next(iter(listed), None))
+        exact = [p for p in chosen if p.image_id in (image, None)] or chosen
+        if spoken and not language_open:
+            language = Value(spoken, "certain")
         proof = ["name"]
         if placed.where:
             proof.append("artwork")
