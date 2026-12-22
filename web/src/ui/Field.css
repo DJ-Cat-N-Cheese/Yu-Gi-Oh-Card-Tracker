@@ -26,7 +26,7 @@
 .input :is(input, select, textarea):focus-visible { outline: none; box-shadow: none; }
 .input:has(:is(input, select, textarea):focus-visible) { outline: 2px solid var(--focus); outline-offset: 2px; }
 .input:has([aria-invalid="true"]) { border-color: var(--bad); }
-.input:has(:disabled) { opacity: .6; }
+.input:has(:is(input, select, textarea):disabled) { opacity: .6; }
 .input ::placeholder { color: var(--mute); opacity: 1; }
 .input option { background: var(--up); }
 .input .btn--icon { margin-right: -11px; }

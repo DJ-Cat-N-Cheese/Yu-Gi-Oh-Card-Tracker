@@ -296,7 +296,7 @@ function Cards() {
       </Section>
       <Section title="Prices">
         <List label="Prices">{PRICES.map(([name, price]) => <Row key={name} title={name} figure={<Price price={price} />} />)}</List>
-        <PriceTotal total={{ amount: 1240.5, currency: "EUR", uncertain: 80, copiesWithoutPrice: 3 }} />
+        <PriceTotal total={{ amount: 1240.5, currency: "EUR", uncertain: 80, copiesWithoutPrice: 3, general: 12, copiesGeneral: 2 }} />
       </Section>
       <Section title="Rarities">
         <Chips label="Rarities">{RARITIES.map((rarity) => <RarityStamp key={rarity.label} rarity={rarity} />)}</Chips>

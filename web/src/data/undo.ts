@@ -92,8 +92,8 @@ function whereOf(client: QueryClient, changes: readonly string[]): string {
   return chosen?.owned_from === "all" || openFile(chosen?.collection, files) !== file ? ` in ${collectionName(file)}` : "";
 }
 
-/** As `sayDone`, for what is not in a collection: `send` takes it back. */
-export function sayWithUndo(client: QueryClient, text: string, refreshes: readonly QueryArea[], send: (once: Once) => Promise<unknown>): void {
+/** As `sayDone`, for what is not in a collection: `send` takes it back. With an `offer` the message stays until somebody decides. */
+export function sayWithUndo(client: QueryClient, text: string, refreshes: readonly QueryArea[], send: (once: Once) => Promise<unknown>, offer?: { label: string; run: () => void }): void {
   const once: Once = { "Idempotency-Key": newKey() }; // the same for every try
   let running = false;
   const undo = () => {
@@ -114,7 +114,7 @@ export function sayWithUndo(client: QueryClient, text: string, refreshes: readon
         void refresh(client, refreshes);
       });
   };
-  const message = say(text, { undo });
+  const message = say(text, { undo, ...(offer && { stays: true, action: offer, also: { label: "Undo", run: undo } }) });
   addUndo(undo);
 }
 
@@ -157,6 +157,17 @@ async function takeBack(id: string, headers: Once): Promise<number> {
 }
 const isOfCatalog = (id: string): boolean => /^(ca-|ce-|merge:)/.test(id);
 
+const SLOW_MS = 1000;
+/** Says what is going on if it takes a while, until the function it returns is called. */
+export function sayIfSlow(text: string): () => void {
+  let message: number | undefined;
+  const timer = setTimeout(() => { message = say(`${text} …`, { stays: true }); }, SLOW_MS);
+  return () => {
+    clearTimeout(timer);
+    if (message !== undefined) closeMessage(message);
+  };
+}
+
 const CHANGED_SINCE = "the cards were changed since. See History.";
 
 /** Undoing goes on in the order in which it was asked for: an older change may only be free after a newer one. */
@@ -175,12 +186,14 @@ function undoOnce(client: QueryClient, changes: readonly string[], text?: string
     const before = line;
     let free!: () => void;
     line = new Promise<void>((resolve) => { free = resolve; });
+    const stopSaying = sayIfSlow(`Undoing${text ? `: ${text}` : ""}`);
     try {
       await before;
       while (waiting.length > 0) if (!(await undoOne(waiting.at(-1)!))) return;
       if (kept > 0) say(`Undone, except ${counted(kept, "card")} changed since`);
       else sayUndone(text, whereOf(client, changes));
     } finally {
+      stopSaying();
       free();
       running = false;
       void refresh(client, changes.some(isOfCatalog) ? ["collections", "decks", "updates", "app"] : ["collections", "decks"]);

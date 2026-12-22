@@ -1,8 +1,9 @@
 """Collection routes (``/api/v1/collections``): collections and their cards."""
 
+import os
 from contextlib import contextmanager
 from datetime import datetime, timezone
-from typing import Any, Callable, Dict, Iterator, List, Optional
+from typing import Any, Callable, Dict, Iterator, List, Optional, Tuple
 from urllib.parse import quote
 
 from fastapi import HTTPException, Query, Response, status
@@ -43,17 +44,19 @@ from src.api.models import (
     MutationResponse,
     StorageCreateRequest,
 )
-from src.api.models_merge import MergedCollection, MergeRequest
+from src.api.models_merge import MergedCollection, MergeRequest, MergeStep
 from src.core.audit import audit
 from src.core.changelog_manager import changelog_manager
 from src.core.models import ApiCard, Collection, CollectionCard
-from src.core.persistence import RevisionError
+from src.core.persistence import RevisionError, exclusive_files
 from src.core.utils import generate_variant_id
 from src.services import collection_operations as ops
 from src.services import preferences
 from src.services import storage as storage_module
+from src.services.collection_merges import CollectionMerges
 from src.services.importers.merger import CollectionMerger
 from src.services.importers.models import MergeStorageConflictPolicy as Storages, PurchasePriceMergePolicy as Prices
+from src.services.ledger.service import ConflictError, NotFoundError
 from src.services.undo_service import log_records, storage_changes
 from src.services.ygo_api import ygo_service
 
@@ -119,26 +122,55 @@ async def merge_collections(request: MergeRequest) -> MergedCollection:
         raise ApiError(422, "Choose two different collections", "validation_failed", field="second")
     filename = _filename_for_collection_name(request.name)
 
-    def merge() -> Collection:
+    def merge() -> MergedCollection:
         manager = common.persistence_manager()
-        known = set(manager.list_collections())
-        for field, name in (("first", first), ("second", second)):
-            if name not in known:
-                raise ApiError(404, f"There is no collection {display_name_for(name)} any more", "not_found", field=field)
-        merged = CollectionMerger.merge(
-            manager.load_collection(first), manager.load_collection(second), name=display_name_for(filename),
-            storage_conflict_policy=SAME_STORAGE[request.same_storage], purchase_price_policy=SAME_COPIES[request.same_copies])
-        with audit.batch(f"Merge {display_name_for(first)} and {display_name_for(second)}"):
-            manager.create_collection(merged, filename)
-        common.send_revision(filename)
-        return merged
+        with exclusive_files(*(os.path.join(manager.data_dir, name) for name in (first, second, filename))):
+            known = set(manager.list_collections())
+            for field, name in (("first", first), ("second", second)):
+                if name not in known:
+                    raise ApiError(404, f"There is no collection {display_name_for(name)} any more", "not_found", field=field)
+            moved: Tuple[Dict[str, str], Dict[str, str]] = ({}, {})
+            merged = CollectionMerger.merge(
+                manager.load_collection(first), manager.load_collection(second), name=display_name_for(filename), moved=moved,
+                storage_conflict_policy=SAME_STORAGE[request.same_storage], purchase_price_policy=SAME_COPIES[request.same_copies])
+            with audit.batch(f"Merge {display_name_for(first)} and {display_name_for(second)}"):
+                manager.create_collection(merged, filename)
+            merge_id = CollectionMerges(manager).add(filename, {first: moved[0], second: moved[1]})
+            common.send_revision(filename)
+        return MergedCollection(file=filename, merge_id=merge_id, copies=sum(
+            entry.quantity for card in merged.cards for variant in card.variants for entry in variant.entries))
 
     try:
-        merged = await _io_bound(merge)
+        return await _io_bound(merge)
     except FileExistsError:
         raise ApiError(409, "There is a collection with this name", "conflict", field="name") from None
-    return MergedCollection(file=filename, copies=sum(entry.quantity for card in merged.cards for variant in card.variants
-                                                      for entry in variant.entries))
+
+
+async def _merge_step(do: Callable[[CollectionMerges], List[str]]) -> MergeStep:
+    try:
+        return MergeStep(files=await _io_bound(do, CollectionMerges(common.persistence_manager())))
+    except NotFoundError as exc:
+        raise ApiError(404, str(exc), "not_found") from None
+    except ConflictError as exc:
+        raise ApiError(409, str(exc), "conflict") from None
+
+
+@router.post("/collections/merges/{merge_id}/delete-sources", response_model=MergeStep, dependencies=ADMIN)
+async def delete_merged_sources(merge_id: str) -> MergeStep:
+    """Delete the two collections that were merged. Their scans and purchases follow the copies."""
+    return await _merge_step(lambda merges: merges.delete_sources(merge_id))
+
+
+@router.post("/collections/merges/{merge_id}/restore-sources", response_model=MergeStep, dependencies=ADMIN)
+async def restore_merged_sources(merge_id: str) -> MergeStep:
+    """Take back ``delete-sources``."""
+    return await _merge_step(lambda merges: merges.restore_sources(merge_id))
+
+
+@router.post("/collections/merges/{merge_id}/undo", response_model=MergeStep)
+async def undo_merge(merge_id: str) -> MergeStep:
+    """Remove the merged collection, if both old ones are there and it was not changed since."""
+    return await _merge_step(lambda merges: [merges.undo(merge_id)])
 
 
 @router.delete("/collections/{filename}", response_model=MessageResponse, dependencies=ADMIN)

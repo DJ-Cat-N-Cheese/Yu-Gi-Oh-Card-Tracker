@@ -22,7 +22,40 @@ export interface TotalValue {
   uncertain: number;
   /** Copies without any price. They are not in `amount`. */
   copiesWithoutPrice: number;
+  /** What the copies would be worth for which only the price of the card is known, not of their printing. Not in `amount`. */
+  general: number;
+  copiesGeneral: number;
 }
+
+/** Adds up what copies are worth. The only place that decides which prices count. */
+export class ValueSum {
+  private cents = 0;
+  private uncertain = 0;
+  private general = 0;
+  private copiesGeneral = 0;
+  private copiesWithoutPrice = 0;
+
+  /** `cents` is below 0 without a price. */
+  add(cents: number, state: PriceState, copies: number): void {
+    if (cents < 0) this.copiesWithoutPrice += copies;
+    else if (state === "card") {
+      // The price of the card belongs to its cheapest printing: shown, but never part of a sum.
+      this.general += cents * copies;
+      this.copiesGeneral += copies;
+    } else {
+      this.cents += cents * copies;
+      if (isUncertain(state)) this.uncertain += cents * copies;
+    }
+  }
+
+  get value(): TotalValue {
+    const { cents, uncertain, general, copiesGeneral, copiesWithoutPrice } = this;
+    return { amount: cents / 100, currency: "EUR", uncertain: uncertain / 100, copiesWithoutPrice, general: general / 100, copiesGeneral };
+  }
+}
+
+/** So little is known about these prices that a sum says how much of it they are. */
+export const isUncertain = (state: string): boolean => state === "low" || state === "offer_only";
 
 export const NO_PRICE: PriceValue = { amount: null, currency: "EUR", state: "none" };
 

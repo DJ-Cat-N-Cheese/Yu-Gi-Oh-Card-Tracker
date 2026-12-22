@@ -4,7 +4,7 @@ import { api, take } from "../api/client";
 import type { components } from "../api/schema";
 import type { Library } from "./library";
 import type { TotalValue } from "./money";
-import { isUncertain } from "./query/evaluate";
+import { ValueSum } from "./money";
 
 export type Storage = components["schemas"]["StorageWithCount"];
 
@@ -30,27 +30,26 @@ export interface Contents {
   value: TotalValue;
 }
 
-export const NO_CONTENTS: Contents = { stacks: [], copies: 0, value: { amount: 0, currency: "EUR", uncertain: 0, copiesWithoutPrice: 0 } };
+export const NO_CONTENTS: Contents = { stacks: [], copies: 0, value: new ValueSum().value };
 
 /** What is in each storage. The key null: in none. */
 export function contentsOf(library: Library): Map<string | null, Contents> {
   const { printings, stacks } = library;
   const found = new Map<string | null, Contents>();
+  const sums = new Map<Contents, ValueSum>();
   stacks.printing.forEach((printing, stack) => {
     const quantity = stacks.quantity[stack]!;
     if (quantity <= 0) return;
     const name = storageOf(library, stack);
-    const one = found.get(name) ?? { ...NO_CONTENTS, stacks: [], value: { ...NO_CONTENTS.value } };
+    const one = found.get(name) ?? { ...NO_CONTENTS, stacks: [] };
     found.set(name, one);
+    const sum = sums.get(one) ?? new ValueSum();
+    sums.set(one, sum);
     one.stacks.push(stack);
     one.copies += quantity;
-    const cents = printings.cents[printing]!;
-    if (cents < 0) one.value.copiesWithoutPrice += quantity;
-    else {
-      one.value.amount += (cents * quantity) / 100;
-      if (isUncertain(printings.priceState[printing]!)) one.value.uncertain += (cents * quantity) / 100;
-    }
+    sum.add(printings.cents[printing]!, printings.priceState[printing]!, quantity);
   });
+  for (const [one, sum] of sums) one.value = sum.value;
   for (const { stacks: some } of found.values()) some.sort((a, b) => printings.cents[stacks.printing[b]!]! - printings.cents[stacks.printing[a]!]! || a - b);
   return found;
 }

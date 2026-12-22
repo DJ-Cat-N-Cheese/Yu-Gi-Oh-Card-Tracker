@@ -343,6 +343,25 @@ test("a picture file becomes an artwork, and another kind of file is refused", a
   expect(sent).toContain('filename="Artwork.PNG"');
 });
 
+test("the card text starts in the language of the settings", async ({ page }) => {
+  await start(page);
+  await page.route("**/api/v1/settings", async (route) => {
+    const answer = await route.fetch();
+    const settings = (await answer.json()) as { app: object };
+    await route.fulfill({ response: answer, json: { ...settings, app: { ...settings.app, language: "de" } } });
+  });
+  await page.route("**/api/v1/app/manifest", async (route) => {
+    const answer = await route.fetch();
+    const manifest = (await answer.json()) as { catalog: object };
+    await route.fulfill({ response: answer, json: { ...manifest, catalog: { ...manifest.catalog, languages: ["en", "de"] } } });
+  });
+  await page.route(/\/app\/catalog\/[^/]+\/texts/, (route) => route.fulfill({ json: { text: Array.from({ length: 100 }, () => route.request().url().includes("de") ? "Ein Text" : "A text"), name: [] } }));
+  await page.goto(`/cards/${CARD}?tab=text`);
+  await expect(page.getByRole("tabpanel", { name: "Card text" })).toContainText("Ein Text");
+  await page.getByRole("radio", { name: "English" }).check();
+  await expect(page.getByRole("tabpanel", { name: "Card text" })).toContainText("A text");
+});
+
 test("back closes a window and keeps the page", async ({ page }) => {
   test.skip(!isPhone(page), "the phone's back button");
   await start(page);

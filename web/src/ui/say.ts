@@ -7,14 +7,20 @@ export interface Message {
   /** Closes sooner than usual, because nobody has to do anything about it. */
   brief: boolean;
   undo: boolean;
+  /** Stays until it is closed: something to decide, or something that is still going on. */
+  stays: boolean;
   action: { label: string; run: () => void } | undefined;
+  /** A second button. */
+  also: { label: string; run: () => void } | undefined;
 }
 
 interface Options {
   bad?: boolean;
   brief?: boolean;
   undo?: (() => void) | undefined;
+  stays?: boolean;
   action?: Message["action"];
+  also?: Message["also"];
 }
 
 const KEPT = "openyugi-messages";
@@ -24,7 +30,7 @@ function kept(): Message[] {
   try {
     const texts: unknown = JSON.parse(sessionStorage.getItem(KEPT) ?? "[]");
     sessionStorage.removeItem(KEPT);
-    return Array.isArray(texts) ? texts.map((text, at) => ({ id: at + 1, text: String(text), bad: true, brief: false, undo: false, action: undefined })) : [];
+    return Array.isArray(texts) ? texts.map((text, at) => ({ id: at + 1, text: String(text), bad: true, brief: false, undo: false, stays: false, action: undefined, also: undefined })) : [];
   } catch {
     return [];
   }
@@ -39,9 +45,9 @@ function set(next: readonly Message[]): void {
   listeners.forEach((listener) => listener());
 }
 
-export function say(text: string, { bad = false, brief = false, undo, action = undo && { label: "Undo", run: undo } }: Options = {}): number {
+export function say(text: string, { bad = false, brief = false, undo, stays = false, action = undo && { label: "Undo", run: undo }, also }: Options = {}): number {
   const id = nextId++;
-  set([...messages, { id, text, bad, brief, undo: undo !== undefined, action }]);
+  set([...messages, { id, text, bad, brief, undo: undo !== undefined, stays, action, also }]);
   return id;
 }
 
