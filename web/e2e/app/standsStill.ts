@@ -89,8 +89,14 @@ export async function whatMoves(page: Page, address: string, open?: (page: Page)
   const done = () => ((busy = Math.max(0, busy - 1)), (last = Date.now()));
   page.on("requestfinished", done);
   page.on("requestfailed", done);
+  // What the page before had asked for is broken off without a word once a new one comes; a new address alone breaks nothing off.
+  let isNew = false;
+  page.on("request", (request) => (isNew ||= request.isNavigationRequest() && request.frame() === page.mainFrame()));
+  page.on("framenavigated", (frame) => {
+    if (isNew && frame === page.mainFrame()) [busy, isNew] = [0, false];
+  });
   const quiet = async () => {
-    const until = Date.now() + 5000;
+    const until = Date.now() + 3500; // less than a page waits for an answer (useArrived): after that it may move
     // One request may stay open: the stream of events.
     while (Date.now() < until && (Date.now() - last < 350 || busy > waiting.length + 1)) await page.waitForTimeout(50);
   };

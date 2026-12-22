@@ -311,8 +311,9 @@ test("an empty place closes soon although the mouse moves on it, and a press whi
   await expect(tiles).toHaveCount(6);
   const [x, y] = await middle(tiles.first().locator(".art"));
   await page.mouse.move(x, y);
-  // The first press is a real one; what comes after it is measured in the page, where the test itself costs no time.
-  const seen = page.evaluate(([left, top]) => new Promise<{ open: number; gliding: number; moved: number }>((resolve) => {
+  // The first press is a real one; what comes after it is measured in the page, where the test itself costs no time. The page
+  // must be watching before that press: on a busy machine the press can be faster.
+  const seen = await page.evaluateHandle(([left, top]) => ({ result: new Promise<{ open: number; gliding: number; moved: number }>((resolve) => {
     // oxlint-disable-next-line unicorn/consistent-function-scoping -- it runs in the page
     const gap = () => document.querySelector(".kept-place");
     let opened = 0;
@@ -334,9 +335,9 @@ test("an empty place closes soon although the mouse moves on it, and a press whi
         });
       }
     }).observe(document.querySelector("main")!, { childList: true, subtree: true });
-  }), [x, y] as const);
+  }) }), [x, y] as const);
   await page.mouse.click(x, y, { button: "right" });
-  const { open, gliding, moved } = await seen;
+  const { open, gliding, moved } = await seen.evaluate(({ result }) => result);
   expect(moved).toBeGreaterThan(3);
   expect(open).toBeLessThan(1000); // about 300 ms; before, it stayed as long as the mouse moved
   expect(gliding).toBe(5);
@@ -350,31 +351,35 @@ test("an empty place closes soon although the mouse moves on it, and a press whi
 
 /**
  * In the page, where the test itself costs no time: presses at this point so long after the empty place has closed. `mac`:
- * the menu event comes while the button is still down. Says when the last press really came.
+ * the menu event comes while the button is still down. Wait for it before the press that empties the place: otherwise that
+ * can be faster, and the page looks for a place that is there already. The function it gives says when the last press really came.
  */
-const pressAfterClosing = (page: Page, x: number, y: number, times: number[], mac = false) => page.evaluate(([left, top, waits, isMac]) => new Promise<number>((resolve) => {
-  let isOpen = false;
-  new MutationObserver((_, observer) => {
-    if (document.querySelector(".kept-place")) isOpen = true;
-    else if (isOpen) {
-      observer.disconnect();
-      const since = performance.now();
-      const at = { clientX: left, clientY: top, bubbles: true, cancelable: true, composed: true, button: 2 };
-      const send = (event: MouseEvent) => document.elementFromPoint(left, top)!.dispatchEvent(event);
-      const up = () => send(new PointerEvent("pointerup", { ...at, pointerType: "mouse" }));
-      for (const wait of waits) {
-        setTimeout(() => {
-          const late = performance.now() - since;
-          send(new PointerEvent("pointerdown", { ...at, buttons: 2, pointerType: "mouse" }));
-          if (!isMac) up();
-          send(new MouseEvent("contextmenu", at));
-          if (isMac) setTimeout(up, 80);
-          if (wait === waits.at(-1)) resolve(late);
-        }, wait);
+async function pressAfterClosing(page: Page, x: number, y: number, times: number[], mac = false): Promise<() => Promise<number>> {
+  const watching = await page.evaluateHandle(([left, top, waits, isMac]) => ({ last: new Promise<number>((resolve) => {
+    let isOpen = false;
+    new MutationObserver((_, observer) => {
+      if (document.querySelector(".kept-place")) isOpen = true;
+      else if (isOpen) {
+        observer.disconnect();
+        const since = performance.now();
+        const at = { clientX: left, clientY: top, bubbles: true, cancelable: true, composed: true, button: 2 };
+        const send = (event: MouseEvent) => document.elementFromPoint(left, top)!.dispatchEvent(event);
+        const up = () => send(new PointerEvent("pointerup", { ...at, pointerType: "mouse" }));
+        for (const wait of waits) {
+          setTimeout(() => {
+            const late = performance.now() - since;
+            send(new PointerEvent("pointerdown", { ...at, buttons: 2, pointerType: "mouse" }));
+            if (!isMac) up();
+            send(new MouseEvent("contextmenu", at));
+            if (isMac) setTimeout(up, 80);
+            if (wait === waits.at(-1)) resolve(late);
+          }, wait);
+        }
       }
-    }
-  }).observe(document.querySelector("main")!, { childList: true, subtree: true });
-}), [x, y, times, mac] as const);
+    }).observe(document.querySelector("main")!, { childList: true, subtree: true });
+  }) }), [x, y, times, mac] as const);
+  return () => watching.evaluate(({ last }) => last);
+}
 const stackOf = async (tile: Locator) => (await tile.locator("[data-stack]").or(tile.and(tile.page().locator("[data-stack]"))).first().getAttribute("data-stack"))!;
 
 test("whoever aims at the neighbour while it glides away takes that one, and not the card after it", async ({ page }) => {
@@ -390,10 +395,10 @@ test("whoever aims at the neighbour while it glides away takes that one, and not
     const first = await middle(tiles.first().locator(".art"));
     const next = await middle(tiles.nth(1).locator(".art"));
     await page.mouse.move(...first);
-    const pressed = pressAfterClosing(page, ...next, [late]);
+    const pressed = await pressAfterClosing(page, ...next, [late]);
     await page.mouse.click(...first, { button: "right" });
     await page.mouse.move(...next);
-    test.skip((await pressed) > 390, "this machine is too busy");
+    test.skip((await pressed()) > 390, "this machine is too busy");
     left -= 2;
     await expect(tiles).toHaveCount(left);
     await closed(page);
@@ -401,6 +406,49 @@ test("whoever aims at the neighbour while it glides away takes that one, and not
     await expect(page.locator(`[data-stack="${after}"]`)).not.toHaveCount(0);
   }
   await expect.poll(() => count(page, file, ": Staples")).toBe(2);
+});
+
+test("on a busy computer the glide stops half way: a press then still means the card that was there before", async ({ page }) => {
+  test.skip(!isWide(page), "a mouse");
+  const copies = await demoCopies(page, 6);
+  const file = await stored(page, "Busy", [{ name: "Staples", type: "Box" }], copies.map((copy) => ({ copy, storage: "Staples" })));
+  await openSignedIn(page, "/storage/Staples");
+  const tiles = page.locator(".wall:not(.wall--measure) .tile");
+  await expect(tiles).toHaveCount(6);
+  const [meant, after] = [await stackOf(tiles.nth(1)), await stackOf(tiles.nth(2))];
+  const first = await middle(tiles.first().locator(".art"));
+  const next = await middle(tiles.nth(1).locator(".art"));
+  const watching = await page.evaluateHandle(([left, top, stack]) => ({ pressed: new Promise<boolean>((resolve) => {
+    let isOpen = false;
+    const at = { clientX: left, clientY: top, bubbles: true, cancelable: true, composed: true, button: 2 };
+    const send = (event: MouseEvent) => document.elementFromPoint(left, top)!.dispatchEvent(event);
+    const press = () => {
+      const glide = document.getAnimations().find((one) => one instanceof Animation && (one.effect as KeyframeEffect).target?.matches(".tile"));
+      if (!glide) return resolve(false); // it was over before the next card came under the mouse
+      const under = document.elementFromPoint(left, top)?.closest(".tile");
+      if (!under || under.matches(`[data-stack="${stack}"]`) || under.querySelector(`[data-stack="${stack}"]`)) return void requestAnimationFrame(press);
+      for (const until = performance.now() + 450; performance.now() < until;); // the cards stand still half way
+      send(new PointerEvent("pointerdown", { ...at, buttons: 2, pointerType: "mouse" }));
+      send(new PointerEvent("pointerup", { ...at, pointerType: "mouse" }));
+      send(new MouseEvent("contextmenu", at));
+      resolve(true);
+    };
+    new MutationObserver((_, observer) => {
+      if (document.querySelector(".kept-place")) isOpen = true;
+      else if (isOpen) {
+        observer.disconnect();
+        requestAnimationFrame(press);
+      }
+    }).observe(document.querySelector("main")!, { childList: true, subtree: true });
+  }) }), [...next, meant] as const);
+  await page.mouse.move(...first);
+  await page.mouse.click(...first, { button: "right" });
+  await page.mouse.move(...next);
+  test.skip(!(await watching.evaluate(({ pressed }) => pressed)), "this machine is too busy to see the glide");
+  await expect(tiles).toHaveCount(4);
+  await expect(page.locator(`[data-stack="${meant}"]`)).toHaveCount(0);
+  await expect(page.locator(`[data-stack="${after}"]`)).not.toHaveCount(0);
+  await expect.poll(() => count(page, file, ": Staples")).toBe(4);
 });
 
 test("on a Mac, where the menu event comes before the button is up, the place of a card that glided away closes too", async ({ page }) => {
@@ -412,10 +460,10 @@ test("on a Mac, where the menu event comes before the button is up, the place of
   await expect(tiles).toHaveCount(5);
   const first = await middle(tiles.first().locator(".art"));
   const next = await middle(tiles.nth(1).locator(".art"));
-  const pressed = pressAfterClosing(page, ...next, [150], true);
+  const pressed = await pressAfterClosing(page, ...next, [150], true);
   await page.mouse.click(...first, { button: "right" });
   await page.mouse.move(...next);
-  await pressed; // from here on the mouse does not move
+  await pressed(); // from here on the mouse does not move
   await expect(tiles).toHaveCount(3);
   await expect(page.locator(".kept-place")).toHaveCount(0, { timeout: 1500 });
   await expect.poll(() => count(page, file, ": Staples")).toBe(3);
@@ -430,10 +478,10 @@ test("fast presses on a card that glides away take copies of it only", async ({ 
   await expect(tiles).toHaveCount(5);
   const next = await middle(tiles.nth(1).locator(".art"));
   await goTo(page, tiles.first().locator(".art"));
-  const pressed = pressAfterClosing(page, ...next, [150, 270, 390]);
+  const pressed = await pressAfterClosing(page, ...next, [150, 270, 390]);
   await presses(page, 4, 100, "right"); // the first card is gone then
   await page.mouse.move(...next);
-  test.skip((await pressed) > 450, "this machine is too busy");
+  test.skip((await pressed()) > 450, "this machine is too busy");
   await page.waitForTimeout(700);
   await expect(tiles).toHaveCount(4);
   await expect.poll(() => count(page, file, "Staples - x1")).toBe(1);
@@ -447,18 +495,23 @@ test("one press after another on different cards: each takes the card that was a
   await openSignedIn(page, "/storage/Staples");
   await expect(page.locator(".wall:not(.wall--measure) .tile")).toHaveCount(12);
   // Somebody looks at a card, and presses there 150 ms later. The places close and the cards glide in between.
-  const { aimed, all } = await page.evaluate(async () => {
+  const { aimed, all, isFast } = await page.evaluate(async () => {
     // oxlint-disable-next-line unicorn/consistent-function-scoping -- it runs in the page
     const wait = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
     // oxlint-disable-next-line unicorn/consistent-function-scoping -- it runs in the page
     const cards = () => [...document.querySelectorAll<HTMLElement>(".wall:not(.wall--measure) [data-stack]")];
     const whole = cards().map(({ dataset }) => dataset.stack!);
     const chosen: string[] = [];
+    let inTime = true;
     for (const pause of [150, 200, 250, 150, 200, 250]) {
       const card = cards()[2]!;
       const { x, y, width, height } = card.getBoundingClientRect();
       chosen.push(card.dataset.stack!);
+      // Much later, or if the card was moving when it was looked at, this place may rightly mean the next one.
+      const looked = performance.now();
+      if (document.getAnimations().some((one) => one instanceof Animation && (one.effect as KeyframeEffect).target?.matches(".tile"))) inTime = false;
       await wait(150);
+      if (performance.now() - looked > 190) inTime = false;
       const at = { clientX: x + width / 2, clientY: y + height / 2, bubbles: true, cancelable: true, composed: true, button: 2 };
       const target = document.elementFromPoint(at.clientX, at.clientY)!;
       target.dispatchEvent(new PointerEvent("pointermove", { ...at, button: -1, pointerType: "mouse" }));
@@ -467,8 +520,9 @@ test("one press after another on different cards: each takes the card that was a
       target.dispatchEvent(new MouseEvent("contextmenu", at));
       await wait(pause);
     }
-    return { aimed: chosen, all: whole };
+    return { aimed: chosen, all: whole, isFast: inTime };
   });
+  test.skip(!isFast, "this machine is too busy");
   expect(new Set(aimed).size).toBe(6);
   await closed(page);
   const left = await page.locator(".wall:not(.wall--measure) [data-stack]").evaluateAll((cards) => cards.map((card) => (card as HTMLElement).dataset.stack!));
