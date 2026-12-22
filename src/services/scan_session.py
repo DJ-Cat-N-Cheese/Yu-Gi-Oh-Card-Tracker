@@ -724,7 +724,10 @@ class ScanSession:
             self._state = new
             self._mine.step_id = draft.step_id or getattr(self._mine, "step_id", None)
             if old.taken_over != new.taken_over:
-                self._write_marks(new)  # if this fails, it is written at the next start
+                try:
+                    self._write_marks(new)
+                except OSError as error:  # the session is saved and holds them too; the next start writes them
+                    logger.warning("The list of cards taken over from the older pages was not written (%s)", type(error).__name__)
             if by_person and summary:
                 audit.record("scan_session", "session", undo or "change", summary=summary, source="scan",
                              before={i: self._short(old.items.get(i)) for i in ids[:50]}, after={i: self._short(new.items.get(i)) for i in ids[:50]},
