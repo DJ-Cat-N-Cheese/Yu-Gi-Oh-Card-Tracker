@@ -7,15 +7,13 @@ import { Button, IconButton } from "../../ui/Button";
 import { Icon } from "../../ui/Icon";
 import { Thumb } from "../../ui/Row";
 import type { Rotation } from "./capture";
-import { GUIDE, HEIGHT, type Outline } from "./follow";
+import { GUIDE, type Outline } from "./follow";
 import { onPlane, placeInView, type Plane } from "./frames";
 import { SOUND } from "./icons";
 import { ItemPrinting, ItemProduct, Place } from "./ItemRow";
 import { NotFromHere } from "./ProductPanel";
 import { cameraPossible, type Camera } from "../../ui/useCamera";
 import type { Scanner } from "./useScanner";
-
-const GUIDE_MIDDLE = (GUIDE[0][1] + GUIDE[2][1]) / 2 / HEIGHT;
 
 interface CameraViewProps {
   scanner: Scanner;
@@ -31,8 +29,9 @@ interface CameraViewProps {
 export function CameraView({ scanner, video, library, rotation, sound, onSound, onSettings }: CameraViewProps) {
   const { camera, line, latest, plane, recording, sharing } = scanner;
   const on = camera.status !== "off";
+  const isTall = plane ? plane.height > plane.width : rotation % 180 !== 0;
   return (
-    <section className="scan-view" aria-label="Camera">
+    <section className={isTall ? "scan-view scan-view--tall" : "scan-view"} aria-label="Camera">
       <PictureOnPlane plane={plane} rotation={rotation} video={video}>{plane && <Frame scanner={scanner} plane={plane} />}</PictureOnPlane>
       {!on && <StartView scanner={scanner} />}
       {on && (
@@ -110,7 +109,7 @@ function BlockedHelp() {
   return <p className="scan-help">Allow the camera for this address in the browser: the sign beside the address, then “Camera”. On a phone also in its settings, under the browser.</p>;
 }
 
-/** Fills the view with the picture, upright, with the place of the card in the middle. */
+/** The whole picture, upright: nothing of it is cut off. */
 function PictureOnPlane({ plane, rotation, video, children }: { plane: Plane | undefined; rotation: Rotation; video: CameraViewProps["video"]; children: ReactNode }) {
   const view = useRef<HTMLDivElement>(null);
   const [size, setSize] = useState({ width: 0, height: 0 });
@@ -120,7 +119,7 @@ function PictureOnPlane({ plane, rotation, video, children }: { plane: Plane | u
     observer.observe(element);
     return () => observer.disconnect();
   }, []);
-  const place = plane && placeInView(plane, size.width, size.height, GUIDE_MIDDLE);
+  const place = plane && placeInView(plane, size.width, size.height);
   const [width, height] = plane && place ? [plane.width * place.scale, plane.height * place.scale] : [size.width, size.height];
   const sideways = rotation % 180 !== 0;
   return (
