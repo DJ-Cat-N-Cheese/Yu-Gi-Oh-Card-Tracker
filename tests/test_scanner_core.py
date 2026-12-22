@@ -1203,7 +1203,10 @@ def test_a_card_seen_long_ago_is_still_known_and_can_still_be_answered(tmp_path)
     assert put(records[1], "99").repeats == first[0].id
 
 
-def test_another_printing_put_on_a_finished_card_unnoticed_becomes_an_item_of_its_own(table):
+def test_another_printing_put_on_a_finished_card_unnoticed_becomes_an_item_of_its_own(table, monkeypatch):
+    import src.services.scanner.core.session as session_module
+
+    monkeypatch.setattr(session_module.portrait, "take", lambda image, m, i, capture, *_: SimpleNamespace(name=capture))
     session, reader, cards = table
     first = items(lay_a(session, reader, cards, A, "1"))[-1]
     picture = session.picture(first.id)

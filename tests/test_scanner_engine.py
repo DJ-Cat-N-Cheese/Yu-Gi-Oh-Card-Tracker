@@ -230,20 +230,24 @@ def gone(number):
     return True
 
 
-@pytest.mark.parametrize("end", ["stop", "stuck", "kill"])
+@pytest.mark.parametrize("end", ["stop", "engine stuck", "server ends"])
 def test_the_text_helper_ends_with_its_engine(engine, tmp_path, end):
-    scanner = engine(reading, timeout=1.)
+    scanner = engine(reading, timeout=1. if end == "engine stuck" else 30.)
     scanner.GRACE = .5
     scanner.add_frame(PICTURE, FrameMeta("a"))
     helper, = helpers(tmp_path)
     assert alive(helper)
     if end == "stop":
         scanner.stop()
-    elif end == "stuck":
-        assert scanner.add_frame(PICTURE, FrameMeta("stuck"))[0].reason == "not_read"
     else:
-        os.kill(helper, signal.SIGSTOP)                 # hangs so hard that it does not even see its input close
-        scanner._process.terminate()                    # what happens when the server ends
+        (tmp_path / "hang").touch()                     # it does not even notice that nobody listens any more
+        child = scanner._process
+        stuck = threading.Thread(target=scanner.add_frame, args=(PICTURE, FrameMeta("stuck")))
+        stuck.start()
+        if end == "server ends":
+            time.sleep(.5)
+            child.terminate()
+        stuck.join(30.)
     assert gone(helper)
 
 

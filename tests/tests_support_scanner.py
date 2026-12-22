@@ -120,7 +120,8 @@ class ReadingSession(CrashingSession):
         self.forgotten = []
 
     def add_frame(self, image, meta):
-        if meta.capture_id.startswith("stuck"):
+        if meta.capture_id == "stuck":                  # the helper works on a picture for ever, and nobody waits
+            os.write(self.reader._process.stdin.fileno(), b"x\n")
             time.sleep(60)
         try:
             self.reader.read(image)
