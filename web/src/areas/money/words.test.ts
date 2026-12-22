@@ -1,7 +1,7 @@
 import { expect, test } from "vitest";
 
 import type { components } from "../../api/schema";
-import { besides, costsOf, dayIn, detailOf, extrasOf, figureOf, figuresOf, lineWords, periodWords, putInByMonth, signed, sum, textOf, timeIn, titleOf, valueByDay, yearPeriod } from "./words";
+import { besides, costsOf, dayIn, detailOf, extrasOf, figureOf, figuresOf, lineWords, periodWords, platformName, putInByMonth, signed, sum, textOf, timeIn, titleOf, valueByDay, yearPeriod } from "./words";
 
 type Entry = components["schemas"]["EntryRow"];
 const card = { kind: "card", key: "1001/v1-0", game: "yugioh", label: "Azure Dragon 1 DS10-EN001", facets: { language: "DE" }, info: { set_code: "DS10-EN001", rarity: "Rare" } };
@@ -115,4 +115,8 @@ test("the difference in one collection names what makes it another one than wort
 
 test("the time in an address is put the right way round", () => {
   expect(timeIn("2026-12-31", "2026-01-01")).toEqual({ from: "2026-01-01", to: "2026-12-31" });
+});
+
+test("a platform has one name, however it was written", () => {
+  expect(["cardmarket", "card-market", "Card Market", "EBAY", "corner_shop", ""].map(platformName)).toEqual(["Cardmarket", "Cardmarket", "Cardmarket", "eBay", "Corner shop", ""]);
 });
