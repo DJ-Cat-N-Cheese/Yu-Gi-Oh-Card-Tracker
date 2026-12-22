@@ -68,7 +68,7 @@ export function Component() {
   const choices = usePreferences()?.cards;
   const remember = useRememberChoice();
   const overview = useQuery(overviewQuery).data;
-  const { module: more, failed } = windows.useLater(window_ !== undefined);
+  const { module: more, failed } = windows.useWindows(window_ !== undefined);
   const asList = choices?.look === "list";
   const [factsInList, setFactsInList] = useChoice("cards.facts_list", useMedia("(min-width: 1400px)")); // where they have a column
   const [factsOnTiles, setFactsOnTiles] = useChoice("cards.facts_tiles", false);

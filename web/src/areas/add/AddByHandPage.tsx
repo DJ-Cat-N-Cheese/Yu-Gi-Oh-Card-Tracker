@@ -66,7 +66,7 @@ export function Component() {
   const beside = useMedia("(min-width: 1100px)");
   const phone = useMedia("(max-width: 699px)");
   const undo = useUndoEntry();
-  const { module: more, failed } = windows.useLater(window_ !== undefined && window_ !== "added");
+  const { module: more, failed } = windows.useWindows(window_ !== undefined && window_ !== "added");
   const standsFor = useMemo(() => library && onePerPrinting(library, copies.language), [library, copies.language]);
   const result = useMemo(() => library && standsFor && oncePerPrinting(evaluate(library, { filter, sort, view: "printings", serverHits }), standsFor), [library, standsFor, filter, sort, serverHits]);
   const rows = result?.totals.rows ?? 0;
@@ -151,7 +151,7 @@ export function Component() {
           )}
           {rows > 0
             ? (
-              <RightClick run={rightClick} whatIs={printingOf}><LargePicture>
+              <RightClick run={rightClick}><LargePicture>
                 <VirtualWall
                   id="add"
                   label="Printings"

@@ -15,7 +15,7 @@ const WORDS = { all: "All collections", none: "No collection" };
 export function CollectionChooser({ path }: { path: string }) {
   const { file, files, from, choose, countFrom } = useOpenCollection();
   const [task, setTask] = useState<CollectionTask>();
-  const { module: parts, failed } = windows.useLater(task !== undefined);
+  const { module: parts, failed } = windows.useWindows(task !== undefined);
   if (file === undefined || !files) return null;
   const close = () => setTask(undefined);
   // The page of one set counts like the list of sets.

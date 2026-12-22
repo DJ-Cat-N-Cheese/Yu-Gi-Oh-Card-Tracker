@@ -19,12 +19,12 @@ import { Button, ButtonLink } from "../../ui/Button";
 import { Icon } from "../../ui/Icon";
 import { Bone, Loading } from "../../ui/Loading";
 import { loadLater } from "../../ui/loadLater";
+import { KeptList } from "../../ui/keptPlaces";
 import { MenuButton, type MenuEntry } from "../../ui/Menu";
 import { Note } from "../../ui/Note";
 import { Empty, Page } from "../../ui/Page";
 import { Price } from "../../ui/Price";
 import { RarityStamp } from "../../ui/Rarity";
-import { List } from "../../ui/Row";
 import { Tabs } from "../../ui/Tabs";
 import { useAddressTab } from "../../ui/useAddressTab";
 import { CardTextTab } from "./CardTextTab";
@@ -202,9 +202,13 @@ function CardView({ library, card, file, isOld, problem }: { library: Library; c
                   </p>
                 )}
                 {copyRows.length === 0 || !file ? <p>You have no copy of this card{file && files.length > 1 && " here"}.</p> : (
-                <List label="My copies">
-                  {copyRows.map(({ row, gone }) => (
-                    <CopyRow
+                <KeptList
+                  label="My copies"
+                  count={copyRows.length}
+                  keyAt={(index) => copyRows[index]!.row.key}
+                  render={(index) => {
+                    const { row, gone } = copyRows[index]!;
+                    return <CopyRow
                       key={row.key}
                       library={row.library}
                       stack={row.stack}
@@ -214,9 +218,9 @@ function CardView({ library, card, file, isOld, problem }: { library: Library; c
                       scans={pictures && scansOfStack(row.library, file, pictures.scans, row.stack)}
                       onOpen={() => !gone && show(library.stacks.printing[row.stack]!, row.stack)}
                       onEdit={() => library.collection && !gone && setOpen({ is: "edit", copy: keyOf(library.collection, row.stack) })}
-                    />
-                  ))}
-                </List>
+                    />;
+                  }}
+                />
                 )}
               </div>
             ),
@@ -249,7 +253,7 @@ interface WindowsProps {
 }
 
 function Windows({ library, card, file, printing, image, deleted, open, onClose }: WindowsProps) {
-  const { module: windows, failed } = later.useLater(open !== undefined);
+  const { module: windows, failed } = later.useWindows(open !== undefined);
   if (!windows) {
     return failed && open ? (
       <Note kind="bad" action={<Button small onClick={reloadPage}>Reload the page</Button>}>This window could not be loaded.</Note>

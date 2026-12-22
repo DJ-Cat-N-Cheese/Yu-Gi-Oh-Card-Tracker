@@ -53,6 +53,7 @@ test("search, order and limits stand in the address", async ({ page }) => {
   await form.getByRole("button", { name: "Show sets" }).click();
   await expect(form).toContainText("This is before the first day");
   await form.getByLabel("Released until").fill("31.12.2021");
+  await expect(page.locator(".toast")).toHaveCount(0, { timeout: 2000 }); // the day is right now
   await expectAccessible(page, "[role=dialog]");
   await form.getByRole("button", { name: "Show sets" }).click();
   await expect(tiles(page)).toHaveCount(2);

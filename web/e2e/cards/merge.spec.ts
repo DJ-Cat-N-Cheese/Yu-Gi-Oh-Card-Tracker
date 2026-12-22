@@ -22,9 +22,11 @@ test("two collections become a new one, on a slow line too; Undo takes it away a
   const { first, second, together } = await start(page);
   const merge = page.getByRole("button", { name: "Merge", exact: true });
   await merge.click();
-  await expect(page.getByLabel("Second collection")).toHaveAttribute("aria-invalid", "true");
+  await expect(page.getByLabel("Second collection", { exact: true })).toHaveAttribute("aria-invalid", "true");
+  await expect(toast(page, "Second collection")).toBeVisible();
   await page.mouse.move(5, 5); // a message under the pointer stays open
-  await page.getByLabel("Second collection").selectOption(second);
+  await page.getByLabel("Second collection", { exact: true }).selectOption(second);
+  await expect(toast(page, "Second collection")).toBeHidden({ timeout: 2000 }); // it is no longer missing
   await expect(page.getByText("In both: Box")).toBeVisible();
   await expect(page.getByText("4 copies together")).toBeVisible();
   await field(page).fill(together);
@@ -52,7 +54,7 @@ test("two collections become a new one, on a slow line too; Undo takes it away a
 
 test("Undo does not take away what another device has changed since", async ({ page }) => {
   const { second, together } = await start(page);
-  await page.getByLabel("Second collection").selectOption(second);
+  await page.getByLabel("Second collection", { exact: true }).selectOption(second);
   await field(page).fill(together);
   await page.getByRole("button", { name: "Merge", exact: true }).click();
   await expect(toast(page, "made")).toBeVisible();
@@ -64,7 +66,7 @@ test("Undo does not take away what another device has changed since", async ({ p
 
 test("the two old ones can be deleted from the message, and come back", async ({ page }) => {
   const { first, second, together } = await start(page);
-  await page.getByLabel("Second collection").selectOption(second);
+  await page.getByLabel("Second collection", { exact: true }).selectOption(second);
   await field(page).fill(together);
   await page.getByRole("button", { name: "Merge", exact: true }).click();
   await expect(toast(page, "are still there and count as well")).toBeVisible();
@@ -93,7 +95,7 @@ test("the two old ones can be deleted from the message, and come back", async ({
 
 test("Merge after a lost answer finds out what became of the first", async ({ page }) => {
   const { second, together } = await start(page);
-  await page.getByLabel("Second collection").selectOption(second);
+  await page.getByLabel("Second collection", { exact: true }).selectOption(second);
   await field(page).fill(together);
   let sent = 0;
   await page.route("**/api/v1/collections/merge", async (route) => {
@@ -125,11 +127,11 @@ test("the menu of the collection leads to merging", async ({ page }) => {
 
 test("a name that another device took meanwhile is said at the field, and nothing is lost", async ({ page }) => {
   const { second, together } = await start(page);
-  await page.getByLabel("Second collection").selectOption(second);
+  await page.getByLabel("Second collection", { exact: true }).selectOption(second);
   await field(page).fill(together);
   await page.route("**/api/v1/collections/merge", (route) => route.fulfill({ status: 409, json: { detail: "There is a collection with this name", code: "conflict", field: "name" } }));
   await page.getByRole("button", { name: "Merge", exact: true }).click();
   await expect(page.getByText("There is a collection with this name").first()).toBeVisible();
   await expect(field(page)).toHaveValue(together);
-  await expect(page.getByLabel("Second collection")).toHaveValue(second);
+  await expect(page.getByLabel("Second collection", { exact: true })).toHaveValue(second);
 });

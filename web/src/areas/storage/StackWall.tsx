@@ -7,7 +7,7 @@ import { useDrag } from "../../ui/dnd/Places";
 import { VirtualWall } from "../../ui/Virtual";
 
 /** Every kind of copy as a picture of its own. `lifts`: it can be dragged to a section. `goTo`: the first one that a link led to. */
-export function StackWall({ id, library, result, parts, lifts, goTo }: { id: string; library: Library; result: Result; parts: (row: number) => RowParts; lifts: boolean; goTo: number | undefined }) {
+export function StackWall({ id, library, result, parts, keyAt, lifts, goTo }: { id: string; library: Library; result: Result; parts: (row: number) => RowParts; keyAt: (row: number) => string; lifts: boolean; goTo: number | undefined }) {
   const { printings, rarities } = library;
   return (
     <VirtualWall
@@ -15,6 +15,7 @@ export function StackWall({ id, library, result, parts, lifts, goTo }: { id: str
       label="Copies"
       count={result.totals.rows}
       goTo={goTo}
+      keyAt={keyAt}
       render={(row) => {
         const printing = result.printing[row]!;
         const { key, name, to, picture, stacks, select, nearMint, showPrices, isHere = false } = parts(row);
