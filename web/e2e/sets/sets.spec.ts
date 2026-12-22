@@ -145,7 +145,7 @@ const task = async (page: Page, entry: string) => {
   await page.getByRole("menuitem", { name: entry }).click();
   return page.locator(".dialog");
 };
-const undoLast = (page: Page) => page.locator(".toast").getByRole("button", { name: "Undo" }).first().click();
+const undoOf = (page: Page, text: string) => page.locator(".toast").filter({ hasText: text }).getByRole("button", { name: "Undo" }).click();
 
 test("name, day and picture of a set are corrected on its page, and each step goes back", async ({ page }) => {
   const { other } = await start(page);
@@ -166,7 +166,7 @@ test("name, day and picture of a set are corrected on its page, and each step go
   await window.getByRole("button", { name: "Save" }).click();
   await expect(heading("Harbor Lights")).toBeAttached();
   await expect(page.locator(".sets-line")).toContainText("9 March 2002");
-  await undoLast(page);
+  await undoOf(page, "Harbor Lights saved");
   await expect(heading(nameOf(other))).toBeAttached();
   await expect(page.locator(".sets-line > span").last()).toHaveText(day);
 
@@ -180,10 +180,11 @@ test("name, day and picture of a set are corrected on its page, and each step go
   });
   await window.locator("input[type=file]").setInputFiles({ name: "set.png", mimeType: "image/png", buffer: Buffer.from(picture, "base64") });
   await window.getByRole("button", { name: "Save" }).click();
-  await expect(cover.locator("img")).toHaveAttribute("src", /^\/media\/own-sets\/[0-9a-f]{24}\.jpg$/);
-  await expect.poll(() => cover.locator("img").evaluate((image) => (image as HTMLImageElement).naturalHeight)).toBe(400);
+  const shown = cover.locator("img").first(); // without a picture there are several, of its cards
+  await expect(shown).toHaveAttribute("src", /^\/media\/own-sets\/[0-9a-f]{24}\.jpg$/);
+  await expect.poll(() => shown.evaluate((image) => (image as HTMLImageElement).naturalHeight)).toBe(400);
   await expectNoSidewaysScroll(page);
-  await undoLast(page);
+  await undoOf(page, `${nameOf(other)} has a new picture`);
   await expect(page.locator(`.sets-hero img[src*="own-sets"]`)).toHaveCount(0);
 });
 
