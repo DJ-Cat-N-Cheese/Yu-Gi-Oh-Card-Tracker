@@ -25,6 +25,7 @@ from src.api.routes_session import public_router as public_session_router
 from src.api.routes_session import router as session_router
 from src.core.audit import audit
 from src.core.persistence import persistence
+from src.services import collection_autosave
 from src.services.async_utils import io_bound
 from src.services.auth_middleware import AuthenticationMiddleware
 from src.services.scan_timestamp_migration import migrate_all
@@ -43,12 +44,12 @@ API_ROUTERS = (area_router, auth_router, backup_router, public_session_router, s
 DATA_FOLDERS = ("data/images", "data/img", "data/sets", "data/flags", "data/collections/storage")
 
 
-async def _start(name: str, step: Callable[[], Awaitable[Any]]) -> None:
-    """One failing start step is logged and does not keep the collection from opening."""
+async def _step(name: str, step: Callable[[], Awaitable[Any]]) -> None:
+    """One step of the start or the stop. If it fails, that is logged and the next one still runs."""
     try:
         await step()
     except Exception:
-        logger.exception("Start step failed: %s", name)
+        logger.exception("Step failed: %s", name)
 
 
 def _migrate_scanner_timestamps() -> None:
@@ -61,15 +62,18 @@ async def lifespan(_app: FastAPI) -> AsyncIterator[None]:
     for folder in DATA_FOLDERS:
         os.makedirs(folder, exist_ok=True)
     # Write history entries that were spooled because a previous write failed, and keep retrying.
-    await _start("history recovery", lambda: io_bound(audit.recover))
-    await _start("scanner timestamps", lambda: io_bound(_migrate_scanner_timestamps))
-    await _start("history retry worker", lambda: io_bound(audit.start_retry_worker))
+    await _step("history recovery", lambda: io_bound(audit.recover))
+    await _step("scanner timestamps", lambda: io_bound(_migrate_scanner_timestamps))
+    await _step("history retry worker", lambda: io_bound(audit.start_retry_worker))
     # Move catalog edits made before the overlay existed into it (retries while offline).
-    await _start("catalog overlay migration", ygo_service.start_overlay_migration)
+    await _step("catalog overlay migration", ygo_service.start_overlay_migration)
     try:
         yield
     finally:
-        await io_bound(audit.stop_retry_worker)
+        # Every request has ended (src/web/shutdown.py). First the edits still waiting for their
+        # delayed save, then the history worker, so that it writes their entries too.
+        await _step("saving waiting edits", collection_autosave.flush_all)
+        await _step("history retry worker", lambda: io_bound(audit.stop_retry_worker))
 
 
 def openapi_document() -> Dict[str, Any]:

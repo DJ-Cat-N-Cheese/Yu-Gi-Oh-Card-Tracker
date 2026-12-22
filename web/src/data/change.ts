@@ -6,7 +6,7 @@ import { ApiError, ConnectionError, messageOf } from "../api/errors";
 /** The first part of every query key. A change names the ones it touches; see docs/Architecture.md. */
 export type QueryArea = "app" | "collections" | "decks" | "purchases" | "sealed" | "scan" | "review" | "imports" | "jobs" | "keys" | "settings" | "updates" | "images" | "preferences";
 
-/** Add to the call of a change: `api.POST("/api/v1/...", { body, headers: once })`. */
+/** Add to the call of a change: `{ body, headers: once }`. */
 export type Once = {
   "Idempotency-Key": string;
 };
@@ -57,13 +57,13 @@ interface Options<Input, Output> {
 /**
  * The one way to change something on the server:
  *
- *     const add = useChange({
- *       send: (body: CardAdd, once) => take(api.POST("/api/v1/...", { body, headers: once })),
+ *     const create = useChange({
+ *       send: (body: { name: string }, once) => take(api.POST("/api/v1/collections", { body, headers: once })),
  *       refreshes: ["collections"],
- *       onSaved: () => say("Card added"),
+ *       onSaved: () => say("Collection created"),
  *     });
- *     <NotSavedNote change={add} />
- *     <Button look="main" busy={add.busy} onClick={() => add.run(card)}>Add</Button>
+ *     <NotSavedNote change={create} />
+ *     <Button look="main" busy={create.busy} onClick={() => create.run({ name })}>Create</Button>
  *
  * One change at a time: while one is running, `run` does nothing, however fast somebody presses Enter. After a lost
  * connection, the same input is sent with the same key, so the server does it once.

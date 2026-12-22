@@ -19,6 +19,7 @@ from dataclasses import dataclass, field
 from typing import Any, Dict, List, Optional, Tuple
 
 from src.core.models import Collection, CollectionEntry
+from src.core.stack_cost import set_price, take_copies
 from src.services.cardmarket_parser import CardmarketParser, OrderMeta, parse_order_meta
 from src.services.importers.models import ResolvedImportItem
 from src.services.purchases_service import (
@@ -180,7 +181,9 @@ def apply_backfill(collection: Collection, items: List[ResolvedImportItem], orde
                 continue
             new_price, new_date = _backfill_values(entry, item, order_date, overwrite)
             if (new_price, new_date) != (entry.purchase_price, entry.purchase_date):
-                entry.purchase_price, entry.purchase_date = new_price, new_date
+                if new_price != entry.purchase_price:
+                    set_price(entry, new_price)
+                entry.purchase_date = new_date
                 changed += 1
     return changed
 
@@ -204,7 +207,7 @@ def remove_order_cards(collection: Collection, order: PurchaseOrder, collection_
             if remaining <= 0:
                 break
             take = min(entry.quantity, remaining)
-            entry.quantity -= take
+            take_copies(entry, take, item.unit_price)  # their cost leaves with them
             remaining -= take
             removed += take
         variant.entries = [e for e in variant.entries if e.quantity > 0]

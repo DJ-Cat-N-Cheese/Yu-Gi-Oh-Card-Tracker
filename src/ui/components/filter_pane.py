@@ -3,11 +3,14 @@ from typing import Callable, Dict, Any, List
 from src.core.constants import CARD_CONDITIONS, RARITY_RANKING
 
 class FilterPane:
-    def __init__(self, state: Dict[str, Any], on_change: Callable, on_reset: Callable, show_set_selector: bool = True):
+    def __init__(self, state: Dict[str, Any], on_change: Callable, on_reset: Callable, show_set_selector: bool = True,
+                 show_owned_filters: bool = True):
         self.state = state
         self.on_change = on_change
         self.on_reset = on_reset
         self.show_set_selector = show_set_selector
+        # Condition, storage, owned quantity and language only make sense for owned copies.
+        self.show_owned_filters = show_owned_filters
         self.filter_inputs = {}
 
     def build(self):
@@ -72,25 +75,27 @@ class FilterPane:
             self.setup_range_filter('DEF', 'filter_def_min', 'filter_def_max', 0, 5000, 50, 'def')
 
             ui.separator()
-            ui.label('Ownership & Price').classes('text-h6')
+            ui.label('Ownership & Price' if self.show_owned_filters else 'Price').classes('text-h6')
 
-            # Condition (Moved here)
-            ui.select(CARD_CONDITIONS, label='Condition', multiple=True, clearable=True,
-                      on_change=self.on_change).bind_value(self.state, 'filter_condition').classes('w-full').props('use-chips')
+            if self.show_owned_filters:
+                # Condition (Moved here)
+                ui.select(CARD_CONDITIONS, label='Condition', multiple=True, clearable=True,
+                          on_change=self.on_change).bind_value(self.state, 'filter_condition').classes('w-full').props('use-chips')
 
-            # Storage
-            self.storage_selector = ui.select(
-                self.state.get('available_storage', []),
-                label='Storage Location', multiple=True, clearable=True,
-                on_change=self.on_change
-            ).bind_value(self.state, 'filter_storage').classes('w-full').props('use-chips')
+                # Storage
+                self.storage_selector = ui.select(
+                    self.state.get('available_storage', []),
+                    label='Storage Location', multiple=True, clearable=True,
+                    on_change=self.on_change
+                ).bind_value(self.state, 'filter_storage').classes('w-full').props('use-chips')
 
-            self.setup_range_filter('Ownership Quantity Range', 'filter_ownership_min', 'filter_ownership_max', 0, self.state.get('max_owned_quantity', 100), 1, 'ownership')
+                self.setup_range_filter('Ownership Quantity Range', 'filter_ownership_min', 'filter_ownership_max', 0, self.state.get('max_owned_quantity', 100), 1, 'ownership')
             self.setup_range_filter('Price Range ($)', 'filter_price_min', 'filter_price_max', 0, 1000, 1, 'price')
 
-            # Owned Language
-            ui.select(['EN', 'DE', 'FR', 'IT', 'PT'], label='Owned Language', clearable=True,
-                      on_change=self.on_change).bind_value(self.state, 'filter_owned_lang').classes('w-full')
+            if self.show_owned_filters:
+                # Owned Language
+                ui.select(['EN', 'DE', 'FR', 'IT', 'PT'], label='Owned Language', clearable=True,
+                          on_change=self.on_change).bind_value(self.state, 'filter_owned_lang').classes('w-full')
 
         with ui.column().classes('p-4 border-t border-gray-700 bg-gray-900 w-full'):
              with ui.button('Reset All Filters', on_click=self.on_reset).classes('w-full').props('color=red-9 outline'):

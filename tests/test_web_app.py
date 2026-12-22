@@ -84,7 +84,7 @@ def test_a_failing_start_step_does_not_keep_the_server_down(monkeypatch, tmp_pat
     monkeypatch.setattr(web_app.ygo_service, "start_overlay_migration", overlay)
     with TestClient(web_app.create_app()) as client:
         assert client.get("/api/v1/session").status_code == 200
-    assert "Start step failed: history recovery" in caplog.text
+    assert "Step failed: history recovery" in caplog.text
 
 
 def test_options_come_from_the_command_line_then_the_environment(monkeypatch):

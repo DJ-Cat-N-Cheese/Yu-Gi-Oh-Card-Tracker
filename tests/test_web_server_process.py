@@ -128,6 +128,17 @@ def test_a_long_change_is_finished_before_the_server_stops(process):
     assert "cut off" not in process.log()
 
 
+def test_an_edit_waiting_for_its_save_is_written_at_the_end(process):
+    """Also if the request that makes the edit is still running when the server is told to stop."""
+    thread, answer = _in_background(process.connect(), "POST", "/test/edit?seconds=2")
+    time.sleep(0.5)
+    process.server.send_signal(signal.SIGTERM)
+    thread.join()
+    assert answer["status"] == 200 and not (process.folder / "edit.txt").exists()
+    process.server.wait(timeout=20)
+    assert (process.folder / "edit.txt").read_text() == "edited"
+
+
 def test_idle_and_live_connections_do_not_hold_up_the_server(process):
     from websockets.sync.client import connect
 

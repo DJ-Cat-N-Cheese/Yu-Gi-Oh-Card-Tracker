@@ -250,6 +250,7 @@ class ImportRecord(BaseModel):
     first_edition: bool = False
     storage_location: Optional[str] = None
     purchase_price: Optional[float] = None
+    priced_quantity: Optional[int] = None  # copies the price covers; None: all
     market_value: Optional[float] = None
     purchase_date: Optional[str] = None
     comment: Optional[str] = None
@@ -283,6 +284,7 @@ class ResolvedImportItem(BaseModel):
     first_edition: bool = False
     storage_location: Optional[str] = None
     purchase_price: Optional[float] = None
+    priced_quantity: Optional[int] = None  # copies the price covers; None: all
     market_value: Optional[float] = None
     purchase_date: Optional[str] = None
     source_line: str = ""

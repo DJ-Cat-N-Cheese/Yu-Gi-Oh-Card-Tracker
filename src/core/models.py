@@ -11,7 +11,10 @@ class CollectionEntry(BaseModel):
     quantity: int = 1
     storage_location: Optional[str] = Field(None, description="e.g., Box A, Row 2")
     storage_position: Optional[str] = Field(None, description="Optional slot or divider, e.g., P3-S5 or Div: Handtraps")
-    purchase_price: Optional[float] = 0.0
+    # Average price of the priced copies; None (or an older file's 0.0) = unknown, not free.
+    purchase_price: Optional[float] = None
+    # How many copies purchase_price covers; None = all of them (src/core/stack_cost.py).
+    priced_quantity: Optional[int] = Field(None, ge=0, description="Copies covered by purchase_price; null = all")
     market_value: Optional[float] = 0.0
     purchase_date: Optional[str] = None
     scanned_at: Optional[str] = Field(None, description="When the scanner last added this entry (ISO timestamp)")
@@ -62,6 +65,16 @@ class Collection(BaseModel):
     @property
     def total_cards(self) -> int:
         return sum(c.total_quantity for c in self.cards)
+
+    def working_copy(self) -> "Collection":
+        """An independent copy that still knows which file and state it came from."""
+        copy = Collection(**self.model_dump())
+        copy.adopt_base(self)
+        return copy
+
+    def adopt_base(self, other: "Collection") -> None:
+        """Treat ``other``'s file state as the one this collection is based on."""
+        self._base_snapshot, self._base_path = other._base_snapshot, other._base_path
 
 class Deck(BaseModel):
     name: str = "New Deck"

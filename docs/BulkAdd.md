@@ -22,7 +22,8 @@ The screen is split into two halves:
    - **"Add All"**: Adds all currently filtered cards from the Library to the Collection.
 
 ## 3. Editing in Bulk
-- **Update**: Select cards in the Right Pane (using filters), check the properties you want to change (Lang, Cond, 1st) in the header, and click **Update**. This applies the new default settings to all visible collection entries.
+- **Update**: Select cards in the Right Pane (using filters), check the properties you want to change (Lang, Cond, 1st) in the header, and click **Update**. This applies the new default settings to all visible collection entries. A stack keeps its price, dates and value; its slot too, unless it goes to another storage.
+- **All buttons**: "Add All", "Update" and "Remove All" act on exactly the cards the filters show at the moment you click. Every filter in the pane counts, and a warning appears if no filter is active.
 - **Remove**: Right-click a card in the Right Pane to remove it, or drag it back to the Left Pane.
 
 ## 4. Structure Decks

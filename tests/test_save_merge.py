@@ -189,8 +189,8 @@ def test_renamed_or_deleted_collection_is_not_recreated(env):
         pm.save_collection(page, "main.json")
     assert info.value.gone
     assert pm.list_collections() == ["binder.json"]
-    # Saving a loaded copy under another name is a plain write (save as).
-    pm.save_collection(pm.load_collection("binder.json"), "copy.json")
+    # Saving a loaded copy under another name must be asked for (save as).
+    pm.save_collection(pm.load_collection("binder.json"), "copy.json", save_as=True)
     assert sorted(pm.list_collections()) == ["binder.json", "copy.json"]
 
 
@@ -219,7 +219,7 @@ def test_ui_move_does_not_bring_back_copies_removed_elsewhere(env):
     CollectionEditor.move_card(page, CARD, "LOB-001", "Ultra Rare", "EN", "Near Mint", False, "Box C", "Box A")
     with pytest.raises(SaveConflictError) as info:
         pm.save_collection(page, "main.json")
-    assert "removed elsewhere" in str(info.value)
+    assert "both sides moved, edited or removed copies" in str(info.value)
     assert _qty(pm.load_collection("main.json")) == {}
 
 

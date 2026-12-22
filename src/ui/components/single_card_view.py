@@ -1,6 +1,7 @@
 from nicegui import background_tasks, ui, run
 from src.core.models import ApiCardSet
 from src.services.ygo_api import ApiCard, ygo_service
+from src.services.collection_editor import CollectionEditor
 from src.services.image_manager import image_manager
 from src.services import image_sync
 from src.services.pricing_service import pricing_service
@@ -119,6 +120,20 @@ class SingleCardView:
         if countries:
             tasks = [image_manager.ensure_flag_image(c) for c in countries]
             await asyncio.gather(*tasks)
+
+    @staticmethod
+    def _only_storage(collection, card_id, variant_id, language, condition, first_edition, storage_options=None):
+        """The storage that holds every owned copy of this row, to preselect it; ``None``
+        if there is none or more than one."""
+        if collection is None or not variant_id:
+            return None
+        places = {entry.storage_location for entry in CollectionEditor.stacks_in(
+            collection, card_id, variant_id, language, condition, first_edition)}
+        if len(places) != 1:
+            return None
+        place = places.pop()
+        known = storage_options if storage_options is not None else {s.name for s in collection.storage_definitions}
+        return place if place in known else None
 
     def _render_inventory_management(
         self,
@@ -638,7 +653,9 @@ class SingleCardView:
                 'condition': condition,
                 'first_edition': first_edition,
                 'set_base_code': initial_base_code,
-                'image_id': image_id
+                'image_id': image_id,
+                'storage_location': self._only_storage(current_collection, card.id, variant_id, language,
+                                                       condition, first_edition, storage_options),
             }
 
             def get_ownership_text(set_base_code, rarity, image_id, language, condition, first_edition):

@@ -2676,11 +2676,13 @@ export interface components {
              * @description Optional slot or divider, e.g., P3-S5 or Div: Handtraps
              */
             storage_position?: string | null;
+            /** Purchase Price */
+            purchase_price?: number | null;
             /**
-             * Purchase Price
-             * @default 0
+             * Priced Quantity
+             * @description Copies covered by purchase_price; null = all
              */
-            purchase_price: number | null;
+            priced_quantity?: number | null;
             /**
              * Market Value
              * @default 0
@@ -6007,7 +6009,10 @@ export interface operations {
     list_collections_api_v1_collections_get: {
         parameters: {
             query?: never;
-            header?: never;
+            header?: {
+                /** @description `ETag` of the collection you last saw. A change is refused with 412 if the collection was changed since. */
+                "if-match"?: string | null;
+            };
             path?: never;
             cookie?: never;
         };
@@ -6045,7 +6050,10 @@ export interface operations {
     create_collection_api_v1_collections_post: {
         parameters: {
             query?: never;
-            header?: never;
+            header?: {
+                /** @description `ETag` of the collection you last saw. A change is refused with 412 if the collection was changed since. */
+                "if-match"?: string | null;
+            };
             path?: never;
             cookie?: never;
         };
@@ -6087,7 +6095,10 @@ export interface operations {
     get_collection_api_v1_collections__filename__get: {
         parameters: {
             query?: never;
-            header?: never;
+            header?: {
+                /** @description `ETag` of the collection you last saw. A change is refused with 412 if the collection was changed since. */
+                "if-match"?: string | null;
+            };
             path: {
                 filename: string;
             };
@@ -6127,7 +6138,10 @@ export interface operations {
     delete_collection_api_v1_collections__filename__delete: {
         parameters: {
             query?: never;
-            header?: never;
+            header?: {
+                /** @description `ETag` of the collection you last saw. A change is refused with 412 if the collection was changed since. */
+                "if-match"?: string | null;
+            };
             path: {
                 filename: string;
             };
@@ -6167,7 +6181,10 @@ export interface operations {
     update_collection_details_api_v1_collections__filename__patch: {
         parameters: {
             query?: never;
-            header?: never;
+            header?: {
+                /** @description `ETag` of the collection you last saw. A change is refused with 412 if the collection was changed since. */
+                "if-match"?: string | null;
+            };
             path: {
                 filename: string;
             };
@@ -6215,7 +6232,10 @@ export interface operations {
                 name?: string | null;
                 archetype?: string | null;
             };
-            header?: never;
+            header?: {
+                /** @description `ETag` of the collection you last saw. A change is refused with 412 if the collection was changed since. */
+                "if-match"?: string | null;
+            };
             path: {
                 filename: string;
             };
@@ -6255,7 +6275,10 @@ export interface operations {
     add_collection_card_api_v1_collections__filename__cards_post: {
         parameters: {
             query?: never;
-            header?: never;
+            header?: {
+                /** @description `ETag` of the collection you last saw. A change is refused with 412 if the collection was changed since. */
+                "if-match"?: string | null;
+            };
             path: {
                 filename: string;
             };
@@ -6299,7 +6322,10 @@ export interface operations {
     get_collection_card_api_v1_collections__filename__cards__card_id__get: {
         parameters: {
             query?: never;
-            header?: never;
+            header?: {
+                /** @description `ETag` of the collection you last saw. A change is refused with 412 if the collection was changed since. */
+                "if-match"?: string | null;
+            };
             path: {
                 filename: string;
                 card_id: number;
@@ -6348,7 +6374,10 @@ export interface operations {
                 first_edition?: boolean | null;
                 storage_location?: string | null;
             };
-            header?: never;
+            header?: {
+                /** @description `ETag` of the collection you last saw. A change is refused with 412 if the collection was changed since. */
+                "if-match"?: string | null;
+            };
             path: {
                 filename: string;
                 card_id: number;
@@ -6389,7 +6418,10 @@ export interface operations {
     set_collection_card_quantity_api_v1_collections__filename__cards__card_id__patch: {
         parameters: {
             query?: never;
-            header?: never;
+            header?: {
+                /** @description `ETag` of the collection you last saw. A change is refused with 412 if the collection was changed since. */
+                "if-match"?: string | null;
+            };
             path: {
                 filename: string;
                 card_id: number;
@@ -6436,7 +6468,10 @@ export interface operations {
             query?: {
                 limit?: number | null;
             };
-            header?: never;
+            header?: {
+                /** @description `ETag` of the collection you last saw. A change is refused with 412 if the collection was changed since. */
+                "if-match"?: string | null;
+            };
             path: {
                 filename: string;
             };
@@ -6478,7 +6513,10 @@ export interface operations {
     rename_collection_api_v1_collections__filename__rename_post: {
         parameters: {
             query?: never;
-            header?: never;
+            header?: {
+                /** @description `ETag` of the collection you last saw. A change is refused with 412 if the collection was changed since. */
+                "if-match"?: string | null;
+            };
             path: {
                 filename: string;
             };
@@ -6524,7 +6562,10 @@ export interface operations {
             query?: {
                 download?: boolean;
             };
-            header?: never;
+            header?: {
+                /** @description `ETag` of the collection you last saw. A change is refused with 412 if the collection was changed since. */
+                "if-match"?: string | null;
+            };
             path: {
                 filename: string;
             };
@@ -6564,7 +6605,10 @@ export interface operations {
     edit_collection_entry_api_v1_collections__filename__entries_patch: {
         parameters: {
             query?: never;
-            header?: never;
+            header?: {
+                /** @description `ETag` of the collection you last saw. A change is refused with 412 if the collection was changed since. */
+                "if-match"?: string | null;
+            };
             path: {
                 filename: string;
             };
@@ -6608,7 +6652,10 @@ export interface operations {
     move_collection_entry_api_v1_collections__filename__entries_move_post: {
         parameters: {
             query?: never;
-            header?: never;
+            header?: {
+                /** @description `ETag` of the collection you last saw. A change is refused with 412 if the collection was changed since. */
+                "if-match"?: string | null;
+            };
             path: {
                 filename: string;
             };
@@ -6652,7 +6699,10 @@ export interface operations {
     batch_collection_operations_api_v1_collections__filename__batch_post: {
         parameters: {
             query?: never;
-            header?: never;
+            header?: {
+                /** @description `ETag` of the collection you last saw. A change is refused with 412 if the collection was changed since. */
+                "if-match"?: string | null;
+            };
             path: {
                 filename: string;
             };
@@ -8792,7 +8842,10 @@ export interface operations {
     list_storage_api_v1_collections__filename__storage_get: {
         parameters: {
             query?: never;
-            header?: never;
+            header?: {
+                /** @description `ETag` of the collection you last saw. A change is refused with 412 if the collection was changed since. */
+                "if-match"?: string | null;
+            };
             path: {
                 filename: string;
             };
@@ -8832,7 +8885,10 @@ export interface operations {
     create_storage_api_v1_collections__filename__storage_post: {
         parameters: {
             query?: never;
-            header?: never;
+            header?: {
+                /** @description `ETag` of the collection you last saw. A change is refused with 412 if the collection was changed since. */
+                "if-match"?: string | null;
+            };
             path: {
                 filename: string;
             };
@@ -8876,7 +8932,10 @@ export interface operations {
     get_storage_api_v1_collections__filename__storage__name__get: {
         parameters: {
             query?: never;
-            header?: never;
+            header?: {
+                /** @description `ETag` of the collection you last saw. A change is refused with 412 if the collection was changed since. */
+                "if-match"?: string | null;
+            };
             path: {
                 filename: string;
                 name: string;
@@ -8920,7 +8979,10 @@ export interface operations {
                 /** @description Move its cards to this storage instead of unassigning them */
                 remap_to?: string | null;
             };
-            header?: never;
+            header?: {
+                /** @description `ETag` of the collection you last saw. A change is refused with 412 if the collection was changed since. */
+                "if-match"?: string | null;
+            };
             path: {
                 filename: string;
                 name: string;
@@ -8961,7 +9023,10 @@ export interface operations {
     update_storage_api_v1_collections__filename__storage__name__patch: {
         parameters: {
             query?: never;
-            header?: never;
+            header?: {
+                /** @description `ETag` of the collection you last saw. A change is refused with 412 if the collection was changed since. */
+                "if-match"?: string | null;
+            };
             path: {
                 filename: string;
                 name: string;
@@ -9006,7 +9071,10 @@ export interface operations {
     get_storage_image_api_v1_collections__filename__storage__name__image_get: {
         parameters: {
             query?: never;
-            header?: never;
+            header?: {
+                /** @description `ETag` of the collection you last saw. A change is refused with 412 if the collection was changed since. */
+                "if-match"?: string | null;
+            };
             path: {
                 filename: string;
                 name: string;
@@ -9045,7 +9113,10 @@ export interface operations {
     upload_storage_image_api_v1_collections__filename__storage__name__image_post: {
         parameters: {
             query?: never;
-            header?: never;
+            header?: {
+                /** @description `ETag` of the collection you last saw. A change is refused with 412 if the collection was changed since. */
+                "if-match"?: string | null;
+            };
             path: {
                 filename: string;
                 name: string;

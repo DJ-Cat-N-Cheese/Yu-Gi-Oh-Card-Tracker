@@ -1,30 +1,84 @@
 from nicegui import ui, run
 from src.core.audit import audited
-from src.core.persistence import persistence, sanitize_collection_filename
+from src.core.persistence import persistence
 from src.ui.save_conflict import save_collection_from_ui, error_text
+from src.ui.collection_saving import CollectionSaving
 from src.services.pending_changelog import PendingChangelog
-from src.core.save_merge import SaveConflictError
-from src.services.undo_service import as_logged_change, revert_quantity
 from src.core.changelog_manager import changelog_manager
 from src.core.config import config_manager
 from src.services.ygo_api import ygo_service, ApiCard
 from src.services.image_manager import image_manager
-from src.services.collection_editor import CollectionEditor
-from src.core.utils import generate_variant_id, normalize_set_code, extract_language_code, transform_set_code, LANGUAGE_COUNTRY_MAP
+from src.services.collection_editor import CollectionEditor, EditError
+from src.core.utils import normalize_set_code, extract_language_code, transform_set_code, LANGUAGE_COUNTRY_MAP
 from src.core.constants import CARD_CONDITIONS, CONDITION_ABBREVIATIONS
 from src.ui.components.filter_pane import FilterPane
 from src.ui.components.single_card_view import SingleCardView
 from src.ui.components.structure_deck_dialog import StructureDeckDialog
 from src.ui.theme import page_header
+from src.ui.collection import get_display_price_for_variant
 from src.core.models import ApiCardSet, Collection
 from dataclasses import dataclass
 from typing import Iterable, Iterator, List, Optional, Any, Dict, Tuple
-import copy
 import logging
 import asyncio
 import re
 
 logger = logging.getLogger(__name__)
+
+# Filter values that let every card through, for both panes. The upper end of a
+# range means "and more": 5000 ATK/DEF, a price of 1000 and 100 copies.
+NO_FILTERS = {
+    'filter_set': '', 'filter_rarity': '', 'filter_attr': '',
+    'filter_card_type': ['Monster', 'Spell', 'Trap'],
+    'filter_monster_race': '', 'filter_st_race': '', 'filter_archetype': '',
+    'filter_monster_category': [], 'filter_level': None,
+    'filter_atk_min': 0, 'filter_atk_max': 5000,
+    'filter_def_min': 0, 'filter_def_max': 5000,
+    'filter_price_min': 0.0, 'filter_price_max': 1000.0,
+    'filter_ownership_min': 0, 'filter_ownership_max': 100,
+    'filter_condition': [], 'filter_owned_lang': '', 'filter_storage': [],
+}
+# About owned copies: the library pane neither offers nor applies these.
+OWNED_FILTERS = ('filter_ownership_min', 'filter_ownership_max', 'filter_condition', 'filter_owned_lang',
+                 'filter_storage')
+
+
+def _no_filters() -> Dict[str, Any]:
+    return {key: list(value) if isinstance(value, list) else value for key, value in NO_FILTERS.items()}
+
+
+def _is_filtered(state: Dict[str, Any], search_key: str, ignore: Iterable[str] = ()) -> bool:
+    """Whether the filters of a pane hide anything, by the same values the pane applies."""
+    if (state[search_key] or '').strip():
+        return True
+    for key, neutral in NO_FILTERS.items():
+        value = state[key]
+        if key in ignore:
+            continue
+        if key == 'filter_level':
+            active = value is not None
+        elif key == 'filter_card_type':
+            active = bool(value) and not set(neutral) <= set(value)
+        elif key.endswith('_min'):
+            active = (value or 0) > neutral
+        elif key.endswith('_max'):
+            active = value is not None and value < neutral
+        else:
+            active = bool(value)
+        if active:
+            return True
+    return False
+
+
+def _in_range(value: Optional[float], low: Optional[float], high: Optional[float], limit: float) -> bool:
+    """``low <= value <= high``; ``high`` at the end of the scale means no upper limit.
+    A card without the value (a spell's ATK) only passes if no limit is set."""
+    low = low or 0
+    high = limit if high is None else high
+    if low <= 0 and high >= limit:
+        return True
+    return value is not None and value >= low and (high >= limit or value <= high)
+
 
 def get_grouping_key_parts(set_code: str):
     """
@@ -99,6 +153,8 @@ class BulkCollectionEntry:
     variant_id: str
     storage_location: Optional[str] = None
     price: float = 0.0
+    storage_position: Optional[str] = None
+    market_price: float = 0.0  # what the price filter compares, as on the Collection page
 
 def _resolve_set_name(api_card: ApiCard, target_set_code: str) -> str:
     if not api_card or not api_card.card_sets:
@@ -117,9 +173,12 @@ def _resolve_set_name(api_card: ApiCard, target_set_code: str) -> str:
 
     return "Unknown Set"
 
-def _build_collection_entries(col: Collection, api_card_map: Dict[int, ApiCard]) -> List[BulkCollectionEntry]:
+def _build_collection_entries(col: Collection, api_card_map: Dict[int, ApiCard],
+                              card_id: Optional[int] = None) -> List[BulkCollectionEntry]:
+    """One row per stack; ``card_id``: only the rows of that card."""
     entries = []
     for card in col.cards:
+        if card_id is not None and card.card_id != card_id: continue
         api_card = api_card_map.get(card.card_id)
         if not api_card: continue
 
@@ -133,11 +192,15 @@ def _build_collection_entries(col: Collection, api_card_map: Dict[int, ApiCard])
                         break
 
             set_name = _resolve_set_name(api_card, variant.set_code)
+            market_price = get_display_price_for_variant(
+                api_card, variant.variant_id, variant.set_code, variant.rarity, variant.image_id)
 
             for entry in variant.entries:
-                # Include storage_location in ID to distinguish stacks
+                # Include storage and position in ID to distinguish stacks
                 loc_str = str(entry.storage_location) if entry.storage_location else "None"
                 unique_id = f"{variant.variant_id}_{entry.language}_{entry.condition}_{entry.first_edition}_{loc_str}"
+                if entry.storage_position:
+                    unique_id += f"_{entry.storage_position}"
                 entries.append(BulkCollectionEntry(
                     id=unique_id,
                     api_card=api_card,
@@ -152,11 +215,13 @@ def _build_collection_entries(col: Collection, api_card_map: Dict[int, ApiCard])
                     image_id=img_id,
                     variant_id=variant.variant_id,
                     storage_location=entry.storage_location,
-                    price=0.0
+                    storage_position=entry.storage_position,
+                    price=0.0,
+                    market_price=market_price or 0.0,
                 ))
     return entries
 
-class BulkAddPage:
+class BulkAddPage(CollectionSaving):
     def __init__(self):
         # Global Metadata (shared)
         self.metadata = {
@@ -193,21 +258,7 @@ class BulkAddPage:
             'library_sort_desc': False,
 
             # Library Filters (FilterPane keys)
-            'filter_set': '',
-            'filter_rarity': '',
-            'filter_attr': '',
-            'filter_card_type': ['Monster', 'Spell', 'Trap'],
-            'filter_monster_race': '',
-            'filter_st_race': '',
-            'filter_archetype': '',
-            'filter_monster_category': [],
-            'filter_level': None,
-            'filter_atk_min': 0, 'filter_atk_max': 5000,
-            'filter_def_min': 0, 'filter_def_max': 5000,
-            'filter_price_min': 0.0, 'filter_price_max': 1000.0,
-            'filter_ownership_min': 0, 'filter_ownership_max': 100,
-            'filter_condition': [], 'filter_owned_lang': '',
-            'filter_storage': [],
+            **_no_filters(),
 
             # Linking metadata to state for FilterPane
             **self.metadata
@@ -225,21 +276,8 @@ class BulkAddPage:
             'sort_desc': True,
 
             # Filters (standard keys for FilterPane)
-            'filter_set': '',
-            'filter_rarity': '',
-            'filter_attr': '',
-            'filter_card_type': ['Monster', 'Spell', 'Trap'],
-            'filter_monster_race': '',
-            'filter_st_race': '',
-            'filter_archetype': '',
-            'filter_monster_category': [],
-            'filter_level': None,
-            'filter_atk_min': 0, 'filter_atk_max': 5000,
-            'filter_def_min': 0, 'filter_def_max': 5000,
-            'filter_price_min': 0.0, 'filter_price_max': 1000.0,
-            'filter_ownership_min': 0, 'filter_ownership_max': 100,
-            'filter_condition': [], 'filter_owned_lang': '',
-            'filter_storage': [], 'available_storage': [],
+            **_no_filters(),
+            'available_storage': [],
 
              # Metadata linking
             **self.metadata
@@ -285,68 +323,27 @@ class BulkAddPage:
         self.col_state['sort_by'] = ui_state.get('bulk_collection_sort_by', self.col_state['sort_by'])
         self.col_state['sort_desc'] = ui_state.get('bulk_collection_sort_desc', self.col_state['sort_desc'])
 
-        self.save_task = None
         self.undoing = False
         # Undo entries are written only after the change is saved (#600).
         self.pending_log = PendingChangelog(changelog_manager)
 
-    async def _perform_save(self):
-        try:
-            if self.current_collection_obj and self.state['selected_collection']:
-                 await save_collection_from_ui(self.current_collection_obj, self.state['selected_collection'], self.pending_log)
-                 logger.info(f"Debounced save complete for {self.state['selected_collection']}")
-        except Exception as e:
-            logger.error(f"Error in debounced save: {e}")
-            ui.notify(f"Save Failed: {error_text(e)}", type='negative')
-        finally:
-            self.save_task = None
+    # What CollectionSaving needs to know about this page
+    def _selected_file(self): return self.state['selected_collection']
+    def _select_file(self, filename): self.state['selected_collection'] = filename
+    def _get_collection(self): return self.current_collection_obj
+    def _set_collection(self, collection): self.current_collection_obj = collection
+
+    async def _write_collection(self, collection, filename):
+        await save_collection_from_ui(collection, filename, self.pending_log)
 
     def _schedule_save(self):
-        if self.save_task:
-            self.save_task.cancel()
-
-        try:
-            client = ui.context.client
-        except RuntimeError:
-            client = None
-
-        async def delayed_save():
-            try:
-                await asyncio.sleep(2.0) # 2 seconds debounce
-                if client is not None:  # keep the page so a conflict dialog can be shown
-                    with client:
-                        await self._perform_save()
-                else:
-                    await self._perform_save()
-            except asyncio.CancelledError:
-                pass
-
-        self.save_task = asyncio.create_task(delayed_save())
+        current = self.editing()
+        if current:
+            self.schedule_collection_save(*current)
 
     async def reset_library_filters(self):
         # Reset State
-        s = self.state
-        s['library_search_text'] = ''
-        s['filter_set'] = ''
-        s['filter_rarity'] = ''
-        s['filter_attr'] = ''
-        s['filter_card_type'] = ['Monster', 'Spell', 'Trap']
-        s['filter_monster_race'] = ''
-        s['filter_st_race'] = ''
-        s['filter_archetype'] = ''
-        s['filter_monster_category'] = []
-        s['filter_level'] = None
-        s['filter_atk_min'] = 0
-        s['filter_atk_max'] = 5000
-        s['filter_def_min'] = 0
-        s['filter_def_max'] = 5000
-        s['filter_price_min'] = 0.0
-        s['filter_price_max'] = 1000.0
-        s['filter_ownership_min'] = 0
-        s['filter_ownership_max'] = 100
-        s['filter_condition'] = []
-        s['filter_owned_lang'] = ''
-        s['filter_storage'] = []
+        self.state.update(_no_filters(), library_search_text='')
 
         # Reset UI
         if self.library_filter_pane:
@@ -364,27 +361,7 @@ class BulkAddPage:
 
     async def reset_collection_filters(self):
         # Reset State
-        s = self.col_state
-        s['search_text'] = ''
-        s['filter_set'] = ''
-        s['filter_rarity'] = ''
-        s['filter_attr'] = ''
-        s['filter_card_type'] = ['Monster', 'Spell', 'Trap']
-        s['filter_monster_race'] = ''
-        s['filter_st_race'] = ''
-        s['filter_archetype'] = ''
-        s['filter_monster_category'] = []
-        s['filter_level'] = None
-        s['filter_atk_min'] = 0
-        s['filter_atk_max'] = 5000
-        s['filter_def_min'] = 0
-        s['filter_def_max'] = 5000
-        s['filter_price_min'] = 0.0
-        s['filter_price_max'] = 1000.0
-        s['filter_ownership_min'] = 0
-        s['filter_ownership_max'] = 100
-        s['filter_condition'] = []
-        s['filter_owned_lang'] = ''
+        self.col_state.update(_no_filters(), search_text='')
 
         # Reset UI
         if self.collection_filter_pane:
@@ -393,303 +370,75 @@ class BulkAddPage:
         # Apply
         await self.apply_collection_filters()
 
-    async def _update_collection(self, api_card, set_code, rarity, lang, qty, cond, first, img_id, mode='ADD', variant_id=None, save=True, storage_location=None):
-        if not self.current_collection_obj or not self.state['selected_collection']:
-            return False
+    async def _edit_card(self, api_card, set_code, rarity, image_id, change, description) -> bool:
+        """Run ``change(collection)`` for one card, log it for Undo and schedule the save.
 
+        Stays with the collection that is open now, also if another one is
+        selected while this waits. ``False`` if nothing was changed.
+        """
+        current = self.editing()
+        if not current:
+            return False
+        col, filename = current
         try:
             # Ensure variant exists in global DB (using app language)
             await ygo_service.ensure_card_variant(
                 card_id=api_card.id,
                 set_code=set_code,
                 set_rarity=rarity,
-                image_id=img_id,
+                image_id=image_id,
                 language=config_manager.get_language().lower()
             )
-
-            modified = CollectionEditor.apply_change(
-                collection=self.current_collection_obj,
-                api_card=api_card,
-                set_code=set_code,
-                rarity=rarity,
-                language=lang,
-                quantity=qty,
-                condition=cond,
-                first_edition=first,
-                image_id=img_id,
-                variant_id=variant_id,
-                mode=mode,
-                storage_location=storage_location
-            )
-
-            if modified:
-                # Update View Model directly
-                await self._update_view_model(api_card, set_code, rarity, lang, qty, cond, first, img_id, variant_id, mode, storage_location)
-
-                if save:
-                    self._schedule_save()
-                return True
-            return False
+            if not self.record(col, filename, [api_card.id], lambda: change(col), description):
+                ui.notify('Nothing changed: these copies are no longer in the collection.', type='warning')
+                return False
+            self.schedule_collection_save(col, filename)
+            if self.current_collection_obj is col:
+                await self._show_card_changes(col, api_card)
+            return True
+        except EditError as e:
+            ui.notify(str(e), type='warning')
         except Exception as e:
             logger.error(f"Error updating collection: {e}")
-            ui.notify(f"Error: {e}", type='negative')
-            return False
+            ui.notify(f"Error: {error_text(e)}", type='negative')
+        return False
 
-    async def _update_view_model(self, api_card, set_code, rarity, lang, qty, cond, first, img_id, variant_id, mode, storage_location=None):
-        # We need to replicate the ID logic
-        if not variant_id:
-            variant_id = generate_variant_id(api_card.id, set_code, rarity, img_id)
-
-        loc_str = str(storage_location) if storage_location else "None"
-        unique_id = f"{variant_id}_{lang}_{cond}_{first}_{loc_str}"
-
-        cards = self.col_state['collection_cards']
-
-        target_index = -1
-        for i, entry in enumerate(cards):
-            if entry.id == unique_id:
-                target_index = i
-                break
-
-        if target_index != -1:
-            entry = cards[target_index]
-            if mode == 'SET':
-                entry.quantity = qty
-            else:
-                entry.quantity += qty
-
-            if entry.quantity <= 0:
-                cards.pop(target_index)
-        else:
-            if mode == 'SET' and qty > 0:
-                new_qty = qty
-            elif mode == 'ADD' and qty > 0:
-                new_qty = qty
-            else:
-                new_qty = 0
-
-            if new_qty > 0:
-                # Create new entry
-                set_name = _resolve_set_name(api_card, set_code)
-
-                # Image URL
-                img_url = api_card.card_images[0].image_url_small if api_card.card_images else None
-                if img_id and api_card.card_images:
-                    for img in api_card.card_images:
-                        if img.id == img_id:
-                            img_url = img.image_url_small
-                            break
-
-                new_entry = BulkCollectionEntry(
-                    id=unique_id,
-                    api_card=api_card,
-                    quantity=new_qty,
-                    set_code=set_code,
-                    set_name=set_name,
-                    rarity=rarity,
-                    language=lang,
-                    condition=cond,
-                    first_edition=first,
-                    image_url=img_url,
-                    image_id=img_id,
-                    variant_id=variant_id,
-                    storage_location=storage_location,
-                    price=0.0
-                )
-                cards.insert(0, new_entry) # Add to top
-
-        # Refresh View (preserve page)
+    async def _show_card_changes(self, col, api_card):
+        """Rebuild the rows of one card; its new stacks go to the top."""
+        fresh = {entry.id: entry for entry in
+                 _build_collection_entries(col, {api_card.id: api_card}, card_id=api_card.id)}
+        rows = []
+        for row in self.col_state['collection_cards']:
+            if row.api_card.id != api_card.id:
+                rows.append(row)
+            elif row.id in fresh:
+                rows.append(fresh.pop(row.id))
+        self.col_state['collection_cards'] = list(fresh.values()) + rows
         await self.apply_collection_filters(reset_page=False)
-
-    async def _save_undo(self, work, col_name) -> bool:
-        """Save the reverted copy; only then mark the undo and adopt the copy."""
-        try:
-            await save_collection_from_ui(work, col_name,
-                                          after_save=lambda: changelog_manager.undo_last_change(col_name))
-        except SaveConflictError:
-            return False  # the dialog explains it; Undo can be retried
-        except Exception as e:
-            logger.error(f"Undo save failed: {e}")
-            try: ui.notify(f"Undo failed: {error_text(e)}", type='negative')
-            except RuntimeError: pass
-            return False
-        self.current_collection_obj = work
-        return True
 
     @audited("Undo last change")
     async def undo_last_action(self):
-        if getattr(self, 'undoing', False): return
-        self.undoing = True
+        if await self.undo_last(changelog_manager):
+            self.render_header.refresh()
+            await self.refresh_collection_view_from_memory()
 
-        # Cancel the scheduled save and save now, so a change still waiting
-        # for its save is on disk (and in the changelog) before undoing (#600).
-        if self.save_task:
-            self.save_task.cancel()
-            self.save_task = None
-
-        try:
-            col_name = self.state['selected_collection']
-            if not col_name: return
-            if self.pending_log.has_pending(col_name):
-                try:
-                    await save_collection_from_ui(self.current_collection_obj, col_name, self.pending_log)
-                except Exception as e:
-                    logger.error(f"Save before undo failed: {e}")
-                    try: ui.notify("Resolve the unsaved change first; nothing was undone.", type='warning')
-                    except: pass
-                    return
-
-            last_change = changelog_manager.get_last_change(col_name)
-            if not last_change:
-                try: ui.notify("Nothing to undo.", type='warning')
-                except RuntimeError: pass
-                return
-
-            # Revert on a copy, save it, and only then mark the change undone (#600):
-            # a refused save leaves the page and the changelog as they were, so a
-            # retry reverts exactly once.
-            work = copy.deepcopy(self.current_collection_obj)
-            if last_change.get('type') == 'batch':
-                changes = last_change.get('changes', [])
-                count = 0
-                for c in changes:
-                    action = c['action']
-                    qty = c['quantity']
-                    data = c['card_data']
-
-                    api_card = self.api_card_map.get(data['card_id'])
-                    if not api_card: continue
-
-                    if action == 'UPDATE':
-                        old_data = c.get('old_data')
-                        if not old_data: continue
-
-                        # 1. Revert New State (Remove)
-                        CollectionEditor.apply_change(
-                            collection=work,
-                            api_card=api_card,
-                            set_code=data['set_code'],
-                            rarity=data['rarity'],
-                            language=data['language'],
-                            quantity=-qty,
-                            condition=data['condition'],
-                            first_edition=data['first_edition'],
-                            image_id=data['image_id'],
-                            variant_id=data.get('variant_id'),
-                            storage_location=data.get('storage_location'),
-                            mode='ADD'
-                        )
-
-                        # 2. Restore Old State (Add)
-                        old_lang = old_data.get('language', data['language'])
-
-                        target_set_code = data['set_code']
-                        if old_lang != data['language']:
-                                target_set_code = transform_set_code(data['set_code'], old_lang)
-
-                        CollectionEditor.apply_change(
-                            collection=work,
-                            api_card=api_card,
-                            set_code=target_set_code,
-                            rarity=data['rarity'],
-                            language=old_lang,
-                            quantity=qty,
-                            condition=old_data.get('condition', data['condition']),
-                            first_edition=old_data.get('first_edition', data['first_edition']),
-                            image_id=data['image_id'],
-                            variant_id=None, # Let it resolve/generate
-                            storage_location=old_data.get('storage_location', data.get('storage_location')),
-                            mode='ADD'
-                        )
-                    else:
-                        # ADD or REMOVE
-                        try:
-                            revert_qty = revert_quantity(c)  # refuses legacy SET entries
-                        except ValueError as e:
-                            try: ui.notify(str(e), type='warning')
-                            except RuntimeError: pass
-                            return
-
-                        CollectionEditor.apply_change(
-                            collection=work,
-                            api_card=api_card,
-                            set_code=data['set_code'],
-                            rarity=data['rarity'],
-                            language=data['language'],
-                            quantity=revert_qty,
-                            condition=data['condition'],
-                            first_edition=data['first_edition'],
-                            image_id=data['image_id'],
-                            variant_id=data.get('variant_id'),
-                            storage_location=data.get('storage_location'),
-                            mode='ADD'
-                        )
-
-                    count += 1
-
-                if count > 0:
-                    if not await self._save_undo(work, col_name):
-                        return
-
-                    try:
-                        ui.notify(f"Undid batch: {last_change.get('description')} ({count} items)", type='positive')
-                    except RuntimeError:
-                        pass
-                    self.render_header.refresh()
-                    await self.refresh_collection_view_from_memory()
-
-            else:
-                # Revert single logic
-                action = last_change['action']
-                qty = last_change['quantity']
-                data = last_change['card_data']
-
-                try:
-                    revert_qty = revert_quantity(last_change)  # refuses legacy SET entries
-                except ValueError as e:
-                    try: ui.notify(str(e), type='warning')
-                    except RuntimeError: pass
-                    return
-
-                api_card = self.api_card_map.get(data['card_id'])
-                if not api_card:
-                    try: ui.notify("Error: Card data missing from database.", type='negative')
-                    except RuntimeError: pass
-                    return
-
-                modified = CollectionEditor.apply_change(
-                    collection=work,
-                    api_card=api_card,
-                    set_code=data['set_code'],
-                    rarity=data['rarity'],
-                    language=data['language'],
-                    quantity=revert_qty,
-                    condition=data['condition'],
-                    first_edition=data['first_edition'],
-                    image_id=data['image_id'],
-                    variant_id=data.get('variant_id'),
-                    storage_location=data.get('storage_location'),
-                    mode='ADD'
-                )
-
-                if modified:
-                    if not await self._save_undo(work, col_name):
-                        return
-
-                    try: ui.notify(f"Undid: {action} {qty}x {data.get('name')}", type='positive')
-                    except RuntimeError: pass
-                    self.render_header.refresh()
-                    await self.refresh_collection_view_from_memory()
-                else:
-                    try: ui.notify("Undo failed (no changes made).", type='warning')
-                    except RuntimeError: pass
-        finally:
-            self.undoing = False
+    async def _finish_batch(self, col, filename, records, done_message, nothing_message, nothing_type='warning'):
+        """Save a batch that was applied and logged, then show the result."""
+        if not records:
+            ui.notify(nothing_message, type=nothing_type)
+            return
+        if await self.save_collection_now(col, filename):
+            ui.notify(done_message, type='positive')
+        self.render_header.refresh()
+        if self.current_collection_obj is col:
+            await self.refresh_collection_view_from_memory()
 
     async def process_structure_deck_add(self, deck_name: str, cards: List[Dict[str, Any]]):
-        if not self.current_collection_obj or not self.state['selected_collection']:
+        current = self.editing()
+        if not current:
             ui.notify("No collection selected", type='negative')
             return
+        collection, filename = current
 
         defaults = {
             'lang': self.state['default_language'],
@@ -698,18 +447,7 @@ class BulkAddPage:
             'storage': self.state['default_storage']
         }
 
-        processed_changes = []
-        added_count = 0
-
-        # We need to perform all additions in memory first, then save once.
-        # But _update_collection saves every time.
-        # Ideally, we should update the in-memory object multiple times and then save once.
-        # However, _update_collection logic is coupled with persistence.
-        # Refactoring _update_collection to support a 'save=False' flag would be best.
-        # For now, I will modify _update_collection locally or override behavior.
-        # Actually, let's just create a modified version or use CollectionEditor directly and save at the end.
-
-        collection = self.current_collection_obj
+        additions = []
 
         requested_codes = {card_info['set_code'] for card_info in cards}
         set_code_map = {}
@@ -756,165 +494,61 @@ class BulkAddPage:
                 # If set code changed, we cannot reuse the variant_id from the original set code
                 variant_id = None
 
-            # Apply Change In-Memory
-            CollectionEditor.apply_change(
-                collection=collection,
-                api_card=api_card,
-                set_code=final_set_code,
-                rarity=rarity,
-                language=defaults['lang'],
-                quantity=qty,
-                condition=defaults['cond'],
-                first_edition=defaults['first'],
-                image_id=image_id,
-                variant_id=variant_id,
-                storage_location=defaults['storage'],
-                mode='ADD'
-            )
+            additions.append(dict(api_card=api_card, set_code=final_set_code, rarity=rarity, quantity=qty,
+                                  image_id=image_id, variant_id=variant_id))
 
-            # Prepare log entry
-            # Need variant_id if it was generated/found
-            if not variant_id:
-                 variant_id = generate_variant_id(api_card.id, final_set_code, rarity, image_id)
+        def add_all():
+            for addition in additions:
+                CollectionEditor.apply_change(
+                    collection=collection, language=defaults['lang'], condition=defaults['cond'],
+                    first_edition=defaults['first'], storage_location=defaults['storage'], mode='ADD', **addition)
 
-            processed_changes.append({
-                'action': 'ADD',
-                'quantity': qty,
-                'card_data': {
-                    'card_id': api_card.id,
-                    'name': api_card.name,
-                    'set_code': final_set_code,
-                    'rarity': rarity,
-                    'image_id': image_id,
-                    'language': defaults['lang'],
-                    'condition': defaults['cond'],
-                    'first_edition': defaults['first'],
-                    'variant_id': variant_id,
-                    'storage_location': defaults['storage']
-                }
-            })
-            added_count += qty
-
-        if processed_changes:
-            # Save Collection
-            await save_collection_from_ui(collection, self.state['selected_collection'], self.pending_log)
-
-            # Log Batch
-            changelog_manager.log_batch_change(
-                self.state['selected_collection'],
-                f"Imported {deck_name}",
-                processed_changes
-            )
-
-            ui.notify(f"Added {added_count} cards from {deck_name}", type='positive')
-            self.render_header.refresh()
-            await self.refresh_collection_view_from_memory()
-        else:
-            ui.notify("No valid cards found to add (check database update?)", type='warning')
+        records = self.record(collection, filename, {a['api_card'].id for a in additions}, add_all,
+                              f"Imported {deck_name}")
+        await self._finish_batch(
+            collection, filename, records,
+            f"Added {sum(a['quantity'] for a in additions)} cards from {deck_name}",
+            "No valid cards found to add (check database update?)")
 
     async def add_card_to_collection(self, entry: LibraryEntry, lang, cond, first, qty):
         final_set_code = transform_set_code(entry.set_code, lang)
-
-        success = await self._update_collection(
-            api_card=entry.api_card,
-            set_code=final_set_code,
-            rarity=entry.rarity,
-            lang=lang,
-            qty=qty,
-            cond=cond,
-            first=first,
-            img_id=entry.image_id,
-            mode='ADD',
-            storage_location=self.state['default_storage']
-        )
-
+        storage = self.state['default_storage']
+        success = await self._edit_card(
+            entry.api_card, final_set_code, entry.rarity, entry.image_id,
+            lambda col: CollectionEditor.apply_change(
+                collection=col, api_card=entry.api_card, set_code=final_set_code, rarity=entry.rarity,
+                language=lang, quantity=qty, condition=cond, first_edition=first, image_id=entry.image_id,
+                mode='ADD', storage_location=storage),
+            f"Added {entry.api_card.name}")
         if success:
-             # Log Change
-             var_id = generate_variant_id(entry.api_card.id, final_set_code, entry.rarity, entry.image_id)
-             card_data = {
-                'card_id': entry.api_card.id,
-                'name': entry.api_card.name,
-                'set_code': final_set_code,
-                'rarity': entry.rarity,
-                'image_id': entry.image_id,
-                'language': lang,
-                'condition': cond,
-                'first_edition': first,
-                'variant_id': var_id,
-                'storage_location': self.state['default_storage']
-             }
-             self.pending_log.log_change(self.state['selected_collection'], 'ADD', card_data, qty)
-             ui.notify(f"Added {entry.api_card.name}", type='positive')
-             self.render_header.refresh()
+            ui.notify(f"Added {entry.api_card.name}", type='positive')
+            self.render_header.refresh()
         return success
+
+    async def _change_stack(self, entry: BulkCollectionEntry, quantity: int, mode: str, message: str):
+        """Change the quantity of exactly the stack a row shows."""
+        success = await self._edit_card(
+            entry.api_card, entry.set_code, entry.rarity, entry.image_id,
+            lambda col: CollectionEditor.apply_change(
+                collection=col, api_card=entry.api_card, quantity=quantity, mode=mode, **self._stack_of(entry)),
+            message)
+        if success:
+            ui.notify(message, type='info')
+            self.render_header.refresh()
+        return success
+
+    @staticmethod
+    def _stack_of(entry: BulkCollectionEntry) -> Dict[str, Any]:
+        return dict(set_code=entry.set_code, rarity=entry.rarity, language=entry.language,
+                    condition=entry.condition, first_edition=entry.first_edition, image_id=entry.image_id,
+                    variant_id=entry.variant_id, storage_location=entry.storage_location,
+                    storage_position=entry.storage_position)
 
     async def remove_card_from_collection(self, entry: BulkCollectionEntry):
-        qty_to_remove = entry.quantity # Remove All
-
-        success = await self._update_collection(
-            api_card=entry.api_card,
-            set_code=entry.set_code,
-            rarity=entry.rarity,
-            lang=entry.language,
-            qty=-qty_to_remove,
-            cond=entry.condition,
-            first=entry.first_edition,
-            img_id=entry.image_id,
-            variant_id=entry.variant_id,
-            mode='ADD',
-            storage_location=entry.storage_location
-        )
-
-        if success:
-             card_data = {
-                'card_id': entry.api_card.id,
-                'name': entry.api_card.name,
-                'set_code': entry.set_code,
-                'rarity': entry.rarity,
-                'image_id': entry.image_id,
-                'language': entry.language,
-                'condition': entry.condition,
-                'first_edition': entry.first_edition,
-                'variant_id': entry.variant_id,
-                'storage_location': entry.storage_location
-             }
-             self.pending_log.log_change(self.state['selected_collection'], 'REMOVE', card_data, qty_to_remove)
-             ui.notify(f"Removed {entry.api_card.name}", type='info')
-             self.render_header.refresh()
-        return success
+        return await self._change_stack(entry, 0, 'SET', f"Removed {entry.api_card.name}")
 
     async def reduce_collection_card_qty(self, entry: BulkCollectionEntry):
-        success = await self._update_collection(
-            api_card=entry.api_card,
-            set_code=entry.set_code,
-            rarity=entry.rarity,
-            lang=entry.language,
-            qty=-1,
-            cond=entry.condition,
-            first=entry.first_edition,
-            img_id=entry.image_id,
-            variant_id=entry.variant_id,
-            mode='ADD',
-            storage_location=entry.storage_location
-        )
-
-        if success:
-             card_data = {
-                'card_id': entry.api_card.id,
-                'name': entry.api_card.name,
-                'set_code': entry.set_code,
-                'rarity': entry.rarity,
-                'image_id': entry.image_id,
-                'language': entry.language,
-                'condition': entry.condition,
-                'first_edition': entry.first_edition,
-                'variant_id': entry.variant_id,
-                'storage_location': entry.storage_location
-             }
-             self.pending_log.log_change(self.state['selected_collection'], 'REMOVE', card_data, 1)
-             ui.notify(f"Removed 1x {entry.api_card.name}", type='info')
-             self.render_header.refresh()
-        return success
+        return await self._change_stack(entry, -1, 'ADD', f"Removed 1x {entry.api_card.name}")
 
     async def handle_drop(self, e):
         detail = e.args.get('detail', {})
@@ -952,8 +586,11 @@ class BulkAddPage:
     # (I will include the full class content in write_file to ensure consistency)
 
     async def process_batch_update(self, entries: List[BulkCollectionEntry]):
-        if not self.current_collection_obj or not self.state['selected_collection']:
+        current = self.editing()
+        if not current:
             return
+        collection, filename = current
+        entries = list(entries)
 
         # Check what we are updating
         apply_lang = self.state.get('update_apply_lang', False)
@@ -972,10 +609,6 @@ class BulkAddPage:
             'storage': self.state['default_storage']
         }
 
-        processed_changes = []
-        updated_count = 0
-        collection = self.current_collection_obj
-
         # Pre-process to ensure new variants exist if set code changes due to language
         variants_to_ensure = []
         for entry in entries:
@@ -992,120 +625,36 @@ class BulkAddPage:
         if variants_to_ensure:
             await ygo_service.ensure_card_variants(variants_to_ensure, language=config_manager.get_language().lower())
 
-        # We must use a copy of entries because we might be modifying the source list indirectly
-        # (though entries here is usually a list from state, safely separate from the collection object structure)
-        for entry in entries:
-            # Determine new values
-            new_lang = defaults['lang'] if apply_lang else entry.language
-            new_cond = defaults['cond'] if apply_cond else entry.condition
-            new_first = defaults['first'] if apply_first else entry.first_edition
-            new_storage = defaults['storage'] if apply_storage else entry.storage_location
+        changes = {}
+        if apply_lang: changes['language'] = defaults['lang']
+        if apply_cond: changes['condition'] = defaults['cond']
+        if apply_first: changes['first_edition'] = defaults['first']
+        if apply_storage: changes['storage_location'] = defaults['storage']
+        updated = 0
 
-            # Check if any change is actually needed
-            if (new_lang == entry.language and
-                new_cond == entry.condition and
-                new_first == entry.first_edition and
-                new_storage == entry.storage_location):
-                continue
+        def update_all():
+            nonlocal updated
+            for entry in entries:
+                # The stack as a whole: it keeps its slot, cost, dates and value.
+                new_code = (transform_set_code(entry.set_code, defaults['lang'])
+                            if apply_lang and entry.language != defaults['lang'] else None)
+                if CollectionEditor.update_stack(
+                    collection, entry.api_card.id, entry.variant_id, language=entry.language,
+                    condition=entry.condition, first_edition=entry.first_edition,
+                    storage_location=entry.storage_location, storage_position=entry.storage_position,
+                    new_set_code=new_code, changes=changes,
+                ):
+                    updated += 1
 
-            qty = entry.quantity
-            if qty <= 0: continue
-
-            # REMOVE OLD
-            CollectionEditor.apply_change(
-                collection=collection,
-                api_card=entry.api_card,
-                set_code=entry.set_code,
-                rarity=entry.rarity,
-                language=entry.language,
-                quantity=-qty,
-                condition=entry.condition,
-                first_edition=entry.first_edition,
-                image_id=entry.image_id,
-                variant_id=entry.variant_id,
-                mode='ADD',
-                storage_location=entry.storage_location
-            )
-
-            # ADD NEW
-            # We need to let CollectionEditor handle variant ID for the NEW combination.
-            # We pass None for variant_id to force it to find/generate the correct one for the new attributes.
-            # However, if set_code/rarity/image_id are same, the base variant ID might be same.
-            # CollectionEditor.apply_change logic:
-            # "If not target_variant_id and set_code and rarity: target_variant_id = generate_variant_id..."
-            # So if we pass None, it generates/finds based on card props.
-            # But wait, we want to keep the same variant_id if it's just condition change?
-            # Variant ID is hash of (card_id, set_code, rarity, image_id).
-            # Language/Condition/FirstEd are properties of the ENTRY, not the VARIANT.
-            # So the Variant ID should be the SAME.
-            # So we CAN reuse entry.variant_id.
-
-            final_set_code = transform_set_code(entry.set_code, new_lang)
-            final_variant_id = entry.variant_id
-
-            if final_set_code != entry.set_code:
-                # Set code changed (e.g. EN -> DE), so we need a new variant ID
-                final_variant_id = None
-
-            CollectionEditor.apply_change(
-                collection=collection,
-                api_card=entry.api_card,
-                set_code=final_set_code,
-                rarity=entry.rarity,
-                language=new_lang,
-                quantity=qty,
-                condition=new_cond,
-                first_edition=new_first,
-                image_id=entry.image_id,
-                variant_id=final_variant_id, # Re-use variant ID as basic properties (set/rarity) haven't changed
-                mode='ADD',
-                storage_location=new_storage
-            )
-
-            if not final_variant_id:
-                final_variant_id = generate_variant_id(entry.api_card.id, final_set_code, entry.rarity, entry.image_id)
-
-            processed_changes.append({
-                'action': 'UPDATE',
-                'quantity': qty,
-                'card_data': {
-                    'card_id': entry.api_card.id,
-                    'name': entry.api_card.name,
-                    'set_code': final_set_code,
-                    'rarity': entry.rarity,
-                    'image_id': entry.image_id,
-                    'language': new_lang,
-                    'condition': new_cond,
-                    'first_edition': new_first,
-                    'variant_id': final_variant_id,
-                    'storage_location': new_storage
-                },
-                'old_data': {
-                    'language': entry.language,
-                    'condition': entry.condition,
-                    'first_edition': entry.first_edition,
-                    'storage_location': entry.storage_location
-                }
-            })
-            updated_count += qty
-
-        if processed_changes:
-            await save_collection_from_ui(collection, self.state['selected_collection'], self.pending_log)
-
-            changelog_manager.log_batch_change(
-                self.state['selected_collection'],
-                f"Bulk Updated {len(processed_changes)} stacks",
-                processed_changes
-            )
-
-            ui.notify(f"Updated {len(processed_changes)} entries", type='positive')
-            self.render_header.refresh()
-            await self.refresh_collection_view_from_memory()
-        else:
-            ui.notify("No cards required updates.", type='info')
+        records = self.record(collection, filename, {entry.api_card.id for entry in entries}, update_all,
+                              f"Bulk Updated {len(entries)} stacks")
+        await self._finish_batch(collection, filename, records, f"Updated {updated} entries",
+                                 "No cards required updates.", 'info')
 
     async def on_update_all_click(self):
-        count = len(self.col_state['collection_filtered'])
+        entries = list(self.col_state['collection_filtered'])  # what the user sees and confirms
+        filtered = self.is_collection_filtered()
+        count = len(entries)
         if count == 0:
             ui.notify("No cards to update.", type='warning')
             return
@@ -1118,7 +667,7 @@ class BulkAddPage:
             return
 
         async def execute():
-             await self.process_batch_update(self.col_state['collection_filtered'])
+             await self.process_batch_update(entries)
 
         updates = []
         if self.state.get('update_apply_lang'): updates.append(f"Language -> {self.state['default_language']}")
@@ -1138,7 +687,7 @@ class BulkAddPage:
                  async def on_confirm():
                      d.close()
                      await asyncio.sleep(0.2)
-                     if not self.is_collection_filtered():
+                     if not filtered:
                          await self.show_double_confirmation(count, execute, "UPDATE ALL")
                      else:
                          await execute()
@@ -1147,18 +696,16 @@ class BulkAddPage:
 
     # Copying previous methods for completeness...
     async def process_batch_add(self, entries: Iterable[LibraryEntry]):
-        if not self.current_collection_obj or not self.state['selected_collection']:
+        current = self.editing()
+        if not current:
             ui.notify("No collection selected", type='negative')
             return
+        collection, filename = current
 
         lang = self.state['default_language']
         cond = self.state['default_condition']
         first = self.state['default_first_ed']
         storage = self.state['default_storage']
-
-        processed_changes = []
-        added_count = 0
-        collection = self.current_collection_obj
 
         variants_to_ensure = []
         for entry in entries:
@@ -1174,186 +721,42 @@ class BulkAddPage:
         if variants_to_ensure:
             await ygo_service.ensure_card_variants(variants_to_ensure, language=config_manager.get_language().lower())
 
-        for item in variants_to_ensure:
-            api_card = item['_api_card']
-            final_set_code = item['set_code']
-            rarity = item['set_rarity']
-            image_id = item['image_id']
-            variant_id = generate_variant_id(api_card.id, final_set_code, rarity, image_id)
+        def add_all():
+            for item in variants_to_ensure:
+                CollectionEditor.apply_change(
+                    collection=collection, api_card=item['_api_card'], set_code=item['set_code'],
+                    rarity=item['set_rarity'], language=lang, quantity=1, condition=cond, first_edition=first,
+                    image_id=item['image_id'], mode='ADD', storage_location=storage)
 
-            CollectionEditor.apply_change(
-                collection=collection,
-                api_card=api_card,
-                set_code=final_set_code,
-                rarity=rarity,
-                language=lang,
-                quantity=1,
-                condition=cond,
-                first_edition=first,
-                image_id=image_id,
-                variant_id=variant_id,
-                mode='ADD',
-                storage_location=storage
-            )
-
-            processed_changes.append({
-                'action': 'ADD',
-                'quantity': 1,
-                'card_data': {
-                    'card_id': api_card.id,
-                    'name': api_card.name,
-                    'set_code': final_set_code,
-                    'rarity': rarity,
-                    'image_id': image_id,
-                    'language': lang,
-                    'condition': cond,
-                    'first_edition': first,
-                    'variant_id': variant_id,
-                    'storage_location': storage
-                }
-            })
-            added_count += 1
-
-        if processed_changes:
-            await save_collection_from_ui(collection, self.state['selected_collection'], self.pending_log)
-
-            changelog_manager.log_batch_change(
-                self.state['selected_collection'],
-                f"Bulk Added {added_count} cards",
-                processed_changes
-            )
-
-            ui.notify(f"Added {added_count} cards", type='positive')
-            self.render_header.refresh()
-            await self.refresh_collection_view_from_memory()
-        else:
-            ui.notify("No cards to add.", type='warning')
+        records = self.record(collection, filename, {item['card_id'] for item in variants_to_ensure}, add_all,
+                              f"Bulk Added {len(variants_to_ensure)} cards")
+        await self._finish_batch(collection, filename, records, f"Added {len(variants_to_ensure)} cards",
+                                 "No cards to add.")
 
     async def process_batch_remove(self, entries: List[BulkCollectionEntry]):
-        if not self.current_collection_obj or not self.state['selected_collection']:
+        current = self.editing()
+        if not current:
             return
+        collection, filename = current
+        entries = list(entries)
+        removed = 0
 
-        processed_changes = []
-        removed_count = 0
-        collection = self.current_collection_obj
+        def remove_all():
+            nonlocal removed
+            for entry in entries:
+                if CollectionEditor.apply_change(collection=collection, api_card=entry.api_card, quantity=0,
+                                                 mode='SET', **self._stack_of(entry)):
+                    removed += 1
 
-        for entry in entries:
-            qty_to_remove = entry.quantity
-            if qty_to_remove <= 0: continue
-
-            CollectionEditor.apply_change(
-                collection=collection,
-                api_card=entry.api_card,
-                set_code=entry.set_code,
-                rarity=entry.rarity,
-                language=entry.language,
-                quantity=-qty_to_remove,
-                condition=entry.condition,
-                first_edition=entry.first_edition,
-                image_id=entry.image_id,
-                variant_id=entry.variant_id,
-                mode='ADD',
-                storage_location=entry.storage_location
-            )
-
-            processed_changes.append({
-                'action': 'REMOVE',
-                'quantity': qty_to_remove,
-                'card_data': {
-                    'card_id': entry.api_card.id,
-                    'name': entry.api_card.name,
-                    'set_code': entry.set_code,
-                    'rarity': entry.rarity,
-                    'image_id': entry.image_id,
-                    'language': entry.language,
-                    'condition': entry.condition,
-                    'first_edition': entry.first_edition,
-                    'variant_id': entry.variant_id,
-                    'storage_location': entry.storage_location
-                }
-            })
-            removed_count += qty_to_remove
-
-        if processed_changes:
-            await save_collection_from_ui(collection, self.state['selected_collection'], self.pending_log)
-
-            changelog_manager.log_batch_change(
-                self.state['selected_collection'],
-                f"Bulk Removed {len(processed_changes)} entries",
-                processed_changes
-            )
-
-            ui.notify(f"Removed {len(processed_changes)} entries", type='positive')
-            self.render_header.refresh()
-            await self.refresh_collection_view_from_memory()
-        else:
-            ui.notify("No cards to remove.", type='warning')
+        records = self.record(collection, filename, {entry.api_card.id for entry in entries}, remove_all,
+                              f"Bulk Removed {len(entries)} entries")
+        await self._finish_batch(collection, filename, records, f"Removed {removed} entries", "No cards to remove.")
 
     def is_library_filtered(self):
-        s = self.state
-        if s['library_search_text'].strip(): return True
-        if s['filter_set']: return True
-        if s['filter_rarity']: return True
-        if s['filter_attr']: return True
-        if s['filter_monster_race']: return True
-        if s['filter_st_race']: return True
-        if s['filter_archetype']: return True
-        if s['filter_monster_category']: return True
-        if s['filter_level'] is not None: return True
-
-        if s['filter_atk_min'] > 0 or s['filter_atk_max'] < 5000: return True
-        if s['filter_def_min'] > 0 or s['filter_def_max'] < 5000: return True
-        if s['filter_price_min'] > 0.0 or s['filter_price_max'] < 1000.0: return True
-        if s['filter_ownership_min'] > 0 or s['filter_ownership_max'] < 100: return True
-
-        if set(s['filter_card_type']) != {'Monster', 'Spell', 'Trap'}: return True
-        if s['filter_condition']: return True
-        if s['filter_owned_lang']: return True
-
-        return False
-        if s['filter_set']: return True
-        if s['filter_rarity']: return True
-        if s['filter_attr']: return True
-        if s['filter_monster_race']: return True
-        if s['filter_st_race']: return True
-        if s['filter_archetype']: return True
-        if s['filter_monster_category']: return True
-        if s['filter_level'] is not None: return True
-
-        if s['filter_atk_min'] > 0 or s['filter_atk_max'] < 5000: return True
-        if s['filter_def_min'] > 0 or s['filter_def_max'] < 5000: return True
-        if s['filter_price_min'] > 0.0 or s['filter_price_max'] < 1000.0: return True
-        if s['filter_ownership_min'] > 0 or s['filter_ownership_max'] < 100: return True
-
-        if set(s['filter_card_type']) != {'Monster', 'Spell', 'Trap'}: return True
-        if s['filter_condition']: return True
-        if s['filter_owned_lang']: return True
-
-        return False
+        return _is_filtered(self.state, 'library_search_text', ignore=OWNED_FILTERS)
 
     def is_collection_filtered(self):
-        s = self.col_state
-        if s['search_text'].strip(): return True
-        if s['filter_set']: return True
-        if s['filter_rarity']: return True
-        if s['filter_attr']: return True
-        if s['filter_monster_race']: return True
-        if s['filter_st_race']: return True
-        if s['filter_archetype']: return True
-        if s['filter_monster_category']: return True
-        if s['filter_level'] is not None: return True
-
-        if s['filter_atk_min'] > 0 or s['filter_atk_max'] < 5000: return True
-        if s['filter_def_min'] > 0 or s['filter_def_max'] < 5000: return True
-        if s['filter_price_min'] > 0.0 or s['filter_price_max'] < 1000.0: return True
-        if s['filter_ownership_min'] > 0 or s['filter_ownership_max'] < 100: return True
-
-        if set(s['filter_card_type']) != {'Monster', 'Spell', 'Trap'}: return True
-        if s['filter_condition']: return True
-        if s['filter_owned_lang']: return True
-        if s['filter_storage']: return True
-
-        return False
+        return _is_filtered(self.col_state, 'search_text')
 
     async def show_double_confirmation(self, count, callback, action_label):
         self.warning_dialog.clear()
@@ -1370,13 +773,15 @@ class BulkAddPage:
         self.warning_dialog.open()
 
     async def on_add_all_click(self):
-        count = self.state['library_filtered_count']
+        refs = list(self._iter_filtered_library_refs())  # what the user sees and confirms
+        filtered = self.is_library_filtered()
+        count = len(refs)
         if count == 0:
             ui.notify("No cards to add.", type='warning')
             return
 
         async def execute():
-             await self.process_batch_add(self._iter_filtered_library_entries())
+             await self.process_batch_add(self._build_library_entry(card, card_set) for card, card_set in refs)
 
         with ui.dialog() as d, ui.card():
              ui.label("Confirm Bulk Add").classes('text-h6')
@@ -1386,7 +791,7 @@ class BulkAddPage:
                  async def on_confirm():
                      d.close()
                      await asyncio.sleep(0.2)
-                     if not self.is_library_filtered():
+                     if not filtered:
                          await self.show_double_confirmation(count, execute, "ADD ALL")
                      else:
                          await execute()
@@ -1394,13 +799,15 @@ class BulkAddPage:
         d.open()
 
     async def on_remove_all_click(self):
-        count = len(self.col_state['collection_filtered'])
+        entries = list(self.col_state['collection_filtered'])  # what the user sees and confirms
+        filtered = self.is_collection_filtered()
+        count = len(entries)
         if count == 0:
             ui.notify("No cards to remove.", type='warning')
             return
 
         async def execute():
-             await self.process_batch_remove(self.col_state['collection_filtered'])
+             await self.process_batch_remove(entries)
 
         with ui.dialog() as d, ui.card():
              ui.label("Confirm Bulk Remove").classes('text-h6')
@@ -1411,7 +818,7 @@ class BulkAddPage:
                  async def on_confirm():
                      d.close()
                      await asyncio.sleep(0.2)
-                     if not self.is_collection_filtered():
+                     if not filtered:
                          await self.show_double_confirmation(count, execute, "REMOVE ALL")
                      else:
                          await execute()
@@ -1419,7 +826,11 @@ class BulkAddPage:
         d.open()
 
     async def on_collection_change(self, new_val):
-        self.state['selected_collection'] = new_val
+        if not await self.switch_collection(new_val):
+            self.render_header.refresh()  # show the collection the page still has
+            return
+        self.col_state['collection_cards'] = []  # no actions on rows of the old collection
+        self.col_state['collection_filtered'] = []
         await run.io_bound(persistence.save_ui_state, {'bulk_selected_collection': new_val})
         self.render_header.refresh()
         await self.load_collection_data()
@@ -1558,10 +969,6 @@ class BulkAddPage:
             yield from self._library_variant_sort_refs
             return
         yield from self._iter_variant_refs_for_cards(self._library_filtered_cards)
-
-    def _iter_filtered_library_entries(self) -> Iterator[LibraryEntry]:
-        for card, card_set in self._iter_filtered_library_refs():
-            yield self._build_library_entry(card, card_set)
 
     def _refresh_library_page_entries(self) -> None:
         start = (self.state['library_page'] - 1) * self.state['library_page_size']
@@ -1720,27 +1127,30 @@ class BulkAddPage:
         self.state['library_total_pages'] = max(1, (count + self.state['library_page_size'] - 1) // self.state['library_page_size'])
 
     async def load_collection_data(self):
-        if not self.state['selected_collection']:
-            self.col_state['collection_cards'] = []
-            await self.apply_collection_filters()
+        # Edits still waiting go to the file they were made in, before anything is replaced.
+        if not await self.save_before_load():
             return
+        load_id = self.begin_load()
+        filename = self.state['selected_collection']
+        self.show_collection(None, None)  # no edits while loading, and none if it fails
+        col = None
+        entries = []
+        if filename:
+            try:
+                col = await run.io_bound(persistence.load_collection, filename)
+                entries = await run.io_bound(_build_collection_entries, col, self.api_card_map)
+            except Exception as e:
+                col, entries = None, []
+                logger.error(f"Failed to load collection: {e}")
+                if self.load_is_current(load_id):
+                    ui.notify(f"Failed to load collection: {error_text(e)}", type='negative')
+        if not self.load_is_current(load_id):
+            return  # another collection was selected meanwhile; its load shows the page
 
-        try:
-            col = await run.io_bound(persistence.load_collection, self.state['selected_collection'])
-            self.current_collection_obj = col
-
-            storage_opts = ['None']
-            if col.storage_definitions:
-                storage_opts.extend(sorted([s.name for s in col.storage_definitions]))
-            self.col_state['available_storage'] = storage_opts
-
-            self.render_header.refresh()
-        except Exception as e:
-            logger.error(f"Failed to load collection: {e}")
-            ui.notify(f"Failed to load collection: {e}", type='negative')
-            return
-
-        entries = await run.io_bound(_build_collection_entries, col, self.api_card_map)
+        self.show_collection(col, filename)
+        self.col_state['available_storage'] = ['None'] + (
+            sorted(s.name for s in col.storage_definitions) if col else [])
+        self.render_header.refresh()
         self.col_state['collection_cards'] = entries
         await self.apply_collection_filters()
         if self.collection_filter_pane: self.collection_filter_pane.update_options()
@@ -1759,8 +1169,9 @@ class BulkAddPage:
         card_types = s['filter_card_type']
         rarity = (s['filter_rarity'] or '').lower()
         categories = s['filter_monster_category']
-        conditions = set(s['filter_condition'])
-        storage_locations = set(s['filter_storage'])
+        conditions = set(s['filter_condition'] or [])
+        storage_locations = set(s['filter_storage'] or [])
+        level = int(s['filter_level']) if s['filter_level'] is not None else None
         result = []
 
         for entry in source:
@@ -1804,6 +1215,16 @@ class BulkAddPage:
                 continue
             if storage_locations and (entry.storage_location or 'None') not in storage_locations:
                 continue
+            if level is not None and card.level != level:
+                continue
+            if not _in_range(card.atk, s['filter_atk_min'], s['filter_atk_max'], 5000):
+                continue
+            if not _in_range(card.def_, s['filter_def_min'], s['filter_def_max'], 5000):
+                continue
+            if not _in_range(entry.market_price, s['filter_price_min'], s['filter_price_max'], 1000):
+                continue
+            if not _in_range(entry.quantity, s['filter_ownership_min'], s['filter_ownership_max'], 100):
+                continue
             result.append(entry)
 
         key = s['sort_by']
@@ -1826,45 +1247,20 @@ class BulkAddPage:
         count = len(self.col_state['collection_filtered'])
         self.col_state['collection_total_pages'] = max(1, (count + self.col_state['collection_page_size'] - 1) // self.col_state['collection_page_size'])
 
+    async def _save_from_card_view(self, card, set_code, rarity, language, quantity, condition, first_edition,
+                                   image_id, variant_id, mode, storage_location=None, **kwargs):
+        if await self._edit_card(
+            card, set_code, rarity, image_id,
+            lambda col: CollectionEditor.apply_copies(
+                col, card, set_code=set_code, rarity=rarity, language=language, quantity=quantity,
+                condition=condition, first_edition=first_edition, image_id=image_id, variant_id=variant_id,
+                mode=mode, storage_location=storage_location),
+            f"Edited {card.name}",
+        ):
+            ui.notify('Collection updated.', type='positive')
+            self.render_header.refresh()
+
     async def open_single_view_library(self, entry: LibraryEntry):
-        async def on_save(card, set_code, rarity, language, quantity, condition, first_edition, image_id, variant_id, mode, storage_location=None, **kwargs):
-             previous = CollectionEditor.get_quantity(
-                 self.current_collection_obj, card.id, variant_id, set_code, rarity, image_id, language,
-                 condition, first_edition, storage_location=storage_location,
-             ) if self.current_collection_obj else 0
-             success = await self._update_collection(
-                 api_card=card,
-                 set_code=set_code,
-                 rarity=rarity,
-                 lang=language,
-                 qty=quantity,
-                 cond=condition,
-                 first=first_edition,
-                 img_id=image_id,
-                 mode=mode,
-                 variant_id=variant_id,
-                 storage_location=storage_location
-             )
-
-             if success:
-                 card_data = {
-                    'card_id': card.id,
-                    'name': card.name,
-                    'set_code': set_code,
-                    'rarity': rarity,
-                    'image_id': image_id,
-                    'language': language,
-                    'condition': condition,
-                    'first_edition': first_edition,
-                    'variant_id': variant_id,
-                    'storage_location': storage_location
-                 }
-                 logged = as_logged_change(mode, quantity, previous)  # SET -> ADD/REMOVE of the difference
-                 if logged:
-                     self.pending_log.log_change(self.state['selected_collection'], logged[0], card_data, logged[1])
-
-                 ui.notify('Collection updated.', type='positive')
-
         await self.single_card_view.open_collectors(
             card=entry.api_card,
             owned_count=0,
@@ -1878,49 +1274,11 @@ class BulkAddPage:
             image_id=entry.image_id,
             set_price=entry.price,
             current_collection=self.current_collection_obj,
-            save_callback=on_save,
+            save_callback=self._save_from_card_view,
             hide_header_stats=True
         )
 
     async def open_single_view_collection(self, entry: BulkCollectionEntry):
-        async def on_save(card, set_code, rarity, language, quantity, condition, first_edition, image_id, variant_id, mode, storage_location=None, **kwargs):
-             previous = CollectionEditor.get_quantity(
-                 self.current_collection_obj, card.id, variant_id, set_code, rarity, image_id, language,
-                 condition, first_edition, storage_location=storage_location,
-             ) if self.current_collection_obj else 0
-             success = await self._update_collection(
-                 api_card=card,
-                 set_code=set_code,
-                 rarity=rarity,
-                 lang=language,
-                 qty=quantity,
-                 cond=condition,
-                 first=first_edition,
-                 img_id=image_id,
-                 mode=mode,
-                 variant_id=variant_id,
-                 storage_location=storage_location
-             )
-
-             if success:
-                 card_data = {
-                    'card_id': card.id,
-                    'name': card.name,
-                    'set_code': set_code,
-                    'rarity': rarity,
-                    'image_id': image_id,
-                    'language': language,
-                    'condition': condition,
-                    'first_edition': first_edition,
-                    'variant_id': variant_id,
-                    'storage_location': storage_location
-                 }
-                 logged = as_logged_change(mode, quantity, previous)  # SET -> ADD/REMOVE of the difference
-                 if logged:
-                     self.pending_log.log_change(self.state['selected_collection'], logged[0], card_data, logged[1])
-
-                 ui.notify('Collection updated.', type='positive')
-
         await self.single_card_view.open_collectors(
             card=entry.api_card,
             owned_count=entry.quantity,
@@ -1934,7 +1292,7 @@ class BulkAddPage:
             image_id=entry.image_id,
             set_price=entry.price,
             current_collection=self.current_collection_obj,
-            save_callback=on_save,
+            save_callback=self._save_from_card_view,
             variant_id=entry.variant_id,
             hide_header_stats=False
         )
@@ -1946,46 +1304,11 @@ class BulkAddPage:
             name_input = ui.input('Collection Name').classes('w-full').props('autofocus')
 
             async def create():
-                name = name_input.value.strip()
-                if not name:
-                    ui.notify('Please enter a name.', type='warning')
-                    return
-
-                # Ensure extension
-                if not name.endswith(('.json', '.yaml', '.yml')):
-                    name += '.json'
-
-                try:
-                    name = sanitize_collection_filename(name)
-                except ValueError as e:
-                    ui.notify(str(e), type='negative')
-                    return
-
-                # Check if exists
-                existing = persistence.list_collections()
-                if name in existing:
-                    ui.notify(f'Collection "{name}" already exists.', type='negative')
-                    return
-
-                # Create empty collection
-                new_col = Collection(name=name.replace('.json', '').replace('.yaml', '').replace('.yml', ''), cards=[])
-                try:
-                    await save_collection_from_ui(new_col, name)
-                    ui.notify(f'Collection "{name}" created.', type='positive')
-
-                    # Update state
-                    self.state['available_collections'] = persistence.list_collections()
-                    self.state['selected_collection'] = name
-                    persistence.save_ui_state({'bulk_selected_collection': name})
-
+                name = await self.create_collection(name_input.value)
+                if name:
                     d.close()
-                    # Reload header and data
-                    self.render_header.refresh()
-                    await self.load_collection_data()
-
-                except Exception as e:
-                    logger.error(f"Error creating collection: {e}")
-                    ui.notify(f"Error creating collection: {e}", type='negative')
+                    self.state['available_collections'] = persistence.list_collections()
+                    await self.on_collection_change(name)
 
             with ui.row().classes('w-full justify-end q-mt-md'):
                 ui.button('Cancel', on_click=lambda: [d.close(), self.render_header.refresh()]).props('flat')
@@ -2041,7 +1364,7 @@ class BulkAddPage:
              has_history = False
              if self.state['selected_collection']:
                  last = changelog_manager.get_last_change(self.state['selected_collection'])
-                 has_history = last is not None
+                 has_history = last is not None or self.pending_log.has_pending(self.state['selected_collection'])
              btn = ui.button('Undo Last', icon='undo', on_click=self.undo_last_action).props('flat color=white')
              if not has_history:
                  btn.disable()
@@ -2197,7 +1520,8 @@ class BulkAddPage:
         self.library_filter_dialog = ui.dialog().props('position=right')
         with self.library_filter_dialog, ui.card().classes('h-full w-96 bg-gray-900 border-l border-gray-700 p-0 flex flex-col'):
              with ui.scroll_area().classes('flex-grow w-full'):
-                 self.library_filter_pane = FilterPane(self.state, self.apply_library_filters, self.reset_library_filters)
+                 self.library_filter_pane = FilterPane(self.state, self.apply_library_filters, self.reset_library_filters,
+                                                      show_owned_filters=False)
                  self.library_filter_pane.build()
 
         self.collection_filter_dialog = ui.dialog().props('position=right')

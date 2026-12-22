@@ -1,9 +1,8 @@
 from nicegui import ui, run
 from src.core.audit import audited
-from src.core.persistence import persistence, sanitize_collection_filename
-from src.ui.save_conflict import save_collection_from_ui, undo_collection_from_ui, error_text
-from src.services.undo_service import as_logged_change, revert_quantity
-from src.core.save_merge import SaveConflictError
+from src.core.persistence import persistence
+from src.ui.save_conflict import save_collection_from_ui, error_text
+from src.ui.collection_saving import CollectionSaving
 from src.services.pending_changelog import PendingChangelog
 from src.core.changelog_manager import changelog_manager
 from src.core.models import Collection, CollectionCard, CollectionVariant, CollectionEntry, Card, CardMetadata
@@ -15,7 +14,7 @@ from src.core.utils import transform_set_code, generate_variant_id, normalize_se
 from src.ui.components.filter_pane import FilterPane
 from src.ui.components.single_card_view import SingleCardView
 from src.ui.theme import METRIC_VALUE_CLASSES, page_header
-from src.services.collection_editor import CollectionEditor
+from src.services.collection_editor import CollectionEditor, EditError
 from src.services.pricing_service import pricing_service
 from src.services.search_service import SearchService, search_service
 from dataclasses import dataclass, field, replace
@@ -387,7 +386,7 @@ def build_collector_rows(api_cards: List[ApiCard], owned_details: Dict[int, Coll
 
     return rows
 
-class CollectionPage:
+class CollectionPage(CollectionSaving):
     def __init__(self):
         # Load persisted UI state
         saved_state = persistence.load_ui_state()
@@ -454,47 +453,30 @@ class CollectionPage:
         self.pagination_showing_label = None
         self.pagination_total_label = None
         self.api_card_map = {}
-        self.save_task = None
         self.metrics = None
         # Undo entries are written only after the change is saved (#600).
         self.pending_log = PendingChangelog(changelog_manager)
 
-    async def _perform_save(self):
-        try:
-            if self.state['current_collection'] and self.state['selected_file']:
-                 await save_collection_from_ui(self.state['current_collection'], self.state['selected_file'],
-                                               self.pending_log)
-                 logger.info(f"Debounced save complete for {self.state['selected_file']}")
-        except Exception as e:
-            logger.error(f"Error in debounced save: {e}")
-            ui.notify(f"Save Failed: {error_text(e)}", type='negative')
-        finally:
-            self.save_task = None
+    # What CollectionSaving needs to know about this page
+    def _selected_file(self): return self.state['selected_file']
+    def _select_file(self, filename): self.state['selected_file'] = filename
+    def _get_collection(self): return self.state['current_collection']
+    def _set_collection(self, collection): self.state['current_collection'] = collection
+
+    async def _write_collection(self, collection, filename):
+        await save_collection_from_ui(collection, filename, self.pending_log)
 
     def _schedule_save(self):
-        if self.save_task:
-            self.save_task.cancel()
-
-        try:
-            client = ui.context.client
-        except RuntimeError:
-            client = None
-
-        async def delayed_save():
-            try:
-                await asyncio.sleep(2.0) # 2 seconds debounce
-                if client is not None:  # keep the page so a conflict dialog can be shown
-                    with client:
-                        await self._perform_save()
-                else:
-                    await self._perform_save()
-            except asyncio.CancelledError:
-                pass
-
-        self.save_task = asyncio.create_task(delayed_save())
+        current = self.editing()
+        if current:
+            self.schedule_collection_save(*current)
 
     async def load_data(self, keep_page=False):
         logger.info(f"Loading data... (Language: {self.state['language']})")
+        # Edits still waiting go to the file they were made in, before anything is replaced.
+        if not await self.save_before_load():
+            return
+        load_id = self.begin_load()
 
         await self._set_responsive_page_size()
 
@@ -509,15 +491,23 @@ class CollectionPage:
 
         self.state.update(await ygo_service.get_filter_metadata(lang_code))
 
+        # A collection edited while this load waited is saved before it is read again.
+        if not await self.save_before_load():
+            return
+        filename = self.state['selected_file']
         collection = None
-        if self.state['selected_file']:
+        if filename:
+            self.show_collection(None, None)  # no edits while loading, and none if it fails
             try:
-                collection = await run.io_bound(persistence.load_collection, self.state['selected_file'])
+                collection = await run.io_bound(persistence.load_collection, filename)
             except Exception as e:
-                logger.warning(f"Error loading collection {self.state['selected_file']}: {e}")
-                ui.notify(f"Error loading collection: {e}", type='warning')
+                logger.warning(f"Error loading collection {filename}: {e}")
+                if self.load_is_current(load_id):
+                    ui.notify(f"Error loading collection: {error_text(e)}", type='warning')
+        if not self.load_is_current(load_id):
+            return  # another collection was selected meanwhile; its load shows the page
 
-        self.state['current_collection'] = collection
+        self.show_collection(collection, filename)
 
         owned_details = {}
         max_qty = 0
@@ -533,11 +523,14 @@ class CollectionPage:
 
         self.state['max_owned_quantity'] = max(100, max_qty)
 
-        self.state['cards_consolidated'] = await run.io_bound(build_consolidated_vms, api_cards, owned_details)
-
-        self.state['cards_collectors'] = []
+        consolidated = await run.io_bound(build_consolidated_vms, api_cards, owned_details)
+        collectors = []
         if self.state['view_scope'] == 'collectors':
-             self.state['cards_collectors'] = await run.io_bound(build_collector_rows, api_cards, owned_details, self.state['language'])
+             collectors = await run.io_bound(build_collector_rows, api_cards, owned_details, self.state['language'])
+        if not self.load_is_current(load_id):
+            return
+        self.state['cards_consolidated'] = consolidated
+        self.state['cards_collectors'] = collectors
 
         await self.apply_filters(reset_page=not keep_page)
         self.update_filter_ui()
@@ -1203,198 +1196,52 @@ class CollectionPage:
                      )
                      self.state['cards_collectors'].append(ph_row)
 
-    async def flush_pending_save(self) -> bool:
-        """Save a scheduled change now; False if it could not be saved."""
-        if self.save_task:
-            self.save_task.cancel()
-            self.save_task = None
-        col_name = self.state['selected_file']
-        if not col_name or not self.pending_log.has_pending(col_name):
-            return True
-        try:
-            await save_collection_from_ui(self.state['current_collection'], col_name, self.pending_log)
-        except Exception as e:
-            logger.error(f"Save before undo failed: {e}")
-            return False
-        return True
-
     @audited("Undo last change")
     async def undo_last_action(self):
-        col_name = self.state['selected_file']
-        if not col_name: return
-        if not await self.flush_pending_save():
-            ui.notify('Resolve the unsaved change first; nothing was undone.', type='warning')
-            return
+        if await self.undo_last(changelog_manager):
+            await self.load_data(keep_page=True)
+            self.render_header.refresh()
 
-        col = self.state['current_collection']
-        if not col:
-            return
+    async def save_card_change(self, api_card: ApiCard, set_code, rarity, language, quantity, condition, first_edition, image_id: Optional[int] = None, variant_id: Optional[str] = None, mode: str = 'SET', storage_location: Optional[str] = None, **kwargs):
+        """Apply an ADD or SET from the card view.
 
-        def revert(work, change):
-            entries = change.get('changes', []) if change.get('type') == 'batch' else [change]
-            for c in entries:
-                data = c['card_data']
-                revert_qty = revert_quantity(c)  # refuses legacy SET entries
-                api_card = self.api_card_map.get(data['card_id'])
-                if not api_card:
-                    raise ValueError("Card data not found for undo.")
-                CollectionEditor.apply_change(
-                    collection=work,
-                    api_card=api_card,
-                    set_code=data.get('set_code', ''),
-                    rarity=data.get('rarity', ''),
-                    language=data['language'],
-                    quantity=revert_qty,
-                    condition=data['condition'],
-                    first_edition=data['first_edition'],
-                    image_id=data.get('image_id'),
-                    variant_id=data.get('variant_id'),
-                    mode='ADD',
-                    storage_location=data.get('storage_location'),
-                    storage_position=data.get('storage_position'),
-                )
-
-        # Revert on a copy, save it, and only then mark the change undone (#600):
-        # a refused save leaves the page and the changelog as they were.
-        try:
-            undone = await undo_collection_from_ui(col, col_name, changelog_manager, revert)
-        except SaveConflictError:
-            return  # the dialog explains it; Undo can be retried
-        except Exception as e:
-            logger.error(f"Undo failed: {e}")
-            ui.notify(f"Undo failed: {error_text(e)}", type='negative')
-            return
-        if not undone:
-            ui.notify("Nothing to undo.", type='warning')
-            return
-        last_change, saved = undone
-        self.state['current_collection'] = saved
-        if last_change.get('type') == 'batch':
-            ui.notify(f"Undid batch: {last_change.get('description')}", type='positive')
-        else:
-            ui.notify(f"Undid: {last_change['action']}", type='positive')
-        await self.load_data(keep_page=True)
-        self.render_header.refresh()
-
-    async def save_card_change(self, api_card: ApiCard, set_code, rarity, language, quantity, condition, first_edition, image_id: Optional[int] = None, variant_id: Optional[str] = None, mode: str = 'SET', skip_log: bool = False, storage_location: Optional[str] = None, **kwargs):
-        if not self.state['current_collection']:
+        ``storage_location`` names a storage; copies are removed from it whatever
+        slot they are in (``CollectionEditor.apply_copies``).
+        """
+        current = self.editing()
+        if not current:
             ui.notify('No collection selected.', type='negative')
             return
-
-        col = self.state['current_collection']
+        col, filename = current  # stay with this one if the user switches meanwhile
 
         try:
-            modified = False
+            # Ensure variant exists in global DB
+            await ygo_service.ensure_card_variant(
+                card_id=api_card.id,
+                set_code=set_code,
+                set_rarity=rarity,
+                image_id=image_id,
+                language=config_manager.get_language().lower()
+            )
 
-            if mode == 'MOVE':
-                src_var_id = kwargs.get('source_variant_id')
-                src_lang = kwargs.get('source_language')
-                src_cond = kwargs.get('source_condition')
-                src_first = kwargs.get('source_first_edition')
-                src_qty = kwargs.get('source_quantity', 0)
-
-                if src_qty > 0:
-                    # 1. Remove from Source
-                    CollectionEditor.apply_change(
-                        col, api_card,
-                        set_code="", rarity="",
-                        language=src_lang, quantity=-src_qty, condition=src_cond, first_edition=src_first,
-                        variant_id=src_var_id, mode='ADD'
-                    )
-                    self._update_in_memory(api_card, "", "", src_lang, -src_qty, src_cond, src_first, None, src_var_id, mode='ADD')
-
-                    # 2. Add to Target
-                    # Ensure target variant exists
-                    await ygo_service.ensure_card_variant(
-                        card_id=api_card.id,
-                        set_code=set_code,
-                        set_rarity=rarity,
-                        image_id=image_id,
-                        language=config_manager.get_language().lower()
-                    )
-
-                    CollectionEditor.apply_change(
-                        col, api_card,
-                        set_code=set_code, rarity=rarity,
-                        language=language, quantity=src_qty, condition=condition, first_edition=first_edition,
-                        image_id=image_id, variant_id=variant_id, mode='ADD',
-                        storage_location=storage_location
-                    )
-                    # Note: _update_in_memory does not currently track storage location, but that's fine for totals.
-                    self._update_in_memory(api_card, set_code, rarity, language, src_qty, condition, first_edition, image_id, variant_id, mode='ADD')
-
-                    modified = True
-
-                    if not skip_log:
-                        changes = [
-                            {'action': 'REMOVE', 'quantity': src_qty, 'card_data': {
-                                'card_id': api_card.id, 'variant_id': src_var_id, 'language': src_lang, 'condition': src_cond, 'first_edition': src_first
-                            }},
-                            {'action': 'ADD', 'quantity': src_qty, 'card_data': {
-                                'card_id': api_card.id, 'variant_id': variant_id, 'set_code': set_code, 'rarity': rarity, 'language': language, 'condition': condition, 'first_edition': first_edition, 'image_id': image_id, 'storage_location': storage_location
-                            }}
-                        ]
-                        self.pending_log.log_batch_change(self.state['selected_file'], "Moved Entry", changes)
-
-            else:
-                # Standard ADD/SET
-                # Ensure variant exists in global DB
-                await ygo_service.ensure_card_variant(
-                    card_id=api_card.id,
-                    set_code=set_code,
-                    set_rarity=rarity,
-                    image_id=image_id,
-                    language=config_manager.get_language().lower()
-                )
-
-                previous = CollectionEditor.get_quantity(
-                    col, api_card.id, variant_id, set_code, rarity, image_id, language, condition,
-                    first_edition, storage_location=storage_location,
-                )
-                modified = CollectionEditor.apply_change(
-                    collection=col,
-                    api_card=api_card,
-                    set_code=set_code,
-                    rarity=rarity,
-                    language=language,
-                    quantity=quantity,
-                    condition=condition,
-                    first_edition=first_edition,
-                    image_id=image_id,
-                    variant_id=variant_id,
-                    mode=mode,
-                    storage_location=storage_location
-                )
-
-                if modified:
-                    self._update_in_memory(api_card, set_code, rarity, language, quantity, condition, first_edition, image_id, variant_id, mode)
-
-                if modified and not skip_log:
-                    card_data = {
-                        'card_id': api_card.id,
-                        'name': api_card.name,
-                        'set_code': set_code,
-                        'rarity': rarity,
-                        'image_id': image_id,
-                        'language': language,
-                        'condition': condition,
-                        'first_edition': first_edition,
-                        'variant_id': variant_id,
-                        'storage_location': storage_location
-                    }
-                    logged = as_logged_change(mode, quantity, previous)  # SET -> ADD/REMOVE of the difference
-                    if logged:
-                        self.pending_log.log_change(self.state['selected_file'], logged[0], card_data, logged[1])
-
-            if modified:
-                await self.apply_filters(reset_page=False)
-                self._schedule_save()
+            records = self.record(col, filename, [api_card.id], lambda: CollectionEditor.apply_copies(
+                col, api_card, set_code=set_code, rarity=rarity, language=language, quantity=quantity,
+                condition=condition, first_edition=first_edition, image_id=image_id, variant_id=variant_id,
+                mode=mode, storage_location=storage_location,
+            ), f"Edited {api_card.name}")
+            if records:
+                self.schedule_collection_save(col, filename)
+                if self.state['current_collection'] is col:
+                    self._update_in_memory(api_card, set_code, rarity, language, quantity, condition,
+                                           first_edition, image_id, variant_id, mode)
+                    await self.apply_filters(reset_page=False)
+                    self.render_header.refresh()
                 ui.notify('Collection updated.', type='positive')
-                self.render_header.refresh()
             else:
-                # No change needed, but maybe refresh just in case? Or just do nothing.
-                pass
+                ui.notify('Nothing changed: the collection already has these values.', type='info')
 
+        except EditError as e:
+            ui.notify(str(e), type='warning')
         except Exception as e:
             logger.error(f"Error saving collection: {e}", exc_info=True)
             ui.notify(f"Error saving: {error_text(e)}", type='negative')
@@ -1711,45 +1558,24 @@ class CollectionPage:
             name_input = ui.input('Collection Name').classes('w-full').props('autofocus')
 
             async def create():
-                name = name_input.value.strip()
-                if not name:
-                    ui.notify('Please enter a name.', type='warning')
-                    return
-
-                # Ensure extension
-                if not name.endswith(('.json', '.yaml', '.yml')):
-                    name += '.json'
-
-                try:
-                    name = sanitize_collection_filename(name)
-                except ValueError as e:
-                    ui.notify(str(e), type='negative')
-                    return
-
-                # Check if exists
-                existing = persistence.list_collections()
-                if name in existing:
-                    ui.notify(f'Collection "{name}" already exists.', type='negative')
-                    return
-
-                # Create empty collection
-                new_col = Collection(name=name.replace('.json', '').replace('.yaml', '').replace('.yml', ''), cards=[])
-                try:
-                    await save_collection_from_ui(new_col, name)
-                    ui.notify(f'Collection "{name}" created.', type='positive')
-                    self.state['selected_file'] = name
+                name = await self.create_collection(name_input.value)
+                if name:
                     d.close()
-                    # Reload data and header
-                    await self.load_data()
-                    self.render_header.refresh()
-                except Exception as e:
-                    logger.error(f"Error creating collection: {e}")
-                    ui.notify(f"Error creating collection: {e}", type='negative')
+                    await self.select_collection(name)
 
             with ui.row().classes('w-full justify-end q-mt-md'):
                 ui.button('Cancel', on_click=lambda: [d.close(), self.render_header.refresh()]).props('flat')
                 ui.button('Create', on_click=create).props('color=positive')
         d.open()
+
+    async def select_collection(self, filename):
+        """Switch the page to another collection file."""
+        if not await self.switch_collection(filename):
+            self.render_header.refresh()  # show the collection the page still has
+            return
+        persistence.save_ui_state({'collection_selected_file': filename})
+        await self.load_data()
+        self.render_header.refresh()  # the undo button belongs to the new file (#583)
 
     @ui.refreshable
     def render_header(self):
@@ -1788,9 +1614,7 @@ class CollectionPage:
                     # Revert selection to current real collection if dialog is cancelled?
                     # We will handle that in the dialog logic or just refresh header
                 else:
-                    self.state['selected_file'] = val
-                    persistence.save_ui_state({'collection_selected_file': val})
-                    await self.load_data()
+                    await self.select_collection(val)
 
             with ui.select(file_options, value=self.state['selected_file'], label='Collection',
                       on_change=handle_collection_change).classes('w-40'):
@@ -1863,7 +1687,7 @@ class CollectionPage:
             has_history = False
             if self.state['selected_file']:
                  last = changelog_manager.get_last_change(self.state['selected_file'])
-                 has_history = last is not None
+                 has_history = last is not None or self.pending_log.has_pending(self.state['selected_file'])
 
             undo_btn = ui.button('Undo Last', icon='undo', on_click=self.undo_last_action).props('flat color=white')
             if not has_history:
