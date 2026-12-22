@@ -60,7 +60,7 @@ class Memory:
             if id(value) in seen:
                 continue
             if isinstance(value, CONTAINERS):
-                if not (is_module and name.isupper()) and not name.startswith("__") and len(value) <= MANY:
+                if not (is_module and name.isupper() and value) and not name.startswith("__") and len(value) <= MANY:
                     seen.add(id(value))
                     self.containers.append((value, value.copy()))
             elif _is_ours(value):

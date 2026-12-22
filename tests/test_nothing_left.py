@@ -4,7 +4,7 @@ import os
 
 import pytest
 
-from src.services import exchange_rates, updates
+from src.services import auth_middleware, exchange_rates, updates
 from src.services.scanning import _older_queue
 from src.services.ygo_api import ygo_service
 
@@ -13,6 +13,8 @@ from src.services.ygo_api import ygo_service
 def test_files_services_and_modules_are_as_at_the_start(turn, monkeypatch):
     assert not os.path.exists("data/preferences.json") and not hasattr(ygo_service, "left") and "xx" not in ygo_service._cards_cache
     assert not hasattr(updates.price_book, "left") and exchange_rates.exchange_rates is not None and _older_queue.cache_info().currsize == 0
+    assert not auth_middleware._CORRELATION_OWNERS
+    auth_middleware._CORRELATION_OWNERS["left"] = turn
     os.makedirs("data", exist_ok=True)
     with open("data/preferences.json", "w", encoding="utf-8") as handle:
         handle.write("{}")
