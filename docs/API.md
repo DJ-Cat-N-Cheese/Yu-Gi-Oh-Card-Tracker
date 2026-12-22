@@ -133,6 +133,13 @@ one (`POST .../{id}/apply|dismiss`) and can take either back (`POST .../{id}/und
 if the deck is not the one the suggestion was made for, the answer is 409 `deck_changed` unless `although_changed` is sent. Suggestions
 are kept with the notes and tags of the deck: they follow a new name or folder, deletion and its undo, and the backup, not a copy of
 the deck. At most 30 may be open per deck, texts have at most 400 characters and are plain text; the last 20 decisions are kept.
+A stop of the server in the middle of applying or undoing leaves the deck and the suggestion as before, or both changed.
+
+A whole new deck is proposed with `POST /deck-proposals` (`write`): `name`, `asked`, `reason`, `main`, `extra`, `side`. It is in no list of
+decks before a person makes a deck of it with `POST /deck-proposals/{id}/apply` (`name`, `folder`; it never replaces a deck), or dismisses it
+(`.../dismiss`). `.../undo` takes either back; the deck is removed only if nothing about it was changed since, otherwise 409 `deck_changed`.
+At most 10 may be open. `GET /deck-copies?collection=` lists the cards of a collection with the copies no other deck uses (`free`): every saved
+deck counts as built, except the one named with `deck`.
 
 Decks have a `revision` in the answer and in `ETag`. `PUT /decks/{name}` with an old one as `If-Match` answers 412 with
 the deck as it is now in `current`.
@@ -170,6 +177,7 @@ collection (`file#number`) has no record: a second time it says 409 `already_und
 | Cards and entries | `GET/POST /collections/{f}/cards`, `GET/PATCH/DELETE /collections/{f}/cards/{card_id}`, `PATCH /collections/{f}/entries` (`{entry, changes}`: condition, language, edition, storage, position, quantity, purchase price/date, market value; merges into a matching stack), `POST /collections/{f}/entries/move` (`{entry, to_storage, to_position, quantity}`), `POST /collections/{f}/batch` (`add`/`set`/`remove`/`edit`/`move`, up to 1000, all or nothing, one history operation) |
 | Storage | `GET/POST /collections/{f}/storage`, `GET/PATCH/DELETE /collections/{f}/storage/{name}` (a rename moves the cards; delete unassigns them or `remap_to`), `GET/POST /collections/{f}/storage/{name}/image` (JPEG/PNG/GIF/WebP as the multipart field `file` or the raw body, max 10 MB, else `413`; stored under a generated name; the replaced image is deleted) |
 | Decks | `GET /decks` (filters, `collection` for ownership, `summary=true` for what is in each deck), `GET /decks/{name}/summary`, `POST /decks/summary` (cards that need not be saved), `GET /decks/{name}/pull-list?collection=`, `GET /decks/tree` (`problem` on `main`: why notes and tags are missing), `POST /decks`, `POST /decks/import` (`ydk` text or an `https://ygoprodeck.com/deck/...` `url`; redirects only within ygoprodeck.com, page max 2 MB; `?preview=true` saves nothing, `keep_both` saves under a free name), `POST /decks/bulk-move`, `POST /decks/bulk-delete` (**admin**), `POST /decks/restore` (brings deleted decks back with folder, notes and tags, unchanged; takes `undo` of the answer to a deletion), `GET/PUT /decks/{name}`, `DELETE /decks/{name}` (**admin**), `PATCH /decks/{name}/metadata`, `POST /decks/{name}/rename|move|duplicate`, `GET/POST /decks/{name}/suggestions` (see below), `GET /decks/{name}/ownership?collection=`, `GET /decks/{name}/export?format=ydk|csv|json|cardmarket&scope=full|missing&collection=` |
+| Proposed decks, free copies | `GET/POST /deck-proposals`, `POST /deck-proposals/{id}/apply|dismiss|undo`, `GET /deck-copies?collection=` (see above) |
 | Deck folders | `GET/POST/PATCH /deck-folders`, `POST /deck-folders/rename`, `DELETE /deck-folders?path=&mode=move_to_main|delete_contents` (**admin**; only decks are moved or deleted: with other files in it the folder stays, and `left` names them; `errors`: decks that stayed, with the reason) |
 | Settings | **admin** only: `GET /settings`, `PATCH /settings/app`, `PATCH /settings/scanner`. Only allow-listed, non-secret settings; credentials are never returned or accepted |
 | Catalog | `GET /db/cards`, `/db/cards/{id}`, `/db/sets`, `/db/sets/{code}`; `POST /db/import/card|set` (**admin**) |

@@ -6566,6 +6566,469 @@
         }
       }
     },
+    "/api/v1/deck-proposals": {
+      "get": {
+        "tags": [
+          "decks"
+        ],
+        "summary": "List Deck Proposals",
+        "description": "New decks an assistant proposed. None of them is a deck before a person applies it.",
+        "operationId": "list_deck_proposals_api_v1_deck_proposals_get",
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DeckProposalList"
+                }
+              }
+            }
+          },
+          "4XX": {
+            "description": "The request was refused",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "5XX": {
+            "description": "The server failed",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ]
+      },
+      "post": {
+        "tags": [
+          "decks"
+        ],
+        "summary": "Propose Deck",
+        "description": "Propose a whole new deck. Nothing is saved among the decks; a person sees it with its reason and decides.\n\nAt most 10 may be open. 400 names every card that is unknown, in the wrong part or there more than three times.",
+        "operationId": "propose_deck_api_v1_deck_proposals_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/DeckProposalInput"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DeckProposalList"
+                }
+              }
+            }
+          },
+          "4XX": {
+            "description": "The request was refused",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "5XX": {
+            "description": "The server failed",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ]
+      }
+    },
+    "/api/v1/deck-proposals/{proposal_id}/apply": {
+      "post": {
+        "tags": [
+          "decks"
+        ],
+        "summary": "Apply Deck Proposal",
+        "description": "Make a deck of it, for the person who decided it. It never replaces a deck.",
+        "operationId": "apply_deck_proposal_api_v1_deck_proposals__proposal_id__apply_post",
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "proposal_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Proposal Id"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ProposalApplyRequest"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DeckProposalDone"
+                }
+              }
+            }
+          },
+          "4XX": {
+            "description": "The request was refused",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "5XX": {
+            "description": "The server failed",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/deck-proposals/{proposal_id}/dismiss": {
+      "post": {
+        "tags": [
+          "decks"
+        ],
+        "summary": "Dismiss Deck Proposal",
+        "operationId": "dismiss_deck_proposal_api_v1_deck_proposals__proposal_id__dismiss_post",
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "proposal_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Proposal Id"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DeckProposalList"
+                }
+              }
+            }
+          },
+          "4XX": {
+            "description": "The request was refused",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "5XX": {
+            "description": "The server failed",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/deck-proposals/{proposal_id}/undo": {
+      "post": {
+        "tags": [
+          "decks"
+        ],
+        "summary": "Undo Deck Proposal",
+        "description": "The proposal is open again. The deck that was made of it is removed; 409 if anything about it was changed since.",
+        "operationId": "undo_deck_proposal_api_v1_deck_proposals__proposal_id__undo_post",
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "proposal_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Proposal Id"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DeckProposalList"
+                }
+              }
+            }
+          },
+          "4XX": {
+            "description": "The request was refused",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "5XX": {
+            "description": "The server failed",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/deck-copies": {
+      "get": {
+        "tags": [
+          "decks"
+        ],
+        "summary": "List Card Copies",
+        "description": "The cards of a collection with the copies that no other deck uses.",
+        "operationId": "list_card_copies_api_v1_deck_copies_get",
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "collection",
+            "in": "query",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "description": "Collection file, e.g. `main.json`",
+              "title": "Collection"
+            },
+            "description": "Collection file, e.g. `main.json`"
+          },
+          {
+            "name": "deck",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Copies in this deck count as free: for changing it",
+              "title": "Deck"
+            },
+            "description": "Copies in this deck count as free: for changing it"
+          },
+          {
+            "name": "folder",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "description": "Folder path; `main` is the root, nested as `Tournament/2026`",
+              "default": "main",
+              "title": "Folder"
+            },
+            "description": "Folder path; `main` is the root, nested as `Tournament/2026`"
+          },
+          {
+            "name": "q",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "maxLength": 200,
+              "description": "Part of the card name",
+              "default": "",
+              "title": "Q"
+            },
+            "description": "Part of the card name"
+          },
+          {
+            "name": "archetype",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "maxLength": 200,
+              "default": "",
+              "title": "Archetype"
+            }
+          },
+          {
+            "name": "type",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "maxLength": 100,
+              "description": "Part of the card type, e.g. `Trap` or `Synchro`",
+              "default": "",
+              "title": "Type"
+            },
+            "description": "Part of the card type, e.g. `Trap` or `Synchro`"
+          },
+          {
+            "name": "card_id",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "array",
+              "items": {
+                "type": "integer"
+              },
+              "maxItems": 200,
+              "description": "Only these cards, also those not owned",
+              "default": [],
+              "title": "Card Id"
+            },
+            "description": "Only these cards, also those not owned"
+          },
+          {
+            "name": "only_free",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "boolean",
+              "description": "Leave out cards without a free copy",
+              "default": false,
+              "title": "Only Free"
+            },
+            "description": "Leave out cards without a free copy"
+          },
+          {
+            "name": "limit",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "maximum": 1000,
+              "minimum": 1,
+              "default": 200,
+              "title": "Limit"
+            }
+          },
+          {
+            "name": "offset",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "minimum": 0,
+              "default": 0,
+              "title": "Offset"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CardCopiesPage"
+                }
+              }
+            }
+          },
+          "4XX": {
+            "description": "The request was refused",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "5XX": {
+            "description": "The server failed",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/v1/decks/{filename}/ownership": {
       "get": {
         "tags": [
@@ -19876,6 +20339,101 @@
         ],
         "title": "CardAddRequest"
       },
+      "CardCopies": {
+        "properties": {
+          "card_id": {
+            "type": "integer",
+            "title": "Card Id"
+          },
+          "name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Name",
+            "description": "null: the card catalog does not know this card"
+          },
+          "type": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Type"
+          },
+          "archetype": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Archetype"
+          },
+          "owned": {
+            "type": "integer",
+            "title": "Owned"
+          },
+          "in_decks": {
+            "type": "integer",
+            "title": "In Decks",
+            "description": "Copies in all saved decks, as if every one of them were built"
+          },
+          "free": {
+            "type": "integer",
+            "title": "Free",
+            "description": "Owned copies no other deck needs"
+          }
+        },
+        "type": "object",
+        "required": [
+          "card_id",
+          "name",
+          "type",
+          "archetype",
+          "owned",
+          "in_decks",
+          "free"
+        ],
+        "title": "CardCopies"
+      },
+      "CardCopiesPage": {
+        "properties": {
+          "total": {
+            "type": "integer",
+            "title": "Total",
+            "description": "Different cards that match, not only those in `cards`"
+          },
+          "unreadable_decks": {
+            "type": "integer",
+            "title": "Unreadable Decks",
+            "description": "Decks whose file could not be read; their cards count as free"
+          },
+          "cards": {
+            "items": {
+              "$ref": "#/components/schemas/CardCopies"
+            },
+            "type": "array",
+            "title": "Cards"
+          }
+        },
+        "type": "object",
+        "required": [
+          "total",
+          "unreadable_decks",
+          "cards"
+        ],
+        "title": "CardCopiesPage"
+      },
       "CardCountOut": {
         "properties": {
           "recorded": {
@@ -24227,6 +24785,229 @@
           "found"
         ],
         "title": "DeckProblem"
+      },
+      "DeckProposal": {
+        "properties": {
+          "main": {
+            "items": {
+              "type": "integer",
+              "maximum": 2147483648.0,
+              "minimum": 1.0
+            },
+            "type": "array",
+            "maxItems": 200,
+            "title": "Main"
+          },
+          "extra": {
+            "items": {
+              "type": "integer",
+              "maximum": 2147483648.0,
+              "minimum": 1.0
+            },
+            "type": "array",
+            "maxItems": 200,
+            "title": "Extra"
+          },
+          "side": {
+            "items": {
+              "type": "integer",
+              "maximum": 2147483648.0,
+              "minimum": 1.0
+            },
+            "type": "array",
+            "maxItems": 200,
+            "title": "Side"
+          },
+          "id": {
+            "type": "string",
+            "title": "Id"
+          },
+          "name": {
+            "type": "string",
+            "title": "Name"
+          },
+          "asked": {
+            "type": "string",
+            "title": "Asked"
+          },
+          "reason": {
+            "type": "string",
+            "title": "Reason"
+          },
+          "by": {
+            "type": "string",
+            "title": "By",
+            "description": "Name of the user or API key that added it"
+          },
+          "by_key": {
+            "type": "boolean",
+            "title": "By Key"
+          },
+          "at": {
+            "type": "number",
+            "title": "At"
+          },
+          "state": {
+            "type": "string",
+            "enum": [
+              "open",
+              "applied",
+              "dismissed"
+            ],
+            "title": "State"
+          },
+          "decided_at": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Decided At"
+          },
+          "deck": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/src__api__models_decks__DeckRef"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The deck that was made of it, under the name it got then"
+          },
+          "problem": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Problem",
+            "description": "Why it cannot be undone (applied)"
+          }
+        },
+        "type": "object",
+        "required": [
+          "id",
+          "name",
+          "asked",
+          "reason",
+          "by",
+          "by_key",
+          "at",
+          "state",
+          "decided_at",
+          "deck",
+          "problem"
+        ],
+        "title": "DeckProposal",
+        "description": "`name`, `asked`, `reason` and `by` are words of an assistant or a person: show them as plain text only."
+      },
+      "DeckProposalDone": {
+        "properties": {
+          "proposals": {
+            "items": {
+              "$ref": "#/components/schemas/DeckProposal"
+            },
+            "type": "array",
+            "title": "Proposals",
+            "description": "Open ones first, then the latest decisions"
+          },
+          "deck": {
+            "$ref": "#/components/schemas/DeckPage"
+          }
+        },
+        "type": "object",
+        "required": [
+          "proposals",
+          "deck"
+        ],
+        "title": "DeckProposalDone"
+      },
+      "DeckProposalInput": {
+        "properties": {
+          "main": {
+            "items": {
+              "type": "integer",
+              "maximum": 2147483648.0,
+              "minimum": 1.0
+            },
+            "type": "array",
+            "maxItems": 200,
+            "title": "Main"
+          },
+          "extra": {
+            "items": {
+              "type": "integer",
+              "maximum": 2147483648.0,
+              "minimum": 1.0
+            },
+            "type": "array",
+            "maxItems": 200,
+            "title": "Extra"
+          },
+          "side": {
+            "items": {
+              "type": "integer",
+              "maximum": 2147483648.0,
+              "minimum": 1.0
+            },
+            "type": "array",
+            "maxItems": 200,
+            "title": "Side"
+          },
+          "name": {
+            "type": "string",
+            "maxLength": 120,
+            "minLength": 1,
+            "title": "Name",
+            "description": "Plain text"
+          },
+          "asked": {
+            "type": "string",
+            "maxLength": 400,
+            "title": "Asked",
+            "description": "What the person asked for. Plain text",
+            "default": ""
+          },
+          "reason": {
+            "type": "string",
+            "maxLength": 400,
+            "minLength": 1,
+            "title": "Reason",
+            "description": "How the deck works, for a person. Plain text"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "name",
+          "reason"
+        ],
+        "title": "DeckProposalInput",
+        "description": "A whole new deck. It may still have too few cards, but none that no deck may have."
+      },
+      "DeckProposalList": {
+        "properties": {
+          "proposals": {
+            "items": {
+              "$ref": "#/components/schemas/DeckProposal"
+            },
+            "type": "array",
+            "title": "Proposals",
+            "description": "Open ones first, then the latest decisions"
+          }
+        },
+        "type": "object",
+        "required": [
+          "proposals"
+        ],
+        "title": "DeckProposalList"
       },
       "DeckRenameRequest": {
         "properties": {
@@ -31757,6 +32538,32 @@
           "price"
         ],
         "title": "ProductOut"
+      },
+      "ProposalApplyRequest": {
+        "properties": {
+          "name": {
+            "anyOf": [
+              {
+                "type": "string",
+                "maxLength": 120,
+                "minLength": 1
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Name",
+            "description": "409 if a deck has it. Left out: the proposed name, with a number if a deck has it"
+          },
+          "folder": {
+            "type": "string",
+            "title": "Folder",
+            "default": "main"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "title": "ProposalApplyRequest"
       },
       "PullEntry": {
         "properties": {

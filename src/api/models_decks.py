@@ -8,6 +8,7 @@ from pydantic import BaseModel, ConfigDict, Field
 
 from src.api.models import (DeckContent, DeckDetail, DeckImportRequest, DeckMetadataRequest, DeckSummaryModel,
                             FolderDeleteResponse)
+from src.services.deck_proposals import MAX_NAME as MAX_PROPOSED_NAME
 from src.services.deck_suggestions import MAX_AT_ONCE, MAX_CHANGES, MAX_TEXT, DeckChange
 
 Section = Literal["main", "extra", "side"]
@@ -295,6 +296,64 @@ class SuggestionApplyRequest(BaseModel):
 
 class DeckSuggestionDone(DeckSuggestionList):
     deck: DeckPage
+
+
+class DeckProposalInput(DeckContent):
+    """A whole new deck. It may still have too few cards, but none that no deck may have."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    name: str = Field(..., min_length=1, max_length=MAX_PROPOSED_NAME, description="Plain text")
+    asked: str = Field("", max_length=MAX_TEXT, description="What the person asked for. Plain text")
+    reason: str = Field(..., min_length=1, max_length=MAX_TEXT, description="How the deck works, for a person. Plain text")
+
+
+class DeckProposal(DeckContent):
+    """`name`, `asked`, `reason` and `by` are words of an assistant or a person: show them as plain text only."""
+
+    id: str
+    name: str
+    asked: str
+    reason: str
+    by: str = Field(..., description="Name of the user or API key that added it")
+    by_key: bool
+    at: float
+    state: Literal["open", "applied", "dismissed"]
+    decided_at: Optional[float]
+    deck: Optional[DeckRef] = Field(..., description="The deck that was made of it, under the name it got then")
+    problem: Optional[str] = Field(..., description="Why it cannot be undone (applied)")
+
+
+class DeckProposalList(BaseModel):
+    proposals: List[DeckProposal] = Field(..., description="Open ones first, then the latest decisions")
+
+
+class ProposalApplyRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    name: Optional[str] = Field(None, min_length=1, max_length=120, description=(
+        "409 if a deck has it. Left out: the proposed name, with a number if a deck has it"))
+    folder: str = "main"
+
+
+class DeckProposalDone(DeckProposalList):
+    deck: DeckPage
+
+
+class CardCopies(BaseModel):
+    card_id: int
+    name: Optional[str] = Field(..., description="null: the card catalog does not know this card")
+    type: Optional[str]
+    archetype: Optional[str]
+    owned: int
+    in_decks: int = Field(..., description="Copies in all saved decks, as if every one of them were built")
+    free: int = Field(..., description="Owned copies no other deck needs")
+
+
+class CardCopiesPage(BaseModel):
+    total: int = Field(..., description="Different cards that match, not only those in `cards`")
+    unreadable_decks: int = Field(..., description="Decks whose file could not be read; their cards count as free")
+    cards: List[CardCopies]
 
 
 class PullEntry(BaseModel):

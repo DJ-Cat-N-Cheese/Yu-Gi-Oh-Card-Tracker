@@ -308,12 +308,12 @@ def _deck_delta_summary(before: Optional[Mapping[str, List[int]]], after: Mappin
 
 
 def record_deck_save(deck_id: str, before: Optional[Dict[str, List[int]]], after: Dict[str, List[int]],
-                     *, action: Optional[str] = None) -> Optional[Dict[str, Any]]:
+                     *, action: Optional[str] = None, correlation_id: Optional[str] = None) -> Optional[Dict[str, Any]]:
     if before == after:
         return None
     resolved = action or ("create" if before is None else "update")
     verb = {"create": "Created", "import": "Imported"}.get(resolved, "Saved")
-    return audit.record("deck", deck_id, resolved, before=before, after=after,
+    return audit.record("deck", deck_id, resolved, before=before, after=after, correlation_id=correlation_id,
                         summary=f"{verb} deck {deck_id} ({_deck_delta_summary(before, after)})")
 
 
