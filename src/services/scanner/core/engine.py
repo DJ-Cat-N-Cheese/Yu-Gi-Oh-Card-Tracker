@@ -64,7 +64,8 @@ def _default_session(cards: Cards, images_dir: str, network_dir: str):
 
     cv2.setNumThreads(2)
     # Beside the network, whose own folder is replaced as a whole.
-    reader = create_reader(folder=network_dir and os.path.join(os.path.dirname(os.path.abspath(network_dir)), "text_reader"))
+    beside = os.path.dirname(os.path.abspath(network_dir)) if network_dir else ""
+    reader = create_reader(folder=beside and os.path.join(beside, "text_reader"))
     return ScanSession(CoreCatalog(cards), reader, images_dir, GlyphNet.load(network_dir))
 
 
@@ -183,6 +184,7 @@ class ScanEngine:
     """
     GETTING_READY = "Getting text recognition ready. This can take a few minutes the first time."
     FAILURES, PAUSE = 3, 60.            # after so many unread pictures in a row, one try in so many seconds
+    PREPARE_AGAIN = 5.
     GRACE = 5.                          # seconds the process has to answer after the limit it was given
 
     def __init__(self, load_cards: Callable[[], Dict[str, Iterable]], images_dir: str, network_dir: str = "",
@@ -234,6 +236,21 @@ class ScanEngine:
     def read_picture(self, image: np.ndarray) -> Item:
         """One finished picture of one card: named, ready or open. The card on the table is not touched."""
         return self._read("read_picture", image)
+
+    def prepare(self) -> None:
+        """Get text recognition ready in the background. Call it when the app starts; it returns at once."""
+        threading.Thread(target=self._prepare, name="scanner-prepare", daemon=True).start()
+
+    def _prepare(self) -> None:
+        while True:
+            try:
+                self._ask("prepare")
+                return
+            except (EngineError, ReaderUnavailable) as error:
+                if self._reader_state != "preparing":
+                    logger.warning("Text recognition not prepared (%s)", error.code)
+                    return
+            time.sleep(self.PREPARE_AGAIN)          # pictures go first
 
     def picture(self, item_id: str) -> Optional[CardPicture]:
         """The straightened colour picture of the item, for the server to keep. ``None`` if the card was not located."""

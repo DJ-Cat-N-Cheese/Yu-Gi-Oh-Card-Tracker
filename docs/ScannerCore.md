@@ -83,7 +83,7 @@ Readable set letters only change the order. They would settle more codes, but a 
 
 `forget` and `catalog_changed` never wait for a picture that is being read. Engine and reader share one time limit per picture (45 s). There is one text helper at a time, and it ends with its engine, whatever ends that.
 
-* **First start:** macOS prepares its models for a new helper, which can take minutes on a busy computer and begins again if it is interrupted. So the helper is built once per version of its source (beside `network_dir`, in `text_reader`) and is not ended while it gets ready. `status` stays `starting` with a message; pictures of that time leave their card open, and `read_picture` and `match_crop` raise `EngineError("reader_preparing")`.
+* **First start:** macOS prepares its models for a new helper, which can take minutes on a busy computer and begins again if it is interrupted. So the helper is built once per version of its source (beside `network_dir`, in `text_reader`) and is not ended while it gets ready, for up to five minutes; if it refuses pictures in that time it is asked again after 20 seconds. Call `engine.prepare()` when the app starts: it returns at once and gets everything ready in the background, before the first card. `status` stays `starting` with a message; pictures of that time leave their card open, and `read_picture` and `match_crop` raise `EngineError("reader_preparing")`.
 * **Outage:** after three unread pictures in a row `status` is `paused` with a message, and one picture a minute is tried. The others are answered with `not_read` at once, or `EngineError("reader_paused")`.
 
 ## When to send a picture

@@ -14,7 +14,7 @@ from src.services.scanner.core import network
 from src.services.scanner.core.network import NetworkSetup, NetworkUnavailable, convert
 from src.services.scanner.core.readers import ReaderUnavailable
 from src.services.scanner.core.session import FrameMeta
-from tests_support_scanner import crashing, memory_breaks, network_crashes, network_download_fails, network_works, reading, real, unavailable
+from tests_support_scanner import crashing, memory_breaks, network_crashes, network_download_fails, network_works, reading, reading_soon, real, unavailable
 
 PICTURE = np.zeros((300, 300), np.uint8)
 
@@ -368,3 +368,41 @@ def test_a_memory_that_cannot_be_opened_still_knows_the_cards(engine, tmp_path):
     scanner.stop()
     after = scanner.add_frame(card, FrameMeta("c", device="p", placement="1"))
     assert first.state == "ready" and [(e.type, e.item_id) for e in after] == [("frame", first.id)]
+
+
+def test_a_helper_that_refuses_pictures_at_first_is_kept_and_asked_again_later(engine, tmp_path):
+    scanner = engine(reading_soon, timeout=2.)
+    (tmp_path / "refuse").touch()
+    began = time.monotonic()
+    assert [scanner.add_frame(PICTURE, FrameMeta(name))[0].reason for name in "abcd"] == ["not_read"] * 4
+    assert (scanner.status, scanner.message) == ("starting", scanner.GETTING_READY)
+    (tmp_path / "refuse").unlink()
+    wait_for(lambda: scanner.add_frame(PICTURE, FrameMeta("e"))[0].reason is None)
+    assert time.monotonic() - began > .8 and len(helpers(tmp_path)) == 1 and scanner.status == "ready"
+
+
+def test_a_helper_that_goes_on_refusing_is_an_outage(engine, tmp_path):
+    scanner = engine(reading_soon, timeout=2.)
+    (tmp_path / "refuse").touch()
+    wait_for(lambda: scanner.add_frame(PICTURE, FrameMeta("a")) and scanner.status == "paused")
+
+
+def test_text_recognition_gets_ready_before_the_first_card(engine, tmp_path):
+    scanner = engine(reading_soon, timeout=.5)
+    scanner.PREPARE_AGAIN = .1
+    (tmp_path / "hang").touch()
+    began = time.monotonic()
+    scanner.prepare()
+    assert time.monotonic() - began < .1
+    wait_for(lambda: (tmp_path / "started").exists())
+    assert scanner.message == scanner.GETTING_READY
+    (tmp_path / "hang").unlink()
+    wait_for(lambda: scanner.status == "ready")
+    assert len(helpers(tmp_path)) == 1
+
+
+def test_preparing_without_a_reader_says_so_and_does_no_harm(engine):
+    scanner = engine(unavailable)
+    scanner.prepare()
+    wait_for(lambda: scanner.status == "unavailable")
+    assert scanner.message == "No reader here."

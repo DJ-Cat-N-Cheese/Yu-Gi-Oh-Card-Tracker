@@ -295,6 +295,10 @@ class ScanSession:
         placed.shown = self._item(placed)
         return placed.shown
 
+    def prepare(self) -> None:
+        """Get the text reader ready before the first card."""
+        getattr(self.reader, "prepare", lambda: None)()
+
     def use_network(self, folder: str) -> bool:
         """Load the small print network that was prepared meanwhile. Counts from the next picture on."""
         self.net = GlyphNet.load(folder)

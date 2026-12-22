@@ -97,6 +97,9 @@ with open(os.path.join(folder, "started"), "a") as file:
 for text in sys.stdin:
     while os.path.exists(os.path.join(folder, "hang")):
         time.sleep(.02)
+    if os.path.exists(os.path.join(folder, "refuse")):
+        print("null", flush=True)
+        continue
     print(json.dumps([["TITLE", 1.0, [0, 0, 9, 0, 9, 9, 0, 9], []]]), flush=True)
 """
 
@@ -125,6 +128,9 @@ class ReadingSession(CrashingSession):
             return self.unread(meta)
         return [Event("frame", meta.capture_id, item_id=",".join(self.forgotten))]
 
+    def prepare(self):
+        self.reader.prepare()
+
     def match_crop(self, crop, card_id):
         raise OSError("the reader does not answer")
 
@@ -133,6 +139,13 @@ class ReadingSession(CrashingSession):
 
 
 def reading(cards, images_dir, network_dir):
+    return ReadingSession(images_dir)
+
+
+def reading_soon(cards, images_dir, network_dir):
+    """Asks a helper that refused again after one second instead of twenty."""
+    from src.services.scanner.core import readers
+    readers.ASK_AGAIN = 1.
     return ReadingSession(images_dir)
 
 

@@ -62,8 +62,9 @@ class ReaderUnavailable(RuntimeError):
 
 # Seconds one picture may take. The engine waits for the reader exactly as long, so neither gives up while the other
 # still works. Before its first answer macOS prepares the models for the helper, which may take minutes on a busy
-# computer and begins again with every new helper. So that one is not ended because a picture ran out of time.
-PICTURE, PREPARING = 45., 600.
+# computer and begins again when it is interrupted; it may also refuse pictures for a while. In that time the helper is
+# kept, and a refused one is asked again only after a pause.
+PICTURE, PREPARING, ASK_AGAIN = 45., 300., 20.
 
 
 def build_helper(folder: str) -> Optional[str]:
@@ -96,8 +97,8 @@ class AppleVisionReader:
     """A small helper process around macOS text recognition. It uses the Neural Engine.
 
     Only one helper runs at a time, and it ends with this reader. ``deadline`` (``time.monotonic``) is when whoever
-    asked stops waiting. ``state``: ``cold``, ``preparing`` until the first answer of all, ``ready``, or
-    ``restarting`` for a helper that follows one that failed.
+    asked stops waiting. ``state``: ``cold``; ``preparing`` until the first answer, for five minutes at most; then
+    ``ready``, or ``failing`` when that did not come or a helper follows one that failed.
     """
     name = "apple_vision"
 
@@ -105,7 +106,8 @@ class AppleVisionReader:
         self._folder, self._first_timeout, self._timeout = folder, first_timeout, timeout
         self.deadline = float("inf")
         self._process: Optional[subprocess.Popen] = None
-        self._warm, self._answered, self._started = False, False, 0.
+        self._warm, self._started, self._ask_after = False, 0., 0.
+        self._first = True                  # nothing went wrong yet that waiting would not mend
         self._unsent, self._answer, self._owed = memoryview(b""), bytearray(), False
         self._lock = threading.Lock()
 
@@ -113,7 +115,7 @@ class AppleVisionReader:
     def state(self) -> str:
         if self._process is None:
             return "cold"
-        return "ready" if self._warm else "restarting" if self._answered else "preparing"
+        return "ready" if self._warm else "preparing" if self._first else "failing"
 
     @staticmethod
     def command(folder: str = "") -> Optional[List[str]]:
@@ -124,7 +126,7 @@ class AppleVisionReader:
 
     def close(self) -> None:
         process, self._process = self._process, None
-        self._warm, self._owed = False, False
+        self._warm, self._owed, self._ask_after = False, False, 0.
         if process:
             process.kill()
             process.wait(timeout=2)
@@ -141,7 +143,8 @@ class AppleVisionReader:
             self._started = time.monotonic()
             for stream in (self._process.stdin, self._process.stdout):
                 os.set_blocking(stream.fileno(), False)
-        end = min(self.deadline, time.monotonic() + self._timeout if self._warm else self._started + self._first_timeout)
+        end = time.monotonic() + self._timeout if self._warm else self._started + self._first_timeout
+        end = min(end, self.deadline)
         if self._owed:
             self._finish(end)               # the answer for a picture nobody waits for any more
         self._unsent, self._answer, self._owed = memoryview(payload), bytearray(), True
@@ -149,7 +152,8 @@ class AppleVisionReader:
 
     def _finish(self, end: float) -> list:
         """Send what is left of the picture and wait for its line. May be called again after a ``TimeoutError``."""
-        for stream, event in ((self._process.stdin, selectors.EVENT_WRITE), (self._process.stdout, selectors.EVENT_READ)):
+        for stream, event in ((self._process.stdin, selectors.EVENT_WRITE),
+                              (self._process.stdout, selectors.EVENT_READ)):
             with selectors.DefaultSelector() as selector:
                 selector.register(stream, event)
                 while self._unsent if event == selectors.EVENT_WRITE else not self._answer.endswith(b"\n"):
@@ -162,21 +166,32 @@ class AppleVisionReader:
                     if not chunk:
                         raise EOFError("text recognition stopped")
                     self._answer.extend(chunk)
-        self._owed, self._warm, self._answered = False, True, True
-        return json.loads(self._answer)
+        self._owed = False
+        rows = json.loads(self._answer)
+        if rows is None and not self._warm:
+            self._ask_after = time.monotonic() + ASK_AGAIN
+            raise TimeoutError("text recognition is not ready yet")
+        self._warm, self._first = True, False
+        return rows
+
+    def prepare(self) -> None:
+        """Read a small picture, so that macOS gets its models ready before the first card."""
+        self.read(cv2.putText(np.full((240, 640), 235, np.uint8), "1st Edition", (40, 140),
+                              cv2.FONT_HERSHEY_SIMPLEX, 2., 20, 3))
 
     def read(self, gray: np.ndarray) -> List[Line]:
         ok, image = cv2.imencode(".jpg", gray, [cv2.IMWRITE_JPEG_QUALITY, 92])
         if not ok:
             raise ValueError("invalid picture")
         with self._lock:
-            if time.monotonic() >= self.deadline:       # nothing is wrong with the helper
-                raise TimeoutError("no time left for this picture")
+            if time.monotonic() >= self.deadline or time.monotonic() < self._ask_after:
+                raise TimeoutError("no time left for this picture, or too early to ask again")
             try:
                 rows = self._exchange(base64.b64encode(image) + b"\n")
                 return [self._line(*row) for row in rows]
             except TimeoutError:
                 if self._warm or time.monotonic() >= self._started + self._first_timeout:
+                    self._first = False
                     self.close()
                 raise
             except (OSError, EOFError):
@@ -230,7 +245,9 @@ class DoctrReader:
 
 
 def create_reader(prefer: Optional[str] = None, folder: str = "") -> TextReader:
-    """The reader of this machine; ``folder`` is where its helper program may be kept. Raises ReaderUnavailable with a message for the user.
+    """The reader of this machine; ``folder`` is where its helper program may be kept.
+
+    Raises ReaderUnavailable with a message for the user.
 
     docTR only runs when asked for by name: it downloads model weights whose
     licence its project does not state.
