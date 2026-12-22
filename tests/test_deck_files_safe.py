@@ -151,3 +151,101 @@ def test_import_replaces_only_when_asked(client, env):  # noqa: F811
     assert client.post(f"{API}/decks/import", json={**body, "overwrite": True}).status_code == 201
     assert client.get(f"{API}/decks/D").json()["main"] == [2]
     assert decks_on_disk(env) == ["D.ydk"]
+
+
+# --------------------------------------------------------------------------- details move with their deck
+
+
+class Stop(BaseException):
+    """The process ends here."""
+
+
+def full_disk_for_details(env, monkeypatch, after=0):  # noqa: F811
+    """The disk is full once the details were saved ``after`` more times."""
+    write, saves = env.pm._atomic_write_text, []
+
+    def full(path, *args, **kwargs):
+        if path.endswith(".deck_library.json"):
+            saves.append(path)
+            if len(saves) > after:
+                raise OSError(28, "No space left on device")
+        return write(path, *args, **kwargs)
+
+    monkeypatch.setattr(env.pm, "_atomic_write_text", full)
+
+
+CHANGES = {
+    "bulk move": lambda library: library.bulk_move_decks([("Old", n) for n in "ABC"], "New"),
+    "move": lambda library: library.move_deck("A", "Old", "New"),
+    "rename": lambda library: library.rename_deck("A", "Z", "Old"),
+    "rename folder": lambda library: library.rename_folder("Old", "New"),
+    "delete folder": lambda library: library.delete_folder("Old"),
+}
+
+
+@pytest.mark.parametrize("change", CHANGES)
+@pytest.mark.parametrize("saves_before_full", [0, 1])
+def test_a_full_disk_never_costs_details(client, env, monkeypatch, change, saves_before_full):  # noqa: F811
+    for name in "ABC":
+        make(client, name, "Old", notes=f"notes {name}")
+    before = decks_on_disk(env)
+    library = DeckLibraryService(env.pm)
+    full_disk_for_details(env, monkeypatch, saves_before_full)
+    if saves_before_full:
+        CHANGES[change](library)
+        assert decks_on_disk(env) != before
+    else:
+        with pytest.raises(OSError):
+            CHANGES[change](library)
+        assert decks_on_disk(env) == before
+    assert sorted(notes_after_restart(env).values()) == ["notes A", "notes B", "notes C"]
+    assert sorted(entry.notes for entry in library.list_deck_entries()) == ["notes A", "notes B", "notes C"]
+
+
+def test_a_stop_in_a_bulk_move_costs_no_details(client, env, monkeypatch):  # noqa: F811
+    for name in "ABC":
+        make(client, name, notes=f"notes {name}")
+    write, move, moved = env.pm._atomic_write_text, env.pm.move_deck, []
+
+    def stop(*args):
+        if len(moved) == 2:
+            monkeypatch.setattr(env.pm, "_atomic_write_text", lambda *a, **k: (_ for _ in ()).throw(Stop()))
+            raise Stop()
+        moved.append(args)
+        return move(*args)
+
+    monkeypatch.setattr(env.pm, "move_deck", stop)
+    with pytest.raises(Stop):
+        DeckLibraryService(env.pm).bulk_move_decks([("main", n) for n in "ABC"], "New")
+    monkeypatch.setattr(env.pm, "_atomic_write_text", write)
+    assert notes_after_restart(env) == {"New/A.ydk": "notes A", "New/B.ydk": "notes B", "main/C.ydk": "notes C"}
+
+
+def test_a_refused_move_leaves_the_details_of_both_decks(client, env):  # noqa: F811
+    make(client, "A", notes="mine")
+    make(client, "A", "New", notes="theirs")
+    make(client, "A", "Third", notes="third")
+    body = {"destination_folder": "New"}
+    assert client.post(f"{API}/decks/A/move", json=body).status_code == 409
+    result = DeckLibraryService(env.pm).bulk_move_decks([("main", "A"), ("Third", "A")], "Free")
+    assert (len(result["moved"]), len(result["errors"])) == (1, 1)
+    assert notes_after_restart(env) == {"Free/A.ydk": "mine", "New/A.ydk": "theirs", "Third/A.ydk": "third"}
+
+
+def test_details_wait_for_a_file_that_is_missing_for_a_while(client, env, monkeypatch):  # noqa: F811
+    from src.services import deck_library
+
+    make(client, "A", notes="mine")
+    path = env.tmp / "decks" / "A.ydk"
+    content = path.read_bytes()
+    path.unlink()
+    assert notes_after_restart(env) == {}
+    path.write_bytes(content)
+    assert notes_after_restart(env) == {"main/A.ydk": "mine"}
+
+    path.unlink()
+    assert notes_after_restart(env) == {}
+    monkeypatch.setattr(deck_library, "KEEP_MISSING_DETAILS_SECONDS", -1)
+    assert notes_after_restart(env) == {}
+    path.write_bytes(content)
+    assert notes_after_restart(env) == {"main/A.ydk": ""}
