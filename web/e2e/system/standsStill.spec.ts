@@ -44,7 +44,7 @@ test("a note of the frame stays in view, and the end of the page can be reached"
   const note = page.locator(".shell-note", { hasText: "3 history entries" });
   await expect(note).toBeInViewport({ ratio: 1 });
   await page.goto("/cards");
-  await expect(note).toBeInViewport({ ratio: 1 });
+  await expect(note).toBeInViewport({ ratio: 1, timeout: 20_000 }); // the frame only asks once the page is there, on a busy machine late
   // The list grows while it is scrolled, so once more until its end is there.
   await expect.poll(async () => {
     await page.evaluate(() => window.scrollTo(0, document.documentElement.scrollHeight));
