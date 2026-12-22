@@ -1,27 +1,14 @@
 import json
-import logging
 import os
 import stat
 from pathlib import Path
-from unittest.mock import AsyncMock, patch
+from unittest.mock import patch
 
 import pytest
-from fastapi.testclient import TestClient
-from nicegui.storage import set_storage_secret
 from werkzeug.security import check_password_hash
 
-import main
 from src.core.config import ConfigManager
-from src.services.auth_middleware import is_public_path
 from src.services.auth_service import AuthService, get_storage_secret
-from src.ui.auth import (
-    AUTH_REVISION_KEY,
-    AUTH_SESSION_KEY,
-    TEMP_AUTH_TOKEN_KEY,
-    TEMP_AUTH_TOKEN_EXPIRY_KEY,
-    _safe_next_path,
-    complete_login_callback,
-)
 
 
 @pytest.fixture
@@ -144,150 +131,3 @@ def test_existing_config_permissions_are_tightened_on_startup(tmp_path):
     ConfigManager(str(path))
 
     assert stat.S_IMODE(path.stat().st_mode) == 0o600
-
-
-def test_login_nicegui_assets_and_well_known_uris_are_public():
-    assert is_public_path('/login')
-    assert is_public_path('/login/callback')
-    assert is_public_path('/_nicegui_ws')
-    assert is_public_path('/_nicegui/3.13.0/static/nicegui.js')
-    assert is_public_path('/.well-known/appspecific/com.chrome.devtools.json')
-    assert not is_public_path('/.well-known-attacker/anything')
-    assert not is_public_path('/')
-    assert not is_public_path('/settings')
-    assert not is_public_path('/api/v1/collections')
-    assert not is_public_path('/images/123.jpg')
-    assert not is_public_path('/debug/scan.jpg')
-
-
-@pytest.mark.parametrize(
-    ('next_path', 'expected'),
-    [
-        ('/settings', '/settings'),
-        ('/collection?page=2', '/collection?page=2'),
-        ('https://example.com', '/'),
-        ('//example.com', '/'),
-        ('/\\example.com', '/'),
-        ('/settings/\\example.com', '/'),
-        ('/\t\\example.com', '/'),
-        ('/\n\\example.com', '/'),
-        ('/\r\\example.com', '/'),
-        ('/settings\t', '/settings'),
-        (None, '/'),
-    ],
-)
-def test_login_next_path_is_restricted_to_local_paths(next_path, expected):
-    assert _safe_next_path(next_path) == expected
-
-
-@pytest.mark.asyncio
-async def test_login_callback_rotates_session_and_redirects_to_safe_destination(monkeypatch):
-    old_session = {
-        TEMP_AUTH_TOKEN_KEY: 'temporary-token',
-        TEMP_AUTH_TOKEN_EXPIRY_KEY: 1001,
-    }
-    new_session = {}
-
-    class Storage:
-        browser = {'id': 'old-session-id'}
-
-        def __init__(self):
-            self._created = AsyncMock()
-            self._users = {'old-session-id': old_session, 'rotated-session-id': new_session}
-
-        @property
-        def user(self):
-            return new_session if self.browser.get('id') == 'rotated-session-id' else old_session
-
-        async def _create_user_storage(self, session_id):
-            await self._created(session_id)
-
-    storage = Storage()
-    monkeypatch.setattr('src.ui.auth.app.storage', storage)
-    monkeypatch.setattr('src.ui.auth.uuid.uuid4', lambda: 'rotated-session-id')
-    monkeypatch.setattr('src.ui.auth.time.time', lambda: 1000)
-
-    destination = await complete_login_callback('temporary-token', '/settings')
-
-    assert destination == '/settings'
-    assert storage.browser['id'] == 'rotated-session-id'
-    storage._created.assert_awaited_once_with('rotated-session-id')
-    assert new_session[AUTH_SESSION_KEY] is True
-    assert new_session[AUTH_REVISION_KEY]
-    assert old_session == {}
-    assert 'old-session-id' not in storage._users
-
-
-@pytest.mark.asyncio
-async def test_login_callback_rejects_invalid_token(monkeypatch):
-    session = {
-        TEMP_AUTH_TOKEN_KEY: 'temporary-token',
-        TEMP_AUTH_TOKEN_EXPIRY_KEY: 1001,
-    }
-
-    class Storage:
-        user = session
-
-    monkeypatch.setattr('src.ui.auth.app.storage', Storage())
-    monkeypatch.setattr('src.ui.auth.time.time', lambda: 1000)
-
-    assert await complete_login_callback('wrong-token', '/settings') is None
-
-
-@pytest.mark.asyncio
-async def test_login_callback_rejects_and_consumes_expired_token(monkeypatch, caplog):
-    session = {
-        TEMP_AUTH_TOKEN_KEY: 'temporary-token',
-        TEMP_AUTH_TOKEN_EXPIRY_KEY: 999,
-    }
-
-    class Storage:
-        user = session
-        browser = {}
-
-    monkeypatch.setattr('src.ui.auth.app.storage', Storage())
-    monkeypatch.setattr('src.ui.auth.time.time', lambda: 1000)
-
-    with caplog.at_level(logging.WARNING, logger='src.ui.auth'):
-        assert await complete_login_callback('temporary-token', '/settings') is None
-
-    assert TEMP_AUTH_TOKEN_KEY not in session
-    assert TEMP_AUTH_TOKEN_EXPIRY_KEY not in session
-    assert 'expired login callback token' in caplog.text
-
-
-@pytest.mark.asyncio
-async def test_login_callback_replay_is_rejected_and_logged(monkeypatch, caplog):
-    session = {}
-
-    class Storage:
-        user = session
-        browser = {}
-
-    monkeypatch.setattr('src.ui.auth.app.storage', Storage())
-
-    with caplog.at_level(logging.WARNING, logger='src.ui.auth'):
-        assert await complete_login_callback('already-consumed-token', '/settings') is None
-
-    assert 'replayed or consumed login callback token' in caplog.text
-
-
-def test_main_app_redirects_unauthenticated_routes_to_login():
-    set_storage_secret('test-storage-secret-that-is-at-least-32-characters')
-    client = TestClient(main.app, follow_redirects=False)
-    try:
-        for path in ('/', '/settings', '/images/123.jpg', '/debug/scan.jpg'):
-            response = client.get(path)
-            assert response.status_code == 303
-            assert response.headers['location'].startswith('/login?next=')
-
-        response = client.get('/api/v1/collections')
-        assert response.status_code == 401
-        assert response.json() == {'detail': 'Not authenticated'}
-
-        response = client.get('/.well-known/appspecific/com.chrome.devtools.json')
-        assert response.status_code == 200
-        assert response.json() == {}
-
-    finally:
-        client.close()

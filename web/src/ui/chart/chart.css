@@ -1,0 +1,57 @@
+/* Price history. The three line colours are the card-kind colours of the tokens; every line also has a name or a dash. */
+.chart { display: grid; grid-template-columns: minmax(0, 1fr); gap: var(--s3); min-width: 0; --line-main: var(--act); --line-second: var(--spe); --line-third: var(--mon); }
+.chart-head { display: flex; flex-wrap: wrap; align-items: center; gap: 10px 16px; }
+.chart-head > div { flex: 1 1 200px; min-width: 0; overflow-wrap: anywhere; }
+.chart h3 { margin: 6px 0 4px; font-size: var(--t-ui); color: var(--soft); }
+.chart-now { display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 12px; font-size: var(--t-ui); }
+.chart-now b { font-size: var(--t-figure); font-weight: 680; color: var(--ink); }
+/* Its height is there before the drawing, so nothing below it moves. */
+.chart-place { display: grid; grid-template-columns: minmax(0, 1fr); gap: var(--s3); min-height: 245px; align-content: start; }
+@media (max-width: 699px) { .chart-place { min-height: 205px; } }
+.chart-none {
+  display: grid; justify-items: center; align-content: center; gap: 8px; min-height: 200px; padding: 20px; text-align: center;
+  border: 1.5px dashed var(--line2); border-radius: var(--r2); font-size: var(--t-ui);
+}
+.chart-none b { color: var(--ink); font-size: var(--t-body); }
+.chart-note { font-size: var(--t-small); color: var(--mute); }
+.chart-note b { color: var(--warn); }
+
+.chart-plot { position: relative; touch-action: pan-y; border-radius: 8px; }
+.chart-plot:has(:focus-visible) { outline: 2px solid var(--focus); outline-offset: 3px; }
+.chart-slider { position: absolute; left: 0; bottom: 0; width: 1px; height: 1px; margin: 0; opacity: 0; pointer-events: none; }
+.chart-svg { display: block; max-width: 100%; }
+.chart-svg text { font: var(--t-tiny) var(--font); fill: var(--mute); }
+.chart-svg .chart-count { fill: var(--ink); font-weight: 620; font-size: var(--t-small); paint-order: stroke; stroke: var(--bg); stroke-width: 4px; }
+.chart-gap { fill: var(--up); }
+.chart-grid { stroke: var(--line); fill: none; }
+.chart-grid--zero { stroke: var(--field); }
+.chart-line { color: var(--line-main); }
+.chart-line--second { color: var(--line-second); }
+.chart-line--third { color: var(--line-third); }
+.chart-stroke { fill: none; stroke: currentColor; stroke-width: 1.8; stroke-linejoin: round; stroke-linecap: round; }
+.chart-line--main .chart-stroke { stroke-width: 2.6; }
+.chart-stroke--low { stroke-dasharray: 1 6; }
+.chart-line--dashed .chart-stroke { stroke-dasharray: 7 4; stroke-linecap: butt; }
+.chart-band { fill: currentColor; fill-opacity: .26; }
+.chart-dot { fill: currentColor; stroke: var(--bg); stroke-width: 2; }
+.chart-average { fill: none; stroke: var(--mute); stroke-width: 4; stroke-linecap: round; }
+.chart-archived { fill: var(--bg); stroke: var(--act); stroke-width: 2; }
+.chart-mark { stroke: var(--bg); stroke-width: 2.2; }
+.chart-mark--purchase { fill: var(--ink); }
+.chart-mark--sale { fill: var(--bg); stroke: var(--ink); }
+.chart-mark--opening { fill: var(--act); }
+.chart-cursor { stroke: var(--mute); fill: none; }
+.chart-at { fill: var(--act); stroke: var(--bg); stroke-width: 2; }
+.chart-tip {
+  position: absolute; top: 8px; z-index: 1; display: grid; gap: 2px; max-width: 55%; padding: 9px 12px; border-radius: 9px;
+  background: var(--up2); color: var(--soft); font-size: var(--t-small); box-shadow: var(--shadow-pop); pointer-events: none; overflow-wrap: anywhere;
+}
+.chart-tip b { font-size: var(--t-body); color: var(--ink); }
+
+.chart-legend, .chart-choices { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 18px; margin: 0; padding: 0; list-style: none; font-size: var(--t-ui); }
+.chart-legend li { display: inline-flex; align-items: center; gap: 7px; }
+.chart-table { max-height: 300px; overflow: auto; }
+.chart-table th[scope="row"] { padding: 9px 12px 9px 0; font-weight: inherit; white-space: nowrap; border-bottom: 1px solid var(--line); }
+.chart-table thead th { position: sticky; top: 0; padding: 8px 12px 8px 0; background: var(--bg); color: var(--mute); font-size: var(--t-small); }
+@media (max-width: 699px) { .chart .chart-head .seg { width: 100%; } .chart .chart-head .seg label { flex: 1; } .chart .chart-head .seg label span { flex: 1; justify-content: center; padding-inline: 4px; } }
+@media (forced-colors: active) { .chart-svg, .chart-legend svg { forced-color-adjust: none; background: var(--bg); } }

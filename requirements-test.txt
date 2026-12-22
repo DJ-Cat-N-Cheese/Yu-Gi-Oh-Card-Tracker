@@ -1,21 +1,25 @@
 # Lightweight runtime and test dependencies for fast CI and local pytest runs.
-# Excludes heavy optional CV/ML scanner stacks (PyTorch/CUDA, EasyOCR, DocTR, YOLO, OpenCV)
+# Excludes heavy optional CV/ML scanner stacks (PyTorch, DocTR, OpenCV)
 # which are mocked in unit tests.
-nicegui==3.13.0
-pydantic
+fastapi==0.168.3
+uvicorn==0.58.0
+websockets==17.4
+httptools==0.9.0
+python-multipart==0.0.36
+pydantic==2.14.4
 pyyaml
 requests
-aiohttp
+aiohttp>=3.12
 aiofiles
 httpx
 Pillow
-langdetect
 pypdf
 numpy<2
 orjson
 rapidfuzz
 beautifulsoup4
 werkzeug>=3.1,<4
+py7zr==1.1.4
 pytest
 pytest-asyncio
 mcp>=2.3,<3  # MCP server tests (same pin as requirements-mcp.txt)

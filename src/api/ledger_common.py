@@ -3,19 +3,24 @@
 from __future__ import annotations
 
 import asyncio
-from typing import Any, Callable, TypeVar
+import logging
+import os
+from typing import Any, Callable, Optional, TypeVar
 
 from fastapi import APIRouter, Depends, Header, HTTPException, Query, Request, Response
-from fastapi.exceptions import RequestValidationError
-from fastapi.routing import APIRoute
 
 from src.api.common import make_router
+from src.api.errors import NOTHING_SAVED
 from src.services.ledger import service as ledger
 from src.services.ledger.book import LedgerError
 from src.services.ledger.journal import JournalError, JournalFault
 from src.services.ledger.repair import RepairRefused
-from src.services.ledger.service import ConflictError, LedgerService, NotFoundError, Outcome
-from src.services.sealed.openings import IncompleteOpening, MissingValues
+from src.services.ledger.service import ConflictError, LedgerService, NotFoundError, Outcome, RevisionChanged
+from src.services.sealed.openings import IncompleteOpening, MissingValues, StateChanged
+from src.services.sealed.products import ProductChanged, SealedProduct, revision_of
+from src.services.ygo_api import ygo_service
+
+logger = logging.getLogger(__name__)
 
 T = TypeVar("T")
 
@@ -23,41 +28,39 @@ IdempotencyKey = Header(None, alias="Idempotency-Key", max_length=200,
                         description="Send the same key again to repeat a request safely")
 
 
-class LedgerRoute(APIRoute):
-    """The answer to a wrong request repeats its values; broken characters in them must not break the answer."""
-
-    def get_route_handler(self) -> Callable[[Request], Any]:
-        handler = super().get_route_handler()
-
-        async def handle(request: Request) -> Response:
-            try:
-                return await handler(request)
-            except RequestValidationError as exc:
-                raise RequestValidationError(_printable(exc.errors())) from None
-
-        return handle
-
-
-def _printable(value: Any) -> Any:
-    if isinstance(value, str):
-        return value.encode("utf-8", "replace").decode("utf-8")
-    if isinstance(value, dict):
-        return {_printable(k): _printable(v) for k, v in value.items()}
-    return [_printable(v) for v in value] if isinstance(value, (list, tuple)) else value
+def _sentence(text: str) -> str:
+    first = text.split(" ", 1)[0]
+    return text if "." in first.rstrip(".") or "_" in first else text[:1].upper() + text[1:]  # not a file or field name
 
 
 def _error(status: int, code: str, message: str, **more: Any) -> HTTPException:
-    return HTTPException(status_code=status, detail={"code": code, "message": message, **more})
+    return HTTPException(status_code=status, detail={"code": code, "message": _sentence(message), **more})
+
+
+def nothing_saved(status: int, code: str, message: str, **more: Any) -> HTTPException:
+    """An error of the server before anything was changed. A page then says "not saved" instead of "not known yet"."""
+    return HTTPException(status_code=status, detail={"code": code, "message": _sentence(message), **more}, headers=NOTHING_SAVED)
 
 
 REFUSALS = (NotFoundError, ConflictError, LedgerError, IncompleteOpening, MissingValues, JournalError, RepairRefused, ValueError, ArithmeticError)
 
 
+def _state(product: SealedProduct) -> dict:
+    return {"product": product.model_dump(mode="json"), "revision": revision_of(product)}
+
+
 def refusal(exc: Exception) -> HTTPException:
+    """The answer for people and programs: a sentence, and a code that says what kind of refusal it is."""
     if isinstance(exc, NotFoundError):
         return _error(404, "not_found", str(exc))
+    if isinstance(exc, ProductChanged):
+        return _error(409, "revision_changed", str(exc), existing_id=exc.existing_id, current={**_state(exc.now), "seen": exc.seen and _state(exc.seen)})
+    if isinstance(exc, StateChanged):
+        return _error(409, "state_changed", str(exc), existing_id=exc.existing_id)
+    if isinstance(exc, RevisionChanged):
+        return _error(409, "revision_changed", str(exc), existing_id=exc.existing_id)
     if isinstance(exc, ConflictError):
-        return _error(409, "conflict", str(exc), existing_id=exc.existing_id)
+        return _error(409, "conflict", str(exc), existing_id=exc.existing_id, **({"current": {"existing_id": exc.existing_id}} if exc.existing_id else {}))
     if isinstance(exc, LedgerError):
         return _error(409, "does_not_add_up", str(exc), problems=exc.problems)
     if isinstance(exc, IncompleteOpening):
@@ -65,9 +68,9 @@ def refusal(exc: Exception) -> HTTPException:
     if isinstance(exc, MissingValues):
         return _error(422, "missing_values", str(exc), fields=exc.fields)
     if isinstance(exc, JournalFault):
-        return _error(503, f"ledger_{exc.fault.kind}", str(exc), line=exc.fault.line)
+        return nothing_saved(503, f"ledger_{exc.fault.kind}", str(exc), line=exc.fault.line)
     if isinstance(exc, JournalError):
-        return _error(503, "ledger_unavailable", str(exc))
+        return (nothing_saved if exc.untouched else _error)(503, "ledger_unavailable", str(exc))
     if isinstance(exc, RepairRefused):
         return _error(409, "repair_refused", str(exc))
     return _error(422, "invalid", str(exc))
@@ -103,9 +106,32 @@ async def answer(outcome: Outcome, look: Callable[[LedgerService], T]) -> T:
     return await call(lambda: look(ledger.ledger_service.at(outcome.operation_id)))
 
 
+_loading: Optional["asyncio.Task[None]"] = None
+
+
+async def _load() -> None:
+    await ygo_service.load_card_database()
+
+
+async def card_names() -> None:
+    """Router dependency: loads the card database, so that cards are written and shown with their names. Without the
+    database, everything works with the names that are there."""
+    global _loading
+    if ygo_service.get_card_index() or not os.path.exists(ygo_service._get_db_file()):
+        return
+    if _loading is None or _loading.done() or _loading.get_loop() is not asyncio.get_running_loop():
+        _loading = asyncio.create_task(_load())  # one for all requests that wait
+    try:
+        await asyncio.shield(_loading)
+    except Exception as exc:
+        logger.warning("Ledger: the card database cannot be loaded: %s", exc)
+
+
+NAMES = [Depends(card_names)]
+
+
 def ledger_router(tag: str) -> APIRouter:
     router = make_router(tag)
-    router.route_class = LedgerRoute
     router.dependencies.append(Depends(incomplete_reads))
     return router
 

@@ -432,7 +432,7 @@ def test_one_undo_brings_all_of_an_order_back(world, service, api, two_files):  
     before = everything(world, service)
     gone = delete()
     after = everything(world, service)
-    assert gone["cards_removed"] == {"main.json": 2, "second.json": 3} and gone["price_points_removed"] == len(before["points"]) == 2
+    assert gone["cards_removed"] == {"main.json": 2, "second.json": 3} and gone["price_points_removed"] == len(before["points"]) == 3
     assert not after["points"] and order_id not in after["orders"] and not [k for k in after["stacks"] if "Shelf" in k and "vTDE20" in k]
     for file in ("main.json", "second.json"):  # both collections offer the undo
         assert ok(api("GET", f"/undo?scope=collection:{file}"))["operations"][0]["id"] == gone["operation_id"]
@@ -485,6 +485,13 @@ def test_undo_after_another_change(world, service, api, two_files, file):  # noq
     assert {k: v for k, v in found.items() if k != "stacks"} == {k: v for k, v in before.items() if k != "stacks"}
 
 
+def test_every_line_of_an_order_keeps_its_price(world, service, api):  # noqa: F811
+    lines = [one(20, 1, 3.0), one(20, 2, 4.0)]
+    ok(api("POST", "/purchases", {"order_date": "2026-10-03", "platform": "cardmarket", "external_order_id": "7002", "seller": "Fictional Shop", "items": lines}), 201)
+    points = [p for series in routes_purchases.pricing_service.history.series().values() for p in series["points"]]
+    assert sorted((p["p"], p["x"]["quantity"]) for p in points) == [(3.0, 1), (4.0, 2)]
+
+
 def test_what_was_recorded_since_stays_and_is_said(world, service, api, two_files):  # noqa: F811
     order_id, delete, undo = two_files
     order = next(o for o in ok(api("GET", "/purchases"))["orders"] if o["id"] == order_id)
@@ -493,9 +500,9 @@ def test_what_was_recorded_since_stays_and_is_said(world, service, api, two_file
     fields["items"] = [{**item, "unit_price": 4.44} for item in fields["items"][:1]]
     twin = ok(api("POST", "/purchases", fields), 201)
     warnings = ok(undo(gone["operation_id"]))["warnings"]
-    assert "1 of its 2 purchase prices did not come back" in warnings[0] and "there twice now" in warnings[1]
+    assert len(warnings) == 1 and "there twice now" in warnings[0]
     points = [p for one in routes_purchases.pricing_service.history.series().values() for p in one["points"]]
-    assert sorted(p["x"]["order_id"] for p in points) == sorted([twin["id"], order_id])
+    assert sorted(p["x"]["order_id"] for p in points) == sorted([twin["id"], *[order_id] * 3])  # nobody's price is lost
 
 
 def test_the_same_key_deletes_once(world, service, api, two_files):  # noqa: F811
@@ -539,7 +546,7 @@ def test_prices_that_could_not_be_written_are_not_taken_for_written(world, servi
             with pytest.raises(OSError):
                 change()
             assert history.order_points(order_id) == points
-    assert history.remove_order_points(order_id) == len(points) == 2
+    assert history.remove_order_points(order_id) == len(points) == 3
 
 
 # --------------------------------------------------------------------------- findings of the third review

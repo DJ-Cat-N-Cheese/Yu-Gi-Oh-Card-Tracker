@@ -6,20 +6,23 @@ Kept in its own router module (the collection API lives in ``routes.py``).
 
 from __future__ import annotations
 
-from typing import Any, Dict, Optional
+from typing import Any, Dict, List, Optional
 
 from fastapi import HTTPException, Query, status
+from pydantic import BaseModel, Field
 
 from src.api import common
 from src.api.common import make_router
 from src.api.ledger_common import REFUSALS, IdempotencyKey, change_fields, refusal
+from src.api.ledger_views import ChangeOut
 from src.api.routes_undo import guarded
 from src.core.audit import audit
+from src.services import results_service as results
 from src.services.async_utils import io_bound
 from src.services.price_history import PriceValidationError
 from src.services.pricing_service import pricing_service
 from src.services.purchase_import import delete_order_with_cards, price_points
-from src.services.purchases_service import RECORD, DuplicateOrderError, PurchaseOrderInput, purchases_service
+from src.services.purchases_service import RECORD, DuplicateOrderError, PurchaseItem, PurchaseOrderInput, purchases_service
 
 router = make_router("purchases")
 
@@ -61,9 +64,38 @@ async def spend_summary(since: Optional[str] = None, until: Optional[str] = None
     return await _call(purchases_service.spend_summary, since=since, until=until, platform=platform)
 
 
-@router.get("/purchases/cards/{card_id}")
-async def card_purchases(card_id: int, variant_id: Optional[str] = None) -> Dict[str, Any]:
+class CardPurchase(PurchaseItem):
+    order_id: str
+    platform: str
+    seller: Optional[str]
+    external_order_id: Optional[str]
+    order_date: Optional[str]
+    currency: str
+    here: Optional[int] = Field(None, description="With `collection`: how many of these copies lie in it now")
+
+
+class CostBasis(BaseModel):
+    quantity: int
+    cost: float
+    average: float
+
+
+class CardPurchases(BaseModel):
+    purchases: List[CardPurchase]
+    cost_basis: Dict[str, CostBasis] = Field(description="By currency; shipping is not in it")
+    assumed: int = Field(0, description="With `collection`: copies in it for which another purchase would fit just as well, "
+                                        "because it is not recorded which collection its copies went to")
+
+
+@router.get("/purchases/cards/{card_id}", response_model=CardPurchases)
+async def card_purchases(card_id: int, variant_id: Optional[str] = None, collection: Optional[str] = Query(
+        None, description="A collection file: say of each purchase how many of its copies lie there, by the rule of the results")) -> Dict[str, Any]:
     """Purchase history and cost basis of a card or one printing."""
+    if collection is not None:
+        held = await _call(results.results_service.copies_in, common.safe_collection_filename(collection))
+        rows = [row for row in await _call(purchases_service.purchases_in, card_id, collection, held.lots) if not variant_id or row["variant_id"] == variant_id]
+        return {"purchases": rows, "cost_basis": await _call(purchases_service.cost_basis, card_id, variant_id),
+                "assumed": sum(copies for key, copies in held.assumed.items() if key.startswith(f"{card_id}/"))}
     rows = await _call(purchases_service.purchases_for_variant, card_id, variant_id)
     basis = await _call(purchases_service.cost_basis, card_id, variant_id)
     return {"purchases": rows, "cost_basis": basis}
@@ -150,17 +182,27 @@ async def update_purchase(order_id: str, data: PurchaseOrderInput) -> Dict[str, 
         raise _duplicate(error) from None
 
 
-def _delete(order_id: str, remove_cards: bool, key: Optional[str]) -> Dict[str, Any]:
+def _delete(order_id: str, remove_cards: bool, release_sales: bool, key: Optional[str]) -> Dict[str, Any]:
     try:
-        return delete_order_with_cards(purchases_service, order_id, remove_cards=remove_cards, history=pricing_service.history, request_id=key)
+        return delete_order_with_cards(purchases_service, order_id, remove_cards=remove_cards, history=pricing_service.history, request_id=key,
+                                       release_sales=release_sales)
     except KeyError:
         raise _not_found(order_id) from None
 
 
-@router.delete("/purchases/{order_id}")
+class PurchaseDeleted(ChangeOut):
+    deleted: str = Field(description="Id of the order")
+    cards_removed: Dict[str, int] = Field(description="Copies per collection file")
+    kept_cards: bool
+    price_points_removed: int
+
+
+@router.delete("/purchases/{order_id}", response_model=PurchaseDeleted)
 async def delete_purchase(order_id: str, remove_cards: bool = Query(..., description="Also remove the order's cards from their collections"),
+                          release_sales: bool = Query(False, description="Also if copies were sold or lost: those sales stay, their cost becomes "
+                                                                         "unknown, and losses reported for this order go. Default: 409"),
                           key: Optional[str] = IdempotencyKey) -> Dict[str, Any]:
     """Delete an order. ``remove_cards`` is required: true removes the cards it added, false keeps them. Only copies that are
     certainly of this order are removed; ``warnings`` names the others. ``POST /undo`` with the ``operation_id`` of the answer
     brings back all of it: order, cards and price points."""
-    return await guarded(_delete, order_id, remove_cards, key)
+    return await guarded(_delete, order_id, remove_cards, release_sales, key)

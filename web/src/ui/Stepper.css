@@ -1,0 +1,15 @@
+.stepper { display: inline-flex; align-items: center; gap: 2px; flex: none; }
+.stepper-box { display: inline-flex; overflow: hidden; border: 1px solid var(--field); border-radius: var(--r); background: var(--up); }
+.stepper-box:has(:focus-visible) { outline: 2px solid var(--focus); outline-offset: 2px; }
+.stepper-input:focus-visible { outline: none; box-shadow: none; }
+.stepper-input {
+  width: 62px; min-height: calc(var(--h) - 2px); padding: 0 6px; border: 0; background: none; color: var(--ink);
+  font-size: var(--t-input); text-align: center;
+}
+.undo-place { position: relative; display: inline-flex; align-items: center; justify-content: flex-end; min-width: 92px; }
+.undo-place > .btn { position: absolute; right: 0; }
+.undo-hidden { visibility: hidden; }
+.pager { display: flex; flex-wrap: wrap; align-items: center; gap: var(--s2); color: var(--mute); font-size: var(--t-ui); }
+@media (forced-colors: active) {
+  .stepper-box { border: 1px solid ButtonText; }
+}

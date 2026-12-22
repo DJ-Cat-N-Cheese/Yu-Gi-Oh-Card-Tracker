@@ -1,0 +1,9 @@
+.selbar {
+  position: sticky; bottom: var(--s4); z-index: var(--z-sticky); display: flex; flex-wrap: wrap; align-items: center; gap: 10px; padding: 8px 10px 8px 18px;
+  border-radius: var(--r2); background: var(--up2); color: var(--ink); box-shadow: var(--shadow-pop);
+}
+.selbar b { flex: 1 0 auto; }
+@media (max-width: 699px) { .selbar { bottom: calc(var(--tabbar) + 10px + env(safe-area-inset-bottom)); } }
+@media (forced-colors: active) {
+  .selbar { border: 1px solid ButtonText; }
+}

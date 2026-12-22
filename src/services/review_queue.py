@@ -2,7 +2,7 @@
 Pure-Python, Persistent, Non-Blocking Uncertainty Review Queue Service.
 
 Shared by both the Scanner (`source="scan"`) and Import Tools (`source="import"`).
-Zero dependency on NiceGUI, OpenCV, PyTorch, Ultralytics, EasyOCR, DocTR, or SciPy
+Zero dependency on NiceGUI, OpenCV, PyTorch, DocTR, or SciPy
 so it runs deterministically in lightweight CI and headless tests.
 """
 
@@ -781,7 +781,7 @@ class ReviewQueueService:
         default_first_ed: bool = False,
         thumbnail_bytes: Optional[bytes] = None,
     ) -> ReviewItem:
-        """Converts a ScannerManager ScanResult dict into a queued ReviewItem."""
+        """Queue one result of the scanner of earlier versions, whose questions are still taken over."""
         reason, reason_detail = classify_review_reason(scan_result)
         candidates = build_candidates_from_scan_result(
             scan_result,

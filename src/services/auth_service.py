@@ -16,6 +16,7 @@ from src.core.config import ConfigManager, config_manager
 
 AUTH_SESSION_KEY = "authenticated"
 AUTH_REVISION_KEY = "auth_revision"
+DEFAULT_PASSWORD = "admin"  # of a new installation, see src/core/config.py
 MIN_PASSWORD_LENGTH = 8
 MAX_PASSWORD_LENGTH = 128
 MAX_USERNAME_LENGTH = 64
@@ -27,6 +28,7 @@ class AuthService:
 
     def __init__(self, manager: ConfigManager = config_manager) -> None:
         self.config_manager = manager
+        self._default_password: tuple[str, bool] | None = None  # the hash it was checked for, and the result
 
     @staticmethod
     def validate_username(username: str) -> str:
@@ -80,6 +82,23 @@ class AuthService:
             password_hash = generate_password_hash(new_password, method="scrypt")
 
         self.config_manager.set_auth_credentials(username, password_hash)
+
+    @staticmethod
+    def credentials_managed() -> bool:
+        """Whether environment variables set the account, so that saved changes would have no effect."""
+        return bool(os.environ.get("OPENYUGI_ADMIN_USERNAME") or os.environ.get("OPENYUGI_ADMIN_PASSWORD_HASH"))
+
+    def uses_default_password(self) -> bool:
+        """Whether anybody who knows OpenYuGi knows the password, and it can be changed in the app."""
+        if self.credentials_managed():
+            return False
+        password_hash = self.config_manager.get_auth_password_hash()
+        if self._default_password is None or self._default_password[0] != password_hash:
+            try:
+                self._default_password = (password_hash, check_password_hash(password_hash, DEFAULT_PASSWORD))
+            except (TypeError, ValueError):
+                self._default_password = (password_hash, False)
+        return self._default_password[1]
 
     def revision(self) -> str:
         """Identify the active credentials so changes invalidate older sessions."""

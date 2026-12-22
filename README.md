@@ -1,13 +1,13 @@
 # 🎴 OpenYuGi
 
-**OpenYuGi is a local-first Yu-Gi-Oh! collection manager, deck builder, and card-scanning application.** It runs as a NiceGUI web app on your own computer and stores your collection in readable files under `data/` — no hosted account, no external database, no cloud service holding your inventory hostage.
+**OpenYuGi is a local-first Yu-Gi-Oh! collection manager, deck builder, and card-scanning application.** It runs as a web app on your own computer and stores your collection in readable files under `data/` — no hosted account, no external database, no cloud service holding your inventory hostage.
 
 It is built for both **players** and **collectors**. Player-oriented views consolidate alternate printings so you can instantly answer *"do I own three copies?"*, while collector-oriented views preserve the exact set, rarity, artwork, condition, language, edition, value, and physical storage location of every single copy. 🗃️
 
 > 🔐 **Default login:** `admin` / `admin`
-> Change these credentials in **Settings → Account security** immediately after your first login — especially if OpenYuGi is reachable by any other device on your network.
+> Change these credentials in **Settings → Account** immediately after your first login — especially if OpenYuGi is reachable by any other device on your network.
 
-![OpenYuGi dashboard](docs/images/dashboard.png)
+![Cards in OpenYuGi](docs/images/cards.jpg)
 
 ## Contents
 
@@ -27,83 +27,32 @@ It is built for both **players** and **collectors**. Player-oriented views conso
 
 ## ✨ Highlights
 
-OpenYuGi is a full workshop, not a single tool. Here is what lives inside — each area has a dedicated guide in [`docs/`](docs/Home.md) when you want to go deeper.
-
-### 🗃️ Collection & inventory management
-
-- Create separate collections for personal cards, trades, sealed products, or any workflow you like.
-- Track printings by set code, rarity, and artwork rather than collapsing every copy into one record.
-- Track physical entries by condition, language, first-edition status, storage location, quantity, purchase price, purchase date, and market value.
-- Switch between **Consolidated / Player** mode and **Collector / Variant** mode.
-- Search, filter, sort, and paginate large collections by card and printing metadata.
-- Review total quantity, unique cards, unique variants, estimated value, rarity distribution, language distribution, and completion metrics on the dashboard.
-- Undo supported collection and batch operations through the local changelog system. ↩️
-
-### 🔍 Set browsing
-
-- Browse the locally cached Yu-Gi-Oh! set database.
-- Inspect the cards and rarities in a set.
-- Compare a set checklist against a selected collection to see owned and missing printings.
-- Download pack imagery or import set data from Yugipedia when the upstream database needs an addition.
-
-### 📦 Physical storage
-
-- Define binders, boxes, sealed products, and other storage locations inside a collection.
-- Attach a description, image, or set association to a storage definition.
-- Browse locations in gallery and detail views, including each location's assigned-card count.
-- Move exact card entries between locations, including batch and drag-and-drop workflows.
-- Rename a location while keeping its card assignments consistent.
-
-### 🃏 Deck building
-
-- Build Main, Extra, and Side Decks from the full card database.
-- Compare deck requirements against a selected physical collection.
-- Resolve alternate artwork IDs back to the base card identity for ownership and restriction checks.
-- Import, save, organize, and export standard `.ydk` files.
-- Export full decks or missing-card lists as YDK, CSV, JSON, or Cardmarket wants-list text.
-- Download and enforce TCG, OCG, Goat, and Genesys restrictions; custom banlists can also be saved locally.
-- Automatically route Extra Deck monster types and report deck or banlist violations.
-
-### ⚡ High-volume entry & import
-
-- Use the two-pane Bulk Add page to search the database and stage many collection changes quickly.
-- Apply condition, language, edition, quantity, and storage metadata to batches.
-- Import OpenYuGi JSON backups and Cardmarket PDF or text exports.
-- Preview and correct parsed rows before committing them.
-- Merge collections without requiring a server-side database.
-
-### 🧩 Local database editing
-
-- Correct local card metadata without waiting for an upstream data source.
-- Add individual cards or sets from Yugipedia.
-- Import Cardmarket information and maintain local pricing references.
-- Keep collection files focused on owned-card state while joining card metadata at runtime.
-
-### 📷 Webcam scanner (beta)
-
-- Capture a card in the browser and process it entirely locally.
-- Detect and flatten card boundaries using classic OpenCV or experimental YOLO preprocessing.
-- Run EasyOCR and/or DocTR against the warped card.
-- Detect likely set codes, names, edition text, rarity information, and card art.
-- Compare art against an index built from `data/images/`.
-- Pause for manual resolution when competing matches are too close.
-- Inspect intermediate images, OCR output, confidence, and pipeline steps in the Debug Lab.
-
-> The scanner is an assistive **beta** feature, not a guarantee of printing-level identification. Confirm ambiguous or valuable cards before committing them to a collection.
+- 🗃️ **Cards**: every copy with its set code, rarity, artwork, condition, language, edition, price and place. Look at cards or at exact printings, search, filter, and change many at once.
+- 📦 **Storage**: your real boxes and binders, with pages and slots. Drag cards from slot to slot.
+- 🎁 **Sealed**: displays, packs and decks. Open one pack by pack while you scan, and see whether it was worth it.
+- 💶 **Money**: what you paid and sold, and what is left of it. Other currencies are converted at the rate of the day.
+- 🔍 **Sets**: how much of each set you have and what is missing.
+- 🃏 **Decks**: build, check against ban lists (TCG, OCG, Goat, Genesys and your own), see what you own, draw test hands and playtest. Import and export `.ydk`, CSV, JSON and Cardmarket wants lists.
+- 📷 **Scan**: card after card with the camera. What is certain is entered; the rest is asked in Review. Everything is recognised on your own computer.
+- 📥 **Import**: Cardmarket orders, tables, lists and backups. You see what happens before anything is saved.
+- 📈 **Prices**: fetched every night in the background, with a history.
+- ↩️ **History**: every change, who made it, and undo.
+- 🤖 **Assistants**: an API and an MCP server with keys that can do only what you allow.
+- 📱 It works on a computer, a tablet and a phone.
 
 ## 🚀 Quick start
 
 ### Requirements
 
-- **Python 3.10 or newer** (Python 3.11 is the version used by the packaged-build workflow).
+- **Python 3.11.** The app does not start with 3.10. Every build and test runs with 3.11.
 - **Git.**
 - **A modern browser.**
 - **An internet connection** for the initial card database download, image downloads, banlist refreshes, pricing data, and Yugipedia imports.
 - **Additional disk space** if you download the full image cache, especially high-resolution images.
 
-The scanner dependencies are included in `requirements.txt`. A CUDA-capable GPU can improve some model workloads but is not required. OpenYuGi uses EasyOCR and DocTR; it does **not** use Tesseract.
+The scanner dependencies are included in `requirements.txt`. No graphics card is needed. On a Mac, macOS itself reads the text, and accurately only with 18 GB of free disk space. Windows and Linux use docTR, which is slower and downloads 165 MB with the first scan. Tesseract is **not** used.
 
-> 🐣 New to Python or the command line? The [Cross-Platform Beginner Tutorial](docs/Cross%E2%80%91Platform%20Beginner%20Tutorial%20to%20Run%20Yu%E2%80%91Gi%E2%80%91Oh%E2%80%91Card%E2%80%91Tracker%20on%20Windows%2C%20macOS%2C%20and%20Ubuntu%20Using%20Conda.md) walks through a full Conda setup on Windows, macOS, and Ubuntu step by step, and there is a printable [beginner guide](docs/openyugi_beginner_guide.pdf) too.
+> 🐣 New to Python or the command line? The [Cross-Platform Beginner Tutorial](docs/Cross%E2%80%91Platform%20Beginner%20Tutorial%20to%20Run%20Yu%E2%80%91Gi%E2%80%91Oh%E2%80%91Card%E2%80%91Tracker%20on%20Windows%2C%20macOS%2C%20and%20Ubuntu%20Using%20Conda.md) walks through a full Conda setup on Windows, macOS, and Ubuntu step by step, and there is a printable [beginner guide](docs/openyugi_beginner_guide.pdf) too. Its pictures show the app before December 2026.
 
 ### 1. Clone the repository
 
@@ -146,7 +95,7 @@ python -m pip install --upgrade pip
 python -m pip install -r requirements.txt
 ```
 
-Torch, OCR, OpenCV, and Ultralytics make this a relatively large environment, so a longer install time and download size are normal. ☕
+Torch and OpenCV make this a relatively large environment, so a longer install time and download size are normal. ☕
 
 ### 4. Run OpenYuGi
 
@@ -156,115 +105,90 @@ Run the application from the repository root so its relative data paths resolve 
 python main.py
 ```
 
-NiceGUI normally opens the browser automatically. Otherwise, visit <http://localhost:8080>, sign in with `admin` / `admin`, and change the credentials in Settings. Stop the server with `Ctrl+C` in the terminal.
+The pages are a separate build. If OpenYuGi says that the web app has not been built, install [Node.js](https://nodejs.org) 22.12 or newer and run once, and again after each update:
+
+```bash
+cd web
+npm ci --ignore-scripts
+npm run build
+```
+
+`--host`, `--port` (or `OPENYUGI_HOST`, `OPENYUGI_PORT`) change the address; the default is `0.0.0.0:8080`, reachable from your home network. `--no-browser` keeps the browser closed. OpenYuGi normally opens it by itself. Otherwise, visit <http://localhost:8080>, sign in with `admin` / `admin`, and choose your own password when OpenYuGi asks for it. Stop the server with `Ctrl+C` in the terminal. It first finishes changes that are still being saved, and says so in the log; a second `Ctrl+C` stops it at once and names what is lost. Services and containers end it by force after a time of their own (systemd 90 seconds, Docker 10 seconds); allow it more, with `TimeoutStopSec=300` or `docker run --stop-timeout 300`.
+
+### Updating from a version before December 2026
+
+1. Stop OpenYuGi and **copy `data/` and `config.json`** to another disk. That is your way back.
+2. Get the new version, run `python -m pip install -r requirements.txt` again with Python 3.11, and build the pages as above. The ready-made builds for Windows and Linux have everything in them; on a Mac, run it from the source.
+3. Start it. Before anything is changed, OpenYuGi makes a backup in `data/backups/` by itself. With a few GB this takes minutes, and the pages open only afterwards; the console says so. Please do not stop it.
+
+- Everybody signs in once more. Collections, decks and API keys stay as they are. Your last choices are taken over, once; [Settings](docs/Settings.md#coming-from-a-version-before-the-web-app) lists which.
+- A start script of your own that uses NiceGUI no longer works. Start `main.py`; `--host`, `--port` and `--no-browser` do the rest.
+- Old addresses such as `/collection` or `/bulk_add` lead to the new pages.
+- **Going back** needs that copy. An older version cannot read purchases and sales that the new one has saved. Stop OpenYuGi, put the old version with its packages back, and your copy in the place of `data/` and `config.json`. What you entered since is not in it. If you have no copy, unpack the backup in `data/backups/` over the present `data/` and keep `config.json`. Do not put it in the place of `data/`: a backup has no card pictures, no API keys and no `config.json`, and those would then be missing.
+- Behind a reverse proxy that changes the `Host` header, signing in is refused until `OPENYUGI_ALLOWED_ORIGINS` names the address you open OpenYuGi with. The page and the log say so. With nginx, `proxy_set_header Host $host;` works as well.
 
 ## 🧭 First-run setup
 
-Open **Settings** after signing in. The data-management actions let you prepare only the caches you need:
+1. Sign in with `admin` / `admin` and choose your own password.
+2. Wait until the card database is there. OpenYuGi fetches it by itself at the first start; **System → Updates** shows how far it is.
+3. Make a collection, then scan, add or import your first cards.
 
-1. **Update card database** downloads metadata for the selected application language.
-2. **Update all languages** downloads every supported language database.
-3. **Download set info & images** refreshes set statistics and pack artwork.
-4. **Download Yugipedia set images** fills or replaces pack artwork from Yugipedia.
-5. **Download low-res card images** prepares a compact local card-image cache.
-6. **Download high-res card images** uses substantially more time, bandwidth, and storage.
-7. **Generate sample collection** creates example data for exploring the interface.
-
-OpenYuGi also downloads individual card images lazily when they are requested, so a complete image download is optional. Once the required metadata and images are cached, routine collection and deck work can continue **offline**. Features that refresh external data still require a connection.
-
-📖 For the full walkthrough of every toggle, see the [Settings guide](docs/Settings.md).
+Card pictures are fetched when you first see them. To have all of them at once, use **Updates → Do it by hand → Card pictures**. With cards and pictures on your disk, collection and decks also work **offline**.
 
 ## 🖥️ Using the application
 
-Every page below has a dedicated deep-dive guide in [`docs/`](docs/Home.md). This section is the quick tour.
+| Page | What it is for |
+| --- | --- |
+| [Home](docs/Dashboard.md) | Value, new cards and what waits for you |
+| [Cards](docs/Collection.md) | Your collection, filters, single cards |
+| [Storage](docs/Storage.md) | Boxes and binders |
+| [Sealed](docs/Ledger.md#on-the-pages) | Displays, packs and decks, closed and opened |
+| [Sets](docs/BrowseSets.md) | What is in a set and what is missing |
+| [Scan and Review](docs/CardScanning.md) | Add cards with the camera |
+| [Add by hand](docs/BulkAdd.md) | Search and tap |
+| [Import](docs/ImportTools.md) | Orders, tables, lists and backups |
+| [Merge](docs/Collection.md#collections) | One collection out of two |
+| [Decks](docs/DeckBuilder.md) | Build, check and playtest |
+| [Money](docs/Ledger.md#on-the-pages) | Purchases, sales, profit and loss |
+| [History](docs/History.md) | Every change, and undo |
+| [Updates](docs/Updates.md) | What OpenYuGi fetches by itself |
+| [Card catalog](docs/DBEditor.md) | Correct cards, printings and sets |
+| [Settings](docs/Settings.md) | Account, keys, backup, a sample collection |
 
-### 📊 Dashboard
+<img src="docs/images/home-phone.jpg" alt="Home on a phone" width="230"> <img src="docs/images/cards-phone.jpg" alt="Cards on a phone" width="230"> <img src="docs/images/card-phone.jpg" alt="A card on a phone" width="230">
 
-Your collection's overview. Select a collection to display unique-card and variant completion, total quantity, estimated Cardmarket-based value, and rarity and language charts. Its shortcuts lead straight into the main workflows. → [Dashboard guide](docs/Dashboard.md)
-
-### 🗃️ Collection
-
-The primary inventory editor.
-
-- **Consolidated / Player view** groups all printings under the base card identity and emphasizes total ownership.
-- **Collector / Variant view** separates exact printings and artwork variants for valuation and storage work.
-- The detail view exposes entries for different conditions, languages, editions, and locations.
-- Filters can be combined with ownership and sort controls.
-- Collection files may be JSON, YAML, or YML, though JSON is the normal format.
-
-Yu-Gi-Oh! APIs sometimes assign separate IDs to alternate artwork. OpenYuGi retains the printing's image ID while resolving gameplay-oriented counts to the base card where necessary. → [Collection guide](docs/Collection.md)
-
-### 🔍 Browse Sets
-
-A visual checklist. Select a collection, open a set, and compare its printings against what you own. The page can also import a missing set from Yugipedia. → [Browse Sets guide](docs/BrowseSets.md)
-
-### 📦 Storage
-
-Storage definitions belong to a collection. Create locations that mirror your room — for example `Trade Binder`, `Bulk Box A`, or `Deck Case` — then assign entries to them. Moving a card changes its location without losing printing, condition, language, or edition metadata. → [Storage guide](docs/Storage.md)
-
-### 🃏 Deck Builder
-
-Decks are saved as `.ydk` files under `data/decks/` and may be organized into groups. Select a collection to show ownership while building. Select a banlist to check classical copy limits or Genesys points. The export dialog can produce a complete deck or only the missing cards.
-
-> Deck availability is advisory: always confirm the current official tournament policy and effective banlist before an event.
-
-→ [Deck Builder guide](docs/DeckBuilder.md)
-
-### ⚡ Bulk Add
-
-Built for booster openings, purchased lots, and inventory corrections. Search the library on the left, stage or adjust collection entries on the right, and apply shared metadata in batches. The page records supported changes so the most recent action can be undone. → [Bulk Add guide](docs/BulkAdd.md)
-
-### 📥 Import Tools
-
-Import Tools accepts:
-
-- an OpenYuGi JSON collection or scan export;
-- Cardmarket PDF or text exports; and
-- another local collection for merging.
-
-Review the preview before committing an import, particularly when a source lacks an exact image ID, rarity, or localized set code. → [Import Tools guide](docs/ImportTools.md)
-
-### 🧩 DB Editor
-
-The DB Editor changes cached reference metadata, not the owned-card hierarchy embedded in a collection. It is useful for newly announced cards, missing promotional cards, incorrect set data, and Cardmarket references. Back up `data/` before large manual edits. → [Database Editor guide](docs/DBEditor.md)
+![A deck](docs/images/deck.jpg)
 
 ## 📷 The card scanner
 
-Point a webcam at a card, capture it in the browser, and let a fully local computer-vision pipeline do the identification — no image ever leaves your machine. 🔒
+Open **Scan**, press **Start scanning** and put one card after the other under the camera. No picture leaves your computer. 🔒
 
-### Physical setup
+- Show the whole card on a plain background of another colour.
+- Go near enough that you can read the small set code in the picture.
+- Use even light from the side. A reflection on the lower edge hides the set code.
+- Browsers allow the live camera only on `localhost` or over HTTPS. Single pictures always work.
 
-Scanner accuracy depends more on your capture environment than on any single model setting:
+Please look at valuable cards yourself before you save them.
 
-1. Mount the camera so it is stable and approximately parallel to the card.
-2. Place the entire card on a plain, matte surface with strong border contrast.
-3. Use bright, diffuse, indirect lighting.
-4. Avoid direct reflections from sleeves and foil patterns.
-5. Grant camera permission to the browser and close other applications using the camera.
-
-A light background can work well with the preprocessing mode optimized for light surfaces; a dark playmat can work better for light card borders. Use the Debug Lab to see which choice produces a clean contour on your hardware.
-
-### How it processes a card
+### How it recognises a card
 
 ```text
-Browser capture
+Picture from the camera
     ↓
-Edge or YOLO card detection
+Text recognition: name and effect text
     ↓
-Perspective correction and region extraction
+The artwork from the catalog is found in the picture
     ↓
-EasyOCR / DocTR text recognition
+The lower part of the card is straightened and read again
     ↓
-Edition, rarity, type, and art analysis
+Set code, rarity, edition and language, with all pictures of the card together
     ↓
-Heuristic candidate scoring
-    ↓
-Automatic result or ambiguity dialog
+Ready, or a question in Review
 ```
 
-Processing runs on a dedicated worker thread so the UI never blocks, and the **Debug Lab** lets you compare preprocessing modes, OCR engines, and matching thresholds while inspecting every intermediate image.
+This runs in a process of its own, so the app stays quick meanwhile.
 
-📖 The full walkthrough — hardware tips, the weighted matching algorithm, Debug Lab controls, and scanner-specific troubleshooting — lives in the [Card Scanning guide](docs/CardScanning.md).
+📖 More in the [Card scanning guide](docs/CardScanning.md) and, for how it decides, in [Scanner core](docs/ScannerCore.md).
 
 ## 💾 Local data, backups, and offline use
 
@@ -274,29 +198,29 @@ There is no SQL or NoSQL database. Persistent application state is stored in ord
 | --- | --- |
 | `data/collections/` | Collection JSON/YAML files and uploaded storage images |
 | `data/decks/` | `.ydk` deck files and deck-group directories |
-| `data/db/` | Cached card and set metadata |
-| `data/images/` | Lazy or bulk-downloaded card images and art-match source images |
+| `data/db/` | Card and set data; `overlay.json` holds your own changes to it |
+| `data/images/` | Card pictures; the scanner compares with them |
 | `data/sets/` | Cached set artwork |
 | `data/banlists/` | Downloaded and custom banlists |
-| `data/prices/` | Local pricing caches |
-| `data/changelogs/` | Collection and deck operation history used by undo workflows |
-| `data/scans/` | Temporary scan-session data and captured diagnostics |
-| `data/ui_state.json` | Last selections, filters, and view preferences |
-| `data/scanner_config.json` | Scanner track and threshold preferences |
-| `data/.storage_secret` | Auto-generated session-signing secret |
+| `data/prices/` | Prices of every day, exchange rates. A missed day cannot be fetched again |
+| `data/ledger/`, `data/imports/` | Purchases, sales, sealed products and openings; imports and their source files |
+| `data/audit/`, `data/changelogs/`, `data/operations/` | History of every change, and what undo needs |
+| `data/scans/`, `data/scan_frames/` | Cards that wait to be saved, and their pictures |
+| `data/preferences.json` | Last choices, the same in every browser |
+| `data/backups/` | Backups that OpenYuGi makes by itself before an update |
+| `data/ui_state.json`, `data/scanner_config.json` | Choices of versions before the web app; read once |
+| `data/sessions.json` | Signed-in devices; holds only hashes of the session tokens |
 | `config.json` | Application settings and the hashed local-account password |
 
 The entire `data/` tree and `config.json` are ignored by Git because they are installation-specific and may contain private inventory or security state.
 
 ### 🛟 Backing up
 
-1. Stop OpenYuGi so no write is in progress.
-2. Copy `data/` and `config.json` to a versioned backup location.
-3. Protect the backup like the original: it contains inventory, pricing, settings, and session/authentication material.
+**System → Settings → Backup** downloads a backup as one file and restores it. Passwords, keys and signed-in devices are never in it. The command line can do the same: `python -m src.cli backup export`.
 
-If space is limited, `data/images/` and `data/sets/` can usually be excluded because they can be downloaded again. Keep `data/collections/`, `data/decks/`, and any custom database or banlist content you cannot recreate.
+Or stop OpenYuGi and copy `data/` and `config.json`. That copy also contains the password hash and the keys' hashes, so keep it as safe as the original.
 
-> Test important backups by restoring them into a separate OpenYuGi checkout. A backup that has never been restored is only an assumption. 😉
+Before an update changes your data, OpenYuGi makes a backup in `data/backups/` by itself. It is on the same disk, so keep another copy elsewhere, and try once whether it can be restored.
 
 ### The collection data model
 
@@ -318,7 +242,7 @@ This structure is what lets OpenYuGi keep alternate artworks distinct for collec
 OpenYuGi ships an [MCP](https://modelcontextprotocol.io) server so AI agents such as Claude Code and Claude Desktop can search the catalog, manage collections, storage and decks, and query the history. It calls the REST API with an API key, so the key's scope applies and every change appears in **History** under the key's name with source `mcp`. Full tool list and details: **[MCP server](docs/MCP.md)**.
 
 1. Install the MCP package into OpenYuGi's environment: `pip install -r requirements-mcp.txt`. It is optional, so app builds stay lean.
-2. Create a key in **Settings → API keys**: scope `write` for collections and decks, `admin` for catalog changes, settings and backups.
+2. Create a key in **Settings → Assistants and API**: scope `write` for collections and decks, `admin` for catalog changes, settings and backups.
 3. Connect a client. The server runs from your OpenYuGi folder with its Python environment.
 
 **Claude Code**:
@@ -352,13 +276,13 @@ The MCP server writes no files by default. To let `backup_export` save backups i
 
 ## 🔒 Configuration and security
 
-OpenYuGi uses a single local account and session-based authentication. UI pages, API routes, debug routes, and application data routes are all protected by the authentication middleware. Scripts and agents can call the `/api/v1` API with named, scoped API keys (`read`, `write`, `admin`) created in **Settings → API keys** or with `python -m src.cli api-key create`; see **[REST API](docs/API.md)**.
+OpenYuGi uses a single local account and session-based authentication. The pages themselves contain no data and load without signing in; everything they show, card pictures included, comes from routes behind the authentication middleware. Scripts and agents can call the `/api/v1` API with named, scoped API keys (`read`, `write`, `admin`) created in **Settings → Assistants and API** or with `python -m src.cli api-key create`; see **[REST API](docs/API.md)**.
 
 - Default credentials are `admin` / `admin` — **change them first thing.**
 - Passwords are stored as salted scrypt hashes in `config.json`, never as plaintext.
-- Changing credentials invalidates existing authenticated sessions.
+- A session lasts 90 days from its last use. Changing the credentials signs out every other device.
 - API keys are stored only as salted hashes in `data/api_keys.json` and shown once at creation; repeated failed sign-ins or key attempts are rate-limited.
-- `data/.storage_secret` signs sessions and is created with restrictive file permissions where the platform supports them.
+- Sessions are random tokens in a cookie that scripts and other sites cannot use; `data/sessions.json` stores only their hashes and is readable only by its owner where the platform supports that.
 - OpenYuGi does not configure TLS. If you expose it beyond localhost, place it behind a correctly configured HTTPS reverse proxy and restrict network access.
 
 ### Environment overrides
@@ -367,31 +291,33 @@ OpenYuGi uses a single local account and session-based authentication. UI pages,
 | --- | --- |
 | `OPENYUGI_ADMIN_USERNAME` | Override the configured login username |
 | `OPENYUGI_ADMIN_PASSWORD_HASH` | Override the configured Werkzeug-compatible password hash |
-| `OPENYUGI_STORAGE_SECRET` | Provide a stable session secret of at least 32 characters |
+| `OPENYUGI_HOST`, `OPENYUGI_PORT` | Address to listen on, like `--host` and `--port` |
+| `OPENYUGI_ALLOWED_ORIGINS` | Addresses of the app behind a reverse proxy that changes the `Host` header, separated by commas, e.g. `https://cards.example.com` |
+| `OPENYUGI_ALLOWED_HOSTS` | Names and addresses OpenYuGi answers under, separated by commas, e.g. `cards.example.com,192.168.1.5`. This machine itself always works. Not set: every name |
 | `OPENYUGI_SECURE_COOKIES` | Set to `1`, `true`, or `yes` when serving exclusively through HTTPS |
 | `OPENYUGI_OVERLAY_MIGRATION` | Set to `defer` to skip the one-time catalog overlay migration at startup (small servers); see `docs/Catalog.md` |
-| `OPENYUGI_ENABLE_DEBUG_STATIC` | Expose the local `debug/` directory at `/debug`; use only for controlled debugging |
-| `OPENYUGI_SCANNER_IDLE_UNLOAD_SECONDS` | Unload the photo scanner's models after this many seconds without a scan (default `600`; `0` keeps them loaded) |
+| `OPENYUGI_ENABLE_DEBUG_STATIC` | Expose the local `debug/` directory at `/media/debug`; use only for controlled debugging |
+| `OPENYUGI_AUTO_UPDATES` | Set to `off` to stop everything that OpenYuGi fetches by itself, for example in a second copy; see `docs/Updates.md` |
 
-The local-first model keeps collection data on your machine, but some actions intentionally contact external services, including YGOPRODeck, Yugipedia, Cardmarket pages, and banlist sources. OpenYuGi does not pretend stale data is current just to stay offline.
+The local-first model keeps collection data on your machine, but some actions intentionally contact external services, including YGOPRODeck, YGOResources, Yugipedia, Konami's ban list page, Cardmarket's price files, TCGCSV and the European Central Bank. [Updates](docs/Updates.md) lists what is fetched when, and each source can be switched off. OpenYuGi does not pretend stale data is current just to stay offline.
 
 ## 🏗️ Architecture
 
-OpenYuGi is a server-rendered Python application built with **NiceGUI**, **FastAPI**, **Pydantic**, and local filesystem persistence.
+OpenYuGi has a **FastAPI** server in Python with **Pydantic** models and local filesystem persistence, and a web app in **TypeScript** and **React**.
 
 | Directory | Responsibility |
 | --- | --- |
 | `src/core/` | Domain models, configuration, persistence, constants, and changelogs; no UI code |
 | `src/services/` | Collection mutation, APIs, authentication, pricing, images, imports, storage, and other integrations |
 | `src/services/scanner/` | Computer-vision models, pipeline, worker manager, and scan events |
-| `src/ui/` | NiceGUI pages, layout, theme, and page controllers |
-| `src/ui/components/` | Reusable card, filter, structure-deck, and ambiguity components |
+| `src/web/` | The server around the API: start, sessions, protection against other sites, card pictures, the built web app |
+| `web/` | The web app in TypeScript and React |
 | `src/api/` | Authenticated FastAPI request models and `/api/v1` routes |
 | `tests/` | Automated test suite |
 | `docs/` | Feature guides and screenshots |
 | `data/` | Runtime user data and caches; ignored by Git |
 
-At a high level, every inventory change loads a `Collection` Pydantic model, goes through `CollectionEditor`, records a changelog operation, and is written back as a full replacement file before the UI refreshes. Background work — network calls, heavy computation, the scanner pipeline — is kept off the NiceGUI event loop.
+At a high level, every inventory change loads a `Collection` Pydantic model, goes through `CollectionEditor`, records a changelog operation, and is written back as a full replacement file before the UI refreshes. Background work — network calls, heavy computation, the scanner pipeline — is kept off the event loop.
 
 📐 The full technical deep dive — the six core implementation rules, the collection transaction flow, drag-and-drop internals, the authenticated `/api/v1` surface, the scanner threading model, and the complete on-disk data model — lives in **[Architecture & Data Model](docs/Architecture.md)**.
 
@@ -416,7 +342,9 @@ python -m pip install pytest
 python -m pytest tests/
 ```
 
-Tests must isolate user data in temporary directories. Mock NiceGUI, OpenCV, network requests, and other optional or heavyweight integrations where the test does not specifically exercise them. Never write test fixtures into the real `data/` directory.
+The web app has its own checks, run in `web/`: `npm run types`, `npm run lint`, `npm test`, `npm run build`, and `npm run e2e` for the browser tests (they need `npx playwright install chromium webkit` once, and the Python environment active). For development, start the server with `python main.py --port 8110 --no-browser` and `npm run dev`. After a change to the API run `python -m src.cli openapi > web/openapi.json` and `npm run api`.
+
+Tests must isolate user data in temporary directories. Mock OpenCV, network requests, and other optional or heavyweight integrations where the test does not specifically exercise them. Never write test fixtures into the real `data/` directory.
 
 ### Build a distributable application
 
@@ -433,7 +361,7 @@ Build output is written beneath `dist/OpenYuGi/`. Platform-specific binaries sho
 
 1. Fork the repository and create a focused branch from `main`.
 2. Read [`AGENTS.md`](AGENTS.md) and the [`docs/`](docs/Home.md) guide for the subsystem you intend to change.
-3. Keep domain logic in `src/core/` or `src/services/`; keep presentation in `src/ui/`.
+3. Keep domain logic in `src/core/` or `src/services/`; keep presentation in `web/`.
 4. Add or update isolated tests for behavioral changes.
 5. Run `python -m pytest tests/` from the repository root.
 6. Check `git diff` for generated images, logs, caches, local data, and credentials before committing.
@@ -449,7 +377,7 @@ Quick fixes for the most common snags are below. For scanner-specific issues and
 - Confirm the virtual environment is active and rerun `python -m pip install -r requirements.txt`.
 - Run `python main.py` from the repository root.
 - Read the terminal output and `logs/app.log` for the first exception.
-- If port 8080 is already occupied, stop the other process before restarting OpenYuGi.
+- If port 8080 is already occupied, stop the other process or start OpenYuGi with `--port 8081`.
 - If `config.json` is invalid, move it aside while OpenYuGi is stopped and restart to generate defaults. Keep the old file until any needed settings are recovered.
 </details>
 
@@ -464,8 +392,7 @@ The usual causes are an inactive virtual environment, an incomplete dependency i
 
 - Check the network connection for an image that has not been cached.
 - Confirm the process can write to `data/images/` and `data/sets/`.
-- Use the corresponding download action in Settings to prefetch images.
-- Rebuild the scanner art index after replacing art-match images.
+- **Updates → Do it by hand → Card pictures** fetches what is missing.
 </details>
 
 <details>
@@ -477,7 +404,7 @@ Close editors that have the collection file open and temporarily pause software 
 <details>
 <summary><strong>The UI freezes during a development change</strong></summary>
 
-A synchronous file operation, network request, or CPU-heavy task is probably running in the NiceGUI event loop. Move it to `await run.io_bound(...)`, use an async client, or use the scanner-style worker and event queue.
+A synchronous file operation, network request, or CPU-heavy task is probably running in the server's event loop. Move it to `await io_bound(...)` from `src/services/async_utils.py`, use an async client, or use the scanner-style worker and event queue.
 </details>
 
 <details>
@@ -494,9 +421,9 @@ A synchronous file operation, network request, or CPU-heavy task is probably run
 
 - Make the full card visible with a contrasting, uncluttered background.
 - Reduce sleeve and foil glare with diffuse side lighting.
-- Check the contour and warped-card output in Debug Lab.
-- Compare classic and YOLO preprocessing.
-- Confirm OCR/model dependencies imported successfully.
+- Go near enough that you can read the set code in the picture.
+- On Windows and Linux reading takes about three seconds per picture.
+- On a Mac, make room until 18 GB are free if the page asks for it. With less, a simpler text reader works and asks more.
 </details>
 
 <details>
@@ -515,16 +442,21 @@ The README is the front door; these guides are the rooms. 🚪
 | [REST API](docs/API.md) | API keys, scopes, actor context, errors, and curl examples for `/api/v1` |
 | [MCP server](docs/MCP.md) | Connecting agents (Claude Code, Claude Desktop), tools, safety |
 | [Architecture & Data Model](docs/Architecture.md) | Stack, implementation rules, transaction flow, API, and the on-disk data model |
-| [Dashboard](docs/Dashboard.md) | Metrics, charts, collection selection, and navigation |
-| [Collection](docs/Collection.md) | Inventory views, filtering, values, and entry editing |
+| [Home](docs/Dashboard.md) | Value, new cards and what waits for you |
+| [Cards](docs/Collection.md) | Collection, filters and single cards |
 | [Storage](docs/Storage.md) | Boxes, binders, location details, and card movement |
-| [Deck Builder](docs/DeckBuilder.md) | Deck zones, ownership, banlists, import, and export |
-| [Browse Sets](docs/BrowseSets.md) | Set gallery, checklist, and completion workflow |
-| [Bulk Add](docs/BulkAdd.md) | High-volume collection entry and batch editing |
-| [Import Tools](docs/ImportTools.md) | JSON, Cardmarket, and collection-merge imports |
-| [Database Editor](docs/DBEditor.md) | Local metadata and custom card/set maintenance |
-| [Card Scanning](docs/CardScanning.md) | Scanner workflow, Debug Lab, and pipeline details |
-| [Settings](docs/Settings.md) | Preferences and data downloads |
+| [Decks](docs/DeckBuilder.md) | Building, ban lists, playtest, import and export |
+| [Sets](docs/BrowseSets.md) | What is in a set and what is missing |
+| [Add by hand](docs/BulkAdd.md) | Many cards without scanning |
+| [Import](docs/ImportTools.md) | Orders, tables, lists and backups |
+| [Card catalog](docs/DBEditor.md) | Correcting cards, printings and sets |
+| [Card Scanning](docs/CardScanning.md) | Using the scanner, what it asks and what helps |
+| [Settings](docs/Settings.md) | Account, keys, backup and restore, what is taken over from older versions |
+| [Updates](docs/Updates.md) | What is fetched by itself, and exchange rates |
+| [Prices](docs/Prices.md) | How the value of a card is found |
+| [Money and sealed products](docs/Ledger.md) | Purchases, sales, openings, profit and loss |
+| [Catalog](docs/Catalog.md) | How your own changes to cards are kept |
+| [Scan session](docs/ScanSession.md), [scanner core](docs/ScannerCore.md) | How scanning works inside |
 | [History](docs/History.md) | Audit log of every change, its filters and API |
 | [FAQ and troubleshooting](docs/FAQ_Troubleshooting.md) | Additional operating and scanner help |
 | [Cross-platform beginner tutorial](docs/Cross%E2%80%91Platform%20Beginner%20Tutorial%20to%20Run%20Yu%E2%80%91Gi%E2%80%91Oh%E2%80%91Card%E2%80%91Tracker%20on%20Windows%2C%20macOS%2C%20and%20Ubuntu%20Using%20Conda.md) | Detailed Conda setup on Windows, macOS, and Ubuntu |
@@ -534,6 +466,8 @@ A printable [beginner guide](docs/openyugi_beginner_guide.pdf) is also included.
 ## ⚖️ License and legal notice
 
 OpenYuGi is released under the [MIT License](LICENSE).
+
+To read older US prices it uses [py7zr](https://github.com/miurahr/py7zr), unchanged and as a separate package, under the GNU Lesser General Public License 2.1 or later. Without that package everything else works. The ready-made builds contain more parts under their own licenses; [THIRD-PARTY.txt](THIRD-PARTY.txt) names them. Older US prices come from [TCGCSV](https://tcgcsv.com/), exchange rates from the [European Central Bank](https://www.ecb.europa.eu/).
 
 This is a fan-made, open-source project. It is **not** affiliated with, endorsed, sponsored, or approved by Studio Dice, Shueisha, TV Tokyo, Konami, or their affiliates.
 

@@ -1,0 +1,25 @@
+.settings { display: grid; grid-template-columns: minmax(200px, 300px) minmax(0, 1fr); gap: var(--s7); align-items: start; padding-top: var(--s5); }
+.settings > nav { position: sticky; top: calc(var(--header) + var(--s4)); display: grid; gap: 4px; }
+.settings > nav a { display: flex; align-items: center; min-height: var(--h); padding: 0 14px; border-radius: 10px; color: var(--soft); font-weight: 600; text-decoration: none; }
+.settings > nav a:hover { background: var(--up); }
+.settings > nav a[aria-current] { background: var(--up2); color: var(--act); }
+.settings-folds { padding-top: var(--s4); }
+.settings-folds summary h2 { margin: 0; font: inherit; letter-spacing: inherit; }
+.settings-folds summary small { flex: 1; min-width: 0; color: var(--mute); font-weight: 400; }
+.settings-part { display: grid; justify-items: stretch; gap: var(--s5); max-width: 720px; }
+.settings-part > *, .settings-part section { min-width: 0; }
+.settings-part section { display: grid; justify-items: start; gap: var(--s3); }
+.settings-part section > :is(.list, [role="alert"], [role="status"], .note, .progress, table) { justify-self: stretch; }
+.settings-part section > div:has(> .file) { justify-self: stretch; }
+.settings-part section + section { padding-top: var(--s5); border-top: 1px solid var(--line); }
+.settings-part .row small { white-space: normal; }
+.settings-form { display: grid; gap: var(--s4); max-width: 460px; }
+.settings-form .radios small { display: block; color: var(--mute); }
+.settings-before { display: grid; gap: var(--s3); justify-self: stretch; padding-top: var(--s3); }
+.settings-before :is(h4, p) { margin: 0; }
+.settings-line { display: flex; flex-wrap: wrap; gap: var(--s2); }
+.settings-key input { font-family: ui-monospace, monospace; }
+.settings-counts { border-collapse: collapse; font-variant-numeric: tabular-nums; }
+.settings-counts :is(th, td) { padding: 6px 0 6px var(--s4); border-bottom: 1px solid var(--line); text-align: right; font-weight: 400; }
+.settings-counts thead th { color: var(--mute); font-size: var(--t-small); }
+.settings-counts tbody th { padding-left: 0; text-align: left; }

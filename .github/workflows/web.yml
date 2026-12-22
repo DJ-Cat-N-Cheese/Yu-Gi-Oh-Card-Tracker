@@ -1,0 +1,153 @@
+name: Web App
+
+on:
+  push:
+    branches:
+      - main
+  pull_request:
+    branches:
+      - main
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+defaults:
+  run:
+    working-directory: web
+
+jobs:
+  web:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262  # v4.4.0
+
+      - name: Set up Node
+        uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020  # v4.4.0
+        with:
+          node-version: '22'
+          cache: 'npm'
+          cache-dependency-path: web/package-lock.json
+
+      - name: Install the locked packages, without running their scripts
+        run: npm ci --ignore-scripts
+
+      - name: Lint
+        run: npm run lint
+
+      - name: Unit tests
+        run: npm test
+
+      - name: The types belong to the committed API schema
+        run: npm run api:check
+
+      - name: Types, build and size limits
+        run: npm run build
+
+      # To compare with a build on another computer: src/web/dist has to be the same everywhere.
+      - name: Checksums of the build
+        run: cd ../src/web/dist && find . -type f | LC_ALL=C sort | xargs sha256sum
+
+      # Once the built app is committed for the platform builds, it has to be the one of these sources: no file changed, missing or new.
+      - name: The committed build is current
+        run: |
+          git status --short -- ../src/web/dist
+          test -z "$(git status --porcelain -- ../src/web/dist)"
+
+  # Each part has a computer and a server of its own.
+  browser-part:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        browser: [chromium, webkit]
+        width: [390, 1440]
+        part: [1, 2, 3, 4, 5]
+        exclude:  # WebKit is slower and gets one part more
+          - browser: chromium
+            part: 5
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262  # v4.4.0
+
+      - name: Set up Python
+        uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065  # v5.6.0
+        with:
+          python-version: '3.11'  # no pip cache: it holds the packages of the scanner too, and loading them takes longer
+
+      - name: Set up Node
+        uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020  # v4.4.0
+        with:
+          node-version: '22'
+          cache: 'npm'
+          cache-dependency-path: web/package-lock.json
+
+      - name: Install the server's packages
+        run: |
+          python -m pip install --upgrade pip
+          pip install -r ../requirements-test.txt
+
+      - name: Install the locked packages, without running their scripts
+        run: npm ci --ignore-scripts
+
+      # WebKit also needs packages of the system, whose server takes minutes at times. Chromium finds all it needs here.
+      - name: Look for the browser of an earlier run
+        id: browser
+        uses: actions/cache/restore@0057852bfaa89a56745cba8c7296529d2fc39830  # v4.3.0
+        with:
+          path: |
+            ~/.cache/ms-playwright
+            ~/system-packages
+          key: playwright-${{ matrix.browser }}-${{ runner.os }}-${{ hashFiles('web/package-lock.json') }}
+
+      - name: Install the browser
+        run: |
+          mkdir -p ~/system-packages
+          sudo cp -r ~/system-packages/. /var/cache/apt/archives/
+          npx playwright install ${{ matrix.browser == 'webkit' && '--with-deps' || '' }} ${{ matrix.browser }}
+          cp /var/cache/apt/archives/*.deb ~/system-packages/ || true
+
+      # Now, because after a failed test nothing would be kept.
+      - name: Keep the browser for the next run
+        if: steps.browser.outputs.cache-hit != 'true' && matrix.width == 390 && matrix.part == 1
+        uses: actions/cache/save@0057852bfaa89a56745cba8c7296529d2fc39830  # v4.3.0
+        with:
+          path: |
+            ~/.cache/ms-playwright
+            ~/system-packages
+          key: playwright-${{ matrix.browser }}-${{ runner.os }}-${{ hashFiles('web/package-lock.json') }}
+
+      - name: Browser tests
+        run: npm run e2e -- --project=${{ matrix.browser }}-${{ matrix.width }} --shard=${{ matrix.part }}/${{ matrix.browser == 'webkit' && 5 || 4 }} --workers=3
+        env:
+          PYTHON: python
+
+      - name: Keep the traces of failures
+        if: failure()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02  # v4.6.2
+        with:
+          name: traces-${{ matrix.browser }}-${{ matrix.width }}-${{ matrix.part }}
+          path: web/test-results/
+          retention-days: 7
+
+  # One name for the check, however many parts there are.
+  browser:
+    needs: browser-part
+    if: always()
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: .
+
+    steps:
+      - name: Every part has passed
+        run: '[ "${{ needs.browser-part.result }}" = success ]'

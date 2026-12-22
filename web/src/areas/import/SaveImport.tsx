@@ -1,0 +1,48 @@
+import { useIsMutating } from "@tanstack/react-query";
+import { useState } from "react";
+
+import { Button, ButtonLink } from "../../ui/Button";
+import { Note } from "../../ui/Note";
+import { NotSavedNote } from "../../ui/NotSavedNote";
+import type { Draft, useSaveImport } from "./data";
+import { MoneyQuestions } from "./Options";
+import { RatesUsed } from "./RatesUsed";
+import { Removals } from "./Removals";
+import { askedElsewhere, saveLabel, some } from "./words";
+
+type Save = ReturnType<typeof useSaveImport>;
+const REMOVES = ["replace", "subtract"];
+
+/** Saves exactly what is shown. As long as a correction is on its way, the button waits for it. */
+export function SaveButton({ draft, save, wide = false }: { draft: Draft; save: Save; wide?: boolean }) {
+  const waiting = useIsMutating() > 0;
+  if (draft.block_reason || draft.state !== "ready") return null;
+  return (
+    <Button look={REMOVES.includes(draft.options.mode) ? "confirm" : "main"} wide={wide} busy={save.busy || waiting} onClick={() => save.run({ revision: draft.revision, base: draft.base })}>
+      {saveLabel(draft)}
+    </Button>
+  );
+}
+
+/** What stands in the way of saving, or stays behind, and what to do about it. */
+export function SaveNotes({ draft, save }: { draft: Draft; save: Save }) {
+  const [looking, setLooking] = useState(false);
+  const { saves, block_reason: reason, options } = draft;
+  const decide = <ButtonLink small to={`/import/${draft.id}/rows?part=${(draft.counts.needs_decision ?? 0) > 0 ? "decide" : "unread"}`}>Decide</ButtonLink>;
+  return (
+    <>
+      <NotSavedNote change={save} />
+      <MoneyQuestions draft={draft} />
+      <RatesUsed draft={draft} />
+      {draft.state === "ready" && reason && !askedElsewhere(reason) && <Note kind="warn" action={saves.open_rows > 0 && options.collection ? decide : undefined}>{reason}</Note>}
+      {draft.state === "ready" && saves.removed > 0 && (
+        <Note kind="warn" action={<Button small onClick={() => setLooking(true)}>View what goes</Button>}>
+          {some(saves.removed, "copy", "copies")} will be removed from {some(saves.removed_stacks, "place")}. You can undo it.
+        </Note>
+      )}
+      {draft.state === "ready" && saves.kept_storages > 0 && <Note>{saves.kept_storages === 1 ? "1 storage is not in the file. It stays, empty." : `${some(saves.kept_storages, "storage")} are not in the file. They stay, empty.`}</Note>}
+      {draft.state === "ready" && options.overwrite_prices && saves.new_prices > 0 && <Note kind="warn">{some(saves.new_prices, "copy gets", "copies get")} the new price.</Note>}
+      <Removals id={draft.id} open={looking} onClose={() => setLooking(false)} />
+    </>
+  );
+}

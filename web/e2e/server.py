@@ -1,0 +1,116 @@
+"""The server for the browser tests: real routes and pages, fictional data in a temporary folder, no internet.
+
+Started by playwright.config.ts on WEB_TEST_PORT (8110) after ``vite build --mode e2e``.
+"""
+
+import os
+import sys
+import tempfile
+from pathlib import Path
+
+from fastapi.routing import APIRoute
+
+WEB = Path(__file__).resolve().parent.parent
+HOST, PORT = "127.0.0.1", int(os.environ.get("WEB_TEST_PORT") or 8110)
+
+
+async def _offline() -> None:
+    """Instead of the start step that would download the card catalog."""
+
+
+def _picture_from_yugipedia(data: Path, card: int, file: str) -> None:
+    """As after the search for pictures: the file name of the source says which printing the picture shows."""
+    import json
+
+    from demo import _picture
+
+    _picture(data / "images" / f"{card}.jpg", card)
+    (data / "image_sources.json").write_text(json.dumps({"images": {f"{card}.jpg": {
+        "source": "yugipedia", "url": f"https://ms.yugipedia.com/a/b/{file}", "page": f"https://yugipedia.com/wiki/File:{file}", "sha256": "x"}}}))
+
+
+def _keep_edits(file: str, quantity: int, interrupted: bool = False, condition: str = "") -> str:
+    """What the app leaves behind if it stops and cannot save: the first stack of ``file`` with another number."""
+    from src.core.persistence import persistence
+    from src.services import unsaved_edits
+
+    edited = persistence.load_collection(file)
+    entry = edited.cards[0].variants[0].entries[0]
+    entry.quantity, entry.condition = quantity, condition or entry.condition
+    name = unsaved_edits.keep(persistence, edited, file)
+    if interrupted:
+        path = Path(persistence.data_dir) / name
+        path.rename(path.with_name(name.replace(".unsaved", ".saving.unsaved")))
+    return name
+
+
+def _ask(name: str, kinds: str, card: int = 1200) -> int:
+    """Open questions about the card database, one for each of ``kinds``; ``name`` makes them the test's own."""
+    from src.services.updates import catalog_updates as catalog
+    from src.services.updates import tell_pages
+
+    facts = {"printing": {"set_code": f"NEW-EN{card}", "set_name": "New Set", "rarity": "Rare", "image_id": card},
+             "artwork": {"set_code": f"DS{card % 90 + 10}-EN900", "set_name": "Demo Set", "rarities": ["Rare"], "artworks": 3, "image_ids": [1002, 1003]},
+             "field": {"field": "desc", "current": f"Fictional text of card {card - 1000}.", "proposed": "A corrected text. " * 12},
+             "many_changes": {"since": name}, "unlisted": {"set_code": "DS10-EN902", "variant_id": "none"},
+             "renumbered": {"field": "id", "current": card, "proposed": 9999}}
+    asked = [{"id": f"{name}-{at}", "group": f"{name}-{at}", "kind": kind, "language": "en", "card_id": card + at, "name": f"{name} {at + 1}",
+              "reason": "only one source says so", "seen": "2026-12-22", **facts[kind]} for at, kind in enumerate(kinds.split(","))]
+    catalog.store.take_back([], asked)
+    tell_pages()
+    return len(asked)
+
+
+def main() -> None:
+    for name in [name for name in os.environ if name.startswith("OPENYUGI_")]:
+        del os.environ[name]
+    os.environ["OPENYUGI_AUTO_UPDATES"] = "off"  # nothing is fetched from the internet
+    sys.path.insert(0, str(WEB.parent))
+    with tempfile.TemporaryDirectory(prefix="openyugi-e2e-") as folder:
+        os.chdir(folder)  # data/ and config.json are relative to the working directory
+        from demo import write_demo_data
+
+        write_demo_data(Path(folder) / "data", int(os.environ.get("DEMO_CARDS", "300")))
+        _picture_from_yugipedia(Path(folder) / "data", 1290, "FictionalCard-DS10-EN-R-1E.png")
+        if os.environ.get("DEMO_ART"):  # for the pictures in docs/
+            from demo_art import draw_all
+
+            draw_all(Path(folder) / "data", int(os.environ.get("DEMO_CARDS", "300")))
+        from werkzeug.security import generate_password_hash
+
+        from src.core.config import config_manager
+        from src.services.api_key_service import FailedAttemptLimiter
+        from src.services import playtest_duels
+        from src.services.scanner.field_preview import preview
+        from src.services.ygo_api import ygo_service
+        from src.web import pages, sessions, shutdown
+        from src.web.server import GracefulServer, server_config
+        from src.web.app import create_app
+        from money.scenes import install as install_money_scenes
+        from scan.stand_in import install
+
+        install()  # recognises the drawn cards of the scan tests, without the scanner and its models
+
+        preview.directory = Path(folder) / "camera"  # never the private folder of the person at this computer
+        preview.latest = preview.directory / "latest.json"
+        preview.directory.mkdir(mode=0o700)
+        pages.DIST_DIR = WEB / ".e2e-dist"
+        ygo_service.start_overlay_migration = _offline
+        # All tests share one address; the limit itself is tested in tests/test_web_sessions.py.
+        sessions.login_limiter = FailedAttemptLimiter(max_failures=1000)
+        config_manager.set_auth_credentials("admin", generate_password_hash("fictional-password", method="scrypt"))
+        playtest_duels.PER_OWNER = playtest_duels.IN_ALL = 200  # all tests are one person
+        shutdown.GRACE_SECONDS = 1.0
+        app = create_app()
+        app.router.routes.insert(0, APIRoute("/e2e/keep-edits", _keep_edits, methods=["POST"]))
+        app.router.routes.insert(0, APIRoute("/e2e/ask", _ask, methods=["POST"]))
+        install_money_scenes(app)
+        # The requests of the tests themselves use a connection again without looking whether the server closes it just then
+        # (after 5 s), and fail with "socket hang up". What the page does when an answer is lost is tested in cards.spec.
+        config = server_config(app, host=HOST, port=PORT, log_level="warning", timeout_keep_alive=int(os.environ.get("KEEP_ALIVE", "300")))
+        GracefulServer(config).run()
+        os.chdir("/")
+
+
+if __name__ == "__main__":
+    main()

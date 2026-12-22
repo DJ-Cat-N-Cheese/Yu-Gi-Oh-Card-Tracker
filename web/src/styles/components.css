@@ -1,0 +1,100 @@
+/* The look of the parts the frame itself needs: buttons, fields, notes. The others have a style sheet beside them. */
+
+.icon {
+  width: 20px; height: 20px; flex: none;
+  fill: none; stroke: currentColor; stroke-width: 1.7; stroke-linecap: round; stroke-linejoin: round;
+}
+.icon--more { stroke-width: 3.2; }
+
+/* Button */
+.btn {
+  display: inline-flex; align-items: center; justify-content: center; gap: var(--s2);
+  max-width: 100%; min-height: var(--h); padding: 4px var(--s4);
+  border: 0; border-radius: var(--r-full); background: var(--up2); color: var(--ink);
+  font-weight: var(--w-strong); font-size: var(--t-ui); line-height: 1.2; text-align: center; text-decoration: none;
+  cursor: pointer; transition: background var(--d-hover), transform var(--d-press);
+}
+.btn:active { transform: scale(.97); background: var(--up); }
+.btn--main { background: var(--act); color: var(--on); }
+.btn--main:active { background: var(--act-press); }
+.btn--quiet { background: none; color: var(--soft); }
+.btn--danger { background: none; color: var(--bad); }
+.btn--confirm { background: var(--bad); color: var(--on-status); }
+.btn--small { min-height: var(--h-s); padding-inline: 13px; }
+.btn--icon { width: var(--h); padding: 0; flex: none; }
+.btn--wide { width: 100%; }
+@media (hover: hover) {
+  .btn:hover { background: var(--up3); }
+  .btn--main:hover { background: var(--act-hover); }
+  .btn--danger:hover { background: var(--badt); }
+  .btn--confirm:hover { background: color-mix(in srgb, var(--bad) 85%, var(--ink)); }
+}
+.btn:disabled, .btn[aria-disabled="true"] {
+  background: var(--up); color: var(--mute); opacity: .6; cursor: not-allowed; transform: none;
+}
+.btn[aria-busy="true"] { position: relative; cursor: progress; }
+/* In the place of the icon, or over the middle of the label, so that the button keeps its width */
+.btn > .spin { position: absolute; left: calc(50% - 8px); }
+.btn > .spin:has(+ .icon) { position: static; margin-right: calc(-20px - var(--s2)); translate: 2px; }
+.btn > .spin + .icon { visibility: hidden; }
+@media (prefers-reduced-motion: reduce) { .btn:active { transform: none; } }
+
+.spin {
+  width: 16px; height: 16px; flex: none; border-radius: 50%;
+  border: 2px solid currentColor; border-right-color: transparent; animation: spin .8s linear infinite;
+}
+@keyframes spin { to { transform: rotate(1turn); } }
+@media (prefers-reduced-motion: reduce) { .spin { border-right-color: currentColor; opacity: .6; } }
+
+/* The box of a field; the search of the frame is a button in the same box. The rest is in ui/Field.css. */
+.input {
+  display: flex; align-items: center; gap: 9px; width: 100%; min-height: var(--h-field); padding: 0 13px;
+  border: 1px solid var(--field); border-radius: var(--r); background: var(--up);
+  color: var(--ink); font-size: var(--t-input); font-weight: var(--w-text);
+}
+.input--search { border-radius: var(--r-full); }
+/* While the part for a window or a menu is on the way */
+.waiting { position: fixed; inset: 0; z-index: var(--z-dialog); display: grid; place-items: center; padding: 16px; background: var(--shade); }
+.waiting-box { display: grid; grid-auto-flow: row; justify-items: center; gap: var(--s3); max-width: 420px; padding: var(--s6); border-radius: 18px; background: var(--up); color: var(--ink); text-align: center; }
+.menu-waiting { position: fixed; z-index: var(--z-pop); left: 50%; top: 40%; transform: translateX(-50%); padding: 10px 16px; border-radius: 12px; background: var(--up2); color: var(--ink); }
+
+/* Keys on a button: only where there is a keyboard to use them with */
+kbd { font: 650 var(--t-tiny)/1 var(--mono); padding: 3px 6px; border: 1px solid currentColor; border-radius: 5px; }
+@media (pointer: coarse) { kbd { display: none; } }
+
+.thumb {
+  display: grid; place-items: center; flex: none; width: 42px; height: 42px; border-radius: 8px; background: var(--up2); color: var(--mute);
+  object-fit: cover; object-position: 50% 30%;
+}
+
+/* Note */
+.note {
+  display: flex; flex-wrap: wrap; align-items: center; gap: 11px; padding: 12px 14px;
+  border-radius: var(--r); background: var(--up); font-size: var(--t-ui);
+}
+.note > .icon { color: var(--mute); }
+.note > div { flex: 1 1 200px; min-width: 0; overflow-wrap: anywhere; }
+.note b { color: var(--ink); }
+.note--warn { background: var(--warnt); }
+.note--warn > .icon { color: var(--warn); }
+.note--bad { background: var(--badt); }
+.note--bad > .icon { color: var(--bad); }
+.note--good { background: var(--goodt); }
+.note--good > .icon { color: var(--good); }
+
+/* Empty and failed pages */
+.empty { display: grid; justify-items: start; gap: var(--s3); padding: var(--s7) 0; max-width: 520px; }
+.empty > .icon { width: 28px; height: 28px; color: var(--mute); }
+
+/* Placeholder while something loads */
+.bone {
+  display: block; height: 1em; border-radius: 6px;
+  background: linear-gradient(110deg, var(--up) 30%, var(--up2) 50%, var(--up) 70%) 0/300% 100%;
+  animation: bone 1.4s linear infinite;
+}
+.loading { display: grid; gap: var(--s3); }
+@keyframes bone { from { background-position: 100% 0; } to { background-position: 0 0; } }
+
+@media (forced-colors: active) {
+  .btn, .input, .note { border: 1px solid ButtonText; }
+}

@@ -2,19 +2,17 @@
 
 from __future__ import annotations
 
-import asyncio
 from datetime import datetime
-from typing import AsyncIterator, Dict, List, Literal, Optional
+from typing import Dict, List, Literal, Optional
 
-from fastapi import Header, Query, Request
-from fastapi.responses import StreamingResponse
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, ConfigDict, Field, field_validator
 
 from src.api.ledger_common import IdempotencyKey, answer, call, change_fields, ledger_router
 from src.api.ledger_views import (
     AssignOut, AssignResultOut, CardsChangeOut, ChangeOut, OpeningChangeOut, OpeningDetail, OpeningEventOut, OpeningList,
     OpeningOut, RemovedOut, ScanSavedOut, ScanTargetOut, SuggestionList, SuggestionOut, event_out, opening_out,
 )
+from src.api.models import Condition
 from src.api.routes_undo import guarded
 from src.core.actor_context import get_current_actor
 from src.core.persistence import CollectionFile
@@ -24,10 +22,9 @@ from src.services.scan_into_opening import Place, ScanSaved
 from src.services.sealed import events as live
 from src.services.sealed import openings
 from src.services.sealed.openings import Assignment, FinishOpening, OpeningChange, StartOpening
-from src.services.sealed.yugioh import CardInput
+from src.services.sealed.yugioh import CardInput, check_language
 
 router = ledger_router("openings")
-KEEP_ALIVE_SECONDS = 15.0
 
 
 class _Input(BaseModel):
@@ -243,50 +240,9 @@ async def correct_card(pull_id: str, data: CorrectInput, key: Optional[str] = Id
                                      market_value=data.market_value, request_id=key))
 
 
-def _render(event: live.OpeningEvent) -> str:
-    views = openings.opening_service.views(event.opening_ids) if event.opening_ids else []
-    body = event_out(event, views)
-    number = f"id: {body.seq}\n" if body.seq is not None else ""
-    return f"{number}event: {body.type}\ndata: {body.model_dump_json()}\n\n"
-
-
-async def _stream(request: Request, after: Optional[int]) -> AsyncIterator[str]:
-    hub = live.opening_events
-    subscription = hub.subscribe()  # before reading the past, so nothing falls in between
-    try:
-        newest, past = await asyncio.to_thread(hub.since, after)
-        hello = OpeningEventOut(type="hello", seq=newest)
-        yield f"id: {newest if after is None else min(after, newest)}\nevent: hello\ndata: {hello.model_dump_json()}\n\n"
-        sent = {event.seq for event in past}
-        for event in past:
-            yield await asyncio.to_thread(_render, event)
-        while not await request.is_disconnected():
-            try:
-                event = await asyncio.wait_for(subscription.queue.get(), KEEP_ALIVE_SECONDS)
-            except asyncio.TimeoutError:
-                yield ": keep-alive\n\n"
-                continue
-            if event.seq is not None and event.seq in sent:
-                continue
-            yield await asyncio.to_thread(_render, event)
-    finally:
-        hub.unsubscribe(subscription)
-
-
-@router.get("/openings/events", response_class=StreamingResponse, responses={
-    200: {"content": {"text/event-stream": {}}, "description": "Server-sent events; `data` is an OpeningEventOut"}})
-async def opening_event_stream(request: Request, after: Optional[int] = Query(None, ge=0),
-                               last_event_id: Optional[str] = Header(None, alias="Last-Event-ID")) -> StreamingResponse:
-    """Live changes of opened products. Reconnect with ``Last-Event-ID`` (browsers do it) to catch up."""
-    if last_event_id and last_event_id.isdigit():
-        after = int(last_event_id)
-    return StreamingResponse(_stream(request, after), media_type="text/event-stream",
-                             headers={"Cache-Control": "no-cache", "X-Accel-Buffering": "no"})
-
-
 @router.get("/openings/events/latest", response_model=OpeningEventOut)
 async def last_opening_event() -> OpeningEventOut:
-    """The latest saved event, in the shape the stream sends (also puts its type into the schema)."""
+    """The latest saved event, in the shape the live channel sends as topic ``openings`` (`GET /live`)."""
     def work() -> OpeningEventOut:
         newest, past = live.opening_events.since(0)
         if not past:
@@ -360,20 +316,44 @@ async def update_prices(opening_id: str, data: PricesInput, key: Optional[str] =
                                      request_id=key))
 
 
+class NewCopiesInput(_Input):
+    """Where the copies go and what they are."""
+
+    collection: CollectionFile = Field(min_length=1, max_length=200, description="File name")
+    storage: Optional[str] = Field(None, max_length=200)
+    condition: Condition = "Near Mint"
+    language: Optional[str] = Field(None, description="A set code of another language is changed to this one. Default: the language of the "
+                                                      "opened product, else the one the set code names, else EN")
+    first_edition: bool = False
+
+    @field_validator("language")
+    @classmethod
+    def _language(cls, value: Optional[str]) -> Optional[str]:
+        return check_language(value)
+
+
 class ContentsInput(_Input):
     slots: Optional[Dict[str, int]] = Field(None, description="Copies per entry of `contents`; default: all that are left")
+    into: Optional[NewCopiesInput] = Field(None, description="Also add the copies to this collection, as one operation with one undo. "
+                                                             "Without it they are only recorded in the opening")
 
 
 @router.post("/openings/{opening_id}/contents", response_model=OpeningChangeOut)
 async def tick_contents(opening_id: str, data: ContentsInput, key: Optional[str] = IdempotencyKey) -> OpeningChangeOut:
-    """Tick cards off the list of fixed contents (structure decks, promos) without scanning them."""
+    """Tick cards off the list of fixed contents (structure decks, promos) without scanning them. Cards that were scanned
+    into this product already are not on the list any more, so nothing is added twice."""
+    if data.into is not None:
+        into = data.into
+        done = await guarded(scanning.opening_scanner.tick, opening_id, data.slots, Place(into.collection, into.storage),
+                             condition=into.condition, language=into.language, first_edition=into.first_edition, request_id=key)
+        return await _changed(Outcome(done.result, done.operation_id, done.replayed), opening_id)
     return await _changed(await call(openings.opening_service.tick_fixed, opening_id, data.slots, request_id=key))
 
 
 @router.post("/openings/{opening_id}/finish", response_model=OpeningChangeOut)
 async def finish_opening(opening_id: str, data: FinishOpening, key: Optional[str] = IdempotencyKey) -> OpeningChangeOut:
     """Settle the cost. 409 ``not_all_recorded`` says how many packs and cards are missing; then send
-    ``packs_left`` and ``accept_missing_cards``."""
+    ``packs`` (a number for each answer) or ``packs_left`` (one answer for all), and ``accept_missing_cards``."""
     return await _changed(await call(openings.opening_service.finish, opening_id, data, request_id=key))
 
 

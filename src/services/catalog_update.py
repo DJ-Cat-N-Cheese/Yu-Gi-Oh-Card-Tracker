@@ -32,7 +32,7 @@ import os
 import re
 import tempfile
 from datetime import datetime, timezone
-from typing import Any, Dict, Iterable, List, Mapping, Optional, Sequence, Tuple
+from typing import Any, Callable, Dict, Iterable, List, Mapping, Optional, Sequence, Tuple
 
 from src.core import rarities
 from src.core.file_locks import lock_for
@@ -809,6 +809,10 @@ def configured_max_requests() -> Optional[int]:
     return int(value) if value.isdigit() else None
 
 
+# What the page shows for them; "ygoprodeck <language>" has no fixed text.
+STEPS = {"yugipedia": "Card details", "yugipedia printings": "Printings", "comparing": "Comparing with your catalog"}
+
+
 class UpdateJob:
     """Check (fetch + dry-run report) runs in the background; apply works on the saved report."""
 
@@ -837,15 +841,30 @@ class UpdateJob:
     async def check(self, languages: Optional[Sequence[str]] = None, refresh: bool = False,
                     max_requests: Optional[int] = None, released_only: bool = True, client=None) -> Dict[str, Any]:
         """Fetch both sources (cached unless ``refresh``) and write the dry-run report. Changes nothing."""
-        from src.services.async_utils import io_bound
+        from src.services.jobs import jobs
 
-        ygo_service = self._service()
         if self.running:
             raise RuntimeError("A catalog update check is already running")
         self.running = True
+        with jobs.follow("catalog_check", "Looking for catalog updates") as job:
+            def tell(step: str) -> None:
+                self.status["step"] = step
+                job.step = STEPS.get(step) or f"Card list {step.split()[-1].upper()}"
+                jobs.tell(job)
+
+            report = await self._check(languages, refresh, max_requests, released_only, client, tell)
+            job.counts["found"] = len(report.get("items") or [])
+            return report
+
+    async def _check(self, languages: Optional[Sequence[str]], refresh: bool, max_requests: Optional[int],
+                     released_only: bool, client: Any, tell: Callable[[str], None]) -> Dict[str, Any]:
+        from src.services.async_utils import io_bound
+
+        ygo_service = self._service()
         budget = configured_max_requests() if max_requests is None else max_requests
         languages = [lang for lang in (languages or LANGUAGES) if lang in LANGUAGES]
-        self.status = {"state": "running", "step": "yugipedia", "started_at": _now()}
+        self.status = {"state": "running", "started_at": _now()}
+        tell("yugipedia")
         fetcher, owned = self._fetcher(client)
         try:
             yp = YugipediaCatalog(fetcher, os.path.join(self.cache_dir, "yugipedia_cards.json"))
@@ -853,7 +872,7 @@ class UpdateJob:
             staging = YgoprodeckStaging(fetcher, self.cache_dir)
             current, fresh, missing = {}, {}, []
             for lang in languages:
-                self.status["step"] = f"ygoprodeck {lang}"
+                tell(f"ygoprodeck {lang}")
                 left = None if budget is None else max(0, budget - yp.requests - staging.requests) + staging.requests
                 cards = await staging.fetch(lang, refresh=refresh, budget=left)
                 if cards is None:
@@ -862,7 +881,7 @@ class UpdateJob:
                 fresh[lang] = cards
                 if os.path.exists(ygo_service._get_db_file(lang)):  # never trigger a download
                     current[lang] = await ygo_service.load_card_database(lang)
-            self.status["step"] = "yugipedia printings"
+            tell("yugipedia printings")
             printings = YugipediaPrintings(fetcher, os.path.join(self.cache_dir, "yugipedia_printings.json"))
             from src.services import ygo_api
 
@@ -871,7 +890,7 @@ class UpdateJob:
                 printings.data = {"patterns": {}, "codes": {}, "sets": {}}
             left = None if budget is None else max(0, budget - yp.requests - staging.requests)
             printings_complete = await printings.fetch(candidate_codes(current, fresh), budget=left)
-            self.status["step"] = "comparing"
+            tell("comparing")
             overlay_doc = await io_bound(ygo_service.overlay.load)
             report = await io_bound(build_report, current, fresh, yp.cards if complete else {}, overlay_doc,
                                     released_only, printings)

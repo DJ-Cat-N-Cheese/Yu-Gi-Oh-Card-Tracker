@@ -286,8 +286,6 @@ def test_startup_worker_retries_until_upstream_is_reachable(setup, monkeypatch):
 
 def test_migration_api_status_and_report_scopes(setup, tmp_path, monkeypatch):
     from fastapi.testclient import TestClient
-    from nicegui import run as nicegui_run
-    from nicegui.storage import set_storage_secret
 
     import main
     from src.api import routes_catalog
@@ -295,16 +293,10 @@ def test_migration_api_status_and_report_scopes(setup, tmp_path, monkeypatch):
     from src.services.api_key_service import ApiKeyService
 
     service, _ = setup
-    set_storage_secret("test-storage-secret-that-is-at-least-32-characters")
     keys = ApiKeyService(tmp_path / "api_keys.json")
     monkeypatch.setattr(auth_middleware, "api_key_service", keys)
     monkeypatch.setattr(routes_catalog, "ygo_service", service)
 
-    async def threaded(func, *args, **kwargs):
-        loop = asyncio.get_running_loop()
-        return await loop.run_in_executor(None, lambda: func(*args, **kwargs))
-
-    monkeypatch.setattr(nicegui_run, "io_bound", threaded, raising=False)
     read = {"Authorization": f"Bearer {keys.create_key('r', 'read').key}"}
     admin = {"Authorization": f"Bearer {keys.create_key('a', 'admin').key}"}
     client = TestClient(main.app, follow_redirects=False)  # no startup hooks
@@ -317,6 +309,13 @@ def test_migration_api_status_and_report_scopes(setup, tmp_path, monkeypatch):
             assert client.post("/api/v1/db/overlay/migration", headers=admin).json()["status"] == "done"
         assert client.get("/api/v1/db/overlay/migration/report", headers=read).status_code == 403
         assert client.get("/api/v1/db/overlay/migration/report", headers=admin).json()["counts"]["custom_cards"] == 1
+        assert client.get("/api/v1/db/overlay/migration/kept", headers=read).status_code == 403
+        kept = client.get("/api/v1/db/overlay/migration/kept", headers=admin).json()["items"]
+        mine = next(one for one in kept if one["kind"] == "field_edits")
+        assert {one["kind"] for one in kept} >= {"field_edits", "custom_cards"} and mine["is_kept"] and mine["fields"][0]["mine"] != mine["fields"][0]["source"]
+        assert client.delete(f"/api/v1/db/cards/{mine['card_id']}/edits", headers=admin).status_code == 200
+        kept = client.get("/api/v1/db/overlay/migration/kept", headers=admin).json()["items"]
+        assert not next(one for one in kept if (one["kind"], one["card_id"]) == ("field_edits", mine["card_id"]))["is_kept"]
         path = "/api/v1/db/overlay/migration/possible-deletions"
         assert client.post(path, headers=read, json={"action": "apply"}).status_code == 403
         assert client.post(path, headers=admin, json={"action": "apply", "ids": ["x"]}).status_code == 404

@@ -166,12 +166,6 @@ def _scenarios(tmp_path, pm: PersistenceManager, monkeypatch) -> Dict[str, Calla
         monkeypatch.setattr(banlist_module, "BANLIST_DIR", str(tmp_path / "banlists"))
         os.makedirs(tmp_path / "banlists", exist_ok=True)
 
-        async def immediate(func, *args, **kwargs):
-            return func(*args, **kwargs)
-
-        import src.services.async_utils as async_utils
-
-        monkeypatch.setattr(async_utils.run, "io_bound", immediate, raising=False)
         service = banlist_module.BanlistService.__new__(banlist_module.BanlistService)
         asyncio.run(service.save_banlist("Custom", {"1": "Banned"}))
         asyncio.run(service.save_banlist("Custom", {"1": "Limited"}))
@@ -521,17 +515,8 @@ def test_spooled_entry_already_written_before_a_crash_is_not_duplicated(audit_di
     assert [e["id"] for e in _all_entries()] == [entry["id"]]
 
 
-def test_io_bound_runs_a_raising_function_once(monkeypatch):
+def test_io_bound_runs_a_raising_function_once():
     """R1-03: a RuntimeError raised by the function is not retried."""
-    import sys
-
-    async def executor(func, *args, **kwargs):
-        loop = asyncio.get_running_loop()
-        return await loop.run_in_executor(None, lambda: func(*args, **kwargs))
-
-    import src.services.async_utils as async_utils
-
-    monkeypatch.setattr(async_utils.run, "io_bound", executor, raising=False)
     calls = []
 
     def fails():
@@ -584,6 +569,9 @@ def test_query_filters(seeded):
     assert audit.query()["total"] == 5
     assert [e["entity_id"] for e in audit.query(entity_type="card")["items"]] == ["43", "42"]
     assert audit.query(entity_id="main.json")["total"] == 2  # prefix covers storage inside the collection
+    names = {e["entity_id"] for e in audit.query(entity_id="main")["items"]}
+    assert any(name.startswith("main.json") for name in names)  # the name people know
+    assert audit.query(entity_id="mai")["total"] == 0
     assert audit.query(actor="agent")["total"] == 2
     assert audit.query(actor="k1")["total"] == 2
     assert audit.query(source="import")["total"] == 2
@@ -610,27 +598,6 @@ def test_query_pagination_is_newest_first(seeded):
     assert ids == sorted(ids, reverse=True)
 
 
-def test_history_page_drops_invalid_url_filters():
-    """R1-11: an invalid address filter is reported instead of silently showing everything."""
-    from src.ui.history import validate_initial_filters
-
-    filters, problems = validate_initial_filters({"source": "bogus", "until": "nope", "entity_type": "deck"})
-    assert filters["source"] is None and filters["until"] is None and filters["entity_type"] == "deck"
-    assert any("bogus" in p for p in problems) and any("nope" in p for p in problems)
-    assert validate_initial_filters({"source": "mcp"}) == ({**{k: None for k in filters}, "source": "mcp"}, [])
-
-
-def test_history_page_query_mapping():
-    from src.ui.history import build_query
-
-    query = build_query({"entity_type": "deck", "entity_id": " ", "q": "blue", "since": "2026-01-01"}, offset=50)
-    assert query["entity_type"] == "deck"
-    assert query["entity_id"] is None
-    assert query["text"] == "blue"
-    assert query["since"] == "2026-01-01"
-    assert query["offset"] == 50
-
-
 # --------------------------------------------------------------------------- API
 
 
@@ -644,15 +611,7 @@ def api_client(tmp_path, pm, monkeypatch):
 
     monkeypatch.setattr(common.ygo_service, "load_card_database", load_card_database)
 
-    async def thread_without_context(func, *args, **kwargs):
-        # Like NiceGUI's run.io_bound: a worker thread that does not copy context.
-        loop = asyncio.get_running_loop()
-        return await loop.run_in_executor(None, lambda: func(*args, **kwargs))
-
-    import src.services.async_utils as async_utils
     from src.api.auth import Principal, get_principal
-
-    monkeypatch.setattr(async_utils.run, "io_bound", thread_without_context, raising=False)
 
     app = FastAPI()
 
@@ -706,18 +665,13 @@ def test_history_endpoint_filters_and_paginates(api_client, seeded):
 
 
 def test_actor_survives_the_thread_hop_of_io_bound(audit_dir, monkeypatch):
-    """NiceGUI's run.io_bound does not copy context; audit.io_bound and ygo_service must."""
+    """A plain executor does not copy context; audit.io_bound and ygo_service must."""
     import src.services.ygo_api as ygo_api
 
     async def executor_without_context(func, *args, **kwargs):
         loop = asyncio.get_running_loop()
         return await loop.run_in_executor(None, lambda: func(*args, **kwargs))
 
-    import sys
-
-    import src.services.async_utils as async_utils
-
-    monkeypatch.setattr(async_utils.run, "io_bound", executor_without_context, raising=False)
     actor = Actor(kind="api_key", name="agent", key_id="k2", source="mcp")
 
     async def scenario():

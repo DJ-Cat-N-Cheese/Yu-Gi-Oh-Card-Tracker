@@ -1,0 +1,86 @@
+/* Windows, menus, messages and tooltips. Values come from tokens.css. */
+
+.backdrop { position: fixed; inset: 0; z-index: var(--z-dialog); background: var(--shade); transition: opacity var(--d-pop); }
+.backdrop[data-starting-style], .backdrop[data-ending-style] { opacity: 0; }
+
+.dialog {
+  position: fixed; z-index: var(--z-dialog); left: 50%; top: 50%; transform: translate(-50%, -50%);
+  display: grid; grid-template-columns: minmax(0, 1fr); align-content: start; gap: var(--s4);
+  width: min(560px, calc(100vw - 32px)); max-height: min(86dvh, 900px); overflow: auto; overscroll-behavior: contain; padding: var(--s6);
+  scroll-padding: var(--s6) 0 88px; /* what is brought into sight stays clear of .actions */
+  border: 1px solid var(--line2); border-radius: 18px; background: var(--up); color: var(--soft); box-shadow: var(--shadow-pop);
+  outline: none; transition: opacity var(--d-pop) var(--e-out), transform var(--d-pop) var(--e-out);
+}
+.dialog--wide { width: min(960px, calc(100vw - 32px)); }
+.dialog--full { width: min(1400px, calc(100vw - 32px)); }
+.dialog[data-starting-style], .dialog[data-ending-style] { opacity: 0; transform: translate(-50%, calc(-50% + 8px)) scale(.985); }
+.dialog[data-ending-style] { transition-duration: 120ms; }
+.dialog-head { display: flex; align-items: center; gap: var(--s3); min-width: 0; }
+.dialog-head h2 { flex: 1; min-width: 0; font-size: var(--t-bar); }
+.dialog-head .btn { margin: -6px -8px -6px 0; }
+.dialog-head--bare { position: absolute; right: 20px; top: 22px; z-index: 1; }
+/* A form inside a window goes on with the distances of the window. */
+.dialog form { display: grid; grid-template-columns: minmax(0, 1fr); gap: var(--s4); }
+/* Always in reach, however long the window is. */
+.actions { position: sticky; bottom: calc(-1 * var(--s6)); z-index: 2; display: flex; justify-content: flex-end; flex-wrap: wrap; gap: 10px; margin: 0 -4px calc(-1 * var(--s6)); padding: 10px 4px var(--s6); background: var(--up); }
+
+/* On a phone: a sheet from below that can be dragged away. */
+.sheet-place { position: fixed; inset: 0; z-index: var(--z-dialog); display: flex; align-items: flex-end; }
+.sheet {
+  position: relative; left: 0; top: 0; width: 100%; max-height: calc(100dvh - 40px); padding: 0 16px calc(20px + env(safe-area-inset-bottom)); scroll-padding: 32px 0 calc(88px + env(safe-area-inset-bottom));
+  border-width: 1px 0 0; border-radius: 22px 22px 0 0; touch-action: auto;
+  transform: translateY(var(--drawer-swipe-movement-y, 0px)); transition: transform var(--d-sheet) var(--e-out);
+}
+.sheet[data-swiping] { transition: none; user-select: none; }
+.sheet[data-starting-style], .sheet[data-ending-style] { opacity: 1; transform: translateY(100%); }
+.sheet[data-ending-style] { transition-duration: min(180ms, var(--d-sheet)); }
+.sheet-content { display: grid; grid-template-columns: minmax(0, 1fr); gap: var(--s4); }
+.sheet .grip { position: sticky; top: 0; z-index: 1; display: grid; place-items: center; height: 24px; margin-bottom: -10px; background: var(--up); cursor: grab; }
+.sheet .grip::before { content: ""; width: 38px; height: 4px; border-radius: 2px; background: var(--field); }
+.sheet .actions { bottom: calc(-20px - env(safe-area-inset-bottom)); margin-bottom: calc(-20px - env(safe-area-inset-bottom)); padding-bottom: calc(20px + env(safe-area-inset-bottom)); }
+.sheet .actions .btn { flex: 1; }
+.sheet .dialog-head--bare { right: 16px; top: 30px; }
+
+/* Messages: always on top. While a window is open they stand at the top, so they cover no field or button. */
+.msgs {
+  position: fixed; z-index: var(--z-toast); inset: auto 0 calc(20px + var(--selbar, 0px) + env(safe-area-inset-bottom)); margin: 0 auto;
+  display: flex; flex-direction: column-reverse; gap: 10px; width: max-content; max-width: min(440px, calc(100vw - 32px));
+}
+.msgs:empty { display: none; }
+.toast {
+  display: flex; align-items: center; gap: var(--s2); padding: 6px 6px 6px 16px; border-radius: 12px;
+  background: var(--ink); color: var(--on-ink); font-weight: 550; box-shadow: var(--shadow-pop);
+  transform: translate(var(--toast-swipe-movement-x, 0px), var(--toast-swipe-movement-y, 0px));
+  transition: opacity var(--d-pop) var(--e-out), transform var(--d-pop) var(--e-out);
+}
+.toast[data-swiping] { transition: none; }
+.toast[data-starting-style] { opacity: 0; transform: translateY(8px); }
+.toast[data-ending-style] { opacity: 0; transition-duration: 120ms; }
+.toast[data-limited] { display: none; }
+.toast--bad { background: var(--bad); color: var(--on-status); }
+.toast--two { flex-wrap: wrap; justify-content: flex-end; }
+.toast--two .toast-text { flex-basis: 100%; padding: 6px 10px 0 0; }
+.toast-text { flex: 1; min-width: 0; overflow-wrap: anywhere; }
+.toast-action {
+  flex: none; min-width: var(--h); min-height: var(--h); padding: 0 10px; border: 0; border-radius: 8px; background: none;
+  color: var(--on-ink); font-weight: 700; text-decoration: underline; text-underline-offset: 3px; cursor: pointer;
+}
+.toast-close { display: grid; place-items: center; padding: 0; }
+.toast .toast-action:focus-visible { outline-color: var(--on-ink); outline-offset: -3px; box-shadow: none; }
+body:has(.dialog) .msgs { inset: calc(16px + env(safe-area-inset-top)) 0 auto; margin: 0 auto; }
+@media (max-width: 559px), (max-width: 699px) and (min-height: 500px) {
+  .msgs { right: 16px; left: 16px; bottom: calc(var(--tabbar) + 12px + var(--selbar, 0px) + env(safe-area-inset-bottom)); width: auto; max-width: none; margin: 0; }
+  /* Where the buttons of a decision stand low on the page (data-decision), messages come below the bar at the top. */
+  body:has([data-decision]):not(:has(.dialog)) .msgs { inset: calc(var(--header) + env(safe-area-inset-top)) 16px auto; }
+}
+
+.tip-place { pointer-events: none; }
+.tip {
+  max-width: min(320px, calc(100vw - 16px)); padding: 5px 9px; border-radius: 7px; background: var(--ink); color: var(--on-ink);
+  font-size: var(--t-small); font-weight: 600; white-space: pre-line; box-shadow: var(--shadow-pop); transition: opacity var(--d-hover);
+}
+.tip[data-starting-style], .tip[data-ending-style] { opacity: 0; }
+
+@media (forced-colors: active) {
+  .dialog, .toast, .tip { border: 1px solid ButtonText; }
+}

@@ -10,7 +10,7 @@ written once, checked, and never changed by a later day. One column per value, a
 * **Cardmarket** publishes a price guide file every night. It is private to this installation: the app never
   passes it on.
 * **TCGCSV** mirrors TCGplayer's prices in USD, one small file per set.
-* **Exchange rates** are the European Central Bank's reference rates (source: ECB), kept in ``rates.json``.
+* **Exchange rates** are the European Central Bank's reference rates (source: ECB); see ``exchange_rates.py``.
 """
 
 from __future__ import annotations
@@ -27,9 +27,10 @@ from typing import Any, Callable, Dict, List, Optional, Tuple
 
 from src.core.audit import audit
 from src.core.file_locks import lock_for
+from src.services import exchange_rates
 from src.services.offload import heavy, io_bound
 from src.services.sources import (BUSY_BACKOFF, MAX_SHRINK, SAME_SIZE, SMALLER_DAYS, Checked, SourceClient, SourceError, iso,
-                                  parse_iso, read_json, write_atomic, write_json)
+                                  parse_iso, read_json, read_original, write_atomic)
 from src.services.update_scheduler import Job
 
 logger = logging.getLogger(__name__)
@@ -42,7 +43,6 @@ CARDMARKET_GUIDE = CARDMARKET + "priceGuide/price_guide_3.json"
 CARDMARKET_PRODUCTS = {"cardmarket_singles": CARDMARKET + "productList/products_singles_3.json",
                        "cardmarket_sealed": CARDMARKET + "productList/products_nonsingles_3.json"}
 TCGCSV = "https://tcgcsv.com/"
-ECB_RATES = "https://www.ecb.europa.eu/stats/eurofxref/eurofxref-hist-90d.xml"
 
 # Published name -> column. The "foil" values are kept although their meaning for this game is unclear.
 GUIDE_COLUMNS = {"avg": "avg", "low": "low", "trend": "trend", "avg1": "avg1", "avg7": "avg7", "avg30": "avg30",
@@ -106,7 +106,25 @@ class PriceArchive:
 
     @property
     def rates_path(self) -> str:
-        return os.path.join(self.directory, "rates.json")
+        return self.exchange.path
+
+    @property
+    def exchange(self) -> exchange_rates.ExchangeRates:
+        return exchange_rates.ExchangeRates(self.directory)
+
+    @property
+    def fetched_path(self) -> str:
+        return os.path.join(self.directory, "archive.json")
+
+    def fetched(self) -> Dict[str, Optional[str]]:
+        """TCGplayer days that came from TCGCSV's archive (``price_archive_import``), one per week, with the reason if
+        the file could not be used."""
+        return (read_original(self.fetched_path) or {}).get("days") or {}
+
+    def first_own_day(self, source: str) -> Optional[str]:
+        """The first day this installation collected itself."""
+        older = self.fetched() if source == "tcgplayer" else {}
+        return min((day for day in self.collected(source) if day not in older), default=None)
 
     def days(self, source: str) -> List[str]:
         try:
@@ -181,7 +199,7 @@ class PriceArchive:
 
     def rates(self) -> Dict[str, float]:
         """USD per EUR by day."""
-        return (read_json(self.rates_path) or {}).get("usd_per_eur") or {}
+        return self.exchange.series("USD")
 
     def rate(self, day: str, max_age: int = 7) -> Optional[Tuple[str, float]]:
         """The rate of a day, else the last one before it (weekends), but none older than ``max_age`` days."""
@@ -193,8 +211,9 @@ class PriceArchive:
     def summary(self, source: str) -> Dict[str, Any]:
         """Collected days, and the days missing between the first and the last or refused since."""
         days, thinned, missing = self.collected(source), self.thinned(source), []
-        if days:
-            have, day, last = set(days), date.fromisoformat(days[0]), date.fromisoformat(days[-1])
+        own = self.first_own_day(source)  # nobody misses the days between two weeks of the archive
+        if own:
+            have, day, last = set(days), date.fromisoformat(own), date.fromisoformat(days[-1])
             while day < last:
                 if day.isoformat() not in have:
                     missing.append(day.isoformat())
@@ -258,7 +277,9 @@ def guide_document(guide: Dict[str, Any], fetched_at: str) -> Dict[str, Any]:
 
 
 class PriceCollection:
-    def __init__(self, client: SourceClient, archive: Optional[PriceArchive] = None):
+    def __init__(self, client: SourceClient, archive: Optional[PriceArchive] = None, after_rates: Optional[Callable[[], int]] = None):
+        """``after_rates``: what waits for new exchange rates; returns how much it filled in."""
+        self.after_rates = after_rates
         self.client, self.archive = client, archive or PriceArchive()
 
     def cardmarket_due(self, moment: datetime, last_check: Optional[datetime]) -> bool:
@@ -416,32 +437,27 @@ class PriceCollection:
     # rates ---------------------------------------------------------------
 
     async def rates(self, progress: Progress = lambda _: None) -> Dict[str, Any]:
-        """The last 90 days in one small file, so an app that was off for a while has no gap."""
-        body = (await self.client.get(ECB_RATES)).body.decode("utf-8", "replace")
-        found = {}
-        for day, block in re.findall(r"<Cube\s+time=['\"](\d{4}-\d{2}-\d{2})['\"]\s*>(.*?)</Cube>", body, re.S):
-            match = re.search(r"currency=['\"]USD['\"]\s+rate=['\"]([0-9.]+)['\"]", block)
-            rate = float(match.group(1)) if match and match.group(1).count(".") <= 1 else 0.0
-            if 0.2 < rate < 5:
-                found[day] = rate
-        if not found:
-            raise SourceError("ecb", "the rates have another format")
-
-        def store() -> int:
-            path = self.archive.rates_path
-            with lock_for(path):
-                known = self.archive.rates()
-                new = {d: r for d, r in found.items() if d not in known}
-                if new:
-                    write_json(path, {"schema_version": SCHEMA_VERSION, "source": "European Central Bank",
-                                      "usd_per_eur": {**known, **new}})
-                    audit.record("price", "rates", "update" if known else "create", after=new if len(new) < 10 else {"days": len(new)},
-                                 summary=f"Collected {len(new)} exchange rates (source: ECB)")
-            return len(new)
-
-        new = await io_bound(store)
+        """The last 90 days in one small file, so an app that was off for a while has no gap, and once every day since
+        1999, so that an old order gets the rate of its day."""
+        store = self.archive.exchange
+        found = await self._read_rates(exchange_rates.ECB_RATES, exchange_rates.read_recent)
+        new = await io_bound(store.keep, found)
+        if not (await io_bound(store.table)).complete:
+            progress("Every day since 1999")
+            try:
+                new += await io_bound(store.keep, await self._read_rates(exchange_rates.ECB_ALL, exchange_rates.read_all), True)
+            except SourceError as exc:  # the next run tries again
+                logger.warning("The older exchange rates could not be fetched: %s", exc)
         await self.client.succeeded("ecb")
-        return {"new_days": new, "last_day": max(found)}
+        filled = await io_bound(self.after_rates) if self.after_rates else 0
+        return {"new_days": new, "last_day": max(found), "filled": filled}
+
+    async def _read_rates(self, address: str, read: Callable[[bytes], exchange_rates.Published]) -> exchange_rates.Published:
+        body = (await self.client.get(address)).body
+        try:
+            return await io_bound(read, body)
+        except ValueError as exc:
+            raise SourceError("ecb", str(exc)) from exc
 
     def jobs(self) -> List[Job]:
         """Most urgent first."""

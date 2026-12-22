@@ -1,0 +1,13 @@
+.cards-parts { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 270px), 1fr)); gap: var(--s5) 36px; align-items: start; }
+.cards-parts h3 { margin: 0 0 var(--s2); font-size: var(--t-ui); }
+.cards-parts ul { margin: 0; padding: 0; list-style: none; }
+.cards-parts button {
+  position: relative; display: grid; grid-template-columns: minmax(0, 1fr) 34% auto; align-items: center; gap: 12px; width: calc(100% + 16px); min-height: 40px; margin: 0 -8px; padding: 4px 8px;
+  border: 0; border-radius: 8px; background: none; color: var(--ink); font: inherit; font-size: var(--t-small); text-align: left; cursor: pointer;
+}
+.cards-parts button > span:first-child { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 7px; }
+.cards-parts button > b { min-width: 34px; text-align: right; font-variant-numeric: tabular-nums; }
+.cards-parts-bar { height: 8px; }
+.cards-parts-bar i { display: block; min-width: 3px; height: 100%; border-radius: 4px; background: var(--act); }
+@media (hover: hover) { .cards-parts button:hover { background: var(--up); } }
+@media (forced-colors: active) { .cards-parts-bar i { background: CanvasText; } }

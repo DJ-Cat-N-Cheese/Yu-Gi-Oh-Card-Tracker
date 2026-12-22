@@ -1,0 +1,170 @@
+import { expect, type Page } from "@playwright/test";
+
+import { test } from "../quiet";
+import { change, expectAccessible, expectNoSidewaysScroll, isPhone, makeCollection, openSignedIn, ownCollection } from "../app/helpers";
+
+const CARD = { card_id: 1024, set_code: "DS18-EN024", rarity: "Common", storage_location: "Box" };
+const nameOf = (file: string) => file.replace(".json", "");
+const toast = (page: Page, text: string) => page.locator(".toast", { hasText: text });
+const files = async (page: Page) => ((await (await page.request.get("/api/v1/collections")).json()) as { collections: string[] }).collections;
+
+const field = (page: Page) => page.getByRole("textbox", { name: "Name of the new collection" });
+
+async function start(page: Page) {
+  const first = await ownCollection(page, "First", [{ ...CARD, quantity: 1 }], ["Box"]);
+  const second = await makeCollection(page, "Second", [{ ...CARD, quantity: 3 }], ["Box"]);
+  const together = nameOf(first).replace("First", "Together");
+  await openSignedIn(page, "/collections/merge");
+  return { first, second, together };
+}
+
+test("two collections become a new one, on a slow line too; Undo takes it away and both stay", async ({ page }) => {
+  const { first, second, together } = await start(page);
+  const merge = page.getByRole("button", { name: "Merge", exact: true });
+  await merge.click();
+  await expect(page.getByLabel("Second collection", { exact: true })).toHaveAttribute("aria-invalid", "true");
+  await expect(toast(page, "Second collection")).toBeVisible();
+  await page.mouse.move(5, 5); // a message under the pointer stays open
+  await page.getByLabel("Second collection", { exact: true }).selectOption(second);
+  await expect(toast(page, "Second collection")).toBeHidden({ timeout: 2000 }); // it is no longer missing
+  await expect(page.getByText("In both: Box")).toBeVisible();
+  await expect(page.getByText("4 copies together")).toBeVisible();
+  await field(page).fill(together);
+  await expectAccessible(page);
+  await expectNoSidewaysScroll(page);
+  let sent = 0;
+  await page.route("**/api/v1/collections/merge", async (route) => {
+    sent++;
+    await new Promise((done) => setTimeout(done, 700));
+    await route.continue();
+  });
+  await merge.click();
+  await merge.click({ force: true });
+  await expect(toast(page, `${together} made, 4 copies`)).toBeVisible();
+  expect(sent).toBe(1);
+  await expect(page).toHaveURL(/\/cards$/);
+  await expect(page.locator(".figures")).toContainText("4 copies");
+  expect(await files(page)).toEqual(expect.arrayContaining([first, second, `${together}.json`]));
+  await toast(page, "made").getByRole("button", { name: "Undo" }).click();
+  await expect(toast(page, `merged into ${together}`)).toHaveText(/^Undone: /);
+  const left = await files(page);
+  expect(left).toEqual(expect.arrayContaining([first, second]));
+  expect(left).not.toContain(`${together}.json`);
+});
+
+test("Undo does not take away what another device has changed since", async ({ page }) => {
+  const { second, together } = await start(page);
+  await page.getByLabel("Second collection", { exact: true }).selectOption(second);
+  await field(page).fill(together);
+  await page.getByRole("button", { name: "Merge", exact: true }).click();
+  await expect(toast(page, "made")).toBeVisible();
+  await change(page, "POST", `/collections/${encodeURIComponent(together)}.json/batch`, { operations: [{ op: "add", quantity: 1, card_id: 1012, set_code: "DS22-DE012", rarity: "Common" }] });
+  await toast(page, "made").getByRole("button", { name: "Undo" }).click();
+  await expect(toast(page, "Cannot be undone: the cards were changed since")).toBeVisible();
+  expect(await files(page)).toContain(`${together}.json`);
+});
+
+test("the two old ones can be deleted from the message, and come back", async ({ page }) => {
+  const { first, second, together } = await start(page);
+  await page.getByLabel("Second collection", { exact: true }).selectOption(second);
+  await field(page).fill(together);
+  await page.getByRole("button", { name: "Merge", exact: true }).click();
+  await expect(toast(page, "are still there and count as well")).toBeVisible();
+  await expectAccessible(page);
+  await expectNoSidewaysScroll(page);
+  await toast(page, "made").getByRole("button", { name: "Delete the two old ones" }).click();
+  await expect(toast(page, "Deleted")).toBeVisible();
+  expect(await files(page)).not.toContain(first);
+  expect(await files(page)).not.toContain(second);
+  await toast(page, "Deleted").getByRole("button", { name: "Undo" }).click();
+  await expect(toast(page, "Undone")).toBeVisible();
+  expect(await files(page)).toEqual(expect.arrayContaining([first, second, `${together}.json`]));
+  await page.mouse.move(5, 5);
+  // The choice of the earlier collection takes a while to arrive: an older answer must not take it back.
+  await page.route("**/api/v1/preferences", async (route) => {
+    if (route.request().method() === "PATCH") await new Promise((done) => setTimeout(done, 1000));
+    await route.fallback();
+  });
+  // One step further back, the way of every change. The collection that was open before is open again.
+  await expect(toast(page, "Undone")).toBeHidden({ timeout: 10_000 });
+  await page.keyboard.press("ControlOrMeta+z");
+  await expect(toast(page, "Undone")).toBeVisible();
+  expect(await files(page)).not.toContain(`${together}.json`);
+  await expect(page.locator(".figures")).toContainText("1 copy");
+});
+
+test("the old ones can be deleted later too, and a lost answer is not called a failure", async ({ page }) => {
+  const { first, second, together } = await start(page);
+  await page.getByLabel("Second collection").selectOption(second);
+  await field(page).fill(together);
+  await page.getByRole("button", { name: "Merge", exact: true }).click();
+  await expect(toast(page, "made")).toBeVisible();
+  await page.goto("/collections/merge");
+  const later = page.getByRole("button", { name: new RegExp(`merged into ${together}$`) });
+  await expect(later).toBeVisible();
+  await expectAccessible(page);
+  await expectNoSidewaysScroll(page);
+  let sent = 0;
+  await page.route("**/delete-sources", async (route) => {
+    if (++sent > 1) return route.continue();
+    await route.fetch();
+    await route.abort("connectionreset");
+  });
+  await later.dblclick();
+  await expect(toast(page, "The connection broke off before the answer came. Trying again is safe")).toHaveCount(1);
+  await expect(toast(page, "Not deleted")).toHaveCount(0);
+  expect(sent).toBe(1);
+  expect(await files(page)).not.toContain(first);
+  await toast(page, "The connection broke off").getByRole("button", { name: "Try again" }).click();
+  await expect(toast(page, "Deleted")).toBeVisible();
+  await expect(later).toHaveCount(0);
+  await toast(page, "Deleted").getByRole("button", { name: "Undo" }).click();
+  await expect(later).toBeVisible();
+  // Changed since: it says so, and the menu of the collection is the way.
+  await change(page, "POST", `/collections/${encodeURIComponent(second)}/batch`, { operations: [{ op: "add", quantity: 1, card_id: 1012, set_code: "DS22-DE012", rarity: "Common" }] });
+  await expect(page.getByText(`${nameOf(second)} changed since the merge`)).toBeVisible();
+  await expect(later).toHaveCount(0);
+});
+
+test("Merge after a lost answer finds out what became of the first", async ({ page }) => {
+  const { second, together } = await start(page);
+  await page.getByLabel("Second collection", { exact: true }).selectOption(second);
+  await field(page).fill(together);
+  let sent = 0;
+  await page.route("**/api/v1/collections/merge", async (route) => {
+    if (++sent > 1) return route.continue();
+    await route.fetch();
+    await route.abort("connectionreset");
+  });
+  const merge = page.getByRole("button", { name: "Merge", exact: true });
+  await merge.click();
+  await expect(page.getByText("The connection broke off")).toBeVisible();
+  await expect.poll(() => files(page)).toContain(`${together}.json`);
+  await merge.click();
+  await expect(page).toHaveURL(/\/cards$/);
+  await expect(page.locator(".figures")).toContainText("4 copies");
+});
+
+test("the menu of the collection leads to merging", async ({ page }) => {
+  await start(page);
+  await page.goto("/cards");
+  await page.locator(".chooser").getByRole("button").click();
+  await page.getByRole("menuitem", { name: "Merge collections" }).click();
+  await expect(page.getByRole("heading", { level: 1, name: "Merge collections" })).toBeVisible();
+  await page.goto("/import");
+  await expectNoSidewaysScroll(page);
+  if (isPhone(page)) await page.goto("/more");
+  await page.getByRole("link", { name: "Merge", exact: true }).first().click();
+  await expect(page).toHaveURL(/\/collections\/merge$/);
+});
+
+test("a name that another device took meanwhile is said at the field, and nothing is lost", async ({ page }) => {
+  const { second, together } = await start(page);
+  await page.getByLabel("Second collection", { exact: true }).selectOption(second);
+  await field(page).fill(together);
+  await page.route("**/api/v1/collections/merge", (route) => route.fulfill({ status: 409, json: { detail: "There is a collection with this name", code: "conflict", field: "name" } }));
+  await page.getByRole("button", { name: "Merge", exact: true }).click();
+  await expect(page.getByText("There is a collection with this name").first()).toBeVisible();
+  await expect(field(page)).toHaveValue(together);
+  await expect(page.getByLabel("Second collection", { exact: true })).toHaveValue(second);
+});

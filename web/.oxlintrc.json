@@ -1,0 +1,219 @@
+{
+  "$schema": "./node_modules/oxlint/configuration_schema.json",
+  "plugins": [
+    "typescript",
+    "react",
+    "jsx-a11y",
+    "import",
+    "unicorn",
+    "oxc"
+  ],
+  "categories": {
+    "correctness": "error",
+    "suspicious": "error"
+  },
+  "rules": {
+    "react/react-in-jsx-scope": "off",
+    "react/rules-of-hooks": "error",
+    "react/exhaustive-deps": "error",
+    "import/no-unassigned-import": [
+      "error",
+      {
+        "allow": [
+          "**/*.css"
+        ]
+      }
+    ],
+    "typescript/no-explicit-any": "error",
+    "eqeqeq": "error",
+    "no-underscore-dangle": [
+      "error",
+      {
+        "allow": [
+          "__DEV_PAGES__"
+        ]
+      }
+    ],
+    "jsx-a11y/prefer-tag-over-role": "off",
+    "jsx-a11y/role-has-required-aria-props": "off"
+  },
+  "overrides": [
+    {
+      "files": [
+        "src/areas/**"
+      ],
+      "rules": {
+        "no-restricted-imports": [
+          "error",
+          {
+            "paths": [
+              {
+                "name": "react-router",
+                "importNames": [
+                  "Link",
+                  "NavLink",
+                  "Form"
+                ],
+                "message": "Use Link from ui/Link; the router's own brings code that the first load has no room for."
+              }
+            ],
+            "patterns": [
+              {
+                "group": [
+                  "../[a-z]*",
+                  "../[a-z]*/**",
+                  "../../*/**",
+                  "!../../ui/**",
+                  "!../../data/**",
+                  "!../../api/**",
+                  "**/areas/**"
+                ],
+                "message": "An area imports only its own files and those of ui, data and api. What two areas need belongs there."
+              },
+              {
+                "group": [
+                  "@base-ui/*",
+                  "@base-ui/**"
+                ],
+                "message": "Base UI is used only inside src/ui."
+              },
+              {
+                "group": [
+                  "@dnd-kit/*"
+                ],
+                "message": "dnd-kit is used only inside src/ui/dnd."
+              }
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "files": [
+        "src/app/**"
+      ],
+      "rules": {
+        "no-restricted-imports": [
+          "error",
+          {
+            "paths": [
+              {
+                "name": "react-router",
+                "importNames": [
+                  "Link",
+                  "NavLink",
+                  "Form"
+                ],
+                "message": "Use Link from ui/Link; the router's own brings code that the first load has no room for."
+              }
+            ],
+            "patterns": [
+              {
+                "regex": "areas/[a-z]+/",
+                "message": "The frame uses an area only through its index."
+              },
+              {
+                "group": [
+                  "@base-ui/*",
+                  "@base-ui/**"
+                ],
+                "message": "Base UI is used only inside src/ui."
+              },
+              {
+                "group": [
+                  "@dnd-kit/*"
+                ],
+                "message": "dnd-kit is used only inside src/ui/dnd."
+              }
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "files": [
+        "src/data/**",
+        "src/api/**"
+      ],
+      "rules": {
+        "no-restricted-imports": [
+          "error",
+          {
+            "patterns": [
+              {
+                "regex": "^(\\.\\./)+(app|areas)(/|$)",
+                "message": "ui, data and api know nothing about pages and the frame."
+              },
+              {
+                "group": [
+                  "@base-ui/*",
+                  "@base-ui/**"
+                ],
+                "message": "Base UI is used only inside src/ui."
+              },
+              {
+                "group": [
+                  "@dnd-kit/*"
+                ],
+                "message": "dnd-kit is used only inside src/ui/dnd."
+              }
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "files": [
+        "src/ui/**"
+      ],
+      "rules": {
+        "no-restricted-imports": [
+          "error",
+          {
+            "patterns": [
+              {
+                "regex": "^(\\.\\./)+(app|areas)(/|$)",
+                "message": "ui, data and api know nothing about pages and the frame."
+              },
+              {
+                "group": [
+                  "@dnd-kit/*"
+                ],
+                "message": "dnd-kit is used only inside src/ui/dnd."
+              }
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "files": [
+        "src/ui/dnd/**"
+      ],
+      "rules": {
+        "no-restricted-imports": [
+          "error",
+          {
+            "patterns": [
+              {
+                "regex": "^(\\.\\./)+(app|areas)(/|$)",
+                "message": "ui, data and api know nothing about pages and the frame."
+              },
+              {
+                "group": [
+                  "@base-ui/*",
+                  "@base-ui/**"
+                ],
+                "message": "Base UI is used only inside src/ui."
+              }
+            ]
+          }
+        ]
+      }
+    }
+  ],
+  "ignorePatterns": [
+    "src/api/schema.d.ts",
+    ".e2e-dist"
+  ]
+}

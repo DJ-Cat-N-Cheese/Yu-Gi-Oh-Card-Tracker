@@ -16,12 +16,15 @@ from types import SimpleNamespace
 import pytest
 
 from src.api import common, routes_imports
+from src.core import live
 from src.core.models import ApiCard, ApiCardSet, Collection, CollectionCard, CollectionEntry, CollectionVariant, StorageDefinition
 from src.services.import_drafts import pdf, pdf_child, reader
 from src.services.import_drafts import service as drafts
+from src.services.import_drafts.reader import UnreadableSource
 from src.services.import_drafts.service import DraftChange, ImportDraftService, OptionsInput, RowChange, RowFilter
 from src.services.importers.resolver import VariantResolver
 from src.services.ledger.service import ConflictError, NotFoundError
+from src.services.price_history import PriceHistoryStore
 from src.services.results_service import ResultsService
 from src.services.sealed.products import ProductInput
 from tests.ledger_helpers import tx, world  # noqa: F401
@@ -78,6 +81,11 @@ def make_pdf(lines, pages=1):
         len(places) + 1, table, len(places) + 1, len(out))
 
 
+def no_history(folder):
+    """A price history of its own, empty at first."""
+    return PriceHistoryStore(*(str(folder / name) for name in ("prices.json", "none1", "none2")))
+
+
 @pytest.fixture
 def imports(world, tmp_path, monkeypatch):  # noqa: F811
     store = world.store
@@ -88,7 +96,7 @@ def imports(world, tmp_path, monkeypatch):  # noqa: F811
     older = {}
     service = ImportDraftService(str(tmp_path / "imports"), ledger=world.ledger, store=store, catalog=_StubYgoService(CARDS),
                                  operations=world.operations, products=world.products,
-                                 duplicate_order=lambda platform, ref: older.get((platform, ref)))
+                                 duplicate_order=lambda platform, ref: older.get((platform, ref)), history=no_history(tmp_path))
     service.older, service.world = older, world
     monkeypatch.setattr(drafts, "import_draft_service", service)
 
@@ -421,6 +429,7 @@ def test_the_result_changes_with_the_contents_of_a_product(imports):
 
 
 def test_one_stack_has_one_result(imports):
+    change_stack(imports, purchase_price=2.0)
     line = "Test Dragon,TDE-EN001,2,1st,Box,{}"
     view = mode_view(imports, "replace", f"{line.format(2)}\n{line.format(2)}")
     assert [(p.status, p.before, p.after, p.reason) for p in view.plan.rows] == [("skipped", 4, 4, "Stays as it is. 2 rows together.")] * 2
@@ -430,6 +439,7 @@ def test_one_stack_has_one_result(imports):
     view = fix(imports, view, 2, exclude=True)
     assert [p.reason for p in view.plan.rows] == ["Left out by you; 4 copies in Box will be removed."] * 2 and view.plan.saves.removed == 4
 
+    change_stack(imports, purchase_price=None)
     view = mode_view(imports, "prices_only", f"{line.format(2)}\n{line.format(9)}")
     assert [p.status for p in view.plan.rows] == ["needs_decision"] * 2 and "different prices" in view.plan.rows[0].reason
     view = fix(imports, view, 2, exclude=True)
@@ -459,10 +469,29 @@ def test_storages_that_do_not_exist(imports, policy, storage, status, new):
     assert ("do not exist" in (view.plan.block_reason or "")) == (policy == "stop")
 
 
+def test_one_storage_is_created_and_another_one_mapped(imports):
+    lines = "Test Dragon,TDE-EN001,{n},1st,Shelf,1\nTest Dragon,TDE-EN001,{n},1st,Drawer,1"
+    view = mode_view(imports, "add", lines, missing_storages="map", storage_map={"Shelf": "Box", "Drawer": "Drawer"})
+    assert [p.storage for p in view.plan.rows] == ["Box", "Drawer"] and view.plan.new_storages == ["Drawer"]
+
+
 def test_rows_for_the_same_stack_count_on_from_each_other(imports):
     line = "Test Dragon,TDE-EN001,{n},1st,Box,2.00"
     view = mode_view(imports, "add", f"{line}\n{line}", n=2)
     assert [(p.before, p.after) for p in view.plan.rows] == [(4, 6), (6, 8)] and view.plan.copies_after == 8
+
+
+def test_other_pages_hear_that_an_import_was_saved_and_undone(imports):
+    news = []
+    live.connect(tell := lambda topic, type, data: news.append(data.get("areas")))
+    try:
+        view = mode_view(imports, "add", "Test Dragon,TDE-EN001,{n},1st,Box,1")
+        done = imports.commit(view.draft.id, revision=view.draft.revision, base=view.plan.base)[1]
+        assert news.count(["imports"]) == 1
+        imports.operations.undo(done.operation_id)
+        assert news.count(["imports"]) == 2 and imports.get(view.draft.id).draft.state == "ready"
+    finally:
+        live.disconnect(tell)
 
 
 # --------------------------------------------------------------------------- the draft itself
@@ -531,14 +560,14 @@ def test_a_rate_belongs_to_its_currency(imports):
     assert imports.change(draft_id, DraftChange(order={"currency": "USD", "fx_rate": "0.8"})).draft.order.fx_rate == "0.8"
 
 
-def test_backup_files_keep_storages_and_say_what_was_rounded(imports):
+def test_backup_files_keep_storages(imports):
     cards = [{"card_id": 1004, "name": "Lonely Knight", "variants": [{"set_code": "TLK-EN004", "rarity": "Rare", "entries": [
         {"quantity": 2, "purchase_price": 3.3333, "market_value": 0, "storage_location": "Shelf"}]}]}]
     data = {"name": "Old", "cards": cards, "storage_definitions": [{"name": "Shelf"}, {"name": "Box"}]}
     view = read(imports, json.dumps(data), "old.json", missing_storages="stop")
     assert [(p.row.kind, p.status) for p in view.plan.rows] == [("storage", "new"), ("storage", "skipped"), ("card", "new")]
     row = view.draft.rows[2]
-    assert (row.unit_amount, row.market_amount) == (333, None) and "rounded to 3.33" in row.notes[0]
+    assert (row.unit_amount, row.unit_exact, row.market_amount, row.notes) == (333, 3.3333, None, [])
     assert view.plan.new_storages == ["Shelf"] and view.plan.block_reason is None
 
 
@@ -704,7 +733,7 @@ def test_http_file_to_corrected_draft(imports, api):  # noqa: F811
     assert changed["draft"]["saves"]["copies"] == 4 and changed["row"]["not_received"]["suggested_refund"] == "50.00"
     assert sorted(changed["row"]["edited"]) == ["missing", "new_product"]
     stale = api("PATCH", f"{path}/rows/1", {"quantity": 1}, revision=1)
-    assert stale.status_code == 409 and stale.json()["detail"]["code"] == "conflict"
+    assert stale.status_code == 409 and stale.json()["detail"]["code"] == "revision_changed"  # the page goes by it, never by the words
     batch = api("POST", f"{path}/rows/batch", {"filter": {"status": ["needs_decision"]}, "change": {"exclude": True}}).json()
     assert batch["counts"]["needs_decision"] == 0 and batch["block_reason"] is None
     assert len(api("GET", f"{path}/rows/2/printings", scope="read").json()["printings"]) == 3
@@ -772,3 +801,44 @@ def test_the_cost_of_an_import_belongs_to_the_file_it_went_into(imports):
     os.rename(changelog._get_filepath("main.json"), changelog._get_filepath("renamed.json"))
     places = results._places()
     assert all(places[lot.id] == [("renamed.json", lot.quantity)] for lot in cards)
+
+
+def test_the_kind_can_be_said_when_it_is_not_recognized(imports):
+    table = "name;set code;quantity\nTest Dragon;TDE-EN001;2\n"
+    assert read(imports, table, "cards.txt").draft.kind == "card_list"
+    view, _ = imports.create(table.encode(), "cards.txt", kind="csv")
+    assert view.draft.kind == "csv" and [row.quantity for row in view.draft.rows] == [2]
+    again = imports.change(view.draft.id, DraftChange(csv={"column_map": view.draft.csv.column_map, "separator": ";"}))
+    assert again.draft.kind == "csv" and len(again.draft.rows) == 1  # still a table
+
+    backup = json.dumps({"name": "Main", "cards": [{"card_id": 1001, "name": "Test Dragon", "variants": []}],
+                         "storage_definitions": [{"name": "Box"}]}).encode()
+    assert imports.create(backup, "backup.txt", kind="collection_backup")[0].draft.kind == "collection_backup"
+    with pytest.raises(UnreadableSource, match="not a scan session"):
+        imports.create(backup, "backup.json", kind="scan_export")
+    with pytest.raises(UnreadableSource, match="only be read as a Cardmarket order"):
+        imports.create(make_pdf(["Test"]), "order.pdf", kind="csv")
+
+
+def test_the_same_key_with_another_kind_is_another_request(imports):
+    imports.create(b"1 Test Dragon", "", request_id="kind-1")
+    with pytest.raises(ConflictError):
+        imports.create(b"1 Test Dragon", "", kind="card_list", request_id="kind-1")
+
+
+def test_a_german_row_stays_german_when_its_printing_is_corrected(imports):
+    """Line 2 of the order: 1 Test Mage 002 DE EX."""
+    draft = read(imports, make_pdf(ORDER.splitlines()), "order.pdf")
+    row = next(r for r in imports._load(draft.draft.id).rows if r.name.startswith("Test Mage"))
+    assert (row.language, row.condition, row.first_edition) == ("DE", "Excellent", False)
+    fix(imports, draft, row.id, printing={"card_id": 1002, "variant_id": "v1002-2"})
+    now = next(r for r in imports._load(draft.draft.id).rows if r.id == row.id)
+    assert now.printing.rarity == "Ultra Rare" and (now.language, now.condition, now.first_edition, now.storage) == ("DE", "Excellent", False, row.storage)
+
+
+def test_the_only_collection_is_taken_unless_the_page_wants_to_ask(imports):
+    """`null` by name: the collection that was open is gone, and the page shows another one in its place."""
+    text = "name,set_code,quantity\nTest Dragon,TDE-EN001,1"
+    assert read(imports, text).draft.options.collection == "main.json"
+    asked = read(imports, text + "\n", collection=None)
+    assert asked.draft.options.collection is None and asked.plan.block_reason == "Choose the collection."

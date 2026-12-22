@@ -1,10 +1,8 @@
-import asyncio
 from unittest.mock import patch
 
 import pytest
 
 from src.core.actor_context import DEFAULT_ACTOR, Actor, acting_as, get_current_actor
-from src.services import async_utils
 from src.services.async_utils import io_bound
 from src.services.ygo_api import ygo_service
 
@@ -56,12 +54,3 @@ async def test_runtime_error_from_function_is_not_retried():
     with pytest.raises(RuntimeError, match='from the function'):
         await io_bound(boom)
     assert len(calls) == 1
-
-
-@pytest.mark.asyncio
-async def test_falls_back_to_thread_with_context_when_nicegui_cannot_schedule():
-    async def unavailable(*args, **kwargs):
-        raise RuntimeError('No NiceGUI loop')
-
-    with patch.object(async_utils.run, 'io_bound', side_effect=unavailable), acting_as(AGENT):
-        assert await io_bound(get_current_actor) == AGENT

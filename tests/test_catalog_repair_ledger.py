@@ -2,10 +2,13 @@
 All cards, orders and prices are invented."""
 
 import json
+import threading
+import time
 from contextlib import contextmanager
 
 import pytest
 
+from src.core import persistence
 from src.core.changelog_manager import ChangelogManager
 from src.core.models import ApiCardSet
 from src.core.utils import generate_variant_id
@@ -26,6 +29,8 @@ from src.services.sources import SourceStore
 from tests.test_catalog_auto import _codes, _restore_rows, env  # noqa: F401 (fixtures)
 from tests.test_catalog_base import run
 from tests.test_catalog_repair import _add, _lists, _overlay, _printings, _regions, _stack, _update_only, world  # noqa: F401
+from tests.scan_helpers import Scanner
+from tests.test_scan_locks import WAIT, together
 from tests.test_import_tools_ui_redesign import _StubYgoService
 
 OLD, DOUBLE, RIGHT = "1" * 32, "2" * 32, generate_variant_id(1, "GAM-DE050", "Super Rare", 1)
@@ -538,18 +543,72 @@ def test_a_stop_between_two_collections_with_one_inner_id_is_made_good(shop, mon
     assert owned(shop) == {RIGHT: (*REAL, 3)} and owned(shop, "Other.json") == {RIGHT: (*REAL, 2)} and booked(shop) == {RIGHT: (*REAL, 5)}
 
 
-def test_an_open_scan_page_does_not_bring_the_old_names_back(shop):
-    from src.ui.scan import ScanPage
+@pytest.mark.parametrize("why", ["certain", "answered"])
+@pytest.mark.parametrize("session", ["open", "only its file"])
+def test_scanned_cards_that_wait_follow_a_corrected_printing(shop, monkeypatch, session, why):
+    """Also an open session, whose next save would otherwise bring the old names back."""
+    wrong, real = WRONG, REAL
+    if why == "answered":
+        _lists(shop, *_regions((60, 61), ("Short Print",)))
+        shop.own(_stack("GAM-DE060", "Common", 3, vid=OLD))
+        shop.go()
+        wrong, real = ("GAM-DE060", "Common"), ("GAM-DE060", "Short Print")
+    right = generate_variant_id(1, *real, 1)
+    scanner = Scanner(shop.data)
+    monkeypatch.setattr(persistence, "locks_before_moving", [lambda: scanner.session.lock])  # as scanning.py does
+    with scanner.session.change("Scanned") as draft:
+        card = draft.add("one", state="ready", card_id=1, name="First Dragon", set_code=wrong[0], rarity=wrong[1], variant_id=OLD)
+        other = draft.add("two", state="ready", card_id=1, name="First Dragon", set_code="ABC-EN001", rarity="Rare", variant_id="b" * 32)
+    with scanner.session.change("Changed the condition", undo="scan") as draft:
+        draft.change(card, condition="Played")
 
-    page = ScanPage.__new__(ScanPage)
-    page.temp_scans_path = str(shop.data / "scans" / "scans_temp.json")
-    page.recent_collection = shop.persistence.load_collection("Main.json")
-    page.save_recent_scans()
-    page.load_recent_scans()
-    for change, name in ((fix, RIGHT), (undo, OLD)):
-        change(shop)
-        page.save_recent_scans()
-        assert {v["variant_id"] for c in json.loads((shop.data / "scans" / "scans_temp.json").read_text())["cards"] for v in c["variants"]} == {name}
+    def check(vid, printing):
+        if session == "open":
+            with scanner.session.change() as draft:  # any later save
+                draft.touched = True
+        for _ in range(2):  # the second time after a restart
+            now, same = scanner.items()
+            assert (now.variant_id, now.set_code, now.rarity, now.condition) == (vid, *printing, "Played") and same == other
+            assert scanner.session.state.undo[-1].before["one"].variant_id == vid
+            scanner.start()
+
+    if session != "open":
+        scanner.start()
+    fix(shop)
+    check(right, real)
+    if session == "open":
+        scanner.items()
+    undo(shop)
+    check(OLD, wrong)
+    scanner.session.undo(scope="scan")
+    assert (scanner.items()[0].condition, scanner.items()[0].variant_id) == ("Near Mint", OLD)
+
+
+@pytest.mark.parametrize("step", ["correct", "undo"])
+def test_a_rename_during_a_catalog_repair(shop, monkeypatch, step):
+    """The repair holds the collection when the waiting scans follow it, so it has to have the scan session before."""
+    session = Scanner(shop.data).session
+    with session.change("Scanned") as draft:
+        draft.add("one", state="ready", card_id=1, name="First Dragon", set_code=WRONG[0], rarity=WRONG[1], variant_id=OLD)
+    monkeypatch.setattr(persistence, "locks_before_moving", [lambda: session.lock])
+    if step == "undo":
+        fix(shop)
+    follows, name = threading.Event(), "files_follow" if step == "correct" else "files_back"
+    real = getattr(catalog_repair, name)
+
+    def slow(*args):
+        follows.set()
+        time.sleep(0.5)
+        return real(*args)
+
+    def rename():
+        assert follows.wait(WAIT)
+        shop.persistence.rename_collection("Main.json", "Renamed.json")
+
+    monkeypatch.setattr(catalog_repair, name, slow)
+    together(lambda: fix(shop) if step == "correct" else undo(shop), rename)
+    assert follows.is_set()
+    assert session.item("one").set_code == (REAL if step == "correct" else WRONG)[0]
 
 
 def test_only_names_change_in_a_record():

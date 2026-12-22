@@ -16,10 +16,10 @@ jobs:
 
     steps:
       - name: Checkout repository
-        uses: actions/checkout@v4
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262  # v4.4.0
 
       - name: Set up Python
-        uses: actions/setup-python@v5
+        uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065  # v5.6.0
         with:
           python-version: '3.11'
           cache: 'pip'
@@ -37,5 +37,8 @@ jobs:
       - name: Ad-hoc code sign executable
         run: codesign --force --deep -s - dist/OpenYuGi/OpenYuGi
 
-      # Built and signed as a test only. The upload comes back once this package has an
+      - name: Start the built app once
+        run: python tools/check_build.py
+
+      # Built, signed and started as a test only. The upload comes back once this package has an
       # OpenCV without FFmpeg. Until then, OpenYuGi runs from the source on a Mac.

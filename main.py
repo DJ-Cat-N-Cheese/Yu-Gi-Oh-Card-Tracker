@@ -1,3 +1,5 @@
+"""Start OpenYuGi: ``python main.py [--host H] [--port P] [--no-browser]``."""
+
 import sys
 
 if __name__ == "__main__" and sys.argv[1:2] == ["--read-pdf"]:
@@ -7,206 +9,127 @@ if __name__ == "__main__" and sys.argv[1:2] == ["--read-pdf"]:
     pdf_child.run(sys.argv[2:])
     sys.exit()
 
-import os
+if __name__ == "__main__" and sys.argv[1:2] == ["--read-price-page"]:
+    from src.services import price_page  # the same for a saved page of Cardmarket
+
+    price_page.serve()
+    sys.exit()
+
+if __name__ == "__main__" and sys.argv[1:2] == ["--read-price-archive"]:
+    from src.services import price_archive_child
+
+    price_archive_child.run()
+    sys.exit()
+
+if __name__ == "__main__" and sys.argv[1:2] == ["--restore-waiting"]:
+    # Started by the process below, which has not read any data yet.
+    from src.core import waiting_restore
+
+    waiting_restore.main(sys.argv[2:])
+    sys.exit()
+
+import argparse
 import multiprocessing
-from nicegui import ui, app
-from fastapi import Request
-from fastapi.responses import JSONResponse
+import os
+import socket
+import threading
+import time
+import webbrowser
 
 # Ensure src is in the python path
 sys.path.append(os.path.dirname(os.path.abspath(__file__)))
 
-from src.core.logging_setup import setup_logging
-setup_logging()
+from src.core import waiting_restore  # noqa: E402
 
-from src.ui.layout import create_layout
-from src.ui.dashboard import dashboard_page
-from src.ui.collection import collection_page
-from src.ui.deck_builder import deck_builder_page
-from src.ui.playtest import playtest_page
-from src.ui.import_tools import import_tools_page
-from src.ui.browse_sets import browse_sets_page
-from src.ui.bulk_add import bulk_add_page
-from src.ui.scan import scan_page
-from src.ui.db_editor import db_editor_page
-from src.ui.storage import storage_page
-from src.ui.auth import complete_login_callback, login_page
-from src.ui.settings import settings_page
-from src.ui.history import history_page
-from src.ui.purchases import purchases_page
-from fastapi.responses import JSONResponse
-from src.core.audit import audit
-from src.core.persistence import CollectionBusyError
-from src.ui.theme import install_global_styles
-from src.api.routes import router as api_router
-from src.api.auth_routes import router as api_auth_router
-from src.api.backup_routes import router as api_backup_router
-from src.api.docs import build_docs_router
-from src.services.auth_middleware import AuthenticationMiddleware
-from src.services.auth_service import get_storage_secret
+DEFAULT_HOST = "0.0.0.0"
+DEFAULT_PORT = 8080
 
 
-
-@app.exception_handler(CollectionBusyError)
-async def _collection_busy(_request, exc: CollectionBusyError) -> JSONResponse:
-    return JSONResponse({"detail": str(exc)}, status_code=503, headers={"Retry-After": "2"})
-
-
-app.include_router(api_router)
-app.include_router(api_auth_router)
-app.include_router(api_backup_router)
-app.include_router(build_docs_router([api_router, api_auth_router, api_backup_router]))
-# Write any history entries that were spooled because a previous write failed.
-app.on_startup(audit.recover)
-# Finish changes of several files that a crash interrupted, before any page or request sees them.
-def _recover_operations() -> None:
-    from src.services.updates import catalog_updates  # the catalog repair finishes its own part of an operation
-
-    catalog_updates.repair.operations.recover()
+def parse_options(arguments: list[str] | None = None) -> argparse.Namespace:
+    parser = argparse.ArgumentParser(description="OpenYuGi server")
+    parser.add_argument("--host", default=os.environ.get("OPENYUGI_HOST") or DEFAULT_HOST,
+                        help="address to listen on (OPENYUGI_HOST; default: %(default)s, the whole network)")
+    parser.add_argument("--port", type=int, default=os.environ.get("OPENYUGI_PORT") or DEFAULT_PORT,
+                        help="port (OPENYUGI_PORT; default: %(default)s)")
+    parser.add_argument("--no-browser", action="store_true", help="do not open a browser window at the start")
+    return parser.parse_args(arguments)
 
 
-app.on_startup(_recover_operations)
+if __name__ == "__main__":  # before anything of the app reads the data
+    multiprocessing.freeze_support()
+    _options = parse_options()
+    waiting_restore.before_start(__file__, address=(_options.host, _options.port))
+elif __name__ != "__mp_main__":  # that is a helper process of a running app
+    waiting_restore.before_start(__file__)
+
+try:
+    from src.core.logging_setup import setup_logging
+    from src.web.app import create_app
+    from src.web.data_guard import data_guard
+    from src.web.server import GracefulServer, server_config
+except ModuleNotFoundError as error:
+    if (error.name or "").split(".")[0] == "src":
+        raise
+    # After an update, or the wrong Python environment.
+    sys.exit(f"The Python package {error.name} is missing. Run this in the folder of OpenYuGi, then start it again:\n"
+             f"  {sys.executable} -m pip install -r requirements.txt")
+
+app = create_app()
 
 
-def _migrate_scanner_timestamps() -> None:
-    import threading
-    from src.core.persistence import persistence
-    from src.services.scan_timestamp_migration import migrate_all
+class Server(GracefulServer):
+    """Opens the browser once the server really accepts connections."""
 
-    threading.Thread(target=migrate_all, args=(persistence,), name="scan-timestamp-migration", daemon=True).start()
+    open_url: str | None = None
 
-
-# #573: move scanner timestamps out of purchase_date once (idempotent, audited, off the event loop).
-app.on_startup(_migrate_scanner_timestamps)
-# Keep retrying them in the background (every 60 s while any are waiting).
-app.on_startup(audit.start_retry_worker)
-# One-time: move catalog edits made before the overlay existed into it (retries while offline).
-from src.services.ygo_api import ygo_service as _ygo_service
-app.on_startup(_ygo_service.start_overlay_migration)
-from src.services.updates import update_scheduler
-app.on_startup(update_scheduler.start)
-# Save edits still waiting for their delayed save, then stop the updates; the history worker stops last.
-from src.services.app_shutdown import save_then_stop
-from src.services.collection_autosave import flush_all as _flush_collection_edits
-app.on_shutdown(lambda: save_then_stop(_flush_collection_edits, update_scheduler.stop))
-app.on_shutdown(lambda: audit.stop_retry_worker())  # NiceGUI would pass the app as its timeout
-app.add_middleware(AuthenticationMiddleware)
-install_global_styles()
-
-@ui.page('/login')
-def login(request: Request):
-    login_page(request.query_params.get('next'))
+    async def startup(self, sockets=None) -> None:
+        await super().startup(sockets=sockets)
+        if self.started and self.open_url:
+            threading.Thread(target=webbrowser.open, args=(self.open_url,), daemon=True).start()
 
 
-@ui.page('/login/callback')
-async def login_callback(request: Request):
-    destination = await complete_login_callback(
-        request.query_params.get('token'), request.query_params.get('next')
-    )
-    ui.navigate.to(destination or '/login')
+def on_a_desktop() -> bool:
+    """Whether a person at a screen started this (not over SSH, not on a headless server, not launchd or systemd)."""
+    if os.environ.get("SSH_CONNECTION") or os.environ.get("CI") or os.getppid() == 1:
+        return False
+    if sys.platform.startswith("linux"):
+        return bool(os.environ.get("DISPLAY") or os.environ.get("WAYLAND_DISPLAY"))
+    return True
 
-@ui.page('/')
-def home():
-    create_layout(dashboard_page)
 
-@ui.page('/collection')
-def collection():
-    create_layout(collection_page)
+def wait_for_address(host: str, port: int, seconds: float = 10.0) -> None:
+    """The one that ran before this may have to let go of the port first. Whoever has it after ``seconds`` keeps it."""
+    until = time.monotonic() + seconds
+    while time.monotonic() < until:
+        with socket.socket(socket.AF_INET6 if ":" in host else socket.AF_INET) as probe:
+            if os.name != "nt":
+                probe.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+            try:
+                probe.bind((host, port))
+                return
+            except OSError:
+                time.sleep(0.2)
 
-@ui.page('/storage')
-def storage(request: Request):
-    create_layout(
-        lambda: storage_page(
-            initial_location=request.query_params.get('location'),
-            initial_position=request.query_params.get('position'),
-            initial_collection=request.query_params.get('collection'),
-        )
-    )
 
-@ui.page('/sets')
-def sets():
-    create_layout(browse_sets_page)
+def main(arguments: list[str] | None = None) -> None:
+    options = parse_options(arguments)
+    setup_logging()
+    server = Server(server_config(app, host=options.host, port=options.port, log_config=None))
+    data_guard.can_restart(server.stop_to_start_again)
+    again = waiting_restore.was_started_again()
+    if again:
+        wait_for_address(options.host, options.port)
+    if not again and not options.no_browser and on_a_desktop():
+        shown = "localhost" if options.host in {"0.0.0.0", "::"} else options.host
+        server.open_url = f"http://{shown}:{options.port}"
+    print(f"OpenYuGi listens on http://{options.host}:{options.port}", flush=True)
+    try:
+        server.run()
+    except KeyboardInterrupt:  # Ctrl+C, after a clean stop
+        return
+    if server.start_again:
+        waiting_restore.start_again()
 
-@ui.page('/decks')
-def decks(request: Request):
-    create_layout(
-        lambda: deck_builder_page(
-            initial_deck=request.query_params.get('deck'),
-            initial_group=request.query_params.get('group') or request.query_params.get('folder'),
-            initial_view=request.query_params.get('view'),
-        )
-    )
-
-@ui.page('/playtest')
-def playtest(request: Request):
-    create_layout(
-        lambda: playtest_page(
-            initial_p1=request.query_params.get('p1'),
-            initial_p1_group=request.query_params.get('p1_group'),
-            initial_p2=request.query_params.get('p2'),
-            initial_p2_group=request.query_params.get('p2_group'),
-        )
-    )
-
-@ui.page('/bulk_add')
-def bulk_add():
-    create_layout(bulk_add_page)
-
-@ui.page('/import')
-def import_tools():
-    create_layout(import_tools_page)
-
-@ui.page('/scan')
-def scan():
-    create_layout(scan_page)
-
-@ui.page('/db_editor')
-def db_editor():
-    create_layout(db_editor_page)
-
-@ui.page('/settings')
-def settings():
-    create_layout(settings_page)
-
-@ui.page('/purchases')
-def purchases(request: Request):
-    order_id = request.query_params.get('order')
-    create_layout(lambda: purchases_page(order_id))
-
-@ui.page('/history')
-def history(request: Request):
-    create_layout(lambda: history_page(dict(request.query_params)))
-
-# Serve images
-os.makedirs('data/images', exist_ok=True)
-os.makedirs('data/img', exist_ok=True)
-os.makedirs('data/collections/storage', exist_ok=True)
-os.makedirs('data/flags', exist_ok=True)
-app.add_static_files('/images', 'data/images')
-app.add_static_files('/data/img', 'data/img') # Serve data/img for Art Match if used
-app.add_static_files('/sets', 'data/sets')
-app.add_static_files('/storage', 'data/collections/storage')
-app.add_static_files('/flags', 'data/flags')
-if os.environ.get('OPENYUGI_ENABLE_DEBUG_STATIC', '').lower() in {'1', 'true', 'yes'}:
-    app.add_static_files('/debug', 'debug')
-
-# Handle Chrome DevTools probe to prevent 404 warnings
-@app.get('/.well-known/appspecific/com.chrome.devtools.json')
-def chrome_devtools_probe():
-    return JSONResponse(content={})
 
 if __name__ == "__main__":
-    multiprocessing.freeze_support()
-    # Disable reload to prevent restart loops when writing to data/ directory (images, db)
-    ui.run(
-        title='OpenYuGi',
-        favicon='🃏',
-        reload=False,
-        storage_secret=get_storage_secret(),
-        # Open event streams (/api/v1/openings/events) never end by themselves; don't wait for them.
-        timeout_graceful_shutdown=3,
-        session_middleware_kwargs={
-            'same_site': 'lax',
-            'https_only': os.environ.get('OPENYUGI_SECURE_COOKIES', '').lower() in {'1', 'true', 'yes'},
-        },
-    )
+    main()

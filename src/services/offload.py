@@ -3,11 +3,11 @@
 import asyncio
 import gc
 import threading
-from asyncio import to_thread as io_bound  # runs in a worker thread and keeps context variables (actor, audit batch)
 from contextlib import asynccontextmanager, contextmanager
 from typing import Any, AsyncIterator, Callable, Iterator
 
 from src.core.process_lock import one_turn
+from src.services.async_utils import io_bound
 
 __all__ = ["Check", "Stopped", "heavy", "io_bound", "never", "stoppable", "to_the_end", "turn", "without_collector"]
 

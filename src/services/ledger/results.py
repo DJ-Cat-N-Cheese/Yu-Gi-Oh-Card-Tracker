@@ -24,7 +24,7 @@ from collections import defaultdict
 from dataclasses import dataclass, field
 from datetime import date as date_type
 from fractions import Fraction
-from typing import Callable, Dict, FrozenSet, Iterable, List, Literal, Mapping, NamedTuple, Optional, Sequence, Tuple
+from typing import Callable, Dict, FrozenSet, Iterable, List, Literal, Mapping, NamedTuple, Optional, Sequence, Set, Tuple
 
 from src.services.ledger.book import Book, Lot
 from src.services.ledger.model import ItemRef, Transaction, Valuation
@@ -148,6 +148,7 @@ class Held(NamedTuple):
     here: Dict[str, List[Span]]  # which copies of each card lot lie in the chosen files
     unknown: Dict[Key, int]  # copies there that the ledger does not know
     assumed: Dict[Key, int]  # copies there for which another cost would fit just as well
+    in_a_file: Set[str]  # card lots of which a copy lies in some file, chosen or not
 
     def notes(self, mine: Callable[[Key], bool] = lambda key: True) -> List[str]:
         count = sum(copies for key, copies in self.assumed.items() if mine(key))
@@ -162,9 +163,16 @@ def held_in(book: Book, chosen: Chosen) -> Held:
     for lot in book.lots.values():
         if lot.on_hand > 0 and lot.item.kind == "card":
             lots[identity(lot.item)].append(lot)
-    held = Held({lot.id: [] for of_card in lots.values() for lot in of_card}, {}, {})
+    held = Held({lot.id: [] for of_card in lots.values() for lot in of_card}, {}, {}, set())
     for key, by_file in chosen.counts.items():
         mine = lots.get(key, [])
+        if not by_file.keys() & chosen.names:
+            count = sum(copies for copies, _ in by_file.values())
+            for lot in mine:
+                if count > 0:
+                    held.in_a_file.add(lot.id)
+                count -= lot.on_hand
+            continue
         # With more copies than the ledger knows, a copied file must not take the known ones from the chosen file.
         which = 0 if sum(count for count, _ in by_file.values()) <= sum(lot.on_hand for lot in mine) else 1
         room = {file: by_file[file][which] for file in sorted(by_file)}
@@ -175,6 +183,7 @@ def held_in(book: Book, chosen: Chosen) -> Held:
             count, start = min(most, lot.on_hand - placed[lot.id], there.get(file, 0)), placed[lot.id]
             if count > 0:
                 placed[lot.id] += count
+                held.in_a_file.add(lot.id)
                 room[file], whole[file] = max(0, room[file] - count), whole[file] - count
                 if file in chosen.names:
                     held.here[lot.id].append((start, start + count))
@@ -364,6 +373,11 @@ def collect(transactions: Mapping[str, Transaction], book: Book, *, quote: Calla
     return facts
 
 
+def cards_held(facts: Iterable[Fact]) -> List[Fact]:
+    """Only the cards that are there today: all that can be said about one collection. Money and sealed products lie in none."""
+    return [fact for fact in facts if fact.date is None and fact.place in ("single", "opened") and fact.copies.get("copies_held")]
+
+
 class _Sum:
     def __init__(self, key: str, label: str, item: Optional[ItemRef] = None) -> None:
         self.line = ResultLine(key, label, item)
@@ -402,7 +416,7 @@ AREAS = {"single": "Single cards", "opened": "Cards from opened products", "seal
 
 def group(facts: Iterable[Fact], by: GroupBy, *, transactions: Mapping[str, Transaction], since: Optional[str] = None,
           until: Optional[str] = None, set_of: Callable[[ItemRef], Tuple[str, str]] = lambda item: ("none", "No set"),
-          query: str = "") -> Tuple[ResultLine, List[ResultLine]]:
+          query: str = "", name_of: Callable[[ItemRef], str] = lambda item: item.label or item.key) -> Tuple[ResultLine, List[ResultLine]]:
     """Totals and lines. With ``query`` only the lines whose name contains it, and the totals of those."""
     opened = {tx.id: tx.lines[0].item for tx in transactions.values() if tx.type == "open"}
     whole = since is None and until is None
@@ -420,8 +434,8 @@ def group(facts: Iterable[Fact], by: GroupBy, *, transactions: Mapping[str, Tran
                 return fact.place, AREAS[fact.place], None
             item = opened[fact.opening]
             if by == "opening":
-                return fact.opening, item.label or item.key, item
-        return f"{item.kind}:{item.key}", item.label or item.key, item
+                return fact.opening, name_of(item), item
+        return f"{item.kind}:{item.key}", name_of(item), item
 
     sums: Dict[str, _Sum] = {}
     total, needle = _Sum("total", "Total"), query.strip().lower()

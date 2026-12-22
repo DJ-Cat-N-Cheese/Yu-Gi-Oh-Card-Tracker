@@ -1,6 +1,6 @@
 from typing import Annotated, Any, Dict, List, Literal, Optional, Union
 
-from pydantic import BaseModel, Field, field_validator
+from pydantic import BaseModel, Field, field_validator, model_validator
 
 from src.core.models import Collection, CollectionCard, StorageDefinition
 from src.core.utils import LANGUAGE_COUNTRY_MAP
@@ -32,7 +32,28 @@ def check_iso_date(value: Optional[str]) -> Optional[str]:
     return text
 
 
-class CollectionCreateRequest(BaseModel):
+def _check_whole(value: Any) -> None:
+    if isinstance(value, str):
+        try:
+            value.encode("utf-8")
+        except UnicodeEncodeError:
+            raise ValueError("a text holds half a character, such as a cut emoji") from None
+    elif isinstance(value, (dict, list)):
+        for item in (*value, *value.values()) if isinstance(value, dict) else value:
+            _check_whole(item)
+
+
+class CollectionInput(BaseModel):
+    """What goes into a collection file. Half a character would be stored, and then no answer could repeat it."""
+
+    @model_validator(mode="before")
+    @classmethod
+    def _whole_texts(cls, data: Any) -> Any:
+        _check_whole(data)
+        return data
+
+
+class CollectionCreateRequest(CollectionInput):
     name: str = Field(..., min_length=1)
 
     @field_validator("name")
@@ -44,7 +65,17 @@ class CollectionCreateRequest(BaseModel):
         return name
 
 
-class CardMutationRequest(BaseModel):
+EXPECTED_QUANTITY = Field(None, ge=0, description=(
+    "Copies you saw in this stack, 0 for none. If there is another number now, nothing is changed, and the answer is "
+    "409 with `code: stack_changed` and the stack in `current` (null: it is gone)"))
+
+
+EXACT_CODE = Field(False, description=(
+    "Store `set_code` as it is written. Otherwise a code without letters that neither the catalog nor this collection has "
+    "(DS11-012) means the one the catalog lists with them (DS11-EN012), written in the language of the copy"))
+
+
+class CardMutationRequest(CollectionInput):
     card_id: int
     set_code: str = Field(..., min_length=1)
     rarity: str = Field(..., min_length=1)
@@ -55,6 +86,8 @@ class CardMutationRequest(BaseModel):
     storage_location: Optional[str] = None
     image_id: Optional[int] = None
     variant_id: Optional[str] = None
+    exact_code: bool = EXACT_CODE
+    expected_quantity: Optional[int] = EXPECTED_QUANTITY
 
     _language = field_validator("language")(classmethod(lambda cls, v: check_language(v)))
 
@@ -71,6 +104,16 @@ class ImportUrlRequest(BaseModel):
     url: str = Field(..., min_length=1)
 
 
+class PrintingChoice(BaseModel):
+    set_code: str
+    set_rarity: str
+
+
+class ImportCardRequest(ImportUrlRequest):
+    language: str = Field("en", pattern="^[a-z]{2}$")
+    printings: Optional[List[PrintingChoice]] = Field(None, description="Only these of the page; default: all")
+
+
 class MessageResponse(BaseModel):
     message: str
 
@@ -78,6 +121,7 @@ class MessageResponse(BaseModel):
 class MutationResponse(BaseModel):
     modified: bool
     collection: Collection
+    warnings: List[str] = Field(default_factory=list, description="Codes that were stored in another way than they were sent, see `exact_code`")
 
 
 class CollectionListResponse(BaseModel):
@@ -96,6 +140,7 @@ class SetDetailResponse(BaseModel):
 class ImportResponse(BaseModel):
     success: bool
     message: str
+    undo_id: Optional[str] = Field(None, description="For ``POST /db/edits/{edit_id}/undo``")
 
 
 ChangeAction = Literal["ADD", "REMOVE", "SET"]
@@ -103,7 +148,7 @@ ChangeAction = Literal["ADD", "REMOVE", "SET"]
 
 class ApiKeyCreateRequest(BaseModel):
     name: str = Field(..., min_length=1, max_length=64)
-    scope: Literal["read", "write", "admin"]
+    scope: Literal["suggest", "read", "write", "admin"] = Field(..., description="suggest: read decks and cards, send suggestions, nothing else")
     expires_in_days: Optional[int] = Field(None, ge=1, le=3650)
 
 
@@ -136,7 +181,7 @@ class WhoAmIResponse(BaseModel):
 Condition = Literal["Mint", "Near Mint", "Excellent", "Good", "Light Played", "Played", "Poor", "Damaged"]
 
 
-class CollectionRenameRequest(BaseModel):
+class CollectionRenameRequest(CollectionInput):
     new_name: str = Field(..., min_length=1, description="New file name (`.json` added if missing)")
     display_name: Optional[str] = Field(None, description="New display name; defaults to the new file name")
 
@@ -149,12 +194,12 @@ class CollectionRenameRequest(BaseModel):
         return name
 
 
-class CollectionUpdateRequest(BaseModel):
+class CollectionUpdateRequest(CollectionInput):
     name: Optional[str] = Field(None, min_length=1, description="Display name (the file name stays)")
     description: Optional[str] = None
 
 
-class EntryRefModel(BaseModel):
+class EntryRefModel(CollectionInput):
     """Identifies one entry (stack): the card, its variant, and the entry's identity fields."""
 
     card_id: int
@@ -167,9 +212,10 @@ class EntryRefModel(BaseModel):
     first_edition: bool = False
     storage_location: Optional[str] = Field(None, description="null = unassigned")
     storage_position: Optional[str] = None
+    expected_quantity: Optional[int] = EXPECTED_QUANTITY
 
 
-class EntryChanges(BaseModel):
+class EntryChanges(CollectionInput):
     """Fields to change; omitted fields stay as they are (send null to clear a field)."""
 
     condition: Optional[Condition] = None
@@ -193,12 +239,22 @@ class EntryChanges(BaseModel):
         return values
 
 
-class EntryEditRequest(BaseModel):
+class PrintingModel(BaseModel):
+    set_code: str = Field(..., min_length=1, max_length=40)
+    rarity: str = Field(..., min_length=1, max_length=80)
+    image_id: Optional[int] = None
+    exact_code: bool = EXACT_CODE
+
+
+class EntryEditRequest(CollectionInput):
     entry: EntryRefModel
     changes: EntryChanges
+    copies: Optional[int] = Field(None, ge=1, description="Change only so many copies of the stack; omit for all")
+    printing: Optional[PrintingModel] = Field(None, description="They are copies of this printing of the card: a "
+                                              "correction, so cost, dates and links of scans stay")
 
 
-class EntryMoveRequest(BaseModel):
+class EntryMoveRequest(CollectionInput):
     entry: EntryRefModel
     to_storage: Optional[str] = Field(..., description="Destination storage name; null = unassigned")
     to_position: Optional[str] = None
@@ -242,14 +298,34 @@ class BatchMove(EntryMoveRequest):
 BatchOperation = Annotated[Union[BatchAdd, BatchSet, BatchRemove, BatchEdit, BatchMove], Field(discriminator="op")]
 
 
-class BatchRequest(BaseModel):
-    operations: List[BatchOperation] = Field(..., min_length=1, max_length=1000)
+class StorageCreateRequest(CollectionInput):
+    name: str = Field(..., min_length=1, max_length=100)
+    type: str = Field("Box", min_length=1, max_length=50, description="Box, Binder, Sealed Product, ...")
+    description: str = ""
+    set_code: Optional[str] = None
+    layout_type: Literal["none", "binder", "box"] = "none"
+    pages: Optional[int] = Field(None, ge=1, le=1000)
+    rows: Optional[int] = Field(None, ge=1, le=20)
+    cols: Optional[int] = Field(None, ge=1, le=20)
+    dividers: List[str] = Field(default_factory=list)
+
+
+class BatchRequest(CollectionInput):
+    operations: List[BatchOperation] = Field(..., min_length=1, max_length=10_000)
     description: Optional[str] = Field(None, max_length=200, description="Shown in the undo log")
+    new_storage: Optional[StorageCreateRequest] = Field(
+        None, description="Made before the operations. One undo takes back all of it; the storage only if it is empty then")
+
+
+class LastChanges(BaseModel):
+    cards: Dict[int, float]
+    printings: Dict[str, float] = Field(description="By ``variant_id``")
 
 
 class BatchResponse(BaseModel):
     applied: int
     collection: Collection
+    warnings: List[str] = Field(default_factory=list, description="Codes that were stored in another way than they were sent, see `exact_code`")
 
 
 class CollectionExport(BaseModel):
@@ -262,19 +338,7 @@ class CollectionExport(BaseModel):
 # --------------------------------------------------------------------------- storage (#571)
 
 
-class StorageCreateRequest(BaseModel):
-    name: str = Field(..., min_length=1, max_length=100)
-    type: str = Field("Box", min_length=1, max_length=50, description="Box, Binder, Sealed Product, ...")
-    description: str = ""
-    set_code: Optional[str] = None
-    layout_type: Literal["none", "binder", "box"] = "none"
-    pages: Optional[int] = Field(None, ge=1, le=1000)
-    rows: Optional[int] = Field(None, ge=1, le=20)
-    cols: Optional[int] = Field(None, ge=1, le=20)
-    dividers: List[str] = Field(default_factory=list)
-
-
-class StorageUpdateRequest(BaseModel):
+class StorageUpdateRequest(CollectionInput):
     """Fields to change; omitted fields stay. Renaming also updates every card entry stored there."""
 
     name: Optional[str] = Field(None, min_length=1, max_length=100)
@@ -286,6 +350,8 @@ class StorageUpdateRequest(BaseModel):
     rows: Optional[int] = Field(None, ge=1, le=20)
     cols: Optional[int] = Field(None, ge=1, le=20)
     dividers: Optional[List[str]] = None
+    renamed_dividers: Dict[str, Optional[str]] = Field(
+        default_factory=dict, description="Old to new names of dividers whose cards go along; null takes the cards out of the divider")
     image_path: Optional[str] = Field(None, description="File name of an uploaded image; null removes it")
 
 
@@ -299,10 +365,13 @@ DeckCardList = List[int]
 MAX_SECTION = 200  # hard cap per section; play limits (60/15/15) only produce warnings
 
 
+CardId = Annotated[int, Field(ge=1, le=2**31)]
+
+
 class DeckContent(BaseModel):
-    main: List[int] = Field(default_factory=list, max_length=MAX_SECTION)
-    extra: List[int] = Field(default_factory=list, max_length=MAX_SECTION)
-    side: List[int] = Field(default_factory=list, max_length=MAX_SECTION)
+    main: List[CardId] = Field(default_factory=list, max_length=MAX_SECTION)
+    extra: List[CardId] = Field(default_factory=list, max_length=MAX_SECTION)
+    side: List[CardId] = Field(default_factory=list, max_length=MAX_SECTION)
 
 
 class DeckCreateRequest(DeckContent):
@@ -359,6 +428,7 @@ class DeckSummaryModel(BaseModel):
 
 
 class DeckDetail(DeckContent):
+    revision: str = Field(..., description="Send it as `If-Match` when you replace the deck")
     folder: str
     filename: str
     name: str
@@ -462,11 +532,6 @@ class AppSettingsUpdate(BaseModel):
 
 
 class ScannerSettings(BaseModel):
-    ocr_tracks: List[Literal["easyocr", "doctr"]] = Field(default_factory=lambda: ["doctr"])
-    preprocessing_mode: Literal["classic", "classic_white_bg", "yolo", "yolo26"] = "classic"
-    art_match_yolo: bool = True
-    art_match_threshold: Optional[float] = None
-    ambiguity_threshold: float = 10.0
     rotation: int = 0
     scan_overlay_duration: int = 1000
     save_raw_scan: Optional[bool] = None
@@ -476,11 +541,6 @@ class ScannerSettings(BaseModel):
 class ScannerSettingsUpdate(BaseModel):
     model_config = {"extra": "forbid"}
 
-    ocr_tracks: Optional[List[Literal["easyocr", "doctr"]]] = Field(None, min_length=1)
-    preprocessing_mode: Optional[Literal["classic", "classic_white_bg", "yolo", "yolo26"]] = None
-    art_match_yolo: Optional[bool] = None
-    art_match_threshold: Optional[float] = Field(None, ge=0, le=1)
-    ambiguity_threshold: Optional[float] = Field(None, ge=0, le=100)
     rotation: Optional[Literal[0, 90, 180, 270]] = None
     scan_overlay_duration: Optional[int] = Field(None, ge=0, le=60000)
     save_raw_scan: Optional[bool] = None
@@ -490,3 +550,4 @@ class ScannerSettingsUpdate(BaseModel):
 class SettingsResponse(BaseModel):
     app: AppSettings
     scanner: ScannerSettings
+    version: Optional[str] = Field(None, description="Of OpenYuGi, if it is known")

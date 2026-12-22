@@ -2,6 +2,20 @@
 
 A hobby overview of what cards and sealed products cost and brought in. It is not a tax record.
 
+## On the pages
+
+- **Cards → Sealed** lists displays, packs and decks: closed, being opened, opened and sold. **Add product** adds one with what
+  it cost. Open it, and scan its cards pack by pack; the page shows what the cards are worth against what you paid.
+- **Money → Purchases** has every order, sale and expense. **Import order** reads one from Cardmarket and brings its cards
+  along; **Add entry** is for everything else. A sale can take the cards out of the collection in the same step.
+- **Money → Profit and loss** adds it up by month, card, product or opening. What is not known is named, never counted as 0.
+  If you never wrote down what you paid, **Add opening amount** spreads one sum over the cards.
+- **Another currency** is converted at the rate of that day, by itself. You can enter your own rate for one order, or for a day
+  under **System → Updates → Exchange rates**.
+- If the file is damaged or an entry is missing, these pages say so. **Look at it** shows what is wrong and helps to repair it.
+
+The rest of this page is for programs and developers.
+
 ## Records
 
 `data/ledger/journal.jsonl` holds one operation per line, with the complete new value of every record it changed. Lines are only ever added; the current state is the journal read from top to bottom. Undo adds an operation that puts the previous values back; undoing that undo brings the change back. Every operation is also written to the [history](History.md).
@@ -35,7 +49,7 @@ Collection files are locked between OpenYuGi processes too. Whoever finds one bu
 
 ### Old storages of the type "Sealed Product"
 
-`GET /sealed/old-storages` lists them with a product each could become; nothing changes by looking. `POST /sealed/old-storages/convert` takes the owner's answer (product, number of copies, price if known) and makes product, stock and storage change together, with one undo. An empty storage goes away; one with cards in it stays as a box. Its description becomes the note of the entry. Two storages of one name are refused. A missing price means unknown cost, not free.
+`GET /sealed/old-storages` lists them with a product each could become; nothing changes by looking. `POST /sealed/old-storages/convert` takes the owner's answer (product, number of copies, price if known) and makes product, stock and storage change together, with one undo. An empty storage goes away; one with cards in it stays as a box. Its description becomes the note of the entry. Two storages of one name are refused. A missing price means unknown cost, not free. `POST /sealed/old-storages/keep` says that it is no sealed product: it becomes a box and is not listed any more.
 
 ### Transactions
 
@@ -54,7 +68,7 @@ A **lot** is the copies of one purchase line, or one card pulled from a product.
 - Amounts are whole cents. Dividing uses largest remainders, ties to the earlier part, so parts always add up to the whole.
 - Amounts are entered as plain decimal text: `"1234.50"`. `"1.000"` and `"1,50"` could mean two things and are refused with an explanation; importers convert their own format first.
 - Shipping, fees and discounts are spread over the lines by line amount. As long as one line has no price they cannot be spread: they stay with the order, and the priced lines keep their own price (provisional). In the balance, shipping and fees that wait are part of `acquired` (`not_spread`); a discount that waits is shown apart (`discounts_waiting`). A discount always lowers the amount and a fee always costs, whatever sign is sent.
-- A missing price or exchange rate means **unknown** cost, never zero. Foreign amounts use the rate stored with the transaction; the converted total is rounded once, half up.
+- A missing price or exchange rate means **unknown** cost, never zero. Without `fx_rate` a transaction gets the rate of its day (see [Updates.md](Updates.md#exchange-rates)); `fx_source` says where it is from (`ecb`, `hand`, `typed`) and `fx_day` from which day. Foreign amounts use the rate stored with the transaction; the converted total is rounded once, half up.
 - Sales take the oldest matching copies (same printing, no contradicting condition, language or edition, not bought after the sale). The lots can be chosen per sale. Sold copies without a purchase record have unknown cost and stay out of profit.
 - Missing, not sent and cancelled copies come from the order that is still on its way, and the answer names it. If several orders are waiting, the one meant has to be named. Only if nothing is on its way, the oldest matching copies are taken.
 - **An opened product** first shares its cost between its **fixed contents** (promos included) and its **packs**: by value on the opening day if every fixed card and the loose pack have a price, otherwise by number of cards. Then each part is divided on its own. The answer names the rule used (`split_rule`: `value`, `cards`, `fullest_pack`, `unknown`, `none`). The price of a loose pack is looked up as soon as there is a promo, also one recorded by hand.
@@ -67,7 +81,7 @@ A **lot** is the copies of one purchase line, or one card pulled from a product.
 - **Unknown pack size:** no size is made up. It is taken from the product if it is known there by now. Otherwise every pack counts like the fullest one recorded (`fullest_pack`). While no pack is recorded, the cost cannot be shared between promos and packs (`unknown`): the total stays right (`not_shared`), and cards and packs show an unknown cost. Finishing asks for `cards_per_pack`, or finishes that way with `accept_unknown_split`.
 - **Still running:** recorded cards carry `recorded / expected cards` of their part, the rest stays with what is not opened yet. Provisional. If the pack size is unknown, packs started / packs is used.
 - **Finished:** packs nobody recorded keep `their number / all packs` of the packs' part. The rest is spread over the recorded and the missing cards of the other packs by value on the opening day (or equally, if chosen). A card without a price that day counts with the median value of the priced cards of that opening (of two middle values the lower one) and is marked `estimated`. Without any price all cards count the same. If nobody knows how many cards are missing, their number and cost are shown as unknown and the recorded cards carry it all; the app asks for the number.
-- **Packs taken out unopened** become loose packs in stock with one pack's share each, while running or later. While the opening runs their cost is provisional too, and so is the result of a sale. Finishing early asks what became of the other packs: `keep_sealed`, `sold` and `given_away` take them out, `not_scanned` leaves their share with the opening.
+- **Packs taken out unopened** become loose packs in stock with one pack's share each, while running or later. While the opening runs their cost is provisional too, and so is the result of a sale. Finishing early asks what became of the other packs, with a number for each answer (`packs`, together all of them): `kept`, `sold`, `given_away` and `lost` take them out, `not_scanned` leaves their share with the opening. `packs_left` gives one answer for all of them. `packs.closed_worth` of a running opening is what its closed packs are worth today, by the rule under "Profit and loss"; its `amount` is null if nobody knows.
 - A card without a price gets it as soon as one is known, while the opening runs. A finished opening is settled again only on request.
 - A refund belongs to what was bought. It is refused for a card or pack that came out of a product, whose cost is only a share: record it on the product.
 - Values of the opening day are frozen with their sources, range, confidence and rule version. Later price changes do not move them. Moving a card to another product, changing the opening day or correcting the printing looks the value up again, unless the owner entered it.
@@ -90,6 +104,7 @@ A running opening fits if it contains the card's set (or lists the card), has th
 | One opening fits | `auto`: recorded, and visible with its reasons |
 | Several fit | `choose`: the one used last is suggested |
 | The language is unclear | `choose` |
+| The card fits no open product, but was ticked off in one | asked about on the scan page: discard it, or it is one more copy |
 | The scan was taken out of a product before | `choose`, nothing preselected |
 | None fits | `none`: an ordinary card. Ordered copies and products still marked as sealed that could contain it are named |
 
@@ -102,7 +117,9 @@ Ordered copies count as expected if the purchase line says so (`expected`) until
 - **Once per scan:** the same `source_ref` never records twice, whatever the second request says, after a crash or from another device. After an undo, or after the card was taken out, the scan is asked about.
 - **Not clear, not saved:** only `auto`, a named product or order, or the owner's `ordinary` is saved. Otherwise the answer is `saved: false` with the suggestion. A copy whose language or edition is unknown is refused.
 - **Not identified yet:** `POST /openings/cards/hold` keeps the place in the pack, so that the next cards go to the right one. It is no copy and has no cost, but counts as `undecided`, and the opening cannot be finished unnoticed. Scanning the same `source_ref` again puts the card there; `POST /openings/cards/drop` frees the place.
-- **Corrections:** `PATCH /openings/cards/{pull_id}` changes the printing in collection and product together. `POST /openings/cards/take-out` removes a card that was scanned twice from both, in any order. Only the scanned copy is touched: at the place where it was saved, or where the history shows it was moved. If it was sold or is not there any more, only the product changes and `warnings` says so. Moving and releasing change only the product; the card stays in the collection.
+- **Corrections:** `PATCH /openings/cards/{pull_id}` changes the printing in collection and product together. Condition, language, edition and storage of the copy stay unless `card` names another one; the set code gets the letters of that language (`DS11-EN012` for a German copy is `DS11-DE012`). For a code without letters, which only English cards have, a copy in another language is refused (422) until `card.language` says it. `POST /openings/cards/take-out` removes a card that was scanned twice from both, in any order. Only the scanned copy is touched: at the place where it was saved, or where the history shows it was moved. What a correction does not name (condition, language, edition) stays as the copy is now, also if it was changed on its card page since. If it was sold or is not there any more, only the product changes and `warnings` says so. Moving and releasing change only the product; the card stays in the collection.
+
+- **Cards nobody has to scan:** `POST /openings/{id}/contents` ticks cards off the list of fixed contents. With `into` (`collection`, and once for all: `storage`, `condition`, `language`, `first_edition`) the copies also go into that collection, as one operation with one undo; without it they are only recorded in the opening. Cards that were scanned or ticked off before are not added again: 409 `state_changed` if none is left. A ticked copy is corrected and taken out like a scanned one. A later scan of the same printing is asked about, because it is most likely that copy.
 
 Only the opened products a change touches are calculated again, so scanning a display does not get slower with a long history.
 
@@ -115,17 +132,18 @@ Cards already in a collection are never claimed: only a scan that is handed in w
 - **Unknown is never 0.** An amount of which nothing is known is `null`. If a part is unknown, the amount holds the known part and `unknown` counts the copies that are missing in it; show both together.
 - Shipping and fees (`of_which_shipping_fees`, `sale_fees`) and discounts (`purchase_discounts`, `sale_discounts`) are separate figures, also while they wait for a price. `money_out` and `money_in` are after both.
 - `result` = `realized` + `lost_result` + `unrealized` - `expenses` - `not_recorded_cost`. It is given without a period only: with `from` and `to` there is no value of that day.
-- Opening moves cost, it is no profit or loss. Closed packs are valued by the price of a loose pack, otherwise by their share of the box price (`estimated`).
+- Opening moves cost, it is no profit or loss. Closed packs are valued by the price of a loose pack, otherwise by their share of the box price (`estimated`). That also goes for packs that were taken out or kept when finishing.
+- **What a copy is worth today** is the price that the start page and the collection show for its printing, added up the same way: a cheapest offer counts and is marked `low`, a price known only for the card in general does not count. A closed product has the price of its Cardmarket number, else one recorded under its name in the last 30 days. For an earlier day, such as the day of an opening, the prices collected on that day are used (rule `combined-…`), and the older price history (rule `history-1`) only if collecting began later.
 - Copies in a collection that the ledger does not know count as held with unknown cost. All collection files count, so the same cards in two files count twice.
 - `POST /ledger/opening-amount` spreads one amount ("about 800 for everything I had") over those copies by today's value; `preview` shows the rows, `token` saves exactly them. The amount is in EUR: an entry without any price that named another currency becomes one in EUR. An entry with other prices in a foreign currency is left out, with the reason.
-- `collection` (repeatable; in `POST /ledger/opening-amount`: `collections`) chooses whose cards count as held; default: all. With a choice, cards that lie only in other files, or in none, are neither held nor "not in collection", and are left out of the opening amount with the reason. The figures of all files add up to the whole if no file repeats another. Which file holds the copy with which cost is taken from the scan, the import or the order that put it there. Where that is not recorded, or where copies of the same printing were taken out of that file by hand since, the purchases are shared out in the order of their dates and of the file names; if another split would give other costs, `notes` says for how many cards. Money and sealed products belong to no file and are always counted. If two of the files hold the same stacks, `overlaps` and `notes` say so, because their cards may be counted twice.
+- `collection` (repeatable; in `POST /ledger/opening-amount`: `collections`) chooses whose cards count as held; default: all. With a choice, cards that lie only in other files, or in none, are neither held nor "not in collection", and are left out of the opening amount with the reason. The figures of all files add up to the whole if no file repeats another. Which file holds the copy with which cost is taken from the scan, the import or the order that put it there. Where that is not recorded, or where copies of the same printing were taken out of that file by hand since, the purchases are shared out in the order of their dates and of the file names; if another split would give other costs, `notes` says for how many cards. Money and sealed products belong to no file and are always counted. `held_only=true` leaves out everything but the cards held in the chosen files, with their cost, value and result. If two of the files hold the same stacks, `overlaps` and `notes` say so, because their cards may be counted twice.
 - `GET /ledger/items/{ref}` answers "What you paid" for `card:<id>`, `card:<id>/<variant>` or `sealed:<id>`: totals, average cost, purchases, sales and openings.
 
 ## API
 
-Request and response types are in `/api/docs`. Amounts are strings such as `"12.34"`, `null` is unknown. Errors carry `detail.code` and `detail.message`. Send an `Idempotency-Key` header with writes: repeating the same request returns the first answer with `"replayed": true`; the same key for something else gives `409`.
+Request and response types are in `/api/docs`. Amounts are strings such as `"12.34"`, `null` is unknown. Errors carry `detail.code` and `detail.message`, a sentence for people. `409` `state_changed`: something was changed meanwhile, for example the opening is already finished, so the same request cannot succeed any more; look again instead of repeating it. Send an `Idempotency-Key` header with writes: repeating the same request returns the first answer with `"replayed": true`; the same key for something else gives `409`.
 
-`GET /api/v1/openings/events` is a server-sent event stream. `opening.changed` events carry a number; a client that reconnects with `Last-Event-ID` gets everything it missed. `cards.unassigned` reports scans that need a decision, `resync` means "load everything again".
+What happens to opened products arrives on the live channel (`docs/API.md`), topic `openings`, as an `OpeningEventOut`: `opening.changed`, `cards.unassigned` (scans that need a decision) and `scan_target.changed`. `GET /openings/events/latest` shows the last saved one.
 
 ## Orders from before the ledger
 

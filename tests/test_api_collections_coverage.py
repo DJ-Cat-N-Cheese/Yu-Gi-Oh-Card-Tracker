@@ -1,6 +1,9 @@
 """Collection routes added for #571: details, rename, export, entry edits, moves, batches."""
 
-from tests.api_coverage_helpers import client, env, history  # noqa: F401
+import pytest
+
+from src.api import common
+from tests.api_coverage_helpers import client, env, history, make_card  # noqa: F401
 
 from src.core.models import Collection, StorageDefinition
 
@@ -157,7 +160,7 @@ def test_batch_is_all_or_nothing_and_one_correlated_change(client, env):
     before = env.pm.load_collection("main.json").model_dump()
     bad = [ops[0], {"op": "remove", "entry": {"card_id": 99, "set_code": "X", "rarity": "Y"}}]
     r = client.post("/api/v1/collections/main.json/batch", json={"operations": bad})
-    assert r.status_code == 404 and r.json()["detail"].startswith("Operation 1 (remove)")
+    assert r.status_code == 404 and "operations" not in r.json()["detail"] and r.json()["detail"].startswith("Card 99 (X): ")
     assert env.pm.load_collection("main.json").model_dump() == before
     r = client.post("/api/v1/collections/main.json/batch", json={"operations": [
         {"op": "add", "card_id": 404, "set_code": "X", "rarity": "Y", "quantity": 1}]})
@@ -175,7 +178,7 @@ def test_adds_need_an_existing_storage_location(client, env):
     assert r.status_code == 422 and "'Shoebox'" in r.json()["detail"]
     for op in ("add", "set"):
         r = client.post("/api/v1/collections/main.json/batch", json={"operations": [{"op": op, **body}]})
-        assert r.status_code == 422 and "Operation 0 (" in r.json()["detail"] and "'Shoebox'" in r.json()["detail"]
+        assert r.status_code == 422 and " (LOB-001, Shoebox): " in r.json()["detail"] and "'Shoebox'" in r.json()["detail"]
     assert _entries(env) == []
     _add(client, qty=1, storage="Box B")
     _add(client, qty=1, storage=None)  # unassigned is fine
@@ -254,3 +257,65 @@ def test_a_change_based_on_an_outdated_revision_is_refused(client, env):
     assert client.post(f"{url}/cards", json=card, headers={"If-Match": added.headers["etag"]}).status_code == 412
     for headers in ({"If-Match": client.get(url).headers["etag"]}, {}, {"If-Match": "*"}):
         assert client.post(f"{url}/cards", json=card, headers=headers).status_code == 201
+
+
+# ----------------------------------------------------------------------------- codes typed without letters (K2-02)
+
+
+@pytest.fixture
+def lettered(client, env, monkeypatch):
+    """The catalog has DS11-EN012, and OLD-012 only without letters."""
+    card = make_card(1, "Test Dragon", set_code="DS11-EN012")
+    card.card_sets.append(card.card_sets[0].model_copy(update={"set_code": "OLD-012"}))
+
+    async def cards(language="en"):
+        return [card]
+
+    monkeypatch.setattr(common.ygo_service, "load_card_database", cards)
+    monkeypatch.setattr(common.ygo_service, "_cards_cache", {})
+    _seed(env)
+    return client
+
+
+def _codes(env):
+    return [(v.set_code, e.language, e.quantity) for c in env.pm.load_collection("main.json").cards for v in c.variants for e in v.entries]
+
+
+NEW = {"card_id": 1, "rarity": "Ultra Rare", "quantity": 1}
+CARDS_URL = "/api/v1/collections/main.json/cards"
+
+
+@pytest.mark.parametrize("typed, language, more, stored", [
+    ("DS11-012", "DE", {}, "DS11-DE012"), ("DS11-012", "EN", {}, "DS11-EN012"), ("ds11-012", "DE", {}, "DS11-DE012"),
+    ("DS11-012", "DE", {"exact_code": True}, "DS11-012"), ("OLD-012", "DE", {}, "OLD-012"), ("ZZ99-012", "DE", {}, "ZZ99-012"),
+    ("DS11-FR012", "DE", {}, "DS11-FR012")])
+@pytest.mark.parametrize("way", ["add", "set", "batch"])
+def test_a_code_without_letters_means_the_printing_the_catalog_has_with_them(lettered, env, way, typed, language, more, stored):
+    body = {**NEW, "set_code": typed, "language": language, **more}
+    if way == "batch":
+        answer = lettered.post("/api/v1/collections/main.json/batch", json={"operations": [{"op": "add", **body}]})
+    else:
+        answer = lettered.post(CARDS_URL, json=body) if way == "add" else lettered.patch(f"{CARDS_URL}/1", json=body)
+    assert answer.status_code in (200, 201), answer.text
+    assert _codes(env) == [(stored, language, 1)]
+    assert [stored in text for text in answer.json()["warnings"]] == ([True] if stored != typed else [])
+
+
+@pytest.mark.parametrize("batch", [False, True])
+@pytest.mark.parametrize("exact, stored", [(False, "DS11-DE012"), (True, "DS11-012")])
+def test_correcting_a_copy_to_a_code_without_letters(lettered, env, batch, exact, stored):
+    assert lettered.post(CARDS_URL, json={**NEW, "set_code": "OLD-012"}).status_code == 201
+    edit = {"entry": {"card_id": 1, "set_code": "OLD-012", "rarity": "Ultra Rare"}, "changes": {"language": "DE"},
+            "printing": {"set_code": "DS11-012", "rarity": "Ultra Rare", "exact_code": exact}}
+    url = "/api/v1/collections/main.json"
+    answer = lettered.post(f"{url}/batch", json={"operations": [{"op": "edit", **edit}]}) if batch else lettered.patch(f"{url}/entries", json=edit)
+    assert answer.status_code == 200, answer.text
+    assert _codes(env) == [(stored, "DE", 1)]
+
+
+def test_a_copy_that_is_stored_without_letters_is_still_found(lettered, env):
+    body = {**NEW, "set_code": "DS11-012", "language": "DE"}
+    assert lettered.post(CARDS_URL, json={**body, "exact_code": True}).status_code == 201
+    assert lettered.post(CARDS_URL, json=body).status_code == 201
+    assert lettered.patch(f"{CARDS_URL}/1", json={**body, "quantity": 5}).status_code == 200
+    assert _codes(env) == [("DS11-012", "DE", 5)]

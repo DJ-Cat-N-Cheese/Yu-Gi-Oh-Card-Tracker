@@ -1,0 +1,5 @@
+.cards-merge { display: grid; grid-template-columns: minmax(0, 1fr); gap: var(--s5); max-width: 520px; }
+.cards-merge p { margin: 0; }
+.cards-merge-actions { display: flex; justify-content: flex-end; gap: var(--s2); }
+.cards-merged { max-width: 720px; margin-top: var(--s6); }
+.cards-merged .txt small { white-space: normal; }

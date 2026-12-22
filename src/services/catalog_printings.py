@@ -16,9 +16,10 @@ from __future__ import annotations
 import os
 import re
 from collections import defaultdict
-from typing import Any, Container, Dict, Iterable, Iterator, List, Mapping, Optional, Tuple
+from typing import Any, Container, Dict, Iterable, Iterator, List, Mapping, Optional, Sequence, Tuple
 
 from src.core.file_locks import lock_for
+from src.core.work_done import note_saved
 from src.services import catalog_sets
 from src.services.catalog_base import Texts
 from src.services.yugipedia_sets import ENGLISH_REGIONS, Row
@@ -260,6 +261,26 @@ class PrintingStore:
             known = (read_json(self.path("doubts")) or {}).get("languages") or {}
             write_json(self.path("doubts"), {"schema_version": SCHEMA_VERSION, "languages": {**known, language: doubts}})
 
+    def left_out(self) -> List[Dict[str, Any]]:
+        """What the sources have and the catalog did not take over, with the reason (``why``), once for all languages. They
+        are no questions: they come by themselves, or the owner has decided already."""
+        found: Dict[Any, Dict[str, Any]] = {}
+        languages = (read_json(self.path("left_out")) or {}).get("languages") or {}
+        for language in sorted(languages, key=lambda one: (one != "en", one)):  # the English name, if there is one
+            for item in languages[language]:
+                why = item.get("why", "no_rarity")  # a file from before there were other reasons
+                which = (language, item["field"]) if why == "own_change" else (item["set_code"], item["rarity"])
+                found.setdefault((why, item["card_id"], *which), {**item, "why": why})
+        for item in self.announced():
+            found.setdefault(("announced", item["card_id"], item["set_code"], item["rarity"]), {**item, "why": "announced"})
+        return sorted(found.values(), key=lambda item: (item["name"], item.get("set_code") or "", item.get("rarity") or item.get("field") or ""))
+
+    def save_left_out(self, language: str, items: Sequence[Mapping[str, Any]]) -> None:
+        with lock_for(self.path("left_out")):
+            known = (read_json(self.path("left_out")) or {}).get("languages") or {}
+            if known.get(language, []) != items:
+                write_json(self.path("left_out"), {"schema_version": SCHEMA_VERSION, "languages": {**known, language: items}})
+
     def review(self) -> Dict[str, Any]:
         data = read_original(self.path("review")) or {}
         return {"items": data.get("items") or [], "decided": data.get("decided") or {}}
@@ -288,7 +309,17 @@ class PrintingStore:
             write_json(self.path("review"), {"schema_version": SCHEMA_VERSION,
                                              "items": [i for i in data["items"] if i not in gone],
                                              "decided": data["decided"]})
+            note_saved()
         return gone
+
+    def take_back(self, keys: Iterable[str], items: Sequence[Mapping[str, Any]]) -> None:
+        """Forget decisions and put their questions back on the list."""
+        with lock_for(self.path("review")):
+            data, keys = self.review(), set(keys)
+            there = {i["id"] for i in data["items"]}
+            write_json(self.path("review"), {"schema_version": SCHEMA_VERSION,
+                                             "items": data["items"] + [i for i in items if i["id"] not in there],
+                                             "decided": {k: v for k, v in data["decided"].items() if k not in keys}})
 
     def record_decisions(self, decisions: Mapping[str, Mapping[str, Any]], when: str) -> None:
         """What the owner decided about existing entries (``catalog_repair``). An undone correction stays undone."""
@@ -296,3 +327,4 @@ class PrintingStore:
             data = self.review()
             data["decided"].update({key: {**value, "at": when} for key, value in decisions.items()})
             write_json(self.path("review"), {"schema_version": SCHEMA_VERSION, **data})
+            note_saved()  # whatever fails after this, the decision counts

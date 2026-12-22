@@ -1,0 +1,10 @@
+/* Price */
+.price { color: var(--ink); font-weight: 600; white-space: nowrap; }
+.price small { margin-left: 6px; font-weight: var(--w-text); }
+.price-sign { font-weight: var(--w-text); }
+.price--low .price-amount { border-bottom: 1.5px dotted var(--warn); }
+.price--offer_only .price-sign, .price--card { color: var(--mute); }
+.price--none { color: var(--mute); font-weight: var(--w-text); }
+.price-us { margin-left: 5px; padding: 0 4px; border: 1px solid var(--field); border-radius: 4px; color: var(--mute); font-size: var(--t-micro); font-weight: 700; }
+.price--loading .bone { display: inline-block; width: 52px; height: 12px; vertical-align: -1px; }
+.price-total { display: inline-flex; flex-wrap: wrap; align-items: baseline; gap: 2px 8px; }

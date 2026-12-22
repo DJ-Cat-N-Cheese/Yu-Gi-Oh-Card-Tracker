@@ -1,0 +1,45 @@
+/* OpenYuGi design tokens, round 2. Change the look here, not in components. */
+:root{
+  color-scheme:dark;
+  /* ground, from back to front */
+  --bg:#100e15; --bar:#15131b; --up:#1d1a25; --up2:#292533; --up3:#353041;
+  /* lines: --line and --line2 only divide; --field marks the edge of a control (3:1 or more on bg, bar and up) */
+  --line:#2d2938; --line2:#443e54; --field:#7d7591;
+  /* text */
+  --ink:#f3f0f8; --soft:#cdc6d9; --mute:#a59db4;
+  /* the one accent, for actions and the current place */
+  --act:#c9a8f5; --act-hover:#d8c0f9; --act-press:#b792e8; --on:#1c1228; --tint:rgba(201,168,245,.13); --tint-hover:rgba(201,168,245,.2);
+  --focus:#f3f0f8; --focus-gap:#100e15;
+  /* status, always with an icon or a word */
+  --good:#7fcf97; --bad:#f2958c; --warn:#e9c06f; --on-status:#1a1622;
+  --goodt:rgba(127,207,151,.13); --badt:rgba(242,149,140,.13); --warnt:rgba(233,192,111,.13);
+  /* card kinds, always labelled, always in this order */
+  --mon:#cc7a3e; --spe:#1a9478; --ext:#5e86dc; --tra:#db6ba3;
+  /* marks of copies: always letters on them, the best condition in the coolest colour */
+  --mark:#f1eef6; --mark-mt:#a9e6d8; --mark-nm:#8fd6a6; --mark-ex:#c5d978; --mark-gd:#ecc668; --mark-lp:#eda063; --mark-pl:#ef9088;
+  --mark-line:rgba(255,255,255,.22); --mark-ring:rgba(14,11,20,.85);
+  --shade:rgba(8,6,12,.68); --on-ink:#16131d;
+  /* type */
+  --font:ui-sans-serif,system-ui,-apple-system,"Segoe UI",Roboto,sans-serif; --mono:ui-monospace,Menlo,Consolas,monospace;
+  --t-micro:11.5px; --t-tiny:12.5px; --t-small:13px; --t-ui:14px; --t-body:15px; --t-input:16px;
+  --t-head:18px; --t-bar:21px; --t-figure:24px; --t-title:30px; --t-bigp:38px; --t-big:44px; --t-hero:clamp(46px,6.2vw,76px);
+  --w-text:450; --w-strong:620; --w-title:700;
+  /* spacing */
+  --s1:4px; --s2:8px; --s3:12px; --s4:16px; --s5:20px; --s6:24px; --s7:32px; --s8:40px; --s9:56px;
+  /* shape */
+  --r-s:6px; --r:10px; --r2:16px; --r-full:999px; --r-card:4.6%/3.2%;
+  --shadow-card:0 6px 16px -6px rgba(0,0,0,.7); --shadow-pop:0 30px 80px -20px #000;
+  /* control heights: mouse; touch overrides below */
+  --h:40px; --h-s:34px; --h-field:44px; --h-nav:38px; --row:56px;
+  /* layout */
+  --side:212px; --rail:72px; --page-x:36px; --tabbar:78px; --header:64px;
+  /* motion */
+  --d-press:80ms; --d-hover:120ms; --d-pop:160ms; --d-sheet:240ms; --d-move:200ms;
+  --e-out:cubic-bezier(.2,.8,.2,1); --e-in:cubic-bezier(.4,0,1,1);
+  /* stacking */
+  --z-sticky:10; --z-bar:20; --z-pop:30; --z-dialog:40; --z-toast:50;
+}
+@media (pointer:coarse){:root{--h:44px;--h-s:44px;--h-field:48px;--h-nav:44px;--row:60px}}
+@media (max-width:1099px){:root{--page-x:24px}}
+@media (max-width:699px){:root{--page-x:16px;--t-title:24px;--t-hero:46px}}
+@media (prefers-reduced-motion:reduce){:root{--d-press:0ms;--d-hover:0ms;--d-pop:0ms;--d-sheet:0ms;--d-move:0ms}}

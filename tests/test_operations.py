@@ -11,6 +11,8 @@ import time
 
 import pytest
 
+from src.core import live
+from src.core.actor_context import Actor, acting_as
 from src.core.models import CollectionEntry, StorageDefinition
 from src.services import operations as operations_module
 from src.services.import_drafts.service import DraftChange, OptionsInput, RowChange
@@ -73,7 +75,7 @@ def test_every_step_can_be_interrupted(tmp_path):
     assert ran.returncode == 0, ran.stderr[-3000:]
     found = json.loads(ran.stdout)
     assert found["complaints"] == []
-    assert len(found["summary"]) == 30
+    assert len(found["summary"]) == 36
     for one in found["summary"]:
         assert one["steps"] > 40 and one["after"] > 0, "it did interrupt something"
         assert one["before"] > 0 or one["case"] == "recovery", "some of it before the decision"
@@ -166,6 +168,38 @@ def test_the_same_thing_is_done_once_until_it_is_undone(world):  # noqa: F811
     world.operations.run("test", lambda _: Parts(), subject="import:x#1")
 
 
+def test_a_repeat_counts_with_its_sender_and_never_brings_back_what_was_undone(world):  # noqa: F811
+    first = world.operations.run("test", lambda _: Parts(), request_id="key-1")
+    assert world.operations.run("test", lambda _: Parts(), request_id="key-1").replayed
+    with acting_as(Actor("api_key", "agent", "k1")):
+        other = world.operations.run("test", lambda _: Parts(), request_id="key-1")
+        assert not other.replayed and other.operation_id != first.operation_id
+        world.operations.undo(first.operation_id)
+        assert world.operations.run("test", lambda _: Parts(), request_id="key-1").operation_id == other.operation_id
+    with pytest.raises(ConflictError, match="undone since then"):
+        world.operations.run("test", lambda _: Parts(), request_id="key-1")
+
+
+def test_stopping_waits_for_the_try_that_is_running_and_starts_no_other(world, monkeypatch):  # noqa: F811
+    service, inside, go_on, ended = world.operations, threading.Event(), threading.Event(), []
+
+    def slow() -> list:
+        inside.set()
+        go_on.wait(5)
+        ended.append(True)
+        service._retry_later()  # still open: normally tried again
+        return []
+
+    os.makedirs(service.directory, exist_ok=True)
+    monkeypatch.setattr(service, "_recover", slow)
+    monkeypatch.setattr("src.services.operations.RETRY_SECONDS", 0.0)
+    service._retry_later()
+    assert inside.wait(5)
+    threading.Timer(0.1, go_on.set).start()
+    service.stop()
+    assert ended == [True] and service._retry is None
+
+
 @pytest.mark.parametrize("seed", range(25))
 def test_the_ledger_gets_the_costs_of_the_preview_also_with_rows_left_out(imports, seed):
     pick = random.Random(seed)
@@ -220,12 +254,18 @@ def test_several_processes_save_it_once(tmp_path, keys):
     assert [row[3] for row in state["cards"]] == [2, 6] and len(state["lots"]) == 3 and state["drafts"] == ["committed"] and left == []
 
 
-@pytest.mark.parametrize("way", ["collection", "ledger", "operation"])
+@pytest.mark.parametrize("way", ["collection", "ledger", "operation", "part"])
 def test_every_undo_takes_back_all_of_it(imports, api, way):  # noqa: F811
     view = ready_order(imports)
     before = everything(imports)
     done = save(imports, view)[1]
-    if way == "collection":
+    heard = []
+    receiver = lambda topic, kind, data: heard.append((topic, kind))  # noqa: E731
+    live.connect(receiver)
+    if way == "part":  # the change of the collection by its own number: never alone
+        [change] = imports.world.operations.changelog.load_history("main.json")
+        UndoService.undo_change(imports.store, imports.world.operations.changelog, "main.json", change["id"])
+    elif way == "collection":
         assert UndoService.undo_last(imports.store, imports.world.operations.changelog, "main.json") is not None
     elif way == "ledger":
         listed = ok(api("GET", "/undo?scope=ledger"))["operations"]
@@ -233,6 +273,8 @@ def test_every_undo_takes_back_all_of_it(imports, api, way):  # noqa: F811
         assert ok(api("POST", "/ledger/undo", {}))["undone_operation_id"] == done.operation_id
     else:
         assert ok(api("POST", "/undo", {"scope": "collection:main.json"}))["undone_operation_id"] == done.operation_id
+    live.disconnect(receiver)
+    assert heard == [("collection:main.json", "changed"), ("changes", "changed")]  # open pages see the undo, also those of imports
     assert everything(imports) == before and imports.get(view.draft.id).draft.state == "ready"
 
 

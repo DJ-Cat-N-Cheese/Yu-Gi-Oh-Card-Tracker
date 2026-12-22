@@ -1,0 +1,57 @@
+/* Cards side by side */
+.wall { display: grid; grid-template-columns: repeat(auto-fill, minmax(138px, 1fr)); gap: 26px 20px; margin: 0; padding: 0; list-style: none; }
+@media (max-width: 1099px) { .wall { grid-template-columns: repeat(auto-fill, minmax(128px, 1fr)); } }
+@media (max-width: 699px) { .wall { grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 20px 14px; } }
+.tile { position: relative; display: flex; flex-direction: column; min-width: 0; -webkit-touch-callout: none; }
+.tile-open { display: block; border-radius: 8px; color: inherit; text-decoration: none; cursor: pointer; }
+.art {
+  position: relative; display: block; width: 100%; aspect-ratio: 59/86; overflow: hidden; border-radius: var(--r-card); background: var(--up2);
+  box-shadow: var(--shadow-card); transition: transform var(--d-pop) var(--e-out);
+}
+.art img { display: block; width: 100%; height: 100%; object-fit: cover; }
+.art--none { display: grid; place-items: center; padding: 10px; color: var(--mute); font-size: var(--t-small); text-align: center; overflow-wrap: anywhere; box-shadow: inset 0 0 0 1px var(--line2); }
+@media (hover: hover) { .tile-open:hover .art { transform: translateY(-4px); } }
+.tile-open:active .art { transform: scale(.985); }
+.tile:has(input:checked) .art { outline: 3px solid var(--act); outline-offset: 3px; }
+.tile:has(input:focus-visible) .tile-open { outline: 2px solid var(--focus); outline-offset: 6px; }
+.tile-inside { display: contents; }
+button.tile-open { width: 100%; padding: 0; border: 0; background: none; font: inherit; text-align: inherit; }
+/* In the lower right corner of the picture. With a finger the place that can be pressed is larger than the circle. */
+.tile-corner { position: absolute; left: 0; right: 0; top: 0; z-index: 1; display: grid; place-items: end; aspect-ratio: 59/86; pointer-events: none; }
+.tile-look { display: grid; place-items: center; width: 44px; height: 44px; border-radius: 50%; color: var(--ink); pointer-events: auto; }
+.tile-look .icon { box-sizing: content-box; width: 15px; height: 15px; padding: 8px; border-radius: 50%; background: var(--shade); }
+@media (hover: hover) { .tile-look:hover .icon { background: var(--up2); } }
+/* Only where there is a mouse, and for the keyboard. With a finger the list and the card itself lead there. */
+.tile-corner--place { opacity: 0; transition: opacity var(--d-hover) linear; }
+.tile:hover > .tile-corner--place, .tile-corner--place:focus-within, .tile-corner--place:has([aria-expanded="true"]) { opacity: 1; }
+@media (hover: none) { .tile-corner--place { display: none; } }
+.places-of { display: inline-flex; align-items: center; gap: 6px; min-width: 0; padding: 0; border: 0; background: none; color: inherit; font: inherit; text-align: left; text-decoration: none; overflow-wrap: anywhere; cursor: pointer; }
+.places-of .icon { flex: none; width: 15px; height: 15px; }
+.places-of b { display: inline; font-weight: var(--w-strong); }
+@media (hover: hover) { .places-of:not(.places-of--small):hover { color: var(--act); text-decoration: underline; } }
+@media (pointer: coarse) { .places-of { min-height: 36px; } }
+.places-of--small { justify-content: center; width: 44px; height: 44px; color: var(--ink); pointer-events: auto; }
+.places-of--small .icon { box-sizing: content-box; padding: 8px; border-radius: 50%; background: var(--shade); }
+@media (hover: hover) { .places-of--small:hover .icon { background: var(--up2); } }
+/* Where the number of copies would be. */
+.tile-add { position: absolute; right: -14px; top: -15px; z-index: 1; display: grid; place-items: center; width: 44px; height: 44px; color: var(--ink); }
+.tile-add .icon { box-sizing: content-box; width: 13px; height: 13px; padding: 6px; border-radius: 50%; background: var(--up3); box-shadow: 0 0 0 3px var(--bg); }
+@media (hover: hover) { .tile-add:hover .icon { background: var(--act); color: var(--on); } }
+.tile--missing .art { filter: grayscale(1) brightness(.5); }
+.tile .name {
+  display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; min-height: 2.5em; margin-top: 11px;
+  color: var(--ink); font-size: var(--t-ui); font-weight: var(--w-strong); line-height: 1.25; overflow-wrap: anywhere;
+}
+.tile-facts { margin-top: 4px; color: var(--mute); font-size: var(--t-tiny); line-height: 1.35; }
+.tile .meta { display: flex; flex-wrap: wrap; align-items: center; gap: 3px 7px; margin-top: 5px; }
+.tile .price { margin-left: auto; font-size: var(--t-small); text-align: right; white-space: normal; } /* "from" gets a line of its own where it has to */
+.tile .code { display: flex; flex-wrap: wrap; align-items: center; gap: 3px 6px; margin-top: 5px; color: var(--mute); font-size: var(--t-tiny); overflow-wrap: anywhere; }
+.tile .check { position: absolute; left: 8px; top: 8px; z-index: 1; min-height: 0; }
+.tile .check i { background: var(--shade); border-color: var(--ink); }
+.tile .check input:checked + i { background: var(--act); border-color: var(--act); }
+.count {
+  position: absolute; right: -6px; top: -7px; z-index: 1; display: grid; place-items: center; min-width: 25px; height: 25px; padding: 0 7px;
+  border-radius: 13px; background: var(--ink); color: var(--on-ink); font-size: var(--t-ui); font-weight: 700; box-shadow: 0 0 0 3px var(--bg);
+}
+.art .marks { position: absolute; left: 5px; bottom: 5px; gap: 4px; }
+.art .mark { box-shadow: 0 0 0 1.5px var(--mark-ring); }

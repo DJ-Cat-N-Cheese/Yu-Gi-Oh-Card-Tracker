@@ -1,21 +1,19 @@
-# Browse Sets
+# Sets
 
-This tab is a visual gallery of all Yu-Gi-Oh! card sets.
+**Cards → Sets** shows all sets, and how much of each you have.
 
-![Browse Sets Gallery](images/browse_sets_gallery.png)
+![Sets](images/sets.jpg)
 
-## 1. Gallery View
-- **Search**: Find sets by name or code (e.g., "Legend of Blue Eyes", "LOB").
-- **Sorting**: Sort sets by Release Date, Name, or Card Count.
-- **Filters**: Use the timeline slider to filter sets by release year.
+- Search by name or code.
+- **Started** and **Complete** show only those sets.
+- Sort by date, name, number of cards or how complete they are.
 
-## 2. Set Details
-Clicking on a set card opens the **Set Detail View**.
-- **Completion**: Shows a progress bar and percentage of how many cards from this specific set you own in the selected collection.
-- **Card List**: Displays all cards in the set.
-- **Rarity Breakdown**: You can filter the view to show only specific rarities (e.g., "Secret Rares").
+## One set
 
-![Set Detail View](images/set_detail.png)
+![A set](images/set.jpg)
 
-## 3. Collection Context
-- **Target Collection**: Use the dropdown in the header to select which collection is used to calculate your completion statistics.
+- **By card** counts every card once. **By printing** counts every rarity and artwork.
+- Cards you do not have are grey. Plus adds a copy.
+- **Missing** shows only what you still need.
+
+A set that is not there yet can be added in the [card catalog](DBEditor.md) with a link to its Yugipedia page.

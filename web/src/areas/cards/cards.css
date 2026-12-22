@@ -1,0 +1,29 @@
+.cards-top { display: flex; flex-wrap: wrap; align-items: center; gap: 10px 26px; min-width: 0; }
+.cards-bar { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; min-width: 0; }
+.cards-bar > .input { flex: 0 1 230px; min-width: 0; width: 230px; }
+.cards-bar > .chips { flex: 1 1 300px; }
+.cards-top-bone { width: 435px; max-width: 100%; height: calc(var(--h-s) + 6px); border-radius: 23px; }
+.cards-bar-bone { height: var(--h-field); border-radius: 23px; }
+/* A wide font takes from the search field, so the filters stay on one line and nothing moves when the cards are there. */
+@media (min-width: 1300px) {
+  .cards-bar { flex-wrap: nowrap; }
+  .cards-bar > * { flex: none; }
+  .cards-bar > .input { flex: 0 100000 230px; min-width: 120px; }
+  .cards-bar > .chips { flex: 1 1 auto; }
+}
+/* The figures get a line of their own there, however long they are. */
+@media (max-width: 1199px) { .cards-top, .cards-top-bone { width: 100%; } }
+/* The filters get a line of their own, which scrolls if it has to, so the page keeps its height while it loads. */
+@media (max-width: 1299px) {
+  .cards-bar > .input { flex: 1 1 0; min-width: 120px; max-width: 460px; width: auto; }
+  .cards-bar > .chips { order: 1; flex: 1 0 100%; flex-wrap: nowrap; overflow-x: auto; scrollbar-width: none; margin: 0 calc(-1 * var(--page-x)); padding: 3px var(--page-x); }
+  .cards-bar > .chips > * { flex: none; }
+  .cards-bar-bone { height: calc(var(--h-field) + var(--h-s) + 16px); }
+}
+@media (max-width: 699px) {
+  .cards-sort { display: none; }
+  .cards-top-bone { height: calc(var(--h-s) + 60px); }
+  .cards-top .seg { display: flex; width: 100%; }
+  .cards-top .seg label { flex: 1; }
+  .cards-top .seg label > span { flex: 1; justify-content: center; }
+}

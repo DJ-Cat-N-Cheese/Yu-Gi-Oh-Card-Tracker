@@ -17,6 +17,7 @@ from pydantic import BaseModel, Field
 
 from src.api import common
 from src.api.common import bad_request, make_router, not_found, safe_collection_filename
+from src.api.errors import NOTHING_SAVED
 from src.services import offload, price_rule, updates
 from src.services.market_values import ITEM, CardRef, PriceBook, Value
 from src.services.sources import Unreadable
@@ -111,13 +112,22 @@ class LinkCandidate(BaseModel):
     currency: str = "EUR"
 
 
+class StatedLink(BaseModel):
+    cardmarket: Optional[int] = None
+    tcgplayer: Optional[int] = None
+    source: Optional[str] = None
+    url: Optional[str] = None
+    note: Optional[str] = None
+    recorded_at: Optional[str] = None
+
+
 class ProductLink(BaseModel):
     item: str
     method: Optional[str] = Field(description="exact, price order, recorded or unconfirmed; null: no product known")
     confirmed: bool
     tcgplayer_product: Optional[int]
     candidates: List[LinkCandidate]
-    recorded: Optional[Dict[str, Any]] = Field(description="What somebody stated: products, source, url, time")
+    recorded: Optional[StatedLink] = Field(description="What somebody stated: products, source, url, time")
 
 
 class ProductLinkIn(BaseModel):
@@ -209,7 +219,7 @@ async def io_bound(work: Any, *args: Any) -> Any:
     try:
         return await offload.io_bound(work, *args)
     except Unreadable as exc:
-        raise HTTPException(status.HTTP_503_SERVICE_UNAVAILABLE, str(exc)) from exc
+        raise HTTPException(status.HTTP_503_SERVICE_UNAVAILABLE, str(exc), NOTHING_SAVED) from exc
 
 
 def _euro(value: Optional[float]) -> Optional[str]:
@@ -363,14 +373,14 @@ async def forget_product_link(item: str = Query(description=ITEM_HELP)) -> Any:
     return await io_bound(_link, book, item, found)
 
 
-@router.get("/app/prices", response_model=PriceVersion)
+@router.get("/prices/current", response_model=PriceVersion)
 async def current_price_version() -> Any:
     return await io_bound(updates.price_book.current) or {"version": None}
 
 
-@router.get("/app/prices/{version}", response_model=CurrentPrices, responses={404: {"description": "Not the newest version"}})
+@router.get("/prices/current/{version}", response_model=CurrentPrices, responses={404: {"description": "Not the newest version"}})
 async def current_prices(version: str, request: Request) -> Any:
-    """Today's value of every printing and sealed product. A version never changes; ask ``/app/prices`` for the newest."""
+    """Today's value of every printing and sealed product. A version never changes; ask ``/prices/current`` for the newest."""
     body = await io_bound(updates.price_book.current_file, version)
     if body is None:
         raise HTTPException(status.HTTP_404_NOT_FOUND, "These prices were replaced by newer ones",
@@ -397,7 +407,7 @@ async def value_history(filename: str) -> Any:
     """One total per day since the app began to record them."""
     name = safe_collection_filename(filename)
     if name not in await io_bound(common.persistence.list_collections):
-        raise not_found("Collection not found")
+        raise common.collection_gone(name)
     days: Dict[str, Any] = await io_bound(updates.collection_totals.history, name)
     return {"collection": name, "points": [
         {**total, "date": day, **{name: _cents(total[name]) for name in ("value", "low", "high", "unpriced_offers", "uncertain_value")},

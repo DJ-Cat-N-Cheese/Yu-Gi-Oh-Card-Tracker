@@ -43,7 +43,7 @@ class Departures:
         self._lock = threading.Lock()
         self._last: Any = None
         self.left: List[Tuple[datetime, str, Printing, Any]] = []  # moment, file, printing, correlation id; oldest first
-        self.renamed: List[Tuple[datetime, str, str]] = []  # files: moment, old name, new name
+        self.renamed: List[Tuple[datetime, str, str, Any]] = []  # files: moment, old name, new name, correlation id; also those merged into another
 
     def read(self) -> None:
         with self._lock:
@@ -61,9 +61,19 @@ class Departures:
             for entry in reversed(new):
                 if entry.get("entity_type") != "collection":
                     continue
-                moment, to = moment_of(entry["timestamp"]), (entry.get("metadata") or {}).get("renamed_to")
+                moment, about = moment_of(entry["timestamp"]), entry.get("metadata") or {}
+                to = about.get("renamed_to") or about.get("merged_into")
                 if to:
-                    renamed.append((moment, entry["entity_id"], to))
+                    renamed.append((moment, entry["entity_id"], to, entry.get("correlation_id")))
+                if about.get("restores"):  # it was deleted, and brought back
+                    self.renamed, renamed = ([one for one in rows if one[1] != (about.get("was") or entry["entity_id"]) or one[3] != about["restores"]]
+                                             for rows in (self.renamed, renamed))
+                    self.left, left = ([one for one in rows if one[1] != (about.get("was") or entry["entity_id"]) or one[3] != about["restores"]]
+                                       for rows in (self.left, left))  # its copies did not leave either
+                    if about.get("was"):  # under another name: from the deletion on, for its old one may be another collection's
+                        renamed.append((moment_of(about["until"]), about["was"], entry["entity_id"], entry.get("correlation_id")))
+                if about.get("merged_into"):  # its copies did not leave, they are in the other file
+                    continue
                 if not (entry.get("before") or {}).get("cards"):
                     continue
                 copies: Counter = Counter()
@@ -71,11 +81,11 @@ class Departures:
                     for row in ((_whole(entry).get(side) or {}).get("cards") or {}).values():
                         copies[row.get("card_id"), row.get("variant_id")] += sign * (row.get("quantity") or 0)
                 left += [(moment, entry["entity_id"], printing, entry.get("correlation_id")) for printing, step in copies.items() if step < 0]
-            self.left, self.renamed = self.left + left, self.renamed + renamed
+            self.left, self.renamed = self.left + left, sorted(self.renamed + renamed, key=lambda one: one[0])
 
     def file_now(self, name: str, at: datetime) -> str:
         """What a file of this name at that moment is called today, if OpenYuGi renamed it."""
-        for moment, old, new in self.renamed:
+        for moment, old, new, _ in self.renamed:
             if moment >= at and old == name:
                 name = new
         return name
@@ -148,9 +158,9 @@ def as_named_now(changes: List[Change], renamed: Renames) -> List[Change]:
 
 
 def own_copies_only(operations: Iterable[Dict[str, Any]]) -> Set[Any]:
-    """Changes by which one scanned card was saved, corrected or taken out, or an order left with its cards. Each
+    """Changes by which one scanned card was saved, corrected or taken out, cards were ticked off, or an order left with its cards. Each
     names its own copies, so they are no others."""
-    return {row["group"] for row in operations if row["result"].get("source_ref") or row["result"].get("cards_removed")}
+    return {row["group"] for row in operations if row["result"].get("source_ref") or row["result"].get("copies") or row["result"].get("cards_removed")}
 
 
 def refilled(printing: Printing, changes: List[Change], others: Set[Any]) -> Set[Stack]:

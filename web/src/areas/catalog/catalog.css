@@ -1,0 +1,44 @@
+/* The list, and beside it what is changed. On a small screen one after the other. */
+.catalog { display: grid; gap: var(--s6) var(--s7); padding-top: var(--s5); }
+.catalog-list, .catalog-editor { min-width: 0; }
+@media (max-width: 999px) { .catalog-editor { padding-bottom: 72px; } } /* the last button can be moved above a message */
+@media (min-width: 1000px) {
+  .catalog { grid-template-columns: minmax(300px, 380px) minmax(0, 1fr); align-items: start; }
+  .catalog-editor, .catalog-nothing { position: sticky; top: calc(var(--header) + var(--s4)); max-height: calc(100vh - var(--header) - var(--s7)); overflow-y: auto; padding: 4px var(--s2) var(--s6) 4px; }
+}
+.catalog-bar { display: grid; gap: var(--s3); padding-bottom: var(--s3); }
+.catalog-chips { display: flex; flex-wrap: wrap; align-items: center; gap: var(--s2); }
+.catalog-list .row small { white-space: normal; }
+.catalog-code { display: block; }
+.catalog-end { display: grid; justify-items: end; }
+.catalog-end small, .catalog-open { color: var(--act); }
+.catalog-list .wall { grid-template-columns: repeat(auto-fill, minmax(104px, 1fr)); gap: 18px 14px; }
+.catalog-head { display: flex; flex-wrap: wrap; gap: var(--s4); padding: var(--s2) 0 var(--s5); }
+.catalog-head > .thumb { width: 104px; height: auto; aspect-ratio: 59 / 86; border-radius: 5px; box-shadow: var(--shadow-card); }
+.catalog-head > div { flex: 1 1 180px; min-width: 0; }
+.catalog-head h2 { overflow-wrap: anywhere; }
+.catalog-head p { margin: 2px 0; }
+.catalog-head--set > .thumb { width: 72px; }
+.catalog-form { display: grid; gap: var(--s4); min-width: 0; }
+.catalog-fields { display: grid; gap: var(--s4); align-items: start; }
+@media (min-width: 700px) { .catalog-fields { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
+.catalog-numbers { display: grid; grid-template-columns: repeat(auto-fill, minmax(118px, 1fr)); gap: var(--s4); align-items: start; }
+.catalog-actions { display: flex; flex-wrap: wrap; align-items: center; gap: var(--s2); }
+.catalog-actions > .btn--danger { margin-left: auto; }
+.catalog-delete { display: flex; justify-content: flex-end; padding-top: var(--s5); }
+.catalog-folds { padding-top: var(--s5); }
+.catalog-artworks, .catalog-arrows { min-width: 0; margin: 0; padding: 0; border: 0; }
+.catalog-artworks legend, .catalog-arrows legend { padding: 0 0 6px; font-size: var(--t-small); font-weight: var(--w-strong); color: var(--soft); }
+.catalog-artworks > div { display: flex; flex-wrap: wrap; gap: var(--s2); }
+.catalog-artworks button { width: 84px; padding: 3px; border: 2px solid transparent; border-radius: 8px; background: none; cursor: pointer; }
+.catalog-artworks button[aria-pressed="true"] { border-color: var(--act); background: var(--tint); }
+.catalog-artworks button:hover { background: var(--up2); }
+.catalog-artworks .thumb { width: 100%; height: auto; aspect-ratio: 59 / 86; border-radius: 4px; }
+.catalog-artworks .catalog-artworks-add { display: grid; place-items: center; aspect-ratio: 59 / 86; border: 1px dashed var(--field); }
+.catalog-arrows { display: grid; grid-template-columns: repeat(auto-fill, minmax(130px, 1fr)); gap: var(--s2); }
+.catalog-missing { color: var(--bad); font-size: var(--t-small); }
+.catalog-text { white-space: pre-line; max-height: 9em; overflow-y: auto; }
+.catalog-deletions { max-height: 46vh; overflow-y: auto; }
+.catalog-kept { padding-top: var(--s5); }
+.catalog-kept .row small { white-space: normal; }
+.catalog-more { display: block; }

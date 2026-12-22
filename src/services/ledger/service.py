@@ -24,6 +24,8 @@ from pydantic import BaseModel, BeforeValidator, ConfigDict, Field, ValidationEr
 
 from src.core.actor_context import get_current_actor
 from src.core.audit import audit
+from src.core.work_done import note_replayed
+from src.services.exchange_rates import Rate, exchange_rates, is_close
 from src.services.ledger.book import Book, LedgerError, Lot, build_book, update_book
 from src.services.ledger.journal import Fault, Journal, JournalFault, Key, Operation
 from src.services.ledger.model import ADJUST_OUT, ESTIMATE, NEVER_ARRIVED, Extra, Hold, ItemRef, Line, Pull, Source, Transaction
@@ -60,6 +62,20 @@ class ConflictError(ValueError):
     def __init__(self, message: str, existing_id: Optional[str] = None) -> None:
         super().__init__(message)
         self.existing_id = existing_id
+
+
+class RevisionChanged(ConflictError):
+    """It was changed since the caller looked at it; ``existing_id`` names it."""
+
+
+def check_revision(tx: Transaction, revision: Optional[int]) -> None:
+    if revision is not None and tx.revision != revision:
+        raise RevisionChanged("This entry was changed since it was shown. Look at it again.", tx.id)
+
+
+def with_revision(revision: Optional[int]) -> List[int]:
+    """For the payload of a request; without a revision it stays what it was, so that older requests are still known."""
+    return [] if revision is None else [revision]
 
 
 class CombinedOperation(ConflictError):
@@ -103,7 +119,10 @@ class TransactionInput(_Input):
     type: Literal["buy", "sell", "expense", "adjust"]
     date: str = Field(description="YYYY-MM-DD")
     currency: str = Field("EUR", pattern=r"^[A-Z]{3}$")
-    fx_rate: Optional[Amount] = Field(None, description="EUR for one unit of the currency on that day")
+    fx_rate: Optional[Amount] = Field(None, description="EUR for one unit of the currency. null: the rate of that day is filled in (European Central "
+                                                       "Bank, or the one entered by hand). Left out of a correction, a rate that was typed stays")
+    fx_source: Optional[Literal["typed"]] = Field(None, description="\"typed\": a person entered fx_rate for this entry, so it counts whatever the list says. Without it, a "
+                                                                  "rate that is only sent back follows a changed day or currency, and one like that of the list counts as from there")
     lines: List[LineInput] = Field(min_length=1, max_length=5000)
     extras: List[ExtraInput] = Field(default_factory=list, max_length=50)
     platform: str = Field("", max_length=60)
@@ -123,6 +142,7 @@ class Outcome:
         return list(self.result.get("warnings") or [])
 
 
+FindRate = Callable[[str, str], Optional[Rate]]
 Complete = Callable[[TransactionInput, "Draft"], TransactionInput]
 
 
@@ -213,8 +233,10 @@ class Draft:
 
 
 class LedgerService:
-    def __init__(self, path: str = LEDGER_PATH) -> None:
+    def __init__(self, path: str = LEDGER_PATH, rates: Optional[FindRate] = None) -> None:
+        """``rates``: finds the exchange rate of a currency and day, for entries that name none."""
         self.journal = Journal(path)
+        self.rates = rates or (lambda currency, day: None)
         self._listeners: List[Callable[[Operation], None]] = []
         self._guards: List[Callable[[Draft], None]] = []
         self._clear_cache()
@@ -394,6 +416,8 @@ class LedgerService:
             return None
         if earlier.fingerprint != mark:
             raise ConflictError(f"request id {request_id!r} was already used for something else", earlier.id)
+        if not request_id.startswith(COMBINED):  # a part of a larger operation, finished now
+            note_replayed()
         return Outcome(dict(earlier.result), earlier.id, replayed=True)
 
     @staticmethod
@@ -557,18 +581,28 @@ class LedgerService:
 
     # ------------------------------------------------------------------ transactions
     def record(self, data: TransactionInput, *, request_id: Optional[str] = None, allow_duplicate: bool = False,
-               complete: Optional[Complete] = None) -> Outcome:
-        """``complete`` checks and fills in items that come from outside (``sealed/items.py``)."""
+               complete: Optional[Complete] = None, revision: Optional[int] = None) -> Outcome:
+        """``complete`` checks and fills in items that come from outside (``sealed/items.py``). ``revision``: how the caller
+        saw the purchase that the sources name."""
         entry = data
 
         def change(draft: Draft) -> Dict[str, Any]:
             nonlocal entry
+            if revision is not None:
+                self._still_as_seen(draft, data, revision)
             entry = complete(data, draft) if complete else data
             tx = draft.put_transaction(self.prepare(draft, entry, allow_duplicate=allow_duplicate))
             return {"id": tx.id}
 
         return self.run(f"record {data.type}", change, summary=lambda _: _describe(entry), request_id=request_id,
-                        payload=[data, allow_duplicate], action="create")
+                        payload=[data, allow_duplicate, *with_revision(revision)], action="create")
+
+    @staticmethod
+    def _still_as_seen(draft: Draft, data: TransactionInput, revision: int) -> None:
+        purchases = {source.lot.rpartition(":")[0] for line in data.lines for source in line.sources or []}
+        if len(purchases) != 1:
+            raise ValueError("a revision needs sources from exactly one purchase")
+        check_revision(draft.get("tx", purchases.pop(), Transaction), revision)
 
     def update(self, transaction_id: str, data: TransactionInput, *, revision: Optional[int] = None,
                request_id: Optional[str] = None, allow_duplicate: bool = False, complete: Optional[Complete] = None) -> Outcome:
@@ -577,17 +611,23 @@ class LedgerService:
 
         def change(draft: Draft) -> Dict[str, Any]:
             nonlocal entry
-            old = draft.get("tx", transaction_id, Transaction)
-            if old.type != data.type:
-                raise ConflictError(f"this is a {old.type!r} transaction; remove it and record a {data.type!r} instead")
-            if revision is not None and revision != old.revision:
-                raise ConflictError(f"changed meanwhile (now revision {old.revision}); load it again", old.id)
-            entry = complete(data, draft) if complete else data
-            draft.put_transaction(self.prepare(draft, entry, old=old, allow_duplicate=allow_duplicate))
+            entry = self.correct(draft, transaction_id, data, revision=revision, allow_duplicate=allow_duplicate, complete=complete)
             return {"id": transaction_id}
 
         return self.run(f"correct {data.type}", change, summary=lambda _: f"Corrected: {_describe(entry)}",
                         request_id=request_id, payload=[transaction_id, data, revision, allow_duplicate])
+
+    def correct(self, draft: Draft, transaction_id: str, data: TransactionInput, *, revision: Optional[int] = None,
+                allow_duplicate: bool = False, complete: Optional[Complete] = None) -> TransactionInput:
+        """The part of :meth:`update` inside an operation. Returns the completed input."""
+        old = draft.get("tx", transaction_id, Transaction)
+        if old.type != data.type:
+            raise ConflictError(f"this is a {old.type!r} transaction; remove it and record a {data.type!r} instead")
+        if revision is not None and revision != old.revision:
+            raise RevisionChanged(f"changed meanwhile (now revision {old.revision}); load it again", old.id)
+        entry = complete(data, draft) if complete else data
+        draft.put_transaction(self.prepare(draft, entry, old=old, allow_duplicate=allow_duplicate))
+        return entry
 
     def void(self, transaction_id: str, *, request_id: Optional[str] = None) -> Outcome:
         """Remove a transaction. Refused while sales or openings use its copies."""
@@ -603,24 +643,26 @@ class LedgerService:
     def receive(self, transaction_id: str, lines: Optional[Dict[str, int]] = None, *,
                 request_id: Optional[str] = None) -> Outcome:
         """Confirm that ordered copies arrived (``line id -> copies``; default: everything)."""
-        def change(draft: Draft) -> Dict[str, Any]:
-            tx = draft.get("tx", transaction_id, Transaction)
-            known, lots = {line.id: line for line in tx.lines}, draft.book().lots
-            # Without the copies that are known never to come.
-            waiting = {line_id: lots[f"{tx.id}:{line_id}"].expected if f"{tx.id}:{line_id}" in lots else 0 for line_id in known}
-            wanted = waiting if lines is None else lines
-            for line_id, count in wanted.items():
-                if line_id not in known:
-                    raise NotFoundError(f"line {line_id} not found")
-                if not 0 <= count <= waiting[line_id]:
-                    raise ConflictError(f"only {waiting[line_id]} copies of line {line_id} are still expected")
-                known[line_id].expected -= count
-            if any(wanted.values()):
-                draft.put_transaction(tx)
-            return {"id": tx.id, "copies": sum(wanted.values())}
+        return self.run("receive", lambda draft: self.arrived(draft, transaction_id, lines),
+                        summary=lambda r: f"{r['copies']} ordered copies arrived", request_id=request_id, payload=[transaction_id, lines])
 
-        return self.run("receive", change, summary=lambda r: f"{r['copies']} ordered copies arrived",
-                        request_id=request_id, payload=[transaction_id, lines])
+    @staticmethod
+    def arrived(draft: Draft, transaction_id: str, lines: Optional[Dict[str, int]]) -> Dict[str, Any]:
+        """The part of :meth:`receive` inside an operation."""
+        tx = draft.get("tx", transaction_id, Transaction)
+        known, lots = {line.id: line for line in tx.lines}, draft.book().lots
+        # Without the copies that are known never to come.
+        waiting = {line_id: lots[f"{tx.id}:{line_id}"].expected if f"{tx.id}:{line_id}" in lots else 0 for line_id in known}
+        wanted = waiting if lines is None else lines
+        for line_id, count in wanted.items():
+            if line_id not in known:
+                raise NotFoundError(f"line {line_id} not found")
+            if not 0 <= count <= waiting[line_id]:
+                raise ConflictError(f"only {waiting[line_id]} copies of line {line_id} are still expected")
+            known[line_id].expected -= count
+        if any(wanted.values()):
+            draft.put_transaction(tx)
+        return {"id": tx.id, "copies": sum(wanted.values())}
 
     def prepare(self, draft: Draft, data: TransactionInput, *, old: Optional[Transaction] = None,
                 allow_duplicate: bool = False) -> Transaction:
@@ -654,7 +696,7 @@ class LedgerService:
         tx = Transaction(
             id=old.id if old else new_id("tx-"), seq=old.seq if old else 0, revision=old.revision if old else 1,
             type=data.type, date=data.date, currency=data.currency,
-            fx_rate=None if data.fx_rate is None or data.currency == BASE_CURRENCY else parse_rate(data.fx_rate),
+            **self._rate(data, old, draft),
             lines=lines, platform=platform, reference=reference, counterparty=data.counterparty.strip(),
             note=data.note, next_line=next_line, created_at=old.created_at if old else "",
             extras=[Extra(kind=e.kind, note=e.note, amount=self._extra_amount(e, data)) for e in data.extras])
@@ -665,6 +707,29 @@ class LedgerService:
         self._allocate(draft, tx, data.lines, previous)
         self._warn_about_dates(draft, tx)
         return tx
+
+    def _rate(self, data: TransactionInput, old: Optional[Transaction], draft: Draft) -> Dict[str, Optional[str]]:
+        """The exchange rate and where it is from: the one somebody typed for this entry, else that of its day.
+
+        A program that knows nothing of this sends back the rate it was given. So a rate equal to the stored one is not
+        taken for a typed one: if it was from the list it follows a new day, and it never moves to another currency."""
+        if data.currency == BASE_CURRENCY:
+            return {}
+        given = None if data.fx_rate is None else parse_rate(data.fx_rate)
+        if given and data.fx_source == "typed":
+            return {"fx_rate": given, "fx_source": "typed"}
+        if old and old.fx_rate and old.currency != BASE_CURRENCY:
+            is_listed, is_same = old.fx_source in ("ecb", "hand"), given is not None and is_close(given, old.fx_rate)
+            stays = old.currency == data.currency and (old.date == data.date or not is_listed)
+            if stays and (is_same or (given is None and (is_listed or "fx_rate" not in data.model_fields_set))):
+                return {"fx_rate": old.fx_rate, "fx_source": old.fx_source, "fx_day": old.fx_day}
+            given = None if is_same else given
+        listed = self.rates(data.currency, data.date)
+        if listed and (given is None or is_close(given, listed.eur)):
+            return {"fx_rate": listed.eur, "fx_source": listed.source, "fx_day": listed.day}
+        if given is None and old and old.fx_rate:
+            draft.warnings.append(f"No exchange rate for {data.currency} on {data.date} is known, so what this entry is worth in euro is unknown.")
+        return {"fx_rate": given, "fx_source": "typed"} if given else {}
 
     def _warn_about_dates(self, draft: Draft, tx: Transaction) -> None:
         """Copies can only leave after they came. Said, not refused: either date may be the wrong one."""
@@ -827,6 +892,8 @@ def _content(record: Optional[Raw]) -> Optional[Raw]:
 
 
 def _describe(data: TransactionInput) -> str:
+    if not data.lines:
+        return data.counterparty or data.reference or "an order without items"
     first = data.lines[0]
     name = (first.item.label or first.item.key) if first.item else first.label or "costs"
     more = f" and {len(data.lines) - 1} more" if len(data.lines) > 1 else ""
@@ -835,4 +902,4 @@ def _describe(data: TransactionInput) -> str:
     return f"{verb} {f'{first.quantity}x ' if first.item and first.quantity else ''}{name}{more}"
 
 
-ledger_service = LedgerService()
+ledger_service = LedgerService(rates=exchange_rates.find)

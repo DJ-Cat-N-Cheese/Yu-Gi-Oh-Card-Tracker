@@ -144,6 +144,23 @@ def test_a_value_outside_the_overlay_reaches_the_base(svc):
                 if s["variant_id"] == local.variant_id)["cardmarket_url"] == "https://example.test/local"
 
 
+def test_several_links_are_written_at_once(svc, monkeypatch):
+    first = _base(svc)[0]["card_sets"][0]["variant_id"]
+    local = run(svc.add_card_variant(1, "Promo", "PRO-001", "Common", image_id=1)).variant_id
+    writes, save = [], svc.save_card_database
+
+    async def counted(*args, **options):
+        writes.append(1)
+        return await save(*args, **options)
+
+    monkeypatch.setattr(svc, "save_card_database", counted)
+    links = [(1, first, "https://example.test/a"), ("1", local, "https://example.test/b"), (1, "nobody", "https://example.test/c")]
+    assert run(svc.set_variant_cardmarket_urls(links)) == 2 and len(writes) == 1
+    kept = {s["variant_id"]: s.get("cardmarket_url") for s in _reloaded(svc)[1]["card_sets"]}
+    assert (kept[first], kept[local]) == ("https://example.test/a", "https://example.test/b")
+    assert run(svc.set_variant_cardmarket_urls(links)) == 0 and len(writes) == 1
+
+
 def _bake(svc):
     """What versions before this fix did: write the view into the base file."""
     svc._save_json_file(svc._get_db_file("en"), ygo_api._serialize_cards(run(svc.load_card_database("en"))))

@@ -1,0 +1,114 @@
+"""Money, sealed products and openings use the price that Home and the collection show. All cards and prices are invented."""
+
+from datetime import date, timedelta
+
+import pytest
+
+from src.services import results_service, updates
+from src.services.ledger.model import ItemRef
+from src.services.ledger.service import LedgerService
+from src.services.market_values import CardRef
+from src.services.sealed import prices as sealed_prices
+from src.services.sealed.prices import CollectedPrices
+from src.services.sealed.products import ProductInput, ProductService
+from src.services.sealed.yugioh import CardInput
+from tests.test_market_values import CARDS, DAY, OPEN, PLAIN, collection, prices as market, run, world  # noqa: F401
+from tests.test_price_series import cardmarket
+from tests.test_shown_price import record, shown  # noqa: F401
+
+BEFORE = "2026-05-10"  # the last day of the old history
+
+
+def item(ref):
+    return CardInput(card_id=ref.card_id, variant_id=ref.variant_id, name="Test", set_code=ref.set_code, rarity=ref.rarity, image_id=ref.image_id).item()
+
+
+@pytest.fixture
+def quotes(world, shown, tmp_path, monkeypatch):  # noqa: F811
+    """As in an installation that is updated: an old history that ended months ago, and the collected prices of today."""
+    subject = {"kind": "variant", "card_id": str(PLAIN.card_id), "variant_id": PLAIN.variant_id}
+    world.history.add_points([{"subject": subject, "source": "cardmarket-priceguide", "currency": "EUR", "price_type": "trend",
+                               "observed_at": BEFORE, "price": 7.0}])
+    adapter = CollectedPrices(lambda: shown)
+    monkeypatch.setattr(sealed_prices, "price_adapter", adapter)
+    monkeypatch.setattr(updates, "shown_prices", shown)
+    return adapter
+
+
+def test_today_is_what_every_list_shows(world, shown, quotes):  # noqa: F811
+    run(world)
+    for ref in (PLAIN, OPEN):
+        now, found = shown.table({}).of(ref), quotes.quote(item(ref), DAY)
+        assert (found.amount, found.low, found.high, found.price_date) == (now.cents, now.low, now.high, now.date)
+    assert quotes.quote(item(PLAIN), DAY).confidence == "high" and quotes.quote(item(OPEN), DAY).confidence == "low"
+    assert quotes.quote(item(PLAIN), DAY).rule == "combined-3"
+
+
+def test_a_past_day_has_the_prices_of_that_day_and_before_the_collection_the_old_ones(world, quotes):  # noqa: F811
+    earlier = (date.fromisoformat(DAY) - timedelta(days=3)).isoformat()
+    world.archive.store(cardmarket(earlier, market(0.5)))
+    run(world)
+    assert quotes.quote(item(PLAIN), earlier).amount == 1500
+    assert quotes.quote(item(PLAIN), DAY).amount == 3000
+    old = quotes.quote(item(PLAIN), "2026-05-12")
+    assert (old.amount, old.price_date, old.rule) == (700, BEFORE, "history-1")
+    assert quotes.quote(item(PLAIN), "2026-08-01").amount is None  # known on neither side
+
+
+def test_the_result_agrees_with_the_collection(world, shown, quotes, tmp_path, monkeypatch):  # noqa: F811
+    world.archive.store({**cardmarket(DAY, {**market(), 1005: {"low": 4.0}, 1006: {}}), "published_at": f"{DAY}T23"})
+    run(world)
+    held = [(3, PLAIN.set_code, PLAIN.rarity, 2), (4, "MIX-EN004", "Secret Rare", 3), (5, "PLN-EN005", "Ultra Rare", 1), (9, "XXX-EN009", "Rare", 4)]
+    world.files.save_collection(collection(*held), "Main.json")
+    table = shown.table({9: 250})  # the page shows the price of the card, but does not add it
+    counted = [table.of(CardRef(number, code, rarity, None, f"own{number}")) for number, code, rarity, _ in held]
+    assert counted[3].of_card
+
+    class Today(date):
+        @classmethod
+        def today(cls):
+            return cls.fromisoformat(DAY)
+
+    monkeypatch.setattr(results_service, "date_type", Today)
+    results = results_service.ResultsService(LedgerService(str(tmp_path / "ledger.jsonl")), world.files).results()
+    assert results.totals.money["held_value"] == sum(one.cents * copies for one, (*_, copies) in zip(counted, held) if not one.of_card)
+    assert results.totals.unknown["value_held"] == 4 and results.price_rule == "combined-3"
+
+
+def test_a_cheapest_offer_says_what_it_is(world, quotes):  # noqa: F811
+    lonely = {**market(), **{2000 + n: {"low": 1.5} for n in range(1, CARDS + 1)}, **{3000 + n: {} for n in range(1, CARDS + 1)}}
+    world.archive.store({**cardmarket(DAY, lonely), "published_at": f"{DAY}T23"})
+    run(world)
+    found = quotes.quote(item(OPEN), DAY)
+    assert (found.amount, found.confidence, found.sources[0]["price_type"]) == (150, "low", "lowest offer") and "offer" in found.notes[0]
+
+
+def test_a_closed_product_has_the_collected_price_of_its_number(world, quotes, tmp_path):  # noqa: F811
+    run(world)
+    ledger = LedgerService(str(tmp_path / "ledger.jsonl"))
+    products = ProductService(ledger)
+
+    def add(name, kind="booster_box", **ids):
+        return products.get(products.create(ProductInput(name=name, type=kind, external_ids=ids)).result["id"])
+
+    box = add("My own name for it", cardmarket="9001")
+    other = add("Not in the list")
+    booster = add("One booster", "booster_pack", cardmarket="9003")
+    known = {one.id: one for one in (box, other, booster)}
+    world.book.sealed_number = lambda key: int(known[key].external_ids.get("cardmarket", -1)) if key in known else int(key.removeprefix("cm-"))
+    assert quotes.quote(box.item(), DAY).amount == 6000 and quotes.quote(box.item(), DAY).rule == "combined-3"
+    assert quotes.quote(other.item(), DAY).amount is None
+    assert quotes.quote(booster.item(), DAY).amount is None  # only an offer, and then it is a share of its box
+    result = world.history.add_points([{"subject": {"kind": "product", "name": other.name}, "source": "manual", "currency": "EUR", "price_type": "market",
+                               "observed_at": "2026-12-20", "price": 12.0}])
+    assert not result["rejected"], result
+    assert quotes.quote(other.item(), DAY).amount == 1200
+
+
+def test_broken_prices_never_stop_recording(quotes, shown, monkeypatch):  # noqa: F811
+    def broken(of_cards):
+        raise OSError("broken")
+
+    monkeypatch.setattr(shown, "table", broken)
+    assert quotes.quote(item(PLAIN), DAY).amount is None
+    assert quotes.quote(ItemRef(kind="sealed", key="sp-1", label="x"), DAY).amount is None

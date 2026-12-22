@@ -3,6 +3,7 @@ All cards and orders are invented."""
 
 import json
 from collections import Counter
+from pathlib import Path
 
 import pytest
 
@@ -96,18 +97,23 @@ def test_a_new_file_of_a_deleted_name_has_its_own_changes(world, how):
     assert held(world, "x.json") == {2: 5}
 
 
-def test_the_undo_of_a_deletion_brings_the_changes_back(world):
+@pytest.mark.parametrize("how", ["made", "brought back"])
+def test_the_undo_of_a_deletion_brings_the_changes_back(world, how):
     make(world, "x.json", 2)
     collection = world.store.load_collection("x.json")
     collection.cards[0].variants[0].entries[0].quantity = 3
     save_and_log(world.store, world.changelog, collection, "x.json")
     held_then = world.store.load_collection("x.json")
+    text = Path(world.store.data_dir, "x.json").read_text()
     world.store.delete_collection("x.json")
     make(world, "x.json", 1, 2)  # another one in between, with a change of its own
     other = world.store.load_collection("x.json")
     other.cards[0].variants[0].entries[0].quantity = 2
     save_and_log(world.store, world.changelog, other, "x.json")
     world.store.delete_collection("x.json")
-    world.store.create_collection(Collection(**json.loads(held_then.model_dump_json())), "x.json")
+    if how == "made":
+        world.store.create_collection(Collection(**json.loads(held_then.model_dump_json())), "x.json")
+    else:
+        world.store.bring_back_collection("x.json", text, "the deletion")
     assert UndoService.undo_last(world.store, world.changelog, "x.json") is not None
     assert held(world, "x.json") == {1: 2}

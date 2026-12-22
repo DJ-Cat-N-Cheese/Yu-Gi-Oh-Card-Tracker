@@ -23,7 +23,7 @@ import shutil
 import uuid
 from dataclasses import dataclass
 from datetime import timedelta
-from typing import IO, Any, AsyncIterator, Callable, Dict, Iterable, Iterator, List, Mapping, Optional, Set, Tuple
+from typing import IO, Any, AsyncIterator, Awaitable, Callable, Dict, Iterable, Iterator, List, Mapping, Optional, Set, Tuple
 
 from src.core.audit import audit
 from src.core.file_locks import lock_for
@@ -35,6 +35,8 @@ from src.services.catalog_base import Packed, json_items
 from src.services.catalog_overlay import OverlayError
 from src.services.offload import Check, heavy, io_bound, stoppable, turn
 from src.services.catalog_printings import Known, PrintingStore
+from src.services.catalog_answers import CatalogAnswers
+from src.services.catalog_edits import CatalogEdits
 from src.services.catalog_repair import CatalogRepair
 from src.services.sources import Checked, SourceClient, SourceError, iso, now, read_json, read_original, write_atomic, write_json
 from src.services.update_scheduler import Job
@@ -139,6 +141,42 @@ def check_sets(value: Any) -> Checked:
     return Checked(len(good), None if good else "no sets")
 
 
+class Owned:
+    """The printings in the collections. A collection may have another id for a printing than the catalog, so the same
+    set code with the same rarity counts as well."""
+
+    def __init__(self) -> None:
+        self.ids: Set[str] = set()
+        self.names: Set[Tuple[int, str, str]] = set()
+        self.copies: Dict[Tuple[int, str, str], Set[Tuple[str, Optional[int]]]] = {}  # with id and artwork
+
+    @staticmethod
+    def _name(card_id: int, set_code: str, rarity: str) -> Tuple[int, str, str]:
+        return int(card_id), (set_code or "").strip().upper(), (rarity or "").strip().casefold()
+
+    def add(self, card: Any) -> None:
+        for variant in card.variants:
+            if variant.variant_id:
+                self.ids.add(variant.variant_id)
+            name = self._name(card.card_id, variant.set_code, variant.rarity)
+            self.names.add(name)
+            self.copies.setdefault(name, set()).add((variant.variant_id, variant.image_id))
+
+    def has(self, card_id: int, printing: Mapping[str, Any]) -> bool:
+        return printing.get("variant_id") in self.ids or self._name(card_id, printing.get("set_code") or "", printing.get("set_rarity") or "") in self.names
+
+    def loses(self, card_id: int, printing: Mapping[str, Any], others: List[Mapping[str, Any]], first: Optional[int]) -> bool:
+        """Whether copies are without their printing if this one goes and ``others`` of the card stay. Unlike ``has``
+        this looks at the artwork: the same code and rarity with another picture is another printing. No artwork named
+        means the first one of the card."""
+        if printing.get("variant_id") in self.ids:
+            return True
+        name = self._name(card_id, printing.get("set_code") or "", printing.get("set_rarity") or "")
+        equal = {o.get("variant_id") for o in others if self._name(card_id, o.get("set_code") or "", o.get("set_rarity") or "") == name}
+        return any(variant_id not in equal and (not equal or (image or first) == (printing.get("card_image_id") or first))
+                   for variant_id, image in self.copies.get(name, ()))
+
+
 class CatalogUpdates:
     def __init__(self, client: SourceClient, service: Any = None, store: Optional[PrintingStore] = None,
                  today: Optional[Callable[[], str]] = None):
@@ -147,6 +185,8 @@ class CatalogUpdates:
         self.store = store or PrintingStore()
         self.confirmed: Dict[int, Dict[str, Any]] = {}  # Yugipedia's word on changed cards, during one run
         self.repair = CatalogRepair(self)
+        self.answers = CatalogAnswers(self)
+        self.edits = CatalogEdits(self)
         self.today = today or (lambda: client.clock().date().isoformat())
 
     @property
@@ -177,6 +217,7 @@ class CatalogUpdates:
     async def run(self, progress: Callable[[str], None] = lambda _: None, dry_run: bool = False) -> Dict[str, Any]:
         """The daily job. Downloads only what changed, then updates every language on disk."""
         service = self.service
+        await self.answers.resume()  # an update must not build on half an answer
         if not service.database_languages():
             await service.load_card_database("en")  # first start: the full download
         languages = sorted(service.database_languages(), key=lambda lang: (lang != "en", lang))
@@ -234,7 +275,8 @@ class CatalogUpdates:
         await self.client.succeeded("ygoprodeck")
         if not dry_run:
             failed = {problem.partition(":")[0] for problem in problems}
-            result["repair"] = await self.repair.run([lang for lang in languages if lang not in failed], progress)
+            waiting = await self.answers.carry_waiting()
+            result["repair"] = await self.repair.run([lang for lang in languages if lang not in failed], progress, waiting)
         if problems:
             raise UpdateRefused("; ".join(problems))
         totals = [r["counts"] for r in result["languages"].values()]
@@ -348,7 +390,7 @@ class CatalogUpdates:
         """What is there: the file, the overlay and the catalog as the owner sees it."""
         service = self.service
         stamp = self._stamp(language)
-        doc = service._strict_overlay()["languages"].get(language)
+        doc = service._overlay_to_read()["languages"].get(language)
         with open(service._get_db_file(language), "rb") as handle:
             base = Packed(json_items(handle))
         shown = service._cards_cache.get(language)
@@ -476,6 +518,7 @@ class CatalogUpdates:
             self.store.save_announced(plan.announced)
         self.store.save_review(language, plan.review)
         self.store.save_doubts(language, plan.doubts)
+        self.store.save_left_out(language, plan.left_out)
 
     # backup and undo -----------------------------------------------------
 
@@ -573,14 +616,14 @@ class CatalogUpdates:
             raise LookupError("No such update")
         return {**listed, "changes": self._record(update_id)["changes"]}
 
-    def _references(self) -> Tuple[Set[int], Set[str]]:
-        """Card (or picture) and printing ids that collections and decks use. Unreadable files stop the undo."""
+    def _references(self) -> Tuple[Set[int], "Owned"]:
+        """Card (or picture) ids and printings that collections and decks use. Unreadable files stop the undo."""
         cards: Set[int] = set()
-        printings: Set[str] = set()
+        printings = Owned()
         for filename in persistence.list_collections():
             for card in persistence.load_collection(filename).cards:
                 cards.add(card.card_id)
-                printings.update(v.variant_id for v in card.variants if v.variant_id)
+                printings.add(card)
                 cards.update(v.image_id for v in card.variants if v.image_id)
         for folder, _, files in os.walk(persistence.decks_dir):
             for name in files:
@@ -588,6 +631,13 @@ class CatalogUpdates:
                     with open(os.path.join(folder, name), encoding="utf-8", errors="replace") as handle:
                         cards.update(int(line) for line in handle.read().split() if line.isdigit())
         return cards, printings
+
+    def printings_in_collections(self) -> "Owned":
+        found = Owned()
+        for filename in persistence.list_collections():
+            for card in persistence.load_collection(filename).cards:
+                found.add(card)
+        return found
 
     async def undo(self, update_id: str) -> Dict[str, Any]:
         """Take an automatic update back, in every language of its run. ``kept`` lists what stays and why; for that the
@@ -620,7 +670,7 @@ class CatalogUpdates:
         with exclusive_files(*collections), lock_for(path):
             record = self._record(update_id)
             used_cards, used_printings = self._references()
-            doc = service._strict_overlay()["languages"].get(language) or {}
+            doc = service._overlay_to_read()["languages"].get(language) or {}
             edited = doc.get("cards") or {}
             with open(path, "rb") as handle:
                 base = Packed(json_items(handle))
@@ -647,7 +697,7 @@ class CatalogUpdates:
                 if before is None:
                     ids = {s["variant_id"] for s in card.get("card_sets") or []}
                     pictures = {i["id"] for i in card.get("card_images") or []}
-                    if {card["id"], *pictures} & used_cards or ids & used_printings or str(card["id"]) in edited:
+                    if {card["id"], *pictures} & used_cards or any(used_printings.has(card["id"], s) for s in card.get("card_sets") or []) or str(card["id"]) in edited:
                         keep(card, "in use")
                         result.append(card)
                     else:
@@ -658,7 +708,7 @@ class CatalogUpdates:
                 sets = []
                 for s in card.get("card_sets") or []:
                     if s["variant_id"] not in had:
-                        if s["variant_id"] not in used_printings and s["variant_id"] not in local:
+                        if not used_printings.has(card["id"], s) and s["variant_id"] not in local:
                             removed.append((card["id"], s["variant_id"]))
                             continue
                         keep(card, "in use", variant_id=s["variant_id"])
@@ -710,11 +760,13 @@ class CatalogUpdates:
 
     # review list ---------------------------------------------------------
 
-    async def accept(self, ids: Iterable[str], artworks: Optional[Mapping[str, List[int]]] = None) -> Dict[str, Any]:
+    async def accept(self, ids: Iterable[str], artworks: Optional[Mapping[str, List[int]]] = None,
+                     note: Optional[Callable[[Dict[str, Any]], Awaitable[None]]] = None) -> Dict[str, Any]:
         """Apply review items the owner chose. That is the owner's decision, so it goes into the overlay.
 
         An id may be that of a group: the same question in several languages. ``artworks``: for a question about
-        artworks, by its id, the pictures that were printed under this code."""
+        artworks, by its id, the pictures that were printed under this code. ``note`` gets each part as soon
+        as it is made: what ``undo_reviewed_update`` needs to take it back."""
         from src.core.models import ApiCardSet
         from src.core.utils import generate_variant_id
         from src.services.catalog_update import _now, normalize_rarity, update_job
@@ -722,8 +774,13 @@ class CatalogUpdates:
         wanted, artworks = set(ids), artworks or {}
         items = [i for i in (await io_bound(self.store.review))["items"] if i["id"] in wanted or i["group"] in wanted]
         result: Dict[str, Any] = {"applied": 0, "skipped": []}
+
+        async def noted(part: Dict[str, Any]) -> None:
+            if note:
+                await note(part)
+
         answered: List[Dict[str, Any]] = []
-        used = (await io_bound(self._references))[1] if any(i["kind"] == "unlisted" for i in items) else set()
+        used = (await io_bound(self._references))[1] if any(i["kind"] == "unlisted" for i in items) else Owned()
         for language in sorted({i["language"] for i in items}):
             fields: Dict[int, Dict[str, Any]] = {}
             expected: Dict[int, Dict[str, Any]] = {}
@@ -733,9 +790,10 @@ class CatalogUpdates:
                     answered.append(item)
                     continue
                 if item["kind"] == "unlisted":
-                    if item["variant_id"] in used:
+                    if used.has(item["card_id"], {**item, "set_rarity": item["rarity"]}):
                         result["skipped"].append({"id": item["id"], "reason": "a collection has copies of it"})
-                    elif await self.service.delete_card_variant(item["card_id"], item["variant_id"], language):
+                    elif part := await self.service.delete_reviewed_printing(item["card_id"], item["variant_id"], language):
+                        await noted(part)
                         answered.append(item)
                         result["applied"] += 1
                     continue
@@ -760,6 +818,7 @@ class CatalogUpdates:
                 chosen.append(item)
             done = await self.service.apply_reviewed_update(fields, [], printings, language=language, expected=expected)
             if done.get("undo"):
+                await noted(done["undo"])
                 await io_bound(update_job._save_undo, {"id": done["undo"]["id"], "at": _now(), "parts": [done["undo"]]})
             result["applied"] += done["fields"] + done["printings"]
             result["skipped"] += done["skipped"]
@@ -778,6 +837,8 @@ class CatalogUpdates:
         """The review list with one entry per question, whatever number of languages it concerns."""
         found: Dict[str, Dict[str, Any]] = {}
         for item in sorted(self.store.review()["items"], key=lambda i: i["language"] != "en"):
+            if item["kind"] == "rarity":  # from an older version, see ``PrintingStore.left_out``
+                continue
             entry = found.setdefault(item["group"], {**item, "id": item["group"], "languages": []})
             entry["languages"].append(item["language"])
         return list(found.values())

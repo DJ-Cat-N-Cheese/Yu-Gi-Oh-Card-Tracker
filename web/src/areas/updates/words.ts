@@ -1,0 +1,35 @@
+import type { components } from "../../api/schema";
+import { dayNumber, shortDate, today } from "../../data/money";
+
+type FieldValue = components["schemas"]["CatalogQuestion"]["current"];
+
+const FIELDS: Record<string, string> = {
+  desc: "Text", race: "Type", type: "Card type", typeline: "Types", frameType: "Frame", atk: "ATK", def: "DEF", linkval: "Link rating", linkmarkers: "Link arrows",
+  archetype: "Archetype", attribute: "Attribute", level: "Level", scale: "Scale", name: "Name", card_images: "Artworks",
+};
+/** The name of a value of a card, as a player says it. */
+export const fieldName = (field: string | null | undefined): string => (field ? (FIELDS[field] ?? field) : "");
+
+export function fieldText(value: FieldValue | undefined): string {
+  if (value === null || value === undefined || value === "") return "none";
+  return Array.isArray(value) ? value.join(" / ") : String(value);
+}
+
+const clock = new Intl.DateTimeFormat("en-GB", { hour: "2-digit", minute: "2-digit" });
+const localDay = (time: Date): string => `${time.getFullYear()}-${String(time.getMonth() + 1).padStart(2, "0")}-${String(time.getDate()).padStart(2, "0")}`;
+
+/** `06:10` today, else `yesterday` or `12 Dec`. */
+export function whenShort(iso: string): string {
+  const time = new Date(iso);
+  const day = localDay(time);
+  const ago = dayNumber(today()) - dayNumber(day);
+  return ago === 0 ? clock.format(time) : ago === 1 ? "yesterday" : shortDate(day);
+}
+
+/** What the server says about an error, as a sentence. */
+export const sentence = (text: string): string => text.charAt(0).toUpperCase() + text.slice(1);
+
+export function everyWords(hours: number): string {
+  if (hours < 20) return `every ${hours} hours`;
+  return hours < 160 ? "daily" : "weekly";
+}

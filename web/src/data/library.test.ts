@@ -1,0 +1,79 @@
+import { expect, test } from "vitest";
+
+import { buildLibrary, copiesOf, printingPrice } from "./library";
+import { type TestStack, testLibrary, testSources } from "./testLibrary";
+
+const DRAGON = {
+  id: 1,
+  name: "Test Dragon",
+  images: [1, 11],
+  printings: [
+    { code: "AAA-EN001", rarity: "Rare" },
+    { code: "AAA-DE001", rarity: "Rare" },
+    { code: "AAA-EN001", rarity: "Secret Rare", image: 1 },
+    { code: "AAA-EN001", rarity: "Secret Rare", image: 11 },
+  ],
+};
+const stack = (more: Partial<TestStack>): TestStack => ({ id: 1, code: "AAA-EN001", rarity: "Rare", ...more });
+const printingOf = (more: Partial<TestStack>) => testLibrary([DRAGON], [stack(more)]).stacks.printing[0];
+
+test("a stack belongs to the printing with its number and rarity, first with its own region", () => {
+  expect(printingOf({})).toBe(0);
+  expect(printingOf({ code: "AAA-DE001" })).toBe(1);
+  expect(printingOf({ code: "AAA-FR001" })).toBe(0); // the catalog has no French one
+});
+
+test("each artwork is a printing of its own", () => {
+  expect(printingOf({ rarity: "Secret Rare", image: 1 })).toBe(2);
+  expect(printingOf({ rarity: "Secret Rare", image: 11 })).toBe(3);
+  expect(printingOf({ rarity: "Secret Rare" })).toBe(2); // not named: the main artwork
+});
+
+test("other spellings of a rarity are the same rarity", () => {
+  const card = { ...DRAGON, printings: [{ code: "AAA-EN001", rarity: "Starfoil" }] };
+  const library = testLibrary([card], [stack({ rarity: "STARFOIL RARE" })]);
+  expect(library.stacks.printing[0]).toBe(0);
+  expect(library.rarities[library.printings.rarity[0]!]).toEqual({ label: "Starfoil Rare", short: "SFR", known: true });
+});
+
+test("copies the catalog does not know are kept", () => {
+  const library = testLibrary([DRAGON], [stack({ code: "ZZZ-EN009", quantity: 2 }), stack({ id: 99, code: "ZZZ-EN009", quantity: 3 }), stack({ rarity: "New" })]);
+  expect([...library.stacks.printing]).toEqual([4, 5, 6]);
+  expect(library.cards.name).toEqual(["Test Dragon", "Own name 99"]);
+  expect([copiesOf(library, 4), copiesOf(library, 5)]).toEqual([2, 3]);
+  expect(library.sets.at(-1)).toMatchObject({ id: "ZZZ", name: "ZZZ" });
+  expect(library.rarities.at(-1)).toEqual({ label: "New", short: "New", known: false });
+});
+
+test("the shared catalog part is not changed by a collection", () => {
+  const sources = testSources([DRAGON], [stack({ id: 99, rarity: "New" })]);
+  buildLibrary(sources);
+  const empty = buildLibrary({ ...sources, collection: undefined });
+  expect(empty.cards.name).toEqual(["Test Dragon"]);
+  expect(empty.cardOf.has(99)).toBe(false);
+  expect(empty.rarities.every((rarity) => rarity.known)).toBe(true);
+});
+
+test("sets that share a code keep apart", () => {
+  const library = testLibrary([{ ...DRAGON, printings: [{ code: "AAA-EN001", rarity: "Rare" }, { code: "AAA-ENSE1", rarity: "Rare", set: "Special" }, { code: "BBB-1", rarity: "Rare" }] }]);
+  expect(library.sets.map((set) => set.id)).toEqual(["AAA:Set AAA", "AAA:Special", "BBB"]);
+});
+
+test("prices of another catalog are not used", () => {
+  const sources = testSources([{ ...DRAGON, printings: [{ code: "A-1", rarity: "Rare", cents: 500 }] }]);
+  expect(buildLibrary(sources).printings.cents[0]).toBe(500);
+  expect(buildLibrary({ ...sources, prices: { ...sources.prices, catalog: "2" } }).printings.cents[0]).toBe(-1);
+});
+
+test("a price that is on its way is not a missing price", () => {
+  const sources = testSources([{ ...DRAGON, printings: [{ code: "A-1", rarity: "Rare", cents: 1240 }] }]);
+  expect(printingPrice(buildLibrary(sources), 0)).toMatchObject({ amount: 12.4, currency: "EUR", state: "normal" });
+  expect(printingPrice(buildLibrary({ ...sources, prices: undefined }), 0)).toBeUndefined();
+  expect(printingPrice(buildLibrary({ ...sources, prices: "failed" }), 0)).toMatchObject({ amount: null });
+});
+
+test("a language in small letters is the same language", () => {
+  const library = testLibrary([DRAGON], [stack({ language: "de" }), stack({ language: "EN" }), stack({ language: "DE" })]);
+  expect(library.languages).toEqual(["DE", "EN"]);
+  expect([...library.stacks.language]).toEqual([0, 1, 0]);
+});

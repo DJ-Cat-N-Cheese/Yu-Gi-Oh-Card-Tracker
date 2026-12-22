@@ -1,20 +1,22 @@
-"""HTTP API of the ledger, sealed products and openings, including the live event stream."""
+"""HTTP API of the ledger, sealed products and openings, including the news for open pages."""
 
-import asyncio
 import json
 import re
+from contextlib import contextmanager
 
 import pytest
 from fastapi.testclient import TestClient
-from nicegui.storage import set_storage_secret
 
 import main
 from src.api import routes_imports, routes_ledger, routes_old_orders, routes_openings, routes_results, routes_sealed, routes_undo
 from src.api.auth import iter_routes
+from src.core import live
 from src.services import auth_middleware
 from src.services.api_key_service import ApiKeyService, FailedAttemptLimiter
 from src.services.ledger import service as ledger_module
-from src.services.sealed import events, openings, products
+from src.services.results_service import ResultsService
+from src.services.sealed import events, openings, prices, products
+from src.web import opening_news
 from tests.ledger_helpers import card, thing, world  # noqa: F401
 
 LEDGER_SCOPE_TABLE = {
@@ -43,25 +45,33 @@ LEDGER_SCOPE_TABLE = {
     ("POST", "/api/v1/operations/{operation_id}/resolve"): "write",
     ("POST", "/api/v1/imports/{import_id}/commit"): "write",
     ("GET", "/api/v1/imports/{import_id}/removals"): "read",
+    ("GET", "/api/v1/imports/{import_id}/open-rows"): "read",
     ("GET", "/api/v1/imports"): "read",
     ("POST", "/api/v1/imports"): "write",
     ("GET", "/api/v1/imports/{import_id}"): "read",
     ("PATCH", "/api/v1/imports/{import_id}"): "write",
     ("DELETE", "/api/v1/imports/{import_id}"): "write",
     ("GET", "/api/v1/imports/{import_id}/rows"): "read",
+    ("GET", "/api/v1/imports/{import_id}/rows/{row_id}"): "read",
     ("PATCH", "/api/v1/imports/{import_id}/rows/{row_id}"): "write",
     ("POST", "/api/v1/imports/{import_id}/rows/batch"): "write",
     ("GET", "/api/v1/imports/{import_id}/rows/{row_id}/printings"): "read",
+    ("GET", "/api/v1/catalog/products"): "read",
     ("GET", "/api/v1/sealed/products"): "read",
     ("POST", "/api/v1/sealed/products"): "write",
     ("GET", "/api/v1/sealed/products/{product_id}"): "read",
     ("PUT", "/api/v1/sealed/products/{product_id}"): "write",
+    ("PATCH", "/api/v1/sealed/products/{product_id}"): "write",
     ("DELETE", "/api/v1/sealed/products/{product_id}"): "write",
+    ("GET", "/api/v1/sealed/products/{product_id}/image"): "read",
+    ("POST", "/api/v1/sealed/products/{product_id}/image"): "write",
+    ("DELETE", "/api/v1/sealed/products/{product_id}/image"): "write",
     ("POST", "/api/v1/sealed/products/{product_id}/stock"): "write",
     ("POST", "/api/v1/sealed/products/{product_id}/unpack"): "write",
     ("GET", "/api/v1/sealed/products/{product_id}/contents-proposal"): "read",
     ("GET", "/api/v1/sealed/old-storages"): "read",
     ("POST", "/api/v1/sealed/old-storages/convert"): "write",
+    ("POST", "/api/v1/sealed/old-storages/keep"): "write",
     ("GET", "/api/v1/openings"): "read",
     ("POST", "/api/v1/openings"): "write",
     ("POST", "/api/v1/openings/suggest"): "write",
@@ -75,7 +85,6 @@ LEDGER_SCOPE_TABLE = {
     ("POST", "/api/v1/openings/cards/move"): "write",
     ("POST", "/api/v1/openings/cards/release"): "write",
     ("PATCH", "/api/v1/openings/cards/{pull_id}"): "write",
-    ("GET", "/api/v1/openings/events"): "read",
     ("GET", "/api/v1/openings/events/latest"): "read",
     ("GET", "/api/v1/openings/{opening_id}"): "read",
     ("PATCH", "/api/v1/openings/{opening_id}"): "write",
@@ -96,7 +105,6 @@ def api(world, tmp_path, monkeypatch):  # noqa: F811
     monkeypatch.setattr(products, "product_service", world.products)
     monkeypatch.setattr(openings, "opening_service", world.openings)
     monkeypatch.setattr(events, "opening_events", events.OpeningEvents(world.ledger))
-    set_storage_secret("test-storage-secret-that-is-at-least-32-characters")
     keys = ApiKeyService(tmp_path / "api_keys.json")
     monkeypatch.setattr(auth_middleware, "api_key_service", keys)
     monkeypatch.setattr(auth_middleware, "api_key_auth_limiter", FailedAttemptLimiter(max_failures=500))
@@ -109,8 +117,11 @@ def api(world, tmp_path, monkeypatch):  # noqa: F811
             headers["Idempotency-Key"] = key
         if body is not None:
             headers["Content-Type"] = "application/json"
-        return client.request(method, f"/api/v1{path}", content=None if body is None else json.dumps(body), headers=headers,
-                              params=params or None)
+        answer = client.request(method, f"/api/v1{path}", content=None if body is None else json.dumps(body), headers=headers,
+                                params=params or None)
+        if key and answer.is_success and "replayed" in answer.json():  # the header says the same, for every route
+            assert answer.headers["Idempotency-Replayed"] == str(answer.json()["replayed"]).lower(), (method, path)
+        return answer
 
     yield send
     client.close()
@@ -151,7 +162,8 @@ def test_a_box_from_purchase_to_settlement(api):
     assert refused.status_code == 422 and refused.json()["detail"]["fields"] == ["packs_per_box", "cards_per_pack"]
     opened = ok(api("POST", "/openings", {"product_id": product_id, "date": "2026-12-05", "packs": 2,
                                           "cards_per_pack": 2}), 201)["opening"]
-    assert opened["packs"] == {"total": 2, "taken_out": 0, "done": 0, "unopened": 2, "current": 1, "cards_per_pack": 2, "started": []}
+    assert opened["packs"] == {"total": 2, "taken_out": 0, "done": 0, "unopened": 2, "current": 1, "cards_per_pack": 2, "started": [],
+                               "closed_worth": {"amount": None, "currency": "EUR", "price_date": None, "confidence": "none", "by_share": False}}
 
     cards = [{"card": dump(card(n)), "source_ref": f"s{n}"} for n in (1, 2, 3)]
     preview = ok(api("POST", "/openings/suggest", {"cards": cards}))["suggestions"]
@@ -168,7 +180,7 @@ def test_a_box_from_purchase_to_settlement(api):
 
     early = api("POST", f"/openings/{opened['id']}/finish", {})
     assert early.status_code == 409 and early.json()["detail"] == {
-        "code": "not_all_recorded", "message": "not recorded yet: 1 card from recorded packs", "packs": 0, "cards": 1, "undecided": 0}
+        "code": "not_all_recorded", "message": "Not recorded yet: 1 card from recorded packs", "packs": 0, "cards": 1, "undecided": 0}
     done = ok(api("POST", f"/openings/{opened['id']}/finish", {"accept_missing_cards": True}))["opening"]
     assert (done["status"], done["cost"]["recorded_cards"], done["cost"]["not_recorded_cards"]) == ("finished", "6.75", "2.25")
     assert ok(api("GET", "/ledger/balance", scope="read"))["difference"] == "0.00"
@@ -247,53 +259,38 @@ def test_transactions_and_errors_over_http(api):
     assert len(ok(api("GET", "/ledger/operations", scope="read"))["operations"]) == 3
 
 
-class FakeRequest:
-    async def is_disconnected(self):
-        return False
-
-
-def parse(chunk):
-    fields = dict(row.split(": ", 1) for row in chunk.strip().split("\n"))
-    return fields["event"], int(fields.get("id", -1)), json.loads(fields["data"])
-
-
-def test_live_events_follow_every_change_and_can_catch_up(api, world):  # noqa: F811
+def test_open_pages_hear_of_every_change_of_an_opening(api, world):  # noqa: F811
     opening = world.running_box(packs=2, cards=2)
-
-    async def follow():
-        stream = routes_openings._stream(FakeRequest(), None)
-        kind, start, _ = parse(await stream.__anext__())
-        assert kind == "hello"
-        # Another device assigns, a third moves the card out again, then somebody undoes that.
-        await asyncio.to_thread(world.assign, card(1), card(2))
-        kind, number, body = parse(await asyncio.wait_for(stream.__anext__(), 5))
-        assert kind == "opening.changed" and number > start
-        assert [p["source_ref"] for p in body["assigned"]] == ["scan-1", "scan-2"]
-        assert body["openings"][0]["packs"]["done"] == 1 and body["assigned"][0]["cost"] == "3.00"
-        await asyncio.to_thread(world.openings.release, ["scan-1"])
-        _, _, body = parse(await asyncio.wait_for(stream.__anext__(), 5))
-        assert [p["source_ref"] for p in body["released"]] == ["scan-1"]
-        await asyncio.to_thread(world.ledger.undo)
-        _, last, body = parse(await asyncio.wait_for(stream.__anext__(), 5))
-        assert body["operation"]["undoes"] and [p["source_ref"] for p in body["assigned"]] == ["scan-1"]
-        await asyncio.to_thread(api, "POST", "/openings/assign",
-                                {"cards": [{"card": dump(card(1, "XYZ")), "source_ref": "odd"}]})
-        kind, number, body = parse(await asyncio.wait_for(stream.__anext__(), 5))
-        assert (kind, number, body["unassigned"][0]["status"]) == ("cards.unassigned", -1, "ordinary")
-        await stream.aclose()
-        assert not events.opening_events._subscriptions
-
-        late = routes_openings._stream(FakeRequest(), start)
-        await late.__anext__()
-        assert [parse(await late.__anext__())[1] for _ in range(3)] == [last - 2, last - 1, last]
-        await late.aclose()
-        ahead = routes_openings._stream(FakeRequest(), last + 100)
-        await ahead.__anext__()
-        assert parse(await ahead.__anext__())[0] == "resync"
-        await ahead.aclose()
-
-    asyncio.run(follow())
-    assert world.view(opening).result.progress.recorded == 2
+    heard = []
+    receiver = lambda topic, kind, data: topic == "openings" and heard.append((kind, data))  # noqa: E731
+    live.connect(receiver)
+    opening_news.start()
+    sent = lambda: opening_news._sender.submit(lambda: None).result()  # noqa: E731  (one thread: all before it are done)
+    try:
+        # Another device assigns, a third moves the card out again, then somebody undoes that. A message shows the
+        # opening at the time of sending, so each one is sent before the next change.
+        world.assign(card(1), card(2))
+        sent()
+        world.openings.release(["scan-1"])
+        sent()
+        world.ledger.undo()
+        api("POST", "/openings/assign", {"cards": [{"card": dump(card(1, "XYZ")), "source_ref": "odd"}]})
+        ok(api("PUT", "/openings/scan-target", {"opening_id": opening}))
+    finally:
+        opening_news.stop()  # sends what is waiting
+        live.disconnect(receiver)
+    assert [kind for kind, _ in heard] == ["opening.changed"] * 3 + ["cards.unassigned", "scan_target.changed"]
+    assigned, released, undone, odd, target = [data for _, data in heard]
+    assert [p["source_ref"] for p in assigned["assigned"]] == ["scan-1", "scan-2"]
+    assert assigned["assigned"][0]["cost"] == "3.00"
+    assert [p["source_ref"] for p in released["released"]] == ["scan-1"]
+    assert undone["operation"]["undoes"] and [p["source_ref"] for p in undone["assigned"]] == ["scan-1"]
+    assert assigned["seq"] < released["seq"] < undone["seq"] and odd["seq"] is None
+    assert odd["unassigned"][0]["status"] == "ordinary" and target["scanning_into"] == opening
+    assert ok(api("GET", "/openings/events/latest", scope="read"))["seq"] == undone["seq"]
+    world.openings.release(["scan-1"])
+    assert len(heard) == 5  # stopped
+    assert world.view(opening).result.progress.recorded == 1
 
 
 def test_contents_proposal_is_only_a_proposal(api, world, monkeypatch):  # noqa: F811
@@ -321,6 +318,21 @@ def test_the_schema_describes_all_answers():
     schema = get_openapi(title="t", version="1", routes=routes)
     names = set(schema["components"]["schemas"])
     assert {"OpeningDetail", "SuggestionOut", "OpeningEventOut", "TransactionOut", "ProductOut"} <= names
+
+
+def test_a_ledger_that_could_not_even_be_locked_says_that_nothing_was_saved(api, world, monkeypatch):  # noqa: F811
+    from src.services.ledger import journal
+
+    @contextmanager
+    def full(_path):
+        raise OSError(28, "No space left on device")
+        yield
+
+    sale = {"type": "buy", "date": "2026-12-01", "lines": [{"item": dump(thing("a")), "quantity": 1, "amount": "1.00"}]}
+    monkeypatch.setattr(journal, "process_lock", full)
+    refused = api("POST", "/ledger/transactions", sale)
+    assert refused.status_code == 503 and refused.headers["X-OpenYuGi-Nothing-Saved"] == "true"
+    monkeypatch.undo()
 
 
 def test_a_damaged_ledger_answers_clearly_and_can_be_repaired_over_http(api, world):  # noqa: F811
@@ -454,3 +466,59 @@ def test_a_restore_preview_counts_the_ledger(world):
 
     world.product()
     assert entity_counts({"ledger/journal.jsonl": world.path})["ledger_operations"] == 1
+
+
+def test_a_product_changed_elsewhere_is_not_overwritten(api):
+    start = {"name": "Test Box", "type": "booster_box", "set_codes": ["TDE"], "packs_per_box": 24}
+    made = ok(api("POST", "/sealed/products", start), 201)["product"]
+    url = f"/sealed/products/{made['product']['id']}"
+    seen = made["revision"]
+    theirs = ok(api("PUT", f"{url}?revision={seen}", {**start, "packs_per_box": 36}))["product"]
+    assert theirs["revision"] != seen and ok(api("GET", url, scope="read"))["revision"] == theirs["revision"]
+    refused = api("PUT", f"{url}?revision={seen}", {**start, "note": "mine"}, key="mine")
+    body = refused.json()
+    assert refused.status_code == 409 and body["code"] == "revision_changed"
+    assert (body["current"]["revision"], body["current"]["product"]["packs_per_box"]) == (theirs["revision"], 36)
+    assert (body["current"]["seen"]["revision"], body["current"]["seen"]["product"]["packs_per_box"]) == (seen, 24)
+    assert ok(api("GET", url, scope="read"))["product"]["note"] == ""
+    # The same change on two devices is no conflict, and a repeat after a lost answer gets the first one.
+    assert ok(api("PUT", f"{url}?revision={seen}", {**start, "packs_per_box": 36}))["operation_id"] is None
+    saved = ok(api("PUT", f"{url}?revision={theirs['revision']}", {**start, "note": "mine"}, key="mine2"))
+    again = ok(api("PUT", f"{url}?revision={theirs['revision']}", {**start, "note": "mine"}, key="mine2"))
+    assert again["replayed"] and again["operation_id"] == saved["operation_id"]
+    # Unknown revision: refused too, and it says that it does not know what was seen.
+    assert api("PUT", f"{url}?revision=other", start).json()["current"]["seen"] is None
+    # Without a revision as before.
+    assert ok(api("PUT", url, {**start, "note": "old client"}))["product"]["product"]["note"] == "old client"
+
+
+def test_closed_packs_that_are_kept_keep_their_value(api, world):  # noqa: F811
+    product = {"name": "Test Box", "type": "booster_box", "set_codes": ["TDE"], "packs_per_box": 4, "cards_per_pack": 1}
+    product_id = ok(api("POST", "/sealed/products", product), 201)["product"]["product"]["id"]
+    prices.price_adapter.cents[product_id] = 9600
+    ok(api("POST", f"/sealed/products/{product_id}/stock", {"quantity": 1, "date": "2026-12-01", "total": "8.00"}), 201)
+    opening = ok(api("POST", "/openings", {"product_id": product_id}), 201)["opening"]
+    assert opening["packs"]["closed_worth"]["amount"] == "96.00" and opening["packs"]["closed_worth"]["by_share"]
+    ok(api("POST", f"/openings/{opening['id']}/finish", {"packs": {"kept": 3, "sold": 1}, "sold_for": "20"}))
+
+    def pack():
+        return next(row for row in ok(api("GET", "/sealed/products", scope="read"))["products"] if row["product"]["type"] == "booster_pack")
+
+    assert (pack()["price"]["amount"], pack()["price"]["confidence"]) == ("24.00", "low"), pack()
+    assert ResultsService(world.ledger, world.store).results().totals.money["held_value"] == 7200
+    prices.price_adapter.cents[pack()["product"]["id"]] = 3000  # a price of its own counts first
+    assert pack()["price"]["amount"] == "30.00"
+
+
+def test_finishing_with_a_number_for_each_reason(api):
+    product = {"name": "Test Box", "type": "booster_box", "set_codes": ["TDE"], "packs_per_box": 4, "cards_per_pack": 1}
+    product_id = ok(api("POST", "/sealed/products", product), 201)["product"]["product"]["id"]
+    ok(api("POST", f"/sealed/products/{product_id}/stock", {"quantity": 1, "date": "2026-12-01", "total": "8.00"}), 201)
+    opening = ok(api("POST", "/openings", {"product_id": product_id}), 201)["opening"]
+    worth = opening["packs"]["closed_worth"]
+    assert worth["amount"] is None and worth["by_share"] is False
+    url = f"/openings/{opening['id']}/finish"
+    assert api("POST", url, {"packs": {"kept": 3}}).status_code == 409
+    assert api("POST", url, {"packs": {"kept": 4}, "packs_left": "sold"}).status_code == 422
+    done = ok(api("POST", url, {"packs": {"kept": 1, "sold": 1, "given_away": 1, "lost": 1}, "sold_for": "5"}))["opening"]
+    assert (done["status"], done["packs"]["taken_out"], done["packs"]["closed_worth"]) == ("finished", 4, None)

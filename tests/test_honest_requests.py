@@ -7,8 +7,8 @@ from pathlib import Path
 from types import SimpleNamespace
 
 import pytest
+import requests
 
-from src.services import banlist_service as bans
 from src.services import deck_import_service as decks
 from src.services import sources
 from src.services.pricing_service import PricingService
@@ -80,44 +80,6 @@ def test_a_refused_price_page_is_asked_once(monkeypatch, tmp_path, status):
     assert len(session.seen) == 1 and list(session.seen[0]) == ["User-Agent"]
 
 
-def test_refused_ban_lists_are_reported_and_not_asked_again(monkeypatch, tmp_path):
-    calls = []
-
-    def get(url, headers=None, timeout=None):
-        calls.append(url)
-        assert headers["User-Agent"].startswith("OpenYuGi/") and timeout
-        if "yugioh-card.com" in url:
-            return SimpleNamespace(status_code=403, headers={}, text="")
-        key = "ban_" + url.split("=")[-1]
-        return SimpleNamespace(status_code=200, headers={}, json=lambda: {"data": [{"id": 1, "banlist_info": {key: "Banned"}}]})
-
-    monkeypatch.setattr(bans, "requests", SimpleNamespace(get=get, head=get))
-    monkeypatch.setattr(bans, "BANLIST_DIR", str(tmp_path / "bans"))
-    service = bans.BanlistService()
-    for _ in range(2):
-        asyncio.run(service.fetch_default_banlists())
-        assert len(service.problems) == 1 and "yugioh-card.com refused" in service.problems[0]
-    assert sum("yugioh-card.com" in u for u in calls) == 1
-    assert len(list((tmp_path / "bans").iterdir())) == 3  # the other lists were saved
-
-
-def test_konami_is_not_asked_while_it_is_switched_off(monkeypatch, tmp_path):
-    calls = []
-
-    def get(url, headers=None, timeout=None):
-        calls.append(url)
-        key = "ban_" + url.split("=")[-1]
-        return SimpleNamespace(status_code=200, headers={}, text="", json=lambda: {"data": [{"id": 1, "banlist_info": {key: "Banned"}}]})
-
-    monkeypatch.setattr(bans, "requests", SimpleNamespace(get=get, head=get))
-    monkeypatch.setattr(bans, "BANLIST_DIR", str(tmp_path / "bans"))
-    monkeypatch.setattr(bans, "source_enabled", lambda source: source != "konami")
-    service = bans.BanlistService()
-    asyncio.run(service.fetch_default_banlists())
-    assert calls and not any("yugioh-card.com" in u for u in calls)
-    assert len(service.problems) == 1 and "switched off" in service.problems[0]
-
-
 def test_an_old_refusal_is_forgotten(monkeypatch):
     until = sources.remember_refusal("https://shop.example/a", 403)
     assert sources.refused_until("https://shop.example/b") == until
@@ -158,9 +120,9 @@ def test_every_request_to_a_source_has_one_name_and_one_spacing(monkeypatch, rea
 def test_a_source_that_refuses_is_left_alone_by_every_part_of_the_app(monkeypatch):
     seen = _answers(monkeypatch, 403)
     assert sources.fetch("https://yugipedia.com/api.php").status_code == 403
-    with pytest.raises(sources.SourceError, match="waiting until"):
+    with pytest.raises(sources.SourceError, match="waiting after"):
         sources.fetch("https://yugipedia.com/api.php")
-    with pytest.raises(sources.SourceError, match="waiting until"):
+    with pytest.raises(sources.SourceError, match="waiting after"):
         asyncio.run(sources.SourceClient().get("https://yugipedia.com/api.php"))
     assert len(seen) == 1
 
@@ -172,7 +134,13 @@ def test_having_been_offline_does_not_stop_a_person_from_trying_again(monkeypatc
 
 
 def test_no_other_module_asks_a_source_directly():
-    allowed = {"sources.py", "banlist_service.py"}  # the ban lists use the same name and leave a refusal alone
     for path in (REPO / "src" / "services").glob("*.py"):
-        if path.name not in allowed:
+        if path.name != "sources.py":
             assert not re.search(r"requests\.(get|post|head|Session)\b", re.sub(r"#.*", "", path.read_text())), path.name
+
+
+@pytest.mark.parametrize("error,said", [
+    (requests.ConnectionError("HTTPSConnectionPool(host='a')"), "No answer"), (TimeoutError(), "No answer"),
+    (OSError(28, "No space left on device"), "No space left on device"), (KeyError(), "KeyError"), (ValueError("only 3 entries"), "only 3 entries")])
+def test_a_failure_is_said_without_the_words_of_the_program(error, said):
+    assert sources.reason(error) == said

@@ -1,5 +1,6 @@
 import os
 import shutil
+import socket
 import sys
 import tempfile
 
@@ -16,6 +17,21 @@ def pytest_configure(config):
     config._openyugi_isolated_cwd = tempfile.mkdtemp(prefix="openyugi-pytest-")
     os.chdir(config._openyugi_isolated_cwd)
     os.environ["OPENYUGI_AUTO_UPDATES"] = "off"  # a test that starts the app must not fetch anything
+    if os.environ.get("OPENYUGI_READ_WITH_DOCTR") != "1":       # that test alone downloads docTR's models
+        _stay_at_home()
+
+
+def _stay_at_home():
+    """No test reaches the internet. One that forgot its stand-in downloaded the whole card database, and later tests found it."""
+    look_up = socket.getaddrinfo
+
+    def only_here(host, *args, **kwargs):
+        name = host.decode() if isinstance(host, bytes) else host
+        if name and name != "localhost" and not name.replace(".", "").isdigit() and ":" not in name:
+            raise socket.gaierror(f"A test asked for {name}. Tests have no internet: give it a stand-in.")
+        return look_up(host, *args, **kwargs)
+
+    socket.getaddrinfo = only_here
 
 
 def pytest_unconfigure(config):
@@ -29,6 +45,14 @@ def pytest_unconfigure(config):
         shutil.rmtree(isolated_cwd, ignore_errors=True)
 
 
+@pytest.fixture(autouse=True, scope="module")
+def no_choices_of_another_file(request):
+    """The collection that the tests of one file opened must not decide where the cards of the next file go."""
+    choices = os.path.join(request.config._openyugi_isolated_cwd, "data", "preferences.json")
+    if os.path.exists(choices):
+        os.remove(choices)
+
+
 @pytest.fixture(autouse=True)
 def no_waiting_between_requests(monkeypatch, request):
     """Requests to a source are spaced; tests replace the request and need not wait."""
@@ -39,20 +63,3 @@ def no_waiting_between_requests(monkeypatch, request):
 @pytest.fixture
 def real_spacing():
     """The spacing of requests as in the app."""
-
-
-@pytest.fixture
-def review_ui(monkeypatch):
-    """Render real review widgets despite other tests replacing NiceGUI during collection."""
-    from types import ModuleType
-
-    for name in ("nicegui", "nicegui.ui", "nicegui.run", "nicegui.events"):
-        if name in sys.modules and not isinstance(sys.modules[name], ModuleType):
-            monkeypatch.delitem(sys.modules, name)
-
-    from nicegui import run, ui
-    from src.ui.components import uncertainty_review
-
-    monkeypatch.setattr(uncertainty_review, "ui", ui)
-    monkeypatch.setattr(uncertainty_review, "run", run)
-    return ui

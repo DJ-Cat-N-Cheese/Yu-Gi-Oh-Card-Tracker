@@ -1,0 +1,164 @@
+/*
+ * The frame around every page, in three forms:
+ *   1100 px and wider   menu of 212 px with sub-pages
+ *   up to 1099 px       rail of 72 px, sub-pages as tabs above the page
+ *   phone, upright      five places at the bottom, the rest under More
+ * A phone lying down gets the rail. The keyboard makes a phone low as well, but never wide and low at once
+ * below 560 px, so the frame does not change while someone types.
+ */
+.shell { display: grid; grid-template-columns: var(--side) minmax(0, 1fr); min-height: 100dvh; }
+.main { min-width: 0; }
+.page {
+  display: grid; grid-template-columns: minmax(0, 1fr); align-content: start; gap: 24px;
+  padding: 24px max(var(--page-x), env(safe-area-inset-right)) 44px var(--page-x);
+}
+.page-head { display: flex; flex-wrap: wrap; align-items: end; gap: var(--s3) var(--s5); }
+.page-head > div:first-child { flex: 1 1 240px; min-width: 0; display: grid; gap: 6px; }
+
+/* From edge to edge and up to the bar. */
+.page-band { position: relative; margin: -24px calc(-1 * max(var(--page-x), env(safe-area-inset-right))) 0 calc(-1 * var(--page-x)); padding: 0 max(var(--page-x), env(safe-area-inset-right)) 0 var(--page-x); overflow: hidden; }
+.page--old { opacity: .6; transition: opacity 120ms linear 150ms; }
+.page--beside { grid-template-columns: minmax(0, 330px) minmax(0, 1fr); gap: 24px 44px; }
+.page-beside, .page-main { display: grid; grid-template-columns: minmax(0, 1fr); align-content: start; gap: 24px; min-width: 0; }
+@media (max-width: 1099px) { .page--beside { grid-template-columns: minmax(0, 260px) minmax(0, 1fr); gap: 24px 28px; } }
+@media (max-width: 699px) {
+  .page--beside { grid-template-columns: minmax(0, 1fr); }
+  .page--bare { gap: 14px; padding-top: 14px; }
+  .page--bare > .page-head { display: contents; }
+  .page--bare > .page-head > div:first-child { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
+}
+
+.skip { position: fixed; left: 12px; top: -60px; z-index: var(--z-toast); }
+.skip:focus { top: 12px; }
+
+.side {
+  position: sticky; top: 0; height: 100dvh; overflow: auto; display: flex; flex-direction: column; gap: 2px;
+  padding: 22px 12px 18px max(12px, env(safe-area-inset-left)); background: var(--bar); border-right: 1px solid var(--line);
+}
+.brand { display: block; padding: 0 10px; margin-bottom: 20px; border-radius: var(--r); }
+.brand img { display: block; width: 100%; max-width: 168px; }
+.brand .brand-mark { display: none; }
+.side-end { margin-top: auto; padding-top: var(--s4); display: grid; gap: 2px; }
+
+.nav {
+  display: flex; align-items: center; gap: 11px; width: 100%; min-height: var(--h-nav); padding: 0 10px; flex: none;
+  border: 0; border-radius: var(--r); background: none; color: var(--mute);
+  font-weight: 550; font-size: var(--t-ui); text-align: left; text-decoration: none; cursor: pointer;
+}
+.nav.on { color: var(--ink); }
+.nav.on .icon { color: var(--act); }
+.nav[aria-current="page"] { background: var(--tint); color: var(--act); font-weight: 600; }
+@media (hover: hover) { .nav:not([aria-current="page"]):hover { background: var(--up); color: var(--ink); } }
+.subnav { display: grid; gap: 1px; margin: 0 0 6px 20px; padding-left: 10px; border-left: 1px solid var(--line2); }
+.subnav .nav { min-height: var(--h-s); }
+
+.top {
+  position: sticky; top: 0; z-index: var(--z-bar); display: flex; align-items: center; gap: var(--s3);
+  height: var(--header); padding: 0 max(var(--page-x), env(safe-area-inset-right)) 0 var(--page-x);
+  background: var(--bg); border-bottom: 1px solid var(--line);
+}
+.top-title, .top-back { display: none; }
+.top .quick { flex: 0 1 460px; min-height: var(--h); color: var(--mute); font-size: var(--t-ui); text-align: left; cursor: pointer; }
+.top .quick span { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.top .btn--icon { display: none; }
+@media (hover: hover) { .top .quick:hover { border-color: var(--soft); color: var(--soft); } }
+.chooser { margin-left: auto; min-width: 0; }
+.chooser .btn { max-width: 260px; border-radius: var(--r-full); }
+.chooser-name { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.subtabs { display: none; }
+.tabbar { display: none; }
+
+@media (max-width: 1099px) {
+  .shell { grid-template-columns: calc(var(--rail) + env(safe-area-inset-left)) minmax(0, 1fr); }
+  .side { padding: 18px 8px 18px calc(8px + env(safe-area-inset-left)); }
+  .brand { padding: 0; margin-bottom: 14px; }
+  .brand img { display: none; }
+  .brand .brand-mark { display: block; width: 40px; margin: auto; }
+  .subnav { display: none; }
+  .nav { flex-direction: column; justify-content: center; gap: 3px; min-height: 54px; padding: 0; font-size: var(--t-micro); text-align: center; }
+  .nav.on { background: var(--tint); color: var(--act); }
+  .subtabs {
+    display: flex; gap: 22px; overflow-x: auto; scrollbar-width: none;
+    margin-top: 6px; padding: 0 var(--page-x); border-bottom: 1px solid var(--line2);
+  }
+  .subtabs a {
+    flex: none; display: inline-flex; align-items: center; min-height: var(--h); margin-bottom: -1px;
+    border-bottom: 2px solid transparent; color: var(--mute); font-weight: 600; font-size: var(--t-ui); text-decoration: none;
+  }
+  .subtabs a:focus-visible { outline-offset: -2px; }
+  .subtabs [aria-current] { color: var(--ink); border-color: var(--act); }
+}
+
+@media (max-width: 559px), (max-width: 699px) and (min-height: 500px) {
+  .shell { display: block; padding-bottom: calc(var(--tabbar) + env(safe-area-inset-bottom)); }
+  /* A message that stays until it is closed: the last buttons of the page can still be scrolled out from under it. */
+  body:has(.toast--bad) .shell { padding-bottom: calc(var(--tabbar) + 120px + env(safe-area-inset-bottom)); }
+  .side { display: none; }
+  .top {
+    gap: 4px; height: calc(56px + env(safe-area-inset-top)); padding: env(safe-area-inset-top) var(--page-x) 0; border: 0;
+  }
+  .top .quick { display: none; }
+  .top .btn--icon { display: inline-flex; }
+  .chooser:not(.chooser--phone) { display: none; }
+  .chooser { flex: 0 1 auto; max-width: 45%; margin: 0 -6px 0 0; }
+  .chooser .btn { max-width: 100%; padding: 0 12px; }
+  .top-title { display: block; flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: var(--t-bar); font-weight: 700; color: var(--ink); }
+  .top-logo { display: block; width: 150px; }
+  .page { padding-top: 10px; gap: 20px; }
+  .page-band { margin-top: -10px; }
+  .subtabs { margin-top: 0; }
+  .subtabs--deep { display: none; }
+  .top-back { display: block; margin-left: -12px; }
+  /* The bar has the title. The heading stays for screen readers and takes no room. */
+  .page:not(.page--beside) h1 { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
+  .page:not(.page--beside) .page-title, .page:not(.page--beside) .page-head--bare { position: absolute; }
+  .tabbar {
+    position: fixed; inset: auto 0 0; z-index: var(--z-bar); display: grid; grid-template-columns: repeat(5, minmax(0, 1fr));
+    height: calc(var(--tabbar) + env(safe-area-inset-bottom)); padding: 8px 6px calc(18px + env(safe-area-inset-bottom));
+    background: var(--bar); border-top: 1px solid var(--line);
+  }
+  .tabbar a {
+    display: grid; justify-items: center; align-content: center; gap: 3px; border-radius: 10px;
+    color: var(--mute); font-size: var(--t-tiny); font-weight: 600; text-decoration: none;
+  }
+  .tabbar [aria-current] { color: var(--act); }
+  .tabbar .scan { width: 54px; height: 54px; margin: -14px auto 0; border-radius: 50%; background: var(--act); color: var(--on); box-shadow: 0 0 0 5px var(--bg); }
+}
+
+/* "Connection lost, trying again": over the page, so nothing moves when it comes and goes. */
+.connection {
+  position: fixed; z-index: var(--z-toast); left: 50%; bottom: calc(20px + env(safe-area-inset-bottom)); transform: translateX(-50%);
+  display: flex; align-items: center; gap: 10px; width: max-content; max-width: calc(100vw - 32px); padding: 10px 16px;
+  border-radius: var(--r-full); background: var(--ink); color: var(--on-ink);
+  font-size: var(--t-ui); font-weight: 600; box-shadow: var(--shadow-pop);
+}
+.connection:empty { display: none; }
+@media (max-width: 559px), (max-width: 699px) and (min-height: 500px) {
+  .connection { bottom: calc(var(--tabbar) + 14px + env(safe-area-inset-bottom)); }
+}
+/* Like the messages: over no field or button of a window. */
+body:has(.dialog) .connection { top: calc(16px + env(safe-area-inset-top)); bottom: auto; }
+body:has(.dialog):has(.connection > *) .msgs { top: calc(68px + env(safe-area-inset-top)); }
+
+/* The picture of a tile grows into the page of its card, and back; see ui/grow.ts. The rest fades. */
+.grown { view-transition-name: card; }
+::view-transition-group(card) { animation-duration: var(--d-sheet); animation-timing-function: var(--e-out); }
+::view-transition-old(root), ::view-transition-new(root) { animation-duration: var(--d-pop); }
+@media (prefers-reduced-motion: reduce) {
+  ::view-transition-group(*), ::view-transition-old(*), ::view-transition-new(*) { animation: none !important; }
+}
+
+/* Pages outside the frame */
+.alone { display: grid; align-content: center; justify-content: center; min-height: 100dvh; padding: var(--s6) var(--page-x); }
+@media (forced-colors: active) {
+  .nav[aria-current="page"], .nav.on { forced-color-adjust: none; background: Highlight; color: HighlightText; }
+  .connection { border: 1px solid ButtonText; }
+}
+/* Below a page, and at the lower edge of the screen while its end is not in view. */
+.shell-notes { position: sticky; bottom: 0; z-index: calc(var(--z-sticky) - 1); max-height: 45dvh; overflow-y: auto; }
+.shell-note { padding: 12px max(var(--page-x), env(safe-area-inset-right)) 12px var(--page-x); background: var(--bg); }
+@media (max-width: 559px), (max-width: 699px) and (min-height: 500px) {
+  .shell-notes { bottom: calc(var(--tabbar) + env(safe-area-inset-bottom)); }
+}
+.no-sign-in { position: fixed; z-index: var(--z-toast); inset: auto var(--s3) calc(var(--s3) + env(safe-area-inset-bottom)); display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: var(--s3); padding: var(--s3); border-radius: var(--r); background: var(--bar); color: var(--ink); }
+.alone-mark { width: 64px; justify-self: start; }

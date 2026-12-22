@@ -1,0 +1,4 @@
+.rate { display: grid; grid-template-columns: minmax(0, 1fr); gap: 8px; align-content: start; min-width: 0; }
+.rate .btn { justify-self: start; }
+.rate-doubt { display: flex; gap: 6px; align-items: start; }
+.rate-doubt .icon { color: var(--warn); flex: none; }

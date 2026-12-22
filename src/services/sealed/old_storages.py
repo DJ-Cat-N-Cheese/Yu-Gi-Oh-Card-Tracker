@@ -26,6 +26,7 @@ class OldStorage(BaseModel):
     storage: str
     description: str = ""
     cards: int = Field(description="Cards that lie in it. If there are any, the storage stays, as a box")
+    image_path: Optional[str] = Field(None, description="Its photo, which comes along to the product")
     proposal: ProductInput = Field(description="Made from name and set; to be checked by the owner")
     product_id: Optional[str] = Field(None, description="A product with this name and type that exists already")
 
@@ -76,9 +77,37 @@ def find() -> List[OldStorage]:
             if storage.type == OLD_TYPE:
                 proposal = _proposal(storage)
                 out.append(OldStorage(collection=filename, storage=storage.name, description=storage.description or "",
-                                      cards=_cards_in(collection, storage.name), proposal=proposal,
+                                      cards=_cards_in(collection, storage.name), image_path=storage.image_path or None, proposal=proposal,
                                       product_id=known.get((proposal.name.lower(), proposal.type))))
     return out
+
+
+class Kept(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    collection: CollectionFile = Field(min_length=1, max_length=200)
+    storage: str = Field(min_length=1, max_length=300)
+
+
+def _named(collection: Collection, filename: str, name: str) -> StorageDefinition:
+    named = [s for s in collection.storage_definitions if s.name == name]
+    if not named:
+        raise NotFoundError(f"storage {name} not found")
+    if len(named) > 1:
+        raise ConflictError(f"{filename} has {len(named)} storages called {name}; rename them first")
+    if named[0].type != OLD_TYPE:
+        raise ConflictError(f"{name} is no storage of the type \"{OLD_TYPE}\" any more")
+    return named[0]
+
+
+def keep(data: Kept, *, request_id: Optional[str] = None) -> Outcome:
+    """It is a storage and nothing else: a box from now on, so nobody is asked about it again."""
+    def prepare(collection: Collection) -> Parts:
+        _named(collection, data.collection, data.storage).type = "Box"
+        return Parts(summary=f"{data.storage} stays a storage")
+
+    done = combined.operations.run("keep storage", prepare, collection=data.collection, request_id=request_id, payload=data, uses_ledger=False)
+    return Outcome(done.result, done.operation_id, done.replayed)
 
 
 def convert(data: Conversion, *, request_id: Optional[str] = None) -> Outcome:
@@ -87,35 +116,34 @@ def convert(data: Conversion, *, request_id: Optional[str] = None) -> Outcome:
     ledger = combined.operations.ledger
 
     def prepare(collection: Collection) -> Parts:
-        named = [s for s in collection.storage_definitions if s.name == data.storage]
-        if not named:
-            raise NotFoundError(f"storage {data.storage} not found")
-        if len(named) > 1:
-            raise ConflictError(f"{data.collection} has {len(named)} storages called {data.storage}; rename them first")
-        storage = named[0]
-        if storage.type != OLD_TYPE:
-            raise ConflictError(f"{data.storage} is no storage of the type \"{OLD_TYPE}\" any more")
+        storage = _named(collection, data.collection, data.storage)
         cards, warnings = _cards_in(collection, storage.name), []
         if cards:
             storage.type = "Box"
             warnings.append(f"{storage.name} stays as a box, because {cards} {'card lies' if cards == 1 else 'cards lie'} in it.")
         else:
             collection.storage_definitions.remove(storage)
-        name = data.new_product.name if data.new_product else products.get(data.product_id or "").name
+        photo = storage.image_path or None
+        existing = None if data.new_product else products.get(data.product_id or "")
+        if photo and existing and existing.picture not in (None, photo):
+            warnings.append(f"{existing.name} keeps the picture it has; the photo of {storage.name} is not shown there.")
+        name = data.new_product.name if data.new_product else existing.name
 
         def change(draft: Draft) -> Dict[str, Any]:
             if data.new_product is not None:
                 product = products.complete(data.new_product)
                 products._check(draft, product)
-                draft.put("product", product.id, product)
             else:
                 product = draft.get("product", data.product_id or "", SealedProduct)
+            if photo and product.picture is None:
+                product = product.model_copy(update={"picture": photo})
+            draft.put("product", product.id, product)
             tx = draft.put_transaction(ledger.prepare(draft, TransactionInput(
                 note=(storage.description or "")[:5000],
                 type="adjust" if data.total is None else "buy", date=data.date or date_type.today().isoformat(), currency=data.currency,
                 fx_rate=data.fx_rate, lines=[LineInput(item=product.item(check_language(data.language)), quantity=data.quantity,
                                                        amount=data.total, reason="opening_balance" if data.total is None else None)])))
-            return {"product_id": product.id, "transaction_id": tx.id}
+            return {"product_id": product.id, "transaction_id": tx.id, **({"storage_picture": photo} if photo else {})}
 
         summary = f"{storage.name} is now {data.quantity} x {name}, sealed"
         return Parts({"warnings": warnings} if warnings else {}, summary, lambda key: ledger.run(

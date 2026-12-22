@@ -2,8 +2,6 @@
 
 from __future__ import annotations
 
-import logging
-import os
 from datetime import date
 from typing import Callable, Dict, List, Literal, Optional
 
@@ -11,7 +9,7 @@ from fastapi import Query
 from pydantic import BaseModel, ConfigDict, Field
 
 from src.api.common import ADMIN
-from src.api.ledger_common import IdempotencyKey, _error, answer, call, change_fields, ledger_router
+from src.api.ledger_common import NAMES, IdempotencyKey, _error, answer, call, change_fields, ledger_router
 from src.api.ledger_views import (
     BalanceOut, LedgerStatus, LotList, LotOut, OperationList, OperationOut, RemovedOut, RepairLineOut, RepairOut,
     TransactionChange, TransactionList, TransactionOut, UndoOut, eur,
@@ -22,10 +20,8 @@ from src.services.ledger import repair
 from src.services.ledger import service as ledger
 from src.services.ledger.service import Outcome, TransactionInput
 from src.services.sales import ApplyTo
-from src.services.sealed.items import complete
-from src.services.ygo_api import ygo_service
+from src.services.sealed.items import complete, named_text
 
-logger = logging.getLogger(__name__)
 router = ledger_router("ledger")
 TransactionKind = Literal["buy", "sell", "open", "expense", "adjust"]
 
@@ -34,7 +30,7 @@ def _view(transaction_id: str) -> Callable[[ledger.LedgerService], TransactionOu
     return lambda service: TransactionOut.of(service.get(transaction_id), service.book().lots)
 
 
-@router.get("/ledger/transactions", response_model=TransactionList)
+@router.get("/ledger/transactions", response_model=TransactionList, dependencies=NAMES)
 async def list_transactions(type: Optional[TransactionKind] = None, since: Optional[date] = None,
                             until: Optional[date] = None, q: Optional[str] = None,
                             limit: int = Query(200, ge=1, le=5000), offset: int = Query(0, ge=0)) -> TransactionList:
@@ -53,18 +49,9 @@ class RecordInput(TransactionInput):
                                                           "operation with one undo")
 
 
-async def _load_cards(data: TransactionInput) -> None:
-    """The card database completes items that name only their ids. Without it they are taken as they are."""
-    if any(line.item and line.item.kind == "card" for line in data.lines) and not ygo_service.get_card_index() \
-            and os.path.exists(ygo_service._get_db_file()):
-        try:
-            await ygo_service.load_card_database()
-        except Exception as exc:
-            logger.warning("Ledger: the card database cannot be loaded: %s", exc)
-
-
-@router.post("/ledger/transactions", response_model=TransactionChange, status_code=201)
+@router.post("/ledger/transactions", response_model=TransactionChange, status_code=201, dependencies=NAMES)
 async def record_transaction(data: RecordInput, allow_duplicate: bool = False,
+                             revision: Optional[int] = Query(None, description="The revision of the purchase that `sources` name, as it was shown; 409 if it was changed since"),
                              key: Optional[str] = IdempotencyKey) -> TransactionChange:
     """Record a purchase, sale, expense or adjustment. Openings start at ``POST /openings``.
 
@@ -72,12 +59,11 @@ async def record_transaction(data: RecordInput, allow_duplicate: bool = False,
     409 if the platform's order number is already recorded, or if copies would not add up.
     """
     entry = TransactionInput(**{name: getattr(data, name) for name in TransactionInput.model_fields})
-    await _load_cards(entry)
-    outcome = await guarded(sales.sale_service.record, entry, data.apply_to, request_id=key, allow_duplicate=allow_duplicate, complete=complete)
+    outcome = await guarded(sales.sale_service.record, entry, data.apply_to, request_id=key, allow_duplicate=allow_duplicate, revision=revision, complete=complete)
     return TransactionChange(**change_fields(outcome), transaction=await answer(outcome, _view(outcome.result["id"])))
 
 
-@router.get("/ledger/transactions/{transaction_id}", response_model=TransactionOut)
+@router.get("/ledger/transactions/{transaction_id}", response_model=TransactionOut, dependencies=NAMES)
 async def get_transaction(transaction_id: str) -> TransactionOut:
     return await call(_view(transaction_id), ledger.ledger_service)
 
@@ -87,11 +73,10 @@ async def _with_collection_note(outcome: Outcome, transaction_id: str) -> dict:
     return {**fields, "warnings": fields["warnings"] + await call(sales.sale_service.left_behind, transaction_id)}
 
 
-@router.put("/ledger/transactions/{transaction_id}", response_model=TransactionChange)
+@router.put("/ledger/transactions/{transaction_id}", response_model=TransactionChange, dependencies=NAMES)
 async def correct_transaction(transaction_id: str, data: TransactionInput, revision: Optional[int] = None,
                               allow_duplicate: bool = False, key: Optional[str] = IdempotencyKey) -> TransactionChange:
     """Replace a transaction. Send each kept line with its ``id``, and ``revision`` to notice changes made elsewhere."""
-    await _load_cards(data)
     outcome = await call(ledger.ledger_service.update, transaction_id, data, revision=revision, request_id=key,
                          allow_duplicate=allow_duplicate, complete=complete)
     fields = await _with_collection_note(outcome, transaction_id)
@@ -110,7 +95,7 @@ class ReceiveInput(BaseModel):
     lines: Optional[Dict[str, int]] = Field(None, description="Line id -> copies that arrived; default: everything")
 
 
-@router.post("/ledger/transactions/{transaction_id}/receive", response_model=TransactionChange)
+@router.post("/ledger/transactions/{transaction_id}/receive", response_model=TransactionChange, dependencies=NAMES)
 async def receive_order(transaction_id: str, data: ReceiveInput,
                         key: Optional[str] = IdempotencyKey) -> TransactionChange:
     """Confirm that ordered copies arrived. Copies that never come are an ``adjust`` (``missing``, ``not_sent``)."""
@@ -118,7 +103,7 @@ async def receive_order(transaction_id: str, data: ReceiveInput,
     return TransactionChange(**change_fields(outcome), transaction=await answer(outcome, _view(transaction_id)))
 
 
-@router.get("/ledger/lots", response_model=LotList)
+@router.get("/ledger/lots", response_model=LotList, dependencies=NAMES)
 async def list_lots(kind: Optional[str] = None, key: Optional[str] = None, only_open: bool = True) -> LotList:
     """Copies from one purchase or opening at one cost, oldest first."""
     lots = await call(ledger.ledger_service.lots, kind=kind, key=key, only_open=only_open)
@@ -210,11 +195,11 @@ async def balance() -> BalanceOut:
                       not_spread_unknown=sum(1 for value in book.not_spread.values() if value is None))
 
 
-@router.get("/ledger/operations", response_model=OperationList)
+@router.get("/ledger/operations", response_model=OperationList, dependencies=NAMES)
 async def list_operations(limit: int = Query(50, ge=1, le=500)) -> OperationList:
     """What was changed, newest first; each can be undone while nothing later builds on it."""
     rows: List[dict] = await call(ledger.ledger_service.operations, limit)
-    return OperationList(operations=[OperationOut(**row) for row in rows])
+    return OperationList(operations=[OperationOut(**{**row, "summary": named_text(row["summary"])}) for row in rows])
 
 
 class UndoInput(BaseModel):
@@ -222,7 +207,7 @@ class UndoInput(BaseModel):
     operation_id: Optional[str] = None
 
 
-@router.post("/ledger/undo", response_model=UndoOut)
+@router.post("/ledger/undo", response_model=UndoOut, dependencies=NAMES)
 async def undo(data: UndoInput, key: Optional[str] = IdempotencyKey) -> UndoOut:
     """Undo one operation, or the latest one. If it also changed the collection, that is undone with it."""
     done = await guarded(undo_entry, data.operation_id, key)

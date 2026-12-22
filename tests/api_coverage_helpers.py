@@ -13,9 +13,11 @@ from fastapi.testclient import TestClient
 
 from src.api import common, routes
 from src.api.auth import Principal, get_principal
+from src.api.errors import _changed_meanwhile
 from src.core.audit import audit
 from src.core.models import ApiCard, ApiCardImage, ApiCardSet
 from src.core.persistence import PersistenceManager
+from src.core.seen import ChangedMeanwhile
 
 
 def make_card(card_id: int, name: str, *, set_code: str = "LOB-001", rarity: str = "Ultra Rare",
@@ -68,6 +70,7 @@ def env(tmp_path, monkeypatch):
 def client(env) -> Any:
     app = FastAPI()
     app.include_router(routes.router)
+    app.add_exception_handler(ChangedMeanwhile, _changed_meanwhile)
     app.dependency_overrides[get_principal] = lambda: Principal(kind="user", name="admin", scope="admin")
     with TestClient(app) as test_client:
         yield test_client

@@ -46,7 +46,7 @@ class ValueJob:
 
     def signature(self) -> str:
         service = self.catalog()
-        return self.book.signature([self.book._stamp(p) for p in (service._get_db_file("en"), service.overlay.path)])
+        return self.book.signature([self.book.changed_at(p) for p in (service._get_db_file("en"), service.overlay.path)])
 
     def due(self, moment: datetime, last: Optional[datetime]) -> bool:
         if last and moment - last < PAUSE:

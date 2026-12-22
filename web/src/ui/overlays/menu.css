@@ -1,0 +1,27 @@
+/* The box of a menu or list of choices. Values come from tokens.css. */
+.popup-place { z-index: var(--z-toast); outline: none; }
+.menu {
+  min-width: 220px; max-width: min(360px, calc(100vw - 16px)); max-height: var(--available-height); overflow: auto; padding: 7px;
+  border: 1px solid var(--line2); border-radius: 14px; background: var(--up); box-shadow: var(--shadow-pop); outline: none;
+  transition: opacity var(--d-pop) var(--e-out), transform var(--d-pop) var(--e-out);
+}
+.menu[data-starting-style] { opacity: 0; transform: translateY(-6px); }
+.menu[data-side="top"][data-starting-style] { transform: translateY(6px); }
+.menu-item {
+  display: flex; align-items: center; gap: var(--s3); min-height: var(--h); padding: 6px 11px; border-radius: 9px;
+  color: var(--ink); cursor: pointer; outline: none; user-select: none;
+}
+.menu-item > span { min-width: 0; overflow-wrap: anywhere; }
+.menu-item small { display: block; }
+.menu-item .icon { color: var(--mute); }
+.menu-item[data-highlighted] { background: var(--up2); outline: 2px solid transparent; outline-offset: -2px; }
+.menu-item[data-highlighted]:focus-visible { outline-color: var(--focus); box-shadow: none; }
+.menu-item[data-disabled] { color: var(--mute); cursor: not-allowed; }
+.menu-item.danger, .menu-item.danger .icon { color: var(--bad); }
+.menu-check { width: 20px; flex: none; }
+.menu-check .icon { color: var(--act); }
+.menu-line { height: 1px; margin: 6px 4px; background: var(--line2); }
+@media (forced-colors: active) {
+  .menu { border: 1px solid ButtonText; }
+  .menu-item[data-highlighted] { forced-color-adjust: none; background: Highlight; color: HighlightText; }
+}

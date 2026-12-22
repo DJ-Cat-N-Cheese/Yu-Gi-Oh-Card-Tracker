@@ -251,6 +251,29 @@ def test_only_the_chosen_collections_count(world, results, api):  # noqa: F811
     assert ok(api("POST", "/ledger/opening-amount", {**everything, "collections": ["trade.json"]}))["copies"] == 5
 
 
+def test_one_collection_can_be_asked_for_its_cards_alone(world, results, api):  # noqa: F811
+    world.prices.cents = {"1001": 100, "1003": 50}
+    collection_with(world, {card(1): 1}, "main.json")
+    collection_with(world, {card(2): 1}, "trade.json")
+    world.stock(world.product(), quantity=3, total=None)
+    buy(world, (card(1).item(), 1, None), (card(3).item(), 2, None))
+
+    def held(name, group="item"):
+        return ok(api("GET", f"/ledger/results?held_only=true&group_by={group}&collection={name}"))
+
+    found = held("main.json")
+    assert [(one["item"]["key"], one["copies_held"], one["held_value"]) for one in found["lines"]] == [(card(1).item().key, 1, "1.00")]
+    totals = found["totals"]
+    assert (totals["copies_held"], totals["unknown"]["copies_held"], totals["unknown"]["money_out"], totals["copies_bought"]) == (1, 1, 0, 0)
+    assert (totals["money_out"], totals["money_in"], totals["cost"], found["timeline"]) == ("0.00", "0.00", "0.00", [])
+    assert [one["key"] for one in held("trade.json", "area")["lines"]] == ["single"]  # no sealed product
+    ask = {"amount": "9.00", "date": "2026-12-01"}
+    whole, part = (ok(api("POST", "/ledger/opening-amount", {**ask, **more})) for more in ({}, {"collections": ["trade.json"]}))
+    assert sorted(row["quantity"] for row in whole["rows"]) == [1, 3]
+    assert [row["quantity"] for row in part["rows"]] == [1]
+    assert sorted((row["quantity"], "belongs to no collection" in row["reason"]) for row in part["left_out"]) == [(1, False), (2, True), (3, True)]
+
+
 def test_a_copied_collection_is_named(world, results, api):  # noqa: F811
     world.prices.cents = {"1001": 100}
     collection_with(world, {card(1): 3, card(2): 1}, "main.json")
@@ -539,7 +562,7 @@ def test_a_sealed_product_as_the_agent_tool_describes_it(world, results, api):  
     ({"kind": "card", "key": "1001/vTDE1C", "facets": {"colour": "red"}}, "colour")])
 def test_an_item_nobody_knows_is_refused(world, results, api, catalog, item, says):  # noqa: F811
     refused = _post(api, "buy", item, quantity=1, amount="1.00")
-    assert refused.status_code == 422 and says in refused.text and not world.ledger.list()
+    assert refused.status_code == 422 and says.lower() in refused.text.lower() and not world.ledger.list()
 
 
 def test_a_printing_is_known_from_a_collection_an_entry_or_its_description(world, results, api, catalog):  # noqa: F811
@@ -633,7 +656,7 @@ def test_what_lies_only_in_other_files_is_left_out_with_the_reason(world, result
     body = {"amount": "10.00", "date": "2026-12-01", "collections": ["b.json"]}
     shared = ok(api("POST", "/ledger/opening-amount", body))
     assert [(row["item"]["key"], row["amount"]) for row in shared["rows"]] == [(card(2).item().key, "10.00")]
-    assert len(shared["left_out"]) == 2 and all("not in a chosen collection" in row["reason"] for row in shared["left_out"])
+    assert [("not in a chosen collection" in row["reason"], "belongs to no collection" in row["reason"]) for row in shared["left_out"]] == [(True, False), (False, True)]
 
 
 def test_a_repeated_file_does_not_take_the_known_copies(world, results):  # noqa: F811

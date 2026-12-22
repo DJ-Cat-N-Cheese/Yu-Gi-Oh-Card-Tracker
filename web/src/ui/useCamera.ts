@@ -1,0 +1,95 @@
+import { type RefObject, useCallback, useEffect, useRef, useState } from "react";
+
+/** blocked: not allowed. none: there is no camera. gone: it was unplugged or cannot be opened. */
+export type CameraStatus = "off" | "starting" | "on" | "blocked" | "none" | "gone";
+
+const CHOSEN = "openyugi.camera"; // of this device, so it is kept in this browser
+
+const ASLEEP_MS = 90_000; // no timer ran for so long: a hidden page still gets one every minute
+
+export interface Camera {
+  status: CameraStatus;
+  devices: { id: string; name: string }[];
+  /** The one that runs. */
+  device: string | undefined;
+  /** Width, height and pictures a second, for the diagnostics. */
+  details: MediaTrackSettings | undefined;
+  start: (device?: string) => Promise<void>;
+  stop: () => void;
+}
+
+/** Browsers give a page the camera only with https, or on the computer itself. */
+export const cameraPossible = (): boolean => typeof navigator.mediaDevices?.getUserMedia === "function";
+
+const PROBLEMS: Record<string, CameraStatus> = { NotAllowedError: "blocked", SecurityError: "blocked", NotFoundError: "none", OverconstrainedError: "none" };
+
+export function useCamera(video: RefObject<HTMLVideoElement | null>): Camera {
+  const [state, setState] = useState<Pick<Camera, "status" | "devices" | "device" | "details">>({ status: "off", devices: [], device: undefined, details: undefined });
+  const stream = useRef<MediaStream>(undefined);
+  /** Rises with every start and stop: an answer that comes too late must not switch the camera on again. */
+  const turn = useRef(0);
+
+  const release = useCallback(() => {
+    turn.current++;
+    stream.current?.getTracks().forEach((track) => track.stop());
+    stream.current = undefined;
+    if (video.current) video.current.srcObject = null;
+  }, [video]);
+
+  const stop = useCallback(() => {
+    release();
+    setState((old) => ({ ...old, status: "off", details: undefined }));
+  }, [release]);
+
+  /** Unplugged, taken by another program, or the device slept. Only a press switches it on again. */
+  const lost = useCallback(() => {
+    release();
+    setState((old) => ({ ...old, status: "gone", details: undefined }));
+  }, [release]);
+
+  const start = useCallback(async (wanted?: string) => {
+    release();
+    const mine = turn.current;
+    setState((old) => ({ ...old, status: "starting" }));
+    if (wanted) localStorage.setItem(CHOSEN, wanted);
+    const chosen = wanted ?? localStorage.getItem(CHOSEN);
+    const size = { width: { ideal: 1920 }, height: { ideal: 1080 } };
+    const open = (which: MediaTrackConstraints) => navigator.mediaDevices.getUserMedia({ video: { ...size, ...which } });
+    try {
+      const back = { facingMode: { ideal: "environment" } };
+      // The camera chosen last may be unplugged: then any other.
+      const found = await (chosen ? open({ deviceId: { exact: chosen } }).catch((error: DOMException) => (error.name === "NotAllowedError" ? Promise.reject(error) : open(back))) : open(back));
+      if (mine !== turn.current || !video.current) return found.getTracks().forEach((track) => track.stop());
+      stream.current = found;
+      video.current.srcObject = found;
+      await video.current.play();
+      const [track] = found.getVideoTracks();
+      for (const over of ["ended", "mute"]) track!.addEventListener(over, () => stream.current === found && lost());
+      const cameras = (await navigator.mediaDevices.enumerateDevices()).filter(({ kind }) => kind === "videoinput");
+      if (mine !== turn.current) return;
+      const details = track!.getSettings();
+      setState({
+        status: "on", device: details.deviceId, details,
+        devices: cameras.map(({ deviceId, label }, index) => ({ id: deviceId, name: label || `Camera ${index + 1}` })),
+      });
+    } catch (error) {
+      if (mine !== turn.current) return;
+      release(); // the browser may have given the camera and refused to play its picture
+      setState((old) => ({ ...old, status: PROBLEMS[(error as DOMException).name] ?? "gone", details: undefined }));
+    }
+  }, [lost, release, video]);
+
+  const { status } = state;
+  useEffect(() => {
+    if (status !== "on") return;
+    let last = Date.now();
+    const timer = setInterval(() => {
+      if (Date.now() - last > ASLEEP_MS) lost();
+      last = Date.now();
+    }, 5000);
+    return () => clearInterval(timer);
+  }, [lost, status]);
+  useEffect(() => release, [release]);
+
+  return { ...state, start, stop };
+}

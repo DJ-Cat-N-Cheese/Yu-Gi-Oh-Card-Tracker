@@ -15,7 +15,7 @@ import src.services.catalog_updates as cu
 import src.services.ygo_api as ygo_api
 from src.core.audit import audit
 from src.core.models import Collection, CollectionCard, CollectionVariant
-from src.services import catalog_auto
+from src.services import catalog_auto, catalog_overlay
 from src.services.catalog_base import Packed
 from src.services.catalog_printings import CardIndex, PrintingStore, region_of
 from src.services.catalog_updates import CatalogUpdates, UpdateRefused
@@ -62,8 +62,9 @@ def env(tmp_path, monkeypatch):
     web = Web(copy.deepcopy(UPSTREAM))
     client = SourceClient(SourceStore(str(tmp_path / "sources")), settings(), web, sleep)
     updates = CatalogUpdates(client, service, PrintingStore(str(tmp_path / "catalog")), lambda: TODAY)
-    owned = SimpleNamespace(cards=set(), printings=set())
+    owned = SimpleNamespace(cards=set(), printings=cu.Owned())
     monkeypatch.setattr(updates, "_references", lambda: (owned.cards, owned.printings))
+    monkeypatch.setattr(updates, "printings_in_collections", lambda: owned.printings)
     e = SimpleNamespace(service=service, web=web, updates=updates, owned=owned, store=updates.store, tmp=tmp_path)
 
     def go(cards=None, **kwargs):
@@ -141,8 +142,9 @@ def test_doubtful_printings_are_listed_or_announced_but_not_added(env):
     assert _normal(_view(env.service)) == _normal(_reloaded(env.service))
     assert not {c for i in (1, 2, 3) for c, _ in _codes(env.service, i)} & {"FUT-EN001", "UND-EN001", "EPS-EN003"}
     assert [(a["set_code"], a["reason"]) for a in env.store.announced()] == [("FUT-EN001", "released 2027-02-01")]
-    assert _reasons(env.store) == {(2, "printing"): "release date unknown",
-                                   (3, "rarity"): "unknown rarity name; never imported"}
+    assert _reasons(env.store) == {(2, "printing"): "release date unknown"}
+    assert {(one["why"], one["card_id"], one["set_code"], one["rarity"]) for one in env.store.left_out()} == {
+        ("no_rarity", 3, "EPS-EN003", "New"), ("announced", 1, "FUT-EN001", "Common")}
 
 
 def test_an_announced_printing_joins_on_its_release_day(env):
@@ -217,7 +219,7 @@ def test_undo_keeps_what_is_in_use_or_changed_since(env):
                        + [_card(9, "Ninth", [("Epsilon", "EPS-EN009", "Common")]),
                           _card(10, "Tenth", [("Epsilon", "EPS-EN010", "Common")])])["languages"]["en"]["update_id"]
     new = next(s for s in _view(env.service)[1]["card_sets"] if s["set_code"] == "EPS-EN001")
-    env.owned.printings.add(new["variant_id"])
+    env.owned.printings.ids.add(new["variant_id"])
     env.owned.cards.add(9)
     run(env.service.update_card_fields(10, {"desc": "Mine"}))
     result = run(env.updates.undo(update_id))
@@ -236,7 +238,9 @@ def test_references_read_collections_and_decks_and_fail_loudly(env, monkeypatch,
     fake = SimpleNamespace(list_collections=lambda: ["x.json"], load_collection=lambda _: collection,
                            decks_dir=str(tmp_path / "decks"))
     monkeypatch.setattr(cu, "persistence", fake)
-    assert CatalogUpdates._references(env.updates) == ({7, 42, 43}, {"v7"})
+    cards, printings = CatalogUpdates._references(env.updates)
+    assert cards == {7, 42, 43} and printings.ids == {"v7"}
+    assert printings.has(7, {"variant_id": "of the catalog", "set_code": "a-1", "set_rarity": "Common"})
 
     def broken(_):
         raise ValueError("damaged")
@@ -270,6 +274,7 @@ def test_an_update_that_cannot_be_safe_changes_nothing(env, monkeypatch, damage)
     if damage == "overlay":
         with open(ygo_api.overlay_path(), "w", encoding="utf-8") as handle:
             handle.write("{broken")
+        os.remove(env.service.overlay.last_good_path)  # with it the update goes on
     elif damage == "unmigrated":
         monkeypatch.setattr(env.service, "_is_migrated", lambda _: False)
     else:
@@ -309,7 +314,7 @@ def test_random_edits_and_updates_keep_every_promise(env, seed):
             for s in card["card_sets"]:
                 if rng.random() < 0.3:
                     held.setdefault((card["id"], s["variant_id"]), True)
-                    env.owned.printings.add(s["variant_id"])
+                    env.owned.printings.ids.add(s["variant_id"])
                     env.owned.cards.add(card["id"])
         action = rng.choice(["source", "source", "edit", "rarity", "add", "delete", "undo", "rename", "restart"])
         cid = rng.choice(sorted(view))
@@ -709,7 +714,7 @@ def test_a_printing_from_one_source_says_so_until_the_other_agrees(env):
     assert marks["GAM-EN041"] is None and marks["GAM-EN042"] == marks["GAM-EN043"] == "yugipedia"
     questions = {q["set_code"]: q for q in env.updates.questions() if q["kind"] == "unlisted"}
     assert "other source lists Common" in questions["GAM-EN042"]["reason"] and "any more" in questions["GAM-EN043"]["reason"]
-    env.owned.printings.add(questions["GAM-EN042"]["variant_id"])
+    env.owned.printings.ids.add(questions["GAM-EN042"]["variant_id"])
     done = run(env.updates.accept([q["id"] for q in questions.values()]))
     assert done["applied"] == 1 and done["skipped"][0]["reason"] == "a collection has copies of it"
     assert "GAM-EN043" not in _marks(env) and "GAM-EN042" in _marks(env)
@@ -782,7 +787,7 @@ def test_guard_an_undo_that_would_lose_something_is_refused(env, monkeypatch):
 
 def test_guard_a_new_card_whose_printing_is_owned_stays(env):
     update_id = env.go(copy.deepcopy(UPSTREAM) + [_card(9, "Ninth", [("Epsilon", "EPS-EN009", "Common")])])["languages"]["en"]["update_id"]
-    env.owned.printings.add(_view(env.service)[9]["card_sets"][0]["variant_id"])  # known by its printing only
+    env.owned.printings.ids.add(_view(env.service)[9]["card_sets"][0]["variant_id"])  # known by its printing only
     assert run(env.updates.undo(update_id))["kept"][0]["card_id"] == 9 and 9 in _reloaded(env.service)
 
 
@@ -799,3 +804,58 @@ def test_letters_that_are_no_region_are_on_the_english_lists(env):
         "EN", "EN", "EN", "DE", "IT", "DE", "EN"]
     env.go(_changed(c1=lambda c: (_add("Gamma", "GAM-SE1", "Ultra Rare")(c), _add("Gamma", "GAM-IN051", "Ultra Rare")(c))))
     assert {("GAM-SE1", "Ultra Rare"), ("GAM-IN051", "Ultra Rare")} <= _codes(env.service, 1)
+
+
+def test_what_was_not_proposed_is_listed_with_its_reason(env):
+    run(env.service.update_card_fields(1, {"desc": "Mine"}))
+    env.go(_changed(c1=lambda c: c.update(desc="From the source")) + [_card(9, "Ninth Knight", [("Undated", "UND-EN009", "Common")])])
+    assert 9 not in {c["id"] for c in _base(env.service)} and _reasons(env.store) == {}
+    found = {one["why"]: one for one in env.store.left_out()}
+    assert (found["own_change"]["field"], found["own_change"]["current"], found["own_change"]["proposed"]) == ("desc", "Mine", "From the source")
+    assert (found["not_confirmed"]["card_id"], found["not_confirmed"]["reason"]) == (9, "release date unknown") and len(found) == 2
+    run(env.service.forget_card_edits(1))
+    env.go(_changed(c1=lambda c: c.update(desc="From the source")) + [_card(9, "Ninth Knight", [("Epsilon", "EPS-EN009", "Common"), ("Undated", "UND-EN009", "Common")])])
+    assert 9 in {c["id"] for c in _base(env.service)} and [one["why"] for one in env.store.left_out()] == ["not_confirmed"]
+    env.go(_changed(c1=lambda c: c.update(desc="From the source")) + [_card(9, "Ninth Knight", [("Epsilon", "EPS-EN009", "Common"), ("Undated", "UND-EN009", "Common")])])
+    assert env.store.left_out() == [] and _reasons(env.store) == {(9, "printing"): "release date unknown"}  # now a question
+
+
+def test_what_is_left_out_has_its_english_name_if_there_is_one(env):
+    for language, name in (("de", "Ritter"), ("en", "Knight"), ("fr", "Chevalier")):
+        env.store.save_left_out(language, [{"card_id": 3, "name": name, "set_code": "EPS-EN003", "set_name": "E", "rarity": "New"}])
+    env.store.save_left_out("de", [{"card_id": n, "name": "Ritter", "set_code": "EPS-EN003", "set_name": "E", "rarity": "New"} for n in (3, 4)])
+    assert {one["card_id"]: one["name"] for one in env.store.left_out()} == {3: "Knight", 4: "Ritter"}
+
+
+def _own_file(env, kind):
+    """Own texts for two cards, then the file lacks one or cannot be read, as after a restart. Returns its bytes and the copy's."""
+    service, db = env.service, env.tmp / "db"
+    run(service.update_card_fields(1, {"desc": "Mine 1"}))
+    run(service.update_card_fields(2, {"desc": "Mine 2"}))
+    path = db / "overlay.json"
+    if kind == "lost":
+        doc = json.loads(path.read_text())
+        doc["languages"]["en"]["cards"].pop("2")
+        path.write_text(json.dumps(doc))
+    else:
+        path.write_text("{cut")
+    service.overlay._kept = None
+    service._cards_cache.clear()
+    run(service.load_card_database("en"))
+    return path.read_bytes(), (db / "overlay.last-good.json").read_bytes()
+
+
+@pytest.mark.parametrize("kind", ["lost", "broken"])
+def test_updates_go_on_with_the_good_copy_while_the_own_changes_are_damaged(env, kind):
+    """V2-05: an update only reads the own changes; nobody has to do anything for it."""
+    before = _own_file(env, kind)
+    env.go(_changed(c1=lambda c: c.update(desc="New text 1"), c3=lambda c: c.update(desc="New text 3")))
+    now = _reloaded(env.service)
+    assert (now[1]["desc"], now[2]["desc"], now[3]["desc"]) == ("Mine 1", "Mine 2", "New text 3")
+    db = env.tmp / "db"
+    assert ((db / "overlay.json").read_bytes(), (db / "overlay.last-good.json").read_bytes()) == before
+    with pytest.raises(catalog_overlay.OverlayDamaged):  # whatever writes that file still waits for the answer
+        run(env.service.update_card_fields(3, {"desc": "Mine 3"}))
+    run(env.service.use_good_overlay())
+    after = _reloaded(env.service)
+    assert (after[1]["desc"], after[2]["desc"], after[3]["desc"]) == ("Mine 1", "Mine 2", "New text 3")

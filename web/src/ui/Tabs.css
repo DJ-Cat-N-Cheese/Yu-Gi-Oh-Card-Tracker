@@ -1,0 +1,9 @@
+.tabs-root { display: grid; grid-template-columns: minmax(0, 1fr); gap: var(--s4); min-width: 0; }
+.tabs {
+  display: flex; gap: var(--s6); padding-right: 24px; overflow-x: auto; scrollbar-width: none; border-bottom: 1px solid var(--line);
+  mask-image: linear-gradient(90deg, #000 calc(100% - 28px), transparent); /* there may be more */
+}
+.tab { flex: none; min-height: var(--h); padding: 0; border: 0; border-bottom: 2px solid transparent; background: none; color: var(--mute); font-weight: 600; cursor: pointer; }
+.tab[data-active] { color: var(--ink); border-color: var(--act); }
+.tab:focus-visible { outline-offset: -3px; box-shadow: none; }
+@media (hover: hover) { .tab:hover { color: var(--ink); } }

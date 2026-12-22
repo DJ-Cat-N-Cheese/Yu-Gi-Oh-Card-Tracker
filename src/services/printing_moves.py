@@ -15,7 +15,6 @@ import logging
 import os
 import re
 import threading
-import weakref
 from collections import Counter
 from contextlib import contextmanager
 from dataclasses import astuple, dataclass, replace
@@ -33,7 +32,6 @@ logger = logging.getLogger(__name__)
 
 _DRAFT = re.compile(r"^imp-[0-9a-f]{12}$")
 _held = threading.local()
-open_scan_pages: "weakref.WeakSet[Any]" = weakref.WeakSet()  # they hold the last scans in memory
 Place = Dict[str, Any]  # {"at": the way to the object, "old": values, "new": values}
 
 
@@ -316,19 +314,23 @@ def _files(data_dir: str) -> List[str]:
     drafts = [os.path.join(imports, name, "draft.json") for name in sorted(os.listdir(imports))
               if _DRAFT.match(name)] if os.path.isdir(imports) else []
     return [path for path in (os.path.join(data_dir, "purchases", "purchases.json"), os.path.join(data_dir, "review_queue.json"),
-                              os.path.join(data_dir, "scans", "scans_temp.json"), *drafts) if os.path.exists(path)]
+                              os.path.join(data_dir, "scans", "scans_temp.json"),
+                              os.path.join(data_dir, "scans", "session.json"), *drafts) if os.path.exists(path)]
 
 
 def _edit(data_dir: str, path: str, edit: Callable[[Any], bool], before_write: Callable[[], None] = lambda: None) -> None:
     """Change one file under the lock of the code that owns it."""
-    from src.services import purchases_service, review_queue
+    from src.services import purchases_service, review_queue, scan_session
 
     name = os.path.relpath(path, data_dir).replace(os.sep, "/")
     if name == "review_queue.json":
         review_queue.edit_everywhere(path, edit, before_write)
         return
     orders = name == "purchases/purchases.json"
-    with (drafts_lock(data_dir) if name.startswith("imports/") else lock_for(path)):
+    session = scan_session.open_sessions.get(os.path.abspath(path))
+    with drafts_lock(data_dir) if name.startswith("imports/") else session.lock if session else lock_for(path):
+        if session and session.rename_printings(edit, before_write):  # or its next save would bring the old names back
+            return
         try:
             with open(path, encoding="utf-8") as handle:
                 document = json.load(handle)
@@ -348,9 +350,6 @@ def _edit(data_dir: str, path: str, edit: Callable[[Any], bool], before_write: C
         mode = os.stat(path).st_mode & 0o777
         os.close(os.open(f"{path}.part", os.O_WRONLY | os.O_CREAT, mode))
         write_atomic(path, json.dumps(document, ensure_ascii=False, indent=1 if orders else None).encode("utf-8"))
-        for page in list(open_scan_pages):  # or its next save would bring the old names back
-            if os.path.abspath(page.temp_scans_path) == os.path.abspath(path):
-                page.load_recent_scans()
 
 
 def _prices(data_dir: str) -> Any:

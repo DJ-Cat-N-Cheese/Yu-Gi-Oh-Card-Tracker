@@ -35,7 +35,7 @@ from src.services.scan_into_opening import OpeningScanner, Place  # noqa: E402
 from src.services.sales import ApplyTo, SaleService, StackChoice  # noqa: E402
 from src.services.sealed import old_storages, prices, products as products_module  # noqa: E402
 from src.services.sealed.openings import Assignment, OpeningService, StartOpening  # noqa: E402
-from src.services.sealed.products import ProductInput, ProductService  # noqa: E402
+from src.services.sealed.products import FixedCard, ProductInput, ProductService  # noqa: E402
 from tests.ledger_helpers import FakePrices, card as scanned  # noqa: E402
 from tests.test_import_tools_ui_redesign import _StubYgoService as StubCatalog  # noqa: E402
 
@@ -74,14 +74,14 @@ class App:
         self.store = PersistenceManager(data_dir=os.path.join(data, "collections"), decks_dir=os.path.join(data, "decks"))
         self.changelog = ChangelogManager(os.path.join(data, "changelogs"))
         self.operations = Operations(os.path.join(data, "operations"), ledger=self.ledger, store=self.store, changelog=self.changelog)
+        self.points = PriceHistoryStore(*(os.path.join(data, name) for name in ("prices.json", "none1", "none2")))
         self.imports = ImportDraftService(
             os.path.join(data, "imports"), ledger=self.ledger, store=self.store, catalog=StubCatalog(CARDS),
-            operations=self.operations, products=ProductService(self.ledger), duplicate_order=lambda platform, ref: None)
+            operations=self.operations, products=ProductService(self.ledger), duplicate_order=lambda platform, ref: None, history=self.points)
         prices.price_adapter = FakePrices()
         self.openings = OpeningService(self.ledger)
         self.scanner = OpeningScanner(self.operations, self.openings)
         self.purchases = PurchasesService(os.path.join(data, "purchases"), self.ledger)
-        self.points = PriceHistoryStore(*(os.path.join(data, name) for name in ("prices.json", "none1", "none2")))
         self.operations.add_store(purchase_import.ORDER_STORE, lambda given: purchase_import._order_follows(self.purchases, self.points, given))
         operations_module.operations = self.operations
 
@@ -146,7 +146,32 @@ def open_box(data):
     app.openings.scan_into(app.openings.start(StartOpening(product_id=box, date="2026-12-05")).result["id"])
     scan(app, 2, "first")
     app.openings.hold("scan-1")
+    with open(app.openings.target.path, encoding="utf-8") as handle:
+        chosen = json.load(handle)
+    with open(app.openings.target.path, "w", encoding="utf-8") as handle:
+        json.dump({**chosen, "used_at": time.time() - 3600}, handle)  # so the next scan always notes that it is still in use
     return app.state()
+
+
+def open_deck(data):
+    """A structure deck is open, one of its cards was scanned."""
+    app = App(data)
+    products = ProductService(app.ledger)
+    deck = products.create(ProductInput(name="Test Deck", type="structure_deck", set_codes=["TSD"], fixed_cards=[
+        FixedCard(item=scanned(number, "TSD").item(), quantity=2) for number in (1, 2)])).result["id"]
+    products.add_stock(deck, 1, "2026-12-01", total="12.00")
+    opening = app.openings.start(StartOpening(product_id=deck, date="2026-12-05")).result["id"]
+    app.scanner.record(Assignment(card=scanned(1, "TSD", first_edition=False), source_ref="first", opening_id=opening, pack=0), Place("main.json", "Box"))
+    return [opening, app.state()]
+
+
+def tick(app, opening):
+    return app.scanner.tick(opening, None, Place("main.json", "Box"), condition="Near Mint", language="EN", first_edition=False, request_id="k-1")
+
+
+def undo_tick(app):
+    ticked = next(row for row in app.operations.list() if row["name"] == "tick contents")
+    return app.operations.undo(ticked["id"], request_id="u-1")
 
 
 def order_in_two_files(data):
@@ -366,6 +391,20 @@ def main(folder, kinds, stride=1):
         cases.append((name, origin, action, state, changed))
         origin, state = f"after-{name}", changed
     assert all(state[name] == first[name] for name in ("cards", "elsewhere", "points", "storages", "lots", "balance", "changes"))
+    shutil.copytree(template, os.path.join(folder, "before-tick"))
+    opening, state = good(child(lambda: open_deck(os.path.join(folder, "before-tick"))))
+    shutil.copytree(os.path.join(folder, "before-tick"), os.path.join(folder, "after-tick"))
+
+    def ticked():
+        app = App(os.path.join(folder, "after-tick"))
+        tick(app, opening)
+        return app.state()
+
+    changed = good(child(ticked))
+    assert sum(row[3] for row in changed["cards"]) == sum(row[3] for row in state["cards"]) + 3 and len(changed["lots"]) == len(state["lots"]) + 3
+    undone = {**state, "history": {name: count + 1 for name, count in changed["history"].items()}}
+    cases += [("tick contents", "before-tick", lambda app, seen: tick(app, opening), state, changed),
+              ("undo tick", "after-tick", lambda app, seen: undo_tick(app), changed, undone)]
     complaints, summary = [], []
     for name, origin, action, old, new in cases:
         for kind in kinds:

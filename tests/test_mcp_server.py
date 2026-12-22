@@ -19,14 +19,12 @@ from typing import Any, Dict, List
 import httpx
 import pytest
 from mcp import Client
-from nicegui import run as nicegui_run
-from nicegui.storage import set_storage_secret
 
 from tests.api_coverage_helpers import build_env
 
-from src.api import auth_routes
+from src.api import auth_routes, common
 from src.core.audit import audit
-from src.core.models import Collection, StorageDefinition
+from src.core.models import ApiCard, Collection, StorageDefinition
 from src.mcp import client as mcp_client
 from src.mcp.__main__ import main as mcp_main
 from src.mcp.client import OpenYuGiApi
@@ -57,15 +55,13 @@ def run(coro):
 def app_env(tmp_path, monkeypatch):
     import main
 
-    set_storage_secret("test-storage-secret-that-is-at-least-32-characters")
     env = build_env(tmp_path, monkeypatch)
     env.pm.save_collection(Collection(name="Main", storage_definitions=[StorageDefinition(name="Binder A")]), "main.json")
     keys_service = ApiKeyService(tmp_path / "api_keys.json")
     monkeypatch.setattr(auth_middleware, "api_key_service", keys_service)
     monkeypatch.setattr(auth_routes, "api_key_service", keys_service)
     monkeypatch.setattr(auth_middleware, "api_key_auth_limiter", FailedAttemptLimiter(max_failures=1000))
-    monkeypatch.setattr(nicegui_run, "io_bound", io_bound, raising=False)
-    env.keys = {scope: keys_service.create_key(f"agent-{scope}", scope).key for scope in ("read", "write", "admin")}
+    env.keys = {scope: keys_service.create_key(f"agent-{scope}", scope).key for scope in ("suggest", "read", "write", "admin")}
     # Like a real server: an app error is a 500 response, not an exception in the client.
     transport = httpx.ASGITransport(app=main.app, raise_app_exceptions=False)
 
@@ -100,7 +96,7 @@ def test_tools_are_grouped_described_and_flag_destructive_ones():
 
     tools = {t.name: t for t in run(listing())}
     prefixes = {"info", "catalog", "collection", "storage", "deck", "history", "settings", "keys", "prices",
-                "purchases", "scan", "backup", "images", "ledger", "sealed", "opening", "undo"}
+                "purchases", "scan", "backup", "images", "ledger", "sealed", "opening", "undo", "import", "updates"}
     assert {name.split("_")[0] for name in tools} == prefixes
     for name, t in tools.items():
         assert t.description and len(t.description) > 30, name
@@ -113,6 +109,8 @@ def test_tools_are_grouped_described_and_flag_destructive_ones():
         "catalog_resolve_possible_deletions", "collection_remove_card", "collection_set_quantity",
         "collection_edit_entry", "collection_batch", "deck_save", "deck_import", "settings_update", "backup_export",
         "ledger_correct", "ledger_remove", "opening_take_out_card", "opening_cancel", "undo_apply",
+        "import_save", "import_discard", "ledger_decide", "sealed_change", "sealed_remove", "collection_change", "storage_change",
+        "storage_delete", "deck_change", "deck_delete", "deck_folders", "catalog_answer", "catalog_undo", "catalog_merge_duplicates", "prices_link",
     }
     assert {name for name, t in tools.items() if t.annotations.destructive_hint} == can_delete_or_overwrite
     for name in can_delete_or_overwrite:
@@ -188,11 +186,69 @@ def test_deck_tools(app_env):
     assert "Give url or ydk" in _error(run(_call(api, "deck_import", {})))
 
 
+def test_an_assistant_can_look_check_and_propose_but_not_decide(app_env):
+    api = app_env.api("write")
+    run(_call(api, "deck_create", {"name": "Dragons", "main": [1, 1, 2]}))
+    free, own, checked, unsaved, suggested, there, proposed, waiting, decks = run(_calls(
+        api,
+        ("deck_free_copies", {"collection": "main.json", "card_ids": [1, 2]}),
+        ("deck_free_copies", {"collection": "main.json", "card_ids": [1, 2], "for_deck": "Dragons"}),
+        ("deck_check", {"name": "Dragons", "collection": "main.json"}),
+        ("deck_check", {"main": [1, 1, 1, 1]}),
+        ("deck_suggest", {"name": "Dragons", "suggestions": [{"reason": "One is enough", "changes": [{"card_id": 1, "from_section": "main"}]}]}),
+        ("deck_suggestions", {"name": "Dragons"}),
+        ("deck_propose", {"name": "Wave", "reason": "Two cards you own", "main": [1, 2]}),
+        ("deck_proposals", {}),
+        ("deck_list", {}),
+    ))
+    rows = {row["card_id"]: row for row in _data(free)["cards"]}
+    assert rows[1]["in_decks"] == 2 and rows[1]["free"] == max(0, rows[1]["owned"] - 2)
+    assert {row["in_decks"] for row in _data(own)["cards"]} == {0}
+    assert [card["name"] for card in _data(checked)["cards"]] and _data(checked)["owned"]["needed"] == 3
+    assert "too_many" in {problem["code"] for problem in _data(unsaved)["legality"]["problems"]}
+    assert _data(suggested)["ok"] and _data(there)["suggestions"][0]["state"] == "open"
+    assert _data(proposed)["ok"] and _data(waiting)["proposals"][0]["main"] == [1, 2]
+    assert [deck["display_name"] for deck in _data(decks)] == ["Dragons"] and _data(decks)[0]["total_count"] == 3
+    assert "either name or cards" in _error(run(_call(api, "deck_check", {})))
+    assert "scope" in _error(run(_call(app_env.api("read"), "deck_propose", {"name": "Wave", "reason": "r", "main": [1]})))
+
+
+def test_an_assistant_that_only_suggests_can_do_that_and_nothing_else(app_env, monkeypatch):
+    async def catalog(*_, **__):  # the real one would be fetched, and stay for the tests after this
+        return [ApiCard(id=one, name=f"Card {one}", type="Normal Monster", frameType="normal", desc="") for one in (1, 2)]
+
+    monkeypatch.setattr(common.ygo_service, "load_card_database", catalog)
+
+    run(_call(app_env.api("write"), "deck_create", {"name": "Dragons", "main": [1, 1, 2]}))
+    api, one = app_env.api("suggest"), {"reason": "One is enough", "changes": [{"card_id": 1, "from_section": "main"}]}
+    allowed = [
+        ("info_whoami", {}), ("catalog_search_cards", {"name": "a"}), ("catalog_banlists", {}), ("collection_list", {}), ("deck_list", {}),
+        ("deck_get", {"name": "Dragons"}), ("deck_ownership", {"name": "Dragons", "collection": "main.json"}), ("deck_free_copies", {"collection": "main.json"}),
+        ("deck_check", {"name": "Dragons"}), ("deck_check", {"main": [1]}), ("deck_suggest", {"name": "Dragons", "suggestions": [one]}),
+        ("deck_suggestions", {"name": "Dragons"}), ("deck_propose", {"name": "Wave", "reason": "r", "main": [1]}), ("deck_proposals", {}),
+    ]
+    for (name, _), answer in zip(allowed, run(_calls(api, *allowed))):
+        assert not answer.is_error, (name, answer)
+    refused = [
+        ("deck_save", {"name": "Dragons", "main": [2]}), ("deck_create", {"name": "Mine", "main": [1]}), ("deck_import", {"ydk": "#main\n1\n", "name": "Dragons", "overwrite": True}),
+        ("collection_list_cards", {"collection": "main.json"}), ("collection_create", {"name": "Mine"}), ("history_query", {}), ("settings_get", {}), ("keys_list", {}),
+    ]
+    for (name, _), answer in zip(refused, run(_calls(api, *refused))):
+        assert "scope" in _error(answer), name
+    assert sorted(_data(run(_call(api, "deck_get", {"name": "Dragons"})))["main"]) == [1, 1, 2]
+
+
 def test_catalog_read_tools_and_feature_detection_on_the_real_app(app_env, monkeypatch):
     from src.services import ygo_api
 
     # Catalog administration (#591) is merged: edits go to this test's overlay, not data/db.
     monkeypatch.setattr(ygo_api, "DB_DIR", str(app_env.tmp / "db"))
+    monkeypatch.setattr(ygo_api.ygo_service, "_sets_cache", {"SDY": {"name": "Test Deck", "code": "SDY"}})
+
+    async def no_internet(*args, **kwargs):
+        return None
+
+    monkeypatch.setattr(ygo_api.ygo_service, "fetch_all_sets", no_internet)
     api = app_env.api("admin")
     found, card, sets, whoami, edit = run(_calls(
         api,
@@ -207,7 +263,8 @@ def test_catalog_read_tools_and_feature_detection_on_the_real_app(app_env, monke
     assert isinstance(_data(sets)["sets"], list)
     me = _data(whoami)
     assert me["me"]["name"] == "agent-admin" and me["me"]["scope"] == "admin"
-    assert set(me["features"]) == {"catalog_admin", "prices", "purchases", "ledger", "sealed", "openings", "undo", "scan", "backup", "images"}
+    assert set(me["features"]) == {"catalog_admin", "prices", "purchases", "ledger", "sealed", "openings", "undo", "scan", "backup", "images",
+                                   "imports", "updates"}
     assert not edit.is_error, edit.content[0].text  # the route exists now; the tool finds it
     assert "at least one filter" in _error(run(_call(api, "catalog_search_cards", {})))
     described = _data(run(_call(api, "info_describe_route", {"method": "POST", "path": "/collections/{filename}/cards"})))
@@ -391,7 +448,7 @@ def test_price_purchase_scan_and_backup_tools(fake, tmp_path):
         ("prices_record", {"points": [point, point]}),
         ("prices_query", {"card_id": "1"}),
         ("prices_query", {"card_id": "1", "latest": False, "since": "2026-01-01"}),
-        ("purchases_record", {"order": {"seller": "S", "items": []}, "request_id": "p1"}),
+        ("purchases_record", {"order": {"seller": "S", "items": []}}),  # request_id can be left out, as always
         ("purchases_list", {"params": {"seller": "S"}}),
         ("scan_photo", {"image_base64": photo}),
         ("scan_commit", {"scan_id": "s1", "choice": {"rank": 0, "collection": "main.json"}}),

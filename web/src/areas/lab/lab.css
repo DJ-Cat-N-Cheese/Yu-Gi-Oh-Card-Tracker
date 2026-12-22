@@ -1,0 +1,18 @@
+.lab-line { display: flex; flex-wrap: wrap; align-items: end; gap: var(--s3); }
+.lab { display: grid; grid-template-columns: minmax(0, 1fr); gap: var(--s6) var(--s7); }
+.lab > div, .lab section { display: grid; grid-template-columns: minmax(0, 1fr); align-content: start; gap: var(--s3); }
+.lab > div { gap: var(--s6); }
+@media (min-width: 1000px) { .lab { grid-template-columns: 1fr 1fr; } }
+.lab-pictures { display: grid; grid-template-columns: repeat(auto-fill, minmax(120px, 1fr)); gap: var(--s3); }
+.lab-pictures figure { margin: 0; }
+.lab-pictures img { display: block; width: 100%; max-height: 260px; object-fit: contain; background: var(--up2); }
+.lab-facts { display: grid; grid-template-columns: max-content minmax(0, 1fr); gap: 4px var(--s4); margin: 0; }
+.lab-facts dt { color: var(--mute); }
+.lab-facts dd { margin: 0; overflow-wrap: anywhere; }
+.lab-camera { display: grid; grid-template-columns: minmax(0, 1fr); gap: var(--s3); }
+.lab-camera video { display: block; width: 100%; max-height: 60vh; object-fit: contain; border-radius: var(--r2); background: var(--up2); }
+/* Not `display: none`: WebKit then never says that the picture runs, and the camera would start forever. */
+.lab-camera .lab-camera-off { position: absolute; width: 1px; height: 1px; opacity: 0; pointer-events: none; }
+.lab-log { display: grid; gap: 4px; max-height: 320px; margin: 0; padding: 0; overflow: auto; list-style: none; font-size: var(--t-small); overflow-wrap: anywhere; }
+.lab-log time { color: var(--mute); }
+.lab-log-bad { color: var(--bad); }

@@ -1,0 +1,34 @@
+/* Language, condition and edition of a copy. Colours always come with letters. */
+.flag { display: inline-block; flex: none; width: 21px; height: 14px; border-radius: 2.5px; box-shadow: 0 0 0 1px var(--mark-line); vertical-align: -2px; }
+.marks { display: inline-flex; flex-wrap: wrap; align-items: center; gap: 4px 6px; min-width: 0; vertical-align: middle; }
+.marks > span { display: inline-flex; align-items: center; }
+.mark {
+  display: inline-flex; align-items: center; height: 19px; padding: 0 5px; border-radius: 5px; background: var(--mark); color: var(--on-ink);
+  font-size: var(--t-micro); font-weight: 750; line-height: 1; white-space: nowrap;
+}
+.mark--word { height: 14px; padding: 0 3px; border-radius: 2.5px; font-size: 10px; }
+.mark--mint { background: var(--mark-mt); }
+.mark--near-mint { background: var(--mark-nm); }
+.mark--excellent { background: var(--mark-ex); }
+.mark--good { background: var(--mark-gd); }
+.mark--light-played { background: var(--mark-lp); }
+.mark--played, .mark--poor, .mark--damaged { background: var(--mark-pl); }
+.mark i { margin-left: 5px; padding-left: 4px; border-left: 1px solid; font-style: normal; }
+.scans { gap: 3px; color: var(--mute); font-size: var(--t-tiny); font-weight: 600; }
+.scans .icon { width: 15px; height: 15px; }
+.scans--poor .icon:last-of-type { color: var(--warn); }
+.place-of { display: inline-flex; align-items: center; gap: 6px; min-width: 0; color: var(--mute); }
+.place-of .icon { flex: none; width: 15px; height: 15px; }
+.place-of b { color: var(--act); font-size: inherit; font-weight: 600; }
+.legend { display: grid; grid-template-columns: repeat(auto-fill, minmax(150px, 1fr)); gap: 10px var(--s4); margin: 0; padding: 0; list-style: none; }
+.legend li { display: flex; align-items: center; gap: 10px; min-width: 0; }
+.legend li > :first-child { min-width: 30px; justify-content: center; }
+@media (max-width: 699px) { .flag { width: 18px; height: 12px; vertical-align: -1px; } }
+@media (forced-colors: active) { .flag, .mark { forced-color-adjust: none; } }
+.row .place-of b { display: inline; color: var(--act); font-weight: 600; }
+.row small > .marks, .row small > .place-of { margin-left: 8px; }
+.row small > :is(.marks, .place-of):first-child { margin-left: 0; }
+.place-of a { position: relative; z-index: 1; color: inherit; } /* above the link of the whole row */
+@media (hover: hover) { .place-of a:hover { color: var(--act); } }
+/* As high as the links in the lists. */
+@media (pointer: coarse) { .place-of a { display: inline-flex; align-items: center; min-width: 44px; min-height: 36px; } }

@@ -1,41 +1,43 @@
-# Import Tools
+# Import
 
-Import Tools allow you to bring external data into OpenYuGi.
+**Add → Import** reads a file or pasted text. OpenYuGi finds out by itself what it is:
 
-![Import Tools](images/import_tools.png)
+- a Cardmarket order (PDF or text),
+- a table (CSV) from another program,
+- a list with one card per line, for example `3 Azure Dragon`,
+- a backup of a collection or a scan session.
 
-## 1. Import Manager
-Supports importing from:
-- **JSON Backup**: Restore a collection file previously exported from OpenYuGi.
-- **Cardmarket**: Import a list of cards from a Cardmarket export (PDF or Text).
+![Import](images/import.jpg)
 
-### Modes
-- **Add to Collection**: Increases quantities of existing cards or adds new ones.
-- **Subtract from Collection**: Decreases quantities (useful for removing a sold list).
+1. Choose the file, drop it, or paste text.
+2. Choose the collection, and what to do: add the cards, take them away, only fill in prices, or replace everything.
+3. Rows that are not certain wait for your answer. Nothing is guessed.
+4. Press **Import**. Until then nothing in your collection has changed.
 
-### Procedure
-1. Select the **Target Collection**.
-2. Choose **Source Type** and **Mode**.
-3. Upload the file.
-4. **Review**: The system will parse the file and show a summary:
-   - **Ready to Import**: Clean matches.
-   - **Ambiguous**: Cards needing manual resolution (e.g., matching names but unknown sets).
-   - **Failures**: Rows that could not be understood.
-5. Click **Import** to finalize.
+You can stop at any time and go on later; unfinished imports are on the same page. An import can be undone as a whole.
 
-## 2. Merge Collections
-Combine two collections into a new file.
-- Select **Collection A** and **Collection B**.
-- Enter a **New Name**.
-- Click **Merge**. The new collection will contain the sum of quantities from both sources.
+An order can also be recorded as a purchase, with postage and fees. Prices in another currency are converted at the rate of
+their day, and the preview says which. You can enter another rate, see [Exchange rates](Updates.md#exchange-rates).
 
-## 3. Import drafts (API)
+To put two collections together, use **Add → Merge**.
+
+## Import drafts (API)
 `/api/v1/imports` reads a Cardmarket order (PDF or pasted text), a card list, a CSV/TSV file or an OpenYuGi backup into a **draft**. The draft shows every line and what saving would do. Nothing else changes until you save it.
 
+- **Kind:** the filename and the content say what it is. If that is wrong, send `kind` with the file (`cardmarket_order`, `card_list`, `csv`, `collection_backup`, `scan_export`); on the Import page it is the choice "Kind".
 - **Every line is a row:** cards, sealed products, accessories (sleeves, dice), storages of a backup, and lines that could not be read (`unread`). Lines that are neither an article nor a known part of the document are in `ignored_lines`, unused CSV columns in `warnings`.
 - **Status:** `new`, `adds_to_existing`, `changes`, `skipped`, `needs_decision`, `unread`, `saved`, each with a `reason`. A printing is only chosen if set, number, rarity and name do not contradict each other; otherwise the possible ones are offered. A similar rarity (`Rare` and `Ultra Rare`) is not the same rarity; `Ultra` is read as `Ultra Rare`, and `Common / Short Print` as whichever of the two is known. Rows about the same stack get one common result; if they give different prices for it, you are asked.
 - **Rarities in doubt:** for codes on the catalog's list of doubts (`GET /updates/catalog/doubts`) a row without a stated rarity needs a decision. Rarities the catalog may lack are offered with `in_catalog: false`; texts that are no rarity ("New", "2") are never offered.
 - **`notes`** say what was assumed or left open. Prices such as `1.000` and dates such as `03/11/2026` can be read in two ways and are left open, in the rows and in the head of the document. Shipping or fees that are printed but not clear are listed in `order.unclear` and must be entered. `1 000,00 EUR` in an article line is left open too, because the 1 can belong to the name.
+- **Currencies:** each price keeps the currency printed with it (`currency` and `market_currency` of the row). If some prices name none while others name a foreign one, `order.unclear` contains `currency`: set `order.currency`, which counts for those without a sign. Prices are stored in euro, so every other currency needs a rate (`order.rates`, for example `{"USD": "0.92"}`). `saves.lost_prices` counts the prices that have none, and saving is refused until the rate is known or `options.without_prices` says that they stay empty. Without a rate of your own, each price uses the rate of the day of its row, then that of the order; a price without any day and a market price use today's. A recorded purchase has one day and one rate. `saves.rates` lists what is used, by currency and `basis` (`day`, `today`, `market`, `typed`), and each row has `unit_rate` and `market_rate`.
+- **`prices_only`** sets prices and dates of copies that are there, in every storage unless the row names one, and only where they are empty (`overwrite_prices` changes that). With `record_purchase` the order becomes the purchase of these copies: no copy is added, and the price covers as many copies as were bought. A row whose copies have a recorded origin already needs a decision, so that nothing is paid for twice; a row with more copies than there are is recorded in full and says how many were found.
+- **`replace`** with a backup brings back exactly the stacks in it: copies, prices, how many copies a price covers (`priced_copies`), dates, market prices, slots and scan times. A table or list changes only what it has a column for. `saves.prices` counts stacks whose values change while the number of copies stays.
+- **`earlier`** names the latest other import of the same file and whether it is `saved`.
+- **Price history:** saving an order writes what was paid per printing as a `purchase` point (source `cardmarket-purchase`, others `purchase`). Such points never enter market prices or the value of a collection, and the undo takes them back. Every line of every purchase is a point of its own, also on the same day. A damaged price history does not stop the import; the answer then has a warning.
+- **Dates with a purchase:** a stack has one date for all of its copies. With `prices_only` an order therefore dates only stacks it paid for as a whole, or all of them if it was for all copies. The row says how many copies get a price and how many a date.
+- **Empty fields with `replace`:** in a table an empty price or date means "not said", and what is there stays; the row says so. Only OpenYuGi's own backup says "none" with it.
+- **`saves.new_prices`** counts the copies that get another purchase price with `prices_only`; **`saves.kept_storages`** the storages that `replace` leaves in place, empty, because the file does not name them.
+- **Open rows as a file:** `GET /imports/{id}/open-rows`; a table keeps its headings and quotes and gets the line and the reason as two more columns. Corrected, it can be imported again.
 - **`saves`** says exactly what saving does. `copies` counts cards and sealed products that are added. Accessories belong to the cost of the order, never to the collection. With `arrived: false`, copies are `expected`: neither owned nor part of any value.
 - **Not received:** `missing`, `not_sent` and `cancelled` count single copies. `suggested_refund` is only shown; `refunded` is what you enter.
 - **Order:** `adds_up` compares the articles, shipping and fees with the totals printed on the document.

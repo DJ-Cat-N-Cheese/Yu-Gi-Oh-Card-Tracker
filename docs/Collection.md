@@ -1,35 +1,48 @@
-# Collection Manager
+# Cards
 
-The Collection tab is the heart of your inventory management. It allows you to view, filter, sort, and edit every card you own.
+**Cards** shows what you own.
 
-![Collection View](images/collection_view.png)
+![Collection](images/cards.jpg)
 
-## 1. Views
-You can toggle between two main viewing modes using the buttons in the header:
+## Cards or printings
 
-### Consolidated View
-- **Purpose**: Best for gameplay and deck building.
-- **Display**: Groups all printings of a card together (e.g., "Total Owned: 5" for Blue-Eyes White Dragon).
-- **Action**: Clicking a card opens the **Single Card View** to manage specific printings.
+The switch at the top right has two positions:
 
-### Collectors View
-- **Purpose**: Best for valuation and trading.
-- **Display**: Lists every specific printing separately (e.g., "LOB-001 (Ultra) - 1x", "SDK-001 (Starter) - 1x").
+- **Cards**: every card once, with all its copies together. Good for playing.
+- **Printings**: every set code, rarity and artwork by itself. Good for collecting and prices.
 
-## 2. Filters
-Click the **Filter Button** (icon with sliders) on the right to open the Advanced Filter Pane.
+## Find something
 
-![Filter Pane](images/filter_pane.png)
+- **Search** looks for names and set codes.
+- **Owned** also shows cards that you do not have.
+- **Set, Rarity, Storage, Language** are the most used filters. **More filters** has all of them.
+- The button with the arrows sorts. The eye chooses what a tile shows, for example your own scans.
 
-- **Search**: Text search for name, description, or set code.
-- **Attributes**: Filter by Card Type, Attribute, Level, Race, Archetype.
-- **Stats**: Sliders for ATK, DEF, Price, and Owned Quantity.
-- **Condition**: Filter by specific card conditions (Near Mint, Played, etc.).
+![Filters](images/filters.jpg)
 
-## 3. Card Details
-Clicking on any card opens the **Single Card View**.
+## Many cards at once
 
-![Single Card View](images/single_card_view.png)
+**Select several** is in the menu with the three dots. Tap the cards, then move them or take them out together. You can undo it.
 
-This dialog shows the card's details, the copies you own with their storage, and its printings with prices. It does not
-change your inventory: add, edit and remove copies on the **Bulk Add** page and move them on the **Storage** page.
+## One card
+
+A click opens the card.
+
+![A card](images/card.jpg)
+
+- **My copies**: how many, in which condition, language and storage. Plus and minus change the number, the pencil the rest.
+- **Printings**: all sets the card is in, with prices.
+- **Card text**: text and values.
+- **Price history**: the price over time.
+- **Pictures**: the catalog picture and your own scans.
+- The menu with the three dots corrects the card, adds an artwork or enters a price.
+
+<img src="images/card-phone.jpg" alt="A card on a phone" width="260">
+
+## Collections
+
+Open the menu with the name of the collection to change to another one or to make a new one. The choice is remembered for
+all your devices. A page that is open elsewhere stays with its collection until it is loaded again, and an open form saves
+into the one it was opened for. A deleted collection can be brought back. **Add → Merge** makes one collection out of two; the two old ones stay unless you say otherwise.
+
+To try things out, **System → Settings → Data** makes a sample collection of about 100 random cards, and deletes it again.

@@ -1,17 +1,17 @@
 """Storage and settings routes, and scope checks for every #571 route on main.app."""
 
 import json
+import os
 import re
 from types import SimpleNamespace
 
 import pytest
 from fastapi.testclient import TestClient
-from nicegui import run as nicegui_run
-from nicegui.storage import set_storage_secret
 
 from tests.api_coverage_helpers import build_env, client, env, history  # noqa: F401
 
 from src.api import routes_settings
+from src.api.errors import install_error_handlers
 from src.core import config as app_config_module
 from src.core import config_manager as scanner_config_module
 from src.core.config import ConfigManager
@@ -75,6 +75,20 @@ def test_storage_crud_rename_moves_cards_and_delete_unassigns(client, env, image
     assert ("main.json/Box 1", "create") in actions and ("main.json/Binder A", "delete") in actions
 
 
+def test_half_an_emoji_is_refused_before_it_is_stored(client, env, images):
+    client.app.middleware_stack = None  # built anew, with the handlers of the real app
+    install_error_handlers(client.app)
+    _seed(env)
+    before = client.get("/api/v1/collections/main.json").json()
+    half = '{"name": "Box 9", "description": "Dragons \\ud83d"}'
+    sent = {"content": half, "headers": {"Content-Type": "application/json"}}
+    assert client.post("/api/v1/collections/main.json/storage", **sent).status_code == 422
+    assert client.patch("/api/v1/collections/main.json", **sent).status_code == 422
+    assert client.get("/api/v1/collections/main.json").json() == before
+    whole = {"name": "Box 9", "description": "Dragons \U0001f600"}
+    assert client.post("/api/v1/collections/main.json/storage", json=whole).status_code < 300
+
+
 def test_storage_image_upload_is_sniffed_and_named_by_server(client, env, images):
     _seed(env)
     r = client.post("/api/v1/collections/main.json/storage/Binder A/image",
@@ -92,15 +106,16 @@ def test_storage_image_upload_is_sniffed_and_named_by_server(client, env, images
     missing = client.post("/api/v1/collections/main.json/storage/Nope/image", files={"file": ("x.png", PNG, "image/png")})
     assert missing.status_code == 404
     assert len(list(images.iterdir())) == 1
-    # Replacing an image deletes the old generated file (R1-04).
+    # A replaced image stays for undo, and goes when nothing has used it for 30 days.
     r = client.post("/api/v1/collections/main.json/storage/Binder A/image",
                     content=PNG + b"2", headers={"Content-Type": "image/png"})  # raw body works too
     assert r.status_code == 200, r.text
     second = r.json()["image_path"]
-    assert second != name and [p.name for p in images.iterdir()] == [second]
-    # Clearing it removes the file as well.
+    assert {p.name for p in images.iterdir()} == {name, second}
+    for file in images.iterdir():
+        os.utime(file, (0, 0))
     assert client.patch("/api/v1/collections/main.json/storage/Binder A", json={"image_path": None}).json()["image_path"] is None
-    assert list(images.iterdir()) == []
+    assert [p.name for p in images.iterdir()] == [second]
 
 
 def test_image_still_used_by_another_storage_is_kept(client, env, images):
@@ -158,10 +173,11 @@ def test_settings_never_expose_secrets_and_updates_are_audited(client, env, sett
         assert client.patch("/api/v1/settings/app", json=body).status_code in (400, 422), body
     assert json.loads(open(settings_files.config_file).read())["auth_password_hash"] == on_disk["auth_password_hash"]
 
-    r = client.patch("/api/v1/settings/scanner", json={"rotation": 90, "ocr_tracks": ["easyocr", "doctr"]})
+    r = client.patch("/api/v1/settings/scanner", json={"rotation": 90})
     assert r.status_code == 200 and r.json()["scanner"]["rotation"] == 90
     assert client.patch("/api/v1/settings/scanner", json={"rotation": 45}).status_code == 422
     assert client.patch("/api/v1/settings/scanner", json={"unknown": 1}).status_code == 422
+    assert client.patch("/api/v1/settings/scanner", json={"ocr_tracks": ["doctr"]}).status_code == 422  # went with the old reader
     entity_ids = {e["entity_id"] for e in history("settings")}
     assert {"config", "scanner_config"} <= entity_ids
 
@@ -188,16 +204,11 @@ class _StubSyncJob:
 def keyed(tmp_path, monkeypatch, images, settings_files):
     import main
 
-    set_storage_secret("test-storage-secret-that-is-at-least-32-characters")
     env = build_env(tmp_path, monkeypatch)
     service = ApiKeyService(tmp_path / "api_keys.json")
     monkeypatch.setattr(auth_middleware, "api_key_service", service)
     monkeypatch.setattr(auth_middleware, "api_key_auth_limiter", FailedAttemptLimiter(max_failures=1000))
 
-    async def immediate(func, *args, **kwargs):
-        return func(*args, **kwargs)
-
-    monkeypatch.setattr(nicegui_run, "io_bound", immediate)
     _seed(env)
     # #621: the image sync routes run against a stub job (no catalog scan, no network).
     from src.services import image_sync
@@ -221,15 +232,37 @@ PRE_571_ROUTES = {  # covered by tests/test_api_keys.py since #581
     ("DELETE", "/api/v1/collections/{filename}/cards/{card_id}"),
     ("GET", "/api/v1/db/cards"), ("GET", "/api/v1/db/cards/{card_id}"), ("GET", "/api/v1/db/sets"),
     ("GET", "/api/v1/db/sets/{set_code}"), ("POST", "/api/v1/db/import/set"), ("POST", "/api/v1/db/import/card"),
+    ("POST", "/api/v1/db/import/card/preview"), ("POST", "/api/v1/db/import/set/preview"),
     ("GET", "/api/v1/collections/{filename}/changelog"), ("GET", "/api/v1/history"),
     ("GET", "/api/v1/history/status"), ("GET", "/api/v1/history/{entry_id}/full"),
     ("GET", "/api/v1/history/{entry_id}"),
 }
 
+SCAN = "0" * 32
 ROUTES = [  # (method, path, minimum scope)
+    ("GET", "/api/v1/home", "read"),
+    ("GET", "/api/v1/catalog/products", "read"),
+    ("GET", "/api/v1/collections/main.json/added", "read"),
+    ("GET", "/api/v1/add/decks", "read"),
+    ("GET", "/api/v1/add/decks/cards", "read"),
+    ("GET", "/api/v1/history/events", "read"),
+    ("GET", "/api/v1/history/events/E", "read"),
+    ("GET", "/api/v1/history/totals", "read"),
+    ("GET", "/api/v1/playtest/duels", "read"),
+    ("POST", "/api/v1/playtest/duels", "write"),
+    ("GET", "/api/v1/playtest/duels/D", "read"),
+    ("DELETE", "/api/v1/playtest/duels/D", "write"),
+    ("POST", "/api/v1/playtest/duels/D/actions", "write"),
     ("GET", "/api/v1/collections/main.json/export", "read"),
+    ("GET", "/api/v1/collections/main.json/last-changes", "read"),
     ("PATCH", "/api/v1/collections/main.json", "write"),
     ("POST", "/api/v1/collections/main.json/rename", "write"),
+    ("POST", "/api/v1/collections/merge", "write"), ("GET", "/api/v1/collections/merges", "read"),
+    ("GET", "/api/v1/collections/deleted", "read"),
+    ("POST", "/api/v1/collections/merges/x/delete-sources", "admin"),
+    ("POST", "/api/v1/collections/merges/x/restore-sources", "admin"),
+    ("POST", "/api/v1/collections/merges/x/undo", "write"),
+    ("POST", "/api/v1/collections/deleted/x/restore", "admin"),
     ("PATCH", "/api/v1/collections/main.json/entries", "write"),
     ("POST", "/api/v1/collections/main.json/entries/move", "write"),
     ("POST", "/api/v1/collections/main.json/batch", "write"),
@@ -246,8 +279,13 @@ ROUTES = [  # (method, path, minimum scope)
     ("GET", "/api/v1/decks/X", "read"),
     ("GET", "/api/v1/decks/X/ownership?collection=main.json", "read"),
     ("GET", "/api/v1/decks/X/export", "read"),
+    ("GET", "/api/v1/decks/X/summary", "read"),
+    ("GET", "/api/v1/decks/X/pull-list?collection=main.json", "read"),
     ("POST", "/api/v1/decks", "write"),
     ("POST", "/api/v1/decks/import", "write"),
+    ("POST", "/api/v1/decks/summary", "write"),
+    ("POST", "/api/v1/decks/bulk-move", "write"),
+    ("POST", "/api/v1/decks/restore", "write"),
     ("PUT", "/api/v1/decks/X", "write"),
     ("PATCH", "/api/v1/decks/X/metadata", "write"),
     ("POST", "/api/v1/decks/X/rename", "write"),
@@ -256,19 +294,33 @@ ROUTES = [  # (method, path, minimum scope)
     ("POST", "/api/v1/deck-folders", "write"),
     ("PATCH", "/api/v1/deck-folders", "write"),
     ("POST", "/api/v1/deck-folders/rename", "write"),
+    ("GET", "/api/v1/decks/X/suggestions", "read"),
+    ("POST", "/api/v1/decks/X/suggestions", "write"),
+    ("POST", "/api/v1/decks/X/suggestions/S/apply", "write"),
+    ("POST", "/api/v1/decks/X/suggestions/S/dismiss", "write"),
+    ("POST", "/api/v1/decks/X/suggestions/S/undo", "write"),
+    ("GET", "/api/v1/deck-proposals", "read"),
+    ("POST", "/api/v1/deck-proposals", "write"),
+    ("POST", "/api/v1/deck-proposals/P/apply", "write"),
+    ("POST", "/api/v1/deck-proposals/P/dismiss", "write"),
+    ("POST", "/api/v1/deck-proposals/P/undo", "write"),
+    ("GET", "/api/v1/deck-copies?collection=main.json", "read"),
     ("DELETE", "/api/v1/decks/X", "admin"),
+    ("POST", "/api/v1/decks/bulk-delete", "admin"),
     ("DELETE", "/api/v1/deck-folders?path=X", "admin"),
     ("GET", "/api/v1/settings", "admin"),
     ("PATCH", "/api/v1/settings/app", "admin"),
     ("PATCH", "/api/v1/settings/scanner", "admin"),
     ("GET", "/api/v1/prices/history?card_id=1", "read"),
     ("GET", "/api/v1/prices/latest?card_id=1", "read"),
+    ("POST", "/api/v1/undo", "write"),
+    ("GET", "/api/v1/prices/chart?card_id=1&set_code=A-EN001&rarity=Rare", "read"),
     ("GET", "/api/v1/prices/value?item=card:1/x", "read"),
     ("GET", "/api/v1/prices/links?item=card:1/x", "read"),
     ("PUT", "/api/v1/prices/links", "write"),
     ("DELETE", "/api/v1/prices/links?item=card:1/x", "write"),
-    ("GET", "/api/v1/app/prices", "read"),
-    ("GET", "/api/v1/app/prices/{version}", "read"),
+    ("GET", "/api/v1/prices/current", "read"),
+    ("GET", "/api/v1/prices/current/{version}", "read"),
     ("GET", "/api/v1/collections/main.json/value-history", "read"),
     ("POST", "/api/v1/prices/points", "write"),
     ("POST", "/api/v1/prices/points/batch", "write"),
@@ -283,13 +335,36 @@ ROUTES = [  # (method, path, minimum scope)
     ("POST", "/api/v1/scan", "write"),
     ("POST", "/api/v1/scan/X/commit", "write"),
     ("GET", "/api/v1/images/89631139.jpg", "read"),
+    ("GET", "/api/v1/card-pictures", "read"),
+    ("GET", "/api/v1/card-pictures/1", "read"),
+    ("GET", "/api/v1/card-scans", "read"),
+    ("POST", "/api/v1/card-scans", "write"),
+    ("POST", "/api/v1/card-scans/undo", "write"),
+    ("GET", f"/api/v1/card-scans/{SCAN}/picture", "read"),
+    ("PUT", f"/api/v1/card-scans/{SCAN}/printing", "write"),
+    ("PUT", f"/api/v1/card-scans/{SCAN}/link", "write"),
+    ("POST", f"/api/v1/card-scans/{SCAN}/bring-back", "write"),
+    ("DELETE", f"/api/v1/card-scans/{SCAN}", "admin"),  # removed for good after 30 days
+    ("POST", "/api/v1/db/cards/1/artworks", "admin"),
     ("GET", "/api/v1/images/sync", "admin"),
     ("POST", "/api/v1/images/sync", "admin"),
     ("POST", "/api/v1/images/sync/cancel", "admin"),
+    ("GET", "/api/v1/app/manifest", "read"),
+    ("GET", "/api/v1/live/poll?after=0&server_id=another&topics=jobs", "read"),
+    ("GET", "/api/v1/app/catalog/V/cards", "read"),
+    ("GET", "/api/v1/app/catalog/V/printings", "read"),
+    ("GET", "/api/v1/app/catalog/V/texts", "read"),
+    ("GET", "/api/v1/app/prices/V", "read"),
+    ("GET", "/api/v1/app/search?q=dragon", "read"),
+    ("GET", "/api/v1/app/vocabulary", "read"),
+    ("GET", "/api/v1/collections/main.json/compact", "read"),
+    ("GET", "/api/v1/preferences", "read"),
+    ("PATCH", "/api/v1/preferences", "write"),
     ("GET", "/api/v1/updates", "read"),
     ("GET", "/api/v1/updates/prices", "read"),
     ("GET", "/api/v1/updates/catalog", "read"),
     ("GET", "/api/v1/updates/catalog/questions", "read"),
+    ("GET", "/api/v1/updates/catalog/left-out", "read"),
     ("POST", "/api/v1/updates/catalog/questions", "admin"),
     ("GET", "/api/v1/updates/catalog/announced", "read"),
     ("GET", "/api/v1/updates/catalog/doubts", "read"),
@@ -298,11 +373,23 @@ ROUTES = [  # (method, path, minimum scope)
     ("POST", "/api/v1/updates/catalog/runs/{update_id}/undo", "admin"),
     ("GET", "/api/v1/updates/catalog/repair", "read"),
     ("POST", "/api/v1/updates/catalog/repair/answers", "admin"),
+    ("POST", "/api/v1/updates/catalog/answers/{answer_id}/undo", "admin"),
     ("GET", "/api/v1/updates/catalog/repairs", "read"),
     ("GET", "/api/v1/updates/catalog/repairs/{repair_id}", "read"),
     ("POST", "/api/v1/updates/catalog/repairs/{repair_id}/undo", "admin"),
+    ("GET", "/api/v1/updates/ban-lists", "read"),
+    ("GET", "/api/v1/updates/ban-lists/{list_id}", "read"),
+    ("POST", "/api/v1/updates/ban-lists/{list_id}/take-over", "admin"),
+    ("POST", "/api/v1/updates/ban-lists/{list_id}/undo", "admin"),
     ("PATCH", "/api/v1/updates", "admin"),
     ("POST", "/api/v1/updates/run", "admin"),
+    ("GET", "/api/v1/jobs", "read"),
+    ("GET", "/api/v1/jobs/J", "read"),
+    ("POST", "/api/v1/jobs/J/cancel", "admin"),
+    ("GET", "/api/v1/recovery", "read"),
+    ("GET", "/api/v1/recovery/K.unsaved/file", "read"),
+    ("POST", "/api/v1/recovery/K.unsaved/restore", "write"),
+    ("DELETE", "/api/v1/recovery/K.unsaved", "admin"),
 ]
 ORDER = ["read", "write", "admin"]
 
@@ -318,7 +405,7 @@ def test_every_new_route_enforces_its_scope(keyed):
                 assert response.status_code == 403, (method, path, scope, response.status_code)
                 # A read key's mutation is refused for lacking 'write' before 'admin' is checked.
                 expected = "write" if scope == "read" and method != "GET" else needed
-                assert response.json() == {"detail": f"Insufficient scope: requires '{expected}'"}
+                assert response.json() == {"detail": f"Insufficient scope: requires '{expected}'", "code": "forbidden"}
         assert keyed.client.request(method, path).status_code == 401
 
 
@@ -330,7 +417,14 @@ def test_all_new_routes_are_listed_in_the_scope_table():
         path = re.sub(r"\?.*$", "", path)
         path = path.replace("/collections/main.json", "/collections/{filename}").replace("Binder A", "{name}")
         path = path.replace("/purchases/cards/1", "/purchases/cards/{card_id}").replace("/purchases/PX", "/purchases/{order_id}")
+        path = path.replace(SCAN, "{scan_id}").replace("/card-pictures/1", "/card-pictures/{card_id}")
+        path = path.replace("/db/cards/1/", "/db/cards/{card_id}/")
         path = path.replace("/scan/X/", "/scan/{scan_id}/").replace("/images/89631139.jpg", "/images/{filename}")
+        path = path.replace("/catalog/V/", "/catalog/{version}/").replace("/prices/V", "/prices/{version}")
+        path = path.replace("/events/E", "/events/{event_id}").replace("/duels/D", "/duels/{duel_id}")
+        path = path.replace("/suggestions/S/", "/suggestions/{suggestion_id}/").replace("/deck-proposals/P/", "/deck-proposals/{proposal_id}/")
+        path = path.replace("/merges/x/", "/merges/{merge_id}/").replace("/deleted/x/", "/deleted/{deleted_id}/")
+        path = path.replace("/jobs/J", "/jobs/{job_id}").replace("/recovery/K.unsaved", "/recovery/{name}")
         return re.sub(r"/decks/X(?=/|$)", "/decks/{filename}", path)
 
     listed = {(method, to_template(path)) for method, path, _ in ROUTES}
@@ -346,8 +440,14 @@ def test_all_new_routes_are_listed_in_the_scope_table():
     assert present, "no area routes found"
     # The catalog area (#591) keeps its own scope table, tested in tests/test_catalog_overlay.py.
     from tests.test_catalog_overlay import CATALOG_SCOPE_TABLE
-    # Ledger, sealed products and openings: tests/test_ledger_api.py.
+    # So do the scan session and Review, and ledger, sealed products and openings.
     from tests.test_ledger_api import LEDGER_SCOPE_TABLE
+    from tests.test_exchange_rates import SCOPES as RATE_SCOPES
+    from tests.test_money_entries import SCOPES as MONEY_SCOPES
+    from tests.test_price_imports import IMPORT_ROUTES
+    from tests.test_scan_lab import LAB_ROUTES
+    from tests.test_set_pictures import SAMPLE_AND_SET_PICTURES
+    from tests.test_scan_session_api import SCOPE_TABLE
 
-    assert present - PRE_571_ROUTES - listed - set(CATALOG_SCOPE_TABLE) - set(LEDGER_SCOPE_TABLE) == set()
+    assert present - PRE_571_ROUTES - listed - set(CATALOG_SCOPE_TABLE) - set(LEDGER_SCOPE_TABLE) - set(MONEY_SCOPES) - set(RATE_SCOPES) - SCOPE_TABLE - LAB_ROUTES - IMPORT_ROUTES - SAMPLE_AND_SET_PICTURES == set()
     assert listed - present == set(), "ROUTES names a route that does not exist"

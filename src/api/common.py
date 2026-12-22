@@ -13,12 +13,16 @@ from __future__ import annotations
 
 import os
 from contextvars import ContextVar
-from typing import Any, Callable, List, Optional, TypeVar
+from typing import Any, Callable, Dict, List, Literal, Optional, TypeVar, Union
+from urllib.parse import quote
 
-from fastapi import APIRouter, Depends, Header, HTTPException, Response, status
+from fastapi import APIRouter, Depends, Header, HTTPException, Query, Response, status
 
 from src.api.auth import require_method_scope, require_scope
+from src.api.models_app import CollectionChange
+from src.core import collection_change
 from src.core.changelog_manager import changelog_manager
+from src.core.collection_change import SavedChange
 from src.core.models import ApiCard, Collection
 from src.core.persistence import PersistenceManager, RevisionError, persistence, sanitize_collection_filename
 from src.services.async_utils import io_bound
@@ -44,11 +48,19 @@ def make_router(tag: str, *dependencies: Callable[..., Any]) -> APIRouter:
                      dependencies=[Depends(require_method_scope), *map(Depends, dependencies)])
 
 
+def etags(header: Optional[str]) -> List[str]:
+    """The revisions in an ``If-Match`` or ``If-None-Match`` header."""
+    return [tag.strip().removeprefix("W/").strip('"') for tag in (header or "").split(",") if tag.strip()]
+
+
 class _Revision:
     """What a request says about the collection it changes, and its response."""
 
+    summary = False  # answer with ``change`` instead of the whole collection
+    change: Optional[Dict[str, Any]] = None
+
     def __init__(self, if_match: Optional[str], response: Response):
-        tags = [tag.strip().removeprefix("W/").strip('"') for tag in (if_match or "").split(",") if tag.strip()]
+        tags = etags(if_match)
         self.expected = None if not tags or "*" in tags else tags
         self.response = response
 
@@ -63,6 +75,46 @@ async def revision_guard(
 ) -> None:
     """Router dependency: collection routes send ``ETag`` and honour ``If-Match``."""
     _revision.set(_Revision(if_match, response))
+
+
+async def answer_choice(
+    answer: Optional[Literal["summary"]] = Query(None, alias="response", description=(
+        "`summary`: answer only with what changed (`CollectionChange`), instead of the whole collection")),
+) -> None:
+    """Dependency of the routes that change a collection, after :func:`revision_guard`."""
+    revision = _revision.get()
+    if revision:
+        revision.summary = answer == "summary"
+
+
+def changes_collection(whole: Any) -> Dict[str, Any]:
+    """Options of a route that changes a collection: it answers with ``whole`` or, if asked, the summary."""
+    return {"response_model": Union[whole, CollectionChange], "dependencies": [Depends(answer_choice)]}
+
+
+def note_saved(filename: str, saved: SavedChange) -> None:
+    """Remember the save for :func:`saved_summary`, and send the new ``ETag``. Call it under the file's lock."""
+    revision = _revision.get()
+    if revision:
+        revision.change = collection_change.summary(filename, saved)
+        revision.response.headers["ETag"] = f'"{saved.revision}"'
+
+
+def note_undo(filename: str, change_id: Union[int, str, None]) -> None:
+    """Add to the summary what ``POST /undo`` needs to take this change back. ``change_id``: the number of the change of
+    this collection, or the id of an operation."""
+    revision = _revision.get()
+    if revision and change_id is not None:
+        undo_id = change_id if isinstance(change_id, str) else f"{filename}#{change_id}"
+        revision.response.headers["X-OpenYuGi-Undo-Id"] = quote(undo_id)  # also for whoever gets the whole collection
+        if revision.change is not None:
+            revision.change["undo_id"] = undo_id
+
+
+def saved_summary() -> Optional[CollectionChange]:
+    """What the request changed, if it asked for the summary: ``return common.saved_summary() or whole``."""
+    revision = _revision.get()
+    return CollectionChange(**revision.change) if revision and revision.summary and revision.change else None
 
 
 def expected_revision() -> Optional[List[str]]:
@@ -87,12 +139,35 @@ async def _io_bound(func: Callable[..., T], *args: Any, **kwargs: Any) -> T:
     return await io_bound(func, *args, **kwargs)
 
 
+_operations: dict = {}
+
+
+def operations_service() -> Any:
+    """The operations bound to the current persistence manager, as :func:`deck_library`."""
+    from src.services import operations
+
+    current, app = persistence_manager(), operations.operations
+    if app.store is current:
+        return app
+    found = _operations.get(id(current))
+    if found is None or found.store is not current:
+        found = _operations[id(current)] = operations.Operations(
+            os.path.join(os.path.dirname(os.path.abspath(current.data_dir)), "operations"), ledger=app.ledger, store=current,
+            changelog=changelog_manager)
+    return found
+
+
 def bad_request(detail: str) -> HTTPException:
     return HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=detail)
 
 
 def not_found(detail: str) -> HTTPException:
     return HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=detail)
+
+
+def collection_gone(filename: str) -> HTTPException:
+    """A change names its collection. If that one is gone nothing is changed, and no other one is taken instead."""
+    return not_found(f"The collection '{display_name_for(filename)}' was deleted or renamed.")
 
 
 def conflict(detail: str) -> HTTPException:
@@ -133,7 +208,7 @@ async def load_collection(filename: str) -> Collection:
     try:
         return await _io_bound(load)
     except FileNotFoundError:
-        raise not_found("Collection not found") from None
+        raise collection_gone(safe_name) from None
     except ValueError as exc:
         raise bad_request(str(exc)) from exc
 

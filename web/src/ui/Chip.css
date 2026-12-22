@@ -1,0 +1,19 @@
+.chips { position: relative; display: flex; flex-wrap: wrap; gap: var(--s2); min-width: 0; }
+.chip {
+  display: inline-flex; align-items: center; gap: 7px; max-width: 100%; min-height: var(--h-s); padding: 0 13px; border: 1px solid var(--field);
+  border-radius: var(--r-full); background: none; color: var(--soft); font-size: var(--t-ui); font-weight: 560; white-space: nowrap; cursor: pointer;
+}
+.chip > span, .chipset button:first-child { overflow: hidden; text-overflow: ellipsis; }
+.chip .icon, .chipset .icon { width: 15px; height: 15px; }
+.chip--on, .chip[aria-pressed="true"] { background: var(--tint); border-color: var(--act); color: var(--act); }
+.chip:disabled { opacity: .5; cursor: not-allowed; }
+.chipset { display: inline-flex; max-width: 100%; border: 1px solid var(--act); border-radius: var(--r-full); background: var(--tint); }
+.chipset button { min-height: calc(var(--h-s) - 2px); border: 0; border-radius: var(--r-full); background: none; color: var(--act); font-size: var(--t-ui); font-weight: 600; white-space: nowrap; cursor: pointer; }
+.chipset button:first-child { padding: 0 6px 0 13px; }
+.chipset button:last-child { display: grid; place-items: center; flex: none; width: 34px; padding: 0; }
+@media (hover: hover) { .chip:hover { background: var(--up); } .chip[aria-pressed="true"]:hover, .chipset button:hover { background: var(--tint-hover); } }
+@media (pointer: coarse) { .chipset button { min-height: 44px; } .chipset button:last-child { width: 44px; } }
+@media (forced-colors: active) {
+  .chip, .chipset { border: 1px solid ButtonText; }
+  .chip[aria-pressed="true"] { forced-color-adjust: none; background: Highlight; color: HighlightText; }
+}

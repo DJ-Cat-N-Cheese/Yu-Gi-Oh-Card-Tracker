@@ -1,0 +1,55 @@
+import { expect, type Page } from "@playwright/test";
+
+import { makeCollection, openSignedIn, ownPreferences } from "../app/helpers";
+import { whatMoves } from "../app/standsStill";
+import { test } from "../quiet";
+import { noSealed, product } from "../sealed/helpers";
+
+const answer = (page: Page, path: string, json: unknown) => page.route(`**/api/v1${path}`, (route) => (route.request().method() === "GET" ? route.fulfill({ json }) : route.fallback()));
+const DAMAGED = { language: "en", status: "done", migrated_at: null, has_database: true, report_available: false, overlay_error: "Expecting value: line 1 column 1 (char 0)" };
+const LINE = { seq: 3, operation_id: "op-3", summary: "Bought 2 cards", status: "missing", at: null, note: "", candidates: [] };
+
+/** The notes above a page usually say nothing. When they do, they come later than the page and must push nothing. */
+test("notes that come late move no button", async ({ page }) => {
+  test.setTimeout(180_000);
+  const file = await makeCollection(page, "Notes", [{ card_id: 1002, set_code: "DS12-EN002", rarity: "Common", quantity: 3 }]);
+  await ownPreferences(page, { collection: file });
+  await noSealed(page);
+  await product(page, "Quiet Box");
+  await answer(page, "/history/status", { healthy: false, pending: 3, failures: 3, storage: {} });
+  await answer(page, "/recovery", { files: [{ name: "gone.unsaved.json", collection: file, state: "not_saved", kept_at: null, stacks: [], conflicts: [] }] });
+  await answer(page, "/db/overlay/migration", DAMAGED);
+  await answer(page, "/sealed/old-storages", { storages: [{ collection: file, storage: "Old Box", cards: 0 }] });
+  await answer(page, "/ledger/status", { state: "missing_entries", entries: 6, line: null, reason: "", missing: [LINE], missing_token: "t" });
+  await answer(page, "/ledger/repair?*", { can_save: true, needs_acceptance: false, token: "t", line: null, reason: "", entries_kept: 6, changed: [], missing: [LINE], problems: ["One more thing to know."] });
+  const late: Record<string, string[]> = {
+    "/": ["/history/status", "/recovery"],
+    "/cards/1002": ["/history/status"],
+    "/sealed": ["/history/status", "/sealed/old-storages", "/ledger/results", "/openings"],
+    "/money/check": ["/operations/pending", "/ledger/repair"],
+    "/updates": ["/db/overlay/migration", "/recovery", "/updates/catalog/questions", "/updates/ban-lists"],
+    "/catalog?view=cards&card=1002": ["/db/overlay/migration", "/history/status"],
+  };
+  for (const [address, kinds] of Object.entries(late)) {
+    const { found, seen } = await whatMoves(page, address, undefined, kinds);
+    expect(seen, address).toBeGreaterThan(1);
+    expect.soft(found, address).toEqual([]);
+  }
+  await noSealed(page);
+});
+
+test("a note of the frame stays in view, and the end of the page can be reached", async ({ page }) => {
+  await answer(page, "/history/status", { healthy: false, pending: 3, failures: 3, storage: {} });
+  await openSignedIn(page, "/settings");
+  const note = page.locator(".shell-note", { hasText: "3 history entries" });
+  await expect(note).toBeInViewport({ ratio: 1 });
+  await page.goto("/cards");
+  await expect(note).toBeInViewport({ ratio: 1, timeout: 20_000 }); // the frame only asks once the page is there, on a busy machine late
+  // The list grows while it is scrolled, so once more until its end is there.
+  await expect.poll(async () => {
+    await page.evaluate(() => window.scrollTo(0, document.documentElement.scrollHeight));
+    const [end, start] = await Promise.all([page.locator("#content").boundingBox(), page.locator(".shell-notes").boundingBox()]);
+    return end!.y + end!.height - start!.y;
+  }).toBeLessThanOrEqual(1);
+  await expect(note).toBeInViewport({ ratio: 1 });
+});

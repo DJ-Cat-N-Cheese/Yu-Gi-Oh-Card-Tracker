@@ -1,6 +1,8 @@
-from typing import List, Optional, Literal
+from typing import Dict, FrozenSet, List, Optional, Literal
 from pydantic import BaseModel, Field, PrivateAttr
 import uuid
+
+from src.core import stack_origin
 
 # --- Collection Models ---
 
@@ -18,6 +20,8 @@ class CollectionEntry(BaseModel):
     market_value: Optional[float] = 0.0
     purchase_date: Optional[str] = None
     scanned_at: Optional[str] = Field(None, description="When the scanner last added this entry (ISO timestamp)")
+    # Which stacks of the file these copies are (src/core/stack_origin.py); empty for new ones. Never stored.
+    _marks: Dict[int, FrozenSet[int]] = PrivateAttr(default_factory=dict)
 
 class StorageDefinition(BaseModel):
     name: str
@@ -61,6 +65,7 @@ class Collection(BaseModel):
     # since then instead of overwriting them (#585).
     _base_snapshot: Optional[dict] = PrivateAttr(default=None)
     _base_path: Optional[str] = PrivateAttr(default=None)  # file the base belongs to
+    _stack_keys: Optional[Dict[int, str]] = PrivateAttr(default=None)  # mark -> key of the stack in that file
 
     @property
     def total_cards(self) -> int:
@@ -70,11 +75,13 @@ class Collection(BaseModel):
         """An independent copy that still knows which file and state it came from."""
         copy = Collection(**self.model_dump())
         copy.adopt_base(self)
+        stack_origin.copy_marks(self, copy)
         return copy
 
     def adopt_base(self, other: "Collection") -> None:
         """Treat ``other``'s file state as the one this collection is based on."""
         self._base_snapshot, self._base_path = other._base_snapshot, other._base_path
+        self._stack_keys = other._stack_keys
 
 class Deck(BaseModel):
     name: str = "New Deck"
@@ -84,6 +91,7 @@ class Deck(BaseModel):
     # Sections of the file when this deck was loaded or last saved (see Collection).
     _base_sections: Optional[dict] = PrivateAttr(default=None)
     _base_path: Optional[str] = PrivateAttr(default=None)
+    _revision: Optional[str] = PrivateAttr(default=None)
 
 # --- Legacy Models (Deprecated) ---
 # Keeping these temporarily to prevent immediate ImportErrors in other files during refactoring

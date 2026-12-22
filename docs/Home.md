@@ -1,31 +1,32 @@
-# OpenYuGi Documentation
+# OpenYuGi guides
 
-Welcome to the OpenYuGi Wiki! This documentation covers every aspect of the application in detail.
+## Every day
 
-## Table of Contents
+- **[Home](Dashboard.md)**: value, new cards and what waits for you
+- **[Cards](Collection.md)**: your collection, filters and single cards
+- **[Storage](Storage.md)**: boxes and binders
+- **[Sealed](Ledger.md#on-the-pages)**: displays, packs and decks, closed and opened
+- **[Sets](BrowseSets.md)**: what is in a set and what is missing
+- **[Decks](DeckBuilder.md)**: build, check and playtest
+- **[Money](Ledger.md#on-the-pages)**: purchases, sales, profit and loss
 
-### Core Features
-- **[Dashboard](Dashboard.md)**: Your central hub for collection stats and navigation.
-- **[Collection](Collection.md)**: Manage your card inventory, view prices, and filter your collection.
-- **[Storage](Storage.md)**: Organize your cards into virtual boxes and binders.
-- **[Deck Builder](DeckBuilder.md)**: Create, edit, and export decks. Check banlist status.
-- **[Browse Sets](BrowseSets.md)**: Explore card sets and view completion progress.
+## Add cards
 
-### Tools
-- **[Card Scanning](CardScanning.md)**: AI-powered webcam scanning to quickly add cards.
-- **[Bulk Add](BulkAdd.md)**: Efficiently add large numbers of cards via lists.
-- **[Import Tools](ImportTools.md)**: Import collections from JSON or Cardmarket.
-- **[Database Editor](DBEditor.md)**: Manually edit card data and custom sets.
+- **[Scan](CardScanning.md)**: with the camera
+- **[Add by hand](BulkAdd.md)**: search and tap
+- **[Import](ImportTools.md)**: orders, tables, lists and backups
 
-### Support
-- **[Configuration](Settings.md)**: Application settings and database management.
-- **[Automatic updates](Updates.md)**: What the app fetches by itself, when, and how to switch it off.
-- **[History](History.md)**: Audit log of every change, with filters and an API.
-- **[FAQ & Troubleshooting](FAQ_Troubleshooting.md)**: Common issues, scanner setup, and performance tips.
+## Look after it
 
-### Under the Hood
-- **[Architecture & Data Model](Architecture.md)**: Technology stack, implementation rules, transaction flow, the authenticated API, and the on-disk collection data model.
+- **[History](History.md)**: every change, and undo
+- **[Updates](Updates.md)**: what OpenYuGi fetches by itself, and exchange rates
+- **[Card catalog](DBEditor.md)**: correct cards, printings and sets
+- **[Settings](Settings.md)**: account, keys and backup
+- **[Questions and problems](FAQ_Troubleshooting.md)**
 
----
+## For programs and developers
 
-*Navigate using the links above to explore specific sections.*
+- **[API](API.md)** and **[MCP server for assistants](MCP.md)**
+- **[Architecture and data model](Architecture.md)**
+- **[Catalog](Catalog.md)**, **[prices](Prices.md)**, **[purchases and sales](Ledger.md)**
+- **[Scan session](ScanSession.md)** and **[scanner core](ScannerCore.md)**

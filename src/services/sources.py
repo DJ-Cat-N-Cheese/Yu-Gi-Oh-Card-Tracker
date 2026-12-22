@@ -64,7 +64,7 @@ SOURCES: Dict[str, Source] = {s.key: s for s in (
     Source("cardmarket", "Cardmarket price guide", ("downloads.s3.cardmarket.com",), 2.0,
            "Published files with prices in EUR, for private use in this app only"),
     Source("tcgcsv", "TCGCSV", ("tcgcsv.com",), 0.2, "TCGplayer prices in USD"),
-    Source("ecb", "European Central Bank", ("www.ecb.europa.eu",), 2.0, "Exchange rate EUR to USD"),
+    Source("ecb", "European Central Bank", ("www.ecb.europa.eu",), 2.0, "Exchange rates of the euro"),
     Source("konami", "Konami", ("www.yugioh-card.com",), 6.0,
            "TCG ban list and Genesys points only: weekly, daily around an announced date"),
 )}
@@ -188,10 +188,11 @@ def source_enabled(source: str) -> bool:
 
 
 class SourceError(Exception):
-    """A source could not be read; nothing was changed. ``retry_at``: not before this time."""
+    """A source could not be read; nothing was changed. ``source`` empty: the message names them itself.
+    ``retry_at``: not before this time."""
 
     def __init__(self, source: str, message: str, retry_at: Optional[datetime] = None):
-        super().__init__(f"{SOURCES[source].title if source in SOURCES else source}: {message}")
+        super().__init__(f"{SOURCES[source].title if source in SOURCES else source}: {message}" if source else message)
         self.source, self.retry_at = source, retry_at
 
 
@@ -226,9 +227,10 @@ class Unreadable(OSError):
     """A file that nothing can build again is there but cannot be read. Whoever wanted to change it must not write."""
 
 
-def read_original(path: str, kind: type = dict) -> Optional[Any]:
+def read_original(path: str, kind: type = dict, fits: Callable[[Any], bool] = lambda value: True) -> Optional[Any]:
     """For documents that cannot be built again: None only if there is no file. A damaged file stays where it is and is
-    also copied aside, so that neither a repair by hand nor a later write can lose it."""
+    also copied aside, so that neither a repair by hand nor a later write can lose it. One that does not have the parts
+    the caller needs (``fits``) is damaged too."""
     try:
         with open(path, "rb") as handle:
             body = handle.read()
@@ -238,7 +240,7 @@ def read_original(path: str, kind: type = dict) -> Optional[Any]:
         raise Unreadable(f"{os.path.basename(path)} cannot be read at the moment ({exc.strerror or exc}); nothing was changed") from exc
     try:
         value = json.loads(body)
-        if isinstance(value, kind):
+        if isinstance(value, kind) and fits(value):
             return value
     except ValueError:
         pass
@@ -429,6 +431,20 @@ class Spacing:
 SPACING = Spacing()
 
 
+PAUSED = "waiting after an error"
+
+
+def reason(exc: BaseException) -> str:
+    """Why something failed, for people: no names of classes, addresses or hosts."""
+    import requests
+
+    if isinstance(exc, (requests.RequestException, ConnectionError, TimeoutError, asyncio.TimeoutError)):
+        return "No answer"
+    if isinstance(exc, json.JSONDecodeError):
+        return "The answer cannot be read"
+    return ((getattr(exc, "strerror", None) or str(exc))[:500] or type(exc).__name__)
+
+
 def fetch(url: str, params: Optional[Mapping[str, Any]] = None, timeout: float = 120) -> Any:
     """One request for something a person asked for, outside the daily job: the first card database, a list of
     decks. Same name, spacing and respect for a refusal as every other request. Blocks: for worker threads.
@@ -440,7 +456,7 @@ def fetch(url: str, params: Optional[Mapping[str, Any]] = None, timeout: float =
     entry = client.store.status().get(source.key) or {}
     until = client.blocked_until(source.key)
     if until and not str(entry.get("last_error")).startswith("no answer"):  # being offline earlier is no reason to wait
-        raise SourceError(source.key, f"waiting until {iso(until)}", until)
+        raise SourceError(source.key, PAUSED, until)
     time.sleep(SPACING.wait(source))
     try:
         response = requests.get(url, params=params, headers={"User-Agent": client.settings.header()}, timeout=timeout)
@@ -488,15 +504,15 @@ class SourceClient:
         async with self._locks.setdefault(source.key, asyncio.Lock()):
             until = await io_bound(self.blocked_until, source.key)
             if until:
-                raise SourceError(source.key, f"waiting until {iso(until)}", until)
+                raise SourceError(source.key, PAUSED, until)
             pause = self._spacing.wait(source)
             if pause > 0:
                 await self.sleep(pause)
             try:
                 response = await self.transport(url, params, {"User-Agent": self.settings.header(), **(headers or {})})
             except Exception as exc:
-                raise await self._failed(source.key, f"no answer ({type(exc).__name__}: {exc})"[:300],
-                                         longest=OFFLINE_BACKOFF) from exc
+                logger.warning("%s did not answer: %s: %s", source.title, type(exc).__name__, exc)
+                raise await self._failed(source.key, "no answer", longest=OFFLINE_BACKOFF) from exc
             finally:
                 self._spacing.answered(source)
             status = response.status
@@ -614,7 +630,7 @@ class SourceClient:
             if on_refused:
                 await io_bound(on_refused, body)
             await io_bound(self.store.drop_held, source, name)
-            raise await self._failed(source, f"download refused: {exc}"[:300],
+            raise await self._failed(source, f"download refused: {reason(exc)}"[:300],
                                      retry_after=BUSY_BACKOFF if shrunk else None) from exc
         self._held[name] = (source, {**facts, **more})
         return value

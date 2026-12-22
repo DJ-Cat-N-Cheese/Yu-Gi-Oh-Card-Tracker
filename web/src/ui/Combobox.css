@@ -1,0 +1,9 @@
+/* A field with a list to choose from */
+.combo { width: var(--anchor-width); max-width: calc(100vw - 16px); overflow: hidden; }
+.combo-scroll { overflow: auto; overscroll-behavior: contain; }
+.combo-all { position: relative; }
+.combo-all .menu-item { position: absolute; top: 0; left: 0; right: 0; }
+.combo-all .menu-item > span { flex: 1; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.combo-tick { flex: none !important; color: var(--act); }
+.combo-empty { padding: 12px; color: var(--mute); }
+.combo-empty:empty { display: none; }

@@ -1,53 +1,46 @@
 # Settings
 
-OpenYuGi requires a login before any collection, API, image, debug, or settings route is available. On first run, sign in with username `admin` and password `admin`, then change the default credentials from the dedicated **Settings** page in the sidebar.
+OpenYuGi requires a login before any collection, API, image, debug, or settings route is available. On first run, sign in with username `admin` and password `admin`, then choose your own; **System → Settings** changes them later.
 
-## Account Security
+## Account
 
 - **Username**: Change the single local account name (maximum 64 characters).
 - **Current password**: Required before either credential can be changed.
 - **New password / confirmation**: Passwords must match and contain at least 4 characters. Leave both blank to keep the current password.
 - **Log out**: Ends the current authenticated session. Changing credentials also invalidates other existing sessions.
 
-Passwords are stored as salted scrypt hashes, never plaintext. The credential hash and generated session secret are local files, so deployments should use HTTPS and restrict filesystem access to the OpenYuGi service account. Production deployments should inject a strong `OPENYUGI_STORAGE_SECRET` environment variable and set `OPENYUGI_SECURE_COOKIES=true` when served over HTTPS.
+Passwords are stored as salted scrypt hashes, never plaintext. The credential hash and the list of sessions are local files, so deployments should use HTTPS and restrict filesystem access to the OpenYuGi service account. Set `OPENYUGI_SECURE_COOKIES=true` when served over HTTPS.
 
-## API Keys
+## Assistants and API
 
 Create named keys that let scripts, agents and the MCP server call the `/api/v1` API without a browser session.
 
 - **Key name**: Describes who uses the key (for example `mac-agent`).
-- **Scope**: `read` (GET only), `write` (read + change collections) or `admin` (write + delete whole collections, catalog, backup, settings and keys).
+- **Scope**: `suggest` (read and suggest only: decks, cards and how many you own; it can send suggestions and proposed decks and change nothing), `read` (GET only), `write` (read + change collections) or `admin` (write + delete whole collections, catalog, backup, settings and keys).
 - **Expires**: Never, 30 days, 90 days or 1 year.
 - **Create key**: Shows the key **once** with a **Copy** button. Copying happens in the browser inside your click, so it also works over plain HTTP on a LAN address. If a browser still blocks it, the key is left selected for Ctrl+C / Cmd+C or the iOS Copy menu; tapping the field also selects the whole key. Only its prefix (`oyk_<id>_…`) is shown afterwards.
 - **Revoke**: Rejects the key immediately; the entry stays in the list as `revoked`.
 
 The table shows each key's prefix, scope, creation, last-used and expiry times. Headless servers can use `python -m src.cli api-key create|list|revoke`. See [REST API](API.md) for details.
 
-## Application
+## General
 
-- **Language**: Change the card database language (English, German, French, Italian, Portuguese).
-  - *Note*: Changing language requires a database update to fetch localized names.
-- **Page Size**: Adjust how many cards appear per page in Deck Builder and Bulk Add.
+- **Language of card texts**: English, German, French, Italian or Portuguese. It takes effect at once. If the card
+  database of that language is not here yet, the page says so and **Download** fetches it. Names in lists stay English.
+- **Cardmadillo**: whether the mascot walks across the start page now and then.
+- **Scan lab**: single pictures through the scanner, step by step.
 
-## Data Management
-
-- **Card database update** (card below the buttons, #632): replaces "Update card database" and
-  "Update all languages". **Check for updates (dry run)** compares the catalog with Yugipedia and
-  YGOPRODeck for all languages and lists new cards and printings, renames and field changes per
-  category, with both sources' values; tick rows and **Apply selected**. Applied items are local
-  edits (history, undo). The old blind download is under **Advanced: raw refresh**. Details:
-  [Catalog.md](Catalog.md#reviewed-update-yugipedia-and-ygoprodeck).
-- **Generate Sample Collection**: Creates a dummy collection with random cards for testing purposes.
+Lists load on while you scroll, so there is no page size to set any more. `deck_builder_page_size` and
+`bulk_add_page_size` stay in the API for programs that use them.
 
 ## Card images
 
-The **Card images** card replaces the old "Download low-res / high-res card images" buttons (#621).
-File names stay as they were: `data/images/<image id>.jpg` (lists and grids) and
-`data/images/<image id>_high.jpg` (detail views, with **Also large images**).
+**System → Updates** fetches pictures by itself. **Updates → Do it by hand → Card pictures** has two buttons, described below. File names stay as they were: `data/images/<image id>.jpg` (lists and grids) and
+`data/images/<image id>_high.jpg` (detail views, with **Large ones too**).
 
-- **Check images (dry run)** reports, for every image id the catalog (all languages) and the
+- **Only look** reports, for every image id the catalog (all languages) and the
   collections use, where its picture comes from and what is missing, without downloading images.
-- **Download missing images** fetches only missing or broken files (a file is kept when it is a
+- **Download missing** fetches only missing or broken files (a file is kept when it is a
   complete JPEG/PNG/WebP/GIF; empty, truncated or HTML files are replaced). Valid files are never
   overwritten, and nothing is ever deleted.
 
@@ -124,22 +117,87 @@ run (`0`: cached answers only); the rest are reported as pending. API and MCP: `
 - **Download backup**: one zip with `manifest.json` (format version, app version, every file with
   size and sha256, counts per entity) and everything under `data/`: collections and storage
   photos, decks and folders, card databases and `overlay.json`, prices, banlists, sets, flags,
-  scans, history and legacy changelogs. Card images are optional (on by default). Never included:
-  `config.json`, `data/.storage_secret`, `data/api_keys.json` and its lock, `.nicegui/`,
-  `data/backups/` and the local overlay safety copies (`overlay.last-good.json`, `db/pre_overlay/`).
+  scans, the photos of scanned cards that wait for a look (they can show what is around the card; untick them to leave them out), history and legacy changelogs. Card images are optional (on by default). Never included:
+  `config.json`, `data/sessions.json`, `data/api_keys.json` and its lock, `data/.storage_secret` and
+  `.nicegui/` of earlier versions,
+  `data/backups/` and the local overlay safety copies (`overlay.last-good*.json`, `db/pre_overlay/`).
+  Only while own card changes are missing in `overlay.json` or it is damaged, the good copy goes along as
+  `db/overlay.missing.json`: after a restore the same question is asked again, with both choices. "Only add missing
+  files" takes it only if there are no own card changes here.
   When the catalog overlay exists, export waits until its migration is `done` for every language,
   unless `allow_pending_migration` is set (see `docs/Catalog.md`, "Small servers"): the restored
   instance then runs the migration itself.
   The card database, collections, their changelogs, purchases, imports, stored prices and decks are copied at one moment, so a change is in
   the bundle completely or not at all. An automatic catalog update, the repair of old entries and their undo are finished
-  first (the backup waits up to two minutes) and wait while a backup copies; pictures follow afterwards. A file whose name no restore would accept
+  first (the backup waits up to two minutes) and wait while a backup copies; pictures follow afterwards. Decks that another
+  OpenYuGi process changes meanwhile (a backup from the command line while the server runs) are copied again until nothing
+  has changed; if that never happens, no backup is made and the message says so. A file whose name no restore would accept
   (for example with a backslash) is left out; the page, the CLI, the history and `left_out` in the manifest name it.
+- **Automatic backup**: the first start of a version that changes how data is stored makes a backup before anything
+  is changed: `data/backups/openyugi-before-update-v2-<time>.zip` (`v2`: the version of the data), without card images.
+  The pages open when it is finished, which can take minutes with a few GB; the console says so, with the size. It is checked before it counts.
+  If it fails (for example a full disk), OpenYuGi starts all the same and Home says so, with "Try again". A backup made
+  then, or whenever somebody asks for one, is called `openyugi-after-update-v2-<time>.zip`, because the new version may
+  have changed the data already. The last three stay, and those from before an update until there is one from before
+  the present update; other files in that folder are never touched. API (admin): `GET` and `POST /api/v1/backup/automatic`.
+  *Limit*: there is one such backup per version of the data. If you go back to an older OpenYuGi and forward again, no
+  second one is made, so download a backup yourself before you go forward. If the disk was completely full at the
+  first start, there was no backup folder yet, and OpenYuGi is started again before anybody opened a page, the later
+  backup is still called "before".
+- **Old change logs**: takes the change logs of versions before the history into the history. The files stay, and doing it
+  twice adds nothing twice.
 - **Restore**: choose a bundle; it is fully verified (manifest, sizes, checksums, no unsafe or
   secret paths) and a preview compares counts before anything changes. *Replace everything* swaps
   in the bundle and keeps the old data as `data.pre-restore-<time>/` (local secrets, sessions and,
   for a bundle without images, the image cache are kept). *Only add missing files* never overwrites.
-  Restart OpenYuGi afterwards.
-- API (admin key): `GET /api/v1/backup/export?images=true|false&allow_pending_migration=false|true`,
-  `POST /api/v1/backup/restore?mode=replace|merge&dry_run=true|false` with the zip as the body.
-- CLI: `python -m src.cli backup export [--output FILE] [--no-images] [--allow-pending-migration]`, `backup verify FILE`,
-  `backup restore FILE [--mode merge] [--yes]` (a dry run without `--yes`; stop the server first).
+  OpenYuGi then finishes the changes that are being made, refuses all others, starts again by itself and restores the
+  backup before it reads any data. Every open page is loaded again, on every device, and cannot save anything about the
+  old data. While the backup is restored, every page says "Restoring, please wait" and how far it is. If restoring fails,
+  everything stays as it was and this page says why. Only one process restores at a time: a second start waits until
+  the first one is gone. A restore that was stopped at any moment, also by a power cut, is finished by the next start; the
+  data is then all from before or all from the backup, never a mixture (*Only add missing files* adds the rest).
+  **Go back to the data from before**, beside the result, swaps the two again in the same way, as often as you like: the
+  data you leave is kept in a folder each time. Sessions, keys, pictures and prices recorded meanwhile stay.
+  *Data from before* lists every such folder with its time and size. Each is a whole copy of the data, without the card
+  pictures if the backup had none, so they add up: with a large collection several hundred MB each. Any of them can be
+  used again or deleted there, one at a time and after a question. OpenYuGi never deletes one by itself.
+  If a restore stands still for five minutes, the page names the process to end; the next start goes on with it.
+  If `data/` is a volume of its own, as with Docker, the old data is kept inside it, in `data/.restore/before-<time>/`.
+  On Windows the restart is not tested.
+- API (admin key): `GET /api/v1/backup/check?images=true|false` (whether one can be made, and what it would leave out),
+  `GET /api/v1/backup/export?images=true|false&photos=true|false&allow_pending_migration=false|true`,
+  `POST /api/v1/backup/restore?mode=replace|merge&dry_run=true|false` with the zip as the body
+  (without a dry run: 202, and `GET /api/v1/backup/restored` has the result after the restart),
+  `GET /api/v1/backup/kept` and `DELETE /api/v1/backup/kept?folder=` (the data from before), `POST /api/v1/backup/go-back`.
+- CLI: `python -m src.cli backup export [--output FILE] [--no-images] [--no-photos] [--allow-pending-migration]`, `backup verify FILE`,
+  `backup restore FILE [--mode merge] [--yes]` (a dry run without `--yes`; stop the server first. One that runs
+  notices it with the next request and starts again; edits it had not saved are offered on Home).
+
+## Coming from a version before the web app
+
+The first start takes over your last choices, once. A choice made in the new app always wins, also one you removed there.
+The old files stay as they are.
+
+| Old setting | What happens |
+| --- | --- |
+| **`data/ui_state.json`** | |
+| Last collection (`collection_selected_file`, `last_collection`, `bulk_selected_collection`, `storage_selected_file`, `deck_builder_last_collection`, `import_last_collection`) | Taken over. There is one open collection now; the first of these that still exists counts |
+| New cards on Bulk Add: language, condition, 1st edition, storage | Taken over for Add by hand. If no language was chosen, the language of the card database counts, as before |
+| Collection: only owned, cards or printings, pictures or list, order | Taken over |
+| Order on Bulk Add (both sides), in a storage, of the storages, in the deck search | Taken over. "Newest" was the newest card, now "Release date" |
+| Card editor: order, pictures or list | Taken over for the printings in the card catalog |
+| Decks: last deck, ban list, only owned | Taken over. "No ban list" is the start anyway |
+| Scan: collection, language, condition, storage, slots, hands-free, sound; what "Update" changes | Taken over |
+| Scan: 1st edition for new cards (`scan_default_first`) | **Not taken over.** Edition is read or asked now; say it once in the scan settings for the cards that lie there |
+| Scan: order of the list | Not taken over. Each browser remembers it for itself |
+| Bulk Add: what "Update" changes (`bulk_update_apply_*`) | Not taken over. The new window begins with "leave as it is", so no old choice changes many cards by accident |
+| **`config.json`** | |
+| Name, password, language of the card database | Still used from the same file |
+| Cards per page (Bulk Add, Deck Builder) | No meaning any more; there are no pages |
+| Which totals the collection shows, price preview | Not taken over. The totals fold open, and prices have one switch: the eye on the page of the cards |
+| Theme | Had no effect before either |
+| **`data/scanner_config.json`** | |
+| Rotation, how long the result shows, keep card pictures | Taken over. 1000 ms counts as not chosen |
+| Keep whole camera pictures (`save_raw_scan`) | Not taken over. Hands-free scanning never kept them, and they show your table, also in backups. Switch it on in the scan settings |
+| Text readers, preprocessing, art matching and its thresholds, ambiguity threshold | No meaning any more; the new scanner decides by itself |
+| **Keys, sessions** | API keys stay. Everybody signs in once more |

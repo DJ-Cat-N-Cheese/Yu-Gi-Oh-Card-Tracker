@@ -1,0 +1,17 @@
+/* Figures above a list */
+.figures { display: flex; flex-wrap: wrap; align-items: center; gap: 4px var(--s5); margin: 0; padding: 0; list-style: none; }
+.figures li { display: inline-flex; align-items: center; gap: 9px; color: var(--mute); font-size: var(--t-small); white-space: nowrap; }
+.figures b { color: var(--ink); font-size: var(--t-head); font-weight: var(--w-title); font-variant-numeric: tabular-nums; }
+.total { white-space: nowrap; }
+.general { color: var(--mute); white-space: nowrap; }
+.general i { padding: 0 4px; border: 1px solid var(--field); border-radius: 4px; font-size: var(--t-micro); font-style: normal; }
+.figures .icon { width: 17px; height: 17px; }
+.figures button { margin: 0 -8px; }
+@media (max-width: 699px) {
+  .figures:not(:has(.general)) { flex-wrap: nowrap; }
+  .figures li:has(.general) { flex-wrap: wrap; row-gap: 2px; }
+  .figures-more { margin-left: auto; }
+  /* A second line of numbers leaves the arrow where it is. */
+  .figures:has(.general):has(.figures-more) { position: relative; padding-right: 40px; }
+  .figures:has(.general) .figures-more { position: absolute; top: 0; right: 0; }
+}

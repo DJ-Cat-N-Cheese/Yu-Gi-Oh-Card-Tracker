@@ -5,10 +5,11 @@ Run from the OpenYuGi root directory (where ``data/`` lives)::
     python -m src.cli api-key create --name mac-agent --scope write [--expires-days 90]
     python -m src.cli api-key list
     python -m src.cli api-key revoke <key-id>
-    python -m src.cli backup export [--output FILE] [--no-images] [--allow-pending-migration]
+    python -m src.cli backup export [--output FILE] [--no-images] [--no-photos] [--allow-pending-migration]
     python -m src.cli backup verify FILE
     python -m src.cli backup restore FILE [--mode replace|merge] [--yes]   (dry run without --yes)
     python -m src.cli history import-legacy [--dry-run]
+    python -m src.cli openapi > web/openapi.json   (the schema the web app's types are made from)
 
 Stop the server before ``backup restore --yes``; start it again afterwards.
 """
@@ -93,7 +94,7 @@ def _cmd_backup_export(_service, args: argparse.Namespace) -> int:
     output = args.output or backup_service.default_export_path(args.data_dir)
     try:
         manifest = backup_service.export_bundle(output, args.data_dir, include_images=not args.no_images,
-                                                allow_pending_migration=args.allow_pending_migration)
+                                                allow_pending_migration=args.allow_pending_migration, include_photos=not args.no_photos)
     except backup_service.BackupError as error:
         print(f"error: {error}", file=sys.stderr)
         return 1
@@ -148,6 +149,13 @@ def _cmd_import_legacy(_service, args: argparse.Namespace) -> int:
     return 0 if report["ok"] else 1
 
 
+def _cmd_openapi(_service, _args: argparse.Namespace) -> int:
+    from src.web.app import openapi_document
+
+    _print_json(openapi_document())
+    return 0
+
+
 def _cmd_ledger(_service, args: argparse.Namespace) -> int:
     from src.core.audit import audit
     from src.services.ledger import repair
@@ -193,7 +201,7 @@ def build_parser() -> argparse.ArgumentParser:
 
     create = actions.add_parser("create", help="Create a key and print it once")
     create.add_argument("--name", required=True, help="Descriptive name, e.g. the agent or script using it")
-    create.add_argument("--scope", required=True, choices=SCOPES, help="read < write < admin")
+    create.add_argument("--scope", required=True, choices=SCOPES, help="suggest: read decks and cards and send suggestions, nothing else; read < write < admin")
     create.add_argument("--expires-days", type=int, default=None, help="Expire after 1-3650 days (default: never)")
     create.set_defaults(handler=_cmd_create)
 
@@ -209,6 +217,7 @@ def build_parser() -> argparse.ArgumentParser:
     export = backup_actions.add_parser("export", help="Write a backup bundle (default: data/backups/)")
     export.add_argument("--output", help="Bundle path (.zip)")
     export.add_argument("--no-images", action="store_true", help="Leave out the card image cache")
+    export.add_argument("--no-photos", action="store_true", help="Leave out the photos of scanned cards that wait for a look")
     export.add_argument("--allow-pending-migration", action="store_true",
                         help="Export although the catalog overlay migration is not done; "
                              "the instance it is restored on runs it")
@@ -229,6 +238,9 @@ def build_parser() -> argparse.ArgumentParser:
     legacy.add_argument("--dry-run", action="store_true")
     legacy.add_argument("--verbose", action="store_true", help="Include the per-file report")
     legacy.set_defaults(handler=_cmd_import_legacy)
+
+    openapi = commands.add_parser("openapi", help="Print the OpenAPI schema of /api/v1")
+    openapi.set_defaults(handler=_cmd_openapi)
 
     ledger = commands.add_parser("ledger", help="Check and repair the ledger")
     ledger_actions = ledger.add_subparsers(dest="action", required=True)

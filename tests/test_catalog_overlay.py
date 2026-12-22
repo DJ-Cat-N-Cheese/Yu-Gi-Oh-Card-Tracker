@@ -7,8 +7,6 @@ from unittest.mock import patch
 
 import pytest
 from fastapi.testclient import TestClient
-from nicegui import run as nicegui_run
-from nicegui.storage import set_storage_secret
 
 import src.services.ygo_api as ygo_api
 from src.core.audit import audit
@@ -184,6 +182,29 @@ def test_custom_card_deleted_with_its_last_variant_is_forgotten(svc):
     assert custom.id not in _cards(svc)
 
 
+def test_a_printing_from_a_scan_stays_marked_until_it_is_edited(svc):
+    new = asyncio.run(svc.add_card_variant(1, "LOB", "LOB-DE001", "Ultra Rare", image_id=1, origin="scan"))
+
+    def mark():
+        op = svc.overlay.language("en")["cards"]["1"]["variants"][new.variant_id]
+        return op["op"], op.get("origin"), op.get("confirmed")
+
+    assert mark() == ("add", "scan", False)
+    _reload(svc)
+    svc.test_refresh()
+    assert mark() == ("add", "scan", False) and ("LOB-DE001", "Ultra Rare") in _codes(_cards(svc)[1])
+    asyncio.run(svc.update_card_variant(1, new.variant_id, "LOB-DE001", "Super Rare", 1))
+    assert mark() == ("add", None, None)
+    doc = svc.overlay.load()
+    marked = doc["languages"]["en"]["cards"]["1"]["variants"][new.variant_id]
+    for marks in ({"origin": "repair"}, {"origin": "scan", "confirmed": True}):  # what the repair of the catalog writes
+        marked.update(marks)
+        assert catalog_overlay.validate_overlay(doc)["languages"]["en"]["cards"]["1"]["variants"][new.variant_id].items() >= marks.items()
+    marked["confirmed"] = "no"
+    with pytest.raises(catalog_overlay.OverlayError):
+        catalog_overlay.validate_overlay(doc)
+
+
 def test_overlay_apply_is_idempotent():
     cards = [ApiCard(**c) for c in json.loads(json.dumps(API_V1))]
     for card in cards:
@@ -289,24 +310,22 @@ def test_catalog_changes_are_in_the_history(svc):
 @pytest.fixture
 def api(tmp_path, monkeypatch, svc):
     import main
-    from src.api import auth_routes, routes_catalog
+    from src.api import auth_routes, common, routes_catalog, routes_db
     from src.services import auth_middleware, banlist_service as banlist_module
     from src.services.api_key_service import ApiKeyService, FailedAttemptLimiter
+    from src.services.catalog_printings import PrintingStore
+    from src.services.catalog_updates import CatalogUpdates
 
-    set_storage_secret("test-storage-secret-that-is-at-least-32-characters")
     key_service = ApiKeyService(tmp_path / "api_keys.json")
     monkeypatch.setattr(auth_middleware, "api_key_service", key_service)
     monkeypatch.setattr(auth_routes, "api_key_service", key_service)
     monkeypatch.setattr(auth_middleware, "api_key_auth_limiter", FailedAttemptLimiter(max_failures=50))
-    monkeypatch.setattr(routes_catalog, "ygo_service", svc)
+    for module in (common, routes_catalog, routes_db):
+        monkeypatch.setattr(module, "ygo_service", svc)
+    monkeypatch.setattr(routes_catalog.updates, "catalog_updates", CatalogUpdates(None, svc, PrintingStore(str(tmp_path / "catalog")), lambda: ""))
     monkeypatch.setattr(banlist_module, "BANLIST_DIR", str(tmp_path / "banlists"))
     (tmp_path / "banlists").mkdir()
 
-    async def threaded_io_bound(func, *args, **kwargs):
-        loop = asyncio.get_running_loop()
-        return await loop.run_in_executor(None, lambda: func(*args, **kwargs))
-
-    monkeypatch.setattr(nicegui_run, "io_bound", threaded_io_bound, raising=False)
     client = TestClient(main.app, follow_redirects=False)
     keys = {scope: key_service.create_key(f"{scope}-key", scope).key for scope in ("read", "write", "admin")}
     yield SimpleNamespace(client=client, keys=keys, svc=svc)
@@ -323,6 +342,7 @@ ADMIN_CALLS = [
     ("POST", "/api/v1/db/cards", {"name": "X", "type": "Spell Card"}),
     ("PATCH", "/api/v1/db/cards/1", {"desc": "x"}),
     ("DELETE", "/api/v1/db/cards/1", None),
+    ("POST", "/api/v1/db/cards/1/undo", {"changed": {"desc": "x"}, "before": {"desc": "y"}, "corrected": []}),
     ("POST", "/api/v1/db/cards/1/variants", {"set_code": "A-1", "set_rarity": "Common"}),
     ("PATCH", "/api/v1/db/cards/1/variants/v", {"set_rarity": "Common"}),
     ("DELETE", "/api/v1/db/cards/1/variants/v", None),
@@ -334,7 +354,15 @@ ADMIN_CALLS = [
     ("POST", "/api/v1/db/overlay/migration", None),
     ("POST", "/api/v1/db/overlay/migration/possible-deletions", {"action": "apply"}),
     ("GET", "/api/v1/db/overlay/migration/report", None),
+    ("GET", "/api/v1/db/overlay/migration/possible-deletions", None),
+    ("GET", "/api/v1/db/overlay/migration/kept", None),
+    ("POST", "/api/v1/db/overlay/last-good", None),
+    ("POST", "/api/v1/db/overlay/last-good/keep-file", {"lost": 1}),
+    ("POST", "/api/v1/db/overlay/last-good/undo", {"kept": "overlay.damaged-20261222-100000-000000.json", "used_at": "x"}),
     ("DELETE", "/api/v1/db/cards/1/edits", None),
+    ("POST", "/api/v1/db/edits/ce-0/undo", None),
+    ("POST", "/api/v1/db/cards/1/pictures", None),
+    ("POST", "/api/v1/db/cards/1/artwork", {"variant_ids": ["v"], "image_id": 1}),
     ("POST", "/api/v1/db/update/check", {"max_requests": 0, "wait": True}),
     ("POST", "/api/v1/db/update/apply", {"dry_run": True}),
     ("POST", "/api/v1/db/update/undo", {}),
@@ -343,6 +371,7 @@ ADMIN_CALLS = [
 ]
 READ_CALLS = [
     ("GET", "/api/v1/db/overlay"), ("GET", "/api/v1/db/overlay/summary"), ("GET", "/api/v1/db/overlay/baked"), ("GET", "/api/v1/db/overlay/migration"),
+    ("GET", "/api/v1/db/edits"), ("GET", "/api/v1/db/cards/1/entry"),
     ("GET", "/api/v1/banlists"), ("GET", "/api/v1/banlists/TCG"),
     ("GET", "/api/v1/db/update"), ("GET", "/api/v1/db/update/items"), ("GET", "/api/v1/db/duplicates"),
 ]
@@ -350,7 +379,7 @@ READ_CALLS = [
 
 def _template(path: str) -> str:
     for concrete, template in (("/cards/1", "/cards/{card_id}"), ("/variants/v", "/variants/{variant_id}"),
-                               ("/sets/LOB", "/sets/{prefix}"), ("/banlists/TCG", "/banlists/{name}")):
+                               ("/sets/LOB", "/sets/{prefix}"), ("/edits/ce-0", "/edits/{edit_id}"), ("/banlists/TCG", "/banlists/{name}")):
         path = path.replace(concrete, template)
     return path
 
@@ -492,12 +521,13 @@ def test_damaged_overlay_file_falls_back_to_last_good_copy_on_load(svc, tmp_path
     assert svc.migration_status("en")["overlay_error"]
 
 
-def test_refresh_with_a_damaged_overlay_stops_and_changes_nothing(svc, tmp_path):
+def test_refresh_with_a_damaged_overlay_and_no_copy_stops_and_changes_nothing(svc, tmp_path):
     """R1-02: local edits are never dropped silently."""
     asyncio.run(svc.update_card_fields(1, {"desc": "Local text."}))
     db = tmp_path / "db" / "card_db.json"
     before = db.read_bytes()
     (tmp_path / "db" / "overlay.json").write_text('{"schema_version": 1, "languages": {"en": {')
+    (tmp_path / "db" / "overlay.last-good.json").unlink()
     with pytest.raises(catalog_overlay.OverlayError):
         svc.test_refresh()
     assert db.read_bytes() == before
@@ -505,7 +535,374 @@ def test_refresh_with_a_damaged_overlay_stops_and_changes_nothing(svc, tmp_path)
     assert failed and "cannot be read" in failed[0]["summary"]
 
 
-def test_refresh_api_reports_a_damaged_overlay(api, tmp_path):
+def test_the_last_good_copy_takes_the_place_of_a_damaged_file_and_back(api, tmp_path, monkeypatch):
+    checked = []
+    monkeypatch.setattr("src.services.updates.update_scheduler.run_now", lambda jobs, again: checked.append(jobs))
+    h, path = _h(api.keys["admin"]), tmp_path / "db" / "overlay.json"
+    post = lambda url, body=None: api.client.post(f"/api/v1/db/overlay/last-good{url}", headers=h, json=body)  # noqa: E731
+    status = lambda: api.client.get("/api/v1/db/overlay/migration", headers=h).json()  # noqa: E731
+    asyncio.run(api.svc.update_card_fields(1, {"desc": "Kept."}))
+    assert "good_copy" not in status() and post("").status_code == 409  # it can be read
+    good = json.loads(path.read_text())
+    path.write_text('{"schema_version": 1, "languages": {"en"')
+    copy = status()["good_copy"]
+    assert copy == {"at": good["updated_at"], "missing": 0, "cards": 1, "lost": None}
+    used = post("")
+    assert used.status_code == 200, used.text
+    assert (tmp_path / "db" / used.json()["kept"]).read_text() == '{"schema_version": 1, "languages": {"en"'
+    assert json.loads(path.read_text())["languages"] == good["languages"] and not status()["overlay_error"]
+    assert checked == [["catalog"]] and _cards(api.svc)[1].desc == "Kept."
+    with patch.object(ygo_api.requests, "get", return_value=_Response(API_V1)):
+        assert api.client.post("/api/v1/db/refresh", headers=h, json={}).status_code == 200
+    assert _cards(api.svc)[1].desc == "Kept."
+
+    assert post("/undo", used.json()).status_code == 200
+    assert path.read_text() == '{"schema_version": 1, "languages": {"en"' and status()["overlay_error"]
+    assert post("/undo", used.json()).status_code == 409  # not twice
+    again = post("").json()
+    asyncio.run(api.svc.update_card_fields(1, {"desc": "Later."}))
+    refused = post("/undo", again)
+    assert refused.status_code == 409 and "since" in refused.json()["detail"]
+    assert _cards(api.svc)[1].desc == "Later."
+    for name in ("../overlay.json", "card_db.json"):
+        assert post("/undo", {"kept": name, "used_at": again["used_at"]}).status_code == 409
+
+
+def test_a_file_that_came_with_a_backup_has_a_good_copy_as_soon_as_it_is_read(svc, tmp_path):
+    asyncio.run(svc.update_card_fields(1, {"desc": "Kept."}))
+    good, path = tmp_path / "db" / "overlay.last-good.json", tmp_path / "db" / "overlay.json"
+    good.unlink()
+    svc.overlay._kept = None  # as after a restart
+    svc.overlay.load()
+    assert json.loads(good.read_text())["languages"] == json.loads(path.read_text())["languages"]
+    changed = path.read_text().replace("Kept.", "By hand.")
+    path.write_text(changed)
+    svc.overlay.load()
+    path.write_text("damaged")
+    assert svc.overlay.load_with_fallback()[0]["languages"]["en"]["cards"]["1"]["fields"]["desc"] == "By hand."
+    svc.overlay.damage()
+    assert "By hand." in good.read_text()  # a damaged file is never copied
+
+
+def _changed(text, change):
+    doc = json.loads(text)
+    change(doc)
+    return json.dumps(doc)
+
+
+def _in_en(**values):
+    return lambda text: _changed(text, lambda doc: doc["languages"]["en"].update(values))
+
+
+def _in_card(**values):
+    return lambda text: _changed(text, lambda doc: doc["languages"]["en"]["cards"]["1"].update(values))
+
+
+# How a file with two changed cards can be damaged.
+SHAPES = {
+    "cut off at the start": lambda text: text[:40], "cut off in the middle": lambda text: text[:len(text) // 2],
+    "cut off at the end": lambda text: text.rstrip()[:-1], "empty": lambda text: "", "only spaces": lambda text: " \n",
+    "null bytes": lambda text: "\0" * len(text), "not JSON": lambda text: "not json", "twice": lambda text: text + text,
+    "not text": lambda text: b"\xff\xfe" + text.encode(), "null": lambda text: "null", "list": lambda text: "[]",
+    "empty object": lambda text: "{}", "text": lambda text: '"overlay"',
+    "other version": lambda text: text.replace('"schema_version": 1', '"schema_version": 2'),
+    "version as text": lambda text: text.replace('"schema_version": 1', '"schema_version": "1"'),
+    "no languages": lambda text: '{"schema_version": 1}', "languages null": lambda text: '{"schema_version": 1, "languages": null}',
+    "language null": lambda text: '{"schema_version": 1, "languages": {"en": null}}',
+    "cards null": _in_en(cards=None), "cards a list": _in_en(cards=[]), "cards misspelt": lambda text: text.replace('"cards"', '"card"'),
+    "languages empty": lambda text: '{"schema_version": 1, "languages": {}}',
+    "cards empty": _in_en(cards={}), "rules null": _in_en(set_rules=None), "rules an object": _in_en(set_rules={}),
+    "card null": lambda text: _changed(text, lambda doc: doc["languages"]["en"]["cards"].update({"1": None})),
+    "fields null": _in_card(fields=None), "fields a list": _in_card(fields=[]), "variants a list": _in_card(variants=[]),
+    "wrong type in a card": _in_card(fields={"atk": "12"}), "gone": lambda text: None,
+}
+
+
+LOST = ("languages empty", "cards empty")  # it could also be meant
+
+
+@pytest.mark.parametrize("restarted", [False, True], ids=["read", "restarted"])
+@pytest.mark.parametrize("shape", SHAPES)
+def test_a_damaged_file_never_reaches_the_good_copy(api, tmp_path, shape, restarted):
+    h, path, good = _h(api.keys["admin"]), tmp_path / "db" / "overlay.json", tmp_path / "db" / "overlay.last-good.json"
+    for card in (1, 2):
+        asyncio.run(api.svc.update_card_fields(card, {"desc": f"Mine {card}."}))
+    kept, damaged = good.read_bytes(), SHAPES[shape](path.read_text())
+    if damaged is None:
+        path.unlink()
+    else:
+        path.write_bytes(damaged if isinstance(damaged, bytes) else damaged.encode())
+    if restarted:
+        api.svc.overlay._kept = None
+        _reload(api.svc)
+    for url in ("/api/v1/db/overlay/migration", "/api/v1/db/overlay/summary", "/api/v1/db/overlay/migration"):
+        assert api.client.get(url, headers=h).json()["overlay_error"], url
+    assert good.read_bytes() == kept
+    assert [_cards(api.svc)[card].desc for card in (1, 2)] == ["Mine 1.", "Mine 2."]
+    for answer in (api.client.patch("/api/v1/db/cards/1", headers=h, json={"desc": "x"}), api.client.get("/api/v1/db/duplicates", headers=h),
+                   api.client.get("/api/v1/db/edits", headers=h), api.client.get("/api/v1/db/cards/1/entry", headers=h),
+                   api.client.get("/api/v1/db/overlay", headers=h)):
+        assert answer.status_code == 409 and answer.json()["code"] == "own_changes_damaged", answer.text
+        said = "2 of your own changes are missing in " if shape in LOST else "The file with your own catalog changes is damaged."
+        assert answer.json()["detail"].startswith(said) and "Error" not in answer.json()["detail"]
+    assert good.read_bytes() == kept
+    assert api.client.post("/api/v1/db/overlay/last-good", headers=h).status_code == 200
+    assert [json.loads(path.read_text())["languages"]["en"]["cards"][card]["fields"]["desc"] for card in "12"] == ["Mine 1.", "Mine 2."]
+
+
+def _texts(folder):
+    """The own card texts in every copy."""
+    return [{cid: entry["fields"]["desc"] for cid, entry in json.loads(one.read_text())["languages"].get("en", {}).get("cards", {}).items()}
+            for one in sorted(folder.glob("overlay.last-good*.json")) if ".info." not in one.name]
+
+
+def _lack(*keys):
+    def change(doc):
+        for key in keys:
+            place = doc["languages"]["en"]
+            for step in key[:-1]:
+                place = place[step]
+            del place[key[-1]]
+    return change
+
+
+# How a file that can be read lacks something: how many changes.
+SMALLER = {"no cards, one rule left": (3, _lack(["cards"])), "one card": (1, _lack(["cards", "2"])), "one field": (1, _lack(["cards", "3", "fields"])),
+           "two cards": (2, _lack(["cards", "2"], ["cards", "3"])), "the rule": (1, _lack(["set_rules", 0]))}
+
+
+def _partly(api, tmp_path, shape):
+    """A renamed set and three changed cards, then the file lacks a part of it."""
+    asyncio.run(api.svc.bulk_update_set_prefix("LOB", "LOB2"))
+    for card in (1, 2, 3):
+        asyncio.run(api.svc.update_card_fields(card, {"desc": f"Mine {card}."}))
+    path = tmp_path / "db" / "overlay.json"
+    path.write_text(_changed(path.read_text(), SMALLER[shape][1]))
+    api.svc.overlay._kept = None  # as after a restart
+    _reload(api.svc)
+    status = lambda: api.client.get("/api/v1/db/overlay/migration", headers=_h(api.keys["admin"])).json()  # noqa: E731
+    return path, tmp_path / "db" / "overlay.last-good.json", status
+
+
+@pytest.mark.parametrize("shape", SMALLER)
+def test_a_partly_damaged_file_is_named_and_ordinary_edits_never_push_the_copy_out(api, tmp_path, shape):
+    """V2-01: with one rule left there was no word, and after six edits no copy had the three texts."""
+    path, good, status = _partly(api, tmp_path, shape)
+    lost, whole, smaller = SMALLER[shape][0], good.read_bytes(), path.read_bytes()
+    assert status()["good_copy"]["lost"] == lost and status()["overlay_error"].startswith(f"{lost} of your own changes ")
+    h = _h(api.keys["admin"])
+    for number in range(8):
+        answer = api.client.patch("/api/v1/db/cards/1", headers=h, json={"desc": f"New {number}."})
+        assert answer.status_code == 409 and answer.json()["code"] == "own_changes_damaged" and "missing" in answer.json()["detail"]
+    with patch.object(ygo_api.requests, "get", return_value=_Response(API_V1)):
+        assert api.client.post("/api/v1/db/refresh", headers=h, json={}).status_code in (200, 202)  # with the good copy
+    assert good.read_bytes() == whole and path.read_bytes() == smaller
+    assert [_cards(api.svc)[card].desc for card in (1, 2, 3)] == ["Mine 1.", "Mine 2.", "Mine 3."]
+    assert api.client.post("/api/v1/db/overlay/last-good", headers=h).status_code == 200
+    assert json.loads(path.read_text())["languages"] == json.loads(whole)["languages"] and not status()["overlay_error"]
+    assert api.client.patch("/api/v1/db/cards/1", headers=h, json={"desc": "New."}).status_code == 200
+
+
+def test_home_names_the_missing_changes_until_each_decision_and_every_page_hears_of_it(api, tmp_path, monkeypatch):
+    """V3-01: only Updates and the card catalog said so."""
+    from src.api import routes_home
+    from src.web.live import _AREAS
+
+    monkeypatch.setattr(routes_home, "ygo_service", api.svc)
+    path, _good, _status = _partly(api, tmp_path, "two cards")
+    told, h = [], _h(api.keys["admin"])
+    listener = lambda entry: told.append(_AREAS.get(entry["entity_type"]))  # noqa: E731
+    audit.add_listener(listener)
+    home = lambda: routes_home._own_changes().model_dump()  # noqa: E731
+    try:
+        for url, body in (("last-good/keep-file", {"lost": 2}), ("last-good", None)):
+            assert home() == {"missing": 2, "damaged": False}
+            used = api.client.post(f"/api/v1/db/overlay/{url}", headers=h, json=body)
+            assert used.status_code == 200 and home() == {"missing": 0, "damaged": False} and "app" in told, url
+            told.clear()
+            assert api.client.post("/api/v1/db/overlay/last-good/undo", headers=h, json=used.json()).status_code == 200 and "app" in told, url
+            told.clear()
+    finally:
+        audit.remove_listener(listener)
+    path.write_text("{")
+    assert home() == {"missing": 0, "damaged": True}
+
+
+def test_a_file_that_somebody_made_smaller_on_purpose_is_kept_after_one_question_with_undo(api, tmp_path):
+    path, good, status = _partly(api, tmp_path, "two cards")
+    h, whole = _h(api.keys["admin"]), good.read_bytes()
+    post = lambda url, body=None, key="admin": api.client.post(f"/api/v1/db/overlay/last-good/{url}", headers=_h(api.keys[key]), json=body)  # noqa: E731
+    assert post("keep-file", {"lost": 2}, "write").status_code == 403 and post("keep-file", {"lost": 1}).status_code == 409
+    used = post("keep-file", {"lost": 2})
+    assert used.status_code == 200, used.text
+    assert (tmp_path / "db" / used.json()["kept"]).read_bytes() == whole and not status()["overlay_error"]
+    assert [_cards(api.svc)[card].desc for card in (1, 2, 3)] == ["Mine 1.", "Original text.", "Original text."]
+    said = audit.query(entity_type="catalog_overlay")["items"][0]
+    assert said["summary"] == "File with fewer own card changes kept as it is" and "Mine 2." in json.dumps(said["before"])
+    assert post("keep-file", {"lost": 2}).status_code == 409  # not twice
+
+    assert post("undo", used.json()).status_code == 200
+    assert good.read_bytes() == whole and status()["good_copy"]["lost"] == 2 and status()["good_copy"]["missing"] == 0
+    assert [_cards(api.svc)[card].desc for card in (1, 2, 3)] == ["Mine 1.", "Mine 2.", "Mine 3."]
+
+    again = post("keep-file", {"lost": 2}).json()
+    api.svc.overlay._kept = None
+    assert not status()["overlay_error"]
+    assert api.client.patch("/api/v1/db/cards/2", headers=h, json={"desc": "New."}).status_code == 200
+    assert post("undo", again).status_code == 409
+    assert _texts(tmp_path / "db")[-1] == {"1": "Mine 1.", "2": "New."} and {"1": "Mine 1.", "2": "Mine 2.", "3": "Mine 3."} in _texts(tmp_path / "db")
+
+
+def _backup(tmp_path, name="b.zip"):
+    from src.services import backup_service
+
+    backup_service.export_bundle(str(tmp_path / "out" / name), str(tmp_path))
+    return str(tmp_path / "out" / name)
+
+
+@pytest.mark.parametrize("mode, here", [("replace", None), ("replace", "own"), ("merge", None), ("merge", "own")])
+@pytest.mark.parametrize("how", ["one card", "cut off", "gone"])
+def test_a_backup_made_while_own_changes_are_missing_asks_the_same_question_again(api, tmp_path, tmp_path_factory, how, mode, here):
+    """V3-02: it had only the smaller file, so the restored data had lost the rest without a word."""
+    from src.services import backup_service
+
+    path, good, _status = _partly(api, tmp_path, "one card")
+    if how == "cut off":
+        path.write_text("{cut")
+    elif how == "gone":
+        path.unlink()
+    api.svc.overlay._kept = None
+    said, smaller = api.svc.overlay.damage(), path.read_bytes() if path.exists() else None
+    before = {one.name: one.read_bytes() for one in (tmp_path / "db").glob("*.json")}
+    bundle = _backup(tmp_path)
+    assert {one.name: one.read_bytes() for one in (tmp_path / "db").glob("*.json")} == before  # it only looks
+    data = tmp_path_factory.mktemp("new") / "data"
+    if here:  # with own changes, which "only add missing files" keeps
+        (data / "db").mkdir(parents=True)
+        (data / "db" / "overlay.json").write_text(json.dumps(catalog_overlay.empty_overlay()))
+        mine = (data / "db" / "overlay.json").read_bytes()
+    report = backup_service.restore_bundle(bundle, str(data), mode=mode, convert_legacy=False)
+    assert report["verified"] and not (data / "db" / "overlay.missing.json").exists()
+    store = catalog_overlay.OverlayStore(lambda: str(data / "db" / "overlay.json"))
+    if here and mode == "merge":
+        assert (data / "db" / "overlay.json").read_bytes() == mine and store.damage() is None and store.good_copy() == store.load()
+        return
+    assert (data / "db" / "overlay.last-good.json").read_bytes() == good.read_bytes()
+    assert ((data / "db" / "overlay.json").read_bytes() if smaller else None) == smaller and store.damage() == said
+    if how == "one card":  # the one choice
+        kept = store.keep_smaller(store.smaller().doc)
+        assert store.damage() is None and "2" not in store.load()["languages"]["en"]["cards"]
+        store.put_damaged_back(kept["kept"], kept["used_at"])
+        assert store.damage() == said
+    store.put_good_back()  # the other one
+    assert store.load()["languages"] == json.loads(good.read_bytes())["languages"] and set(store.load()["languages"]["en"]["cards"]) >= {"1", "2", "3"}
+    assert store.open_question() is None
+
+
+def test_a_backup_has_no_copy_without_a_question_and_a_useless_one_changes_nothing(api, tmp_path, tmp_path_factory):
+    import zipfile
+    from src.services import backup_service
+
+    _path, _good, _status = _partly(api, tmp_path, "one card")
+    asked = _backup(tmp_path, "asked.zip")
+    asyncio.run(api.svc.use_good_overlay())
+    (tmp_path / "db" / "overlay.missing.json").write_text("left by an earlier version")
+    whole = _backup(tmp_path, "whole.zip")
+    assert "data/db/overlay.missing.json" in zipfile.ZipFile(asked).namelist() and "data/db/overlay.missing.json" not in zipfile.ZipFile(whole).namelist()
+    data = tmp_path_factory.mktemp("new") / "data"
+    backup_service.restore_bundle(whole, str(data), convert_legacy=False)
+    store = catalog_overlay.OverlayStore(lambda: str(data / "db" / "overlay.json"))
+    assert not (data / "db" / "overlay.last-good.json").exists() and store.damage() is None and store.good_copy() == store.load()
+    for nonsense in (None, {}, {"good": {"languages": 3}, "info": {}}):
+        assert store.take_question(nonsense) is False and store.damage() is None
+
+
+def test_what_another_device_took_back_is_no_damage_if_the_history_says_so(svc, tmp_path):
+    """V2-02: a synchronized folder, copies per device."""
+    path, good, info = (tmp_path / "db" / f"overlay{name}.json" for name in ("", ".last-good", ".last-good.info"))
+    asyncio.run(svc.update_card_fields(1, {"desc": "Mine."}))
+    here = [(one, one.read_bytes()) for one in (good, info)]
+    asyncio.run(svc.forget_card_edits(1, "fields"))  # the other device, with a file that says nothing about itself
+    catalog_overlay._atomic_write_json(str(path), {k: v for k, v in json.loads(path.read_text()).items() if k != "written"})
+    for one, body in here:
+        one.write_bytes(body)
+    log = [(one, one.read_bytes()) for one in (tmp_path / "audit").glob("*.jsonl")]
+    for one, body in log:  # the history has not come yet
+        one.write_text("".join(line for line in body.decode().splitlines(True) if json.loads(line)["id"] <= json.loads(here[1][1])["history"]))
+    svc.overlay._kept = None
+    assert svc.overlay.damage() == "1 of your own changes is missing"
+    for one, body in log:
+        one.write_bytes(body)
+    assert svc.overlay.damage() is None and good.read_bytes() == path.read_bytes()
+    path.write_bytes(here[0][1])  # and the other way round
+    assert svc.overlay.damage() is None
+
+
+def test_a_sound_file_is_never_compared_with_an_older_copy(svc, tmp_path):
+    """V2-02: everything was taken back, then only the copy is damaged."""
+    for text in ("a", "b"):
+        asyncio.run(svc.update_card_fields(1, {"desc": text}))
+    asyncio.run(svc.forget_card_edits(1, "fields"))
+    good = tmp_path / "db" / "overlay.last-good.json"
+    for info_there in (True, False):
+        good.write_text("cut")
+        if not info_there:
+            (tmp_path / "db" / "overlay.last-good.info.json").unlink()
+        svc.overlay._kept = None
+        assert svc.overlay.damage() is None and svc.overlay.load()["languages"]["en"]["cards"] == {}
+        assert json.loads(good.read_text())["languages"]["en"]["cards"] == {}
+
+
+def test_only_the_last_few_former_copies_stay(svc, tmp_path):
+    for number in range(9):
+        asyncio.run(svc.update_card_fields(1, {"desc": f"Text {number}."}))
+    former = sorted((tmp_path / "db").glob("overlay.last-good-*.json"))
+    assert [json.loads(one.read_text())["languages"]["en"]["cards"]["1"]["fields"]["desc"] for one in former] == [f"Text {n}." for n in range(3, 8)]
+    (tmp_path / "db" / "overlay.last-good.json").write_text("damaged")
+    (tmp_path / "db" / "overlay.json").write_text("damaged")
+    assert svc.overlay.load_with_fallback()[0]["languages"]["en"]["cards"]["1"]["fields"]["desc"] == "Text 7."
+
+
+def _refuses(*_):
+    raise OSError("no space")
+
+
+def test_the_last_own_change_can_be_taken_back_even_if_openyugi_stops_then(svc, monkeypatch):
+    asyncio.run(svc.update_card_fields(1, {"desc": "Mine."}))
+    with monkeypatch.context() as stopped:
+        stopped.setattr(svc.overlay, "_write_good", _refuses)
+        asyncio.run(svc.forget_card_edits(1, "fields"))
+    svc.overlay._kept = None
+    assert svc.overlay.damage() is None and svc.overlay.load()["languages"]["en"]["cards"] == {}
+
+
+def test_the_number_of_changes_that_the_good_copy_lacks(svc, tmp_path, monkeypatch):
+    path = tmp_path / "db" / "overlay.json"
+
+    def missing():
+        whole = path.read_text()
+        path.write_text("damaged")
+        found = svc.migration_status()["good_copy"]["missing"]
+        path.write_text(whole)
+        return found
+
+    asyncio.run(svc.update_card_fields(1, {"desc": "Mine."}))
+    monkeypatch.setattr(catalog_overlay, "utc_now", lambda: "2020-01-01T00:00:00.000Z")  # as if the entry came long after it
+    asyncio.run(svc.update_card_fields(2, {"desc": "Mine."}))
+    assert missing() == 0
+    with svc.overlay.lock():  # as the repair of the catalog does it
+        doc = svc.overlay.load()
+        doc["languages"]["en"]["cards"]["2"]["fields"]["desc"] = "Repaired."
+        svc.overlay.save(doc, updated_at=doc["updated_at"])
+    assert missing() == 0
+    monkeypatch.setattr(svc.overlay, "_write_good", _refuses)
+    for number in range(3):
+        asyncio.run(svc.update_card_fields(1, {"desc": f"Text {number}."}))
+    assert missing() == 3
+
+
+def test_refresh_api_reports_a_damaged_overlay_without_a_copy(api, tmp_path):
+    (tmp_path / "db" / "overlay.last-good.json").unlink(missing_ok=True)
     (tmp_path / "db" / "overlay.json").write_text("not json")
     with patch.object(ygo_api.requests, "get", return_value=_Response(API_V1)):
         response = api.client.post("/api/v1/db/refresh", headers=_h(api.keys["admin"]), json={})
@@ -612,3 +1009,130 @@ def test_preview_correction_requires_verified_passcode_code_and_placeholder():
     assert [[v.set_rarity for v in c.card_sets] for c in parsed] == [
         ["Ultra Rare", "Secret Rare", "New", "New"], ["New"], ["Ultra Rare"]]
     assert bear["card_sets"][0]["set_rarity"] == "New"
+
+
+def test_a_card_edit_can_be_taken_back(api):
+    h, c = _h(api.keys["admin"]), api.client
+    local = lambda: api.svc.get_overlay()["languages"].get("en", {}).get("cards", {}).get("1", {}).get("fields", {})  # noqa: E731
+    first = c.patch("/api/v1/db/cards/1", headers=h, json={"desc": "One"}).json()
+    second = c.patch("/api/v1/db/cards/1", headers=h, json={"desc": "Two", "atk": 7}).json()
+    assert c.patch("/api/v1/db/cards/1", headers=h, json={"desc": "Two"}).json()["undo"] is None
+    late = c.post("/api/v1/db/cards/1/undo", headers=h, json=first["undo"])
+    assert late.status_code == 409 and "corrected again" in late.json()["detail"]
+    back = c.post("/api/v1/db/cards/1/undo", headers=h, json=second["undo"]).json()
+    assert back["desc"] == "One" and local() == {"desc": "One"}  # it was a correction before, the attack was not
+    assert c.post("/api/v1/db/cards/1/undo", headers=h, json=first["undo"]).json()["desc"] == "Original text."
+    assert local() == {} and _cards(api.svc)[1].desc == "Original text."
+
+
+@pytest.mark.parametrize("method, path, body", [
+    ("PATCH", "/api/v1/db/cards/1", {"level": -5}), ("PATCH", "/api/v1/db/cards/1", {"atk": -2}),
+    ("PATCH", "/api/v1/db/cards/1", {"def": -2}), ("PATCH", "/api/v1/db/cards/1", {"linkval": 9}),
+    ("PATCH", "/api/v1/db/cards/1/variants/v", {"cardmarket_url": "javascript:alert(1)"}),
+    ("PATCH", "/api/v1/db/cards/1/variants/v", {"cardmarket_url": "http://www.example.com/a"}),
+    ("PATCH", "/api/v1/db/cards/1/variants/v", {"cardmarket_url": "https://user@www.example.com/a"}),
+    ("POST", "/api/v1/db/cards", {"name": "X", "type": "Spell Card", "card_images": [{"id": 5, "image_url": "javascript:alert(1)", "image_url_small": ""}]}),
+])
+def test_impossible_values_and_unsafe_addresses_are_refused(method, path, body):
+    from fastapi import FastAPI
+    from fastapi.testclient import TestClient
+
+    from src.api import routes_catalog
+    from src.api.auth import Principal, get_principal
+
+    app = FastAPI()
+    app.include_router(routes_catalog.router)
+    app.dependency_overrides[get_principal] = lambda: Principal(kind="user", name="admin", scope="admin")
+    assert TestClient(app).request(method, path, json=body).status_code == 422
+
+
+@pytest.mark.parametrize("address", [None, "", "https://www.cardmarket.com/en/YuGiOh/Products/Singles/A/B?language=1", "https://example.com"])
+def test_ordinary_addresses_pass(address):
+    from src.api.routes_catalog import VariantUpdate
+
+    assert VariantUpdate(cardmarket_url=address).cardmarket_url == address
+
+
+def _second_device(svc, tmp_path, change, history):
+    """The good copy of this device is from before ``change``, which another one made. Returns the file and its parts."""
+    path, good, info = (tmp_path / "db" / f"overlay{name}.json" for name in ("", ".last-good", ".last-good.info"))
+    for card in (1, 2):
+        asyncio.run(svc.update_card_fields(card, {"desc": f"Mine {card}."}))
+    here = {one: one.read_bytes() for one in (good, info, *(tmp_path / "audit").glob("*.jsonl"))}
+    change()
+    for one, body in here.items():
+        if one.suffix == ".json" or not history:
+            one.write_bytes(body)
+    svc.overlay._kept = None
+    return path, good
+
+
+def _old_version(svc, monkeypatch, tmp_path, copies=True):
+    """How 969e30f7 saves: no checksum, neither in the file nor in the history, and the copy without its notes."""
+    def save(doc, *, summary=None, action=None, updated_at=None):
+        from src.core import audit_snapshots
+
+        before = audit_snapshots.read_json_document(svc.overlay.path)
+        doc = {**doc, "schema_version": 1, "updated_at": catalog_overlay.utc_now()}
+        catalog_overlay._atomic_write_json(svc.overlay.path, doc)
+        if copies:
+            catalog_overlay._atomic_write_json(svc.overlay.last_good_path, doc)
+        catalog_overlay.record_overlay_change(before, doc, summary=summary, action=action)
+
+    monkeypatch.setattr(svc.overlay, "save", save)
+
+
+def test_another_device_without_the_history_is_no_false_alarm(svc, tmp_path):
+    """V2-05: the file itself says that it follows the copy, also several changes later."""
+    def change():
+        for text in ("a", "b"):
+            asyncio.run(svc.update_card_fields(3, {"desc": text}))
+        asyncio.run(svc.forget_card_edits(1, "fields"))
+
+    path, good = _second_device(svc, tmp_path, change, history=False)
+    whole, kept = path.read_text(), good.read_bytes()
+    path.write_text(_changed(whole, _lack(["cards", "2"])))  # what lost a part no longer has its checksum
+    assert svc.overlay.damage() == "2 of your own changes are missing" and good.read_bytes() == kept
+    path.write_text(whole)
+    assert svc.overlay.damage() is None and good.read_bytes() == path.read_bytes()
+
+
+def test_two_devices_that_both_changed_something_are_asked_about(svc, tmp_path):
+    asyncio.run(svc.update_card_fields(1, {"desc": "Both have this."}))
+    path = tmp_path / "db" / "overlay.json"
+    common = path.read_bytes()
+    asyncio.run(svc.update_card_fields(2, {"desc": "The other device."}))
+    theirs = path.read_bytes()
+    path.write_bytes(common)
+    svc.overlay.save(json.loads(common) | {"written": None}, summary="here", action="import")
+    asyncio.run(svc.update_card_fields(3, {"desc": "Here."}))
+    path.write_bytes(theirs)
+    svc.overlay._kept = None
+    assert svc.overlay.damage() == "1 of your own changes is missing"
+
+
+@pytest.mark.parametrize("take", ["fields", "set"])
+def test_another_device_with_the_old_version_is_no_false_alarm(svc, tmp_path, monkeypatch, take):
+    asyncio.run(svc.bulk_update_set_prefix("LOB", "LOB2"))
+
+    def change():
+        with monkeypatch.context() as old:
+            _old_version(svc, old, tmp_path)
+            asyncio.run(svc.forget_card_edits(1, "fields") if take == "fields" else svc.bulk_update_set_prefix("LOB2", "LOB"))
+
+    path, good = _second_device(svc, tmp_path, change, history=True)
+    whole, kept = path.read_text(), good.read_bytes()
+    path.write_text(_changed(whole, _lack(["cards", "2"])))  # the history says nothing about this one
+    assert svc.overlay.damage() and good.read_bytes() == kept
+    path.write_text(whole)
+    assert svc.overlay.damage() is None and good.read_bytes() == path.read_bytes()
+
+
+def test_an_old_version_that_could_not_write_its_copy_is_no_false_alarm(svc, tmp_path, monkeypatch):
+    asyncio.run(svc.update_card_fields(1, {"desc": "Mine."}))
+    (tmp_path / "db" / "overlay.last-good.info.json").unlink()
+    with monkeypatch.context() as old:
+        _old_version(svc, old, tmp_path, copies=False)
+        asyncio.run(svc.forget_card_edits(1, "fields"))
+    svc.overlay._kept = None
+    assert svc.overlay.damage() is None and svc.overlay.load()["languages"]["en"]["cards"] == {}

@@ -1,6 +1,8 @@
 from src.core.models import Collection, CollectionCard, CollectionVariant, CollectionEntry, ApiCard
+from src.core import stack_origin
 from src.core.stack_cost import UNKNOWN, add_copies, cost_from, merge_stack, set_cost, set_price, take_copies
 from src.core.utils import generate_variant_id, printing_variant_id
+import re
 from typing import Any, Dict, List, Optional
 
 def _normalize_storage_position(position: Optional[str]) -> Optional[str]:
@@ -366,6 +368,7 @@ class CollectionEditor:
         cost = take_copies(entry, quantity)
         part.quantity = quantity
         set_cost(part, cost)
+        stack_origin.split(entry, part)
         return part
 
     @staticmethod
@@ -594,6 +597,26 @@ class CollectionEditor:
                 if variant_changed:
                     CollectionEditor._merge_duplicate_entries(variant)
 
+        return modified
+
+    @staticmethod
+    def rename_sections(collection: Collection, storage: str, names: Dict[str, Optional[str]]) -> bool:
+        """The copies in these sections of a box get the new name; ``None`` takes them out of the section only.
+        All names change at once, so two sections can swap theirs. Returns True if any changes were made."""
+        modified = False
+        for card in collection.cards:
+            for variant in card.variants:
+                changed = False
+                for entry in variant.entries:
+                    if entry.storage_location != storage or not entry.storage_position:
+                        continue
+                    section = re.sub(r"^Div:\s*", "", entry.storage_position.strip(), flags=re.IGNORECASE)
+                    if section in names:
+                        new = names[section]
+                        entry.storage_position = f"Div: {new}" if new else None
+                        changed = modified = True
+                if changed:
+                    CollectionEditor._merge_duplicate_entries(variant)
         return modified
 
     @staticmethod

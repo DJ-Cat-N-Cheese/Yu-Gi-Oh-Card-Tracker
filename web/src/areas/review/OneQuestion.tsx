@@ -1,0 +1,304 @@
+import { useQuery } from "@tanstack/react-query";
+import { type ReactNode, useEffect, useRef, useState } from "react";
+
+import { cardPicture } from "../../data/addresses";
+import type { Library } from "../../data/library";
+import { onCard } from "../../data/setCodes";
+import { useOpenLibrary } from "../../data/openLibrary";
+import { rarityOf, sessionQuery } from "../../data/scan";
+import { Button } from "../../ui/Button";
+import { Dialog } from "../../ui/Dialog";
+import { CheckBox } from "../../ui/Field";
+import { Fold } from "../../ui/Fold";
+import { Icon } from "../../ui/Icon";
+import { NotSavedNote } from "../../ui/NotSavedNote";
+import { RarityStamp } from "../../ui/Rarity";
+import { useKeys } from "../../ui/useKeys";
+import { Link } from "../../ui/Link";
+import { type Answer, asksEdition, type Details, type Field, isOnly, isPrintingClear, nameOf, neededBy, type Printing, printingAnswer, type Question, type Said, type Shown } from "./answer";
+import { ByHand } from "./ByHand";
+import { CloseUps } from "./CloseUp";
+import { type Given, groupsQuery, printingsQuery, useAnswer, useOneMoreCopy, useSkip } from "./data";
+import { MissingArtwork } from "./MissingArtwork";
+import { Traits } from "./Traits";
+
+const FIRST = 6;
+const UNREAD_FIRST = 12; // no code was read, so the order says little
+const FOLLOW: Record<Details["open"][number], string> = {
+  card: "Which card is this?", printing: "Which set code is printed on it?", rarity: "Which rarity is it?", language: "In which language is it printed?", edition: "Is it a 1st Edition?", artwork: "Which artwork does it show?",
+};
+
+/** One more thing to say after the printing was chosen; then the answer is complete. */
+interface Follow {
+  part: Field;
+  first?: string | undefined;
+  why?: string | undefined;
+}
+
+export interface EditionForAll {
+  /** Nothing is said for all yet, so the answer about this card is the first answer for the others. */
+  open: boolean;
+  /** A mixed pile: every card is asked about on its own. */
+  mixed: boolean;
+  setMixed: (mixed: boolean) => void;
+}
+
+export interface OneQuestionProps {
+  details: Details;
+  /** The cards with the same question, if they are answered as a group. */
+  members?: readonly Question[] | undefined;
+  /** Answered on this page; the groups of the server follow a moment later. */
+  isAnswered: (item: Pick<Question, "id" | "revision">) => boolean;
+  edition: EditionForAll;
+  onDone: (ids: string[], given?: Given) => void;
+  /** `again`: to be scanned once more. */
+  onDiscard: (items: readonly Question[], again?: boolean) => void;
+  discarding: boolean;
+}
+
+/** One card, its own picture beside what it could be. One press answers it; what else is open is asked, never guessed. */
+export function OneQuestion({ details, members, isAnswered, edition, onDone, onDiscard, discarding }: OneQuestionProps) {
+  const { library } = useOpenLibrary();
+  const { data: session } = useQuery(sessionQuery);
+  const { data: groups } = useQuery(groupsQuery);
+  const [said, setSaid] = useState<Said>({});
+  const [chosen, setChosen] = useState<{ what: Answer; printing?: Shown | undefined }>();
+  const [follow, setFollow] = useState<Follow>();
+  const [all, setAll] = useState(false);
+  const [ticked, setTogether] = useState(false);
+  const together = ticked || members !== undefined;
+  const [byHand, setByHand] = useState(false);
+  const heading = useRef<HTMLHeadingElement>(null);
+  const answer = useAnswer(onDone, (error) => setFollow((now) => neededBy(error) ?? now));
+  const oneMore = useOneMoreCopy(onDone);
+  const skip = useSkip(onDone);
+  const { suggested, pictured } = details;
+  const every = useQuery({ ...printingsQuery(details.card_id ?? 0), enabled: details.card_id !== null });
+  const more = (every.data ?? []).filter(({ id }) => !details.choices.some((one) => one.id === id));
+  // The catalog names most printings in English. The card keeps its language, so the codes are shown as they are on it.
+  const language = said.language ?? (!details.open.includes("language") ? details.language : details.suggested.complete ? details.suggested.language : null);
+  const regions = library?.vocabulary.regions ?? {};
+  const whole = onCard([...details.choices, ...more], language, regions);
+  const choices = all ? whole : onCard(details.choices, language, regions);
+  const equal = members ? { items: members } : groups?.map(({ items }) => ({ items: items.filter((one) => !isAnswered(one)) })).find(({ items }) => items.length > 1 && items.some(({ id }) => id === details.id));
+
+  useEffect(() => {
+    if (follow) heading.current?.focus({ preventScroll: true }); // the button that was pressed is gone
+  }, [follow]);
+
+  // Stands on the page to be checked; the press on the printing confirms it too. Equal cards may differ in it. It is
+  // there only if it was said for all cards, or if the scanner has a whole answer: then only with that answer.
+  const likely = details.open.includes("edition") && !together ? (suggested.first_edition ?? undefined) : undefined;
+  const send = (what: Answer, printing?: Shown, next: Said = said, forAll = false) => {
+    const isWhole = suggested.complete && printing?.id === suggested.choice_id;
+    const now = asksEdition(details, next) && likely !== undefined && (!suggested.complete || isWhole) ? { ...next, first_edition: likely } : next;
+    setSaid(next);
+    setChosen({ what, printing });
+    if (asksEdition(details, now)) return setFollow({ part: "edition" });
+    const { quantity, ...rest } = { ...(isWhole && !together && suggested.language && { language: suggested.language }), ...now };
+    const items = together && equal ? equal.items.map((item) => ({ ...item, name: details.name })) : [details];
+    answer.run({ items, answer: { ...what, ...rest, ...(quantity && quantity > 1 && !together && { quantity }) }, forAll });
+  };
+  const choose = (printing: Printing, image?: number) => send(printingAnswer(printing, choices, image), printing);
+
+  const skipped = details.status === "skipped";
+  // Whether it counts at all comes first: an answer about the printing must not add a card by the way.
+  const asksCopy = details.question === "possible_copy" && !follow;
+  const part = asksCopy ? undefined : follow?.part ?? (isOnly(details, "edition") ? "edition" : isOnly(details, "language") ? "language" : undefined);
+  const forAll = edition.open && !edition.mixed && !together && !details.from_import && !skipped;
+  const sayMore = (word: Said, all_ = false) => send(chosen?.what ?? {}, chosen?.printing, { ...said, ...word }, all_);
+  // A word is enough: these answers have buttons of their own instead of pictures.
+  const words: { label: string; best?: boolean; run: () => void }[] = asksCopy
+    ? [{ label: members ? `Yes, ${members.length} more copies` : "Yes, one more copy", run: () => (isPrintingClear(details) && (details.open.length === 0 || likely !== undefined) ? send({}) : oneMore.run(members ?? [details])) }, { label: "No, the same card", run: () => onDiscard(members ?? [details]) }]
+    : part === "edition" ? (likely === false ? [false, true] : [true, false]).map((first) => ({ label: first ? "1st Edition" : "Unlimited", best: first === likely, run: () => sayMore({ first_edition: first }, forAll) }))
+    : part === "language" ? languagesFirst(library, [follow?.first, suggested.language, session?.settings.defaults.language]).map(({ id, label }) => ({ label, run: () => sayMore({ language: id }) }))
+    : [];
+  const artworks = part === "artwork" && chosen?.printing ? artworksOf(library, chosen.printing.card_id) : [];
+  const pictures = words.length === 0;
+  const inPlace = pictures && !follow && choices.length === 0; // nothing to choose from: searching is the answer
+  // What is most likely comes first, whatever the order of the catalog.
+  const ordered = [...choices.filter(({ id }) => id === suggested.choice_id), ...choices.filter(({ id }) => id !== suggested.choice_id)];
+  const likelyShown = ordered.filter(({ id }) => details.likely.includes(id)).length;
+  const count = details.question === "rarity" ? ordered.length : likelyShown > 0 && details.question === "printing" ? likelyShown : details.question === "printing" ? UNREAD_FIRST : FIRST;
+  const shown = all ? ordered : ordered.slice(0, count);
+  const hidden = whole.length - shown.length;
+  // The catalog often names no artwork for a printing; then it is the one the scanner saw, unless that is the question.
+  const seenImage = details.open.includes("artwork") ? null : details.image_id;
+  const hand = <ByHand details={details} language={language} onLanguage={(other) => setSaid({ ...said, language: other })} library={library} busy={answer.busy} onChoose={choose} onSend={(what, printing) => send(what, printing)} />;
+  const back = follow && !answer.busy ? () => {
+    setFollow(undefined);
+    answer.dismiss();
+  } : undefined;
+  // Enter takes only what the page itself puts first; without that there is nothing to accept.
+  const first = shown[0];
+  const accept = !pictures ? words.find(({ best }) => best)?.run : artworks.length === 0 && first && first.id === suggested.choice_id ? () => choose(first) : undefined;
+  const actions = !pictures ? words.map(({ run }) => run)
+    : artworks.length > 0 ? artworks.map((image) => () => choose(chosen!.printing!, image))
+      : shown.map((printing) => () => choose(printing));
+  useKeys({
+    s: skipped || members ? undefined : () => skip.run(details),
+    Escape: back,
+    Enter: inPlace || answer.busy || oneMore.busy ? undefined : accept,
+    Delete: discarding ? undefined : () => onDiscard(members ?? [details]),
+    ...Object.fromEntries(actions.slice(0, 9).map((run, index) => [`${index + 1}`, run])),
+  });
+  const printing = chosen?.printing;
+  // The scanner could not read it, so a better picture helps more than any search. The question goes: the card comes once.
+  const canRescan = !follow && !members && details.source === "camera" && (details.card_id === null || details.read_code !== null);
+  const asksArtwork = details.card_id !== null && !members && (part === "artwork" || (!follow && details.question === "artwork"));
+
+  return (
+    <>
+      <div>
+        <h2 className="review-asks" ref={heading} tabIndex={-1}>{follow ? FOLLOW[follow.part] : details.asks.text}</h2>
+        <p className="small">
+          {details.name ? `${details.name}${follow && printing ? `, ${printing.code ?? printing.set_code}, ${printing.rarity}` : ""}.` : follow && printing?.name ? `${printing.name}, ${printing.code ?? printing.set_code}, ${printing.rarity}.` : ""}
+          {!follow && details.read_code && ` It reads ${details.read_code}, which the catalog does not have.`}
+          {part === "edition" && details.looks_first && " It looks like a 1st Edition, but could not be read clearly."}
+        </p>
+      </div>
+      {follow?.why && <p className="field-error" role="status"><Icon name="warning" />{follow.why}</p>}
+      {!follow && <Traits details={details} said={said} likely={part === "edition" ? undefined : likely} likelyLanguage={suggested.complete && !together ? suggested.language : null} together={together} library={library} onSay={(next) => setSaid({ ...said, ...next })} />}
+      {members && !follow && (
+        <ul className="review-members" aria-label={`${members.length} cards`}>
+          {members.map((one) => <li key={one.id}><Link to={`/review?card=${one.id}`} aria-label={`Only this one: ${one.name ?? "Card"}`} data-tip="Only this one">{(one.card_url ?? one.frame_url) ? <img src={(one.card_url ?? one.frame_url)!} alt="" loading="lazy" /> : <Icon name="camera" />}</Link></li>)}
+        </ul>
+      )}
+      {equal && !members && !follow && (pictures || together) && details.question !== "possible_copy" && (
+        <CheckBox label={`The same answer for all ${equal.items.length} of this card`} checked={together} onChange={({ target }) => setTogether(target.checked)} />
+      )}
+      <div className="review-compare">
+        <OwnPicture details={details}>
+          {(part === "edition" || (!part && details.question === "printing")) && <CloseUps details={details} part={part === "edition" ? "edition" : "printing"} library={library} />}
+        </OwnPicture>
+        {pictured && <Picture address={pictured.card_url ?? pictured.frame_url} name="Scanned before" />}
+        {inPlace ? <div className="review-words">{hand}</div> : pictures ? (
+          <ul className="review-choices" aria-label="What it could be">
+            {artworks.length > 0 ? artworks.map((image, index) => (
+              <li key={image}>
+                <img src={cardPicture(image)} alt="" /><b>Artwork {index + 1}</b>
+                <Button small busy={answer.busy} onClick={() => choose(chosen!.printing!, image)}>This one <span className="sr">Artwork {index + 1}</span>{index < 9 && <kbd>{index + 1}</kbd>}</Button>
+              </li>
+            )) : shown.map((one, index) => {
+              const image = one.image_id ?? seenImage;
+              const best = one.id === suggested.choice_id;
+              const rarity = rarityOf(library, one.rarity);
+              const name = nameOf({ ...one, set_code: one.code }, choices.map((each) => ({ ...each, set_code: each.code })));
+              return (
+                <li key={one.id} className={one.id === printing?.id ? "review-chosen" : ""}>
+                  {image === null ? <span className="review-none"><Icon name="cards" /></span> : <img src={cardPicture(image)} alt="" />}
+                  <b>{name}</b>
+                  <span className="review-printing">{one.code} {rarity && <RarityStamp rarity={rarity} />}</span>
+                  {one.source === "region" && <small>Known from another language</small>}
+                  <Button {...(best && { look: "main" as const })} small busy={answer.busy && one.id === printing?.id} onClick={() => choose(one)}>{together && equal ? `All ${equal.items.length}` : "This one"} <span className="sr">{name}, {one.code}</span>{index < 9 && <kbd>{best ? "Enter" : index + 1}</kbd>}</Button>
+                </li>
+              );
+            })}
+          </ul>
+        ) : (
+          <div className="review-words">
+            {words.map(({ label, best, run }, index) => <Button key={label} {...(best && { look: "main" as const })} busy={answer.busy || oneMore.busy} onClick={run}>{label} {index < 9 && <kbd>{best ? "Enter" : index + 1}</kbd>}</Button>)}
+            {part === "edition" && forAll && (
+              <p className="small">
+                For the other cards too. <Button small onClick={() => edition.setMixed(true)}>Only this card</Button>
+              </p>
+            )}
+            {part === "edition" && edition.open && edition.mixed && <p><Button small onClick={() => edition.setMixed(false)}>Start the other cards with this answer</Button></p>}
+          </div>
+        )}
+      </div>
+      {!(follow && neededBy(answer.problem?.error)) && <NotSavedNote change={answer} />}
+      <NotSavedNote change={oneMore} />
+      <NotSavedNote change={skip} />
+      <div className="review-actions">
+        {follow && <Button disabled={!back} onClick={back}>Back <kbd>Esc</kbd></Button>}
+        {!skipped && !members && <Button busy={skip.busy} onClick={() => skip.run(details)}>Skip <kbd>S</kbd></Button>}
+        <Button look="danger" busy={discarding} onClick={() => onDiscard(members ?? [details])}>{members ? `Discard all ${members.length}` : "Discard"} <kbd>Del</kbd></Button>
+        {canRescan && <Button busy={discarding} onClick={() => onDiscard([details], true)}><Icon name="camera" />Scan it again</Button>}
+        {asksArtwork && <MissingArtwork card={details.card_id!} printings={follow ? choices.filter(({ set_code: code, rarity }) => code === printing?.set_code && rarity === printing.rarity) : choices} busy={answer.busy} onAdded={(added) => choose(added)} />}
+        {!follow && pictures && hidden > 0 && <Button look="quiet" onClick={() => setAll(true)}>All printings <small>{hidden + shown.length}</small></Button>}
+        {!follow && !byHand && !inPlace && pictures && <Button look="quiet" onClick={() => setByHand(true)}>None of these</Button>}
+      </div>
+      {!follow && (
+        <div className="review-folds">
+          {!inPlace && <Fold key={`${byHand}`} title={<>Search by hand <small>card, set code, rarity</small></>} open={byHand}>{hand}</Fold>}
+          <Fold title={<>How this was recognized <small>{details.evidence.length > 0 ? `by ${details.evidence.map((one) => EVIDENCE[one] ?? one).join(", ")}` : "nothing was clear"}</small></>}>
+            <Recognized details={details} />
+          </Fold>
+        </div>
+      )}
+    </>
+  );
+}
+
+const EVIDENCE: Record<string, string> = { name: "name", artwork: "artwork", set_code: "set code" };
+const PARTS: Record<string, string> = { card: "Card", printing: "Set code", rarity: "Rarity", artwork: "Artwork", language: "Language", edition: "Edition" };
+
+function artworksOf(library: Library | undefined, card: number): number[] {
+  const at = library?.cardOf.get(card);
+  return at === undefined ? [] : library!.cards.images[at]!;
+}
+
+/** All languages; what the scanner thinks likely and what was used last come first. None is preselected. */
+function languagesFirst(library: Library | undefined, first: (string | null | undefined)[]) {
+  const all = library?.vocabulary.languages ?? [];
+  return [...new Set([...first.flatMap((wanted) => all.find(({ id }) => id === wanted) ?? []), ...all])];
+}
+
+export function OwnPicture({ details, children }: { details: Details; children?: ReactNode }) {
+  const [large, setLarge] = useState(false);
+  const address = details.card_url ?? details.frame_url;
+  if (!address) return <div className="review-own"><span className="review-none"><Icon name="camera" /></span><span>No picture of this card</span></div>;
+  return (
+    <div className="review-own">
+      <img src={address} alt="Your card, as it was scanned" />
+      <span>Your card <Button look="quiet" small aria-haspopup="dialog" onClick={() => setLarge(true)}>Zoom</Button></span>
+      {children}
+      <Dialog open={large} onClose={() => setLarge(false)} title={details.name ?? "Your card"} wide><Zoom address={address} /></Dialog>
+    </div>
+  );
+}
+
+function Picture({ address, name }: { address: string | null; name: string }) {
+  return <div className="review-own">{address ? <img src={address} alt={name} /> : <span className="review-none"><Icon name="cards" /></span>}<span>{name}</span></div>;
+}
+
+const ZOOMS = [1, 2, 4];
+function Zoom({ address }: { address: string }) {
+  const [zoom, setZoom] = useState(1);
+  return (
+    <>
+      <div className="review-zoom">{/* oxlint-disable-next-line jsx-a11y/no-noninteractive-tabindex -- it scrolls */}
+        <div tabIndex={0} role="group" aria-label="Picture"><img src={address} alt="Your card, as it was scanned" style={{ width: `${zoom * 100}%` }} /></div>
+      </div>
+      <Chooser zoom={zoom} onZoom={setZoom} />
+    </>
+  );
+}
+
+function Chooser({ zoom, onZoom }: { zoom: number; onZoom: (zoom: number) => void }) {
+  return <div className="review-zooms" role="group" aria-label="Size">{ZOOMS.map((size) => <Button key={size} small aria-pressed={size === zoom} onClick={() => onZoom(size)}>{size}×</Button>)}</div>;
+}
+
+function Recognized({ details }: { details: Details }) {
+  const values: Record<string, string | null> = {
+    card: details.name, printing: details.set_code, rarity: details.rarity, artwork: details.image_id === null ? null : `${details.image_id}`, language: details.language,
+    edition: details.first_edition === null ? null : details.first_edition ? "1st Edition" : "Unlimited",
+  };
+  return (
+    <div className="review-how">
+      <dl>
+        {Object.entries(PARTS).map(([part, name]) => (
+          <div key={part}><dt>{name}</dt><dd>{values[part] ?? "Not read"}{values[part] && details.open.some((one) => one === part) && ", not certain"}</dd></div>
+        ))}
+        {details.read_code && <div><dt>Printed code</dt><dd>{details.read_code}</dd></div>}
+        {details.note && <div><dt>Note</dt><dd>{details.note}</dd></div>}
+      </dl>
+      <div className="review-pictures">
+        {details.frame_url && <Picture address={details.frame_url} name="Camera picture" />}
+        {details.card_url && <Picture address={details.card_url} name="Straightened" />}
+        {details.image_id !== null && <Picture address={cardPicture(details.image_id)} name="Catalog picture" />}
+      </div>
+    </div>
+  );
+}

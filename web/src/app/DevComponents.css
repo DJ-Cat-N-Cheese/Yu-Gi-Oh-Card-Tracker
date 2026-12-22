@@ -1,0 +1,8 @@
+/* /dev/components */
+.dev-tall { height: 700px; }
+.dev-section { display: grid; grid-template-columns: minmax(0, 1fr); justify-items: start; gap: var(--s3); }
+.dev-section > .field, .dev-section > .note, .dev-section > .switch, .dev-section > .loading { width: 100%; max-width: 560px; }
+.dev-section > :is(.list, .wall, .table, .chart, .tabs-root, .virtual, .range, .progress, .selbar, .fold) { width: 100%; }
+.dev-section > :is(.range, .progress, .fold) { max-width: 560px; }
+.dev-form { display: grid; justify-items: start; gap: var(--s3); width: 100%; max-width: 560px; }
+.dev-form > * { width: 100%; }

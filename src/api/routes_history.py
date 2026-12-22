@@ -1,16 +1,28 @@
 """Audit history routes (``/api/v1/history``); see docs/History.md."""
 
-from typing import Any, Dict, Optional
+import logging
+from datetime import datetime, timezone
+from typing import Any, Dict, List, Optional
 
 from fastapi import HTTPException, Query, status
 
+from src.api import common
 from src.api.common import _io_bound, make_router
+from src.api.models_history import (
+    EventCard, EventDeal, EventDeck, EventFilter, EventSuggestion, EventUndo, HistoryEntry, HistoryEvent, HistoryEventDetail, HistoryEvents,
+    HistoryFull, HistoryPage, HistoryStatus, HistoryTotal,
+)
+from src.api.routes_undo import UndoEntry, _of_collection, _of_ledger, guarded
 from src.core.audit import audit
+from src.core.models import ApiCard
+from src.services import deck_suggestions, deck_summary, operations as combined
+from src.services.history_events import CARDS_KEPT, PICTURES, Event, history_events
 
+logger = logging.getLogger(__name__)
 router = make_router("history")
 
 
-@router.get("/history", response_model=Dict[str, Any])
+@router.get("/history", response_model=HistoryPage, response_model_exclude_unset=True)
 async def list_history(
     entity_type: Optional[str] = None,
     entity_id: Optional[str] = None,
@@ -52,13 +64,170 @@ async def list_history(
         raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=f"Invalid filter: {exc}") from exc
 
 
-@router.get("/history/status", response_model=Dict[str, Any])
-async def history_status() -> Dict[str, Any]:
+def _event(event: Event, cards: int = PICTURES) -> Dict[str, Any]:
+    deal = event.deals[0] if len(event.deals) == 1 else None
+    return {
+        "id": event.id, "at": event.at, "until": event.until, "kind": event.kind, "source": event.source, "via": event.via,
+        "actor": event.actor, "by_key": event.key, "collections": sorted(event.collections), "storages": event.storages, "storage_gone": event.storage_gone,
+        "decks": event.decks, "folders": event.folders, "product": event.product,
+        "deal": EventDeal(partner=deal["with"], copies=deal["copies"], total=deal["total"], currency=deal["currency"]) if deal else None,
+        "added": event.added, "removed": event.removed, "moved": event.moved,
+        "cards": [EventCard(card_id=card, image_id=image, name=name, change=change, copies=copies)
+                  for (card, image), (name, change, copies) in list(event.cards.items())[:cards]],
+        "card_count": len(event.cards) + event.more_cards, "summary": "; ".join(event.summaries), "operation": event.operation,
+        "entries": event.entries, "undone": event.undone,
+    }
+
+
+async def _deck_pictures(events: List[Event]) -> Dict[str, List[EventDeck]]:
+    """What stands for the decks of these events. A failure here never costs the history."""
+    if not any(event.deck_cards for event in events):
+        return {}
+    try:
+        cards = await common.card_database()
+        return await _io_bound(_find_deck_pictures, events, cards)
+    except Exception:
+        logger.exception("The pictures of the decks in the history could not be found")
+        return {}
+
+
+def _find_deck_pictures(events: List[Event], cards: List[ApiCard]) -> Dict[str, List[EventDeck]]:
+    catalog = deck_summary.catalog_of(cards)
+    covers = {entry.key: entry.chosen_cover_id for entry in common.deck_library().list_deck_entries()}
+    known: Dict[Any, List[int]] = {}  # many small saves of one deck share their cards
+    found: Dict[str, List[EventDeck]] = {}
+    for event in events:
+        for deck, played in event.deck_cards.items():
+            key = (deck, id(played))
+            if key not in known:
+                known[key] = deck_summary.key_passcodes(*played, catalog, covers.get(deck))
+            if known[key]:
+                found.setdefault(event.id, []).append(EventDeck(deck=deck, pictures=known[key]))
+    return found
+
+
+def _parts_of(event: Event) -> List[EventUndo]:
+    """What was done in it and still stands, each with its own undo."""
+    parts: Dict[str, EventUndo] = {}
+
+    def add(row: UndoEntry) -> None:
+        parts[row.id] = EventUndo(possible=row.possible, reason=row.reason and f"{row.reason[0].upper()}{row.reason[1:]}.", operation_id=row.id)
+
+    for file in sorted(event.collections):
+        names = {entry.get("operation_id") or f"{file}#{entry['id']}" for entry in combined.operations.changelog.load_history(file)
+                 if event.id in (entry.get("correlation_id"), entry.get("operation_id"))}
+        for row in _of_collection(file, 100_000) if names else ():
+            if row.id in names:
+                add(row)
+    if event.ledger_ids:
+        names = {combined.operations.ledger.combined_id(one) or one for one in event.ledger_ids}
+        for row in _of_ledger(100_000):
+            if row.id in names:
+                add(row)
+    return [*parts.values(), *_deck_parts(event)]
+
+
+def _deck_parts(event: Event) -> List[EventUndo]:
+    undo = common.deck_library().undo
+    problems = {one.id: undo.problem(one) for one in undo.of_event(event.id) if one.id and not undo.is_undone(one)}
+    return [EventUndo(possible=why is None, reason=f"{why}." if why else "", operation_id=name) for name, why in problems.items()]
+
+
+def _why_not(event: Event) -> str:
+    kinds = event.kinds
+    if "deck" in kinds:
+        return "This change of a deck cannot be undone from here."
+    if "storage" in kinds:
+        return "Storages are added, changed and removed on the Storage page. It cannot be undone from here."
+    if "collection" in kinds:
+        return "New, renamed and deleted collections cannot be undone from here."
+    if "settings" in kinds:
+        return "Settings cannot be undone from here. Change them back in Settings."
+    if "update" in kinds:
+        return "Updates of cards, prices and ban lists cannot be undone from here."
+    return "This cannot be undone from here."
+
+
+def _undo_of(event: Event) -> EventUndo:
+    """What takes the event back completely, if anything does."""
+    if event.undone:
+        return EventUndo(possible=False, reason="It was undone already.")
+    if "undo" in event.kinds:
+        parts = _deck_parts(event) if "deck" in event.kinds else []
+        if len(parts) == 1:
+            return parts[0]
+        return EventUndo(possible=False, reason="This was an undo. Make the change again if you want it back.")
+    parts = _parts_of(event)
+    if len(parts) > 1:
+        where = [file.removesuffix(".json") for file in sorted(event.changed)]
+        places = f" in {', '.join(where[:-1])} and {where[-1]}" if len(where) > 1 else ""
+        return EventUndo(possible=False, reason=f"These are {len(parts)} changes{places} that were made one after the other. They cannot be undone together.")
+    if parts:
+        return parts[0]
+    if event.ledger_ids:
+        return EventUndo(possible=False, reason="It was undone already.")
+    if event.restore_ids:
+        return EventUndo(possible=True, decks=event.restore_ids)
+    if event.suggestion:
+        found = deck_suggestions.DeckSuggestions(common.deck_library()).find(event.suggestion)
+        if found is None or found[3].event != event.id:
+            return EventUndo(possible=False, reason="The deck or the suggestion is not there any more.")
+        folder, filename, deck, one = found
+        problem = deck_suggestions.undo_problem(deck, one)
+        return EventUndo(possible=problem is None, reason=f"{problem}." if problem else "",
+                         suggestion=EventSuggestion(folder=folder, filename=filename, id=one.id))
+    if event.added or event.removed or event.moved:
+        return EventUndo(possible=False, reason="This change is too old, or it was made in a way that cannot be undone from here.")
+    return EventUndo(possible=False, reason=_why_not(event))
+
+
+@router.get("/history/events", response_model=HistoryEvents)
+async def list_events(
+    kind: Optional[EventFilter] = None,
+    collection: Optional[str] = Query(None, description="Leaves out what only concerns other collections"),
+    before: Optional[str] = Query(None, description="``next`` of the page before"),
+    limit: int = Query(40, ge=1, le=200),
+) -> HistoryEvents:
+    """What happened, newest first: one event for everything that was done together."""
+    try:
+        events, more = await _io_bound(history_events.page, kind=kind, collection=collection, before=before, limit=limit)
+    except KeyError:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="This part of the history is not there any more") from None
+    pictures = await _deck_pictures(events)
+    return HistoryEvents(events=[HistoryEvent(**_event(event), deck_pictures=pictures.get(event.id, [])) for event in events],
+                         next=events[-1].id if more else None)
+
+
+@router.get("/history/events/{event_id}", response_model=HistoryEventDetail)
+async def get_event(event_id: str) -> HistoryEventDetail:
+    """One event with up to 500 of its cards, and whether it can be undone."""
+    event = await _io_bound(history_events.get, event_id)
+    if event is None:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="This event is not in the history")
+    pictures = await _deck_pictures([event])
+    return HistoryEventDetail(**_event(event, CARDS_KEPT), deck_pictures=pictures.get(event.id, []), undo=await guarded(_undo_of, event))
+
+
+@router.get("/history/totals", response_model=List[HistoryTotal])
+async def list_totals(
+    start: List[datetime] = Query(description="Beginning of each period, ascending, with offset; the last one ends now", max_length=100),
+    collection: Optional[str] = None,
+) -> List[HistoryTotal]:
+    """Copies added and removed per period."""
+    if any(one.tzinfo is None for one in start) or sorted(start) != start:
+        raise HTTPException(status_code=status.HTTP_422_UNPROCESSABLE_ENTITY, detail="start needs times with an offset, the earliest first")
+    starts = [one.astimezone(timezone.utc).isoformat(timespec="milliseconds").replace("+00:00", "Z") for one in start]
+    totals = await _io_bound(history_events.totals, starts, collection)
+    return [HistoryTotal(start=at, added=added, removed=removed) for at, (added, removed) in zip(starts, totals)]
+
+
+@router.get("/history/status", response_model=HistoryStatus)
+async def history_status() -> Any:
     """Health of the audit log: entries waiting to be written and recent failures."""
     return await _io_bound(audit.status)
 
 
-@router.get("/history/{entry_id}/full", response_model=Dict[str, Any])
+@router.get("/history/{entry_id}/full", response_model=HistoryFull, response_model_exclude_unset=True)
 async def get_history_entry_full(entry_id: str) -> Dict[str, Any]:
     """The complete before/after of a bulk or delete entry (stored compressed)."""
     entry = await _io_bound(audit.get, entry_id)
@@ -74,7 +243,7 @@ async def get_history_entry_full(entry_id: str) -> Dict[str, Any]:
     return full
 
 
-@router.get("/history/{entry_id}", response_model=Dict[str, Any])
+@router.get("/history/{entry_id}", response_model=HistoryEntry, response_model_exclude_unset=True)
 async def get_history_entry(entry_id: str) -> Dict[str, Any]:
     entry = await _io_bound(audit.get, entry_id)
     if entry is None:

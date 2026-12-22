@@ -1,18 +1,28 @@
-nicegui==3.13.0
-pydantic
+# Web server. The exact versions of fastapi and pydantic also decide what web/openapi.json looks like.
+fastapi==0.168.3
+uvicorn==0.58.0
+websockets==17.4
+httptools==0.9.0
+python-multipart==0.0.36
+pydantic==2.14.4
 pyyaml
 requests
-aiohttp
+aiohttp>=3.12
 aiofiles
 Pillow
-opencv-python-headless<4.10
-opencv-contrib-python<4.10
-langdetect
+# The only OpenCV package: docTR asks for this one, and it contains SIFT. Several of them overwrite each other.
+opencv-python>=4.8,<4.10
 pypdf
-easyocr
-ultralytics
+# The text reader on Windows and Linux. On a Mac, which reads by itself, it only makes the small print network once
+# on this computer (docs/ScannerCore.md); without that far fewer cards are certain.
 python-doctr[torch]
+# torch without the libraries for Nvidia cards: on Linux 260 MB instead of 3.3 GB. The scanner does not use them.
+# To get them all the same, delete this line (docs/ScannerCore.md).
+--extra-index-url https://download.pytorch.org/whl/cpu
 numpy<2
 orjson
 beautifulsoup4
 werkzeug>=3.1,<4
+rapidfuzz
+# LGPL-2.1-or-later, as some packages that it brings along (THIRD-PARTY.txt). Only for the older US prices; without it that import does not run and everything else does.
+py7zr==1.1.4

@@ -1,0 +1,19 @@
+/* The list: one line per card or kind of copy, in columns where there is room */
+.lines-cells { display: flex; flex-wrap: wrap; align-items: center; gap: 3px 10px; margin-top: 3px; white-space: normal; }
+.lines-end { display: flex; align-items: center; gap: 16px; }
+.lines-facts { color: var(--mute); }
+/* Above the link of the whole row. */
+.lines-place > .places-of { position: relative; z-index: 1; }
+.lines-count { min-width: 28px; color: var(--soft); font-variant-numeric: tabular-nums; }
+.lines-end .price { min-width: 74px; text-align: right; }
+@media (min-width: 1100px) {
+  .lines-list .txt:has(.lines-cells) { display: grid; grid-template-columns: minmax(0, 1.1fr) minmax(0, 2fr); align-items: center; gap: 18px; }
+  .lines-cells { display: grid; grid-template-columns: 170px minmax(110px, 1fr) minmax(0, 1.5fr); margin: 0; }
+  .lines-facts { grid-column: 1 / -1; order: 1; }
+}
+@media (min-width: 1400px) {
+  .lines-cells:has(.lines-facts) { grid-template-columns: 150px minmax(0, 1.5fr) minmax(60px, .5fr) minmax(0, 1.2fr); }
+  .lines-cells:not(:has(.lines-code)) { grid-template-columns: minmax(0, 1.5fr) minmax(110px, 1fr) minmax(0, 1.5fr); }
+  .lines-cells .lines-facts { grid-column: auto; order: 0; }
+}
+@media (max-width: 699px) { .lines-end { flex-direction: column-reverse; align-items: flex-end; gap: 2px; } }

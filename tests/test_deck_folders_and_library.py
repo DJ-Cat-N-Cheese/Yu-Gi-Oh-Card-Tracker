@@ -4,33 +4,16 @@ Nested Deck Folders, Indexed DeckLibraryService & Snappy Deck Builder Performanc
 
 from __future__ import annotations
 
-import asyncio
 import json
 import os
 import time
-from unittest.mock import AsyncMock, MagicMock, patch
+from unittest.mock import patch
 
 import pytest
 
-from src.core.models import (
-    ApiCard,
-    ApiCardSet,
-    Collection,
-    CollectionCard,
-    CollectionEntry,
-    CollectionVariant,
-    Deck,
-)
-from src.core.persistence import MAX_DECK_FOLDER_DEPTH, PersistenceManager
+from src.core.models import Deck
+from src.core.persistence import PersistenceManager
 from src.services.deck_library import DeckLibraryService, SIDECAR_FILENAME
-from src.ui.playtest import (
-    _list_all_decks_sync,
-    _resolve_initial_deck_key,
-    decode_deck_key,
-    encode_deck_key,
-    format_deck_option_label,
-)
-from tests.mock_imports import import_with_module_mocks
 
 
 def _make_pm(tmp_path) -> PersistenceManager:
@@ -378,229 +361,15 @@ def test_deck_library_200_deck_benchmark_mtime_invalidation_and_queries(tmp_path
 
 # ---------------------------------------------------------------------------
 # 3. Deck Builder O(1) Ownership Cache, SearchService & Debounced Save
-# ---------------------------------------------------------------------------
-
-
-def test_deck_builder_cached_ownership_search_and_debounced_save(tmp_path):
-    mock_ui = MagicMock()
-    db_mod = import_with_module_mocks(
-        "src.ui.deck_builder",
-        {"nicegui": mock_ui, "nicegui.ui": mock_ui, "nicegui.run": mock_ui.run},
-    )
-
-    pm = _make_pm(tmp_path)
-
-    async def fake_io_bound(fn, *args, **kwargs):
-        return fn(*args, **kwargs)
-
-    c1 = ApiCard(
-        id=89631139,
-        name="Blue-Eyes White Dragon",
-        type="Normal Monster",
-        frameType="normal",
-        desc="Legendary dragon",
-        card_sets=[ApiCardSet(set_name="LOB", set_code="LOB-EN001", set_rarity="Ultra Rare")],
-    )
-    c2 = ApiCard(
-        id=14558127,
-        name="Ash Blossom & Joyous Spring",
-        type="Tuner Monster",
-        frameType="effect",
-        desc="Discard to negate",
-    )
-    col = Collection(
-        name="Main",
-        cards=[
-            CollectionCard(
-                card_id=89631139,
-                name="Blue-Eyes White Dragon",
-                variants=[
-                    CollectionVariant(
-                        variant_id="v1",
-                        set_code="LOB-EN001",
-                        rarity="Ultra Rare",
-                        entries=[
-                            CollectionEntry(quantity=2, storage_location="Binder A"),
-                            CollectionEntry(quantity=1, storage_location=None),
-                        ],
-                    )
-                ],
-            )
-        ],
-    )
-
-    with patch.object(db_mod, "persistence", pm), \
-         patch.object(db_mod, "config_manager") as cfg_mock, \
-         patch.object(db_mod, "run") as run_mock:
-        cfg_mock.get_deck_builder_page_size.return_value = 60
-        cfg_mock.get_language.return_value = "en"
-        run_mock.io_bound = AsyncMock(side_effect=fake_io_bound)
-
-        page = db_mod.DeckBuilderPage()
-        page.refresh_zone = MagicMock()
-        page.update_zone_headers = MagicMock()
-        page.render_header = MagicMock()
-        page.refresh_search_results = MagicMock()
-        page.prepare_current_page_images = AsyncMock()
-        page.deck_changelog_manager = MagicMock()
-
-        # 1. O(1) ownership cache reuses exact dict on repeated calls
-        page.state["reference_collection"] = col
-        page.state["reference_storage"] = None
-        m1 = page._get_filtered_owned_map()
-        m2 = page._get_filtered_owned_map()
-        assert m1 == {89631139: 3}
-        assert m1 is m2
-
-        # Storage switch invalidates cache automatically
-        page.state["reference_storage"] = "Binder A"
-        m3 = page._get_filtered_owned_map()
-        assert m3 == {89631139: 2}
-        assert m3 is not m1
-
-        # 2. Cached SearchService gallery integration reuses index
-        page.state["all_api_cards"] = [c1, c2]
-        page.api_card_map = {c1.id: c1, c2.id: c2}
-        page.state["search_text"] = "Blue Eys"  # typo-tolerant fuzzy query
-        asyncio.run(page.apply_filters())
-        assert [c.id for c in page.state["filtered_items"]] == [89631139]
-        first_svc = page._gallery_search_service
-
-        page.state["search_text"] = "Ash"
-        asyncio.run(page.apply_filters())
-        assert [c.id for c in page.state["filtered_items"]] == [14558127]
-        assert page._gallery_search_service is first_svc
-
-        # 3. Debounced coalescing save merges 3 rapid adds into 1 disk write
-        page.state["current_deck"] = Deck(name="FastDeck")
-        page.state["current_deck_name"] = "FastDeck"
-        page.state["current_deck_group"] = "Tournament/2026"
-        page._save_debounce_seconds = 0.05
-
-        async def _rapid_adds():
-            await page.add_card_to_deck(89631139, 1, "main")
-            await page.add_card_to_deck(89631139, 1, "main")
-            await page.add_card_to_deck(14558127, 1, "main")
-            # Immediate flush before timer fires
-            await page.flush_pending_save()
-
-        asyncio.run(_rapid_adds())
-        assert run_mock.io_bound.await_count == 1
-        saved = pm.load_deck("FastDeck.ydk", "Tournament/2026")
-        assert saved.main == [89631139, 89631139, 14558127]
 
 
 # ---------------------------------------------------------------------------
 # 4. Playtest Nested Folder Listing & Formatting
-# ---------------------------------------------------------------------------
-
-
-def test_playtest_nested_folder_listing_and_labels(tmp_path):
-    pm = _make_pm(tmp_path)
-    pm.save_deck(_sample_deck("RootDeck"), "RootDeck.ydk", "main")
-    pm.save_deck(_sample_deck("NestedDeck"), "NestedDeck.ydk", "Tournament/2026")
-
-    with patch("src.ui.playtest.persistence", pm):
-        all_decks = _list_all_decks_sync()
-
-    keys = [k for k, _, _ in all_decks]
-    assert encode_deck_key("main", "RootDeck.ydk") in keys
-    assert encode_deck_key("Tournament/2026", "NestedDeck.ydk") in keys
-    assert decode_deck_key(encode_deck_key("Tournament/2026", "NestedDeck.ydk")) == (
-        "Tournament/2026",
-        "NestedDeck.ydk",
-    )
-
-    assert format_deck_option_label("main", "RootDeck.ydk") == "RootDeck"
-    assert format_deck_option_label("Tournament/2026", "NestedDeck.ydk") == "Tournament/2026/NestedDeck"
-
-    resolved = _resolve_initial_deck_key(all_decks, "NestedDeck", "Tournament/2026")
-    assert resolved == encode_deck_key("Tournament/2026", "NestedDeck.ydk")
 
 
 # ---------------------------------------------------------------------------
 # 5. Review Round 1 Regression Tests (R1-01 .. R1-04)
 # ---------------------------------------------------------------------------
-
-
-def test_r1_01_debounced_save_cancelled_on_delete_and_flushed_on_create_and_group_switch(tmp_path):
-    mock_ui = MagicMock()
-    captured_buttons = {}
-
-    def _capture_button(label, *args, **kwargs):
-        if "on_click" in kwargs:
-            captured_buttons[label] = kwargs["on_click"]
-        return MagicMock()
-
-    mock_ui.button.side_effect = _capture_button
-    input_mock = MagicMock()
-    input_mock.value = "NewGroup"
-    mock_ui.input.return_value = input_mock
-
-    db_mod = import_with_module_mocks(
-        "src.ui.deck_builder",
-        {"nicegui": mock_ui, "nicegui.ui": mock_ui, "nicegui.run": mock_ui.run},
-    )
-
-    pm = _make_pm(tmp_path)
-    pm.save_deck(Deck(name="DeckA", main=[1]), "DeckA.ydk", "main")
-    pm.save_deck(Deck(name="DeckB", main=[2]), "DeckB.ydk", "main")
-
-    async def fake_io_bound(fn, *args, **kwargs):
-        return fn(*args, **kwargs)
-
-    with patch.object(db_mod, "persistence", pm), \
-         patch.object(db_mod, "deck_library_service", DeckLibraryService(pm)), \
-         patch.object(db_mod, "config_manager") as cfg_mock, \
-         patch.object(db_mod, "run") as run_mock, \
-         patch.object(db_mod, "ui", mock_ui):
-        cfg_mock.get_deck_builder_page_size.return_value = 60
-        run_mock.io_bound = AsyncMock(side_effect=fake_io_bound)
-
-        page = db_mod.DeckBuilderPage()
-        page.refresh_zone = MagicMock()
-        page.update_zone_headers = MagicMock()
-        page.render_header = MagicMock()
-        page.refresh_deck_area = MagicMock()
-        page.deck_changelog_manager = MagicMock()
-        page._save_debounce_seconds = 0.05
-
-        async def _run_scenario():
-            # (a) Deleting DeckA with a pending debounced save must NOT resurrect DeckA.ydk
-            page.state["current_deck_group"] = "main"
-            page.state["available_decks"] = ["DeckA.ydk", "DeckB.ydk"]
-            page.state["current_deck"] = Deck(name="DeckA", main=[1])
-            page.state["current_deck_name"] = "DeckA"
-
-            await page.add_card_to_deck(89631139, 1, "main")
-            assert page._pending_save_payload is not None
-
-            await page.delete_current_deck()
-            confirm_delete = captured_buttons["Delete"]
-            await confirm_delete()
-            await asyncio.sleep(0.1)
-
-            assert not (tmp_path / "decks" / "DeckA.ydk").exists()
-            assert page.state["current_deck_name"] == "DeckB"
-
-            # (b) Creating DeckC while DeckB has pending edits must flush DeckB to disk
-            await page.add_card_to_deck(89631139, 1, "main")
-            await page.add_card_to_deck(46986414, 1, "main")
-            await page.create_new_deck("DeckC")
-
-            assert pm.load_deck("DeckB.ydk", "main").main == [2, 89631139, 46986414]
-            assert (tmp_path / "decks" / "DeckC.ydk").exists()
-
-            # (c) Creating a new group while DeckC has pending edits must flush DeckC to disk
-            await page.add_card_to_deck(14558127, 1, "main")
-            page.open_new_group_dialog()
-            create_group_cb = captured_buttons["Create"]
-            await create_group_cb()
-
-            assert pm.load_deck("DeckC.ydk", "main").main == [14558127]
-            assert page.state["current_deck_group"] == "NewGroup"
-
-        asyncio.run(_run_scenario())
 
 
 def test_r1_02_symlink_ydk_file_and_symlink_group_rejected(tmp_path):
@@ -662,4 +431,3 @@ def test_r1_04_move_deck_missing_source_does_not_create_destination_dir(tmp_path
 
     assert not (tmp_path / "decks" / "GhostTarget").exists()
     assert "GhostTarget" not in pm.list_deck_groups()
-

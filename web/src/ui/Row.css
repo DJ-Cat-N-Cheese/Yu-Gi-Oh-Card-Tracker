@@ -1,0 +1,42 @@
+/* Lists of rows */
+.list { margin: 0; padding: 0; list-style: none; }
+.row {
+  position: relative; display: flex; align-items: center; gap: 13px; min-height: var(--row); margin: 0 -10px; padding: 8px 10px;
+  border-top: 1px solid var(--line);
+}
+.row:first-child { border-top-color: transparent; }
+.row-link { padding: 0; border: 0; background: none; color: inherit; text-align: left; text-decoration: none; cursor: pointer; }
+.row-link::after { content: ""; position: absolute; inset: 0; }
+.row-link:focus-visible { outline: none; box-shadow: none; }
+.row:has(.row-link:focus-visible) { outline: 2px solid var(--focus); outline-offset: -2px; border-radius: 8px; }
+.row > :is(button, .btn, .check, .stepper) { position: relative; z-index: 1; }
+/* The label of the tick box covers the row; buttons in it lie above. */
+.row--ticks > .check { position: static; }
+.row--ticks > .check::after { content: ""; position: absolute; inset: 0; cursor: pointer; }
+.row--ticks .num > :is(.btn, .stepper) { position: relative; z-index: 1; }
+.row--ticks:has(.check input:focus-visible) { outline: 2px solid var(--focus); outline-offset: -2px; border-radius: 8px; }
+@media (hover: hover) { :is(.row:has(.row-link), .row--ticks):hover { background: var(--up); } }
+.row:has(.row-link:active), .row--ticks:has(.check:active) { background: var(--up2); }
+.row:has(.check input:checked) { background: var(--tint); }
+.row .txt { flex: 1; min-width: 0; }
+.row b { display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; overflow-wrap: anywhere; line-height: 1.3; color: var(--ink); font-weight: var(--w-strong); }
+.row small { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.row .num { flex: none; text-align: right; color: var(--ink); font-weight: 600; white-space: nowrap; }
+.row--here { background: var(--tint); box-shadow: inset 3px 0 var(--act); }
+.row--marked b, .row--marked .num { text-decoration: line-through; color: var(--mute); }
+.row-new { display: inline-block; margin-top: 3px; padding: 0 7px; border-radius: 6px; background: var(--tint); color: var(--act); font-size: var(--t-tiny); font-weight: 700; }
+.row--new { animation: row-in var(--d-move) var(--e-out), row-tint 900ms var(--e-in); }
+@keyframes row-in { from { opacity: 0; transform: translateY(-10px); } }
+@keyframes row-tint { from { background: var(--tint); } }
+
+/* The place of a row that has gone, until the pointer has rested; see keptPlaces.tsx */
+.kept-place { border-radius: 8px; background: var(--up2); opacity: .45; list-style: none; }
+
+/* Long lists: only what is in view is in the page */
+.wall-place { width: 100%; }
+.wall--measure { height: 0; overflow: hidden; }
+.virtual { position: relative; }
+.virtual > ul { position: absolute; top: 0; left: 0; right: 0; }
+.virtual > .wall { padding: 8px 0 18px; }
+.virtual:has(> .wall) { margin-top: -8px; }
+.virtual > .list .row { border-top-color: var(--line); }

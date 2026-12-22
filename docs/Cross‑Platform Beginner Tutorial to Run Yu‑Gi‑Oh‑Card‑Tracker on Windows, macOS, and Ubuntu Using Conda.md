@@ -2,12 +2,11 @@
 
 ## Executive summary
 
-This document is a beginner‑friendly, step‑by‑step, copy‑paste tutorial to run the GitHub project **Yu‑Gi‑Oh‑Card‑Tracker** (also branded in its README/UI as **OpenYuGi**) on **Windows**, **macOS**, and **Ubuntu Linux**, using a **Conda environment named `openyugi`** and **Python 3.10**. The repository’s entry point is the **root‑level `main.py`**, which launches a web UI using **NiceGUI** and defaults to opening the app at `http://localhost:8080`. citeturn34view0turn36view0
+This document is a beginner‑friendly, step‑by‑step, copy‑paste tutorial to run the GitHub project **Yu‑Gi‑Oh‑Card‑Tracker** (also branded in its README/UI as **OpenYuGi**) on **Windows**, **macOS**, and **Ubuntu Linux**, using a **Conda environment named `openyugi`** and **Python 3.11**. The repository’s entry point is the **root‑level `main.py`**, which starts the server and the web app and defaults to opening the app at `http://localhost:8080`. citeturn34view0turn36view0
 
 Key facts established from the repository and primary sources:
 
-- The project expects **Python 3.10+** and provides a `requirements.txt` (no `environment.yml` is present in the root file list on GitHub at time of writing), so dependency installation primarily uses `pip install -r requirements.txt`. citeturn34view0turn33view0  
-- `main.py` explicitly disables NiceGUI auto‑reload (`reload=False`) and starts the app via `ui.run(...)`. citeturn36view0  
+- The project expects **Python 3.11** and provides a `requirements.txt` (no `environment.yml` is present in the root file list on GitHub at time of writing), so dependency installation primarily uses `pip install -r requirements.txt`. citeturn34view0turn33view0  
 - The app uses a local‑first data directory (`data/...`) and fetches Yu‑Gi‑Oh card data from the **YGOPRODeck** API endpoints (`db.ygoprodeck.com`), with no API key strings evident in the service code section shown. citeturn35view0turn36view0  
 - **Miniconda** installers have stable “latest” filenames with direct downloads for each OS/architecture. citeturn16view0  
 - Conda’s official docs provide canonical commands for creating an environment with a specific Python, initialising shells (`conda init`), and activating environments (`conda activate`). citeturn26view2turn26view3turn31view2  
@@ -16,11 +15,11 @@ Where the repository documentation contains placeholder clone commands (e.g., `y
 
 ## Project overview and what you will install
 
-The application is a local collection manager with a browser‑based UI (NiceGUI). You run a local Python process (`python main.py`), then use a browser to access `http://localhost:8080`. The README states the server starts and your default browser should open that URL. citeturn34view0
+The application is a local collection manager with a browser‑based UI. You run a local Python process (`python main.py`), then use a browser to access `http://localhost:8080`. The README states the server starts and your default browser should open that URL. citeturn34view0
 
 The repository’s root contains (among other items) `main.py` (the launcher) and `requirements.txt` (Python dependencies). citeturn34view0turn33view0
 
-The `requirements.txt` contains packages including `nicegui`, `pydantic`, `requests`, OCR/vision dependencies like `easyocr`, `ultralytics`, and `python-doctr[torch]`, and constraints like `numpy<2` and OpenCV `<4.10`. citeturn33view0
+The `requirements.txt` contains packages including `fastapi`, `uvicorn`, `pydantic`, `requests`, vision dependencies like `opencv-python` and `python-doctr[torch]`, and constraints like `numpy<2` and OpenCV `<4.10`. citeturn33view0
 
 The app also uses the YGOPRODeck API endpoints in code (`https://db.ygoprodeck.com/api/v7/...`). citeturn35view0 YGOPRODeck’s API guide is public and warns to minimise API calls by storing pulled data locally (or risk IP blacklisting). citeturn12search9
 
@@ -143,32 +142,32 @@ This is consistent with PowerShell’s documented execution policy mechanisms an
 
 Close and reopen PowerShell after running `conda init` and/or changing the policy. citeturn26view3
 
-### Step four: create and activate the Conda environment `openyugi` (Python 3.10)
+### Step four: create and activate the Conda environment `openyugi` (Python 3.11)
 
-The repository expects Python 3.10+. citeturn34view0  
+The repository expects Python 3.11. citeturn34view0  
 Conda’s “Managing Python” guide shows the pattern: `conda create -n <env> python=<version>` and then verify with `python --version`. citeturn26view2
 
 **PowerShell**
 ```powershell
-conda create -n openyugi python=3.10 -y
+conda create -n openyugi python=3.11 -y
 conda activate openyugi
 python --version
 ```
 
 **Command Prompt**
 ```bat
-conda create -n openyugi python=3.10 -y
+conda create -n openyugi python=3.11 -y
 conda activate openyugi
 python --version
 ```
 
-If you already created the env but need to force Python 3.10 inside it:
+If you already created the env but need to force Python 3.11 inside it:
 
 **PowerShell / Command Prompt**
 ```powershell
-conda install -n openyugi python=3.10 -y
+conda install -n openyugi python=3.11 -y
 ```
-Conda documents that `conda install python=3.10` is the way to remain on a minor release (rather than upgrading across majors). citeturn26view2
+Conda documents that `conda install python=3.11` is the way to remain on a minor release (rather than upgrading across majors). citeturn26view2
 
 ### Step five: choose a target folder and clone the repository
 
@@ -300,7 +299,7 @@ start http://localhost:8080
 
 What you should see:
 
-- A terminal line indicating the server is ready (NiceGUI commonly prints “NiceGUI ready to go on http://localhost:8080/”). citeturn22search5  
+- A terminal line indicating the server is ready (“OpenYuGi listens on http://0.0.0.0:8080”). citeturn22search5  
 - Your browser shows the OpenYuGi UI at `http://localhost:8080`. citeturn34view0  
 
 To stop the server: press `Ctrl+C` in the terminal window that is running it.
@@ -332,7 +331,7 @@ Suggested screenshot checklist and filenames (example):
 - `win-05-pip-install.png` (after `pip install -r requirements.txt`)
 - `win-06-openyugi-running.png` (terminal + browser showing `http://localhost:8080`)
 
-image_group{"layout":"carousel","aspect_ratio":"16:9","query":["Miniconda Windows installer screenshot","Git for Windows installer screenshot","Windows PowerShell conda activate screenshot","NiceGUI localhost 8080 screenshot"],"num_per_query":1}
+image_group{"layout":"carousel","aspect_ratio":"16:9","query":["Miniconda Windows installer screenshot","Git for Windows installer screenshot","Windows PowerShell conda activate screenshot","OpenYuGi localhost 8080 screenshot"],"num_per_query":1}
 
 ## macOS setup
 
@@ -439,12 +438,12 @@ conda --version
 conda list
 ```
 
-### Step four: create and activate `openyugi` (Python 3.10)
+### Step four: create and activate `openyugi` (Python 3.11)
 
 Conda’s Managing Python guide provides the canonical workflow (`conda create -n ... python=...` then `python --version`). citeturn26view2
 
 ```bash
-conda create -n openyugi python=3.10 -y
+conda create -n openyugi python=3.11 -y
 conda activate openyugi
 python --version
 ```
@@ -521,7 +520,7 @@ open http://localhost:8080
 
 Expected behaviour:
 
-- Terminal logs indicate the server is running; NiceGUI commonly reports it is available at `http://localhost:8080/`. citeturn22search5
+- The terminal says “OpenYuGi listens on http://0.0.0.0:8080”. citeturn22search5
 
 Background option (macOS):
 
@@ -544,7 +543,7 @@ Suggested screenshot checklist:
 - `mac-05-pip-install.png`
 - `mac-06-openyugi-running.png`
 
-image_group{"layout":"carousel","aspect_ratio":"16:9","query":["Miniconda macOS pkg installer screenshot","macOS Terminal conda init zsh screenshot","NiceGUI app localhost 8080 mac screenshot","Xcode-select install git screenshot"],"num_per_query":1}
+image_group{"layout":"carousel","aspect_ratio":"16:9","query":["Miniconda macOS pkg installer screenshot","macOS Terminal conda init zsh screenshot","OpenYuGi app localhost 8080 mac screenshot","Xcode-select install git screenshot"],"num_per_query":1}
 
 ## Ubuntu setup
 
@@ -616,12 +615,12 @@ conda --version
 conda list
 ```
 
-### Step four: create and activate `openyugi` (Python 3.10)
+### Step four: create and activate `openyugi` (Python 3.11)
 
 Conda’s docs show the exact create‑and‑verify pattern. citeturn26view2
 
 ```bash
-conda create -n openyugi python=3.10 -y
+conda create -n openyugi python=3.11 -y
 conda activate openyugi
 python --version
 ```
@@ -692,7 +691,7 @@ xdg-open http://localhost:8080
 Expected:
 
 - Browser loads the UI at `http://localhost:8080`. citeturn34view0  
-- Terminal shows the server is ready; NiceGUI commonly prints a “ready to go” URL including port 8080. citeturn22search5
+- The terminal says “OpenYuGi listens on http://0.0.0.0:8080”. citeturn22search5
 
 Background option (Ubuntu):
 
@@ -853,7 +852,7 @@ flowchart TD
   A[Open terminal] --> B[Install Git]
   B --> C[Install Conda (Miniconda recommended)]
   C --> D[conda init for your shell]
-  D --> E[Create env: conda create -n openyugi python=3.10]
+  D --> E[Create env: conda create -n openyugi python=3.11]
   E --> F[Activate env: conda activate openyugi]
   F --> G[Clone repo into Projects folder]
   G --> H[Install deps: pip install -r requirements.txt]
@@ -868,7 +867,7 @@ flowchart TD
 |---|---|---|---|---|
 | Show username | `$env:USERNAME` | `echo %USERNAME%` | `whoami` | `whoami` |
 | Show current folder | `Get-Location` / `pwd` | `cd` / `echo %CD%` | `pwd` | `pwd` |
-| Create env | `conda create -n openyugi python=3.10 -y` | `conda create -n openyugi python=3.10 -y` | `conda create -n openyugi python=3.10 -y` | `conda create -n openyugi python=3.10 -y` |
+| Create env | `conda create -n openyugi python=3.11 -y` | `conda create -n openyugi python=3.11 -y` | `conda create -n openyugi python=3.11 -y` | `conda create -n openyugi python=3.11 -y` |
 | Activate env | `conda activate openyugi` | `conda activate openyugi` | `conda activate openyugi` | `conda activate openyugi` |
 | Verify Python | `python --version` | `python --version` | `python --version` | `python --version` |
 | Clone repo | `git clone https://github.com/DJ-Cat-N-Cheese/Yu-Gi-Oh-Card-Tracker.git` | `git clone https://github.com/DJ-Cat-N-Cheese/Yu-Gi-Oh-Card-Tracker.git` | same | same |

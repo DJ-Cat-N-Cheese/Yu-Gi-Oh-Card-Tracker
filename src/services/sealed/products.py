@@ -8,13 +8,17 @@ it cannot disagree with purchases, openings and sales.
 
 from __future__ import annotations
 
+import copy
+import hashlib
+import json
 import re
 from dataclasses import dataclass, field
-from typing import Any, Dict, List, Literal, Optional, Protocol
+from typing import Any, Dict, List, Literal, Mapping, Optional, Protocol, Set
 
-from pydantic import BaseModel, ConfigDict, Field, field_validator
+from pydantic import BaseModel, ConfigDict, Field, create_model, field_validator, model_validator
 
 from src.services.ledger.model import ItemRef, Transaction, Valuation
+from src.services.ledger.money import portion
 from src.services.ledger.service import (
     Amount, ConflictError, Draft, LedgerService, LineInput, NotFoundError, Outcome, TransactionInput, ledger_service,
     new_id,
@@ -63,6 +67,7 @@ class ProductInput(BaseModel):
     fixed_cards: List[FixedCard] = Field(default_factory=list, max_length=500)
     external_ids: Dict[str, str] = Field(default_factory=dict)
     note: str = Field("", max_length=2000)
+    stored_in: Optional[str] = Field(None, max_length=200, description="Where the copies are, in the owner's words. In a change, null keeps what was said")
 
     @field_validator("name")
     @classmethod
@@ -77,9 +82,33 @@ class ProductInput(BaseModel):
         return list(dict.fromkeys(set_prefix(code) for code in value if code.strip()))
 
 
+def _optional(info: Any) -> Any:
+    info = copy.copy(info)
+    info.default, info.default_factory = None, None
+    return info
+
+
+class _Patch(BaseModel):
+    """Only the fields that change; null empties one."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    @model_validator(mode="after")
+    def _needed(self) -> "_Patch":
+        empty = [name for name in ("name", "type") if name in self.model_fields_set and getattr(self, name) is None]
+        if empty:
+            raise ValueError(f"{empty[0]} must not be empty")
+        return self
+
+
+ProductPatch = create_model("ProductPatch", __base__=_Patch, **{  # type: ignore[call-overload]
+    name: (Optional[info.annotation], _optional(info)) for name, info in ProductInput.model_fields.items()})
+
+
 class SealedProduct(ProductInput):
     id: str
     origin: Dict[str, str] = Field(default_factory=dict)
+    picture: Optional[str] = Field(None, description="File of the own picture, `GET /sealed/products/{id}/image`. Null: none; changed only there")
 
     @property
     def fixed_total(self) -> Optional[int]:
@@ -103,6 +132,20 @@ class SealedProduct(ProductInput):
     def item(self, language: Optional[str] = None) -> ItemRef:
         return ItemRef(kind="sealed", game=GAME, key=self.id, label=self.name,
                        facets={"language": language} if language else {}, info={"name": self.name, "type": self.type})
+
+
+def revision_of(product: SealedProduct) -> str:
+    """Names what a person can change about a product. The same contents have the same revision."""
+    said = product.model_dump(mode="json", exclude={"id", "origin", "picture"})
+    return hashlib.sha256(json.dumps(said, sort_keys=True).encode()).hexdigest()[:16]
+
+
+class ProductChanged(ConflictError):
+    """Someone else changed the product since: what the caller had ``seen`` (None if that is not known) and what it is ``now``."""
+
+    def __init__(self, seen: Optional[SealedProduct], now: SealedProduct) -> None:
+        super().__init__(f"{now.name} was changed meanwhile; look at it again", now.id)
+        self.seen, self.now = seen, now
 
 
 class SealedCatalog(Protocol):
@@ -130,6 +173,20 @@ class Stock:
     unknown_cost_copies: int = 0
     lots: List[Any] = field(default_factory=list)
     price: Optional[Valuation] = None
+
+
+def closed_quote(products: Mapping[str, SealedProduct], item: ItemRef, day: str) -> Valuation:
+    """What a closed product is worth. A loose pack without a price of its own counts as its share of the product it is from."""
+    own, pack = prices.price_adapter.quote(item, day), products.get(item.key) if item.kind == "sealed" else None
+    if own.amount is not None or pack is None or pack.type != "booster_pack":
+        return own
+    boxes = [p for p in products.values() if p.contains_product_id == pack.id and p.packs_per_box and p.type != "case"]
+    for box in sorted(boxes, key=lambda p: (p.name.lower(), p.id)):
+        whole = prices.price_adapter.quote(box.item(item.facets.get("language")), day)
+        if whole.amount is not None:
+            share = {name: None if getattr(whole, name) is None else portion(getattr(whole, name), box.packs_per_box, 0, 1) for name in ("amount", "low", "high")}
+            return whole.model_copy(update={**share, "confidence": "low", "notes": [*whole.notes, f"A share of the price of {box.name}."]})
+    return own
 
 
 def _with_items(data: ProductInput, draft: Draft) -> ProductInput:
@@ -179,7 +236,7 @@ class ProductService:
                 values[name], origin[name] = known[name], "catalog"
             elif name in by_type:
                 values[name], origin[name] = by_type[name], "product type"
-        return SealedProduct(**values, id=old.id if old else new_id("sp-"), origin=origin)
+        return SealedProduct(**values, id=old.id if old else new_id("sp-"), origin=origin, picture=old.picture if old else None)
 
     def _check(self, draft: Draft, product: SealedProduct) -> None:
         for other in draft.all("product", SealedProduct).values():
@@ -203,16 +260,64 @@ class ProductService:
         return self.ledger.run("create product", change, summary=f"Added product {data.name}", request_id=request_id,
                                payload=data, entity="sealed_product", action="create")
 
-    def update(self, product_id: str, data: ProductInput, *, request_id: Optional[str] = None) -> Outcome:
-        """Change a product. Openings keep the contents they were started with."""
+    def update(self, product_id: str, data: ProductInput, *, revision: Optional[str] = None,
+               request_id: Optional[str] = None) -> Outcome:
+        """Change a product. Openings keep the contents they were started with.
+
+        With the ``revision`` that was looked at, a change made elsewhere since is not overwritten."""
         def change(draft: Draft) -> Dict[str, Any]:
-            product = self.complete(_with_items(data, draft), draft.get("product", product_id, SealedProduct))
+            now = draft.get("product", product_id, SealedProduct)
+            product = self.complete(_with_items(data, draft), now)
+            if data.stored_in is None:  # from a client that does not know the field; not in complete(), as null in a PATCH empties it
+                product.stored_in = now.stored_in
+            if revision not in (None, revision_of(now)) and revision_of(product) != revision_of(now):
+                raise ProductChanged(self._earlier(product_id, revision), now)
             self._check(draft, product)
             draft.put("product", product_id, product)
             return {"id": product_id}
 
         return self.ledger.run("update product", change, summary=f"Changed product {data.name}", request_id=request_id,
-                               payload=[product_id, data], entity="sealed_product")
+                               payload=[product_id, data] if revision is None else [product_id, data, revision], entity="sealed_product")
+
+    def _earlier(self, product_id: str, revision: str) -> Optional[SealedProduct]:
+        """The product as it was with that revision."""
+        for op in reversed(self.ledger.journal.operations):
+            raw = op.changes.get(("product", product_id))
+            if raw is not None and revision_of(product := SealedProduct(**raw)) == revision:
+                return product
+        return None
+
+    def patch(self, product_id: str, data: BaseModel, *, request_id: Optional[str] = None) -> Outcome:
+        """Change only the fields that are set in ``data`` (:data:`ProductPatch`); the others stay as they are at that moment."""
+        given = data.model_dump(exclude_unset=True)
+
+        def change(draft: Draft) -> Dict[str, Any]:
+            old = draft.get("product", product_id, SealedProduct)
+            values = {name: getattr(old, name) for name in ProductInput.model_fields if given.get(name, 0) is not None}
+            product = self.complete(_with_items(ProductInput(**{**values, **{k: v for k, v in given.items() if v is not None}}), draft), old)
+            self._check(draft, product)
+            draft.put("product", product_id, product)
+            return {"id": product_id, "name": product.name}
+
+        return self.ledger.run("change product", change, summary=lambda r: f"Changed product {r['name']}", request_id=request_id,
+                               payload=[product_id, given], entity="sealed_product")
+
+    def set_picture(self, product_id: str, file: Optional[str], *, content: Optional[str] = None, request_id: Optional[str] = None) -> Outcome:
+        """Another own picture, or none. ``content`` names what is in the file: a repeated request brings it under a new name."""
+        def change(draft: Draft) -> Dict[str, Any]:
+            product = draft.get("product", product_id, SealedProduct)
+            draft.put("product", product_id, product.model_copy(update={"picture": file}))
+            return {"id": product_id, "name": product.name}
+
+        return self.ledger.run("change picture", change, summary=lambda r: f"{'New picture' if file else 'No picture'} for {r['name']}",
+                               request_id=request_id, payload=[product_id, content], entity="sealed_product")
+
+    def pictures(self) -> Set[str]:
+        """The files of all own pictures there are or were: an undo can bring each of them back."""
+        with self.ledger.journal.lock:
+            self.ledger.records("product", SealedProduct)  # reads what other processes added
+            found = {raw.get("picture") for op in self.ledger.journal.operations for (kind, _), raw in op.changes.items() if kind == "product" and raw}
+            return {name for name in found | {op.result.get("storage_picture") for op in self.ledger.journal.operations} if name}
 
     def delete(self, product_id: str, *, request_id: Optional[str] = None) -> Outcome:
         def change(draft: Draft) -> Dict[str, Any]:
@@ -277,7 +382,7 @@ class ProductService:
                 row.known_cost = None
         if with_prices and day:
             for row in rows.values():
-                row.price = prices.price_adapter.quote(row.product.item(), day)
+                row.price = closed_quote(products, row.product.item(), day)
         return sorted(rows.values(), key=lambda r: r.product.name.lower())
 
 

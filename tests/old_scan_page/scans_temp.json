@@ -1,0 +1,85 @@
+{
+  "name": "Recent Scans",
+  "description": "",
+  "cards": [
+    {
+      "card_id": 1010,
+      "name": "Iron Dragon 10",
+      "variants": [
+        {
+          "variant_id": "76d9b0b40ca7a4812b5b5ac6808fe76f",
+          "set_code": "DS20-EN010",
+          "rarity": "Secret Rare",
+          "image_id": 1010,
+          "entries": [
+            {
+              "condition": "Near Mint",
+              "language": "EN",
+              "first_edition": false,
+              "quantity": 2,
+              "storage_location": null,
+              "storage_position": null,
+              "purchase_price": 0.0,
+              "market_value": 0.0,
+              "purchase_date": null,
+              "scanned_at": null
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "card_id": 1011,
+      "name": "Lunar Dragon 11",
+      "variants": [
+        {
+          "variant_id": "9f19dbea3940267b6b317362c3e85de5",
+          "set_code": "DS21-EN011",
+          "rarity": "Starlight Rare",
+          "image_id": 1011,
+          "entries": [
+            {
+              "condition": "Near Mint",
+              "language": "EN",
+              "first_edition": false,
+              "quantity": 1,
+              "storage_location": null,
+              "storage_position": null,
+              "purchase_price": 0.0,
+              "market_value": 0.0,
+              "purchase_date": null,
+              "scanned_at": null
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "card_id": 1012,
+      "name": "Azure Knight 12",
+      "variants": [
+        {
+          "variant_id": "cbdb63d498b47c63b398fed3eb41f7ae",
+          "set_code": "DS22-EN012",
+          "rarity": "Unknown",
+          "image_id": 1012,
+          "entries": [
+            {
+              "condition": "Near Mint",
+              "language": "EN",
+              "first_edition": false,
+              "quantity": 1,
+              "storage_location": null,
+              "storage_position": null,
+              "purchase_price": 0.0,
+              "market_value": 0.0,
+              "purchase_date": null,
+              "scanned_at": null
+            }
+          ]
+        }
+      ]
+    }
+  ],
+  "storage_definitions": []
+}

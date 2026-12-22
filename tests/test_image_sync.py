@@ -732,11 +732,13 @@ def test_lookup_budget_leaves_the_rest_pending_for_the_next_run(folder):
     assert second["images"]["pending"] == 0 and second["images"]["by_source"]["ygoresources"] == 2
 
 
-def test_real_client_reads_the_whole_body_and_caps_it():
+def test_real_client_reads_the_whole_body_and_caps_it(monkeypatch):
     """aiohttp's read(n) returns what arrived so far; a Konami page came back cut at 5 KB."""
     from aiohttp import web
     from aiohttp.test_utils import TestServer
 
+    from src.services import remote_picture
+    monkeypatch.setattr(remote_picture, "is_public", lambda address: True)  # the test server is on this computer
     body = b"x" * 300_000
 
     async def handler(request):
@@ -922,6 +924,29 @@ def test_views_on_demand_downloads_are_checked_and_polite(tmp_path, monkeypatch)
     assert f"{YGO}/cards_small/1.jpg" not in [u for u, _ in http.calls]
     assert asyncio.run(manager.ensure_image(5, f"{YGO}/cards/5.jpg", high_res=True)) == str(tmp_path / "5_high.jpg")
     assert asyncio.run(manager.ensure_image(6, "https://example.org/broken.jpg")) is None
+
+
+def test_a_picture_without_a_number_does_not_stop_the_others(tmp_path, monkeypatch, caplog):
+    """An old scan had no picture number; the whole page of pictures was given up."""
+    from src.services.image_manager import ImageManager
+
+    http = FakeHttp()
+
+    class Client:
+        def __init__(self, user_agent):
+            self.get = http.get
+
+        async def close(self):
+            pass
+
+    monkeypatch.setattr(image_sync, "AiohttpClient", Client)
+    progress = []
+    asyncio.run(ImageManager(str(tmp_path)).download_batch({
+        1: f"{YGO}/cards_small/1.jpg", None: f"{YGO}/cards_small/2.jpg", "x": f"{YGO}/cards_small/3.jpg", 4: None,
+        5: f"{YGO}/cards_small/5.jpg"}, progress_callback=progress.append))
+    assert sorted(path.name for path in tmp_path.iterdir()) == ["1.jpg", "5.jpg"]
+    assert progress[-1] == 1.0 and len(http.calls) == 2
+    assert [text for text in caplog.messages if "Image None" in text]
 
 
 def test_confirmed_art_is_shown_for_the_printing(folder, monkeypatch):

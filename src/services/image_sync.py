@@ -116,8 +116,11 @@ class AiohttpClient:
                   max_bytes: int = MAX_IMAGE_BYTES) -> HttpResponse:
         import aiohttp
 
+        from src.services.remote_picture import public_connector  # a card of one's own can name any address
+
         if self._session is None:
             self._session = aiohttp.ClientSession(
+                connector=public_connector(),
                 headers={"User-Agent": self.user_agent}, timeout=aiohttp.ClientTimeout(total=self.timeout))
         async with self._session.get(url, params=params, allow_redirects=True) as response:
             # read(n) returns what has arrived so far, not n bytes: read until the end or the cap.
@@ -310,7 +313,8 @@ VIEW_HOST_LIMITS = {"ygoprodeck": (8, 0.05), "yugipedia": (1, 1.0), "ygoresource
 async def fetch_images(images_dir: str, url_map: Mapping[int, str], high: bool,
                        progress: Optional[Callable[[float], None]] = None) -> Dict[int, bool]:
     """On-demand downloads for the views (#621 R1-06): polite fetcher with the app's User-Agent,
-    complete-image check, JPEG on disk, atomic write that never replaces a valid file."""
+    complete-image check, JPEG on disk, atomic write that never replaces a valid file. A picture that cannot be had,
+    also one without a number (an old scan can lack it), is ``False`` and never stops the others."""
     from src.services.async_utils import io_bound
 
     client = AiohttpClient(configured_user_agent())
@@ -322,13 +326,14 @@ async def fetch_images(images_dir: str, url_map: Mapping[int, str], high: bool,
         nonlocal done
         ok = False
         try:
+            filename = image_filename(image_id, high)
             response = await fetcher.get(url)
             info = image_info(response.body) if response.status == 200 and len(response.body) <= MAX_IMAGE_BYTES else None
             if info is None:
                 logger.warning("Image %s from %s: HTTP %s, not a complete image", image_id, url, response.status)
             else:
                 data = response.body if info[0] == "JPEG" else await io_bound(to_jpeg, response.body)
-                await io_bound(write_image, images_dir, image_filename(image_id, high), data)
+                await io_bound(write_image, images_dir, filename, data)
                 ok = True
         except Exception as exc:  # one bad image must not stop the page
             logger.warning("Image %s from %s failed: %s", image_id, url, exc)
@@ -338,7 +343,7 @@ async def fetch_images(images_dir: str, url_map: Mapping[int, str], high: bool,
             progress(done / max(1, len(url_map)))
 
     try:
-        await asyncio.gather(*(one(int(i), u) for i, u in url_map.items() if u))
+        await asyncio.gather(*(one(i, u) for i, u in url_map.items() if u))
     finally:
         await client.close()
     return results
@@ -1278,6 +1283,7 @@ class SyncJob:
         self.status: Dict[str, Any] = {"state": "idle"}
         self.last_report: Optional[Dict[str, Any]] = None
         self._sync: Optional[ImageSync] = None
+        self._cancel_asked = False  # before there was a sync to cancel
         self._task: Optional[asyncio.Task] = None
 
     async def load_inputs(self) -> Tuple[Dict[str, Any], Dict[str, Any]]:
@@ -1316,16 +1322,35 @@ class SyncJob:
         if options.max_lookups is None:
             options.max_lookups = configured_max_lookups()
         self.status = {"state": "running", "dry_run": options.dry_run, "done": 0, "total": None}
+        from src.services.jobs import jobs
+
+        with jobs.follow("image_sync", "Looking for missing card pictures" if options.dry_run else "Fetching card pictures",
+                         cancel=self.cancel) as job:
+            def tell(info: Dict[str, Any]) -> None:
+                job.done, job.total = info.get("done") or 0, info.get("total")
+                jobs.tell(job)
+                if progress:
+                    progress(info)
+
+            report = await self._work(options, client, tell)
+            job.counts.update({name: value for name, value in report["download"].items()
+                               if isinstance(value, int) and not isinstance(value, bool)})
+            if report.get("cancelled"):
+                job.state = "cancelled"
+            return report
+
+    async def _work(self, options: SyncOptions, client: Optional[HttpClient],
+                    progress: Callable[[Dict[str, Any]], None]) -> Dict[str, Any]:
         owned = None
         try:
             catalog, collections = await self.load_inputs()
             plan = build_plan(catalog, collections)
             self._sync, owned = self._make(options, client)
+            self._sync.cancelled = self._cancel_asked
 
             def on_progress(info: Dict[str, Any]) -> None:
                 self.status.update(info)
-                if progress:
-                    progress(info)
+                progress(info)
 
             report = await self._sync.run(plan, options, on_progress)
             self.last_report = report
@@ -1342,7 +1367,7 @@ class SyncJob:
             self.status = {"state": "failed", "error": str(exc)[:300]}
             raise
         finally:
-            self.running = False
+            self.running = self._cancel_asked = False
             self._sync = None
             if owned is not None:
                 await owned.close()
@@ -1362,10 +1387,12 @@ class SyncJob:
         self._task = asyncio.get_running_loop().create_task(runner())
 
     def cancel(self) -> bool:
+        if not self.running:
+            return False
+        self._cancel_asked = True
         if self._sync is not None:
             self._sync.cancelled = True
-            return True
-        return False
+        return True
 
 
 sync_job = SyncJob()

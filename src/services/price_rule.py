@@ -10,7 +10,7 @@ from __future__ import annotations
 import math
 import statistics
 from dataclasses import dataclass, replace
-from typing import List, Mapping, Optional, Sequence, Tuple
+from typing import Any, List, Mapping, Optional, Sequence, Tuple
 
 RULE = "combined-3"
 
@@ -48,6 +48,14 @@ class Combined:
         if self.value is None:
             return "offer_only" if self.lowest_offer else "none"
         return "converted" if self.basis == "converted US price" else {HIGH: "normal", MEDIUM: "medium"}.get(self.confidence, "low")
+
+
+def cents(price: Any) -> Optional[int]:
+    """Whole cents of a price in EUR; ``None`` for no price, 0 and what is no number."""
+    try:
+        return round(float(price) * 100) or None
+    except (TypeError, ValueError, OverflowError):
+        return None
 
 
 def _ok(value: Optional[float]) -> bool:

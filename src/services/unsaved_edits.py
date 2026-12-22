@@ -16,17 +16,23 @@ from __future__ import annotations
 import json
 import logging
 import os
+import re
 import time
-from typing import Any, Dict, List, Tuple
+from contextlib import nullcontext
+from typing import Any, Dict, List, Optional, Tuple
 
+from src.core.audit_snapshots import collection_snapshot
 from src.core.models import Collection
 from src.core.persistence import sanitize_collection_filename
+from src.core.save_merge import SaveConflictError, merge_collection_snapshots
 from src.services.undo_service import save_and_log
 
 logger = logging.getLogger(__name__)
 
+STACK_NAMES = ("card_id", "name", "set_code", "rarity", "condition", "language", "first_edition", "storage_location")
 SUFFIX = ".unsaved"
 SAVING = ".saving" + SUFFIX
+_NAME = re.compile(r"(.+)\.\d+(\.saving)?\.unsaved")
 
 
 class InterruptedSaveError(RuntimeError):
@@ -54,6 +60,14 @@ def _path(persistence: Any, name: str) -> str:
     return os.path.join(persistence.data_dir, name)
 
 
+def _is_state(base: Dict[str, Any]) -> bool:
+    """Whether it has the form of ``collection_snapshot``."""
+    if not all(isinstance(base.get(part), dict) for part in ("meta", "entries", "storage")):
+        return False
+    return all(isinstance(row, dict) and set(STACK_NAMES) <= set(row) and type(row.get("quantity")) is int
+               for row in base["entries"].values()) and all(isinstance(one, dict) for one in base["storage"].values())
+
+
 def _read(persistence: Any, name: str) -> Tuple[str, Any, Collection]:
     """``(collection file, state the edits are based on, edited collection)``; ``ValueError`` if damaged."""
     with open(_path(persistence, name), encoding="utf-8") as f:
@@ -61,7 +75,7 @@ def _read(persistence: Any, name: str) -> Tuple[str, Any, Collection]:
     if not isinstance(document, dict) or not all(isinstance(document.get(k), t) for k, t in (
             ("collection", str), ("content", dict), ("base", (dict, type(None))))):
         raise ValueError("The recovery file is damaged")
-    if document["base"] is not None and not {"meta", "entries", "storage"} <= set(document["base"]):
+    if document["base"] is not None and not _is_state(document["base"]):
         raise ValueError("The recovery file is damaged")
     return sanitize_collection_filename(document["collection"]), document["base"], Collection(**document["content"])
 
@@ -85,11 +99,40 @@ def waiting(persistence: Any) -> List[Dict[str, Any]]:
     return found
 
 
-def restore(persistence: Any, manager: Any, name: str, *, despite_interruption: bool = False, **options: Any) -> str:
+def changes(persistence: Any, name: str) -> Dict[str, Any]:
+    """What the kept edits do: ``{"kept_at", "stacks", "other"}``. A stack says how many copies there were ``before`` the
+    edits, ``edited`` to how many, how many there are ``now``, and how many ``after`` saving (``None``: it will be asked). ``other``: also something that is no stack, such as a
+    storage or the name. :class:`ValueError` if the file is damaged."""
+    filename, base, collection = _read(persistence, name)
+    with open(_path(persistence, name), encoding="utf-8") as f:
+        kept_at = json.load(f).get("kept_at")
+    mine = collection_snapshot(collection)
+    theirs = result = None
+    try:
+        theirs = collection_snapshot(persistence.load_collection(filename))
+        if base is not None:
+            result = merge_collection_snapshots(base, mine, theirs, filename)["entries"]
+    except (FileNotFoundError, SaveConflictError):
+        pass
+    now = theirs["entries"] if theirs else {}
+    base = base or {"meta": {}, "entries": {}, "storage": {}}
+    stacks = []
+    for key in dict.fromkeys([*mine["entries"], *base["entries"]]):
+        before, edited = base["entries"].get(key), mine["entries"].get(key)
+        if before != edited:
+            stacks.append({**{field: (edited or before)[field] for field in STACK_NAMES}, "before": (before or {}).get("quantity", 0),
+                           "edited": (edited or {}).get("quantity", 0), "now": (now.get(key) or {}).get("quantity", 0),
+                           "after": None if result is None else (result.get(key) or {}).get("quantity", 0)})
+    return {"kept_at": kept_at if isinstance(kept_at, (int, float)) and not isinstance(kept_at, bool) else None, "stacks": stacks,
+            "other": (base["meta"], base["storage"]) != (mine["meta"], mine["storage"])}
+
+
+def restore(persistence: Any, manager: Any, name: str, *, despite_interruption: bool = False,
+            logged: Optional[List[int]] = None, **options: Any) -> str:
     """Save the kept edits into their collection and remove the recovery file.
 
     Raises ``SaveConflictError`` like any save (``options``: ``force`` and
-    ``confirmed``); the recovery file then stays. Returns the collection file.
+    ``confirmed``); the recovery file then stays. ``logged`` receives the ids of the changelog entries. Returns the collection file.
     :class:`SavedButNotRemovedError` means that the edits are saved.
     """
     if name.endswith(SAVING) and not despite_interruption:
@@ -108,8 +151,10 @@ def restore(persistence: Any, manager: Any, name: str, *, despite_interruption: 
         if saving != path:
             os.rename(path, saving)
         try:
-            save_and_log(persistence, manager, collection, filename, description="Edits kept from the last run",
-                         **options)
+            written = save_and_log(persistence, manager, collection, filename, description="Edits kept from the last run",
+                                   **options)
+            if logged is not None:
+                logged.extend(written)
         except BaseException:
             if saving != path and persistence.collection_revision(filename) == before:  # surely not saved
                 os.rename(saving, path)
@@ -123,4 +168,11 @@ def restore(persistence: Any, manager: Any, name: str, *, despite_interruption: 
 
 
 def discard(persistence: Any, name: str) -> None:
-    os.remove(_path(persistence, name))
+    """Remove them for good. While they are being saved this waits, and then finds nothing left to discard."""
+    path, match = _path(persistence, name), _NAME.fullmatch(name)
+    try:
+        lock = persistence.collection_lock(sanitize_collection_filename(match[1])) if match else nullcontext()
+    except ValueError:  # it belongs to no collection there can be
+        lock = nullcontext()
+    with lock:
+        os.remove(path)

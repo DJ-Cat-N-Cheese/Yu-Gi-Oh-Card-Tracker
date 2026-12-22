@@ -1,0 +1,4 @@
+[data-lift] { touch-action: manipulation; -webkit-touch-callout: none; user-select: none; -webkit-user-select: none; }
+[data-lift="away"] { opacity: .35; }
+[data-over] { outline: 2px solid var(--act); outline-offset: 2px; border-radius: var(--r-s); }
+.places-lifted { transform: scale(1.04); border-radius: var(--r-card); box-shadow: var(--shadow-pop); cursor: grabbing; pointer-events: none; }

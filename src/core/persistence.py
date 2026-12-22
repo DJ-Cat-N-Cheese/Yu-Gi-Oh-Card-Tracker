@@ -1,21 +1,26 @@
+import base64
 import contextlib
 import functools
 import hashlib
 import json
 import yaml
 import os
+import re
 import tempfile
 import threading
 import time
+import uuid
 import logging
 import unicodedata
 from urllib.parse import unquote
 from contextlib import ExitStack, contextmanager
 from pydantic import AfterValidator
-from typing import Annotated, Any, Callable, Dict, Iterable, Iterator, List, NamedTuple, Optional, Tuple
+from pydantic_core import to_json
+from typing import Annotated, Any, Callable, ContextManager, Dict, Iterable, Iterator, List, Mapping, NamedTuple, Optional, Tuple, Union
 from src.core.models import Collection, Deck
 from src.core.audit import audit
-from src.core import audit_snapshots
+from src.core import audit_snapshots, collection_change, live, stack_origin, ydk
+from src.core.collection_change import SavedChange
 from src.core.file_locks import deck_files_under, lock_for, locks_for
 from src.core.process_lock import LockTimeout, lock_if_possible
 from src.core.save_merge import SaveConflictError, merge_collection_snapshots, merge_deck_sections  # noqa: F401
@@ -24,6 +29,9 @@ DATA_DIR = "data"
 COLLECTIONS_DIR = os.path.join(DATA_DIR, "collections")
 DECKS_DIR = os.path.join(DATA_DIR, "decks")
 MAX_DECK_FOLDER_DEPTH = 5
+MAX_NAME_BYTES = 255
+# Exact copies of deleted decks, below the decks folder; hidden, so no list shows it.
+DELETED_DECKS_DIR = ".deleted"
 logger = logging.getLogger(__name__)
 
 
@@ -67,14 +75,15 @@ def _deck_names_locked_if_new(method: Callable[..., Any]) -> Callable[..., Any]:
     return locked
 
 
-def _same_name(name: str) -> str:
-    """Two names are the same if they differ only in case or in how accents are stored."""
-    return unicodedata.normalize('NFC', name).casefold()
+def same_name(name: str) -> str:
+    """Two names are the same if they differ only in case or in how accents are stored, as for the file systems of
+    macOS and Windows: ``Straße`` and ``STRASSE`` are one file there."""
+    return unicodedata.normalize('NFC', unicodedata.normalize('NFC', name).casefold())
 
 
 def _names_like(directory: str, name: str) -> List[str]:
     try:
-        return [other for other in os.listdir(directory) if _same_name(other) == _same_name(name)]
+        return [other for other in os.listdir(directory) if same_name(other) == same_name(name)]
     except OSError:
         return []
 
@@ -85,10 +94,27 @@ def _name_on_disk(directory: str, wanted: str) -> Optional[str]:
     return wanted if wanted in like else like[0] if len(like) == 1 else None
 
 
+def _check_length(name: str) -> None:
+    """Files and folders can have 255 bytes in their names nearly everywhere; one letter can be up to four."""
+    try:
+        length = len(name.encode("utf-8"))
+    except UnicodeEncodeError:
+        raise ValueError("The name has characters that cannot be stored") from None
+    if length > MAX_NAME_BYTES:
+        raise ValueError("The name is too long")
+
+
+def _numbered(stem: str, addition: str) -> str:
+    """``stem`` and an addition such as `` (2)`` as a file name, the stem shortened if need be."""
+    room = MAX_NAME_BYTES - len(f"{addition}.ydk")
+    return stem.encode("utf-8")[:room].decode("utf-8", "ignore") + f"{addition}.ydk"
+
+
 def _new_folder_name(name: str) -> str:
     clean = unicodedata.normalize('NFC', name.strip())
     if not clean or not all(c.isalnum() or c in " -_" or unicodedata.category(c).startswith('M') for c in clean):
         raise ValueError(f"Invalid deck group name '{name.strip()}': only letters, digits, spaces, - and _ are allowed")
+    _check_length(clean)
     return clean
 
 
@@ -123,6 +149,75 @@ def sanitize_collection_filename(filename: str) -> str:
     return clean_filename
 
 
+_NOT_ON_WINDOWS = re.compile(r'[<>:"|?*\x00-\x1f\x7f]')
+_DEVICES = re.compile(r'(con|prn|aux|nul|conin\$|conout\$|(com|lpt)[0-9\u00b9\u00b2\u00b3])\s*(\..*)?', re.IGNORECASE)
+MAX_COLLECTION_NAME_BYTES = 200
+
+
+def check_new_name(filename: str) -> None:
+    """A new name of a collection or deck has to work on every system, or a backup could not be unpacked on another
+    computer. For names that are given now; a file that is there already keeps its name. ``ValueError`` says what is wrong."""
+    stem = os.path.splitext(filename)[0]
+    if stem != stem.strip() or stem.startswith('.') or stem.endswith('.'):
+        raise ValueError("The name cannot begin or end with a dot or a space")
+    if _NOT_ON_WINDOWS.search(stem):
+        raise ValueError('The name cannot have any of < > : " | ? * or a line break')
+    if _DEVICES.fullmatch(stem):
+        raise ValueError(f"Windows keeps the name {stem} for itself")
+
+
+def check_new_collection_name(filename: str) -> None:
+    """:func:`check_new_name`, and not too long."""
+    check_new_name(filename)
+    stem = os.path.splitext(filename)[0]
+    try:
+        too_long = len(stem.encode("utf-8")) > MAX_COLLECTION_NAME_BYTES
+    except UnicodeEncodeError:
+        raise ValueError("The name has characters that cannot be stored") from None
+    if too_long:
+        raise ValueError("The name is too long")
+
+
+def move_to_new(source: str, target: str) -> None:
+    """Put ``source`` where nothing is yet. ``FileExistsError`` if there is something: the file system itself decides
+    whether two names are the same, so no other file is ever replaced."""
+    try:
+        os.link(source, target)
+    except FileExistsError:
+        raise
+    except OSError:  # a file system without hard links: hold the name first
+        with open(target, "x"):
+            pass
+        try:
+            os.replace(source, target)
+        except OSError:
+            os.remove(target)
+            raise
+    else:
+        os.remove(source)
+
+
+def _rename_in_place(old: str, new: str) -> None:
+    """Give a file a name that differs only in case or accents. It is in the folder under one of the two all the time:
+    a page that finds neither takes the collection for deleted and opens another one."""
+    os.rename(old, new)
+    if os.path.basename(new) in os.listdir(os.path.dirname(new) or "."):
+        return
+    # A folder of macOS or Windows inside a Linux container: both names are one file, so nothing was done.
+    between = old + ".renaming"
+    os.rename(old, between)
+    try:
+        os.rename(between, new)
+    except OSError:
+        os.rename(between, old)
+        raise
+
+
+def revision_of(content: bytes) -> str:
+    """Names the state of a file. Everywhere else it is just text that is equal or not."""
+    return hashlib.sha256(content).hexdigest()[:20]
+
+
 # For request models: a wrong name is a wrong request, not a server error.
 CollectionFile = Annotated[str, AfterValidator(sanitize_collection_filename)]
 
@@ -133,13 +228,6 @@ class RevisionError(ValueError):
     def __init__(self, filename: str, current: Optional[str]):
         super().__init__(f"{filename} was changed since you loaded it. Reload it and try again.")
         self.current = current
-
-
-class SavedChange(NamedTuple):
-    """The file before (``None``: it was new) and after a save, as ``collection_snapshot``."""
-
-    before: Optional[dict]
-    after: dict
 
 
 class WrongCollectionFileError(ValueError):
@@ -163,13 +251,27 @@ class CollectionBusyError(LockTimeout):
 _held: Dict[str, Tuple[int, int]] = {}  # lock file: (thread, how often it entered)
 
 
+locks_before_moving: List[Callable[[], ContextManager[Any]]] = []  # of what has to follow a new name or a merge at once
+
+
+@contextmanager
+def moving_files(*filepaths: str) -> Iterator[None]:
+    """``exclusive_files`` for a rename, a merge or its Undo. Whoever follows it by changing something that has a lock
+    before those of collections (see ``file_locks.py``) has it already."""
+    with ExitStack() as held:
+        for lock in locks_before_moving:
+            held.enter_context(lock())
+        with exclusive_files(*filepaths):
+            yield
+
+
 @contextmanager
 def exclusive_files(*filepaths: str) -> Iterator[None]:
     """Keep every other thread and OpenYuGi process from changing these collection files. Re-entrant.
 
     Files are locked in one global order. A file system without locks only keeps the threads apart, as before."""
     deadline = time.monotonic() + BUSY_SECONDS  # one time for all: who queued behind a waiting thread does not start anew
-    lock_files = {os.path.join(os.path.dirname(os.path.abspath(p)), ".locks", os.path.basename(p).lower() + ".lock"): p
+    lock_files = {os.path.join(os.path.dirname(os.path.abspath(p)), ".locks", same_name(os.path.basename(p)) + ".lock"): p
                   for p in filepaths}
     with locks_for(filepaths), ExitStack() as held:
         for lock_file in sorted(lock_files):
@@ -201,6 +303,38 @@ def _process_lock(lock_file: str, filename: str, deadline: float) -> Iterator[No
         lock.__exit__(None, None, None)
 
 
+_HALF = re.compile(r"\\u[dD][89a-fA-F]")  # any half; two that belong together are put together by json
+
+
+def _whole(value: Any) -> Any:
+    """Half an emoji becomes the sign for an unreadable character, everything else stays."""
+    if isinstance(value, str):
+        return value.encode("utf-16", "surrogatepass").decode("utf-16", "replace")
+    if isinstance(value, dict):
+        return {_whole(key): _whole(item) for key, item in value.items()}
+    return [_whole(item) for item in value] if isinstance(value, list) else value
+
+
+def _json_text(data: Any) -> str:
+    """The layout of ``json.dumps``, but more than ten times faster."""
+    try:
+        return to_json(data, indent=2, ensure_ascii=True).decode('ascii')
+    except ValueError:  # a text holds half an emoji, which only json writes; the collection must stay savable
+        return json.dumps(data, indent=2)
+
+
+def collection_order(filename: str) -> Tuple[str, str]:
+    """Collections by name. ``byName`` in ``web/src/data/whichOpen.ts`` sorts in the same way."""
+    return os.path.splitext(filename)[0].lower(), filename
+
+
+def collections_in(folder: str) -> List[str]:
+    """In the same order everywhere: the first one can be opened by itself."""
+    if not os.path.exists(folder):
+        return []
+    return sorted((name for name in os.listdir(folder) if name.endswith((".json", ".yaml", ".yml"))), key=collection_order)
+
+
 class PersistenceManager:
     def __init__(
         self,
@@ -221,7 +355,9 @@ class PersistenceManager:
         # changed without re-reading the old file.
         self._collection_snapshots: dict = {}
         self.rename_listeners: list = []  # called with (old, new) file name
-        self.delete_listeners: list = []  # called with the file name
+        self.delete_listeners: list = []  # called with the file name and the history group of the deletion
+        self.merge_listeners: list = []  # called with (merged file, the files it was made of, whether that was undone)
+        self.back_listeners: list = []  # a deleted one was brought back: (its name then, its name now, history group of the deletion)
 
     @staticmethod
     def _path_key(path: str) -> str:
@@ -258,11 +394,8 @@ class PersistenceManager:
             return {"meta": {}, "entries": {}, "storage": {}}
 
     def list_collections(self) -> List[str]:
-        """Returns a list of available collection filenames."""
-        if not os.path.exists(self.data_dir):
-            return []
-        files = [f for f in os.listdir(self.data_dir) if f.endswith(('.json', '.yaml', '.yml'))]
-        return files
+        """The file names of the collections, by name."""
+        return collections_in(self.data_dir)
 
     def load_collection(self, filename: str) -> Collection:
         """Loads a collection from a JSON or YAML file."""
@@ -279,6 +412,7 @@ class PersistenceManager:
             logger.error(f"Error loading collection {filename}: {e}")
             raise
         collection._base_path = self._path_key(filepath)
+        stack_origin.remember(collection)
         try:
             snapshot = audit_snapshots.collection_snapshot(collection)
             self._remember_collection_snapshot(filepath, snapshot)
@@ -291,7 +425,10 @@ class PersistenceManager:
     def _read_collection_file(filename: str, filepath: str) -> Collection:
         with open(filepath, 'r', encoding='utf-8') as f:
             if filename.endswith('.json'):
-                data = json.load(f)
+                text = f.read()
+                data = json.loads(text)
+                if _HALF.search(text):  # older versions stored half an emoji, which no answer and no fast writer takes
+                    data = _whole(data)
             elif filename.endswith(('.yaml', '.yml')):
                 data = yaml.safe_load(f)
             else:
@@ -299,8 +436,11 @@ class PersistenceManager:
         return Collection(**data)
 
     def _atomic_write_text(self, filepath: str, writer: Callable[[Any], None],
-                           before_replace: Optional[Callable[[str], None]] = None) -> None:
+                           before_replace: Optional[Callable[[str], None]] = None, *, new: bool = False) -> None:
         """Atomically writes UTF-8 text via a temp file and cleans up on failure.
+
+        ``new``: the file must not be there yet, also not under a name that this file system takes for the same;
+        else ``FileExistsError``.
 
         ``before_replace(temp file)`` runs when the new content is complete on disk but not yet
         in place; if it raises, the old file stays.
@@ -321,7 +461,7 @@ class PersistenceManager:
             max_retries = 3
             for attempt in range(max_retries):
                 try:
-                    os.replace(temp_filepath, abs_path)
+                    (move_to_new if new else os.replace)(temp_filepath, abs_path)
                     break
                 except PermissionError:
                     if attempt < max_retries - 1:
@@ -338,7 +478,7 @@ class PersistenceManager:
 
     def save_collection(self, collection: Collection, filename: str, *, force: bool = False,
                         confirmed: Optional[SaveConflictError] = None, save_as: bool = False,
-                        before_replace: Optional[Callable[[str], None]] = None) -> SavedChange:
+                        before_replace: Optional[Callable[[str], None]] = None, new: bool = False) -> SavedChange:
         """Saves a collection to a file.
 
         A collection belongs to the file it was loaded from or last saved to.
@@ -383,6 +523,7 @@ class PersistenceManager:
                 logger.error(str(error))
                 raise error
             before, new_file = self._collection_snapshot_on_disk(filename, filepath), not os.path.exists(filepath)
+            previous_revision = self.collection_revision(filename)
             # Only a copy loaded from this very file can be stale; a copy saved
             # under another name (save as) is written as given.
             base = collection._base_snapshot if same_file else None
@@ -401,16 +542,18 @@ class PersistenceManager:
 
             def _write(f):
                 if filename.endswith('.json'):
-                    json.dump(data, f, indent=2)
+                    f.write(_json_text(data))
                 else:
                     yaml.safe_dump(data, f)
 
             try:
-                self._atomic_write_text(filepath, _write, *([before_replace] if before_replace else []))
+                self._atomic_write_text(filepath, _write, *([before_replace] if before_replace else []), **({"new": True} if new else {}))
             except Exception as e:
                 logger.error(f"Error saving collection {filename}: {e}")
                 raise
+            handed_over = collection
             if saving is not collection:  # only now: a failed write must not leave a merged copy behind
+                handed_over = collection.model_copy()
                 for name in type(collection).model_fields:
                     setattr(collection, name, getattr(saving, name))
             self._remember_collection_snapshot(filepath, after)
@@ -418,8 +561,14 @@ class PersistenceManager:
                 self._changelog(filename, "follow_new_file", after["entries"])
             collection._base_snapshot = after
             collection._base_path = self._path_key(filepath)
-            audit_snapshots.record_collection_change(filename, before, after)
-            return SavedChange(before, after)
+            recorded = audit_snapshots.record_collection_change(filename, before, after)
+            saved = SavedChange(before, after, previous_revision, self.collection_revision(filename),
+                                recorded[0]["correlation_id"] if recorded else None)
+            self._tell_scans("collection_changed", filename, handed_over, base, saved)
+            stack_origin.remember(collection)
+            if saved.revision != previous_revision:
+                live.publish(f"collection:{filename}", "changed", collection_change.summary(filename, saved))
+            return saved
 
     def set_base(self, collection: Collection, filename: str, snapshot: Dict[str, Any]) -> None:
         """Declare which state of ``filename`` ``collection`` was derived from.
@@ -431,16 +580,14 @@ class PersistenceManager:
         collection._base_snapshot = snapshot
 
     def create_collection(self, collection: Collection, filename: str) -> None:
-        """Write a new collection file; ``FileExistsError`` if the name is taken.
-
-        The name is compared without case, because ``main.json`` and
-        ``Main.json`` are the same file on Windows and macOS.
-        """
+        """Write a new collection file; ``FileExistsError`` if the name is taken, see :func:`same_name`;
+        ``ValueError`` if not every system can have it."""
         filename = sanitize_collection_filename(filename)
+        check_new_collection_name(filename)
         with exclusive_files(os.path.join(self.data_dir, filename)):
-            if any(f.lower() == filename.lower() for f in self.list_collections()):
+            if _names_like(self.data_dir, filename):
                 raise FileExistsError(f"Collection file {filename} already exists.")
-            self.save_collection(collection, filename, save_as=True)
+            self.save_collection(collection, filename, save_as=True, new=True)
 
     @staticmethod
     def _merged_copy(collection: Collection, base: dict, theirs: dict, filename: str,
@@ -482,9 +629,13 @@ class PersistenceManager:
     def collection_revision(self, filename: str) -> Optional[str]:
         """Short id of the stored content; it changes with every change of the
         file, whoever made it. ``None`` if there is no such file."""
+        return self._file_revision(os.path.join(self.data_dir, sanitize_collection_filename(filename)))
+
+    @staticmethod
+    def _file_revision(path: str) -> Optional[str]:
         try:
-            with open(os.path.join(self.data_dir, sanitize_collection_filename(filename)), 'rb') as f:
-                return hashlib.sha256(f.read()).hexdigest()[:20]
+            with open(path, 'rb') as f:
+                return revision_of(f.read())
         except FileNotFoundError:
             return None
 
@@ -513,22 +664,72 @@ class PersistenceManager:
             return collection, result
 
     def delete_collection(self, filename: str, expected: Optional[Iterable[str]] = None) -> None:
-        """Delete a collection file and record it in the audit history."""
+        """Delete a collection file and record it in the audit history.
+
+        The scans are told first: a stop in the middle must not look to them as if the copies had vanished."""
         filename = sanitize_collection_filename(filename)
         filepath = os.path.join(self.data_dir, filename)
         if not os.path.exists(filepath):
             raise FileNotFoundError(f"Collection file {filename} not found.")
-        with exclusive_files(filepath):
+        with exclusive_files(filepath), audit.batch() as change:
             self.check_revision(filename, expected)
             before = self._collection_snapshot_on_disk(filename, filepath)
-            os.remove(filepath)
-            self._remember_collection_snapshot(filepath, None)
+            into = self._merges("into", filename)  # its copies may live on in a merged collection
             self._changelog(filename, "put_aside", (before or {}).get("entries"))
-            audit_snapshots.record_collection_change(filename, before, None)
-            self._tell(self.delete_listeners, filename)
+            self._tell_scans("collection_deleted", filename, change, into)
+            try:
+                os.remove(filepath)
+            except OSError:
+                self._tell_scans("collection_back", filename, self.collection_revision(filename), change, list((before or {}).get("entries", {})), filename)
+                raise
+            self._remember_collection_snapshot(filepath, None)
+            audit_snapshots.record_collection_change(filename, before, None, {"merged_into": into.file} if into else None)
+            self._merges("deleted", filename, into, change)
+            self._tell(self.delete_listeners, filename, change)  # first: whoever hears the news asks which one is open now
+            live.publish(f"collection:{filename}", "removed", {"file": filename})
+
+    def holds(self, filename: str, text: str) -> bool:
+        """Whether the file is there with exactly this content."""
+        try:
+            with open(os.path.join(self.data_dir, filename), encoding="utf-8") as file:
+                return file.read() == text
+        except (FileNotFoundError, UnicodeDecodeError):
+            return False
+
+    def bring_back_collection(self, filename: str, text: str, deleted_by: str, was: Optional[str] = None,
+                              deleted_at: Optional[str] = None) -> None:
+        """Put a deleted collection back as it was. ``deleted_by``: the history group of the deletion. ``was``: its
+        file name then, if it comes back under another one, and ``deleted_at`` the moment until when it had it.
+        If the file is there already with this content, an earlier try was stopped, and the rest of it is done."""
+        was = was or filename
+        filename = sanitize_collection_filename(filename)
+        filepath = os.path.join(self.data_dir, filename)
+        with exclusive_files(filepath):
+            there = _names_like(self.data_dir, filename)
+            if there and (there != [filename] or not self.holds(filename, text)):
+                raise FileExistsError(f"Collection file {filename} already exists.")
+            if not there:
+                self._atomic_write_text(filepath, lambda file: file.write(text), new=True)
+            after = self._collection_snapshot_on_disk(filename, filepath)
+            self._remember_collection_snapshot(filepath, after)
+            self._changelog(filename, "follow_new_file", (after or {}).get("entries"))
+            audit_snapshots.record_collection_change(filename, None, after, {"restores": deleted_by, **({"was": was, "until": deleted_at} if was != filename else {})})
+            self._tell_scans("collection_back", filename, self.collection_revision(filename), deleted_by, list((after or {}).get("entries", {})), was)
+            live.publish(f"collection:{filename}", "changed", {"file": filename})
+            self._merges("back", filename, deleted_by, was)
+            self._tell(self.back_listeners, was, filename, deleted_by)
+
+    def _merges(self, what: str, *names: Any) -> Any:
+        """What is known about merged collections. The change itself must not fail because of it."""
+        try:
+            from src.services.collection_merges import CollectionMerges
+            return getattr(CollectionMerges(self), what)(*names)
+        except Exception:
+            logger.exception("The record of a merge could not follow the change of %s", names[0])
+            return None
 
     @staticmethod
-    def _tell(listeners: list, *names: str) -> None:
+    def _tell(listeners: list, *names: Any) -> None:
         for listener in listeners:
             try:
                 listener(*names)
@@ -549,18 +750,18 @@ class PersistenceManager:
             raise ValueError("Unsupported file format")
         old_path = os.path.join(self.data_dir, old_filename)
         new_path = os.path.join(self.data_dir, new_filename)
-        with exclusive_files(old_path, new_path):
+        with moving_files(old_path, new_path):
             if not os.path.exists(old_path):
                 raise FileNotFoundError(f"Collection file {old_filename} not found.")
             self.check_revision(old_filename, expected)
-            same_file = old_filename.lower() == new_filename.lower()
-            if not same_file and any(f.lower() == new_filename.lower() for f in os.listdir(self.data_dir)):
-                raise FileExistsError(f"Collection file {new_filename} already exists.")
-            if (same_file and old_filename != new_filename and os.path.exists(new_path)
-                    and not os.path.samefile(old_path, new_path)):
+            if old_filename != new_filename:
+                check_new_collection_name(new_filename)
+            same_file = same_name(old_filename) == same_name(new_filename)
+            if any(not os.path.samefile(os.path.join(self.data_dir, name), old_path)
+                   for name in _names_like(self.data_dir, new_filename)):
                 raise FileExistsError(f"Collection file {new_filename} already exists.")
             collection = self._read_collection_file(old_filename, old_path)
-            old_name = collection.name
+            old_name, old_revision = collection.name, self.collection_revision(old_filename)
             if new_name is not None:
                 collection.name = new_name
             if old_filename == new_filename and collection.name == old_name:
@@ -574,22 +775,20 @@ class PersistenceManager:
                     yaml.safe_dump(data, f)
 
             if same_file and old_filename != new_filename:
-                # Case-only rename on a case-insensitive file system: go via a temp name.
-                tmp_path = old_path + ".renaming"
-                os.replace(old_path, tmp_path)
+                _rename_in_place(old_path, new_path)
                 try:
                     self._atomic_write_text(new_path, _write)
                 except Exception:
-                    os.replace(tmp_path, old_path)
+                    _rename_in_place(new_path, old_path)
                     raise
-                os.remove(tmp_path)
             else:
-                self._atomic_write_text(new_path, _write)
+                self._atomic_write_text(new_path, _write, **({"new": True} if old_filename != new_filename else {}))
                 if old_filename != new_filename:
                     os.remove(old_path)
             self._remember_collection_snapshot(old_path, None)
             self._remember_collection_snapshot(new_path, audit_snapshots.collection_snapshot(collection))
             self._move_changelog(old_filename, new_filename)
+            self._merges("renamed", old_filename, new_filename)
             self._tell(self.rename_listeners, old_filename, new_filename)
             before = {"filename": old_filename, "name": old_name}
             after = {"filename": new_filename, "name": collection.name}
@@ -600,7 +799,19 @@ class PersistenceManager:
                 if old_filename != new_filename:
                     audit.record("collection", old_filename, "rename", before=before, after=after, summary=summary,
                                  metadata={"renamed_to": new_filename})
+            self._tell_scans("collection_renamed", old_filename, new_filename, old_revision,
+                             self.collection_revision(new_filename))
+            live.publish(f"collection:{old_filename}", "renamed", {"file": new_filename})
         return collection
+
+    def _tell_scans(self, what: str, *change: Any) -> None:
+        """Note which copies moved, for the scans linked to them. The collection is written
+        already, so nothing that fails here may reach the caller."""
+        try:
+            from src.services import scan_journal
+            getattr(scan_journal, what)(self.data_dir, *change)
+        except Exception:
+            logger.exception("Could not note for the scans what changed in %s", change[0])
 
     @staticmethod
     def _changelog(filename: str, step: str, content: Any) -> None:
@@ -646,6 +857,8 @@ class PersistenceManager:
         clean_group = self.normalize_deck_group(group)
         known = self._deck_in(clean_group, str(filename or ''))
         clean_filename = known or self._sanitize_deck_filename(filename)
+        if known is None and create_dir:
+            check_new_name(clean_filename)
         return clean_group, clean_filename, self._deck_file_path(clean_group, clean_filename, create_dir=create_dir)
 
     def _deck_file_path(self, clean_group: str, name: str, *, create_dir: bool = False) -> str:
@@ -679,22 +892,24 @@ class PersistenceManager:
                 return clean_group, known, True
         return clean_group, self.new_deck_filename(raw), False
 
+    def free_deck_name(self, group: str, filename: str) -> str:
+        """``filename``, or with a number if the folder has it already."""
+        stem, number = filename[:-4], 2
+        while self.deck_name_is_taken(group, filename):
+            filename, number = _numbered(stem, f" ({number})"), number + 1
+        return filename
+
     def deck_name_is_taken(self, group: str, filename: str) -> bool:
         """Whether a new deck of this name would be refused in a folder."""
         folder = self.decks_dir if group == 'main' else self._resolve_safe_deck_path(*group.split('/'))
         return bool(_names_like(folder, filename))
 
-    def free_deck_name(self, group: str, filename: str) -> str:
-        """``filename``, or the first of ``name (2).ydk``, ``name (3).ydk``... that is free in a folder."""
-        stem, number = filename[:-4], 2
-        while self.deck_name_is_taken(group, filename):
-            filename, number = f"{stem} ({number}).ydk", number + 1
-        return filename
-
     def new_deck_filename(self, name: str) -> str:
         """The file name for a new deck or a new name, as it was typed; ``ValueError`` if it cannot be one."""
         raw = str(name or '').strip()
-        return self._sanitize_deck_filename(raw if raw.lower().endswith('.ydk') else f"{raw}.ydk")
+        clean = self._sanitize_deck_filename(raw if raw.lower().endswith('.ydk') else f"{raw}.ydk")
+        check_new_name(clean)
+        return clean
 
     def list_deck_groups(self) -> List[str]:
         """Returns a sorted list of available deck groups across nested folders. 'main' is always included."""
@@ -777,6 +992,7 @@ class PersistenceManager:
             raise ValueError("Deck filename cannot include path separators")
         if not clean_filename.lower().endswith('.ydk'):
             raise ValueError("Deck filename must end with .ydk")
+        _check_length(clean_filename)
         return clean_filename
 
     def _get_group_dir(self, group: str, *, create: bool = True) -> str:
@@ -848,7 +1064,7 @@ class PersistenceManager:
                   if os.path.join(new_parent, name) != old_dir]
         if others:
             raise FileExistsError(f"Deck group '{clean_new}' already exists")
-        case_only_rename = new_parent == os.path.dirname(old_dir) and _same_name(clean_old) == _same_name(clean_new)
+        case_only_rename = new_parent == os.path.dirname(old_dir) and same_name(clean_old) == same_name(clean_new)
 
         os.makedirs(new_parent, exist_ok=True)
         old_files = deck_files_under(old_dir)
@@ -875,15 +1091,19 @@ class PersistenceManager:
 
     @_deck_names_locked
     def delete_deck_group(self, group: str, mode: str = "move_to_main",
+                          details: Optional[Mapping[str, Mapping[str, Any]]] = None,
+                          restore_ids: Optional[List[str]] = None,
                           errors: Optional[List[Dict[str, str]]] = None) -> List[Tuple[str, str, str]]:
         """Delete a deck group folder.
 
         Modes:
           - ``move_to_main``: moves all ``.ydk`` files in the subtree to ``main`` (with collision suffixing)
             and removes the folders. Returns ``[(old_group, old_filename, new_filename), ...]``.
-          - ``delete_contents``: deletes the decks and the folders.
+          - ``delete_contents``: deletes the decks (an exact copy of each is kept) and the folders.
 
-        Other files are never moved or deleted: their folder stays, see :meth:`files_in_deck_group`.
+        Other files are never deleted: their folder stays, see :meth:`files_in_deck_group`.
+        ``details`` maps ``folder/name.ydk`` to the tags, notes, ... kept with a deleted deck;
+        ``restore_ids`` receives what :meth:`restore_deck` takes for each.
         ``errors`` receives ``folder``, ``filename`` and ``error`` of every deck that could not be moved or deleted.
         """
         clean_group = self.normalize_deck_group(group)
@@ -910,33 +1130,32 @@ class PersistenceManager:
             affected += [os.path.join(self.decks_dir, f) for f in os.listdir(self.decks_dir)
                          if f.lower().endswith('.ydk')]
         with locks_for(affected):
-            return self._delete_deck_group_locked(clean_group, mode, group_dir, [] if errors is None else errors)
+            return self._delete_deck_group_locked(clean_group, mode, group_dir, details or {},
+                                                  restore_ids if restore_ids is not None else [],
+                                                  errors if errors is not None else [])
 
     def _delete_deck_group_locked(self, clean_group: str, mode: str, group_dir: str,
-                                  errors: List[Dict[str, str]]) -> List[Tuple[str, str, str]]:
+                                  details: Mapping[str, Mapping[str, Any]],
+                                  restore_ids: List[str], errors: List[Dict[str, str]]) -> List[Tuple[str, str, str]]:
         """Move or delete the decks one by one, then remove the folders that are empty.
 
         Only decks the app lists are touched. A folder with anything else in it stays.
         """
         moved: List[Tuple[str, str, str]] = []
-        deleted = 0
         new_names = {(old_dir, name): new_name for old_dir, name, new_name in self.names_in_main(group_dir)}
         with audit.batch():
             for old_dir, name, path in self._decks_below(group_dir):
                 deck_id = f"{old_dir}/{name}"
                 try:
                     if mode == "delete_contents":
-                        before = audit_snapshots.read_ydk_sections(path)
-                        os.remove(path)
-                        audit.record("deck", deck_id, "delete", before=before, after=None,
-                                     summary=f"Deleted deck {deck_id} with its folder")
-                        deleted += 1
+                        restore_ids.append(self._remove_deck_file(old_dir, name, path, details.get(deck_id),
+                                                                  f"Deleted deck {deck_id} with its folder"))
                         continue
                     new_name = new_names[old_dir, name]
                     os.replace(path, self._resolve_safe_deck_path(new_name))
                 except OSError as exc:
                     logger.error(f"Deck {deck_id} stays in its folder: {exc}")
-                    errors.append({"folder": old_dir, "filename": name, "error": exc.strerror or type(exc).__name__})
+                    errors.append({"folder": old_dir, "filename": name, "error": exc.strerror or str(exc)})
                     continue
                 moved.append((old_dir, name, new_name))
                 audit.record("deck", deck_id, "move", before={"deck": deck_id}, after={"deck": f"main/{new_name}"},
@@ -950,21 +1169,21 @@ class PersistenceManager:
             audit.record("deck_folder", clean_group, "update" if stays else "delete",
                          before={"folder": clean_group, "mode": mode},
                          after={"folder": clean_group, "other_files": len(left) - len(errors)} if left is not None else None,
-                         summary=(f"Took the decks out of folder {clean_group} ({mode}); it stays: {reason}"
-                                  if stays else f"Deleted deck folder {clean_group} ({mode})"),
-                         metadata={"moved": len(moved), "deleted_decks": deleted, **({"errors": errors} if errors else {})})
+                         summary=(f"{'Deleted the decks in' if mode == 'delete_contents' else 'Moved the decks to the main folder out of'} deck folder {clean_group}; it stays: {reason}"
+                                  if stays else f"Deleted deck folder {clean_group}{' with its decks' if mode == 'delete_contents' else ', its decks moved to the main folder'}"),
+                         metadata={"moved": len(moved), "deleted_decks": len(restore_ids), **({"errors": errors} if errors else {})})
         return moved
 
     def names_in_main(self, group_dir: str) -> List[Tuple[str, str, str]]:
         """``(folder, filename, new filename)`` of a folder's decks if they are all moved to the root."""
-        taken = {_same_name(f) for f in os.listdir(self.decks_dir)}
+        taken = {same_name(f) for f in os.listdir(self.decks_dir)}
         found: List[Tuple[str, str, str]] = []
         for old_dir, name, _path in self._decks_below(group_dir):
             new_name, suffix = name, 2
-            while _same_name(new_name) in taken:
-                new_name = f"{name[:-4]} ({suffix}).ydk"
+            while same_name(new_name) in taken:
+                new_name = _numbered(name[:-4], f" ({suffix})")
                 suffix += 1
-            taken.add(_same_name(new_name))
+            taken.add(same_name(new_name))
             found.append((old_dir, name, new_name))
         return found
 
@@ -1024,37 +1243,13 @@ class PersistenceManager:
             raise FileNotFoundError(f"Deck file {filename} not found.")
 
         deck = Deck(name=filename[:-4] if filename.lower().endswith('.ydk') else filename)
-        current_section = 'main'
 
         try:
-            with open(filepath, 'r', encoding='utf-8') as f:
-                for line in f:
-                    line = line.strip()
-                    if not line: continue
-                    if line.startswith('#'):
-                        if 'main' in line.lower():
-                            current_section = 'main'
-                        elif 'extra' in line.lower():
-                            current_section = 'extra'
-                        elif 'side' in line.lower():
-                            current_section = 'side'
-                        continue
-                    elif line.startswith('!'):
-                        if 'side' in line.lower():
-                            current_section = 'side'
-                        continue
-
-                    if not line.isdigit():
-                        continue
-
-                    card_id = int(line)
-                    if current_section == 'main':
-                        deck.main.append(card_id)
-                    elif current_section == 'extra':
-                        deck.extra.append(card_id)
-                    elif current_section == 'side':
-                        deck.side.append(card_id)
-
+            with open(filepath, 'rb') as f:
+                content = f.read()
+            deck._revision = revision_of(content)
+            for section, cards in ydk.read_sections(ydk.decode(content)).items():
+                setattr(deck, section, cards)
             deck._base_sections = audit_snapshots.deck_sections(deck)
             deck._base_path = self._path_key(filepath)
             return deck
@@ -1067,7 +1262,7 @@ class PersistenceManager:
         target = self._path_key(filepath)
         if loaded_from is None or loaded_from == target:
             return loaded_from is not None
-        if _same_name(loaded_from) != _same_name(target):
+        if same_name(loaded_from) != same_name(target):
             return False
         try:
             return not os.path.exists(loaded_from) or os.path.samefile(loaded_from, target)
@@ -1081,12 +1276,14 @@ class PersistenceManager:
 
     @_deck_names_locked_if_new
     def save_deck(self, deck: Deck, filename: str, group: str = 'main', *, force: bool = False,
-                  create: bool = False) -> Deck:
+                  create: bool = False, expected: Optional[Iterable[str]] = None) -> Deck:
         """Atomically saves a deck to a .ydk file in a specific group.
 
         If the file changed since ``deck`` was loaded (or last saved), the other
         side's additions and removals are merged into ``deck`` (in place) before
         writing, so they are not lost (#585). ``force=True`` overwrites.
+        ``expected``: the revisions the caller may replace; if the file is at another
+        one, or gone, :class:`RevisionError` is raised and nothing is written.
         ``create=True`` is for a new deck: ``FileExistsError`` if one of that name is there.
         Returns ``deck``.
         """
@@ -1110,6 +1307,10 @@ class PersistenceManager:
                 f.write(f"{card_id}\n")
 
         with lock_for(filepath):
+            if expected is not None:
+                current = self._file_revision(filepath)
+                if current not in expected:
+                    raise RevisionError(filename, current)
             before = audit_snapshots.read_ydk_sections(filepath)
             base = deck._base_sections if self._is_same_deck(deck._base_path, filepath) else None
             if base is not None and before is None and not force:
@@ -1119,21 +1320,22 @@ class PersistenceManager:
                 deck.main, deck.extra, deck.side = merged["main"], merged["extra"], merged["side"]
                 logger.info(f"Merged changes made elsewhere into deck {filename} before saving")
             try:
-                self._atomic_write_text(filepath, _write)
+                self._atomic_write_text(filepath, _write, **({"new": True} if create else {}))
             except Exception as e:
                 logger.error(f"Error saving deck {filename}: {e}")
                 raise
             after = audit_snapshots.deck_sections(deck)
             deck._base_sections = {k: list(v) for k, v in after.items()}
             deck._base_path = self._path_key(filepath)
+            deck._revision = self._file_revision(filepath)
             audit_snapshots.record_deck_save(
                 audit_snapshots.deck_entity_id(clean_group, filename), before, after
             )
         return deck
 
     @_deck_names_locked_if_new
-    def save_deck_content(self, content: str, filename: str, group: str = 'main', *, create: bool = False):
-        """Atomically saves raw .ydk content to a deck file in a specific group.
+    def save_deck_content(self, content: Union[str, bytes], filename: str, group: str = 'main', *, create: bool = False):
+        """Atomically saves raw .ydk content to a deck file in a specific group; bytes are written as they are.
 
         ``create=True`` is for a new deck: ``FileExistsError`` if one of that name is there.
         """
@@ -1145,7 +1347,8 @@ class PersistenceManager:
         with lock_for(filepath):
             before = audit_snapshots.read_ydk_sections(filepath)
             try:
-                self._atomic_write_text(filepath, lambda f: f.write(content))
+                self._atomic_write_text(filepath, lambda f: f.write(content) if isinstance(content, str) else f.buffer.write(content),
+                                        **({"new": True} if create else {}))
             except Exception as e:
                 logger.error(f"Error saving deck content {filename}: {e}")
                 raise
@@ -1155,23 +1358,96 @@ class PersistenceManager:
             )
 
     @_deck_names_locked
-    def delete_deck(self, filename: str, group: str = 'main'):
-        """Deletes a deck file in a specific group."""
+    def delete_deck(self, filename: str, group: str = 'main',
+                    details: Optional[Mapping[str, Any]] = None) -> Optional[str]:
+        """Delete a deck and return the id :meth:`restore_deck` brings it back with (``None``: no such deck).
+
+        ``details`` (tags, notes, ...) are kept with it.
+        """
         clean_group, filename, filepath = self._resolve_safe_deck_file(group, filename, create_dir=False)
         logger.info(f"Deleting deck: {filename} from group {clean_group}")
-        if os.path.exists(filepath):
-            with lock_for(filepath):
-                before = audit_snapshots.read_ydk_sections(filepath)
-                try:
-                    os.remove(filepath)
-                except Exception as e:
-                    logger.error(f"Error deleting deck {filename}: {e}")
-                    raise
-                deck_id = audit_snapshots.deck_entity_id(clean_group, filename)
-                audit.record("deck", deck_id, "delete", before=before, after=None,
-                             summary=f"Deleted deck {deck_id}")
-        else:
-            logger.warning(f"Deck file {filename} not found for deletion.")
+        with lock_for(filepath):
+            if os.path.exists(filepath):
+                return self._remove_deck_file(clean_group, filename, filepath, details,
+                                              f"Deleted deck {audit_snapshots.deck_entity_id(clean_group, filename)}")
+        logger.warning(f"Deck file {filename} not found for deletion.")
+        return None
+
+    def _remove_deck_file(self, group: str, filename: str, filepath: str,
+                          details: Optional[Mapping[str, Any]], summary: str) -> str:
+        """Remove a deck file under its lock. First an exact copy is kept in ``.deleted``: the
+        history hides key-shaped text and knows no comment lines. No copy, no deletion."""
+        copy_id = uuid.uuid4().hex
+        copy_path = self._deleted_deck_path(copy_id)
+        try:
+            with open(filepath, 'rb') as f:
+                content = f.read()
+            kept = {"folder": group, "filename": filename, "details": dict(details or {}),
+                    "mtime_ns": os.stat(filepath).st_mtime_ns, "content": base64.b64encode(content).decode("ascii")}
+            self._atomic_write_text(copy_path, lambda f: json.dump(kept, f))
+        except (OSError, ValueError) as exc:
+            raise OSError(f"Not deleted: no copy for Undo could be saved ({getattr(exc, 'strerror', None) or exc})") from exc
+        before = audit_snapshots.read_ydk_sections(filepath)
+        try:
+            os.remove(filepath)
+        except OSError:
+            with contextlib.suppress(OSError):
+                os.remove(copy_path)
+            raise
+        audit.record("deck", audit_snapshots.deck_entity_id(group, filename), "delete", before=before, after=None,
+                     summary=summary, metadata={"restore_id": copy_id})
+        return copy_id
+
+    def _deleted_deck_path(self, copy_id: str) -> str:
+        if not re.fullmatch(r"[0-9a-f]{32}", copy_id):
+            raise FileNotFoundError("Not a deck that can be brought back")
+        return os.path.join(self.decks_dir, DELETED_DECKS_DIR, f"{copy_id}.json")
+
+    def deleted_deck(self, copy_id: str) -> Dict[str, Any]:
+        """The copy of a deleted deck: ``folder``, ``filename``, ``details``, ``mtime_ns`` and ``content``.
+
+        ``folder`` is spelled as it is on the disk by now; what is not there any more keeps its old name.
+        """
+        try:
+            with open(self._deleted_deck_path(copy_id), encoding="utf-8") as f:
+                kept = json.load(f)
+        except FileNotFoundError:
+            raise FileNotFoundError("Not a deck that can be brought back") from None
+        names: List[str] = []
+        for name in kept["folder"].split('/') if kept["folder"] != 'main' else []:
+            names.append(_name_on_disk(os.path.join(self.decks_dir, *names), name) or name)
+        return {**kept, "folder": '/'.join(names) or 'main'}
+
+    @_deck_names_locked
+    def restore_deck(self, copy_id: str) -> Tuple[str, str]:
+        """Bring a deleted deck back byte for byte, with its name and into its folder.
+
+        Raises ``FileExistsError`` if a deck has that name by now; nothing is overwritten.
+        """
+        kept = self.deleted_deck(copy_id)
+        group, filename = kept["folder"], kept["filename"]
+        folder = self.decks_dir if group == 'main' else self._resolve_safe_deck_path(*group.split('/'))
+        os.makedirs(folder, exist_ok=True)
+        filepath = self._deck_file_path(group, filename)
+        with lock_for(filepath):
+            if _names_like(folder, filename):
+                raise FileExistsError("A deck with that name exists by now")
+            fd, temp = tempfile.mkstemp(prefix=".openyugi-", suffix=".tmp", dir=os.path.dirname(filepath))
+            try:
+                with os.fdopen(fd, 'wb') as f:
+                    f.write(base64.b64decode(kept["content"]))
+                    f.flush()
+                    os.fsync(f.fileno())
+                os.utime(temp, ns=(kept["mtime_ns"], kept["mtime_ns"]))
+                os.replace(temp, filepath)
+            except BaseException:
+                if os.path.exists(temp):
+                    os.remove(temp)
+                raise
+            deck_id = audit_snapshots.deck_entity_id(group, filename)
+            audit.record("deck", deck_id, "create", before=None, after=audit_snapshots.read_ydk_sections(filepath),
+                         summary=f"Brought back deck {deck_id}")
+        return group, filename
 
     @_deck_names_locked
     def rename_deck(self, old_filename: str, new_filename: str, group: str = 'main') -> str:
@@ -1194,18 +1470,18 @@ class PersistenceManager:
         if any(name != clean_old for name in _names_like(group_dir, clean_new)):
             raise FileExistsError(f"Deck file {clean_new} already exists in group {clean_group}")
 
-        if _same_name(clean_old) == _same_name(clean_new):
+        if same_name(clean_old) == same_name(clean_new):
             fd, tmp_path = tempfile.mkstemp(prefix=".openyugi-rename-", suffix=".tmp", dir=group_dir)
             os.close(fd)
             os.remove(tmp_path)
             os.replace(old_path, tmp_path)
             try:
-                os.replace(tmp_path, new_path)
+                move_to_new(tmp_path, new_path)
             except Exception:
                 os.replace(tmp_path, old_path)
                 raise
         else:
-            os.replace(old_path, new_path)
+            move_to_new(old_path, new_path)
 
         audit.record("deck", audit_snapshots.deck_entity_id(clean_group, clean_old), "rename",
                      before={"deck": audit_snapshots.deck_entity_id(clean_group, clean_old)},
@@ -1228,33 +1504,30 @@ class PersistenceManager:
         if not os.path.exists(src_path):
             raise FileNotFoundError(f"Deck file {clean_src} not found in group {clean_group}")
 
-        with open(src_path, 'r', encoding='utf-8') as f:
-            content = f.read()
-
         dest_dir = self._get_group_dir(clean_target_group, create=True)
 
         if new_filename is None:
             stem = clean_src[:-4] if clean_src.lower().endswith('.ydk') else clean_src
-            candidate = f"{stem} (Copy).ydk"
+            candidate = _numbered(stem, " (Copy)")
             counter = 2
             while _names_like(dest_dir, candidate):
-                candidate = f"{stem} (Copy {counter}).ydk"
+                candidate = _numbered(stem, f" (Copy {counter})")
                 counter += 1
             clean_dest = candidate
         else:
-            clean_dest = self._sanitize_deck_filename(new_filename)
+            clean_dest = self.new_deck_filename(new_filename)
             if _names_like(dest_dir, clean_dest):
                 raise FileExistsError(f"Deck file {clean_dest} already exists in group {clean_target_group}")
 
         dest_path = self._deck_file_path(clean_target_group, clean_dest, create_dir=True)
         with locks_for([src_path, dest_path]):
-            with open(src_path, 'r', encoding='utf-8') as f:
-                content = f.read()  # re-read under the lock: a save may have landed meanwhile
+            with open(src_path, 'rb') as f:
+                content = ydk.decode(f.read())  # under the lock: a save may have landed meanwhile
             self._write_duplicate_locked(dest_path, content, clean_group, clean_src, clean_target_group, clean_dest)
         return clean_dest
 
     def _write_duplicate_locked(self, dest_path, content, clean_group, clean_src, clean_target_group, clean_dest):
-        self._atomic_write_text(dest_path, lambda f: f.write(content))
+        self._atomic_write_text(dest_path, lambda f: f.write(content), new=True)
         source_id = audit_snapshots.deck_entity_id(clean_group, clean_src)
         dest_id = audit_snapshots.deck_entity_id(clean_target_group, clean_dest)
         audit.record("deck", dest_id, "create", before=None, after=audit_snapshots.read_ydk_sections(dest_path),
@@ -1289,7 +1562,7 @@ class PersistenceManager:
                 raise FileNotFoundError(f"Deck file {filename} not found in group {clean_source}")
             if os.path.exists(destination_path):
                 raise FileExistsError(f"Deck file {filename} already exists in group {clean_dest}")
-            os.replace(source_path, destination_path)
+            move_to_new(source_path, destination_path)
             self._record_deck_move(clean_source, clean_dest, filename)
 
     def _record_deck_move(self, clean_source: str, clean_dest: str, filename: str) -> None:

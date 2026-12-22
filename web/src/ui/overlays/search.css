@@ -1,0 +1,15 @@
+/* The quick search: field, groups, results. Values come from tokens.css. */
+.search-field { width: calc(100% - 48px); }
+.search-status { color: var(--mute); font-size: var(--t-ui); overflow-wrap: anywhere; }
+.search-status:empty { display: none; }
+.search-list { display: grid; gap: var(--s3); min-height: 0; }
+.search-list:empty { display: none; }
+.search-group { padding: 2px 8px; color: var(--mute); font-size: var(--t-small); font-weight: 600; }
+.search-item { display: flex; align-items: center; gap: 13px; min-height: var(--row); padding: 6px 8px; border-radius: 9px; cursor: pointer; }
+.search-item[data-highlighted] { background: var(--up2); }
+.search-item b { color: var(--ink); font-weight: var(--w-strong); overflow-wrap: anywhere; }
+.search-item .txt { flex: 1; min-width: 0; }
+.search-item small { display: block; }
+@media (forced-colors: active) {
+  .search-item[data-highlighted] { forced-color-adjust: none; background: Highlight; color: HighlightText; }
+}

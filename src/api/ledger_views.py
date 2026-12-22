@@ -14,12 +14,13 @@ from src.services.ledger.book import SPLIT_RULES, Lot, UnitProgress
 from src.services.ledger.model import ItemRef, Pull, Transaction, Valuation
 from src.services.ledger.money import BASE_CURRENCY, format_amount, portion
 from src.services.ledger.repair import RepairLine
-from src.services.ledger.results import COPIES, UNKNOWN, ResultLine
+from src.services.ledger.results import COPIES, UNKNOWN, PackValue, ResultLine
 from src.services.results_service import Acquired, ItemResults, Left, OpeningAmount, Overlap
 from src.services.sealed.events import OpeningEvent
+from src.services.sealed.items import named, only_number
 from src.services.sealed.matching import Suggestion
 from src.services.sealed.openings import AssignResult, OpeningView
-from src.services.sealed.products import SealedProduct, Stock
+from src.services.sealed.products import FixedCard, SealedProduct, Stock, revision_of
 
 
 def eur(minor: Optional[int]) -> Optional[str]:
@@ -78,7 +79,7 @@ class LotOut(BaseModel):
     @classmethod
     def of(cls, lot: Lot) -> "LotOut":
         status = "unknown" if lot.cost is None else "provisional" if lot.provisional else "known"
-        return cls(id=lot.id, item=lot.item, date=lot.date, origin=lot.origin, transaction_id=lot.transaction_id,
+        return cls(id=lot.id, item=named(lot.item), date=lot.date, origin=lot.origin, transaction_id=lot.transaction_id,
                    quantity=lot.quantity, remaining=lot.remaining, cost=eur(lot.cost),
                    remaining_cost=eur(lot.remaining_cost), cost_status=status, estimated=lot.estimated,
                    expected=lot.expected,
@@ -117,6 +118,8 @@ class TransactionOut(BaseModel):
     date: str
     currency: str
     fx_rate: Optional[str]
+    fx_source: Optional[Literal["ecb", "hand", "typed"]]
+    fx_day: Optional[str]
     lines: List[LineOut]
     extras: List[ExtraOut]
     total: Optional[str]
@@ -140,12 +143,12 @@ class TransactionOut(BaseModel):
         for line in tx.lines:
             lot_id = f"{tx.id}:{line.id}"
             lines.append(LineOut(
-                id=line.id, item=line.item, quantity=line.quantity, amount=money(line.amount),
+                id=line.id, item=line.item and named(line.item), quantity=line.quantity, amount=money(line.amount),
                 lot_id=lot_id if lot_id in lots else None, unknown_quantity=line.unknown_quantity, reason=line.reason,
-                sources=[SourceOut(lot=s.lot, quantity=s.quantity) for s in line.sources], label=line.label,
+                sources=[SourceOut(lot=s.lot, quantity=s.quantity) for s in line.sources], label="" if line.item and only_number(line.label.strip(), line.item) else line.label,
                 link=line.link, expected=line.expected))
         return cls(id=tx.id, revision=tx.revision, type=tx.type, date=tx.date, currency=tx.currency,
-                   fx_rate=tx.fx_rate, lines=lines,
+                   fx_rate=tx.fx_rate, fx_source=tx.fx_source, fx_day=tx.fx_day, lines=lines,
                    extras=[ExtraOut(kind=e.kind, amount=money(e.amount), note=e.note) for e in tx.extras],
                    lines_without_price=amounts.count(None),
                    extras_not_spread=tx.type == "buy" and None in amounts and bool(extras),
@@ -283,13 +286,14 @@ class StockOut(BaseModel):
 
 class ProductOut(BaseModel):
     product: SealedProduct
+    revision: str  # send it back with a change, so that nobody else's is overwritten
     missing: List[str]  # contents that must be entered before a copy can be opened
     stock: StockOut
     price: Optional[PriceOut]
 
     @classmethod
     def of(cls, row: Stock) -> "ProductOut":
-        return cls(product=row.product, missing=row.product.missing_values(), price=PriceOut.of(row.price),
+        return cls(product=row.product, revision=revision_of(row.product), missing=row.product.missing_values(), price=PriceOut.of(row.price),
                    stock=StockOut(sealed=row.sealed, expected=row.expected, opening=row.opening, opened=row.opened, sold=row.sold,
                                   gone=row.gone, known_cost=eur(row.known_cost),
                                   unknown_cost_copies=row.unknown_cost_copies,
@@ -307,7 +311,7 @@ class ProductChange(ChangeOut):
 class FixedCardProposal(BaseModel):
     """Cards the catalog knows for a deck. A proposal: the catalog has no copy counts."""
 
-    cards: List[Dict[str, Any]]  # entries for ``fixed_cards`` of the product
+    cards: List[FixedCard]  # entries for ``fixed_cards`` of the product
     listed: int
     note: str
 
@@ -332,6 +336,23 @@ class PackOut(BaseModel):
 SplitRule = Literal["none", "value", "cards", "fullest_pack", "unknown"]
 
 
+class ClosedPacksOut(BaseModel):
+    """What the packs still closed are worth today, all together. ``amount`` null: nobody knows."""
+
+    amount: Optional[str]
+    currency: str = BASE_CURRENCY
+    price_date: Optional[str]
+    confidence: Literal["high", "medium", "low", "none"]
+    by_share: bool  # no price for a loose pack: a share of the price of the closed product
+
+    @classmethod
+    def of(cls, closed: Optional[PackValue]) -> Optional["ClosedPacksOut"]:
+        if closed is None:
+            return None
+        value = closed.value
+        return cls(amount=eur(value.amount), price_date=value.price_date, confidence=value.confidence, by_share=closed.by_share)
+
+
 class PacksOut(BaseModel):
     total: Optional[int]  # without the packs taken out
     taken_out: int  # unopened packs that are now loose packs in stock (or sold)
@@ -340,6 +361,7 @@ class PacksOut(BaseModel):
     current: Optional[int]  # where the next card goes; null: every pack is full
     cards_per_pack: Optional[int]
     started: List[PackOut]
+    closed_worth: Optional[ClosedPacksOut]  # null: none is closed, it is finished, or nobody knows how many
 
 
 class CardCountOut(BaseModel):
@@ -432,6 +454,7 @@ class ContentOut(BaseModel):
 class OpeningOut(BaseModel):
     id: str
     product_id: Optional[str]
+    picture: Optional[str]  # file of the product's own picture, see `GET /sealed/products/{id}/image`
     name: str
     type: Optional[str]
     language: Optional[str]
@@ -467,12 +490,12 @@ def opening_out(view: OpeningView, detail: bool = False) -> OpeningOut:
     info, plan = tx.open, tx.open.plan
     status = "finished" if info.finished else "complete" if progress.complete and progress.recorded else "running"
     fields: Dict[str, Any] = dict(
-        id=tx.id, product_id=plan.get("product_id"), name=plan.get("product_name") or "", type=plan.get("product_type"),
+        id=tx.id, product_id=plan.get("product_id"), picture=view.picture, name=plan.get("product_name") or "", type=plan.get("product_type"),
         language=plan.get("language"), set_codes=plan.get("set_codes") or [], opened_on=tx.date, status=status,
         finished_on=info.finished_on,
         packs=PacksOut(total=progress.units_total, taken_out=progress.units_taken, done=progress.units_done, unopened=progress.units_unopened,
                        current=progress.current_unit, cards_per_pack=progress.unit_size,
-                       started=[PackOut.of(u) for u in progress.units]),
+                       started=[PackOut.of(u) for u in progress.units], closed_worth=ClosedPacksOut.of(view.closed)),
         cards=CardCountOut(recorded=progress.recorded, expected=progress.expected, left=progress.cards_left,
                            not_recorded=result.unrecorded_cards, undecided=progress.undecided),
         fixed=None if info.fixed_total == 0 and not progress.fixed.count else PackOut.of(progress.fixed),
@@ -726,7 +749,7 @@ class ResultLineOut(BaseModel):
     @classmethod
     def of(cls, line: ResultLine) -> "ResultLineOut":
         info = line.item.info if line.item else {}
-        return cls(key=line.key, label=line.label, item=line.item, image_id=info.get("image_id"), result=eur(line.result),
+        return cls(key=line.key, label=line.label, item=line.item and named(line.item), image_id=info.get("image_id"), result=eur(line.result),
                    provisional=line.provisional, estimated=line.estimated,
                    unknown=UnknownOut(**{name: line.unknown.get(name, 0) for name in UNKNOWN}),
                    **{name: eur(value) for name, value in line.money.items()},
@@ -798,7 +821,7 @@ class AcquiredOut(BaseModel):
     @classmethod
     def of(cls, one: Acquired) -> "AcquiredOut":
         lot, tx, plain = one.lot, one.transaction, LotOut.of(one.lot)
-        return cls(lot_id=lot.id, item=lot.item, date=lot.date, origin=lot.origin, transaction_id=tx.id, platform=tx.platform,
+        return cls(lot_id=lot.id, item=named(lot.item), date=lot.date, origin=lot.origin, transaction_id=tx.id, platform=tx.platform,
                    reference=tx.reference, counterparty=tx.counterparty, quantity=lot.quantity, sold=one.sold, held=lot.on_hand,
                    on_the_way=lot.expected, cost=plain.cost, cost_each=average(lot.cost, lot.quantity),
                    shipping_fees=eur(one.extras and one.extras.fees), discount=eur(one.extras and one.extras.discounts), cost_status=plain.cost_status, estimated=lot.estimated,
@@ -827,7 +850,7 @@ class LeftCopiesOut(BaseModel):
     @classmethod
     def of(cls, one: Left) -> "LeftCopiesOut":
         tx = one.transaction
-        return cls(transaction_id=tx.id, line_id=one.line_id, lot_id=one.lot.id if one.lot else None, item=one.item, date=tx.date,
+        return cls(transaction_id=tx.id, line_id=one.line_id, lot_id=one.lot.id if one.lot else None, item=named(one.item), date=tx.date,
                    type=tx.type, reason=one.reason, counterparty=tx.counterparty, quantity=one.quantity, money_in=eur(one.money_in),
                    fees=eur(one.extras.fees), discount=eur(one.extras.discounts), cost=eur(one.cost), result=eur(one.result), provisional=one.provisional)
 
@@ -907,7 +930,7 @@ class OpeningAmountOut(CountedCollections):
         return cls(amount=eur(sum(row.amount for row in plan.rows)), copies=sum(row.quantity for row in plan.rows), token=plan.token,
                    collections=plan.collections, overlaps=[OverlapOut.of(one) for one in plan.overlaps], notes=plan.notes,
                    assumed_value=eur(plan.assumed), left_out=[LeftOutOut(**vars(one)) for one in plan.left_out],
-                   rows=[ShareOut(item=r.item, quantity=r.quantity, value_each=eur(r.each), amount=eur(r.amount),
+                   rows=[ShareOut(item=named(r.item), quantity=r.quantity, value_each=eur(r.each), amount=eur(r.amount),
                                   lot_id=r.lot.id if r.lot else None) for r in plan.rows])
 
 

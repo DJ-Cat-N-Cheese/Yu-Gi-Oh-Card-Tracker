@@ -1,0 +1,6 @@
+/* Moving rows */
+.grip-handle { display: grid; place-items: center; flex: none; width: var(--h); height: var(--h); margin-left: -8px; border: 0; border-radius: 8px; background: none; color: var(--mute); cursor: grab; touch-action: manipulation; -webkit-touch-callout: none; user-select: none; }
+.icon--grip { stroke-width: 3.2; }
+.lifted { margin: 0; border: 0; border-radius: 8px; background: var(--up2); box-shadow: var(--shadow-pop); transform: scale(1.02); cursor: grabbing; }
+.dropslot { border-radius: 8px; background: var(--tint); outline: 2px dashed var(--act); outline-offset: -2px; }
+.dropslot > * { opacity: .35; }

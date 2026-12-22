@@ -391,6 +391,7 @@ def opening_weights(info: OpenInfo, pulls: List[Pull], missing: int, typical: Op
 
 
 # What shared the cost of an opened product between its fixed contents (promos) and its packs.
+USES = {"sell": "the sale", "open": "the opening", "adjust": "the entry"}
 SPLIT_RULES = {
     "none": "there is only one of the two",
     "value": "opening-day values of the fixed cards and of a loose pack",
@@ -637,7 +638,7 @@ def build_book(transactions: Mapping[str, Transaction], pulls: Mapping[str, Pull
                 lot = book.lots.get(source.lot)
                 label = line.item.label or line.item.key if line.item else line.id
                 if lot is None:
-                    problems.append(f"{label}: the purchase or pull {source.lot} does not exist (any more)")
+                    problems.append(f"{label}: {USES.get(tx.type, 'an entry')} of {tx.date} needs copies whose purchase or opened product is not there (any more)")
                     continue
                 if line.item and not line.item.same_item(lot.item):
                     problems.append(f"{label}: {source.lot} is a different item ({lot.item.label or lot.item.key})")

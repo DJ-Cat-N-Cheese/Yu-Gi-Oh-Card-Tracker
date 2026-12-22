@@ -219,20 +219,20 @@ def test_thinning_keeps_ends_and_peaks():
 
 def test_the_bulk_file_has_every_printing_and_a_version_that_changes_with_the_prices(world):
     world.files.save_collection(collection((3, "PLN-DE003", "Ultra Rare", 2)), "Main.json")
-    assert world.api.get("/api/v1/app/prices").json()["version"] is None
+    assert world.api.get("/api/v1/prices/current").json()["version"] is None
     run(world)
-    version = world.api.get("/api/v1/app/prices").json()["version"]
-    answer = world.api.get(f"/api/v1/app/prices/{version}")
+    version = world.api.get("/api/v1/prices/current").json()["version"]
+    answer = world.api.get(f"/api/v1/prices/current/{version}")
     assert "immutable" in answer.headers["cache-control"] and "private" in answer.headers["cache-control"]
     rows = answer.json()["printings"]
     assert {len(column) for column in rows.values()} == {3 * CARDS + 1}  # and the German one from the collection
     assert rows["value"][rows["set_code"].index("PLN-DE003")] == 3000
-    old = world.api.get("/api/v1/app/prices/other")
+    old = world.api.get("/api/v1/prices/current/other")
     assert old.status_code == 404 and old.headers["cache-control"] == "no-store"
     world.archive.store(cardmarket("2026-12-31", prices(1.5)))
     world.today.day = date(2026, 12, 31)
     run(world)
-    assert world.api.get("/api/v1/app/prices").json()["version"] != version
+    assert world.api.get("/api/v1/prices/current").json()["version"] != version
 
 
 def test_collection_totals_count_unknown_and_uncertain_copies_and_past_days_stay(world):
@@ -287,8 +287,8 @@ def ask(world, item="card:3/plain3", **query):
 
 
 def bulk(world, code="PLN-EN003", rarity="Ultra Rare"):
-    version = world.api.get("/api/v1/app/prices").json()["version"]
-    document = world.api.get(f"/api/v1/app/prices/{version}").json()
+    version = world.api.get("/api/v1/prices/current").json()["version"]
+    document = world.api.get(f"/api/v1/prices/current/{version}").json()
     rows = document["printings"]
     at = list(zip(rows["set_code"], rows["rarity"])).index((code, rarity))
     marks = [name for bit, name in enumerate(document["mark_names"]) if rows["marks"][at] >> bit & 1]
@@ -475,7 +475,7 @@ def test_days_outside_the_games_life_are_refused(world):  # C1-08
 
 def test_the_bulk_file_is_unpacked_for_whoever_does_not_take_gzip(world):  # C1-14
     run(world)
-    url = "/api/v1/app/prices/" + world.api.get("/api/v1/app/prices").json()["version"]
+    url = "/api/v1/prices/current/" + world.api.get("/api/v1/prices/current").json()["version"]
     for header, packed in (("identity", False), ("gzip;q=0", False), ("gzip, br", True), ("*", True), ("br;q=1, gzip;q=0.5", True)):
         answer = world.api.get(url, headers={"Accept-Encoding": header})
         assert (answer.headers.get("content-encoding") == "gzip") is packed and answer.json()["day"] == DAY, header
@@ -489,3 +489,12 @@ def test_a_text_that_is_no_rarity_never_gets_a_price(world):
     assert plain.price.value == 30.0 and plain.confirmed
     assert (new.price.value, new.price.low, new.price.state, number.price.value) == (None, None, "none", None)
     assert world.files.load_collection("mine.json").cards[0].variants[0].rarity == "New"
+
+
+def test_a_product_names_its_printings_only_if_the_link_is_certain_or_stated(world):
+    run(world)
+    found = world.book.printings_by_product(catalog())
+    assert [ref.variant_id for ref in found[1003]] == ["plain3"]
+    assert 2003 not in found and 3003 not in found  # one of two versions, and nobody knows which
+    world.book.record_link(OPEN.key, {"cardmarket": 3003}, "Stated")
+    assert [ref.variant_id for ref in world.book.printings_by_product(catalog())[3003]] == ["secret3"]

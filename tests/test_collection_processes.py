@@ -6,14 +6,19 @@ import os
 import shutil
 import threading
 import time
+import types
 import zipfile
 
 import pytest
 
 from src.core import persistence as module, process_lock
-from src.core.models import Collection, StorageDefinition
+from src.core.audit import audit
+from src.core.models import ApiCard, Collection, Deck, StorageDefinition
 from src.core.persistence import CollectionBusyError, PersistenceManager
-from src.services import backup_service
+from src.services import backup_service, deck_summary
+from src.services.deck_library import DeckLibraryService
+from src.services.deck_proposals import DeckProposals
+from src.services.deck_suggestions import DeckChange, DeckSuggestions
 from tests.test_ledger_api import api  # noqa: F401
 from tests.ledger_helpers import world  # noqa: F401
 
@@ -104,6 +109,51 @@ def test_locks_nest_and_a_rename_that_only_changes_case_works(store):
     assert store.list_collections() == ["Main.json"] and not module._held
 
 
+def test_a_rename_that_only_changes_case_never_hides_the_collection(store, monkeypatch):
+    """A page that finds neither name in the list opens another collection."""
+    seen = []
+
+    def watched(real):
+        def step(*args, **kwargs):
+            seen.append(store.list_collections())
+            result = real(*args, **kwargs)
+            seen.append(store.list_collections())
+            return result
+        return step
+
+    for name in ("rename", "replace", "link", "remove", "fsync"):
+        monkeypatch.setattr(module.os, name, watched(getattr(os, name)))
+    store.rename_collection("main.json", "MAIN.json", "MAIN")
+    monkeypatch.undo()
+    assert seen and all(files in (["main.json"], ["MAIN.json"]) for files in seen), seen
+    assert store.load_collection("MAIN.json").name == "MAIN" and store.list_collections() == ["MAIN.json"]
+
+
+def test_a_rename_that_only_changes_case_works_where_the_first_try_does_nothing(store, monkeypatch):
+    real, names = os.rename, []
+
+    def rename(old, new):  # Linux on a folder of macOS: both names are one file
+        names.append(os.path.basename(new))
+        if module.same_name(os.path.basename(old)) != module.same_name(os.path.basename(new)):
+            real(old, new)
+
+    monkeypatch.setattr(module.os, "rename", rename)
+    store.rename_collection("main.json", "Main.json", "Main")
+    assert names == ["Main.json", "main.json.renaming", "Main.json"]
+    assert os.listdir(store.data_dir).count("Main.json") == 1 and store.list_collections() == ["Main.json"]
+
+
+def test_a_rename_that_cannot_be_written_leaves_the_old_name_and_content(store, monkeypatch):
+    before = store.collection_revision("main.json")
+
+    def full(*_args, **_kwargs):
+        raise OSError(errno.ENOSPC, "no space")
+    monkeypatch.setattr(store, "_atomic_write_text", full)
+    with pytest.raises(OSError, match="no space"):
+        store.rename_collection("main.json", "Main.json", "Main")
+    assert store.list_collections() == ["main.json"] and store.collection_revision("main.json") == before
+
+
 def _refusing(monkeypatch, number):
     def refuse(_fd, how):
         raise OSError(number, os.strerror(number))
@@ -119,12 +169,36 @@ def test_a_drive_that_refuses_locks_saves_and_backs_up_at_once(store, tmp_path, 
     for folder in ("operations", "imports", "ledger"):  # purchases are in use
         (tmp_path / folder).mkdir()
     _refusing(monkeypatch, number)
-    monkeypatch.setattr(time, "sleep", lambda _s: pytest.fail("waited for a lock that nobody holds"))
+    # Only the pauses of the locks count: ``git`` is asked for the version, and waiting for its answer sleeps too.
+    clock = types.SimpleNamespace(monotonic=time.monotonic, sleep=lambda _s: pytest.fail("waited for a lock that nobody holds"))
+    monkeypatch.setattr(process_lock, "time", clock)
     store.update_collection("main.json", lambda c: c.storage_definitions.append(StorageDefinition(name="Box")) or True)
     assert len(store.load_collection("main.json").storage_definitions) == 1
     out = tmp_path / "out" / "b.zip"
     backup_service.export_bundle(str(out), str(tmp_path), check_overlay=False)
     assert "data/collections/main.json" in zipfile.ZipFile(out).namelist()
+
+
+@pytest.mark.skipif(process_lock.fcntl is None, reason="locks of Linux and macOS")
+@pytest.mark.parametrize("number", REFUSALS, ids=lambda n: errno.errorcode[n])
+def test_decks_are_changed_undone_and_backed_up_on_such_a_drive(tmp_path, monkeypatch, number):
+    _refusing(monkeypatch, number)
+    library = DeckLibraryService(_manager(tmp_path))
+    library.add_deck(Deck(name="Tide", main=[1]), "Tide.ydk", "main")
+    with library.undo.operation() as change:
+        library.save_cards(Deck(name="Tide", main=[1, 2]), "Tide.ydk", "main")
+    library.undo.undo(change.id)
+    deck = library.persistence.load_deck("Tide.ydk", "main")
+    assert deck.main == [1]
+    suggestions, proposals = DeckSuggestions(library), DeckProposals(library)
+    catalog = deck_summary.catalog_of([ApiCard(id=1, name="Wave", type="Spell Card", frameType="spell", desc="", race="Normal")])
+    suggestions.add("main", "Tide.ydk", "", [("more", [DeckChange(card_id=1, copies=1, to_section="main")])], catalog)
+    proposals.add("New", "", "all new", {"main": [1], "extra": [], "side": []}, catalog)
+    proposals.apply(proposals.all()[0].id, "New.ydk", "main")
+    assert not audit._pending and audit.query(entity_type="deck"), "the history is on the drive too"
+    out = tmp_path / "out" / "b.zip"
+    backup_service.export_bundle(str(out), str(tmp_path), check_overlay=False)
+    assert {"data/decks/Tide.ydk", "data/decks/New.ydk"} <= set(zipfile.ZipFile(out).namelist())
 
 
 @pytest.mark.skipif(process_lock.fcntl is None, reason="locks of Linux and macOS")
@@ -184,6 +258,7 @@ def test_the_api_says_busy(api, monkeypatch):  # noqa: F811
     monkeypatch.setattr(common.persistence_manager(), "load_with_revision", busy_now, raising=False)
     answer = api("GET", "/collections/main.json")
     assert answer.status_code == 503 and "Try again" in answer.json()["detail"] and answer.headers["Retry-After"]
+    assert answer.headers["X-OpenYuGi-Nothing-Saved"] == "true"
 
 
 def test_a_backup_does_not_start_while_something_is_saved(store, busy, tmp_path, monkeypatch):

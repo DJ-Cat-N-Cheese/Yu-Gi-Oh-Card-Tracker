@@ -1,0 +1,140 @@
+import type { components } from "../../api/schema";
+import { longDate, money } from "../../data/money";
+import { collectionName } from "../../data/openCollection";
+import { plain } from "../../data/reading";
+
+type Schemas = components["schemas"];
+type Kind = NonNullable<Schemas["ImportInput"]["kind"]>;
+type Draft = Schemas["ImportOut"];
+type ImportRow = Schemas["RowOut"];
+type RowFilter = Schemas["RowFilter"];
+type Saves = Schemas["SavesOut"];
+
+export const number = (value: number): string => value.toLocaleString("en-US");
+export const some = (count: number, one: string, many = `${one}s`): string => `${number(count)} ${count === 1 ? one : many}`;
+export const viewRows = (count: number): string => (count === 1 ? "View the row" : `View all ${number(count)} rows`);
+export const copies = (count: number): string => some(count, "copy", "copies");
+
+type RateUse = Draft["saves"]["rates"][number];
+/** What the exchange rate of these prices is, and why that one. `perEuro`: empty if they do not all have the same. */
+export function ratesUsed({ currency, basis, prices, day }: RateUse, perEuro: string): string {
+  const what = `${some(prices, basis === "market" ? "market price" : "price")} in ${currency}`;
+  const rate = perEuro ? `: 1 € = ${perEuro} ${currency}` : "";
+  if (basis === "typed") return `${what}, with the rate you entered${rate}`;
+  if (basis === "today") return `${what} without a date, so today's rate is used${rate}`;
+  if (basis === "market") return `${what}, with today's rate${rate}`;
+  return day ? `${what}, with the rate of ${longDate(day)}${rate}` : `${what}, each with the rate of its own day`;
+}
+
+/** The same for one row, short. */
+export const rowRate = ({ basis, day }: NonNullable<ImportRow["unit_rate"]>, currency: string, perEuro: string): string =>
+  `1 € = ${perEuro} ${currency}${basis === "typed" ? "" : basis === "today" ? " today, no date" : day ? ` on ${longDate(day)}` : ""}`;
+
+export const KINDS: Record<Kind, string> = {
+  cardmarket_order: "Cardmarket order", card_list: "Card list", csv: "Table", collection_backup: "Backup", scan_export: "Scan session",
+};
+export const isOrder = ({ source }: Pick<Draft, "source">): boolean => source.kind === "cardmarket_order";
+export const titleOf = ({ source: { kind, filename } }: Pick<Draft, "source">): string => (kind === "cardmarket_order" ? "Cardmarket order" : filename || "Pasted text");
+
+/** `price` in the main unit, as text from the server. */
+export const amount = (price: string, currency: string): string => money(Number(price), currency);
+
+/** What the button does. */
+export function saveLabel({ options: { mode }, saves, preview }: Pick<Draft, "options" | "saves" | "preview">): string {
+  if (mode === "replace") return preview.before === 0 ? `Import ${copies(preview.after)}` : `Replace ${copies(preview.before)}`;
+  if (mode === "subtract") return `Take away ${copies(saves.removed)}`;
+  if (mode === "prices_only" && (saves.prices > 0 || !saves.purchase)) return `Fill in ${some(saves.prices, "stack")}`;
+  if (saves.copies > 0) return `Import ${copies(saves.copies)}`;
+  return saves.purchase ? "Save the order" : saves.new_storages > 0 ? `Create ${some(saves.new_storages, "storage")}` : "Import";
+}
+
+export function savedWords(saves: Saves, mode: Draft["options"]["mode"] = "add"): string {
+  const parts = [
+    saves.copies > 0 && `${copies(saves.copies)} added`,
+    saves.removed > 0 && `${copies(saves.removed)} taken away`,
+    saves.prices > 0 && `${some(saves.prices, "stack")} ${mode === "replace" ? "changed" : "filled in"}`,
+    saves.expected > 0 && `${copies(saves.expected)} on the way`,
+    saves.kept_storages > 0 && `${some(saves.kept_storages, "empty storage")} kept`,
+  ].filter(Boolean);
+  const text = parts.length > 0 ? parts.join(", ") : saves.purchase ? "Order saved" : "Import saved";
+  return saves.open_rows > 0 ? `${text}. ${some(saves.open_rows, "row")} left to decide` : text;
+}
+
+/** The page asks about these in a place of their own, so the server's sentence is not repeated. */
+export const askedElsewhere = (reason: string): boolean => reason.endsWith(" is already recorded.") || reason.startsWith("Say in which currency") || / (is|are) in [A-Z]{3}.*Enter the rate/.test(reason);
+
+/** Parts of a long list. Only those with rows are offered. */
+export const PARTS = ["new", "more", "changed", "decide", "unread", "same", "left", "check", "saved"] as const;
+export type Part = (typeof PARTS)[number];
+
+export const PART_WORDS: Record<Part, string> = {
+  new: "New", more: "More copies", changed: "Changes", decide: "To decide", unread: "Not readable", same: "Nothing to do", left: "Left out", check: "Please check", saved: "Saved",
+};
+
+export const PART_FILTER: Record<Part, RowFilter> = {
+  new: { status: ["new"] }, more: { status: ["adds_to_existing"] }, changed: { status: ["changes"] }, decide: { status: ["needs_decision"] }, unread: { status: ["unread"] },
+  same: { status: ["skipped"], left_out: false }, left: { left_out: true }, check: { noted: true }, saved: { status: ["saved"] },
+};
+
+export function partCounts({ counts, saves }: Pick<Draft, "counts" | "saves">, noted: number): Record<Part, number> {
+  const of = (status: keyof Draft["counts"]) => counts[status] ?? 0;
+  return {
+    new: of("new"), more: of("adds_to_existing"), changed: of("changes"), decide: of("needs_decision"), unread: of("unread"),
+    same: Math.max(0, of("skipped") - saves.left_out), left: saves.left_out, check: noted, saved: of("saved"),
+  };
+}
+
+export const isLeftOut = ({ status, reason }: Pick<ImportRow, "status" | "reason">): boolean => status === "skipped" && reason.startsWith("Left out by you");
+export const isOpen = ({ status }: Pick<ImportRow, "status">): boolean => status === "needs_decision" || status === "unread";
+
+/** In a few words what becomes of the row. The server's own sentence where a word would not say it. */
+export function rowWords(row: Pick<ImportRow, "status" | "reason" | "before_quantity">): string {
+  const own = row.reason.includes("arrived") || row.reason.startsWith("On its way");
+  switch (row.status) {
+    case "new": return own ? row.reason : "New";
+    case "adds_to_existing": return own ? row.reason : `${copies(row.before_quantity ?? 0)} already`;
+    case "saved": return "Saved";
+    case "skipped": return row.reason === "Left out by you." ? "Left out" : row.reason;
+    default: return row.reason;
+  }
+}
+
+/** The question of an open row in a word or two; the whole reason stands in its window. */
+export function askWords(row: Pick<ImportRow, "status" | "kind" | "reason" | "alternatives" | "alternatives_total" | "printing" | "product_alternatives">): string {
+  if (row.kind === "unread") return "Not readable";
+  if (row.kind === "sealed") return row.product_alternatives.length > 0 ? "Which product?" : "New product?";
+  if (row.kind !== "card" || row.printing) return row.reason;
+  return row.alternatives.length > 0 || row.alternatives_total > 0 ? "Which printing?" : "Not found";
+}
+/** What was not certain while reading. A price that can be read in two ways is left open, never guessed. */
+export const checkWords = ({ notes, unit_amount: price }: Pick<ImportRow, "notes" | "unit_amount">): string => (price === null && notes.some((note) => note.startsWith("The price")) ? "Which price?" : "Please check");
+
+/** What the rows of the file became. */
+export function readWords(draft: Pick<Draft, "rows" | "counts">): string {
+  const [decide, unread] = [draft.counts.needs_decision ?? 0, draft.counts.unread ?? 0];
+  const open = [decide > 0 && `${number(decide)} to decide`, unread > 0 && `${number(unread)} not readable`].filter(Boolean);
+  return open.length > 0 ? `${some(draft.rows, "row")} read: ${open.join(", ")}.` : draft.rows === 1 ? "The row is matched." : `All ${number(draft.rows)} rows are matched.`;
+}
+
+export const targetName = ({ options: { collection } }: Pick<Draft, "options">): string => (collection ? collectionName(collection) : "no collection yet");
+
+/** Our names for the columns of a table, the usual ones first. */
+export const FIELDS: readonly { id: string; label: string; more?: true }[] = [
+  { id: "name", label: "Name" }, { id: "set_code", label: "Set code" }, { id: "rarity", label: "Rarity" }, { id: "quantity", label: "Copies" },
+  { id: "language", label: "Language" }, { id: "condition", label: "Condition" }, { id: "first_edition", label: "1st Edition" }, { id: "purchase_price", label: "Price paid" },
+  { id: "storage_location", label: "Storage" },
+  { id: "purchase_date", label: "Bought on", more: true }, { id: "set_name", label: "Name of the set", more: true }, { id: "set_prefix", label: "Short name of the set", more: true },
+  { id: "card_number", label: "Number in the set", more: true }, { id: "passcode", label: "Passcode", more: true }, { id: "card_id", label: "Card ID", more: true },
+  { id: "image_id", label: "Artwork ID", more: true }, { id: "market_value", label: "Market price", more: true }, { id: "priced_quantity", label: "Copies with a price", more: true },
+  { id: "comment", label: "Comment", more: true },
+];
+export const PRESETS: Record<string, string> = {
+  custom: "Another program", cardmarket: "Cardmarket", tcgplayer: "TCGplayer", dragon_shield: "Dragon Shield", neuron: "Neuron", cardcluster: "Cardcluster",
+};
+export const SEPARATORS: Record<string, string> = { ",": "Comma", ";": "Semicolon", "\t": "Tab", "|": "Vertical line" };
+
+/** An amount of the server, as text in the main unit, in cents and back. Not known stays not known. */
+export const centsOf = (text: string | null): number | undefined => (text === null ? undefined : Math.round(Number(text) * 100));
+/** An amount as it is kept, however it was typed; what cannot be read stays as it is. */
+export const typedAmount = ({ value, text }: { value: number | null; text: string }): string => (value === null ? text.trim() : plain(value));
+export const amountOf = (cents: number | null): string | null => (cents === null ? null : (cents / 100).toFixed(2));

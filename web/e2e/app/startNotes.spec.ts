@@ -1,0 +1,108 @@
+import { expect, type Page } from "@playwright/test";
+
+import { test } from "../quiet";
+import { change, expectAccessible, expectNoSidewaysScroll, makeCollection, openSignedIn } from "./helpers";
+
+const WIZARD = { card_id: 1024, set_code: "DS18-EN024", rarity: "Common", quantity: 2 };
+
+/** Edits that could not be saved when the app stopped; see e2e/server.py. */
+async function keep(page: Page, file: string, edits: Record<string, string>): Promise<void> {
+  const answer = await page.request.post(`/e2e/keep-edits?${new URLSearchParams({ file, ...edits })}`);
+  expect(answer.ok(), await answer.text()).toBe(true);
+}
+const noteOf = (page: Page, file: string) => page.locator(".shell-note", { hasText: file.replace(".json", "") });
+const copiesOf = async (page: Page, file: string) =>
+  ((await (await page.request.get(`/api/v1/collections/${encodeURIComponent(file)}/compact`)).json()) as { entries: { quantity: number[] } }).entries.quantity;
+
+test("edits from the last run are shown on Home and System, with what they change, and saved on demand", async ({ page }) => {
+  const file = await makeCollection(page, "Kept", [WIZARD]);
+  await keep(page, file, { quantity: "5" });
+  await openSignedIn(page, "/settings");
+  await expect(noteOf(page, file)).toBeVisible();
+  await page.goto("/");
+  await noteOf(page, file).getByRole("button", { name: "View" }).click();
+  const window = page.getByRole("dialog");
+  await expect(window.getByRole("listitem")).toContainText("2 to 5 copies. In the collection now: 2, after saving: 5");
+  await expectAccessible(page);
+  await expectNoSidewaysScroll(page);
+  const [download] = await Promise.all([page.waitForEvent("download"), window.getByRole("link", { name: "Download" }).click()]);
+  expect(download.suggestedFilename()).toContain(".unsaved.json");
+  expect(await copiesOf(page, file)).toEqual([2]);
+  await window.getByRole("button", { name: "Save them" }).click();
+  await expect(page.locator(".toast", { hasText: "The edits are saved" })).toBeVisible();
+  await expect(noteOf(page, file)).toHaveCount(0);
+  expect(await copiesOf(page, file)).toEqual([5]);
+  await page.locator(".toast", { hasText: "The edits are saved" }).getByRole("button", { name: "Undo" }).click();
+  await expect(page.locator(".toast", { hasText: "Undone" })).toBeVisible();
+  expect(await copiesOf(page, file)).toEqual([2]);
+  await page.goto("/cards");
+  await expect(page.locator(".shell-note")).toHaveCount(0);
+});
+
+test("what may be saved already is only saved after a question, and Cancel is the main button", async ({ page }) => {
+  const file = await makeCollection(page, "Interrupted", [WIZARD]);
+  await keep(page, file, { quantity: "5", interrupted: "true" });
+  await openSignedIn(page, "/");
+  await expect(noteOf(page, file)).toContainText("may already be saved");
+  await noteOf(page, file).getByRole("button", { name: "View" }).click();
+  const window = page.getByRole("dialog");
+  await window.getByRole("button", { name: "Save them" }).click();
+  await expect(window.getByRole("alert")).toContainText("would count added copies twice");
+  await expect(window.getByRole("button", { name: "Cancel" })).toHaveClass(/btn--main/);
+  await window.getByRole("button", { name: "Cancel" }).click();
+  expect(await copiesOf(page, file)).toEqual([2]);
+  await window.getByRole("button", { name: "Save them" }).click();
+  await window.getByRole("button", { name: "Save again" }).click();
+  await expect(noteOf(page, file)).toHaveCount(0);
+  expect(await copiesOf(page, file)).toEqual([5]);
+});
+
+test("a conflict with later changes is asked, not decided", async ({ page }) => {
+  const file = await makeCollection(page, "Conflict", [WIZARD]);
+  await keep(page, file, { quantity: "2", condition: "Played" });
+  await change(page, "PATCH", `/collections/${encodeURIComponent(file)}/entries`, { entry: WIZARD_ENTRY, changes: { condition: "Poor" } });
+  await openSignedIn(page, "/");
+  await noteOf(page, file).getByRole("button", { name: "View" }).click();
+  const window = page.getByRole("dialog");
+  await window.getByRole("button", { name: "Save them" }).click();
+  await expect(window.getByRole("alert")).toContainText("changed in the same places");
+  await window.getByRole("button", { name: "Save mine" }).click();
+  await expect(page.locator(".toast", { hasText: "The edits are saved" })).toBeVisible();
+  await expect(noteOf(page, file)).toHaveCount(0);
+});
+const WIZARD_ENTRY = { card_id: 1024, set_code: "DS18-EN024", rarity: "Common" };
+
+test("edits are only discarded after a question", async ({ page }) => {
+  const file = await makeCollection(page, "Discarded", [WIZARD]);
+  await keep(page, file, { quantity: "5" });
+  await openSignedIn(page, "/");
+  await noteOf(page, file).getByRole("button", { name: "View" }).click();
+  const window = page.getByRole("dialog");
+  await window.getByRole("button", { name: "Discard" }).click();
+  await expect(window.getByRole("alert")).toContainText("cannot be undone");
+  await expect(noteOf(page, file)).toHaveCount(1);
+  await window.getByRole("button", { name: "Discard for good" }).click();
+  await expect(noteOf(page, file)).toHaveCount(0);
+  expect(await copiesOf(page, file)).toEqual([2]);
+});
+
+test("a backup that failed is told and can be made at once", async ({ page }) => {
+  const jobs = async () =>
+    ((await (await page.request.get("/api/v1/jobs")).json()) as { jobs: { kind: string; state: string }[] }).jobs.find(({ kind }) => kind === "backup");
+  let asked = false;
+  await page.route("**/api/v1/backup/automatic", async (route) => {
+    if (route.request().method() === "POST") {
+      asked = true;
+      return route.continue(); // the server really makes one
+    }
+    const problem = asked && (await jobs())?.state === "done" ? null : "There is not enough free space";
+    return route.fulfill({ json: { file: null, created_at: null, bytes: null, problem } });
+  });
+  await openSignedIn(page, "/");
+  const note = page.locator(".shell-note", { hasText: "backup" });
+  await expect(note).toContainText("There is not enough free space");
+  await note.getByRole("button", { name: "Make it now" }).click();
+  // The end of the job is the news. It takes seconds, because the collections of all the other tests are in it.
+  await expect(note).toHaveCount(0, { timeout: 20_000 });
+  expect(asked).toBe(true);
+});

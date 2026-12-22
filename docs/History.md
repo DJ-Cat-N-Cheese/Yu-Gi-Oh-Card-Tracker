@@ -4,6 +4,10 @@ OpenYuGi keeps an append-only history of every change to your data: who made it,
 which channel, what it looked like before and after, and which other changes belong to the
 same operation. Entries are never edited or deleted. An undo is recorded as a new entry.
 
+![History](images/history.jpg)
+
+**History** shows the changes as a readable list with **Undo**. **Full log** has every entry, with filters.
+
 ## Where it is stored
 
 - `data/audit/YYYY-MM.jsonl`: one JSON object per line, one file per UTC month.
@@ -53,7 +57,7 @@ redacted anywhere, including summaries, reasons and ids.
 |---|---|---|
 | `collection` | `main.json` | Collection create/delete, details, card add/remove/edit (`update`), storage moves (`move`) |
 | `storage` | `main.json/Binder A` | Storage definitions added, edited, removed |
-| `deck` | `folder/name.ydk` | Save, import, rename, duplicate, move, delete; deck details (favorite, tags, notes, cover, format) |
+| `deck` | `folder/name.ydk` | Save, import, rename, duplicate, move, delete (`metadata.restore_id` names the exact copy in `data/decks/.deleted/`, with which `POST /decks/restore` brings the deck back unchanged); deck details (favorite, tags, notes, cover, format) |
 | `deck_folder` | `Tournament/2026` | Create, rename, delete (with moved or deleted decks), folder style |
 | `card` | card id | Card database edits of up to 20 cards (one entry per card, field-level before/after) |
 | `catalog` | `card_db/en` | `refresh_failed` when a refresh is refused (damaged overlay). Bulk catalog changes such as a database refresh: counts, ids, first diffs; the blob holds a compact diff (changed fields, added/removed/changed variants, removed cards in full). Price-only changes are counted (`stats.price_only`, `price_changed_ids`), not stored |
@@ -84,35 +88,24 @@ they mean the same copies: that is a conflict, never a guess. The one exception 
 twice, when both sides emptied the same stacks and the card looks exactly the same on both: it
 counts once.
 
-A page keeps the state of the collection or deck file it loaded. If the file changed before the
-page saves (for example a card added through the API while the collection page is open), the save
-applies only the page's own changes on top of the current file instead of overwriting it.
-Collections follow the rule above; two different values for the same field of a stack, a storage
-or the collection are a conflict as well. Decks merge per section by card counts.
-
-On a conflict nothing is saved, and the page lists the cards and details concerned with the number
-of copies on both sides. "Overwrite with mine" saves exactly those as the page shows them, all
-copies of the card included, and keeps the changes to everything else; if the file changed once
-more since the question, the page asks again. "Reload" drops the page's unsaved changes. If the
-file was renamed or deleted meanwhile, the save is refused (the old file is not recreated) and the
-page offers a reload. The history records what the save changed in the file.
+Whoever saves a whole collection or deck hands over the state it was loaded from. If the file
+changed meanwhile, only the caller's own changes are applied on top of it. Collections follow the
+rule above; two different values for the same field of a stack, a storage or the collection are a
+conflict as well. Decks merge per section by card counts. On a conflict nothing is saved. If the file
+was renamed or deleted meanwhile, the save is refused and the old file is not created again. The
+history records what the save changed in the file.
 
 A collection belongs to the file it was loaded from. `PersistenceManager.save_collection`
 refuses to write it to another file (`WrongCollectionFileError`, also with `force`); a wanted
 copy needs `save_as=True`, a new collection `create_collection`, which refuses a name that is
-taken. Pages save about two seconds after an edit (`src/services/collection_autosave.py`). The
-collection and its file are fixed when the save is scheduled; waiting edits are saved before the
-page switches to another collection, after its browser tab was closed, and when the app stops.
-If writing fails (for example a full disk), the page says that the change is not saved yet, and the
-save is repeated with a growing pause (5 seconds up to a minute) while the app runs and once more
-when it stops. If that fails too, the edits go to a recovery file next to the collection
-(`<collection file>.<time>.unsaved`, `src/services/unsaved_edits.py`), and every page offers them at
-the next start. So do edits whose conflict nobody has answered when the app stops ("Reload" drops
-them). The file is renamed to `...saving.unsaved` while its edits are saved; if the app dies in
-between, the page asks before saving them again, because added copies would count twice. A recovery
-file that cannot be read is shown with its name and stays until you discard it. All this cannot help
-if the recovery file cannot be written either, or if the app is killed or crashes while a change is
-not saved yet.
+taken. The web app saves every change at once, on the server, on top of the file as it is; if that
+fails, it says so and nothing was changed.
+Earlier versions saved some seconds after an edit. What they could not save (a full disk, an
+unanswered conflict) is in a recovery file next to the collection (`<collection file>.<time>.unsaved`,
+`src/services/unsaved_edits.py`), and the app offers it until it is saved or discarded. The file is
+renamed to `...saving.unsaved` while its edits are saved; if the app dies in between, you are asked
+before they are saved again, because added copies would count twice. A recovery file that cannot be
+read is shown with its name and stays until you discard it.
 API clients use `ETag` and `If-Match` instead (see `docs/API.md`).
 
 ## Undo
@@ -149,6 +142,26 @@ can only check that copies it takes out are there. Undo
 works on the current file under its lock (`UndoService.undo_last`), so two pages cannot undo the
 same change twice.
 
+A changelog entry and the history of the same save share one `correlation_id`, so an event of the history
+finds the change to undo. Entries written before that have none; they are undone from "Undo last" only.
+
+### Undo of decks
+
+`src/services/deck_undo.py`: every action of `DeckLibraryService` that changes decks or their folders writes one record into
+`data/decks/.undo/` (the newest 3,000 are kept, the backup contains them). It holds the parts of the action with what was there
+before and after. Its id starts with `deck-` and contains the correlation id, so its event in the history has the same undo.
+
+- Undo is a change like any other, made with the same functions, and can be undone itself: the first change stands again ("Done again").
+  It takes back every part or none. A record also keeps who made the change, from where (`by`).
+- Files, notes, tags, stars and styles come back exactly. If other cards of the deck changed since, only the cards of this action
+  are taken back. Everything else must be as the action left it; if not, the answer says what changed.
+- Later names of decks and folders are followed.
+- New code that changes decks has to go through `DeckLibraryService`; several calls inside `library.undo.operation("...")` are
+  one action. If a record cannot be written, the change is saved and has no undo.
+
+An event with several changes that were made one after the other (one program, one correlation id) is not undone in part: the
+answer names how many changes it has. A renamed collection keeps its events.
+
 The changelog follows a rename. When a collection is deleted, it is put into `data/changelogs/deleted/`, so a new
 collection of the same name starts without it; it comes back when a collection with the same name and the same cards
 is made again. An undo finds its collection by the changelog that knows the change; the file name counts only if
@@ -157,7 +170,7 @@ none does.
 ## Legacy changelogs
 
 Changes made before the audit log exist only in `data/changelogs/*.log` and
-`data/changelogs/decks/*.log`. **Settings → Backup & restore → Import legacy changelogs**,
+`data/changelogs/decks/*.log`. **Settings → Data**,
 `POST /api/v1/history/legacy-import` (admin) or `python -m src.cli history import-legacy`
 copies them into the history; a restore does it automatically. Every line becomes an entry with
 source `legacy`, the line's original timestamp, one correlation id per file and
@@ -185,13 +198,31 @@ superseded, blank, unreadable with reason). The original files stay.
   `/history?entity_type=deck&q=Blue-Eyes`.
 - **API:** `GET /api/v1/history` with `entity_type`, `entity_id`, `actor`, `source`,
   `action`, `since`, `until` (inclusive ISO date or date-time; a bare date for `until` covers
-  the whole day), `q` (text), `correlation_id`, `limit` (1-500, default 50), `offset`.
+  the whole day),
+  `q` (text), `correlation_id`, `limit` (1-500, default 50), `offset`.
   Also `via`, and `with_total=true` to count every match. Returns
   `{items, total, limit, offset, has_more}`; `total` is `null` when the search stopped
   early, so use `has_more` for paging. Reading needs the `read` scope.
+  `entity_id` also matches everything below it, and may leave out `.json` or `.ydk`.
   `GET /api/v1/history/{id}` returns one entry, `GET /api/v1/history/{id}/full` its full
   before/after, and `GET /api/v1/history/status` the spool state and the disk space used
   (`storage`: log and blob files and bytes, also shown on the History page).
+
+### Events
+
+`GET /history/events` tells the same log as a person would: everything written under one correlation id is one
+event ("3 cards added", "Bought from a shop"), newest first, with its kind, copies added, removed and moved, the
+first pictures, purchase or sale, and whether it was undone. Filters: `kind` (`added`, `removed`, `moved`, `bought`,
+`sold`, `opened`, `decks`, `updates`) and `collection`, which leaves out what only concerns other collections.
+Events of decks name them in `decks` and `folders`; `deck_pictures` has the cover or key cards of each deck.
+Pages go on with `before=<next>`, so new events do not shift them. `GET /history/events/{id}` adds up to 500 cards and
+`undo`: an `operation_id` for `POST /undo`, `decks` for `POST /decks/restore`, or the reason why not.
+`GET /history/totals?start=...&start=...` counts the copies added and removed in each period.
+
+`src/services/history_events.py` keeps the events in memory and reads only what was appended to the log since. The
+first reading takes about 1.4 seconds for 100,000 entries (110 MB) and is done in the background when the app starts;
+after that a page takes a few milliseconds. The kind of an event comes from entity type, action and the ledger's
+operation, so a new entity type needs a line there, else it is shown as "other".
 
 ## For developers: recording changes
 
@@ -218,7 +249,7 @@ with audit.batch("Restore backup", source="system", reason="Migration") as corre
 @audited("Price discovery run", source="api")  # same as wrapping the method in audit.batch
 async def discover_prices(...): ...
 
-await io_bound(blocking_save, ...)  # like run.io_bound, but keeps the actor and batch
+await io_bound(blocking_save, ...)  # in a worker thread; keeps the actor and batch
 ```
 
 - Record after the write succeeds, with only what changed in `before`/`after`. Use
@@ -228,6 +259,5 @@ await io_bound(blocking_save, ...)  # like run.io_bound, but keeps the actor and
 - Hold `src.core.file_locks.lock_for(path)` from reading the old state through the write and
   the `audit.record` call.
 - The actor comes from `src.core.actor_context` (`get_current_actor()`, `acting_as(actor)`).
-  NiceGUI's `run.io_bound` does not carry context variables into its worker thread: use
-  the shared `src.services.async_utils.io_bound` (also importable as
-  `src.core.audit.io_bound`), or `run.io_bound(in_current_context(func), ...)`.
+  For blocking calls use the shared `src.services.async_utils.io_bound` (also importable as
+  `src.core.audit.io_bound`), which carries it into the worker thread.

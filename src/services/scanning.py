@@ -1,0 +1,103 @@
+"""The scan session, its questions and its saving, connected to the services of this installation."""
+
+from __future__ import annotations
+
+import logging
+import os
+from functools import lru_cache
+from typing import Any, Dict, List
+
+from src.core import config_manager
+from src.core import persistence as storage
+from src.core.config import config_manager as app_settings
+from src.core.persistence import persistence
+from src.core.utils import generate_variant_id
+from src.services import background, lab_camera, preferences
+from src.services.async_utils import io_bound
+from src.services.review_desk import ReviewDesk
+from src.services.review_queue import ReviewQueueService
+from src.services.scan_core import ScanCore
+from src.services.scan_filing import OpeningFiler, follow_merge, follow_rename
+from src.services.scan_into_opening import opening_scanner
+from src.services.scan_saving import ScanSaver
+from src.services.scan_session import ScanSession
+from src.services.ygo_api import ygo_service
+
+logger = logging.getLogger(__name__)
+
+
+@lru_cache(maxsize=1)
+def _older_queue() -> ReviewQueueService:
+    """Read for its open questions and their evidence. Its file stays as it is."""
+    return ReviewQueueService(os.path.join(storage.DATA_DIR, "review_queue.json"), auto_save=False)
+
+
+def _older_choices() -> Dict[str, Any]:
+    config = config_manager.load_config()
+    shown = config.get("scan_overlay_duration")
+    return {**persistence.load_ui_state(), "result_ms": shown if shown != 1000 else None,  # 1000: nobody chose it
+            "rotation": config.get("rotation"), "save_warped_scan": config.get("save_warped_scan")}
+
+
+scan_session = ScanSession(os.path.join(storage.DATA_DIR, "scans"), os.path.join(storage.DATA_DIR, "scan_frames"), core=ScanCore(ygo_service),
+                           old_queue=_older_queue, old_settings=_older_choices)
+
+
+def where_cards_go() -> preferences.Target:
+    return preferences.where_cards_go(scan_session.chosen_collection())
+
+
+def _collection_renamed(old: str, new: str) -> None:
+    """Cards go on to the collection that somebody chose for them. A deleted one stays named, so that the page asks."""
+    follow_rename(scan_session, old, new)
+
+
+def _merged(merged: str, sources: List[str], undone: bool) -> None:
+    follow_merge(scan_session, merged, sources, undone)
+
+
+persistence.rename_listeners.append(_collection_renamed)
+persistence.merge_listeners.append(_merged)
+storage.locks_before_moving.append(lambda: scan_session.lock)
+scan_session.open_collection = lambda: preferences.where_cards_go().collection
+scan_session.opens_product = lambda: opening_scanner.openings.scanning_into()
+scan_session.was_read = lab_camera.finish_capture
+review_desk = ReviewDesk(scan_session, lambda: dict(ygo_service._cards_cache), _older_queue)
+scan_saver = ScanSaver(scan_session, raw_folder=os.path.join(storage.DATA_DIR, "scans", "raw_images"))
+
+
+opening_filer = OpeningFiler(scan_session, opening_scanner, where_cards_go)
+
+
+async def add_new_printings(session: Any = None, service: Any = None) -> None:
+    """Printings that a person chose and the catalog does not have, once their cards are saved. They are marked as known
+    only from a scan. What fails is tried again after the next save and at the next start. Runs in the server's loop,
+    because the catalog is written from there."""
+    session, service = session or scan_session, service or ygo_service
+    languages = list(dict.fromkeys((app_settings.get_language().lower(), "en")))
+    for printing in list(session.state.new_printings):
+        try:
+            name = await service.get_set_name_by_code(printing.set_code) or "Unknown Set"
+            for language in languages:
+                try:
+                    await service.add_card_variant(
+                        printing.card_id, name, printing.set_code, printing.rarity, image_id=printing.image_id, language=language, origin="scan",
+                        variant_id=generate_variant_id(printing.card_id, printing.set_code, printing.rarity, printing.image_id))
+                    break
+                except ValueError:  # this catalog does not have the card
+                    if language == languages[-1]:
+                        raise
+        except Exception as error:
+            logger.warning("A printing from a scan is not in the catalog yet (%s)", type(error).__name__)
+        else:
+            await io_bound(session.printing_added, printing)
+
+
+async def _start() -> None:
+    await io_bound(scan_session.start)
+    if scan_session.state.new_printings:
+        await add_new_printings()
+
+
+background.register("scan session", _start, lambda: scan_session.stop())
+scan_saver.operations()  # registers the session, so that a save cut off by a crash can be finished at the next start

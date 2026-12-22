@@ -1,0 +1,64 @@
+OpenYuGi is under the MIT License (see LICENSE).
+
+The ready-made builds also contain parts under the GNU Lesser General Public
+License (LGPL) and the GNU General Public License (GPL), all of them unchanged.
+"python tools/check_licenses.py" compares this list with a finished build.
+
+For the older US prices, under the LGPL, version 2.1 or later:
+
+  py7zr            https://github.com/miurahr/py7zr
+  pyppmd           https://github.com/miurahr/pyppmd
+  pybcj            https://github.com/miurahr/pybcj
+  inflate64        https://github.com/miurahr/inflate64
+  multivolumefile  https://github.com/miurahr/multivolume
+
+For reading scanned cards, inside packages that are themselves under other,
+more liberal licenses:
+
+  in opencv-python (https://github.com/opencv/opencv-python)
+    FFmpeg         https://ffmpeg.org           LGPL 2.1 or later; GPL 3 or later on a Mac
+    Qt 5           https://www.qt.io            LGPL 3; only on Linux
+    only on a Mac, with FFmpeg:
+    x264           https://www.videolan.org/developers/x264.html   GPL 2 or later
+    x265           https://www.x265.org         GPL 2 or later
+    LAME           https://lame.sourceforge.io  LGPL
+    GnuTLS         https://www.gnutls.org       LGPL 2.1 or later
+    Nettle         https://www.lysator.liu.se/~nisse/nettle/   LGPL 3 or GPL 2
+    GMP            https://gmplib.org           LGPL 3 or GPL 2
+    Libidn2        https://www.gnu.org/software/libidn/        LGPL 3 or GPL 2
+    libunistring   https://www.gnu.org/software/libunistring/  LGPL 3 or GPL 2
+    libintl        https://www.gnu.org/software/gettext/       LGPL 2.1 or later
+    libtasn1       https://www.gnu.org/software/libtasn1/      LGPL 2.1 or later
+    libbluray      https://www.videolan.org/developers/libbluray.html  LGPL 2.1 or later
+    libsoxr        https://sourceforge.net/projects/soxr/      LGPL 2.1 or later
+    libssh         https://www.libssh.org       LGPL 2.1
+    aribb24        https://github.com/nkoriyama/aribb24        LGPL 3
+  in shapely (https://github.com/shapely/shapely)
+    GEOS           https://libgeos.org          LGPL 2.1 or later
+  in numpy (https://github.com/numpy/numpy) and scipy (https://github.com/scipy/scipy)
+    libquadmath    https://gcc.gnu.org          LGPL 2.1 or later
+    libgfortran    https://gcc.gnu.org          GPL 3 with the GCC Runtime Library Exception
+    libgcc         https://gcc.gnu.org          the same
+  in torch (https://github.com/pytorch/pytorch), only on Linux
+    libgomp        https://gcc.gnu.org          the same
+
+Pillow (https://github.com/python-pillow/Pillow) has a file of the GPL among its
+license texts: liblzma, which it contains, comes with it, but is itself free of it.
+
+These packages are under the Mozilla Public License 2.0, whose source is at the
+address below: certifi, orjson, tqdm.
+
+All other Python packages are under the MIT, ISC, BSD, Apache 2.0 or Python
+license or one like them, and Python itself is under the Python license. The
+packages of the web app, all MIT or 0BSD, are listed with their texts in
+"_internal/src/web/dist/licences.txt".
+
+The texts of the licenses are in the folder "<name>-<version>.dist-info" of each
+package, inside the folder "_internal"; those of the GPL and the LGPL are also at
+https://www.gnu.org/licenses/. The source of each package, in exactly these
+versions, is at https://pypi.org/project/<name>/.
+
+To use a changed version of one of them, install it in the place of the one from
+requirements.txt and make the build again: "python build.py" with the source of
+OpenYuGi, https://github.com/DJ-Cat-N-Cheese/Yu-Gi-Oh-Card-Tracker.
+Without the first five OpenYuGi works as well, only without the older US prices.

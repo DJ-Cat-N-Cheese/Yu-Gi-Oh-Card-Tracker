@@ -1,0 +1,169 @@
+"""Pictures for the web app under ``/media``: cards, sets, storage and flags.
+
+The browser only ever talks to this server. A picture that is not stored yet is
+fetched here, from the address in the card catalog, and kept. ``?v=`` with the
+picture's version lets the browser keep it for a year; without it (or with an
+old one) the browser asks again, and gets ``304`` if nothing changed.
+"""
+
+from __future__ import annotations
+
+import asyncio
+import os
+import time
+from typing import Awaitable, Callable, Dict, Optional
+
+from fastapi import APIRouter, Depends, Path, Query, Request
+from fastapi.responses import FileResponse, Response
+from starlette.staticfiles import StaticFiles
+
+from src.api.auth import require_scope
+from src.api.common import not_found
+from src.services import storage
+from src.services.async_utils import io_bound
+from src.services.image_manager import image_manager
+from src.services.ygo_api import ygo_service
+
+router = APIRouter(prefix="/media", include_in_schema=False, dependencies=[Depends(require_scope("read"))])
+
+IMMUTABLE = "private, max-age=31536000, immutable"
+REVALIDATE = "private, no-cache"
+RETRY_AFTER_SECONDS = 600  # a picture that could not be fetched is not asked for again for this long
+MAX_REMEMBERED_FAILURES = 10_000
+STORAGE_SUFFIXES = {".jpg": "image/jpeg", ".jpeg": "image/jpeg", ".png": "image/png", ".gif": "image/gif",
+                    ".webp": "image/webp"}
+
+
+class MissingPictures:
+    """Fetches missing pictures once, however many tiles ask for the same one."""
+
+    def __init__(self) -> None:
+        self._running: Dict[str, asyncio.Task] = {}
+        self._failed: Dict[str, float] = {}
+
+    async def fetch(self, key: str, download: Callable[[], Awaitable[Optional[str]]]) -> Optional[str]:
+        failed_at = self._failed.get(key)
+        if failed_at is not None and time.monotonic() - failed_at < RETRY_AFTER_SECONDS:
+            return None
+        task = self._running.get(key)
+        if task is None:
+            task = self._running[key] = asyncio.create_task(self._run(key, download))
+        # A browser that scrolls on and drops its request must not stop the download for others.
+        return await asyncio.shield(task)
+
+    async def _run(self, key: str, download: Callable[[], Awaitable[Optional[str]]]) -> Optional[str]:
+        try:
+            path = await download()
+        finally:
+            self._running.pop(key, None)
+        if path is None:
+            if len(self._failed) >= MAX_REMEMBERED_FAILURES:
+                self._failed.clear()
+            self._failed[key] = time.monotonic()
+        else:
+            self._failed.pop(key, None)
+        return path
+
+    def forget_failures(self) -> None:
+        self._failed.clear()
+
+
+missing_pictures = MissingPictures()
+
+
+def picture_version(path: str) -> Optional[str]:
+    """The ``v`` of a stored picture; ``None`` if it is not stored."""
+    try:
+        return format(os.stat(path).st_mtime_ns // 1_000_000, "x")
+    except FileNotFoundError:
+        return None
+
+
+async def _send(request: Request, path: Optional[str], version: Optional[str], media_type: str) -> Response:
+    current = await io_bound(picture_version, path) if path else None
+    if path is None or current is None:
+        missing = not_found("No picture")
+        missing.headers = {"Cache-Control": "no-store"}
+        raise missing
+    etag = f'"{current}"'
+    headers = {"Cache-Control": IMMUTABLE if version == current else REVALIDATE, "ETag": etag}
+    if etag in request.headers.get("if-none-match", ""):
+        return Response(status_code=304, headers=headers)
+    return FileResponse(path, media_type=media_type, headers=headers)
+
+
+def _card_image_url(image_id: int, high: bool) -> Optional[str]:
+    card = ygo_service.get_card(image_id)
+    cards = [card] if card else ygo_service.get_card_index().values()
+    for candidate in cards:
+        for image in candidate.card_images:
+            if image.id == image_id:
+                return image.image_url if high else image.image_url_small
+    return None
+
+
+@router.get("/cards/{image_id}")
+async def card_picture(request: Request, image_id: int = Path(..., ge=1, lt=10 ** 12), v: Optional[str] = None,
+                       size: str = Query("normal", pattern="^(normal|large)$")) -> Response:
+    high = size == "large"
+    path: Optional[str] = image_manager.get_local_path(image_id, high)
+    if not await io_bound(os.path.isfile, path):
+        async def download() -> Optional[str]:
+            await ygo_service.load_card_database()
+            url = await io_bound(_card_image_url, image_id, high)
+            return await image_manager.ensure_image(image_id, url, high_res=high) if url else None
+
+        path = await missing_pictures.fetch(f"card/{image_id}/{size}", download)
+    return await _send(request, path, v, "image/jpeg")
+
+
+@router.get("/card-back")
+async def card_back(request: Request, v: Optional[str] = None) -> Response:
+    """The back of every card. ``404`` as long as it could not be fetched; pages then draw a plain one."""
+    path = await missing_pictures.fetch("card-back", image_manager.ensure_card_back)
+    return await _send(request, path, v, "image/jpeg")
+
+
+@router.get("/sets/{code}")
+async def set_picture(request: Request, code: str = Path(..., pattern=r"^[A-Za-z0-9_-]{1,24}$"),
+                      v: Optional[str] = None) -> Response:
+    path: Optional[str] = image_manager.get_set_image_path(code)
+    if not await io_bound(os.path.isfile, path):
+        async def download() -> Optional[str]:
+            info = await ygo_service.get_set_info(code)
+            url = (info or {}).get("image")
+            return await image_manager.ensure_set_image(code, url) if url else None
+
+        path = await missing_pictures.fetch(f"set/{code}", download)
+    return await _send(request, path, v, "image/jpeg")
+
+
+@router.get("/flags/{country}")
+async def flag_picture(request: Request, country: str = Path(..., pattern=r"^[A-Za-z]{2}$"),
+                       v: Optional[str] = None) -> Response:
+    path = image_manager.get_flag_image_path(country)
+    if not await io_bound(os.path.isfile, path):
+        path = await missing_pictures.fetch(f"flag/{country.lower()}",
+                                            lambda: image_manager.ensure_flag_image(country))
+    return await _send(request, path, v, "image/png")
+
+
+@router.get("/storage/{filename}")
+async def storage_picture(request: Request, filename: str = Path(..., pattern=r"^[A-Za-z0-9][A-Za-z0-9._ -]{0,199}$"),
+                          v: Optional[str] = None) -> Response:
+    media_type = STORAGE_SUFFIXES.get(os.path.splitext(filename)[1].lower())
+    path = os.path.join(storage.STORAGE_IMG_DIR, filename)
+    if media_type is None or os.path.islink(path) or not await io_bound(os.path.isfile, path):
+        return await _send(request, None, v, "")
+    return await _send(request, path, v, media_type)
+
+
+debug_router = APIRouter(prefix="/media/debug", include_in_schema=False,
+                         dependencies=[Depends(require_scope("admin"))])
+_debug_files = StaticFiles(directory="debug", check_dir=False)
+
+
+@debug_router.get("/{path:path}")
+async def debug_file(request: Request, path: str) -> Response:
+    """Scanner debug pictures; only registered with ``OPENYUGI_ENABLE_DEBUG_STATIC``."""
+    return await _debug_files.get_response(os.path.normpath(path), request.scope)

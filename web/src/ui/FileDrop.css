@@ -1,0 +1,5 @@
+.file { position: relative; display: grid; justify-items: center; gap: var(--s2); padding: 26px 18px; border: 1.5px dashed var(--field); border-radius: var(--r2); text-align: center; cursor: pointer; }
+.file b { color: var(--ink); }
+.file input { position: absolute; width: 1px; height: 1px; opacity: 0; }
+.file:has(input:focus-visible) { outline: 2px solid var(--focus); outline-offset: 3px; }
+.file--over { border-color: var(--act); background: var(--tint); }

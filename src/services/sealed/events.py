@@ -6,20 +6,16 @@ ledger's own operation number, so a client that was away asks for "everything af
 misses nothing. Cards that could not be assigned change nothing in the ledger; they are
 sent as ``cards.unassigned`` without a number and are not repeated later.
 
-No web framework here: the API layer turns events into a stream.
+No web framework here: ``src.web.opening_news`` sends the events to the open pages (topic ``openings``).
 """
 
 from __future__ import annotations
 
-import asyncio
-import threading
 from dataclasses import dataclass, field
-from typing import Any, Dict, List, Optional, Tuple
+from typing import Any, Callable, Dict, List, Optional, Tuple
 
 from src.services.ledger.journal import Operation
 from src.services.ledger.service import LedgerService, ledger_service
-
-QUEUE_SIZE = 500
 
 
 @dataclass
@@ -58,32 +54,10 @@ def event_of(op: Operation) -> Optional[OpeningEvent]:
     return event if touched else None
 
 
-class Subscription:
-    """One listener; read :attr:`queue` on the event loop it was created on."""
-
-    def __init__(self) -> None:
-        self.loop = asyncio.get_running_loop()
-        self.queue: "asyncio.Queue[OpeningEvent]" = asyncio.Queue()
-
-    def _put(self, event: OpeningEvent) -> None:
-        if self.queue.qsize() >= QUEUE_SIZE:  # too slow: tell it to load everything again
-            while not self.queue.empty():
-                self.queue.get_nowait()
-            event = OpeningEvent("resync")
-        self.queue.put_nowait(event)
-
-    def push(self, event: OpeningEvent) -> None:
-        try:
-            self.loop.call_soon_threadsafe(self._put, event)
-        except RuntimeError:  # the loop is closing
-            pass
-
-
 class OpeningEvents:
     def __init__(self, ledger: LedgerService) -> None:
         self.ledger = ledger
-        self._lock = threading.Lock()
-        self._subscriptions: List[Subscription] = []
+        self._listeners: List[Callable[[OpeningEvent], None]] = []
         ledger.add_listener(self._on_operation)
 
     def _on_operation(self, op: Operation) -> None:
@@ -92,21 +66,17 @@ class OpeningEvents:
             self.publish(event)
 
     def publish(self, event: OpeningEvent) -> None:
-        with self._lock:
-            targets = list(self._subscriptions)
-        for subscription in targets:
-            subscription.push(event)
+        for listener in list(self._listeners):
+            listener(event)
 
-    def subscribe(self) -> Subscription:
-        subscription = Subscription()
-        with self._lock:
-            self._subscriptions.append(subscription)
-        return subscription
+    def listen(self, listener: Callable[[OpeningEvent], None]) -> None:
+        """Call ``listener`` with every event, in the thread that made the change. It must return at once."""
+        if listener not in self._listeners:
+            self._listeners.append(listener)
 
-    def unsubscribe(self, subscription: Subscription) -> None:
-        with self._lock:
-            if subscription in self._subscriptions:
-                self._subscriptions.remove(subscription)
+    def forget(self, listener: Callable[[OpeningEvent], None]) -> None:
+        if listener in self._listeners:
+            self._listeners.remove(listener)
 
     def since(self, seq: Optional[int]) -> Tuple[int, List[OpeningEvent]]:
         """(newest operation number, saved events after ``seq``). ``None``: only the number."""

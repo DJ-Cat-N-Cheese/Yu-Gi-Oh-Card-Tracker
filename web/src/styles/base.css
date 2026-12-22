@@ -1,0 +1,40 @@
+/* Plain elements, the focus ring, and what holds for every page. */
+*,
+*::before,
+*::after { box-sizing: border-box; }
+
+body {
+  margin: 0;
+  background: var(--bg);
+  color: var(--soft);
+  font: var(--w-text) var(--t-body)/1.45 var(--font);
+  font-variant-numeric: tabular-nums;
+  -webkit-text-size-adjust: 100%;
+}
+
+h1, h2, h3, p { margin: 0; overflow-wrap: anywhere; }
+h1 { font-size: var(--t-title); line-height: 1.1; letter-spacing: -.022em; color: var(--ink); text-wrap: balance; }
+h2 { font-size: var(--t-head); line-height: 1.25; color: var(--ink); }
+h3 { font-size: var(--t-body); color: var(--ink); }
+a { color: var(--act); }
+button, input, select, textarea { font: inherit; color: inherit; }
+small, .small { font-size: var(--t-small); color: var(--mute); }
+
+/* Text only for screen readers. */
+.sr { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
+
+/* One focus ring for everything, visible on every ground including the lilac button. */
+:where(a, button, input, select, textarea, summary, [tabindex]):focus { outline: none; }
+:where(a, button, input, select, textarea, summary, [tabindex]:not([tabindex="-1"])):focus-visible {
+  outline: 2px solid var(--focus);
+  outline-offset: 2px;
+  box-shadow: 0 0 0 2px var(--focus-gap);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *, *::before, *::after { animation: none !important; transition: none !important; }
+}
+@media (forced-colors: active) {
+  :focus-visible { outline: 3px solid Highlight !important; }
+}
+@media (pointer: coarse) { [data-tip] { -webkit-touch-callout: none; user-select: none; -webkit-user-select: none; } } /* held for its bubble */

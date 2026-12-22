@@ -23,7 +23,7 @@ import yaml
 from src.core import rarities
 from src.core.utils import normalize_card_name
 from src.services.cardmarket_parser import CardmarketParser, OrderLine, parse_order_meta, section_kind
-from src.services.import_drafts.model import Csv, Draft, Printing, Row
+from src.services.import_drafts.model import Csv, Draft, Kind, Printing, Row
 from src.services.import_drafts.pdf import UnreadablePdf, pdf_text
 from src.services.importers.adapters import (
     CSV_PRESETS, CardmarketAdapter, CsvColumnMapperAdapter, JsonBackupAdapter, ScanExportAdapter,
@@ -140,11 +140,13 @@ def decode(content: bytes) -> str:
 
 
 def read_source(draft: Draft, content: bytes, resolver: VariantResolver, column_map: Optional[dict] = None,
-                preset: Optional[str] = None, separator: Optional[str] = None) -> None:
-    """Fill ``draft`` from its source. Called again when the owner maps the columns of a CSV file."""
+                preset: Optional[str] = None, separator: Optional[str] = None, kind: Optional[Kind] = None) -> None:
+    """Fill ``draft`` from its source. Called again when the owner maps the columns of a CSV file.
+    ``kind``: said by a person; otherwise the file name and the content decide."""
     draft.rows, draft.ignored_lines, draft.warnings, draft.csv, draft.state = [], [], [], None, "ready"
+    draft.order.unclear = []
     try:
-        _read(draft, content, resolver, column_map, preset, separator)
+        _read(draft, content, resolver, column_map, preset, separator, kind)
     except UnreadableSource:
         raise
     except UnreadablePdf as exc:
@@ -164,9 +166,13 @@ def _not_too_many(rows: int) -> None:
 
 
 def _read(draft: Draft, content: bytes, resolver: VariantResolver, column_map: Optional[dict], preset: Optional[str],
-          separator: Optional[str]) -> None:
+          separator: Optional[str], kind: Optional[Kind]) -> None:
     lower = draft.filename.lower()
+    if lower.endswith((".xlsx", ".xls", ".ods", ".numbers")) or content[:4] in (b"PK\x03\x04", b"\xd0\xcf\x11\xe0"):
+        raise UnreadableSource("this is a spreadsheet; save it as CSV there and choose that file")
     if lower.endswith(".pdf") or content[:5] == b"%PDF-":
+        if kind not in (None, "cardmarket_order"):
+            raise UnreadableSource("a PDF can only be read as a Cardmarket order")
         text, empty = pdf_text(content)
         if not text.strip():
             raise UnreadableSource("this PDF contains no text (perhaps it is a scan)")
@@ -177,11 +183,12 @@ def _read(draft: Draft, content: bytes, resolver: VariantResolver, column_map: O
     text = decode(content).replace("\x00", "")
     if not text.strip():
         raise UnreadableSource("there is nothing to import")
-    if lower.endswith((".json", ".yaml", ".yml")) or (not lower and text.lstrip()[:1] in "{["):
-        _read_backup(draft, text, resolver)
-    elif lower.endswith((".csv", ".tsv")) or (not lower and _looks_like_csv(text)):
+    said, kind = kind, kind or _kind_of(lower, text)
+    if kind in ("collection_backup", "scan_export"):
+        _read_backup(draft, text, resolver, kind if said else None)
+    elif kind == "csv":
         _read_csv(draft, text, resolver, column_map, preset, separator)
-    elif any(line.strip().endswith(":") and section_kind(line) for line in text.splitlines()):
+    elif kind == "cardmarket_order":
         _read_order(draft, text, resolver)
     else:
         draft.kind = "card_list"
@@ -189,6 +196,16 @@ def _read(draft: Draft, content: bytes, resolver: VariantResolver, column_map: O
         draft.ignored_lines = [line for line in lines if line.startswith(("#", "//"))]
         _not_too_many(len(lines) - len(draft.ignored_lines))
         _add_records(draft, CardmarketAdapter()._parse_wants_list(text), resolver)
+
+
+def _kind_of(lower: str, text: str) -> Kind:
+    if lower.endswith((".json", ".yaml", ".yml")) or (not lower and text.lstrip()[:1] in "{["):
+        return "collection_backup"  # or a scan session: its content says which
+    if lower.endswith((".csv", ".tsv")) or (not lower and _looks_like_csv(text)):
+        return "csv"
+    if any(line.strip().endswith(":") and section_kind(line) for line in text.splitlines()):
+        return "cardmarket_order"
+    return "card_list"
 
 
 def _within_limits(row: Row) -> None:
@@ -365,7 +382,7 @@ def _read_csv(draft: Draft, text: str, resolver: VariantResolver, column_map: Op
     if not any(name in fields for name in IDENTIFIERS) and not {"set_prefix", "card_number"} <= set(fields):
         draft.state = "needs_columns"
         return
-    _csv_currency(draft, fields, headers, lines, "USD" if preset == "tcgplayer" else "EUR")
+    own_currency = _csv_currency(draft, fields, headers, lines, "USD" if preset == "tcgplayer" else "EUR")
     failed, table = [], io.StringIO(newline="")
     writer = csv.writer(table)
     # Our own names as headers: the adapter then uses exactly the columns shown in ``column_map``.
@@ -381,18 +398,28 @@ def _read_csv(draft: Draft, text: str, resolver: VariantResolver, column_map: Op
     parsed = CsvColumnMapperAdapter().parse(table.getvalue().encode("utf-8", "replace"), "table.csv", preset="custom",
                                             delimiter=",", column_map={name: name for name in fields})
     for entry in [*parsed.records, *parsed.failed_rows]:
-        entry.source_line = separator.join(lines[entry.row_index - 2])
+        entry.source_line = _csv_line(lines[entry.row_index - 2], separator)
     parsed.failed_rows += failed
-    _add_records(draft, parsed, resolver)
+    _add_records(draft, parsed, resolver, own_currency)
 
 
-def _csv_currency(draft: Draft, fields: Dict[str, str], headers: List[str], lines: List[List[str]], usual: str) -> None:
+def _csv_line(values: List[str], separator: str) -> str:
+    """As it can be read again: values with a separator in quotes."""
+    out = io.StringIO(newline="")
+    csv.writer(out, delimiter=separator, lineterminator="").writerow(values)
+    return out.getvalue()
+
+
+def _csv_currency(draft: Draft, fields: Dict[str, str], headers: List[str], lines: List[List[str]], usual: str) -> bool:
+    """The currency of the prices that name none. True: the prices have to keep the one each of them names."""
     columns = [headers.index(fields[name]) for name in ("purchase_price", "market_value") if name in fields]
-    found = Counter(currency_of(line[c]) for line in lines for c in columns if c < len(line) and line[c].strip())
-    found.pop(None, None)
-    draft.order.currency = found.most_common(1)[0][0] if found else usual
-    if len(found) > 1:
-        draft.warnings.append(f"The file has prices in several currencies; those not in {draft.order.currency} are left open.")
+    found = Counter(currency_of(line[c]) for line in lines for c in columns if c < len(line) and re.search(r"\d", line[c]))
+    silent = found.pop(None, 0)
+    draft.order.currency = usual if silent or not found else found.most_common(1)[0][0]
+    foreign = set(found) - {draft.order.currency}
+    if silent and foreign:  # those without a sign can be in the usual currency, or somebody left the sign out
+        draft.order.unclear.append("currency")
+    return bool(foreign)
 
 
 class _PlainYaml(yaml.SafeLoader):
@@ -404,8 +431,9 @@ class _PlainYaml(yaml.SafeLoader):
         return super().compose_node(parent, index)
 
 
-def _read_backup(draft: Draft, text: str, resolver: VariantResolver) -> None:
-    if draft.filename.lower().endswith((".yaml", ".yml")):
+def _read_backup(draft: Draft, text: str, resolver: VariantResolver, kind: Optional[Kind]) -> None:
+    lower = draft.filename.lower()
+    if lower.endswith((".yaml", ".yml")) or (kind and not lower.endswith(".json") and text.lstrip()[:1] not in "{["):
         if len(text) > MAX_YAML:
             raise UnreadableSource(f"the YAML file is larger than {MAX_YAML // 1_000_000} MB; use JSON")
         try:
@@ -419,7 +447,10 @@ def _read_backup(draft: Draft, text: str, resolver: VariantResolver) -> None:
             raise UnreadableSource(f"this is not a valid JSON file (line {exc.lineno})") from None
     name = (os.path.splitext(draft.filename)[0] or "pasted") + ".json"
     content = json.dumps(data, ensure_ascii=False, default=str).encode("utf-8", "replace")
-    if ScanExportAdapter().can_handle(content, name):
+    scans = ScanExportAdapter().can_handle(content, name)
+    if kind and scans != (kind == "scan_export"):
+        raise UnreadableSource("this is a scan session, not a backup" if scans else "this is not a scan session")
+    if scans:
         draft.kind, adapter = "scan_export", ScanExportAdapter()
     else:
         draft.kind, adapter = "collection_backup", JsonBackupAdapter()
@@ -432,28 +463,44 @@ def _read_backup(draft: Draft, text: str, resolver: VariantResolver) -> None:
     _add_records(draft, parsed, resolver)
 
 
-def _add_records(draft: Draft, parsed: AdapterParseResult, resolver: VariantResolver) -> None:
+def _add_records(draft: Draft, parsed: AdapterParseResult, resolver: VariantResolver, own_currency: bool = False) -> None:
     draft.warnings += parsed.warnings
     _not_too_many(len(parsed.records) + len(parsed.failed_rows))
     currency = draft.order.currency
     for entry in sorted([*parsed.records, *parsed.failed_rows], key=lambda e: e.row_index or 0):  # as in the file
         number = len(draft.rows) + 1
         if not isinstance(entry, ImportRecord):
-            draft.rows.append(Row(id=number, kind="unread", source_text=entry.source_line, problem=entry.reason))
+            draft.rows.append(Row(id=number, kind="unread", source_text=entry.source_line, problem=entry.reason,
+                                  line=entry.row_index if draft.kind == "csv" else None))
             continue
         said = entry.raw_data or {}
         row = Row(id=number, kind="card", source_text=entry.source_line, name=entry.name or "", quantity=entry.quantity,
                   first_edition=entry.first_edition, storage=entry.storage_location, comment=entry.comment,
-                  code=entry.set_prefix)
+                  code=entry.set_prefix, priced_quantity=entry.priced_quantity if (entry.priced_quantity or 0) >= 0 else None)
         row.language = entry.language = _language(row, _text(said.get("language", entry.language)))
         row.condition = _condition(row, _text(said.get("condition", entry.condition)))
         row.purchase_date = _noted(row, read_date(_text(entry.purchase_date)))
         if draft.kind == "csv":
-            row.unit_amount = _noted(row, read_price(said.get("purchase_price") or "", currency))
-            row.market_amount = _noted(row, read_price(said.get("market_value") or "", currency))
+            row.line = entry.row_index
+            for name, field in (("unit", "purchase_price"), ("market", "market_value")):
+                text = said.get(field) or ""
+                named = currency_of(text) if own_currency else None
+                value, note = read_price(text, named or currency)
+                setattr(row, f"{name}_amount", value)
+                setattr(row, f"{name}_currency", named)
+                if note:
+                    row.notes.append(note if name == "unit" else note.replace("The price", "The market price", 1))
+            if "quantity" in said and not (said["quantity"] or "").strip():
+                row.notes.append("The number of copies is empty; 1 is assumed.")
         else:  # these files write 0 for "not known"
-            row.unit_amount = _noted(row, read_number(entry.purchase_price or None, currency))
-            row.market_amount = _noted(row, read_number(entry.market_value or None, currency))
+            for name, number in (("unit", entry.purchase_price or None), ("market", entry.market_value or None)):
+                value, note = read_number(number, currency)
+                setattr(row, f"{name}_amount", value)
+                if value is None:
+                    _noted(row, (None, note))
+                else:
+                    setattr(row, f"{name}_exact", number)
+            row.storage_position, row.scanned_at = _text(said.get("storage_position")) or None, _text(said.get("scanned_at")) or None
         _match(row, entry, resolver)
         draft.rows.append(row)
 
@@ -550,6 +597,12 @@ def printings(resolver: VariantResolver, card: Any) -> List[Printing]:
         out.setdefault(c.variant_id, Printing(card_id=c.card_id, variant_id=c.variant_id, name=c.card_name, set_code=c.set_code,
                                               set_name=c.set_name, rarity=c.rarity, image_id=c.image_id, in_catalog=c.in_catalog))
     return list(out.values())
+
+
+def table_lines(draft: Draft, content: bytes) -> List[List[str]]:
+    """The lines of a table without its headings. ``Row.line`` counts from 2, as a spreadsheet does."""
+    assert draft.csv is not None
+    return _table(decode(content).replace("\x00", ""), draft.csv.separator)[1]
 
 
 def product_type(row: Row) -> str:

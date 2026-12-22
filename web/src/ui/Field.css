@@ -1,0 +1,69 @@
+/* Label, hint and error */
+.field {
+  display: grid; grid-template-columns: minmax(0, 1fr); gap: 6px; min-width: 0;
+  font-size: var(--t-ui); font-weight: 560; color: var(--soft);
+}
+.field small { font-weight: var(--w-text); }
+.field-line { font-size: var(--t-small); }
+.field-line:empty { margin-top: -6px; }
+.field-said { visibility: hidden; }
+.field-error { display: flex; gap: 6px; align-items: center; color: var(--bad); }
+.field-ask { display: flex; flex-wrap: wrap; gap: var(--s2); align-items: center; }
+.field-ask .btn { min-height: var(--h); }
+
+/* The control in its box, see .input in styles/components.css */
+.input:has(textarea) { padding: 0; }
+.input textarea { width: 100%; min-height: 96px; padding: 11px 13px; border: 0; border-radius: inherit; background: none; color: inherit; resize: vertical; }
+.input input[type="search"]::-webkit-search-cancel-button { display: none; }
+/* The system's calendar behind the button of a date field; the field itself takes text. */
+.input .date-native { position: absolute; right: 0; bottom: 0; width: 1px; min-width: 0; min-height: 0; height: 1px; opacity: 0; pointer-events: none; }
+.input input, .input select {
+  flex: 1; min-width: 0; min-height: calc(var(--h-field) - 2px);
+  border: 0; background: none; color: inherit; appearance: none;
+}
+.input:has(select) { overflow: hidden; } /* Safari lets a long choice widen the page */
+.input select { align-self: stretch; margin-right: -29px; padding-right: 29px; text-overflow: ellipsis; }
+.input select + .icon { color: var(--mute); pointer-events: none; }
+.input :is(input, select, textarea):focus-visible { outline: none; box-shadow: none; }
+.input:has(:is(input, select, textarea):focus-visible) { outline: 2px solid var(--focus); outline-offset: 2px; }
+.input:has([aria-invalid="true"]) { border-color: var(--bad); }
+.input:has(:is(input, select, textarea):disabled) { opacity: .6; }
+.input ::placeholder { color: var(--mute); opacity: 1; }
+.input option { background: var(--up); }
+.input .btn--icon { margin-right: -11px; }
+
+/* Tick, switch and radio buttons */
+.check { display: flex; align-items: center; gap: var(--s3); min-height: var(--h); color: var(--soft); cursor: pointer; }
+.check > span, .switch > span { min-width: 0; overflow-wrap: anywhere; }
+.check input, .switch input { position: absolute; width: 1px; height: 1px; opacity: 0; }
+.check i {
+  display: grid; place-items: center; width: 22px; height: 22px; flex: none;
+  border: 1.7px solid var(--field); border-radius: 6px; color: transparent;
+}
+.check i .icon { width: 15px; height: 15px; stroke-width: 3; }
+.check input:checked + i { background: var(--act); border-color: var(--act); color: var(--on); }
+.check input:focus-visible + i, .switch input:focus-visible + i { outline: 2px solid var(--focus); outline-offset: 2px; }
+.check input:disabled ~ *, .switch:has(:disabled) > * { opacity: .5; }
+
+.switch { display: flex; align-items: center; gap: var(--s3); min-height: var(--h-field); cursor: pointer; }
+.switch > span { flex: 1; }
+.switch i {
+  position: relative; width: 44px; height: 26px; flex: none;
+  border: 1px solid var(--field); border-radius: 13px; background: var(--up2); transition: background var(--d-hover);
+}
+.switch i::after {
+  content: ""; position: absolute; left: 3px; top: 3px; width: 18px; height: 18px;
+  border-radius: 50%; background: var(--ink); transition: transform var(--d-pop) var(--e-out);
+}
+.switch input:checked + i { background: var(--act); border-color: var(--act); }
+.switch input:checked + i::after { transform: translateX(18px); background: var(--on); }
+
+.radios legend { padding: 0; font-size: var(--t-ui); font-weight: 560; }
+.radios { min-width: 0; margin: 0; padding: 0; border: 0; }
+.check input[type="radio"] + i { border-radius: 50%; }
+.check input[type="radio"]:checked + i { border-width: 6.5px; background: var(--bg); }
+
+@media (forced-colors: active) {
+  .check i, .switch i { border: 1px solid ButtonText; }
+  .check input:checked + i, .switch input:checked + i { forced-color-adjust: none; background: Highlight; color: HighlightText; }
+}
