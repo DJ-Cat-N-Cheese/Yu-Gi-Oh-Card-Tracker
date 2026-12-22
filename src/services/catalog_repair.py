@@ -640,7 +640,8 @@ class CatalogRepair:
             await self._apply(languages, progress, found, upstream, records, all_asked, record, questions, problems, state, stamp)
         if problems:
             raise RepairRefused("; ".join(problems))
-        return {"corrected": self.count(record["changes"]), "questions": len({q["topic"] for q in questions})}
+        done = {"corrected": self.count(record["changes"]), "questions": len({q["topic"] for q in questions})}
+        return {**done, "repair": record["id"]} if record["changes"] else done
 
     async def _apply(self, languages: List[str], progress: Callable[[str], None], found: Findings,
                      upstream: Mapping[str, Mapping[int, RawCard]], records: Mapping[int, Any], all_asked: bool,
@@ -970,7 +971,15 @@ class CatalogRepair:
                 done = await self.run(self.service.database_languages())
             except RepairRefused as exc:
                 logger.info("The answers are saved and applied with the next update: %s", exc)
-        return {"answered": len(decisions), "corrected": done["corrected"], "skipped": skipped}
+        return {"answered": len(decisions), "corrected": done["corrected"], "skipped": skipped, "repair": done.get("repair")}
+
+    def ask_again(self, questions: Iterable[Mapping[str, Any]]) -> None:
+        """After an answer was taken back. The next run looks at everything again."""
+        path = self._path("repair.json")
+        with lock_for(path):
+            state = self.state()
+            there = {q["id"]: q for q in [*(state.get("questions") or ()), *questions]}
+            write_json(path, {**state, "questions": list(there.values()), "stamp": None})
 
     # undo --------------------------------------------------------------------------
 

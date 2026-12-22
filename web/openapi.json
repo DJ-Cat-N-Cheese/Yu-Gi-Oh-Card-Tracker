@@ -17012,6 +17012,64 @@
         }
       }
     },
+    "/api/v1/updates/catalog/answers/{answer_id}/undo": {
+      "post": {
+        "tags": [
+          "updates"
+        ],
+        "summary": "Undo Catalog Answer",
+        "description": "Takes an answer back, also one about the corrections: its questions are open again.",
+        "operationId": "undo_catalog_answer_api_v1_updates_catalog_answers__answer_id__undo_post",
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "answer_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Answer Id"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AnswerUndone"
+                }
+              }
+            }
+          },
+          "4XX": {
+            "description": "The request was refused",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "5XX": {
+            "description": "The server failed",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/v1/updates/catalog/doubts": {
       "get": {
         "tags": [
@@ -19226,6 +19284,25 @@
         ],
         "title": "Answer"
       },
+      "AnswerUndone": {
+        "properties": {
+          "id": {
+            "type": "string",
+            "title": "Id"
+          },
+          "kept": {
+            "type": "integer",
+            "title": "Kept",
+            "description": "Cards that stay as they are, because they were changed since"
+          }
+        },
+        "type": "object",
+        "required": [
+          "id",
+          "kept"
+        ],
+        "title": "AnswerUndone"
+      },
       "AnswersIn": {
         "properties": {
           "answers": {
@@ -19246,10 +19323,27 @@
       },
       "AnswersResult": {
         "properties": {
+          "answered": {
+            "type": "integer",
+            "title": "Answered",
+            "description": "Questions that are off the list now. 0: somebody else was faster"
+          },
           "applied": {
             "type": "integer",
             "title": "Applied",
             "description": "Printings and values added, over all languages"
+          },
+          "undo_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Undo Id",
+            "description": "For POST /updates/catalog/answers/{id}/undo"
           },
           "dismissed": {
             "type": "integer",
@@ -19270,7 +19364,9 @@
         },
         "type": "object",
         "required": [
+          "answered",
           "applied",
+          "undo_id",
           "dismissed",
           "skipped",
           "open"
@@ -35359,6 +35455,18 @@
             "type": "integer",
             "title": "Corrected"
           },
+          "undo_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Undo Id",
+            "description": "For POST /updates/catalog/answers/{id}/undo"
+          },
           "skipped": {
             "items": {
               "$ref": "#/components/schemas/SkippedAnswer"
@@ -35372,6 +35480,7 @@
         "required": [
           "answered",
           "corrected",
+          "undo_id",
           "skipped"
         ],
         "title": "RepairAnswered"

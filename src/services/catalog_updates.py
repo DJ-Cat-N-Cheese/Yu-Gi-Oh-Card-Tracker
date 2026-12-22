@@ -35,6 +35,7 @@ from src.services.catalog_base import Packed, json_items
 from src.services.catalog_overlay import OverlayError
 from src.services.offload import Check, heavy, io_bound, stoppable, turn
 from src.services.catalog_printings import Known, PrintingStore
+from src.services.catalog_answers import CatalogAnswers
 from src.services.catalog_repair import CatalogRepair
 from src.services.sources import Checked, SourceClient, SourceError, iso, now, read_json, read_original, write_atomic, write_json
 from src.services.update_scheduler import Job
@@ -147,6 +148,7 @@ class CatalogUpdates:
         self.store = store or PrintingStore()
         self.confirmed: Dict[int, Dict[str, Any]] = {}  # Yugipedia's word on changed cards, during one run
         self.repair = CatalogRepair(self)
+        self.answers = CatalogAnswers(self)
         self.today = today or (lambda: client.clock().date().isoformat())
 
     @property
@@ -710,11 +712,13 @@ class CatalogUpdates:
 
     # review list ---------------------------------------------------------
 
-    async def accept(self, ids: Iterable[str], artworks: Optional[Mapping[str, List[int]]] = None) -> Dict[str, Any]:
+    async def accept(self, ids: Iterable[str], artworks: Optional[Mapping[str, List[int]]] = None,
+                     parts: Optional[List[Dict[str, Any]]] = None) -> Dict[str, Any]:
         """Apply review items the owner chose. That is the owner's decision, so it goes into the overlay.
 
         An id may be that of a group: the same question in several languages. ``artworks``: for a question about
-        artworks, by its id, the pictures that were printed under this code."""
+        artworks, by its id, the pictures that were printed under this code. ``parts`` gets what
+        ``undo_reviewed_update`` needs to take it back."""
         from src.core.models import ApiCardSet
         from src.core.utils import generate_variant_id
         from src.services.catalog_update import _now, normalize_rarity, update_job
@@ -722,6 +726,7 @@ class CatalogUpdates:
         wanted, artworks = set(ids), artworks or {}
         items = [i for i in (await io_bound(self.store.review))["items"] if i["id"] in wanted or i["group"] in wanted]
         result: Dict[str, Any] = {"applied": 0, "skipped": []}
+        parts = parts if parts is not None else []
         answered: List[Dict[str, Any]] = []
         used = (await io_bound(self._references))[1] if any(i["kind"] == "unlisted" for i in items) else set()
         for language in sorted({i["language"] for i in items}):
@@ -735,7 +740,8 @@ class CatalogUpdates:
                 if item["kind"] == "unlisted":
                     if item["variant_id"] in used:
                         result["skipped"].append({"id": item["id"], "reason": "a collection has copies of it"})
-                    elif await self.service.delete_card_variant(item["card_id"], item["variant_id"], language):
+                    elif part := await self.service.delete_reviewed_printing(item["card_id"], item["variant_id"], language):
+                        parts.append(part)
                         answered.append(item)
                         result["applied"] += 1
                     continue
@@ -760,6 +766,7 @@ class CatalogUpdates:
                 chosen.append(item)
             done = await self.service.apply_reviewed_update(fields, [], printings, language=language, expected=expected)
             if done.get("undo"):
+                parts.append(done["undo"])
                 await io_bound(update_job._save_undo, {"id": done["undo"]["id"], "at": _now(), "parts": [done["undo"]]})
             result["applied"] += done["fields"] + done["printings"]
             result["skipped"] += done["skipped"]

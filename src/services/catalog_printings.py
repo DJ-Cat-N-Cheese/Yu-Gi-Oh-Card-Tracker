@@ -16,7 +16,7 @@ from __future__ import annotations
 import os
 import re
 from collections import defaultdict
-from typing import Any, Container, Dict, Iterable, Iterator, List, Mapping, Optional, Tuple
+from typing import Any, Container, Dict, Iterable, Iterator, List, Mapping, Optional, Sequence, Tuple
 
 from src.core.file_locks import lock_for
 from src.services import catalog_sets
@@ -289,6 +289,15 @@ class PrintingStore:
                                              "items": [i for i in data["items"] if i not in gone],
                                              "decided": data["decided"]})
         return gone
+
+    def take_back(self, keys: Iterable[str], items: Sequence[Mapping[str, Any]]) -> None:
+        """Forget decisions and put their questions back on the list."""
+        with lock_for(self.path("review")):
+            data, keys = self.review(), set(keys)
+            there = {i["id"] for i in data["items"]}
+            write_json(self.path("review"), {"schema_version": SCHEMA_VERSION,
+                                             "items": data["items"] + [i for i in items if i["id"] not in there],
+                                             "decided": {k: v for k, v in data["decided"].items() if k not in keys}})
 
     def record_decisions(self, decisions: Mapping[str, Mapping[str, Any]], when: str) -> None:
         """What the owner decided about existing entries (``catalog_repair``). An undone correction stays undone."""

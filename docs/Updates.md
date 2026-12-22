@@ -74,7 +74,9 @@ their answers), `GET /updates/catalog/announced`, `GET /updates/catalog/doubts` 
 incomplete), `GET /updates/catalog/runs`, `GET /updates/catalog/runs/{id}` (what
 changed) and `POST /updates/catalog/runs/{id}/undo`. Corrections of existing entries: `GET /updates/catalog/repair`
 (last result and grouped questions), `POST /updates/catalog/repair/answers`, `GET /updates/catalog/repairs[/{id}]` and
-`POST /updates/catalog/repairs/{id}/undo`. Answers and undo need `admin`. See `/api/docs`.
+`POST /updates/catalog/repairs/{id}/undo`. Every answer has an
+`undo_id`; `POST /updates/catalog/answers/{undo_id}/undo` opens its questions again and takes back what the answer
+changed. Cards that were changed since stay and are counted (`kept`). Answers and undo need `admin`. See `/api/docs`.
 
 ## Files
 

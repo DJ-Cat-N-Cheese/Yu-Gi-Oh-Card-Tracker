@@ -3200,6 +3200,26 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/updates/catalog/answers/{answer_id}/undo": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Undo Catalog Answer
+         * @description Takes an answer back, also one about the corrections: its questions are open again.
+         */
+        post: operations["undo_catalog_answer_api_v1_updates_catalog_answers__answer_id__undo_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/updates/catalog/doubts": {
         parameters: {
             query?: never;
@@ -3842,6 +3862,16 @@ export interface components {
              */
             image_ids: number[];
         };
+        /** AnswerUndone */
+        AnswerUndone: {
+            /** Id */
+            id: string;
+            /**
+             * Kept
+             * @description Cards that stay as they are, because they were changed since
+             */
+            kept: number;
+        };
         /** AnswersIn */
         AnswersIn: {
             /** Answers */
@@ -3850,10 +3880,20 @@ export interface components {
         /** AnswersResult */
         AnswersResult: {
             /**
+             * Answered
+             * @description Questions that are off the list now. 0: somebody else was faster
+             */
+            answered: number;
+            /**
              * Applied
              * @description Printings and values added, over all languages
              */
             applied: number;
+            /**
+             * Undo Id
+             * @description For POST /updates/catalog/answers/{id}/undo
+             */
+            undo_id: string | null;
             /** Dismissed */
             dismissed: number;
             /**
@@ -9658,6 +9698,11 @@ export interface components {
             answered: number;
             /** Corrected */
             corrected: number;
+            /**
+             * Undo Id
+             * @description For POST /updates/catalog/answers/{id}/undo
+             */
+            undo_id: string | null;
             /**
              * Skipped
              * @description Still open, with the reason
@@ -21014,6 +21059,46 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["AnswersResult"];
+                };
+            };
+            /** @description The request was refused */
+            "4XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description The server failed */
+            "5XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
+    undo_catalog_answer_api_v1_updates_catalog_answers__answer_id__undo_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                answer_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AnswerUndone"];
                 };
             };
             /** @description The request was refused */

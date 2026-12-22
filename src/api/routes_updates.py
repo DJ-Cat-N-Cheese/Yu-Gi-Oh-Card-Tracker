@@ -20,7 +20,7 @@ from src.services.offload import io_bound
 from src.services.price_collection import folder_size
 from src.services.price_series import PriceSeries
 from src.services.price_thinning import CHOICE, PriceThinning
-from src.services.sources import KEEP_DAILY_PRICES, Unreadable, iso, now
+from src.services.sources import KEEP_DAILY_PRICES, Unreadable
 from src.services.update_scheduler import UpdatesOff
 
 router = make_router("updates")
@@ -290,7 +290,9 @@ class AnswersIn(BaseModel):
 
 
 class AnswersResult(BaseModel):
+    answered: int = Field(description="Questions that are off the list now. 0: somebody else was faster")
     applied: int = Field(description="Printings and values added, over all languages")
+    undo_id: Optional[str] = Field(description="For POST /updates/catalog/answers/{id}/undo")
     dismissed: int
     skipped: List[SkippedAnswer] = Field(description="Not applied, with the reason")
     open: int
@@ -386,6 +388,7 @@ class RepairAnswersIn(BaseModel):
 class RepairAnswered(BaseModel):
     answered: int
     corrected: int
+    undo_id: Optional[str] = Field(description="For POST /updates/catalog/answers/{id}/undo")
     skipped: List[SkippedAnswer] = Field(description="Still open, with the reason")
 
 
@@ -397,6 +400,11 @@ class RepairKept(BaseModel):
 class RepairUndo(BaseModel):
     id: str
     kept: List[RepairKept] = Field(description="Left as it is, because it was changed since")
+
+
+class AnswerUndone(BaseModel):
+    id: str
+    kept: int = Field(description="Cards that stay as they are, because they were changed since")
 
 
 async def _catalog(work: Any, *args: Any) -> Any:
@@ -437,13 +445,17 @@ async def catalog_questions(kind: Optional[QuestionKind] = None,
 @router.post("/updates/catalog/questions", response_model=AnswersResult, dependencies=ADMIN)
 async def answer_catalog_questions(body: AnswersIn) -> Any:
     catalog = updates.catalog_updates
-    accept = [a for a in body.answers if a.decision == "accept"]
-    done = await _catalog(catalog.accept, [a.id for a in accept], {a.id: a.image_ids for a in accept})
-    gone = await _catalog(catalog.store.decide, [a.id for a in body.answers if a.decision == "dismiss"], "dismissed", iso(now()))
-    if done.pop("run_again", False) or any(item["kind"] == "renumbered" for item in gone):
+    done = await _catalog(catalog.answers.about_updates, body.answers)
+    if done.pop("run_again"):
         with contextlib.suppress(LookupError, ValueError, UpdatesOff):  # else the next daily run does it
             updates.update_scheduler.run_now(["catalog"])
-    return {**done, "dismissed": len({item["group"] for item in gone}), "open": len(await _catalog(catalog.questions))}
+    return {**done, "open": len(await _catalog(catalog.questions))}
+
+
+@router.post("/updates/catalog/answers/{answer_id}/undo", response_model=AnswerUndone, dependencies=ADMIN)
+async def undo_catalog_answer(answer_id: str) -> Any:
+    """Takes an answer back, also one about the corrections: its questions are open again."""
+    return await _catalog(updates.catalog_updates.answers.undo, answer_id)
 
 
 @router.get("/updates/catalog/doubts", response_model=List[RarityDoubt])
@@ -485,7 +497,7 @@ async def catalog_repair_status() -> Any:
 
 @router.post("/updates/catalog/repair/answers", response_model=RepairAnswered, dependencies=ADMIN)
 async def answer_catalog_repair(body: RepairAnswersIn) -> Any:
-    return await _catalog(updates.catalog_updates.repair.answer, [a.model_dump() for a in body.answers])
+    return await _catalog(updates.catalog_updates.answers.about_repair, [a.model_dump() for a in body.answers])
 
 
 @router.get("/updates/catalog/repairs", response_model=List[RepairResult])

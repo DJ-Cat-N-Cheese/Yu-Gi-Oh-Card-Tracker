@@ -1496,6 +1496,22 @@ class YugiohService:
                                   for cid in touched}}
         return {**counts, "skipped": skipped, "undo": undo}
 
+    async def delete_reviewed_printing(self, card_id: int, variant_id: str, language: str = "en") -> Optional[Dict[str, Any]]:
+        """Delete a printing. Returns what :meth:`undo_reviewed_update` needs to bring it back; ``None``: not there."""
+        async def entry() -> Any:
+            doc = await self._run_off_loop(self.overlay.language, language)
+            return copy.deepcopy((doc.get("cards") or {}).get(str(card_id)))
+
+        card = catalog_duplicates.single_card(await self.load_card_database(language), card_id)
+        if card is None:
+            return None
+        whole, before = card.model_dump(mode="json", by_alias=True, exclude_unset=True), await entry()
+        if not await self.delete_card_variant(card_id, variant_id, language):
+            return None
+        return {"id": str(uuid.uuid4()), "language": language, "summary": f"removed a printing of {card.name}", "added_cards": [],
+                "cards_before": {str(card_id): whole}, "overlay_before": {str(card_id): before},
+                "overlay_after": {str(card_id): await entry()}}
+
     @audited("Undo reviewed catalog update")
     @_catalog_mutation
     async def undo_reviewed_update(self, undo: Dict[str, Any], language: str = "en") -> Dict[str, Any]:
@@ -1531,6 +1547,8 @@ class YugiohService:
             if card.id in wanted and card.id in restore:
                 card = ApiCard(**restore[card.id])
             kept_cards.append(card)
+        there = {card.id for card in cards}  # a card that lost its last printing is gone
+        kept_cards += [ApiCard(**restore[cid]) for cid in sorted(wanted - added - there) if cid in restore]
         cards[:] = kept_cards
         await self._run_off_loop(lambda: self.overlay.update(
             language, record, summary=f"Undo: {undo.get('summary') or 'reviewed catalog update'}"))

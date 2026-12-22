@@ -427,7 +427,7 @@ def test_one_answer_for_a_kind_of_fault(world):
     world.own(*[_stack(f"GAM-DE05{n}", "Common", 1) for n in (0, 1)], _stack("GAM-DE052", "New", 1))
     world.go()
     assert {t: len(e) for t, e in world.topics().items()} == {"stock": 2, "no_rarity": 1}
-    assert run(world.repair.answer([{"topic": "stock", "decision": "keep"}])) == {"answered": 2, "corrected": 0, "skipped": []}
+    assert run(world.repair.answer([{"topic": "stock", "decision": "keep"}])) == {"answered": 2, "corrected": 0, "skipped": [], "repair": None}
     assert list(world.topics()) == ["no_rarity"] and ("GAM-DE050", "Common", 1) in world.owned()
     assert run(world.repair.answer([{"topic": "no_rarity", "decision": "fix"}]))["skipped"]
     assert run(world.repair.answer([{"topic": "no_rarity", "decision": "fix", "choice": 1}]))["corrected"] == 1
@@ -493,7 +493,7 @@ def test_the_api_shows_answers_and_undoes_a_repair(world, monkeypatch):
     detail = api.get(f"/api/v1/updates/catalog/repairs/{last['id']}").json()
     assert detail["changes"][0]["kind"] == "owned" and detail["total"] == len(detail["changes"])
     done = api.post("/api/v1/updates/catalog/repair/answers", json={"answers": [{"topic": "stock", "decision": "fix"}]}).json()
-    assert done == {"answered": 1, "corrected": 1, "skipped": []} and ("GAM-DE054", "Short Print", 5) in world.owned()
+    assert done.pop("undo_id") and done == {"answered": 1, "corrected": 1, "skipped": []} and ("GAM-DE054", "Short Print", 5) in world.owned()
     for repair in api.get("/api/v1/updates/catalog/repairs").json():
         assert api.post(f"/api/v1/updates/catalog/repairs/{repair['id']}/undo").json()["kept"] == []
         assert api.post(f"/api/v1/updates/catalog/repairs/{repair['id']}/undo").status_code == 409
