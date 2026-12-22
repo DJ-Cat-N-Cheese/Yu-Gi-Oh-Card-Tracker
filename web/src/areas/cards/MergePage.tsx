@@ -102,7 +102,7 @@ function MergeForm({ files, start }: { files: string[]; start: string }) {
           await take(api.POST("/api/v1/collections/merges/{merge_id}/undo", { params, headers }));
           goBack();
         };
-        sayWithUndo(client, `${collectionName(made.file)} made, ${counted(made.copies, "copy")}. ${names} are still there and count as well.`, ["collections", "preferences"], undo, { label: "Delete the two old ones", run: () => deleteOld(client, made.merge_id, names) });
+        sayWithUndo(client, `${collectionName(made.file)} made, ${counted(made.copies, "copy")}. ${names} are still there and count as well.`, ["collections"], undo, { label: "Delete the two old ones", run: () => deleteOld(client, made.merge_id, names) });
         choose(made.file);
       }
       void navigate("/cards");

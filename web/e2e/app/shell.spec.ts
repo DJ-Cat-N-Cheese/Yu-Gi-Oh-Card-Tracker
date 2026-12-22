@@ -15,6 +15,7 @@ test("every place opens at its address, without errors or requests to other site
   // WebKit says this of a request that the next page cut off. Requests to other sites are seen below.
   const cutOff = /^Fetch API cannot load .* due to access control checks/;
   page.on("console", (message) => message.type() === "error" && !cutOff.test(message.text()) && problems.push(message.text()));
+  page.on("response", (answer) => answer.status() >= 400 && problems.push(`${answer.status()} ${answer.url()}`));
   page.on("pageerror", (error) => !cutOff.test(String(error)) && problems.push(String(error)));
   page.on("request", (request) => !/^(data|blob):/.test(request.url()) && !request.url().startsWith(baseURL ?? "?") && problems.push(request.url()));
   await openSignedIn(page, "/");
