@@ -86,9 +86,9 @@ async def correct_entry(entry_id: str, data: EntryInput, revision: Optional[int]
 
 
 @router.post("/money/entries/{entry_id}/arrived", response_model=EntryChange)
-async def entry_arrived(entry_id: str, data: ArrivedInput, key: Optional[str] = IdempotencyKey) -> EntryChange:
-    """Ordered copies arrived on this day."""
-    return await _changed(await call(_service().receive, entry_id, data.lines, data.received_on.isoformat(), request_id=key))
+async def entry_arrived(entry_id: str, data: ArrivedInput, revision: Optional[int] = None, key: Optional[str] = IdempotencyKey) -> EntryChange:
+    """Ordered copies arrived on this day. 409 if the entry was changed since ``revision``."""
+    return await _changed(await call(_service().receive, entry_id, data.lines, data.received_on.isoformat(), revision=revision, request_id=key))
 
 
 @router.get("/money/entries/{entry_id}/documents/{number}", response_class=Response,

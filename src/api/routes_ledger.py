@@ -51,6 +51,7 @@ class RecordInput(TransactionInput):
 
 @router.post("/ledger/transactions", response_model=TransactionChange, status_code=201, dependencies=NAMES)
 async def record_transaction(data: RecordInput, allow_duplicate: bool = False,
+                             revision: Optional[int] = Query(None, description="The revision of the purchase that `sources` name, as it was shown; 409 if it was changed since"),
                              key: Optional[str] = IdempotencyKey) -> TransactionChange:
     """Record a purchase, sale, expense or adjustment. Openings start at ``POST /openings``.
 
@@ -58,7 +59,7 @@ async def record_transaction(data: RecordInput, allow_duplicate: bool = False,
     409 if the platform's order number is already recorded, or if copies would not add up.
     """
     entry = TransactionInput(**{name: getattr(data, name) for name in TransactionInput.model_fields})
-    outcome = await guarded(sales.sale_service.record, entry, data.apply_to, request_id=key, allow_duplicate=allow_duplicate, complete=complete)
+    outcome = await guarded(sales.sale_service.record, entry, data.apply_to, request_id=key, allow_duplicate=allow_duplicate, revision=revision, complete=complete)
     return TransactionChange(**change_fields(outcome), transaction=await answer(outcome, _view(outcome.result["id"])))
 
 

@@ -582,8 +582,8 @@ test("deleting an order: its sales stay, and an opened product is in the way", a
 });
 
 test("ordered copies arrive, and one that was not sent brings money back", async ({ page }) => {
-  const shop = ownName("Shop");
-  const id = await record(page, { type: "buy", counterparty: shop, lines: [line(7, 2, "8.00", { expected: 2 }), line(8, 1, "3.00", { expected: 1 })] });
+  const shop = ownName("Shop"); // cards that no scan test shows: Review asks about cards that are on the way
+  const id = await record(page, { type: "buy", counterparty: shop, lines: [line(147, 2, "8.00", { expected: 2 }), line(148, 1, "3.00", { expected: 1 })] });
   await open(page, shop);
   await expect(list(page)).toContainText("3 on the way");
   await row(page, shop).click();
@@ -609,6 +609,72 @@ test("ordered copies arrive, and one that was not sent brings money back", async
   await expect(message(page).getByText(/^Not sent:/)).toBeVisible();
   await expect.poll(async () => (await entryOf(page, id)).not_received).toBe(0);
   expect((await entryOf(page, id)).on_the_way).toBe(0);
+});
+
+/** An order of two items, 147 and 148, both on their way; its entry is open. */
+async function twoOrdered(page: Page): Promise<{ id: string; first: string }> {
+  const shop = ownName("Shop");
+  const id = await record(page, { type: "buy", counterparty: shop, lines: [line(147, 1, "8.00", { expected: 1 }), line(148, 1, "3.00", { expected: 1 })] });
+  await open(page, shop);
+  await row(page, shop).click();
+  await expect(button(list(page), "Arrived")).toBeVisible();
+  return { id, first: (await entryOf(page, id)).line_list[0]!.id };
+}
+async function somethingWrong(page: Page): Promise<Locator> {
+  await button(list(page), "More for this entry").click();
+  await page.getByRole("menuitem", { name: /Something went wrong/ }).click();
+  return dialog(page, "Something went wrong");
+}
+/** The list has no role while a window is open. */
+const behind = (page: Page) => page.locator(".money-rows");
+const chosen = (window: Locator) => window.getByLabel("Which item").locator("option:checked");
+const neverCame = async (page: Page, id: string) => (await entryOf(page, id)).line_list.map(({ never_came: never }) => never);
+
+test("right after an arrival, what went wrong is asked about the item that is still on its way", async ({ page }) => {
+  const { id } = await twoOrdered(page);
+  await page.route(`**/api/v1/money/entries/${id}`, () => undefined); // loading the entry again takes for ever
+  await button(list(page), "Arrived").click();
+  const arrived = dialog(page, "What arrived?");
+  await arrived.getByRole("textbox", { name: /8, of 1$/ }).fill("0");
+  await button(arrived, "Save").click();
+  await expect(arrived).toBeHidden();
+  const wrong = await somethingWrong(page);
+  await expect(chosen(wrong)).toContainText(/8$/);
+  await button(wrong, "Save").click();
+  await expect(message(page).getByText(/^Not sent:/)).toBeVisible();
+  expect(await neverCame(page, id)).toEqual([0, 1]);
+});
+
+test("what went wrong with an order that changed on another device is not saved for the wrong item", async ({ page }) => {
+  const { id, first } = await twoOrdered(page);
+  const arrive = () => send(page, "POST", `/money/entries/${id}/arrived`, { received_on: "2026-11-05", lines: { [first]: 1 } });
+  const wrong = await somethingWrong(page);
+  await expect(chosen(wrong)).toContainText(/7$/);
+  await wrong.getByLabel("Money back, if any").fill("3");
+  await arrive();
+  await expect(behind(page)).toContainText("1 on the way");
+  await page.waitForTimeout(500);
+  await expect(chosen(wrong)).toContainText(/7$/); // not swapped under the hands of somebody who writes
+  await button(wrong, "Save").click();
+  await expect(wrong).toContainText("changed since it was shown");
+  expect(await neverCame(page, id)).toEqual([0, 0]);
+  await expect(chosen(wrong)).toContainText(/8$/);
+  await expect(wrong.getByLabel("Money back, if any")).toHaveValue("3");
+  await button(wrong, "Save").click();
+  await expect(wrong).toBeHidden();
+  expect(await neverCame(page, id)).toEqual([0, 1]);
+});
+
+test("the item that somebody chose stays, whatever arrives meanwhile", async ({ page }) => {
+  const { id, first } = await twoOrdered(page);
+  const wrong = await somethingWrong(page);
+  await wrong.getByLabel("Which item").selectOption({ index: 1 });
+  await wrong.getByLabel("Which item").selectOption({ index: 0 });
+  await send(page, "POST", `/money/entries/${id}/arrived`, { received_on: "2026-11-05", lines: { [first]: 1 } });
+  await expect(behind(page)).toContainText("1 on the way");
+  await button(wrong, "Save").click();
+  await expect(wrong).toContainText("changed since it was shown");
+  await expect(chosen(wrong)).toContainText(/7$/);
 });
 
 test("the filters stand in the address, and what they leave is said", async ({ page }) => {
@@ -700,6 +766,7 @@ test("a lost answer is asked for again and saves only once; another device sees 
 test("the list says when it cannot be loaded", async ({ page }) => {
   await signIn(page);
   let fails = true;
+  await page.routeWebSocket("**/api/v1/live", () => undefined); // with news of another test the list would load by itself, before the press
   await page.route("**/api/v1/money/entries?*", (route) => (fails ? route.fulfill({ status: 500, json: { detail: "The server failed.", code: "internal" } }) : route.continue()));
   await page.goto("/money/purchases");
   await expect(page.getByRole("heading", { name: "Purchases and sales could not be loaded" })).toBeVisible();

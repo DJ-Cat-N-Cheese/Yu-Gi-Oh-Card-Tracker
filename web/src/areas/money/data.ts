@@ -181,10 +181,12 @@ export function useCorrect(id: string, onDone: () => void) {
 export function useArrived(entry: Entry, onDone: () => void) {
   const client = useQueryClient();
   return useChange({
-    send: (body: { received_on: string; lines: Record<string, number> }, once) =>
-      ofEntry(take(api.POST("/api/v1/money/entries/{entry_id}/arrived", { params: { path: { entry_id: entry.id } }, body, headers: once }))),
+    send: ({ body, revision }: { body: { received_on: string; lines: Record<string, number> }; revision: number | null }, once) =>
+      ofEntry(take(api.POST("/api/v1/money/entries/{entry_id}/arrived", { params: { path: { entry_id: entry.id }, query: { revision } }, body, headers: once }))),
     refreshes: MONEY,
-    onSaved: (done, { lines }) => {
+    onSaved: (done, { body: { lines } }) => {
+      // At once: the next question, "Something went wrong", may be opened before the entry is loaded again.
+      if (done) client.setQueryData(entryKey(entry.id), done.entry);
       sayMoney(client, `${copies(Object.values(lines).reduce((sum, one) => sum + one, 0))} arrived`, done);
       onDone();
     },
@@ -195,7 +197,8 @@ export function useArrived(entry: Entry, onDone: () => void) {
 export function useReport(onDone: () => void) {
   const client = useQueryClient();
   return useChange({
-    send: ({ body }: { body: RecordInput; words: string }, once) => ofEntry(take(api.POST("/api/v1/ledger/transactions", { body, headers: once }))),
+    send: ({ body, revision }: { body: RecordInput; revision: number | null; words: string }, once) =>
+      ofEntry(take(api.POST("/api/v1/ledger/transactions", { params: { query: { revision } }, body, headers: once }))),
     refreshes: MONEY,
     onSaved: (done, { words }) => {
       sayMoney(client, words, done);

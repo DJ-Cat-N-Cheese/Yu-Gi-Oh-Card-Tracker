@@ -56,6 +56,16 @@ export function Remove({ open, entry, change, onClose }: Asked & { change: Remov
   );
 }
 
+/**
+ * What a question is about follows the entry until somebody enters something. From then on it stays as it was shown, and the
+ * server refuses it if the entry was changed in between. After that refusal it starts from the present entry again.
+ */
+function useSeen<Seen extends { revision: number | null }>(now: Seen, change: { problem?: { conflict?: boolean } | undefined }): [Seen, () => void] {
+  const [held, setHeld] = useState<Seen>();
+  if (held && change.problem?.conflict && held.revision !== now.revision) setHeld(undefined);
+  return [held ?? now, () => setHeld(held ?? now)];
+}
+
 export function Arrived({ open, entry, onClose }: Asked) {
   const form = useId();
   const change = useArrived(entry, onClose);
@@ -73,6 +83,7 @@ function ArrivedForm({ id, entry, change, onClose }: { onClose: () => void; id: 
   const waiting = entry.line_list.filter(({ expected }) => expected > 0);
   // Everything, until somebody says otherwise.
   const [counts, setCounts] = useState<Record<string, string>>({});
+  const [{ revision }, hold] = useSeen({ revision: entry.revision }, change);
   const [tried, setTried] = useState(false);
   const textFor = (line: { id: string; expected: number }) => counts[line.id] ?? `${line.expected}`;
   const wrong = (line: { id: string; expected: number }) => (/^\d+$/.test(textFor(line).trim()) && Number(textFor(line)) <= line.expected ? undefined : `Enter a number up to ${number(line.expected)}`);
@@ -84,10 +95,10 @@ function ArrivedForm({ id, entry, change, onClose }: { onClose: () => void; id: 
     if (waiting.some(wrong)) return;
     const lines = Object.fromEntries(waiting.map((line) => [line.id, Number(textFor(line))] as const).filter(([, count]) => count > 0));
     setNone(Object.keys(lines).length === 0);
-    if (fieldsReady(event.currentTarget, [day]) && Object.keys(lines).length > 0) change.run({ received_on: day.value!, lines });
+    if (fieldsReady(event.currentTarget, [day]) && Object.keys(lines).length > 0) change.run({ body: { received_on: day.value!, lines }, revision });
   };
   return (
-    <form id={id} className="money-form" noValidate onSubmit={submit}>
+    <form id={id} className="money-form" noValidate onInput={hold} onSubmit={submit}>
       <DateField label="Received" {...day.props} />
       <fieldset className="money-ticks">
         <legend className="sr">Copies</legend>
@@ -120,8 +131,10 @@ export function Report({ open, entry, onClose }: Asked) {
 function ReportForm({ id, entry, change, onClose }: { onClose: () => void; id: string; entry: EntryDetail; change: ReturnType<typeof useReport> }) {
   const [reason, setReason] = useState<(typeof WRONG)[number]>("not_sent");
   const lines = entry.line_list.filter(({ item, quantity }) => item !== null && quantity > 0);
-  const [at, setAt] = useState((lines.find(({ expected }) => expected > 0) ?? lines[0])?.id);
-  const line = lines.find((one) => one.id === at);
+  const likely = lines.find(({ expected }) => expected > 0) ?? lines[0];
+  const [chosen, setChosen] = useState<string>();
+  const [seen, hold] = useSeen({ revision: entry.revision, at: likely?.id }, change);
+  const line = lines.find(({ id: one }) => one === (chosen ?? seen.at)) ?? likely;
   const most = line?.quantity ?? 1;
   const isMoney = reason === "refund";
   const count = useField("1", (text) => (/^[1-9]\d*$/.test(text.trim()) && Number(text) <= most ? undefined : `Enter a number up to ${most}`));
@@ -132,6 +145,7 @@ function ReportForm({ id, entry, change, onClose }: { onClose: () => void; id: s
     if (!fieldsReady(event.currentTarget, [...(isMoney ? [] : [count]), back, day]) || !line?.item) return;
     const quantity = isMoney ? 0 : Number(count.value);
     change.run({
+      revision: seen.revision,
       words: `${REASONS[reason]}: ${lineWords(line).name}`,
       body: {
         type: "adjust", date: day.value!, currency: entry.currency, fx_rate: isListed(entry.fx_source) ? null : entry.fx_rate, platform: entry.platform, counterparty: entry.counterparty, note: "",
@@ -140,11 +154,11 @@ function ReportForm({ id, entry, change, onClose }: { onClose: () => void; id: s
     });
   };
   return (
-    <form id={id} className="money-form" noValidate onSubmit={submit}>
+    <form id={id} className="money-form" noValidate onInput={hold} onSubmit={submit}>
       <Select label="What happened" value={reason} onChange={({ target }) => setReason(target.value as typeof reason)}>
         {WRONG.map((one) => <option key={one} value={one}>{REASONS[one]}</option>)}
       </Select>
-      <Select label="Which item" value={at} onChange={({ target }) => setAt(target.value)}>
+      <Select label="Which item" value={line?.id} onChange={({ target }) => setChosen(target.value)}>
         {lines.map((one) => <option key={one.id} value={one.id}>{[lineWords(one).name, lineWords(one).code].filter(Boolean).join(", ")}</option>)}
       </Select>
       <div className="money-pair">

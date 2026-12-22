@@ -12113,6 +12113,24 @@
             }
           },
           {
+            "name": "revision",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "integer"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "The revision of the purchase that `sources` name, as it was shown; 409 if it was changed since",
+              "title": "Revision"
+            },
+            "description": "The revision of the purchase that `sources` name, as it was shown; 409 if it was changed since"
+          },
+          {
             "name": "allow_incomplete",
             "in": "query",
             "required": false,
@@ -13670,7 +13688,7 @@
           "money"
         ],
         "summary": "Entry Arrived",
-        "description": "Ordered copies arrived on this day.",
+        "description": "Ordered copies arrived on this day. 409 if the entry was changed since ``revision``.",
         "operationId": "entry_arrived_api_v1_money_entries__entry_id__arrived_post",
         "security": [
           {
@@ -13685,6 +13703,22 @@
             "schema": {
               "type": "string",
               "title": "Entry Id"
+            }
+          },
+          {
+            "name": "revision",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "integer"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Revision"
             }
           },
           {
