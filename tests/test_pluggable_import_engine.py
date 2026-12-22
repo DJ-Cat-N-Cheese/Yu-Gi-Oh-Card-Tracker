@@ -775,7 +775,7 @@ async def test_pricing_service_fetch_html_403_and_cloudflare_structured_result(t
     resp_403 = _FakeResponse(403, "Forbidden")
     with patch("src.services.pricing_service.aiohttp") as mock_aiohttp:
         mock_aiohttp.ClientSession.return_value = _FakeSession(resp_403)
-        res = await svc.fetch_html_from_url("https://www.cardmarket.com/test")
+        res = await svc.fetch_html_from_url("https://refusing.example/test")
         assert res.ok is False
         assert res.status_code == 403
         assert res.error_code == "HTTP_403_BLOCKED"
@@ -784,7 +784,7 @@ async def test_pricing_service_fetch_html_403_and_cloudflare_structured_result(t
     resp_200 = _FakeResponse(200, "<html><title>Blue-Eyes</title></html>")
     with patch("src.services.pricing_service.aiohttp") as mock_aiohttp:
         mock_aiohttp.ClientSession.return_value = _FakeSession(resp_200)
-        res = await svc.fetch_html_from_url("https://www.cardmarket.com/test")
+        res = await svc.fetch_html_from_url("https://open.example/test")
         assert res.ok is True
         assert bool(res) is True
         assert res.status_code == 200

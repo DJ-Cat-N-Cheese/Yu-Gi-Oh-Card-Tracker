@@ -624,6 +624,9 @@ async def refresh_banlists() -> List[str]:
         await banlist_service.fetch_default_banlists()
     except Exception as exc:
         raise HTTPException(status_code=status.HTTP_502_BAD_GATEWAY, detail=f"Refresh failed: {exc}") from exc
+    if banlist_service.problems:
+        raise HTTPException(status_code=status.HTTP_502_BAD_GATEWAY,
+                            detail=f"Not everything was refreshed: {'; '.join(banlist_service.problems)}")
     return await _io(banlist_service.get_banlists)
 
 

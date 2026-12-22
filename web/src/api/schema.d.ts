@@ -1672,6 +1672,58 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/updates": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Update Status */
+        get: operations["update_status_api_v1_updates_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        /** Change Update Settings */
+        patch: operations["change_update_settings_api_v1_updates_patch"];
+        trace?: never;
+    };
+    "/api/v1/updates/run": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Run Updates */
+        post: operations["run_updates_api_v1_updates_run_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/updates/prices": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Price Collection Status */
+        get: operations["price_collection_status_api_v1_updates_prices_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/auth/me": {
         parameters: {
             query?: never;
@@ -2606,6 +2658,27 @@ export interface components {
              */
             languages: string[];
         };
+        /** CollectedPrices */
+        CollectedPrices: {
+            /**
+             * Source
+             * @enum {string}
+             */
+            source: "cardmarket" | "tcgplayer";
+            /** Days */
+            days: number;
+            /** First Day */
+            first_day: string | null;
+            /** Last Day */
+            last_day: string | null;
+            /**
+             * Missing Days
+             * @description Days without a file between the first and the last, and refused days
+             */
+            missing_days: string[];
+            /** Bytes */
+            bytes: number;
+        };
         /** Collection */
         Collection: {
             /** Name */
@@ -3221,6 +3294,18 @@ export interface components {
              */
             current?: unknown | null;
         };
+        /** ExchangeRate */
+        ExchangeRate: {
+            /** Date */
+            date: string;
+            /** Usd Per Eur */
+            usd_per_eur: number;
+            /**
+             * Source
+             * @default European Central Bank
+             */
+            source: string;
+        };
         /** Features */
         Features: {
             /**
@@ -3486,6 +3571,13 @@ export interface components {
             /** Points */
             points: components["schemas"]["PricePointIn"][];
         };
+        /** PriceCollectionStatus */
+        PriceCollectionStatus: {
+            /** Collected */
+            collected: components["schemas"]["CollectedPrices"][];
+            /** @description Newest exchange rate */
+            rate: components["schemas"]["ExchangeRate"] | null;
+        };
         /** PricePointIn */
         PricePointIn: {
             subject: components["schemas"]["PriceSubject"];
@@ -3727,6 +3819,19 @@ export interface components {
             /** Variants */
             variants: number;
         };
+        /** RunUpdatesIn */
+        RunUpdatesIn: {
+            /**
+             * Jobs
+             * @description Job keys; default all whose source is on
+             */
+            jobs?: string[] | null;
+        };
+        /** RunUpdatesResult */
+        RunUpdatesResult: {
+            /** Queued */
+            queued: string[];
+        };
         /** ScanCommitRequest */
         ScanCommitRequest: {
             /**
@@ -3884,6 +3989,20 @@ export interface components {
             username: string;
             /** Password */
             password: string;
+        };
+        /**
+         * SmallerDownload
+         * @description A file with clearly fewer entries than the last good one. It is believed on the third day with this size.
+         */
+        SmallerDownload: {
+            /** Name */
+            name: string;
+            /** Count */
+            count: number;
+            /** Before */
+            before: number;
+            /** Days */
+            days: string[];
         };
         /** StorageCreateRequest */
         StorageCreateRequest: {
@@ -4089,6 +4208,125 @@ export interface components {
              * @default false
              */
             wait: boolean;
+        };
+        /** UpdateJob */
+        UpdateJob: {
+            /** Key */
+            key: string;
+            /** Title */
+            title: string;
+            /** Source */
+            source: string;
+            /** Every Hours */
+            every_hours: number;
+            /**
+             * State
+             * @enum {string}
+             */
+            state: "running" | "queued" | "off" | "due" | "waiting";
+            /**
+             * Progress
+             * @description Text for people while the job runs
+             * @default
+             */
+            progress: string;
+            /** Last Started */
+            last_started?: string | null;
+            /** Last Success */
+            last_success?: string | null;
+            /**
+             * Last Error
+             * @description Set while the last run failed; the old data stays in use
+             */
+            last_error?: string | null;
+            /** Retry At */
+            retry_at?: string | null;
+            /**
+             * Result
+             * @description Numbers of the last good run; keys depend on the job
+             */
+            result?: {
+                [key: string]: unknown;
+            } | null;
+        };
+        /** UpdateSettingsIn */
+        UpdateSettingsIn: {
+            /**
+             * Enabled
+             * @description All automatic updates; 'run now' still works while off
+             */
+            enabled?: boolean | null;
+            /**
+             * Contact
+             * @description Empty: back to the public repository address
+             */
+            contact?: string | null;
+            /**
+             * Sources
+             * @description Switch single sources on or off
+             */
+            sources?: {
+                [key: string]: boolean;
+            } | null;
+        };
+        /** UpdateSource */
+        UpdateSource: {
+            /** Key */
+            key: string;
+            /** Title */
+            title: string;
+            /** Note */
+            note: string;
+            /** On */
+            on: boolean;
+            /** Last Success */
+            last_success?: string | null;
+            /** Last Error */
+            last_error?: string | null;
+            /** Last Error At */
+            last_error_at?: string | null;
+            /**
+             * Not Before
+             * @description The source is not asked before this time
+             */
+            not_before?: string | null;
+            /**
+             * Smaller
+             * @description Held back for now; the days are recorded once believed
+             * @default []
+             */
+            smaller: components["schemas"]["SmallerDownload"][];
+        };
+        /** UpdateStatus */
+        UpdateStatus: {
+            /** Enabled */
+            enabled: boolean;
+            /**
+             * Contact
+             * @description Address sent with every request, so that a source can reach the app's makers
+             */
+            contact: string;
+            /**
+             * Active
+             * @description The scheduler runs in this process
+             */
+            active: boolean;
+            /**
+             * Other Process
+             * @description Another app on the same data folder is updating; this one waits
+             */
+            other_process: boolean;
+            /**
+             * Problem
+             * @description Text for people: why nothing can be updated, e.g. a folder without write access
+             */
+            problem?: string | null;
+            /** Running */
+            running: string | null;
+            /** Jobs */
+            jobs: components["schemas"]["UpdateJob"][];
+            /** Sources */
+            sources: components["schemas"]["UpdateSource"][];
         };
         /** UpdateUndoRequest */
         UpdateUndoRequest: {
@@ -9140,6 +9378,166 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["StorageWithCount"];
+                };
+            };
+            /** @description The request was refused */
+            "4XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description The server failed */
+            "5XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
+    update_status_api_v1_updates_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["UpdateStatus"];
+                };
+            };
+            /** @description The request was refused */
+            "4XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description The server failed */
+            "5XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
+    change_update_settings_api_v1_updates_patch: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["UpdateSettingsIn"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["UpdateStatus"];
+                };
+            };
+            /** @description The request was refused */
+            "4XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description The server failed */
+            "5XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
+    run_updates_api_v1_updates_run_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["RunUpdatesIn"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            202: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["RunUpdatesResult"];
+                };
+            };
+            /** @description The request was refused */
+            "4XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description The server failed */
+            "5XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
+    price_collection_status_api_v1_updates_prices_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PriceCollectionStatus"];
                 };
             };
             /** @description The request was refused */

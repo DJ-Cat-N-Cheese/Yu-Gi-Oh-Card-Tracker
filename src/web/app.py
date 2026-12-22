@@ -26,9 +26,11 @@ from src.api.routes_session import router as session_router
 from src.core.audit import audit
 from src.core.persistence import persistence
 from src.services import collection_autosave
+from src.services.app_shutdown import save_then_stop
 from src.services.async_utils import io_bound
 from src.services.auth_middleware import AuthenticationMiddleware
 from src.services.scan_timestamp_migration import migrate_all
+from src.services.updates import update_scheduler
 from src.services.ygo_api import ygo_service
 from src.web import media, pages
 from src.web.idempotency import IdempotencyMiddleware
@@ -57,6 +59,13 @@ def _migrate_scanner_timestamps() -> None:
     threading.Thread(target=migrate_all, args=(persistence,), name="scan-timestamp-migration", daemon=True).start()
 
 
+async def _stop() -> None:
+    """Every request has ended by now (``src.web.server``). First the edits that wait for their
+    delayed save, then the updates, and last the history worker, so that it writes all their entries."""
+    await _step("edits and updates", lambda: save_then_stop(collection_autosave.flush_all, update_scheduler.stop))
+    await _step("history retry worker", lambda: io_bound(audit.stop_retry_worker))
+
+
 @asynccontextmanager
 async def lifespan(_app: FastAPI) -> AsyncIterator[None]:
     for folder in DATA_FOLDERS:
@@ -67,13 +76,11 @@ async def lifespan(_app: FastAPI) -> AsyncIterator[None]:
     await _step("history retry worker", lambda: io_bound(audit.start_retry_worker))
     # Move catalog edits made before the overlay existed into it (retries while offline).
     await _step("catalog overlay migration", ygo_service.start_overlay_migration)
+    await _step("automatic updates", update_scheduler.start)
     try:
         yield
     finally:
-        # Every request has ended (src/web/shutdown.py). First the edits still waiting for their
-        # delayed save, then the history worker, so that it writes their entries too.
-        await _step("saving waiting edits", collection_autosave.flush_all)
-        await _step("history retry worker", lambda: io_bound(audit.stop_retry_worker))
+        await _stop()
 
 
 def openapi_document() -> Dict[str, Any]:

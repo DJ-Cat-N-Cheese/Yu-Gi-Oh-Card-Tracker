@@ -5,6 +5,7 @@ import re
 import subprocess
 import sys
 from pathlib import Path
+from types import SimpleNamespace
 
 import pytest
 from fastapi.testclient import TestClient
@@ -58,16 +59,22 @@ def test_building_the_app_starts_nothing_and_the_lifespan_starts_and_stops_the_w
     async def overlay():
         calls.append("overlay")
 
+    def updates(step):
+        async def run():
+            calls.append(f"{step} updates")
+        return run
+
     monkeypatch.setattr(web_app.audit, "recover", lambda: calls.append("recover"))
     monkeypatch.setattr(web_app.audit, "start_retry_worker", lambda: calls.append("retry"))
     monkeypatch.setattr(web_app.audit, "stop_retry_worker", lambda: calls.append("stop"))
     monkeypatch.setattr(web_app, "migrate_all", lambda _persistence: None)
     monkeypatch.setattr(web_app.ygo_service, "start_overlay_migration", overlay)
+    monkeypatch.setattr(web_app, "update_scheduler", SimpleNamespace(start=updates("start"), stop=updates("stop")))
     app = web_app.create_app()
     assert calls == [] and not (tmp_path / "data").exists()
     with TestClient(app):
-        assert calls == ["recover", "retry", "overlay"] and (tmp_path / "data" / "images").is_dir()
-    assert calls[-1] == "stop"
+        assert calls == ["recover", "retry", "overlay", "start updates"] and (tmp_path / "data" / "images").is_dir()
+    assert calls[-2:] == ["stop updates", "stop"]
 
 
 def test_a_failing_start_step_does_not_keep_the_server_down(monkeypatch, tmp_path, caplog):

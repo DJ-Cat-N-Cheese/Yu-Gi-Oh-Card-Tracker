@@ -19,6 +19,7 @@ async def _offline() -> None:
 def main() -> None:
     for name in [name for name in os.environ if name.startswith("OPENYUGI_")]:
         del os.environ[name]
+    os.environ["OPENYUGI_AUTO_UPDATES"] = "off"  # nothing is fetched from the internet
     sys.path.insert(0, str(WEB.parent))
     with tempfile.TemporaryDirectory(prefix="openyugi-e2e-") as folder:
         os.chdir(folder)  # data/ and config.json are relative to the working directory

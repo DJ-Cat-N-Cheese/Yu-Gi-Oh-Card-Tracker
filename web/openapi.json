@@ -8725,6 +8725,208 @@
         }
       }
     },
+    "/api/v1/updates": {
+      "get": {
+        "tags": [
+          "updates"
+        ],
+        "summary": "Update Status",
+        "operationId": "update_status_api_v1_updates_get",
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/UpdateStatus"
+                }
+              }
+            }
+          },
+          "4XX": {
+            "description": "The request was refused",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "5XX": {
+            "description": "The server failed",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ]
+      },
+      "patch": {
+        "tags": [
+          "updates"
+        ],
+        "summary": "Change Update Settings",
+        "operationId": "change_update_settings_api_v1_updates_patch",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/UpdateSettingsIn"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/UpdateStatus"
+                }
+              }
+            }
+          },
+          "4XX": {
+            "description": "The request was refused",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "5XX": {
+            "description": "The server failed",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ]
+      }
+    },
+    "/api/v1/updates/run": {
+      "post": {
+        "tags": [
+          "updates"
+        ],
+        "summary": "Run Updates",
+        "operationId": "run_updates_api_v1_updates_run_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/RunUpdatesIn"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "202": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RunUpdatesResult"
+                }
+              }
+            }
+          },
+          "4XX": {
+            "description": "The request was refused",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "5XX": {
+            "description": "The server failed",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ]
+      }
+    },
+    "/api/v1/updates/prices": {
+      "get": {
+        "tags": [
+          "updates"
+        ],
+        "summary": "Price Collection Status",
+        "operationId": "price_collection_status_api_v1_updates_prices_get",
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PriceCollectionStatus"
+                }
+              }
+            }
+          },
+          "4XX": {
+            "description": "The request was refused",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "5XX": {
+            "description": "The server failed",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ]
+      }
+    },
     "/api/v1/auth/me": {
       "get": {
         "tags": [
@@ -11770,6 +11972,66 @@
         ],
         "title": "CatalogVersion"
       },
+      "CollectedPrices": {
+        "properties": {
+          "source": {
+            "type": "string",
+            "enum": [
+              "cardmarket",
+              "tcgplayer"
+            ],
+            "title": "Source"
+          },
+          "days": {
+            "type": "integer",
+            "title": "Days"
+          },
+          "first_day": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "First Day"
+          },
+          "last_day": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Last Day"
+          },
+          "missing_days": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Missing Days",
+            "description": "Days without a file between the first and the last, and refused days"
+          },
+          "bytes": {
+            "type": "integer",
+            "title": "Bytes"
+          }
+        },
+        "type": "object",
+        "required": [
+          "source",
+          "days",
+          "first_day",
+          "last_day",
+          "missing_days",
+          "bytes"
+        ],
+        "title": "CollectedPrices"
+      },
       "Collection": {
         "properties": {
           "name": {
@@ -13508,6 +13770,29 @@
         ],
         "title": "ErrorResponse"
       },
+      "ExchangeRate": {
+        "properties": {
+          "date": {
+            "type": "string",
+            "title": "Date"
+          },
+          "usd_per_eur": {
+            "type": "number",
+            "title": "Usd Per Eur"
+          },
+          "source": {
+            "type": "string",
+            "title": "Source",
+            "default": "European Central Bank"
+          }
+        },
+        "type": "object",
+        "required": [
+          "date",
+          "usd_per_eur"
+        ],
+        "title": "ExchangeRate"
+      },
       "Features": {
         "properties": {
           "scanner": {
@@ -14121,6 +14406,34 @@
         ],
         "title": "PriceBatchIn"
       },
+      "PriceCollectionStatus": {
+        "properties": {
+          "collected": {
+            "items": {
+              "$ref": "#/components/schemas/CollectedPrices"
+            },
+            "type": "array",
+            "title": "Collected"
+          },
+          "rate": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/ExchangeRate"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Newest exchange rate"
+          }
+        },
+        "type": "object",
+        "required": [
+          "collected",
+          "rate"
+        ],
+        "title": "PriceCollectionStatus"
+      },
       "PricePointIn": {
         "properties": {
           "subject": {
@@ -14718,6 +15031,43 @@
         ],
         "title": "RefreshResponse"
       },
+      "RunUpdatesIn": {
+        "properties": {
+          "jobs": {
+            "anyOf": [
+              {
+                "items": {
+                  "type": "string"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Jobs",
+            "description": "Job keys; default all whose source is on"
+          }
+        },
+        "type": "object",
+        "title": "RunUpdatesIn"
+      },
+      "RunUpdatesResult": {
+        "properties": {
+          "queued": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Queued"
+          }
+        },
+        "type": "object",
+        "required": [
+          "queued"
+        ],
+        "title": "RunUpdatesResult"
+      },
       "ScanCommitRequest": {
         "properties": {
           "collection": {
@@ -15150,6 +15500,38 @@
           "password"
         ],
         "title": "SignInRequest"
+      },
+      "SmallerDownload": {
+        "properties": {
+          "name": {
+            "type": "string",
+            "title": "Name"
+          },
+          "count": {
+            "type": "integer",
+            "title": "Count"
+          },
+          "before": {
+            "type": "integer",
+            "title": "Before"
+          },
+          "days": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Days"
+          }
+        },
+        "type": "object",
+        "required": [
+          "name",
+          "count",
+          "before",
+          "days"
+        ],
+        "title": "SmallerDownload",
+        "description": "A file with clearly fewer entries than the last good one. It is believed on the third day with this size."
       },
       "StorageCreateRequest": {
         "properties": {
@@ -15732,6 +16114,308 @@
         "additionalProperties": false,
         "type": "object",
         "title": "UpdateCheckRequest"
+      },
+      "UpdateJob": {
+        "properties": {
+          "key": {
+            "type": "string",
+            "title": "Key"
+          },
+          "title": {
+            "type": "string",
+            "title": "Title"
+          },
+          "source": {
+            "type": "string",
+            "title": "Source"
+          },
+          "every_hours": {
+            "type": "number",
+            "title": "Every Hours"
+          },
+          "state": {
+            "type": "string",
+            "enum": [
+              "running",
+              "queued",
+              "off",
+              "due",
+              "waiting"
+            ],
+            "title": "State"
+          },
+          "progress": {
+            "type": "string",
+            "title": "Progress",
+            "description": "Text for people while the job runs",
+            "default": ""
+          },
+          "last_started": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Last Started"
+          },
+          "last_success": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Last Success"
+          },
+          "last_error": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Last Error",
+            "description": "Set while the last run failed; the old data stays in use"
+          },
+          "retry_at": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Retry At"
+          },
+          "result": {
+            "anyOf": [
+              {
+                "additionalProperties": true,
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Result",
+            "description": "Numbers of the last good run; keys depend on the job"
+          }
+        },
+        "type": "object",
+        "required": [
+          "key",
+          "title",
+          "source",
+          "every_hours",
+          "state"
+        ],
+        "title": "UpdateJob"
+      },
+      "UpdateSettingsIn": {
+        "properties": {
+          "enabled": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Enabled",
+            "description": "All automatic updates; 'run now' still works while off"
+          },
+          "contact": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Contact",
+            "description": "Empty: back to the public repository address"
+          },
+          "sources": {
+            "anyOf": [
+              {
+                "additionalProperties": {
+                  "type": "boolean"
+                },
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Sources",
+            "description": "Switch single sources on or off"
+          }
+        },
+        "type": "object",
+        "title": "UpdateSettingsIn"
+      },
+      "UpdateSource": {
+        "properties": {
+          "key": {
+            "type": "string",
+            "title": "Key"
+          },
+          "title": {
+            "type": "string",
+            "title": "Title"
+          },
+          "note": {
+            "type": "string",
+            "title": "Note"
+          },
+          "on": {
+            "type": "boolean",
+            "title": "On"
+          },
+          "last_success": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Last Success"
+          },
+          "last_error": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Last Error"
+          },
+          "last_error_at": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Last Error At"
+          },
+          "not_before": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Not Before",
+            "description": "The source is not asked before this time"
+          },
+          "smaller": {
+            "items": {
+              "$ref": "#/components/schemas/SmallerDownload"
+            },
+            "type": "array",
+            "title": "Smaller",
+            "description": "Held back for now; the days are recorded once believed",
+            "default": []
+          }
+        },
+        "type": "object",
+        "required": [
+          "key",
+          "title",
+          "note",
+          "on"
+        ],
+        "title": "UpdateSource"
+      },
+      "UpdateStatus": {
+        "properties": {
+          "enabled": {
+            "type": "boolean",
+            "title": "Enabled"
+          },
+          "contact": {
+            "type": "string",
+            "title": "Contact",
+            "description": "Address sent with every request, so that a source can reach the app's makers"
+          },
+          "active": {
+            "type": "boolean",
+            "title": "Active",
+            "description": "The scheduler runs in this process"
+          },
+          "other_process": {
+            "type": "boolean",
+            "title": "Other Process",
+            "description": "Another app on the same data folder is updating; this one waits"
+          },
+          "problem": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Problem",
+            "description": "Text for people: why nothing can be updated, e.g. a folder without write access"
+          },
+          "running": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Running"
+          },
+          "jobs": {
+            "items": {
+              "$ref": "#/components/schemas/UpdateJob"
+            },
+            "type": "array",
+            "title": "Jobs"
+          },
+          "sources": {
+            "items": {
+              "$ref": "#/components/schemas/UpdateSource"
+            },
+            "type": "array",
+            "title": "Sources"
+          }
+        },
+        "type": "object",
+        "required": [
+          "enabled",
+          "contact",
+          "active",
+          "other_process",
+          "running",
+          "jobs",
+          "sources"
+        ],
+        "title": "UpdateStatus"
       },
       "UpdateUndoRequest": {
         "properties": {

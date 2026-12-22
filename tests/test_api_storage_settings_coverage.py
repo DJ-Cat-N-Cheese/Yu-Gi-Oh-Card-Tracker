@@ -282,6 +282,10 @@ ROUTES = [  # (method, path, minimum scope)
     ("GET", "/api/v1/collections/main.json/compact", "read"),
     ("GET", "/api/v1/preferences", "read"),
     ("PATCH", "/api/v1/preferences", "write"),
+    ("GET", "/api/v1/updates", "read"),
+    ("GET", "/api/v1/updates/prices", "read"),
+    ("PATCH", "/api/v1/updates", "admin"),
+    ("POST", "/api/v1/updates/run", "admin"),
 ]
 ORDER = ["read", "write", "admin"]
 

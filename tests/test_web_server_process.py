@@ -29,7 +29,7 @@ def process(tmp_path):
     environment = {name: value for name, value in os.environ.items() if not name.startswith("OPENYUGI_")}
     with open(tmp_path / "output.txt", "w") as output:
         server = subprocess.Popen([sys.executable, "-B", str(ROOT / "tests" / "server_process.py"), str(port)],
-                                  cwd=tmp_path, env={**environment, "OPENYUGI_REPO": str(ROOT)},
+                                  cwd=tmp_path, env={**environment, "OPENYUGI_REPO": str(ROOT), "OPENYUGI_AUTO_UPDATES": "off"},
                                   stdout=output, stderr=output)
 
     def connect() -> http.client.HTTPConnection:
