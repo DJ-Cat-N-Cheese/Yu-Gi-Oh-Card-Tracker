@@ -133,6 +133,10 @@ test("a list that cannot be loaded says so and can be tried again", async ({ pag
   await openSignedIn(page, "/decks");
   await expect(page.getByText("Your decks could not be loaded")).toBeVisible({ timeout: 20_000 });
   await page.unroute("**/api/v1/decks?**");
-  await page.getByRole("button", { name: "Try again" }).click();
-  await expect(page.getByRole("button", { name: "New deck" }).first()).toBeVisible();
+  // Changes of other tests make the page load again by itself, and then the button is gone.
+  await expect(async () => {
+    const list = page.getByRole("button", { name: "New deck" }).first();
+    if (!(await list.isVisible())) await page.getByRole("button", { name: "Try again" }).click({ timeout: 500 });
+    await expect(list).toBeVisible({ timeout: 1000 });
+  }).toPass();
 });

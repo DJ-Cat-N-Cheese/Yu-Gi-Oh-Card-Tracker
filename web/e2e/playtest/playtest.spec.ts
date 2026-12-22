@@ -268,7 +268,7 @@ test("a card is dragged to its place", async ({ page }) => {
   await page.mouse.move(to.x + to.width / 2, to.y + to.height / 2, { steps: 8 });
   await page.mouse.up();
   await expect(place(page, "Your monster zone 4").getByRole("button", { name: monsterIn(duel).name! })).toBeVisible();
-  expect((await now(page, duel)).p1.monsters[3]?.id).toBe(monsterIn(duel).id);
+  await expect.poll(async () => (await now(page, duel)).p1.monsters[3]?.id).toBe(monsterIn(duel).id); // shown before it is saved
 });
 
 test("without a deck there is a way to one", async ({ page }) => {
