@@ -39,7 +39,7 @@ Tests: S = `tests/test_deck_summary.py`, C = `tests/test_api_decks_coverage.py`,
 | Save ban list as | Save ban list as | `PUT /banlists/{name}` S |
 | Forbidden, limited, semi-limited and points on each card, also in the search | Editor, search | `cards[].allowed, points` S, `GET /banlists/{name}` S |
 | Points of the deck and the limit | Editor | S |
-| Undo of the last change, also of an earlier visit | Editor | this visit: `undo` D; earlier: waits for `/undo` |
+| Undo of the last change, also of an earlier visit | Editor | `last_change` of the deck, `POST /undo`; e2e `decks/undo.spec.ts` |
 | Save, save as | Saved by itself; menu | `PUT /decks/{name}`, `POST .../duplicate` C |
 | Move, new folder, delete | Menu | C |
 | Export full or missing as YDK, CSV, JSON, Cardmarket wants to copy | Export dialog | `GET /decks/{name}/export` C |
@@ -55,7 +55,7 @@ Tests: S = `tests/test_deck_summary.py`, C = `tests/test_api_decks_coverage.py`,
 | Totals, ratio, types, hand traps, curve, top archetype | Stats | S |
 | Test hand: new, draw one more, mulligan, what each card is, three chances with their counts, number of the shuffle, mulligans | Test hand | H; S |
 | Pull list: by storage and place, tick off, open the storage or the place, missing with need and own | Pull list | `GET /decks/{name}/pull-list` S |
-| Deck changed elsewhere while open | Take theirs, keep mine | server C; the page waits for R4-01 |
+| Deck changed elsewhere while open | Take theirs, keep mine | own step on the newer deck with `If-Match`; asks only if it does not fit |
 | Send unsaved changes before leaving or playing | Editor | screen |
 
 ## Differences on purpose
@@ -69,7 +69,6 @@ Tests: S = `tests/test_deck_summary.py`, C = `tests/test_api_decks_coverage.py`,
 - Dragging inside an area moves the whole stack; to another area it moves one copy.
 
 ## Drawn but not built
-- "Suggestions" and "Build with your assistant": they come next.
 - The bar of the chosen card under the Main Deck: a tap opens the card window, which has the same buttons.
 
 ## The 21 concepts for behaviour, decks
@@ -87,7 +86,7 @@ What applies on the deck screens. Shared behaviour (undo note, placeholders, sav
 | 8 | Smart defaults | Last collection, storage, ban list, sort and view; the open folder for a new deck | second visit; ban list and storage need a place in `Preferences` |
 | 9 | Inline validation | Deck and folder names: taken, or a character that is not allowed | screen |
 | 10 | Forgiving format | Deck link with or without `https://` and `www`; deck text pasted with empty lines and comments | text ready: `parse_ydk`; link open |
-| 11 | Reversibility | Undo for every deck change. Deleting a deck asks nothing: "Blue-Eyes deleted" with Undo for 8 s (several deletions: one message, one Undo), which brings it back with folder, tags, notes, cover, favourite and ban list, byte for byte. A question only for a folder with decks in it (keep or delete them) | server ready: `test_a_deleted_deck_comes_back_whole`; cards: `undo`; message: screen |
+| 11 | Reversibility | Undo for every deck change. Deleting a deck asks nothing: "Blue-Eyes deleted" with Undo for 8 s (several deletions: one message, one Undo), which brings it back with folder, tags, notes, cover, favourite and ban list, byte for byte. A question only for a folder with decks in it (keep or delete them) | `tests/test_deck_undo.py` for every kind; message, editor, History and later visits; e2e `decks/undo.spec.ts` |
 | 12 | Direct manipulation | Drag from the search, between and inside the areas, out of the deck; the same with buttons and by keyboard. By finger: hold a card 250 ms to lift it. A tap always opens the card; "Move" starts selecting (card, then place). In the list view swipe left removes, with Undo | ready: `add`, `move`, `takeOut` |
 | 13 | Spatial continuity | Back from a deck: same place, search and filters. The phone's back button closes an open card or dialog first | back button |
 | 14 | Haptic feedback | Dropping a card | real phone |

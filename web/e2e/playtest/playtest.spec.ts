@@ -301,3 +301,21 @@ test("two devices on one board: each sees the other, and Undo takes back only th
   await expect(hand(second).getByRole("button")).toHaveCount(5);
   await other.close();
 });
+
+test("materials and counters on a card, by its buttons", async ({ page }) => {
+  const duel = await openGame(page);
+  const [first, second] = duel.p1.hand.filter(({ kind }) => kind === "monster");
+  for (const [one, slot] of [[first!, 0], [second!, 1]] as const) await change(page, "POST", `/playtest/duels/${duel.id}/actions`, { do: { action: "play", card: one.id, verb: "special_summon_atk", slot } });
+  const under = (await now(page, duel)).p1.monsters;
+  await page.reload();
+  await place(page, "Your monster zone 1").getByRole("button").click();
+  await choose(page, "Attach as Xyz material");
+  await place(page, "Your monster zone 2").getByRole("button", { name: /^Choose / }).click();
+  await expect.poll(async () => (await now(page, duel)).p1.monsters[1]!.materials.map(({ id }) => id)).toEqual([under[0]!.id]);
+  await place(page, "Your monster zone 2").getByRole("button").first().click();
+  await choose(page, "Add counter");
+  await expect.poll(async () => (await now(page, duel)).p1.monsters[1]!.counters).toEqual({ generic: 1 });
+  if ((await page.getByRole("button", { name: "Detach 1 material" }).filter({ visible: true }).count()) === 0 && isPhone(page)) await place(page, "Your monster zone 2").getByRole("button").first().click();
+  await choose(page, "Detach 1 material");
+  await expect.poll(async () => (await now(page, duel)).p1.grave.map(({ id }) => id)).toEqual([under[0]!.id]);
+});
