@@ -111,6 +111,7 @@ test("without a connection nothing is said to be added, and Try again saves it o
   const folder = await openDeck(page, "Lantern", [1024, 1002]);
   const sent: string[] = [];
   page.on("request", (request) => request.method() === "PUT" && sent.push(request.url()));
+  await expect(card(page, 24)).toBeVisible();
   await page.context().setOffline(true);
   await press(page, 24, "+");
   await expect(page.getByRole("button", { name: "Try again" }).first()).toBeVisible();
