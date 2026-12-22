@@ -45,6 +45,10 @@ LOCAL_ONLY_TREES = ("db/pre_overlay/",)
 # ...except the migration reports kept there: the review list of possible deletions travels.
 MIGRATION_REPORT = re.compile(r"db/pre_overlay/migration_report_[a-z0-9]{1,8}\.json")
 IMAGE_CACHE_DIR = "images"
+# Written while prices are collected and gone a moment later. Left out when exporting, accepted when restoring.
+UNFINISHED_PRICES = "prices/raw/tcgplayer.partial.json.gz"
+# Recorded price days cannot be fetched again: a restore adds them to those of the bundle.
+PRICE_DAYS, PRICE_RATES, SOURCE_STATUS = "prices/raw/", "prices/rates.json", "sources/status.json"
 # Moved from the old data/ into the restored one: secrets and local-only folders.
 CARRY_OVER = (".storage_secret", "api_keys.json", ".api_keys.json.lock", ".nicegui", BACKUPS_DIR_NAME)
 
@@ -128,7 +132,8 @@ def iter_data_files(data_dir: str, include_images: bool = True) -> Iterable[Tupl
         for name in sorted(files):
             path = os.path.join(root, name)
             rel = rel_root + name
-            if os.path.islink(path) or not os.path.isfile(path) or is_excluded(rel, include_images):
+            if (os.path.islink(path) or not os.path.isfile(path) or is_excluded(rel, include_images)
+                    or name.endswith(".part") or path_key(rel) == UNFINISHED_PRICES):
                 continue
             yield rel, path
 
@@ -423,7 +428,8 @@ def plan_restore(bundle_path: str, data_dir: str = "data", mode: str = "replace"
     keep_images = not manifest.get("include_images", True)
     bundle_keys = {path_key(rel) for rel in in_bundle}
     removed = [rel for rel in local if path_key(rel) not in bundle_keys
-               and not (keep_images and rel.split("/", 1)[0] == IMAGE_CACHE_DIR)]
+               and not (keep_images and rel.split("/", 1)[0] == IMAGE_CACHE_DIR)
+               and not rel.startswith(PRICE_DAYS) and rel != PRICE_RATES]
 
     def by_top(paths: List[str]) -> Dict[str, int]:
         out: Dict[str, int] = {}
@@ -466,6 +472,43 @@ def _extract_verified(bundle: zipfile.ZipFile, item: Dict[str, Any], target: str
         raise BackupError(f"checksum mismatch while extracting {item['path']}")
 
 
+def _keep_price_days(data_dir: str, staging: str) -> Tuple[int, bool]:
+    """Copy what the bundle does not have: recorded price days, exchange rates, and which sources refused the app.
+    Returns the number of copied files and whether the rates were completed."""
+    copied = 0
+    for rel, path in iter_data_files(data_dir):
+        target = os.path.join(staging, *rel.split("/"))
+        if rel.startswith(PRICE_DAYS) and not os.path.lexists(target):
+            os.makedirs(os.path.dirname(target), exist_ok=True)
+            shutil.copy2(path, target)
+            copied += 1
+
+    def load(folder: str, rel: str) -> Dict[str, Any]:
+        try:
+            with open(os.path.join(folder, *rel.split("/")), encoding="utf-8") as handle:
+                value = json.load(handle)
+            return value if isinstance(value, dict) else {}
+        except (OSError, ValueError):
+            return {}
+
+    def save(rel: str, value: Dict[str, Any]) -> None:
+        target = os.path.join(staging, *rel.split("/"))
+        os.makedirs(os.path.dirname(target), exist_ok=True)
+        with open(target, "w", encoding="utf-8") as handle:
+            json.dump(value, handle, indent=1, sort_keys=True)
+
+    here, theirs = load(data_dir, PRICE_RATES), load(staging, PRICE_RATES)
+    known, bundled = here.get("usd_per_eur"), theirs.get("usd_per_eur") or {}
+    more_rates = isinstance(known, dict) and isinstance(bundled, dict) and bool(set(known) - set(bundled))
+    if more_rates:
+        save(PRICE_RATES, {**here, **theirs, "usd_per_eur": {**known, **bundled}})
+    resting = {name: {k: entry[k] for k in ("not_before", "last_error", "last_error_at", "failures") if k in entry}
+               for name, entry in load(data_dir, SOURCE_STATUS).items() if isinstance(entry, dict) and entry.get("not_before")}
+    if resting:
+        save(SOURCE_STATUS, resting)
+    return copied, more_rates
+
+
 def restore_bundle(bundle_path: str, data_dir: str = "data", mode: str = "replace",
                    convert_legacy: bool = True) -> Dict[str, Any]:
     """Restore a verified bundle. Returns a verification report; ``restart_required``
@@ -488,6 +531,7 @@ def restore_bundle(bundle_path: str, data_dir: str = "data", mode: str = "replac
         else:
             os.makedirs(parent, exist_ok=True)
             moved: List[str] = []
+            more_rates = False
             staging = tempfile.mkdtemp(prefix=f".{os.path.basename(data_dir)}-restore-", dir=parent)
             try:
                 for item in manifest["files"]:
@@ -501,6 +545,7 @@ def restore_bundle(bundle_path: str, data_dir: str = "data", mode: str = "replac
                     carry.append(IMAGE_CACHE_DIR)
                 backup_dir = _unique_path(f"{data_dir}.pre-restore-{stamp}")
                 if os.path.exists(data_dir):
+                    report["kept_price_files"], more_rates = _keep_price_days(data_dir, staging)
                     for name in carry:
                         src = os.path.join(data_dir, name)
                         if not os.path.lexists(src):
@@ -531,8 +576,9 @@ def restore_bundle(bundle_path: str, data_dir: str = "data", mode: str = "replac
                     shutil.rmtree(staging, ignore_errors=True)
                 raise
     restored = _local_files(data_dir)
-    mismatched = [item["path"] for item in manifest["files"]
-                  if item["path"] not in restored or os.path.getsize(restored[item["path"]]) != item["size"]]
+    completed = {PRICE_RATES} if mode == "replace" and more_rates else set()
+    mismatched = [item["path"] for item in manifest["files"] if item["path"] not in completed
+                  and (item["path"] not in restored or os.path.getsize(restored[item["path"]]) != item["size"])]
     report["verified"] = not mismatched
     report["mismatched"] = mismatched[:50]
     report["counts"] = entity_counts(restored)
