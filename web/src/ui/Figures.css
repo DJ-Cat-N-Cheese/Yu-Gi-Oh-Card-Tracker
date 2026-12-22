@@ -3,7 +3,7 @@
 .figures li { display: inline-flex; align-items: center; gap: 9px; color: var(--mute); font-size: var(--t-small); white-space: nowrap; }
 .figures b { color: var(--ink); font-size: var(--t-head); font-weight: var(--w-title); font-variant-numeric: tabular-nums; }
 .general { color: var(--mute); white-space: nowrap; }
-.general i { margin-left: 4px; padding: 0 4px; border: 1px solid var(--field); border-radius: 4px; font-size: var(--t-micro); font-style: normal; }
+.general i { padding: 0 4px; border: 1px solid var(--field); border-radius: 4px; font-size: var(--t-micro); font-style: normal; }
 .figures .icon { width: 17px; height: 17px; }
 .figures button { margin: 0 -8px; }
 @media (max-width: 699px) { .figures:not(:has(.general)) { flex-wrap: nowrap; } .figures-more { margin-left: auto; } }

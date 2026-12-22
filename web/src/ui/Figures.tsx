@@ -22,19 +22,31 @@ export function valueNotes({ currency, uncertain, copiesWithoutPrice, general, c
   ].filter(Boolean);
 }
 
-/** Beside a value: what is not in it, because only the price of the card is known. */
-export const GeneralValue = ({ value: { general, currency } }: { value: TotalValue }) => <span className="general" aria-hidden="true"> + ≈ {money(general, currency)}<i>card price</i></span>;
+/** Copies, but not one with a price that counts: then nothing is known, which is not 0. */
+export const isUnknown = ({ copies, value }: Sum): boolean => copies > 0 && value.copiesWithoutPrice + value.copiesGeneral === copies;
+type Sum = Pick<Totals, "copies" | "value">;
+
+/** What copies are worth, and marked beside it what is not in the sum, because only the price of the card is known. */
+export function TotalMoney({ of: sum }: { of: Sum }) {
+  const { amount, currency, uncertain, general, copiesGeneral } = sum.value;
+  const unknown = isUnknown(sum);
+  return (
+    <>
+      <b className="total">{unknown ? "No price" : <>{uncertain > 0 && <span aria-hidden="true">≈ </span>}{money(amount, currency)}</>}</b>
+      {copiesGeneral > 0 && <span className="general" aria-hidden="true">{!unknown && "+ "}≈ {money(general, currency)} <i>card price</i></span>}
+    </>
+  );
+}
 
 /** Copies and, unless hidden, their value, above a list. `onOpen` leads to what they consist of. The only place that decides how they look. */
-export function Figures({ totals: { copies, value }, showValue = true, onOpen }: { totals: Pick<Totals, "copies" | "value">; showValue?: boolean; onOpen?: () => void }) {
+export function Figures({ totals: { copies, value }, showValue = true, onOpen }: { totals: Sum; showValue?: boolean; onOpen?: () => void }) {
   const notes = valueNotes(value);
   return (
     <ul className="figures" aria-label="Figures">
       {showValue && <li data-tip={["Value today", ...notes].join("\n")}>
         <Icon name="value" />
         <span className="sr">Value today: </span>
-        <b>{value.uncertain > 0 && <span aria-hidden="true">≈ </span>}{money(value.amount, value.currency)}</b>
-        {value.copiesGeneral > 0 && <GeneralValue value={value} />}
+        <TotalMoney of={{ copies, value }} />
         {notes.length > 0 && <span className="sr">, {notes.join(", ")}</span>}
       </li>}
       <li>

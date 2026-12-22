@@ -12,7 +12,7 @@ Nothing may be lost. A line is done when its last column names a test of the **s
 |---|---|---|
 | By card (Consolidated), by printing (Collectors) | Switch with both numbers | `e2e/app/cards.spec.ts`, `e2e/cards/collection.spec.ts` "own scans are on the tiles" |
 | Choose, create, rename, delete, export, merge a collection | Header and Settings (foundation) | base: routes in `test_api_storage_settings_coverage.py`; merge: next line |
-| Merge two collections: storages with the same name, two prices | `/collections/merge`; new: Undo | done, `e2e/cards/merge.spec.ts`, `tests/test_api_merge.py` |
+| Merge two collections: storages with the same name, two prices | `/collections/merge`, from the menu of the collection and beside "Import"; new: Undo, "Delete the two old ones" (scans and purchases follow the copies) | done, `e2e/cards/merge.spec.ts`, `tests/test_api_merge.py` |
 | View across all collections, view of no collection | Chooser at the top; all together is only for looking | done, `e2e/app/wishes.spec.ts` "all collections", `e2e/cards/collection.spec.ts` "with all collections". "No collection" on Sets and Decks only; here "All cards" does the same |
 | Search by name, set, passcode, rarity, storage | Search field | `e2e/app/cards.spec.ts`, `query.test.ts` |
 | Sort by name, ATK, DEF, level, newest, price, copies, set code; both directions | Sort menu, "Reversed" | `e2e/app/cards.spec.ts`, `query.test.ts` |
@@ -39,7 +39,7 @@ Nothing may be lost. A line is done when its last column names a test of the **s
 | Old function | New place | Status |
 |---|---|---|
 | Large picture with its source | Gallery; the catalog picture opens, never a scan | `e2e/card/card.spec.ts` "the catalog picture opens" |
-| Type, attribute, monster type, archetype, level, rank, link number and arrows, ATK, DEF, scale, type line, text | "Card text", in every language of the server | `e2e/card/card.spec.ts` "the printings can be searched", `e2e/app/cards.spec.ts` |
+| Type, attribute, monster type, archetype, level, rank, link number and arrows, ATK, DEF, scale, type line, text | "Card text", in every language of the server, starts in the one of the settings | `e2e/card/card.spec.ts` "the printings can be searched", `e2e/app/cards.spec.ts` |
 | Copies: all, per printing, per storage | "My copies" | `e2e/card/card.spec.ts` "copies are edited", `e2e/app/cards.spec.ts` |
 | Facts of the printing: owned, set, code, rarity, language, condition, edition | Below the title, "My copies" | `e2e/app/cards.spec.ts`, `e2e/card/card.spec.ts` "the view of a printing" |
 | Market prices with source and day | "Prices today" | `e2e/app/cards.spec.ts`; the table by eye |

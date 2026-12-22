@@ -153,8 +153,9 @@ test("what is only known as a price of the card stands beside the value and neve
   await expectNoSidewaysScroll(page);
   for (const address of ["/cards", "/storage", "/storage/Box"]) {
     await page.goto(address);
-    await expect(page.locator(".figures"), `${address} of ${file}`).toContainText("€0.00");
-    await expect(page.locator(".figures")).toContainText(address === "/storage/Box" ? "+ ≈ €7.50card price" : "+ ≈ €22.50card price");
+    await expect(page.locator(".figures"), `${address} of ${file}`).toContainText("No price");
+    await expect(page.locator(".figures")).toContainText(address === "/storage/Box" ? "≈ €7.50 card price" : "≈ €22.50 card price");
+    await expect(page.locator("main")).not.toContainText("€0.00");
     await expectNoSidewaysScroll(page);
     await expectAccessible(page);
     await page.screenshot({ path: `test-results/look-general${address.replaceAll("/", "-")}-${test.info().project.name}.png` });
