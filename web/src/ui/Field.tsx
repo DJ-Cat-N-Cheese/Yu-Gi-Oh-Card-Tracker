@@ -1,18 +1,11 @@
-import { type ComponentProps, type ReactNode, useId, useRef, useState } from "react";
+import { type ComponentProps, type ReactNode, useId, useRef } from "react";
 
 import { IconButton } from "./Button";
-import { Field, type FieldTexts, type InputProps } from "./FieldFrame";
+import { Field, type FieldTexts } from "./FieldFrame";
 import { Icon } from "./Icon";
 
 export { AmountField, DateField, SetCodeField } from "./ReadField";
-
-export function TextField({ label, hint, error, ...input }: InputProps) {
-  return (
-    <Field label={label} hint={hint} error={error}>
-      {(control) => <input type="text" {...input} {...control} />}
-    </Field>
-  );
-}
+export { PasswordField, TextField } from "./TextField";
 
 export function TextArea({ label, hint, error, ...area }: FieldTexts & Omit<ComponentProps<"textarea">, "id" | "className">) {
   return (
@@ -58,20 +51,6 @@ export function SearchInput({ label, value, onChange }: SearchInputProps) {
         />
       )}
     </div>
-  );
-}
-
-export function PasswordField({ label, hint, error, ...input }: Omit<InputProps, "type">) {
-  const [shown, setShown] = useState(false);
-  return (
-    <Field label={label} hint={hint} error={error}>
-      {(control) => (
-        <>
-          <input {...input} {...control} type={shown ? "text" : "password"} autoCapitalize="none" spellCheck={false} />
-          <IconButton icon="eye" label="Show password" aria-pressed={shown} onClick={() => setShown(!shown)} />
-        </>
-      )}
-    </Field>
   );
 }
 

@@ -190,25 +190,21 @@ The **Debug Lab** tab exposes pipeline diagnostics and tuning controls:
 
 ## Private field recording on a development Mac
 
-This diagnostic is off by default. On the Mac running the scanner, opt in by creating
-`~/.openyugi-field-preview` as a private directory owned by the scanner user with
-mode `0700` (`mkdir -m 700 ~/.openyugi-field-preview`), then reload the scan page.
-Use an authenticated scanner session over a trusted, secure connection. Camera access
-still requires the browser's permission. Recording uses the same scanner connection
-and adds no upload or download endpoint.
+For developers, on the page **Scan lab** (`/scan/lab`, a session or key with the scope `admin`). It is off until the
+private folder exists on the computer that runs the scanner: `mkdir -m 700 ~/.openyugi-field-preview` (macOS and Linux
+only). Open the camera there; browsers allow it only with https or on the computer itself.
 
-* **Share scanner video with Mac** updates just the latest JPEG for up to 60 minutes, at native
-  resolution up to 1920×1080 with compression adjusted to fit the connection.
-  Stop sharing to remove that frame.
-* **Record scanner on Mac** independently saves a video-only camera stream plus
-  the original JPEGs submitted by this page. Start the camera first. Aim for
-  1080p at 15–30 fps. Actual resolution and rate depend on the camera and browser.
-  Keep private material out of view. Capture can continue in a background tab,
-  where browsers can throttle or suspend the stream.
-* **Stop recording** drains the encoder and pending video. Wait for **Saved**
-  before closing. A disconnect, full disk, stalled connection or failed encoder
-  can leave an incomplete run with `camera.partial`. Continue scanning normally
-  and check the status before starting another run.
+* **Take picture** asks the scanner about the present picture. During a recording the picture and the answer are kept
+  with it.
+* **Share picture** keeps the present picture in `latest.json`, about twice a second, for up to 60 minutes. It is
+  removed when you stop, when the page is closed, and when no new one arrives for 15 seconds.
+* **Record** saves the video of the camera, without sound. Aim for 1080p at 15 to 30 pictures a second and keep private
+  things out of view. In the background a browser can slow the video down.
+* **Stop recording** sends what still waits, and then says **Saved**. Leaving the page does the same; closing the tab,
+  a full disk or a minute without connection leave an incomplete recording with `camera.partial`.
+
+The scan page itself is not recorded: a recording has the pictures taken in the lab, not those the hands-free
+scanner took or turned down.
 
 One recording runs at a time for up to 30 minutes. Budget 4 Mbit/s for the video
 plus transfer overhead and scan JPEGs. Recording can end sooner at 2 GiB per run,
@@ -229,8 +225,8 @@ share one video blob timestamp. Use `browser_ms` minus the start value to align
 captures, `previous_ms` for the preceding JPEG, and `epoch_ms` for the client wall
 clock. Server timestamps and gate times are Unix seconds.
 
-An `attempt` records the gate decision and reason for each submitted camera
-capture, including rejects. The optional previous frame must belong to this run.
+An `attempt` is a picture the scanner was asked about. Recordings of the old scan page also have the pictures that
+were turned down, with the reason, and the frame before.
 Join to `result` by `attempt_id` and `request_id`. Results can arrive after the
 video ends. These are recognition outputs, not the final collection edits.
 The optional `finish` object records visual signals, suggestions and the reason

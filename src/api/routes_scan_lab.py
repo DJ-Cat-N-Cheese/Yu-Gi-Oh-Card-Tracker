@@ -5,7 +5,7 @@ from __future__ import annotations
 
 import io
 import os
-from typing import Any, Dict, List, Optional
+from typing import Any, Dict, List, Literal, Optional
 
 from fastapi import HTTPException, Request, status
 from pydantic import BaseModel, Field
@@ -15,7 +15,8 @@ from src.api.common import ADMIN, _io_bound, make_router
 from src.api.errors import ApiError
 from src.api.routes_jobs import JobOut
 from src.api.routes_scan import _photo_bytes
-from src.services import lab_benchmark, scan_api
+from src.services import lab_benchmark, lab_camera, scan_api
+from src.services.scanner import field_recording
 
 router = make_router("scan")
 PICTURES = {"quad": "Card found", "warped": "Straightened", "warped_180": "Turned round", "art": "Artwork",
@@ -89,6 +90,7 @@ class LabState(BaseModel):
     references: Optional[int] = Field(None, description="Card pictures the scanner compares with")
     building: bool = Field(False, description="They are being read again")
     labelled: int = Field(description="Pictures with the right answer")
+    camera: bool = Field(description="Whether the private folder for camera pictures and recordings is there, see docs/CardScanning.md")
     benchmark: Optional[LabBenchmark] = Field(None, description="The last one since the start of the app")
 
 
@@ -133,7 +135,8 @@ def _state() -> LabState:
 
         labelled = len(lab.labelled_frames())
     return LabState(available=state["available"], message=state["message"], references=index.get("items"),
-                    building=bool(index.get("building")), labelled=labelled, benchmark=_benchmark())
+                    building=bool(index.get("building")), labelled=labelled,
+                    camera=lab_camera.enabled(), benchmark=_benchmark())
 
 
 def _ready() -> None:
@@ -163,20 +166,24 @@ async def lab_state() -> LabState:
 
 
 @router.post("/scan/lab/analyse", response_model=LabAnalysis, dependencies=ADMIN, openapi_extra=PHOTO_BODY)
-async def analyse_photo(request: Request, rotation: int = 0) -> LabAnalysis:
-    """Everything the scanner makes of one picture. Nothing is stored."""
+async def analyse_photo(request: Request, rotation: int = 0, recording: Optional[str] = None, browser_ms: Optional[float] = None) -> LabAnalysis:
+    """Everything the scanner makes of one picture. Nothing is stored, unless the picture was taken during a `recording`
+    (at `browser_ms`, on the clock the recording was started with): then both are kept with it."""
     _rotation(rotation)
     _ready()
     data = await _photo(request)
     await common.card_database()
     from src.services.scanner import lab
 
+    attempt = await _io_bound(lab_camera.begin_attempt, recording, data, rotation, browser_ms) if recording else {}
     try:
         found = await _io_bound(lab.analyze, data, rotation)
-    except scan_api.InvalidImage as error:
-        raise HTTPException(status_code=422, detail=str(error)) from None
-    except RuntimeError as error:
-        raise HTTPException(status_code=503, detail=str(error)) from None
+    except Exception as error:
+        lab_camera.finish_attempt(attempt, failure=type(error).__name__)
+        if not isinstance(error, (scan_api.InvalidImage, RuntimeError)):
+            raise
+        raise HTTPException(status_code=422 if isinstance(error, scan_api.InvalidImage) else 503, detail=str(error)) from None
+    lab_camera.finish_attempt(attempt, found["decision"])
     steps, decision = found["steps"], found["decision"]
     return LabAnalysis(
         card_found=found["card_detected"], name=decision.get("name"), card_id=decision.get("card_id"), set_code=decision.get("set_code"),
@@ -240,3 +247,134 @@ async def read_references_again() -> LabState:
     _ready()
     await _io_bound(lambda: scan_api._manager().rebuild_art_index(force=True))
     return await _io_bound(_state)
+
+
+# --------------------------------------------------------------------------- the camera: its picture and recordings
+
+
+class LabClip(BaseModel):
+    """Times in milliseconds: `browser_ms` on the clock of the page, `epoch_ms` since 1970."""
+    model_config = {"extra": "forbid"}
+
+    rotation: int = 0
+    browser_ms: float
+    epoch_ms: float
+    width: Optional[float] = None
+    height: Optional[float] = None
+    source_fps: Optional[float] = None
+
+
+class LabRecordingIn(LabClip):
+    container: Literal["webm", "mp4"]
+
+
+class LabRecordingStarted(BaseModel):
+    id: str
+    max_seconds: int
+    chunk_bytes: int = Field(description="The most that one piece can hold")
+
+
+class LabChunk(LabClip):
+    sequence: int = Field(ge=0, description="0, 1, 2 and so on. The last one can be sent again")
+    data: str = Field(max_length=400_000, description="base64")
+    timecode_ms: Optional[float] = None
+    hidden: Optional[bool] = None
+    measured_fps: Optional[float] = None
+    frames: Optional[float] = None
+    buffered_bytes: Optional[float] = None
+    gap_ms: Optional[float] = None
+
+
+class LabRecordingState(BaseModel):
+    bytes: int
+    attempts: int = Field(description="Pictures the scanner was asked about meanwhile")
+
+
+class LabRecordingEnd(BaseModel):
+    model_config = {"extra": "forbid"}
+
+    reason: Literal["stop", "duration", "track_ended", "encoder_error", "backpressure", "disconnected"]
+
+
+class LabRecording(LabRecordingState):
+    id: str = Field(description="Its folder in `recordings`")
+    complete: bool
+    reason: str
+
+
+class LabShared(BaseModel):
+    id: str
+
+
+class LabShownPicture(BaseModel):
+    model_config = {"extra": "forbid"}
+
+    image: Optional[str] = Field(None, max_length=940_000, description="data: URL of a JPEG, at most 1920 x 1080. Null: there is no new one, so the old one is removed")
+    rotation: int = 0
+
+
+NOT_THERE = "This recording has ended."
+
+
+@router.post("/scan/lab/recordings", response_model=LabRecordingStarted, status_code=status.HTTP_201_CREATED, dependencies=ADMIN)
+async def start_recording(body: LabRecordingIn) -> LabRecordingStarted:
+    """Record the camera into the private folder of the computer the scanner runs on, one at a time. The video follows in
+    pieces; a minute without one ends it."""
+    _rotation(body.rotation)
+    try:
+        recording = await _io_bound(lab_camera.in_order, lab_camera.start, body.model_dump(exclude_none=True), body.rotation)
+    except BlockingIOError:
+        raise ApiError(409, "A recording is running already.", "recording_running") from None
+    except OSError:
+        raise ApiError(409, "Recording is switched off, or there is no room for it.", "recording_unavailable") from None
+    return LabRecordingStarted(id=recording, max_seconds=field_recording.MAX_SECONDS, chunk_bytes=field_recording.CHUNK)
+
+
+@router.post("/scan/lab/recordings/{recording}/chunks", response_model=LabRecordingState, dependencies=ADMIN)
+async def add_to_recording(recording: str, body: LabChunk) -> LabRecordingState:
+    _rotation(body.rotation)
+    try:
+        return LabRecordingState(**await _io_bound(lab_camera.in_order, lab_camera.append, recording, body.model_dump(exclude_none=True), body.rotation))
+    except lab_camera.NotRunning:
+        raise ApiError(404, NOT_THERE, "not_found") from None
+    except OSError:
+        raise ApiError(507, "There is no more room for the recording.", "storage_full") from None
+    except ValueError as error:
+        raise ApiError(422, str(error), "validation_error") from None
+
+
+@router.post("/scan/lab/recordings/{recording}/end", response_model=LabRecording, dependencies=ADMIN)
+async def end_recording(recording: str, body: LabRecordingEnd) -> LabRecording:
+    """Can be asked again if the answer was lost."""
+    try:
+        return LabRecording(**await _io_bound(lab_camera.in_order, lab_camera.end, recording, body.reason))
+    except lab_camera.NotRunning:
+        raise ApiError(404, NOT_THERE, "not_found") from None
+
+
+@router.post("/scan/lab/picture", response_model=LabShared, status_code=status.HTTP_201_CREATED, dependencies=ADMIN)
+async def share_picture() -> LabShared:
+    """Keep the present picture of the camera in the private folder (`latest.json`), for an hour at most."""
+    try:
+        shared = await _io_bound(lab_camera.share)
+    except OSError:
+        shared = None
+    if shared is None:
+        raise ApiError(409, "Sharing is switched off, or another page shares its camera.", "sharing_unavailable")
+    return LabShared(id=shared)
+
+
+@router.put("/scan/lab/picture/{shared}", status_code=status.HTTP_204_NO_CONTENT, dependencies=ADMIN)
+async def show_picture(shared: str, body: LabShownPicture) -> None:
+    _rotation(body.rotation)
+    try:
+        goes_on = await _io_bound(lab_camera.show, shared, body.image, body.rotation)
+    except OSError:
+        goes_on = False
+    if not goes_on:
+        raise ApiError(404, "Sharing has ended.", "not_found")
+
+
+@router.delete("/scan/lab/picture/{shared}", status_code=status.HTTP_204_NO_CONTENT, dependencies=ADMIN)
+async def stop_sharing_picture(shared: str) -> None:
+    await _io_bound(lab_camera.stop_sharing, shared)

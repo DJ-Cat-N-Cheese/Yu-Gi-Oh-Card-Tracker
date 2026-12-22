@@ -47,11 +47,15 @@ def main() -> None:
 
         from src.core.config import config_manager
         from src.services.api_key_service import FailedAttemptLimiter
+        from src.services.scanner.field_preview import preview
         from src.services.ygo_api import ygo_service
         from src.web import pages, sessions, shutdown
         from src.web.server import GracefulServer, server_config
         from src.web.app import create_app
 
+        preview.directory = Path(folder) / "camera"  # never the private folder of the person at this computer
+        preview.latest = preview.directory / "latest.json"
+        preview.directory.mkdir(mode=0o700)
         pages.DIST_DIR = WEB / ".e2e-dist"
         ygo_service.start_overlay_migration = _offline
         # All tests share one address; the limit itself is tested in tests/test_web_sessions.py.

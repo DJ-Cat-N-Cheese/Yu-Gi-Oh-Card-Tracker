@@ -1,6 +1,9 @@
 """The scanner lab: what the routes make of ``lab.py``. The recognition itself is replaced; nothing is recognised here."""
 
+import base64
 import io
+import json
+import os
 import threading
 import time
 from types import SimpleNamespace
@@ -9,9 +12,9 @@ import pytest
 from PIL import Image
 
 from src.api import common
-from src.services import lab_benchmark, scan_api
+from src.services import lab_benchmark, lab_camera, scan_api
 from src.services.jobs import jobs
-from src.services.scanner import lab
+from src.services.scanner import field_recording, lab
 from tests.web_helpers import server  # noqa: F401  (fixture)
 
 URL = "/api/v1/scan/lab"
@@ -131,3 +134,109 @@ def test_without_the_scanner(client, monkeypatch):
     assert client.get(URL).json()["available"] is False
     assert client.post(f"{URL}/analyse", files={"file": ("a.png", picture())}).status_code == 503
     assert client.post(f"{URL}/index").status_code == 503
+
+
+# --------------------------------------------------------------------------- the camera
+
+
+CLIP = {"rotation": 90, "browser_ms": 1000.0, "epoch_ms": 1.7e12, "width": 1920, "height": 1080, "source_fps": 25}
+
+
+@pytest.fixture
+def camera(client, tmp_path, monkeypatch):
+    """The private folder is one of this test, never the one of the person at this computer."""
+    if os.name != "posix":
+        pytest.skip("Needs a folder with POSIX rights")
+    folder = tmp_path / "private"
+    folder.mkdir(mode=0o700)
+    monkeypatch.setattr(field_recording.preview, "directory", folder)
+    monkeypatch.setattr(field_recording.preview, "latest", folder / "latest.json")
+    monkeypatch.setattr(field_recording, "MIN_FREE", 0)
+    yield SimpleNamespace(folder=folder, client=client)
+    lab_camera.stop()
+
+
+def piece(sequence, content=b"\x1aE\xdf\xa3video"):
+    return {**CLIP, "sequence": sequence, "data": base64.b64encode(content).decode(), "hidden": False}
+
+
+def record(client):
+    started = client.post(f"{URL}/recordings", json={**CLIP, "container": "webm"})
+    assert started.status_code == 201, started.text
+    return f"{URL}/recordings/{started.json()['id']}", started.json()["id"]
+
+
+def events(camera, recording):
+    lab_camera.in_order(lambda: None)
+    return [json.loads(line) for line in (camera.folder / "recordings" / recording / "events.jsonl").read_text().splitlines()]
+
+
+def test_the_camera_is_for_admins(server, camera):  # noqa: F811
+    plain = server.browser(signed_in=False)
+    for method, path, body in (("POST", "recordings", {**CLIP, "container": "webm"}), ("POST", "recordings/x/chunks", piece(0)),
+                               ("POST", "recordings/x/end", {"reason": "stop"}), ("POST", "picture", None), ("PUT", "picture/x", {}), ("DELETE", "picture/x", None)):
+        assert plain.request(method, f"{URL}/{path}", json=body, headers=server.bearer("write")).status_code == 403
+
+
+def test_a_recording_has_the_form_of_the_old_lab(camera):
+    assert camera.client.get(URL).json()["camera"] is True
+    url, recording = record(camera.client)
+    assert camera.client.post(f"{URL}/recordings", json={**CLIP, "container": "webm"}).json()["code"] == "recording_running"
+    assert camera.client.post(f"{url}/chunks", json=piece(0)).status_code == 200
+    assert camera.client.post(f"{url}/chunks", json=piece(0)).status_code == 200  # its answer was lost
+    assert camera.client.post(f"{url}/chunks", json=piece(3, b"later")).status_code == 422
+    found = camera.client.post(f"{URL}/analyse?rotation=90&recording={recording}&browser_ms=1500", files={"file": ("a.jpg", picture("JPEG"))})
+    assert found.status_code == 200
+    camera.client.post(f"{URL}/analyse?recording=another&browser_ms=1500", files={"file": ("a.jpg", picture("JPEG"))})
+    assert camera.client.post(f"{url}/chunks", json=piece(1, b" goes on")).status_code == 200
+    for _ in range(2):
+        ended = camera.client.post(f"{url}/end", json={"reason": "stop"}).json()
+        assert (ended["complete"], ended["attempts"], ended["id"]) == (True, 1, recording)
+    folder = camera.folder / "recordings" / recording
+    assert (folder / "camera.webm").read_bytes() == b"\x1aE\xdf\xa3video goes on"
+    told = events(camera, recording)
+    assert sorted(one["event"] for one in told) == ["attempt", "chunk", "chunk", "end", "opened", "result", "start"]
+    attempt, result = (next(one for one in told if one["event"] == name) for name in ("attempt", "result"))
+    assert (folder / attempt["primary"]).read_bytes() == picture("JPEG")
+    assert (result["attempt_id"], result["request_id"]) == (attempt["attempt_id"], attempt["request_id"])
+    assert (result["card_id"], result["name"], attempt["rotation"]) == (1001, "Demo Dragon", 90)
+    assert all(one.stat().st_mode & 0o777 == 0o600 for one in folder.iterdir())
+    assert camera.client.post(f"{url}/chunks", json=piece(2)).status_code == 404
+
+
+def test_a_recording_ends_when_nobody_sends_any_more_or_there_is_no_room(camera):
+    url, recording = record(camera.client)
+    camera.client.post(f"{url}/chunks", json=piece(0))
+    lab_camera.in_order(lab_camera._check, time.monotonic() + lab_camera.QUIET_SECONDS + 1)
+    assert events(camera, recording)[-1]["reason"] == "disconnected"
+    assert (camera.folder / "recordings" / recording / "camera.partial").exists()
+    url, recording = record(camera.client)
+    lab_camera._session.limit = lab_camera._session.size + 10
+    assert camera.client.post(f"{url}/chunks", json=piece(0)).json()["code"] == "storage_full"
+    assert camera.client.post(f"{url}/end", json={"reason": "stop"}).json()["complete"] is False
+    record(camera.client)  # the next one can start
+
+
+def test_the_present_picture(camera):
+    shared = camera.client.post(f"{URL}/picture").json()["id"]
+    assert camera.client.post(f"{URL}/picture").json()["code"] == "sharing_unavailable"
+    image = "data:image/jpeg;base64," + base64.b64encode(picture("JPEG")).decode()
+    assert camera.client.put(f"{URL}/picture/{shared}", json={"image": image, "rotation": 180}).status_code == 204
+    kept = json.loads((camera.folder / "latest.json").read_text())
+    assert kept["rotation"] == 180 and base64.b64decode(kept["jpeg"]) == picture("JPEG")
+    assert camera.client.put(f"{URL}/picture/{shared}", json={}).status_code == 204
+    assert not (camera.folder / "latest.json").exists()
+    camera.client.put(f"{URL}/picture/{shared}", json={"image": image})
+    lab_camera.in_order(lab_camera._check, time.monotonic() + lab_camera.PICTURE_QUIET_SECONDS + 1)
+    assert not (camera.folder / "latest.json").exists()
+    assert camera.client.put(f"{URL}/picture/{shared}", json={"image": image}).status_code == 404
+    shared = camera.client.post(f"{URL}/picture").json()["id"]
+    assert camera.client.delete(f"{URL}/picture/{shared}").status_code == 204
+
+
+def test_without_the_private_folder_nothing_is_kept(camera):
+    camera.folder.chmod(0o755)
+    assert camera.client.get(URL).json()["camera"] is False
+    assert camera.client.post(f"{URL}/recordings", json={**CLIP, "container": "webm"}).json()["code"] == "recording_unavailable"
+    assert camera.client.post(f"{URL}/picture").status_code == 409
+    assert list(camera.folder.iterdir()) == []

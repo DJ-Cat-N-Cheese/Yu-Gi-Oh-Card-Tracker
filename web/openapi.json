@@ -15061,7 +15061,7 @@
           "scan"
         ],
         "summary": "Analyse Photo",
-        "description": "Everything the scanner makes of one picture. Nothing is stored.",
+        "description": "Everything the scanner makes of one picture. Nothing is stored, unless the picture was taken during a `recording`\n(at `browser_ms`, on the clock the recording was started with): then both are kept with it.",
         "operationId": "analyse_photo_api_v1_scan_lab_analyse_post",
         "security": [
           {
@@ -15077,6 +15077,38 @@
               "type": "integer",
               "default": 0,
               "title": "Rotation"
+            }
+          },
+          {
+            "name": "recording",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Recording"
+            }
+          },
+          {
+            "name": "browser_ms",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "number"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Browser Ms"
             }
           }
         ],
@@ -15324,6 +15356,353 @@
             "HTTPBearer": []
           }
         ]
+      }
+    },
+    "/api/v1/scan/lab/recordings": {
+      "post": {
+        "tags": [
+          "scan"
+        ],
+        "summary": "Start Recording",
+        "description": "Record the camera into the private folder of the computer the scanner runs on, one at a time. The video follows in\npieces; a minute without one ends it.",
+        "operationId": "start_recording_api_v1_scan_lab_recordings_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/LabRecordingIn"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/LabRecordingStarted"
+                }
+              }
+            }
+          },
+          "4XX": {
+            "description": "The request was refused",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "5XX": {
+            "description": "The server failed",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ]
+      }
+    },
+    "/api/v1/scan/lab/recordings/{recording}/chunks": {
+      "post": {
+        "tags": [
+          "scan"
+        ],
+        "summary": "Add To Recording",
+        "operationId": "add_to_recording_api_v1_scan_lab_recordings__recording__chunks_post",
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "recording",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Recording"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/LabChunk"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/LabRecordingState"
+                }
+              }
+            }
+          },
+          "4XX": {
+            "description": "The request was refused",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "5XX": {
+            "description": "The server failed",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/scan/lab/recordings/{recording}/end": {
+      "post": {
+        "tags": [
+          "scan"
+        ],
+        "summary": "End Recording",
+        "description": "Can be asked again if the answer was lost.",
+        "operationId": "end_recording_api_v1_scan_lab_recordings__recording__end_post",
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "recording",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Recording"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/LabRecordingEnd"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/LabRecording"
+                }
+              }
+            }
+          },
+          "4XX": {
+            "description": "The request was refused",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "5XX": {
+            "description": "The server failed",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/scan/lab/picture": {
+      "post": {
+        "tags": [
+          "scan"
+        ],
+        "summary": "Share Picture",
+        "description": "Keep the present picture of the camera in the private folder (`latest.json`), for an hour at most.",
+        "operationId": "share_picture_api_v1_scan_lab_picture_post",
+        "responses": {
+          "201": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/LabShared"
+                }
+              }
+            }
+          },
+          "4XX": {
+            "description": "The request was refused",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "5XX": {
+            "description": "The server failed",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ]
+      }
+    },
+    "/api/v1/scan/lab/picture/{shared}": {
+      "put": {
+        "tags": [
+          "scan"
+        ],
+        "summary": "Show Picture",
+        "operationId": "show_picture_api_v1_scan_lab_picture__shared__put",
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "shared",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Shared"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/LabShownPicture"
+              }
+            }
+          }
+        },
+        "responses": {
+          "204": {
+            "description": "Successful Response"
+          },
+          "4XX": {
+            "description": "The request was refused",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "5XX": {
+            "description": "The server failed",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          }
+        }
+      },
+      "delete": {
+        "tags": [
+          "scan"
+        ],
+        "summary": "Stop Sharing Picture",
+        "operationId": "stop_sharing_picture_api_v1_scan_lab_picture__shared__delete",
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "shared",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Shared"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "Successful Response"
+          },
+          "4XX": {
+            "description": "The request was refused",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "5XX": {
+            "description": "The server failed",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          }
+        }
       }
     },
     "/api/v1/sealed/products": {
@@ -30354,6 +30733,143 @@
         "type": "object",
         "title": "LabBenchmarkIn"
       },
+      "LabChunk": {
+        "properties": {
+          "rotation": {
+            "type": "integer",
+            "title": "Rotation",
+            "default": 0
+          },
+          "browser_ms": {
+            "type": "number",
+            "title": "Browser Ms"
+          },
+          "epoch_ms": {
+            "type": "number",
+            "title": "Epoch Ms"
+          },
+          "width": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Width"
+          },
+          "height": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Height"
+          },
+          "source_fps": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Source Fps"
+          },
+          "sequence": {
+            "type": "integer",
+            "minimum": 0.0,
+            "title": "Sequence",
+            "description": "0, 1, 2 and so on. The last one can be sent again"
+          },
+          "data": {
+            "type": "string",
+            "maxLength": 400000,
+            "title": "Data",
+            "description": "base64"
+          },
+          "timecode_ms": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Timecode Ms"
+          },
+          "hidden": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Hidden"
+          },
+          "measured_fps": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Measured Fps"
+          },
+          "frames": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Frames"
+          },
+          "buffered_bytes": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Buffered Bytes"
+          },
+          "gap_ms": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Gap Ms"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "browser_ms",
+          "epoch_ms",
+          "sequence",
+          "data"
+        ],
+        "title": "LabChunk"
+      },
       "LabFailure": {
         "properties": {
           "file": {
@@ -30552,6 +31068,210 @@
         ],
         "title": "LabReading"
       },
+      "LabRecording": {
+        "properties": {
+          "bytes": {
+            "type": "integer",
+            "title": "Bytes"
+          },
+          "attempts": {
+            "type": "integer",
+            "title": "Attempts",
+            "description": "Pictures the scanner was asked about meanwhile"
+          },
+          "id": {
+            "type": "string",
+            "title": "Id",
+            "description": "Its folder in `recordings`"
+          },
+          "complete": {
+            "type": "boolean",
+            "title": "Complete"
+          },
+          "reason": {
+            "type": "string",
+            "title": "Reason"
+          }
+        },
+        "type": "object",
+        "required": [
+          "bytes",
+          "attempts",
+          "id",
+          "complete",
+          "reason"
+        ],
+        "title": "LabRecording"
+      },
+      "LabRecordingEnd": {
+        "properties": {
+          "reason": {
+            "type": "string",
+            "enum": [
+              "stop",
+              "duration",
+              "track_ended",
+              "encoder_error",
+              "backpressure",
+              "disconnected"
+            ],
+            "title": "Reason"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "reason"
+        ],
+        "title": "LabRecordingEnd"
+      },
+      "LabRecordingIn": {
+        "properties": {
+          "rotation": {
+            "type": "integer",
+            "title": "Rotation",
+            "default": 0
+          },
+          "browser_ms": {
+            "type": "number",
+            "title": "Browser Ms"
+          },
+          "epoch_ms": {
+            "type": "number",
+            "title": "Epoch Ms"
+          },
+          "width": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Width"
+          },
+          "height": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Height"
+          },
+          "source_fps": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Source Fps"
+          },
+          "container": {
+            "type": "string",
+            "enum": [
+              "webm",
+              "mp4"
+            ],
+            "title": "Container"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "browser_ms",
+          "epoch_ms",
+          "container"
+        ],
+        "title": "LabRecordingIn"
+      },
+      "LabRecordingStarted": {
+        "properties": {
+          "id": {
+            "type": "string",
+            "title": "Id"
+          },
+          "max_seconds": {
+            "type": "integer",
+            "title": "Max Seconds"
+          },
+          "chunk_bytes": {
+            "type": "integer",
+            "title": "Chunk Bytes",
+            "description": "The most that one piece can hold"
+          }
+        },
+        "type": "object",
+        "required": [
+          "id",
+          "max_seconds",
+          "chunk_bytes"
+        ],
+        "title": "LabRecordingStarted"
+      },
+      "LabRecordingState": {
+        "properties": {
+          "bytes": {
+            "type": "integer",
+            "title": "Bytes"
+          },
+          "attempts": {
+            "type": "integer",
+            "title": "Attempts",
+            "description": "Pictures the scanner was asked about meanwhile"
+          }
+        },
+        "type": "object",
+        "required": [
+          "bytes",
+          "attempts"
+        ],
+        "title": "LabRecordingState"
+      },
+      "LabShared": {
+        "properties": {
+          "id": {
+            "type": "string",
+            "title": "Id"
+          }
+        },
+        "type": "object",
+        "required": [
+          "id"
+        ],
+        "title": "LabShared"
+      },
+      "LabShownPicture": {
+        "properties": {
+          "image": {
+            "anyOf": [
+              {
+                "type": "string",
+                "maxLength": 940000
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Image",
+            "description": "data: URL of a JPEG, at most 1920 x 1080. Null: there is no new one, so the old one is removed"
+          },
+          "rotation": {
+            "type": "integer",
+            "title": "Rotation",
+            "default": 0
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "title": "LabShownPicture"
+      },
       "LabState": {
         "properties": {
           "available": {
@@ -30585,6 +31305,11 @@
             "title": "Labelled",
             "description": "Pictures with the right answer"
           },
+          "camera": {
+            "type": "boolean",
+            "title": "Camera",
+            "description": "Whether the private folder for camera pictures and recordings is there, see docs/CardScanning.md"
+          },
           "benchmark": {
             "anyOf": [
               {
@@ -30601,7 +31326,8 @@
         "required": [
           "available",
           "message",
-          "labelled"
+          "labelled",
+          "camera"
         ],
         "title": "LabState"
       },

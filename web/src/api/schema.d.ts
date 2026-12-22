@@ -2937,7 +2937,8 @@ export interface paths {
         put?: never;
         /**
          * Analyse Photo
-         * @description Everything the scanner makes of one picture. Nothing is stored.
+         * @description Everything the scanner makes of one picture. Nothing is stored, unless the picture was taken during a `recording`
+         *     (at `browser_ms`, on the clock the recording was started with): then both are kept with it.
          */
         post: operations["analyse_photo_api_v1_scan_lab_analyse_post"];
         delete?: never;
@@ -3001,6 +3002,102 @@ export interface paths {
          */
         post: operations["read_references_again_api_v1_scan_lab_index_post"];
         delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/scan/lab/recordings": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Start Recording
+         * @description Record the camera into the private folder of the computer the scanner runs on, one at a time. The video follows in
+         *     pieces; a minute without one ends it.
+         */
+        post: operations["start_recording_api_v1_scan_lab_recordings_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/scan/lab/recordings/{recording}/chunks": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Add To Recording */
+        post: operations["add_to_recording_api_v1_scan_lab_recordings__recording__chunks_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/scan/lab/recordings/{recording}/end": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * End Recording
+         * @description Can be asked again if the answer was lost.
+         */
+        post: operations["end_recording_api_v1_scan_lab_recordings__recording__end_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/scan/lab/picture": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Share Picture
+         * @description Keep the present picture of the camera in the private folder (`latest.json`), for an hour at most.
+         */
+        post: operations["share_picture_api_v1_scan_lab_picture_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/scan/lab/picture/{shared}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        /** Show Picture */
+        put: operations["show_picture_api_v1_scan_lab_picture__shared__put"];
+        post?: never;
+        /** Stop Sharing Picture */
+        delete: operations["stop_sharing_picture_api_v1_scan_lab_picture__shared__delete"];
         options?: never;
         head?: never;
         patch?: never;
@@ -7848,6 +7945,46 @@ export interface components {
              */
             rotation: number;
         };
+        /** LabChunk */
+        LabChunk: {
+            /**
+             * Rotation
+             * @default 0
+             */
+            rotation: number;
+            /** Browser Ms */
+            browser_ms: number;
+            /** Epoch Ms */
+            epoch_ms: number;
+            /** Width */
+            width?: number | null;
+            /** Height */
+            height?: number | null;
+            /** Source Fps */
+            source_fps?: number | null;
+            /**
+             * Sequence
+             * @description 0, 1, 2 and so on. The last one can be sent again
+             */
+            sequence: number;
+            /**
+             * Data
+             * @description base64
+             */
+            data: string;
+            /** Timecode Ms */
+            timecode_ms?: number | null;
+            /** Hidden */
+            hidden?: boolean | null;
+            /** Measured Fps */
+            measured_fps?: number | null;
+            /** Frames */
+            frames?: number | null;
+            /** Buffered Bytes */
+            buffered_bytes?: number | null;
+            /** Gap Ms */
+            gap_ms?: number | null;
+        };
         /** LabFailure */
         LabFailure: {
             /** File */
@@ -7913,6 +8050,96 @@ export interface components {
              */
             options: string[];
         };
+        /** LabRecording */
+        LabRecording: {
+            /** Bytes */
+            bytes: number;
+            /**
+             * Attempts
+             * @description Pictures the scanner was asked about meanwhile
+             */
+            attempts: number;
+            /**
+             * Id
+             * @description Its folder in `recordings`
+             */
+            id: string;
+            /** Complete */
+            complete: boolean;
+            /** Reason */
+            reason: string;
+        };
+        /** LabRecordingEnd */
+        LabRecordingEnd: {
+            /**
+             * Reason
+             * @enum {string}
+             */
+            reason: "stop" | "duration" | "track_ended" | "encoder_error" | "backpressure" | "disconnected";
+        };
+        /** LabRecordingIn */
+        LabRecordingIn: {
+            /**
+             * Rotation
+             * @default 0
+             */
+            rotation: number;
+            /** Browser Ms */
+            browser_ms: number;
+            /** Epoch Ms */
+            epoch_ms: number;
+            /** Width */
+            width?: number | null;
+            /** Height */
+            height?: number | null;
+            /** Source Fps */
+            source_fps?: number | null;
+            /**
+             * Container
+             * @enum {string}
+             */
+            container: "webm" | "mp4";
+        };
+        /** LabRecordingStarted */
+        LabRecordingStarted: {
+            /** Id */
+            id: string;
+            /** Max Seconds */
+            max_seconds: number;
+            /**
+             * Chunk Bytes
+             * @description The most that one piece can hold
+             */
+            chunk_bytes: number;
+        };
+        /** LabRecordingState */
+        LabRecordingState: {
+            /** Bytes */
+            bytes: number;
+            /**
+             * Attempts
+             * @description Pictures the scanner was asked about meanwhile
+             */
+            attempts: number;
+        };
+        /** LabShared */
+        LabShared: {
+            /** Id */
+            id: string;
+        };
+        /** LabShownPicture */
+        LabShownPicture: {
+            /**
+             * Image
+             * @description data: URL of a JPEG, at most 1920 x 1080. Null: there is no new one, so the old one is removed
+             */
+            image?: string | null;
+            /**
+             * Rotation
+             * @default 0
+             */
+            rotation: number;
+        };
         /** LabState */
         LabState: {
             /** Available */
@@ -7935,6 +8162,11 @@ export interface components {
              * @description Pictures with the right answer
              */
             labelled: number;
+            /**
+             * Camera
+             * @description Whether the private folder for camera pictures and recordings is there, see docs/CardScanning.md
+             */
+            camera: boolean;
             /** @description The last one since the start of the app */
             benchmark?: components["schemas"]["LabBenchmark"] | null;
         };
@@ -20531,6 +20763,8 @@ export interface operations {
         parameters: {
             query?: {
                 rotation?: number;
+                recording?: string | null;
+                browser_ms?: number | null;
             };
             header?: never;
             path?: never;
@@ -20681,6 +20915,254 @@ export interface operations {
                 content: {
                     "application/json": components["schemas"]["LabState"];
                 };
+            };
+            /** @description The request was refused */
+            "4XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description The server failed */
+            "5XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
+    start_recording_api_v1_scan_lab_recordings_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["LabRecordingIn"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["LabRecordingStarted"];
+                };
+            };
+            /** @description The request was refused */
+            "4XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description The server failed */
+            "5XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
+    add_to_recording_api_v1_scan_lab_recordings__recording__chunks_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                recording: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["LabChunk"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["LabRecordingState"];
+                };
+            };
+            /** @description The request was refused */
+            "4XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description The server failed */
+            "5XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
+    end_recording_api_v1_scan_lab_recordings__recording__end_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                recording: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["LabRecordingEnd"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["LabRecording"];
+                };
+            };
+            /** @description The request was refused */
+            "4XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description The server failed */
+            "5XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
+    share_picture_api_v1_scan_lab_picture_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["LabShared"];
+                };
+            };
+            /** @description The request was refused */
+            "4XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description The server failed */
+            "5XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
+    show_picture_api_v1_scan_lab_picture__shared__put: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                shared: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["LabShownPicture"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description The request was refused */
+            "4XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description The server failed */
+            "5XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
+    stop_sharing_picture_api_v1_scan_lab_picture__shared__delete: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                shared: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
             };
             /** @description The request was refused */
             "4XX": {

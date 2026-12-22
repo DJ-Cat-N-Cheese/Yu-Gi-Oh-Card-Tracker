@@ -9,3 +9,6 @@
 .lab-facts { display: grid; grid-template-columns: max-content minmax(0, 1fr); gap: 4px var(--s4); margin: 0; }
 .lab-facts dt { color: var(--mute); }
 .lab-facts dd { margin: 0; overflow-wrap: anywhere; }
+.lab-camera { display: grid; grid-template-columns: minmax(0, 1fr); gap: var(--s3); }
+.lab-camera video { display: block; width: 100%; max-height: 60vh; object-fit: contain; border-radius: var(--r2); background: var(--up2); }
+.lab-camera video[hidden] { display: none; }

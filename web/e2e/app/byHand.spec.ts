@@ -1,5 +1,6 @@
-import { expect, type Page, test } from "@playwright/test";
+import { expect, type Page } from "@playwright/test";
 
+import { test } from "../quiet";
 import { change, expectAccessible, expectNoSidewaysScroll, openSignedIn, ownPreferences, signIn } from "./helpers";
 
 declare const Buffer: { from: (text: string) => never }; // no Node types are installed

@@ -21,6 +21,7 @@ import { Page } from "../../ui/Page";
 import { List, Row } from "../../ui/Row";
 import { say } from "../../ui/say";
 import { Segmented } from "../../ui/Segmented";
+import { Camera } from "./Camera";
 
 type Schemas = components["schemas"];
 const ROTATIONS = ["0", "90", "180", "270"] as const;
@@ -52,7 +53,7 @@ export function Component() {
   else {
     content = (
       <div className="lab">
-        <Photo />
+        <Photo canKeep={lab.camera} />
         <div>
           <Benchmark lab={lab} />
           <References lab={lab} />
@@ -65,12 +66,19 @@ export function Component() {
 
 let photos = 0;
 
-function Photo() {
-  const [photo, setPhoto] = useState<{ id: number; file: File }>();
+/** `taken`: during a recording, which then keeps it. */
+interface Photograph {
+  id: number;
+  file: File;
+  taken?: { recording: string; browser_ms: number } | undefined;
+}
+
+function Photo({ canKeep }: { canKeep: boolean }) {
+  const [photo, setPhoto] = useState<Photograph>();
   const [rotation, setRotation] = useState<Rotation>("0");
   const { data, error, refetch, isFetching } = useQuery({
     queryKey: ["content", "lab", photo?.id, rotation], // the same picture is always seen the same way
-    queryFn: ({ signal }) => take(api.POST("/api/v1/scan/lab/analyse", { params: { query: { rotation: Number(rotation) } }, body: formOf(photo!.file), signal })),
+    queryFn: ({ signal }) => take(api.POST("/api/v1/scan/lab/analyse", { params: { query: { rotation: Number(rotation), ...photo!.taken } }, body: formOf(photo!.file), signal })),
     enabled: photo !== undefined,
     staleTime: Infinity,
     gcTime: 0, // pictures are large
@@ -80,6 +88,7 @@ function Photo() {
     <div>
       <section aria-label="Picture">
         <FileDrop label={photo ? "Choose another picture" : "Choose a picture"} hint={photo?.file.name} accept={PICTURE_KINDS} onFiles={([file]) => file && setPhoto({ id: ++photos, file })} />
+        <Camera canKeep={canKeep} rotation={Number(rotation)} onPicture={(file, taken) => setPhoto({ id: ++photos, file, taken })} />
         <Segmented label="Rotation" value={rotation} options={ROTATIONS.map((value) => ({ value, label: `${value}°` }))} onChange={setRotation} />
       </section>
       {isFetching ? <Loading label="Looking at the picture" /> : error ? <Note kind="bad" action={<Button small onClick={() => void refetch()}>Try again</Button>}>{messageOf(error)}</Note> : data && <Analysis found={data} />}
