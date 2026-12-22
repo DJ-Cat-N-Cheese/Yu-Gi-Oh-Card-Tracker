@@ -85,6 +85,26 @@ test("the storage chosen for new copies is deleted on another device: the page s
   await expect(place).toHaveText("No storage");
 });
 
+for (const from of ["the address", "the last choice"]) {
+  test(`the storage chosen for new copies, by ${from}, is renamed on another device: they go there`, async ({ page }) => {
+    const file = await stored(page, `New name ${from}`, [{ name: "Red" }, { name: "Blue" }]);
+    const storage = `/collections/${encodeURIComponent(file)}/storage`;
+    await openSignedIn(page, `/add?q=azure%20wizard%2024${from === "the address" ? "&storage=Blue" : ""}`);
+    const place = main(page).locator(".add-new-place");
+    if (from === "the last choice") {
+      await page.evaluate(() => fetch("/api/v1/preferences", { method: "PATCH", body: JSON.stringify({ new_copies: { storage: "Blue" } }) }));
+      await page.reload();
+    }
+    await expect(place).toHaveText("Blue");
+    await change(page, "PATCH", `${storage}/Blue`, { name: "Green" });
+    await expect(place).toHaveText("Green");
+    await page.locator(".wall:not(.wall--measure) .tile").filter({ hasText: "DS18-EN024" }).getByRole("button", { name: /^Add / }).click();
+    await expect.poll(() => places(page, file)).toEqual(["Azure Wizard 24: Green - x1"]);
+    await expect(page.getByText(/was deleted/)).toHaveCount(0);
+    if (from === "the address") await expect(page).toHaveURL(/storage=Green/);
+  });
+}
+
 test("new copies: language, condition, 1st edition, storage and another collection", async ({ page }) => {
   const file = await stored(page, "New", [{ name: "Blue" }]);
   await openSignedIn(page, "/add?q=azure%20wizard%2024");
