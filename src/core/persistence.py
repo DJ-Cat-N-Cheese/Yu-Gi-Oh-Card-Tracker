@@ -200,6 +200,22 @@ def move_to_new(source: str, target: str) -> None:
         os.remove(source)
 
 
+def _rename_in_place(old: str, new: str) -> None:
+    """Give a file a name that differs only in case or accents. It is in the folder under one of the two all the time:
+    a page that finds neither takes the collection for deleted and opens another one."""
+    os.rename(old, new)
+    if os.path.basename(new) in os.listdir(os.path.dirname(new) or "."):
+        return
+    # A folder of macOS or Windows inside a Linux container: both names are one file, so nothing was done.
+    between = old + _RENAMING
+    os.rename(old, between)
+    try:
+        os.rename(between, new)
+    except OSError:
+        os.rename(between, old)
+        raise
+
+
 def revision_of(content: bytes) -> str:
     """Names the state of a file. Everywhere else it is just text that is equal or not."""
     return hashlib.sha256(content).hexdigest()[:20]
@@ -796,15 +812,12 @@ class PersistenceManager:
                     yaml.safe_dump(data, f)
 
             if same_file and old_filename != new_filename:
-                # Case-only rename on a case-insensitive file system: go via a temp name.
-                tmp_path = old_path + _RENAMING
-                os.replace(old_path, tmp_path)
+                _rename_in_place(old_path, new_path)
                 try:
-                    self._atomic_write_text(new_path, _write, new=True)
+                    self._atomic_write_text(new_path, _write)
                 except Exception:
-                    os.replace(tmp_path, old_path)
+                    _rename_in_place(new_path, old_path)
                     raise
-                os.remove(tmp_path)
             else:
                 self._atomic_write_text(new_path, _write, **({"new": True} if old_filename != new_filename else {}))
                 if old_filename != new_filename:

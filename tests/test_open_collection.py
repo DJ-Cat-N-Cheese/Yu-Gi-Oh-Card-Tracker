@@ -7,6 +7,7 @@ from src.core import persistence as persistence_module
 from src.core.persistence import PersistenceManager
 from src.services import operations as combined
 from src.services import preferences, scanning
+from src.services.ygo_api import ygo_service
 from tests.scan_helpers import Scanner
 from tests.web_helpers import WEB, server  # noqa: F401
 
@@ -221,9 +222,17 @@ def test_what_the_server_keeps_cannot_be_sent(web):
     ("PATCH", "/entries", {"entry": {"card_id": 1, "set_code": "A-1", "rarity": "Common"}, "changes": {"quantity": 0}}),
     ("PATCH", "/entries", {"entry": {"card_id": 1, "set_code": "A-1", "rarity": "Common"}, "changes": {}, "printing": {"set_code": "A-2", "rarity": "Common"}}),
     ("POST", "/batch", {"operations": [{"op": "remove", "quantity": 1, "entry": {"card_id": 1, "set_code": "A-1", "rarity": "Common"}}]}),
+    ("POST", "/batch", {"operations": [{"op": "add", "card_id": 1, "set_code": "A-1", "rarity": "Common", "quantity": 1}]}),
+    ("POST", "/cards", {"card_id": 1, "set_code": "A-1", "rarity": "Common", "quantity": 1}),
+    ("PATCH", "/cards/1", {"card_id": 1, "set_code": "A-1", "rarity": "Common", "quantity": 1}),
+    ("DELETE", "/cards/1", None),
     ("POST", "/storage", {"name": "Box", "type": "Box"}),
 ])
-def test_a_change_for_a_collection_that_is_gone_is_refused(web, method, path, body):
+def test_a_change_for_a_collection_that_is_gone_is_refused(web, monkeypatch, method, path, body):
+    async def loaded(*_):
+        raise AssertionError("the cards were loaded, or fetched, before the answer")
+
+    monkeypatch.setattr(ygo_service, "load_card_database", loaded)
     choose(web, "beta")
     web("DELETE", "/collections/beta.json")
     before = {name: web("GET", f"/collections/{name}.json") for name in ("Alpha", "Gamma")}

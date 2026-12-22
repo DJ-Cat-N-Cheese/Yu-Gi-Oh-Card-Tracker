@@ -109,6 +109,51 @@ def test_locks_nest_and_a_rename_that_only_changes_case_works(store):
     assert store.list_collections() == ["Main.json"] and not module._held
 
 
+def test_a_rename_that_only_changes_case_never_hides_the_collection(store, monkeypatch):
+    """A page that finds neither name in the list opens another collection."""
+    seen = []
+
+    def watched(real):
+        def step(*args, **kwargs):
+            seen.append(store.list_collections())
+            result = real(*args, **kwargs)
+            seen.append(store.list_collections())
+            return result
+        return step
+
+    for name in ("rename", "replace", "link", "remove", "fsync"):
+        monkeypatch.setattr(module.os, name, watched(getattr(os, name)))
+    store.rename_collection("main.json", "MAIN.json", "MAIN")
+    monkeypatch.undo()
+    assert seen and all(files in (["main.json"], ["MAIN.json"]) for files in seen), seen
+    assert store.load_collection("MAIN.json").name == "MAIN" and store.list_collections() == ["MAIN.json"]
+
+
+def test_a_rename_that_only_changes_case_works_where_the_first_try_does_nothing(store, monkeypatch):
+    real, names = os.rename, []
+
+    def rename(old, new):  # Linux on a folder of macOS: both names are one file
+        names.append(os.path.basename(new))
+        if module.same_name(os.path.basename(old)) != module.same_name(os.path.basename(new)):
+            real(old, new)
+
+    monkeypatch.setattr(module.os, "rename", rename)
+    store.rename_collection("main.json", "Main.json", "Main")
+    assert names == ["Main.json", "main.json.renaming", "Main.json"]
+    assert os.listdir(store.data_dir).count("Main.json") == 1 and store.list_collections() == ["Main.json"]
+
+
+def test_a_rename_that_cannot_be_written_leaves_the_old_name_and_content(store, monkeypatch):
+    before = store.collection_revision("main.json")
+
+    def full(*_args, **_kwargs):
+        raise OSError(errno.ENOSPC, "no space")
+    monkeypatch.setattr(store, "_atomic_write_text", full)
+    with pytest.raises(OSError, match="no space"):
+        store.rename_collection("main.json", "Main.json", "Main")
+    assert store.list_collections() == ["main.json"] and store.collection_revision("main.json") == before
+
+
 def _refusing(monkeypatch, number):
     def refuse(_fd, how):
         raise OSError(number, os.strerror(number))
