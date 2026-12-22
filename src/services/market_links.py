@@ -22,9 +22,11 @@ import unicodedata
 from collections import Counter, defaultdict
 from dataclasses import dataclass
 from itertools import combinations
+from types import MappingProxyType
 from typing import Any, Dict, Iterable, List, Mapping, Optional, Sequence, Set, Tuple
 
 from src.core import rarities
+from src.services.catalog_sets import name_key as set_key
 
 # The usual order of Cardmarket's versions (V.1, V.2, ...). Only a starting point, see _set_order.
 ORDER = ("Common", "Short Print", "Rare", "Super Rare", "Ultra Rare", "Secret Rare", "Platinum Secret Rare",
@@ -61,14 +63,15 @@ class Link:
         return self.method != OPEN
 
 
-def sets_of(cards: Iterable[Any]) -> Dict[Tuple[str, str], Dict[str, Dict[str, List[Printing]]]]:
-    """(set name, prefix) -> card -> rarity -> printings."""
+def sets_of(cards: Iterable[Any], source_names: Mapping[Tuple[str, str], str] = MappingProxyType({})) -> Dict[Tuple[str, str], Dict[str, Dict[str, List[Printing]]]]:
+    """(set name, prefix) -> card -> rarity -> printings. ``source_names``: of sets that somebody gave another name."""
     sets: Dict[Tuple[str, str], Dict[str, Dict[str, List[Printing]]]] = defaultdict(lambda: defaultdict(lambda: defaultdict(list)))
     for card in cards:
         for printing in card.card_sets or []:
             known = rarities.find(printing.set_rarity)
             row = (int(card.id), printing.set_code, printing.set_rarity)
-            same = sets[(printing.set_name, printing.set_code.split("-")[0])][name_key(card.name)][
+            prefix = printing.set_code.split("-")[0]
+            same = sets[(source_names.get((prefix, set_key(printing.set_name)), printing.set_name), prefix)][name_key(card.name)][
                 known.name if known else printing.set_rarity]
             if row not in same:
                 same.append(row)

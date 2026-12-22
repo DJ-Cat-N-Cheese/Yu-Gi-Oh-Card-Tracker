@@ -8541,6 +8541,11 @@ export interface components {
              * @description File name of the picture somebody chose for exactly this set, for `/media/own-sets`
              */
             picture?: string | null;
+            /**
+             * Source Name
+             * @description What the sources call it, if somebody gave it another name
+             */
+            source_name?: string | null;
         };
         /** CatalogStatus */
         CatalogStatus: {

@@ -138,7 +138,7 @@ def printing_columns(cards: List[ApiCard], set_list: List[Dict[str, Any]]) -> Di
         entry = known.get(code) or {}
         this = exact.get((code, name)) or {}
         return {"code": code, "name": name, "released": this.get("date") or None, "code_released": entry.get("date") or None,
-                "picture": this.get("picture")}
+                "picture": this.get("picture"), "source_name": this.get("source_name")}
 
     return {"sets": [described(*names) for names in sets.list], "rarities": rarities.list, **columns}
 

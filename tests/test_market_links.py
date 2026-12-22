@@ -3,6 +3,7 @@
 from types import SimpleNamespace
 
 from src.services import market_links as ml
+from src.services.catalog_overlay import source_names
 
 ORDER = ["Super Rare", "Ultra Rare", "Secret Rare"]
 
@@ -23,6 +24,17 @@ def world(cards=12, rarities=ORDER, us=None, europe=None, order=None):
     prices = {(n, f"INV-EN{n:03}", r): us.get(r, 0) for n in range(cards) for r in rarities}
     listed = {100 * n + i: europe.get(r, 0) for n in range(cards) for i, r in enumerate(order)}
     return ml.cardmarket_links(sets, products, found, listed, prices), order
+
+
+def test_a_corrected_set_name_does_not_change_the_products():
+    named = lambda name: [card(n, f"Test Card {chr(65 + n)}", (name, f"INV-EN{n:03}", "Rare")) for n in range(4)]  # noqa: E731
+    rules = [{"op": "edit", "prefix": "OLD", "name": "Invented Set", "data": {"name": "First"}}, {"op": "rename", "old": "OLD", "new": "INV"},
+             {"op": "edit", "prefix": "INV", "name": "First", "data": {"name": "Something Else"}}]
+    sets = ml.sets_of(named("Something Else"), source_names(rules))
+    assert sets == ml.sets_of(named("Invented Set"))
+    products = [{"idExpansion": e, "name": f"Test Card {chr(65 + n)}"} for e in (1, 2) for n in range(4)]
+    sealed = [{"idExpansion": 1, "name": "Invented Set Booster Box"}, {"idExpansion": 2, "name": "Other Booster Box"}]
+    assert ml.match_expansions(products, sealed, sets) == {("Invented Set", "INV"): [1]}
 
 
 def test_one_product_and_one_rarity_is_exact():

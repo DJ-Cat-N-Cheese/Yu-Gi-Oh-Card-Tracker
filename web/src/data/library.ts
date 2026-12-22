@@ -24,6 +24,8 @@ export interface CardSet {
   codeReleased: string | null;
   /** What somebody chose instead of the usual one. */
   picture: string | null;
+  /** What Yugipedia and the others call it; `name` can be corrected. */
+  sourceName: string;
 }
 
 /** Items grouped by a number: those of group `g` are `items[start[g]]` up to before `items[start[g + 1]]`. */
@@ -200,13 +202,14 @@ function catalogPart({ cards, printings, vocabulary }: Pick<Sources, "cards" | "
   const sharedCodes = new Set<string>();
   const seen = new Set<string>();
   for (const { code } of printings.sets) (seen.has(code) ? sharedCodes : seen).add(code);
-  const sets = printings.sets.map(({ code, name, released, code_released, picture }) => ({
+  const sets = printings.sets.map(({ code, name, released, code_released, picture, source_name }) => ({
     id: sharedCodes.has(code) || code === "" ? `${code}:${name}` : code,
     code,
     name,
     released: released ?? null,
     codeReleased: code_released ?? null,
     picture: picture ?? null,
+    sourceName: source_name ?? name,
   }));
 
   const rarities = new RarityTable(vocabulary);
@@ -284,7 +287,7 @@ export function buildLibrary(sources: Sources): Library {
 
   function setFor(code: string): number {
     const found = sets.findIndex((set) => set.code === code);
-    return found >= 0 ? found : sets.push({ id: code, code, name: code || "No set code", released: null, codeReleased: null, picture: null }) - 1;
+    return found >= 0 ? found : sets.push({ id: code, code, name: code || "No set code", released: null, codeReleased: null, picture: null, sourceName: code }) - 1;
   }
 
   /** The printing of a stack: same card, number and rarity; then the same artwork, then the same region. */

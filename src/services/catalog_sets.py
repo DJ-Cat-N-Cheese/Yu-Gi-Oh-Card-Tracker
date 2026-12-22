@@ -133,6 +133,8 @@ def _corrected(entry: Mapping[str, Any], rules: Sequence[Mapping[str, Any]]) -> 
                 rule.get("id") == entry.get("id") if rule.get("id") else name_key(rule["name"]) == name_key(out.get("name"))):
             out["names"] += [name for name in (out.get("name"), rule["name"]) if "name" in rule["data"] and name and name not in out["names"]]
             out.update(rule["data"])
+            if "name" in rule["data"]:
+                out["source_name"] = entry.get("name")
     return out
 
 

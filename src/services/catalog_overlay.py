@@ -906,6 +906,18 @@ def record_set_edit(lang_doc: Dict[str, Any], prefix: str, name: str, set_id: Op
                 printing["set_name"] = data["name"]
 
 
+def source_names(rules: Iterable[Mapping[str, Any]]) -> Dict[Tuple[str, str], str]:
+    """(prefix, ``name_key`` of a corrected set) -> what the sources call it. Matching with other sites goes by that name."""
+    names: Dict[Tuple[str, str], str] = {}
+    for rule in rules:
+        if rule["op"] == "rename":
+            names = {(rule["new"] if prefix == rule["old"] else prefix, key): name for (prefix, key), name in names.items()}
+        elif rule["op"] == "edit" and "name" in rule["data"]:
+            source = names.pop((rule["prefix"], name_key(rule["name"])), rule["name"])
+            names[rule["prefix"], name_key(rule["data"]["name"])] = source
+    return names
+
+
 def _prefix(code: str) -> str:
     return code.split("-", 1)[0]
 

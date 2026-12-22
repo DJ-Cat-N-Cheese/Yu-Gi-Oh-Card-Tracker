@@ -36665,6 +36665,18 @@
             ],
             "title": "Picture",
             "description": "File name of the picture somebody chose for exactly this set, for `/media/own-sets`"
+          },
+          "source_name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Source Name",
+            "description": "What the sources call it, if somebody gave it another name"
           }
         },
         "type": "object",

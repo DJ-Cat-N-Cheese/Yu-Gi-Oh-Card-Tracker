@@ -330,6 +330,7 @@ def test_name_day_and_picture_of_one_set_are_corrected_and_stay_after_an_update(
     assert shown()["Alpha"]["released"] == "2002-03-08"
     path = "/api/v1/db/sets/ALP"
     first = _ok(api.patch(path, json={"set_name": "Alpha", "name": " Alpha  Strike ", "date": "2002-03-09"}))["undo_id"]
+    assert service.source_set_names() == {("ALP", "alpha strike"): "Alpha"} and shown()["Alpha Strike"]["source_name"] == "Alpha"
     assert _names(service, "ALP") == {"Alpha Strike"} and shown()["Alpha Strike"]["released"] == "2002-03-09"
     picture = io.BytesIO()
     Image.new("RGB", (300, 400), "teal").save(picture, "PNG")

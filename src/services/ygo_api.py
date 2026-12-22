@@ -2265,6 +2265,10 @@ class YugiohService:
         if self._set_registry:
             self._rebuild_set_views()
 
+    def source_set_names(self, language: str = "en") -> Dict[Tuple[str, str], str]:
+        """What the sources call the sets that somebody gave another name; see ``catalog_overlay.source_names``."""
+        return catalog_overlay.source_names(self.overlay.load_with_fallback()[0]["languages"].get(language, {}).get("set_rules") or [])
+
     def _rebuild_set_views(self) -> None:
         doc, _ = self.overlay.load_with_fallback()
         rules = {lang: d.get("set_rules") or [] for lang, d in doc["languages"].items()}

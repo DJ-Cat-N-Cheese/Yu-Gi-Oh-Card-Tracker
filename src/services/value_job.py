@@ -76,7 +76,8 @@ class ValueJob:
             progress("values of all cards")
             cards = await self.catalog().load_card_database("en")
             owned = await stoppable(collection_refs, self.totals.persistence())
-            result = await stoppable(self.book.build, cards, signature, owned)
+            names = await io_bound(self.catalog().source_set_names)
+            result = await stoppable(self.book.build, cards, signature, owned, names)
         progress("value of the collections")
         totals = await stoppable(self.totals.record)
         # Last: after a stop anywhere before this, the next start does it all again.

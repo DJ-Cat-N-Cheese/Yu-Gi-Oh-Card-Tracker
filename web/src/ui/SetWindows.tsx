@@ -123,7 +123,7 @@ function PictureForm({ set, onClose }: Props) {
 
 /** Asks Yugipedia at once: that is what the menu says. */
 function Check({ set, onClose }: Props) {
-  const url = `https://yugipedia.com/wiki/${encodeURIComponent(set.name.replaceAll(" ", "_"))}`;
+  const url = `https://yugipedia.com/wiki/${encodeURIComponent(set.sourceName.replaceAll(" ", "_"))}`;
   const { data, error, refetch, isFetching } = useQuery({
     queryKey: ["app", "set-check", set.id, set.name],
     queryFn: ({ signal }) => take(api.POST("/api/v1/db/import/set/preview", { body: { url }, signal })),
