@@ -180,6 +180,7 @@ test("Undo of a rename shows the deck, also if the page had already heard that i
         refused = true;
         return new Response('{"detail":"There is no such deck","code":"not_found"}', { status: 404, headers: { "Content-Type": "application/json" } });
       }
+      if (url.endsWith("/api/v1/undo")) renamed = false; // from here on the old name is there again
       const answer = await real(input, init);
       if (url.includes("/Lantern.ydk/rename")) renamed = true;
       return answer;
@@ -254,7 +255,10 @@ test("without a connection nothing is said to be added, and Try again saves it o
   const sent: string[] = [];
   page.on("request", (request) => request.method() === "PUT" && sent.push(request.url()));
   await expect(card(page, 24)).toBeVisible();
+  // Before the page has asked once itself, it still sends the change, and then rightly says that it may have arrived.
+  const asked = page.waitForEvent("requestfailed", (request) => request.url().endsWith("/api/v1/session"));
   await page.context().setOffline(true);
+  await asked;
   await press(page, 24, "+");
   await expect(page.getByRole("button", { name: "Try again" }).first()).toBeVisible();
   await expect(card(page, 24)).toHaveAccessibleName(/1 copy/);

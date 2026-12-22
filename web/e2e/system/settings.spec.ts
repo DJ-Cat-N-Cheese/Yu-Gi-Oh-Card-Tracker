@@ -41,8 +41,10 @@ test("the language of card texts holds, and a refused choice goes back", async (
   await expect(part(page).getByText(/The disk is full/)).toBeVisible();
   await expect(language).toHaveValue("en");
   await page.unroute("**/api/v1/settings/app");
+  const saved = page.waitForResponse((answer) => answer.url().endsWith("/api/v1/settings/app") && answer.request().method() === "PATCH");
   await language.selectOption("it");
   await expect(part(page).getByText("Italian texts are not here yet.")).toBeVisible();
+  expect((await saved).status()).toBe(200); // the choice is shown before it is saved
   await page.reload();
   await expect(language).toHaveValue("it");
   await language.selectOption("en");

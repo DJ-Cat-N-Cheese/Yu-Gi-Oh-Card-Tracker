@@ -107,7 +107,8 @@ test("before saving: German, another card, not available, a gift and a tip", asy
 
   // The same file again brings nothing back.
   await page.goto(`/import/${await makeImport(page, file, purchase(reference, seller))}`);
-  await expect(page.getByText(`The order ${reference} is already recorded.`).filter({ visible: true }).first()).toBeVisible();
+  await expect(page.getByText("This order is recorded already. It is not added again.")).toBeVisible();
+  await expect(page.getByRole("button", { name: /^Import \d/ })).toHaveCount(0);
 });
 
 test("a saved order: one change of everything, seen before it is saved, and one Undo", async ({ page }) => {
