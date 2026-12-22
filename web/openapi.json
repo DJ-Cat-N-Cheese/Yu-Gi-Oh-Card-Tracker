@@ -15254,6 +15254,14 @@
             "type": "array",
             "title": "Left",
             "description": "What is still in the folder, as paths inside it"
+          },
+          "undo": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Undo",
+            "description": "What `POST /decks/restore` takes to bring the deleted decks and their folders back"
           }
         },
         "type": "object",
@@ -15262,7 +15270,8 @@
           "mode",
           "moved",
           "folder_stays",
-          "left"
+          "left",
+          "undo"
         ],
         "title": "DeckFolderDeleted"
       },

@@ -231,6 +231,7 @@ class DeckFolderDeleted(FolderDeleteResponse):
     folder_stays: bool = Field(..., description="Something else than decks is in it, or a deck could not be moved. "
                                                 "Nothing of that was deleted")
     left: List[str] = Field(..., description="What is still in the folder, as paths inside it")
+    undo: List[str] = Field(..., description="What `POST /decks/restore` takes to bring the deleted decks and their folders back")
 
 
 class DeckRestoreRequest(BaseModel):

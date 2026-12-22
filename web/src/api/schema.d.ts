@@ -3653,6 +3653,11 @@ export interface components {
              * @description What is still in the folder, as paths inside it
              */
             left: string[];
+            /**
+             * Undo
+             * @description What `POST /decks/restore` takes to bring the deleted decks and their folders back
+             */
+            undo: string[];
         };
         /** DeckImportOptions */
         DeckImportOptions: {

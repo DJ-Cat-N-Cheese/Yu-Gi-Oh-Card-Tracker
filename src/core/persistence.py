@@ -698,7 +698,8 @@ class PersistenceManager:
             os.rename(old_dir, new_dir)
 
     def delete_deck_group(self, group: str, mode: str = "move_to_main",
-                          details: Optional[Mapping[str, Mapping[str, Any]]] = None) -> List[Tuple[str, str, str]]:
+                          details: Optional[Mapping[str, Mapping[str, Any]]] = None,
+                          restore_ids: Optional[List[str]] = None) -> List[Tuple[str, str, str]]:
         """Delete a deck group folder.
 
         Modes:
@@ -707,7 +708,8 @@ class PersistenceManager:
           - ``delete_contents``: deletes the decks (an exact copy of each is kept) and the folders.
 
         Other files are never deleted: their folder stays, see :meth:`files_in_deck_group`.
-        ``details`` maps ``folder/name.ydk`` to the tags, notes, ... kept with a deleted deck.
+        ``details`` maps ``folder/name.ydk`` to the tags, notes, ... kept with a deleted deck;
+        ``restore_ids`` receives what :meth:`restore_deck` takes for each.
         """
         clean_group = self.normalize_deck_group(group)
         if clean_group == 'main':
@@ -733,25 +735,25 @@ class PersistenceManager:
             affected += [os.path.join(self.decks_dir, f) for f in os.listdir(self.decks_dir)
                          if f.lower().endswith('.ydk')]
         with locks_for(affected):
-            return self._delete_deck_group_locked(clean_group, mode, group_dir, details or {})
+            return self._delete_deck_group_locked(clean_group, mode, group_dir, details or {},
+                                                  restore_ids if restore_ids is not None else [])
 
     def _delete_deck_group_locked(self, clean_group: str, mode: str, group_dir: str,
-                                  details: Mapping[str, Mapping[str, Any]]) -> List[Tuple[str, str, str]]:
+                                  details: Mapping[str, Mapping[str, Any]],
+                                  restore_ids: List[str]) -> List[Tuple[str, str, str]]:
         """Move or delete the decks one by one, then remove the folders that are empty.
 
         Only decks the app lists are touched. A folder with anything else in it stays.
         """
         moved: List[Tuple[str, str, str]] = []
-        deleted = 0
         taken = {f.lower() for f in os.listdir(self.decks_dir) if f.lower().endswith('.ydk')}
         with audit.batch():
             for old_dir, name, path in self._decks_below(group_dir):
                 deck_id = f"{old_dir}/{name}"
                 try:
                     if mode == "delete_contents":
-                        self._remove_deck_file(old_dir, name, path, details.get(deck_id),
-                                               f"Deleted deck {deck_id} with its folder")
-                        deleted += 1
+                        restore_ids.append(self._remove_deck_file(old_dir, name, path, details.get(deck_id),
+                                                                  f"Deleted deck {deck_id} with its folder"))
                         continue
                     new_name, suffix = name, 2
                     while new_name.lower() in taken:
@@ -774,7 +776,7 @@ class PersistenceManager:
                          after={"folder": clean_group, "other_files": len(left)} if stays else None,
                          summary=(f"Took the decks out of folder {clean_group} ({mode}); it stays, it has other files"
                                   if stays else f"Deleted deck folder {clean_group} ({mode})"),
-                         metadata={"moved": len(moved), "deleted_decks": deleted})
+                         metadata={"moved": len(moved), "deleted_decks": len(restore_ids)})
         return moved
 
     def _decks_below(self, group_dir: str) -> List[Tuple[str, str, str]]:

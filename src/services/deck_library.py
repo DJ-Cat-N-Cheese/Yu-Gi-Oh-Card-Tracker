@@ -683,12 +683,14 @@ class DeckLibraryService:
         self,
         path: str,
         mode: str = "move_to_main",
+        restore_ids: Optional[List[str]] = None,
     ) -> List[Tuple[str, str, str]]:
+        """Delete a folder. ``restore_ids`` receives what :meth:`restore_decks` takes for the deleted decks."""
         with self._lock:
             clean_path = self.persistence.normalize_deck_group(path)
             meta = self._load_metadata()
             moved = self.persistence.delete_deck_group(
-                clean_path, mode=mode, details=_user_facing_metadata(meta)["decks"])
+                clean_path, mode=mode, details=_user_facing_metadata(meta)["decks"], restore_ids=restore_ids)
             prefix = clean_path + "/"
 
             # Remove the styles of the folders that are gone, and the details of the decks that are

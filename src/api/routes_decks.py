@@ -645,10 +645,11 @@ async def delete_deck_folder(
 ) -> DeckFolderDeleted:
     """Delete a folder (admin). Only decks are moved or deleted; with other files in it the folder stays."""
     clean = _folder(path)
-    moved = await _call(common.deck_library().delete_folder, clean, mode)
+    undo: List[str] = []
+    moved = await _call(common.deck_library().delete_folder, clean, mode, undo)
     left = await _io_bound(common.deck_library().files_left, clean)
     return DeckFolderDeleted(
-        deleted=clean, mode=mode, folder_stays=left is not None, left=left or [],
+        deleted=clean, mode=mode, folder_stays=left is not None, left=left or [], undo=undo,
         moved=[{"from": f"{old_folder}/{old_name}", "to": f"main/{new_name}"} for old_folder, old_name, new_name in moved],
     )
 

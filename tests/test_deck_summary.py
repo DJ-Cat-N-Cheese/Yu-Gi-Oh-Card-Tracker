@@ -372,6 +372,9 @@ def test_a_folder_with_other_files_stays_and_says_so(decks, env, mode):
     assert answer["folder_stays"] is True and answer["left"] == ["my scan.jpg"]
     assert sorted(os.listdir(folder)) == [".DS_Store", "my scan.jpg"]
     assert ("Magic.ydk" in env.pm.list_decks("main")) is (mode == "move_to_main")
+    if mode == "delete_contents":
+        assert decks.post("/api/v1/decks/restore", json={"undo": answer["undo"]}).json()["done"] == [
+            {"folder": "Casual", "filename": "Magic.ydk"}]
     os.remove(os.path.join(folder, "my scan.jpg"))
     answer = decks.delete("/api/v1/deck-folders", params={"path": "Casual", "mode": mode}).json()
     assert answer["folder_stays"] is False and answer["left"] == [] and not os.path.exists(folder)
