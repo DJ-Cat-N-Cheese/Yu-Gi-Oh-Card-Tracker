@@ -15,6 +15,9 @@
   --goodt:rgba(127,207,151,.13); --badt:rgba(242,149,140,.13); --warnt:rgba(233,192,111,.13);
   /* card kinds, always labelled, always in this order */
   --mon:#cc7a3e; --spe:#1a9478; --ext:#5e86dc; --tra:#db6ba3;
+  /* marks of copies: always letters on them, the best condition in the coolest colour */
+  --mark:#f1eef6; --mark-mt:#a9e6d8; --mark-nm:#8fd6a6; --mark-ex:#c5d978; --mark-gd:#ecc668; --mark-lp:#eda063; --mark-pl:#ef9088;
+  --mark-line:rgba(255,255,255,.22); --mark-ring:rgba(14,11,20,.85);
   --shade:rgba(8,6,12,.68); --on-ink:#16131d;
   /* type */
   --font:ui-sans-serif,system-ui,-apple-system,"Segoe UI",Roboto,sans-serif; --mono:ui-monospace,Menlo,Consolas,monospace;

@@ -136,6 +136,14 @@ describe("the price of a card", () => {
     expect(prices[2]).not.toHaveProperty("from");
   });
 
+  test("counts the owned printings that have one", () => {
+    const some = testLibrary(cards, [own(1, "OLD-1", "Rare"), own(3, "OLD-4", "Rare"), own(3, "NEW-3", "Common")]);
+    const { names, prices } = ask(some, { owned: "owned" });
+    expect(names).toEqual(["Owned", "Unpriced"]);
+    expect(prices).toMatchObject([{ amount: 200 }, { amount: 7 }]);
+    for (const price of prices) expect(price).not.toHaveProperty("from");
+  });
+
   test("is sorted and filtered by the same number", () => {
     expect(ask(library, { sort: sortBy("price") }).names).toEqual(["Owned", "Missing", "Unpriced"]);
     expect(ask(library, { price: { max: 5 } }).names).toEqual(["Missing"]);

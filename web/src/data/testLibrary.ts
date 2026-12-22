@@ -90,6 +90,7 @@ export const VOCABULARY: Schemas["Vocabulary"] = {
     { id: "Continuous", label: "Continuous" },
     { id: "Counter", label: "Counter" },
   ],
+  limited_editions: ["^LC\\d{2}-", "-(?:EN|DE)SE\\d+$"],
   regions: cases.regions,
 };
 

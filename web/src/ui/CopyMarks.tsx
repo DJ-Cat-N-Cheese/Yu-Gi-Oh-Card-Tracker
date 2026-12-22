@@ -1,31 +1,97 @@
-import type { CopyTraits } from "../data/library";
+import "./CopyMarks.css";
 
-interface Mark {
-  /** What is shown. */
-  sign: string;
-  /** What it is called in full, on hover and when read out. */
-  name: string;
+import { BEST_KNOWN, type CopySummary, editionOf } from "../data/copies";
+import type { CopyTraits, Vocabulary } from "../data/library";
+import { Flag } from "./Flag";
+import { Icon } from "./Icon";
+
+/*
+ * The only place that decides how language, condition, edition and storage of a copy look. Every mark has its word:
+ * read out always, and as a bubble under the mouse, on keyboard focus and while a finger is held on it.
+ */
+
+const look = (kind: string): string => `mark mark--${kind.toLowerCase().replaceAll(" ", "-")}`;
+
+function LanguageMark({ language: { id, label } }: { language: CopyTraits["language"] }) {
+  return <span data-tip={label}><Flag language={id} /><span className="sr">{label}</span></span>;
 }
 
-/** The only place that decides how language, condition, edition and storage of a copy look. */
-function marksOf({ language, condition, firstEdition, storage, position }: CopyTraits, unusualOnly: boolean): Mark[] {
-  const marks: (Mark | false | undefined)[] = [
-    (!unusualOnly || language.id !== "EN") && { sign: language.label, name: language.label },
-    (!unusualOnly || condition.id !== "Near Mint") && { sign: condition.short, name: condition.label },
-    firstEdition && { sign: "1st", name: "1st edition" },
-    storage !== undefined && !unusualOnly && { sign: storage ?? "No storage", name: storage ?? "No storage" },
-    !!position && !unusualOnly && { sign: position, name: position },
-  ];
-  return marks.filter((mark) => !!mark);
+function ConditionMark({ condition: { id, label, short } }: { condition: CopyTraits["condition"] }) {
+  return <span data-tip={label}><span className={look(id)} aria-hidden="true">{short}</span><span className="sr">{label}</span></span>;
 }
 
-/** What makes these copies different from others. `unusualOnly`: only what is not English, near mint and unlimited. */
-export function CopyMarks({ traits, unusualOnly = false }: { traits: CopyTraits; unusualOnly?: boolean }) {
-  const marks = marksOf(traits, unusualOnly);
-  return marks.map(({ sign, name }, index) => (
-    <span key={name} data-tip={sign === name ? undefined : name}>
-      {index > 0 && " · "}
-      {sign === name ? sign : <><span aria-hidden="true">{sign}</span><span className="sr">{name}</span></>}
+function EditionMark({ traits }: { traits: CopyTraits }) {
+  const edition = editionOf(traits);
+  return edition && <span data-tip={edition.name}><span className={look("edition")} aria-hidden="true">{edition.sign}</span><span className="sr">{edition.name}</span></span>;
+}
+
+/** Language, condition and edition of equal copies, for a row. Near mint is only said with `always`: the owner's choice. */
+export function CopyMarks({ traits, always = false }: { traits: CopyTraits; always?: boolean }) {
+  return (
+    <span className="marks">
+      <LanguageMark language={traits.language} />
+      {(always || traits.condition.id !== BEST_KNOWN) && <ConditionMark condition={traits.condition} />}
+      <EditionMark traits={traits} />
     </span>
-  ));
+  );
+}
+
+/** Where copies are kept. */
+export function StoragePlace({ traits: { storage, position } }: { traits: CopyTraits }) {
+  return (
+    <span className="place-of">
+      <Icon name="storage" />
+      <span className="sr">Storage: </span>
+      <span>{storage ? <b>{storage}</b> : "No storage"}{position && ` ${position}`}</span>
+    </span>
+  );
+}
+
+const MOST_FLAGS = 2;
+const MOST_MARKS = 2;
+
+/** The languages of the copies behind a tile: two flags, then a number. The words are in the tile's own bubble. */
+export function LanguageFlags({ languages }: { languages: CopySummary["languages"] }) {
+  const more = languages.length - MOST_FLAGS;
+  return (
+    <span className="marks">
+      {languages.slice(0, MOST_FLAGS).map(({ id }) => <Flag key={id} language={id} />)}
+      {more > 0 && <span aria-hidden="true">+{more}</span>}
+      <span className="sr">{languages.map(({ label }) => label).join(", ")}</span>
+    </span>
+  );
+}
+
+/** On the picture: what is unusual about the copies. A number behind it if only some of them are. */
+export function SharedMarks({ marks }: { marks: CopySummary["marks"] }) {
+  if (marks.length === 0) return null;
+  const more = marks.length - MOST_MARKS;
+  return (
+    <span className="marks">
+      {marks.slice(0, MOST_MARKS).map(({ kind, sign, copies, all, name }) => (
+        <span key={name} className={look(kind)} aria-hidden="true">{sign}{!all && <i>{copies}</i>}</span>
+      ))}
+      {more > 0 && <span className={look("edition")} aria-hidden="true">+{more}</span>}
+      <span className="sr">{marks.map(({ copies, all, name }) => (all ? name : `${copies} of them ${name}`)).join(", ")}</span>
+    </span>
+  );
+}
+
+/** What the marks mean: every language, every condition, both editions. */
+export function MarkLegend({ vocabulary: { languages, conditions } }: { vocabulary: Vocabulary }) {
+  return (
+    <>
+      <h3>Languages</h3>
+      <ul className="legend">{languages.map(({ id, label }) => <li key={id}><Flag language={id} /> {label}</li>)}</ul>
+      <h3>Conditions</h3>
+      <ul className="legend">{conditions.map(({ id, label, short }) => <li key={id}><span className={look(id)}>{short}</span> {label}</li>)}</ul>
+      <p className="small">A card without a condition mark is Near Mint. GD with a 1 behind it: one of several copies is Good.</p>
+      <h3>Edition</h3>
+      <ul className="legend">
+        <li><span className={look("edition")}>1st</span> 1st edition</li>
+        <li><span className={look("edition")}>LE</span> Limited Edition</li>
+      </ul>
+      <p className="small">A card without an edition mark is unlimited.</p>
+    </>
+  );
 }

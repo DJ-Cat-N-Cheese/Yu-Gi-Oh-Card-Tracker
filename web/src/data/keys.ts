@@ -4,7 +4,8 @@
  */
 export type QueryArea = "app" | "collections" | "decks" | "purchases" | "sealed" | "scan" | "review" | "imports" | "jobs" | "keys" | "settings" | "updates" | "images" | "preferences";
 
-type KeyStart = QueryArea | "history" | "session";
+/** `content`: loaded under its version, so it never changes. */
+type KeyStart = QueryArea | "history" | "session" | "content";
 
 declare module "@tanstack/react-query" {
   interface Register {

@@ -6,14 +6,18 @@ write key and an ``agent:<name>`` source). Kept in its own router module.
 
 from __future__ import annotations
 
+from datetime import date
 from typing import Any, Dict, List, Literal, Optional
 
 from fastapi import HTTPException, Query, status
 from pydantic import BaseModel, Field
 
 from src.api.common import make_router
+from src.api.models_prices import LatestPrice, PriceChart, StoredPriceSeries
 from src.services.async_utils import io_bound
+from src.services.price_chart import price_chart, printing_variant
 from src.services.pricing_service import pricing_service
+from src.services.ygo_api import ygo_service
 
 router = make_router("prices")
 
@@ -80,7 +84,7 @@ async def add_price_points(batch: PriceBatchIn) -> PriceWriteResult:
     return await _write(batch.points)
 
 
-@router.get("/prices/history")
+@router.get("/prices/history", response_model=List[StoredPriceSeries], response_model_exclude_unset=True)
 async def price_history(
     card_id: Optional[str] = None, variant_id: Optional[str] = None, set_code: Optional[str] = None,
     product: Optional[str] = None, kind: Optional[str] = None, source: Optional[str] = None,
@@ -94,7 +98,26 @@ async def price_history(
     return await io_bound(pricing_service.history.query, limit=limit, **args)
 
 
-@router.get("/prices/latest")
+@router.get("/prices/chart", response_model=PriceChart)
+async def get_price_chart(
+    card_id: int, set_code: str = Query(..., max_length=40), rarity: str = Query(..., max_length=80),
+    image_id: Optional[int] = Query(None, description="Tells apart printings that differ only in the artwork"),
+    start: Optional[date] = Query(None, alias="from"), end: Optional[date] = Query(None, alias="to"),
+    max_points: int = Query(400, ge=2, le=400),
+) -> Dict[str, Any]:
+    """The prices of one printing over time, one value a day, and what was paid. Empty if nothing is known.
+
+    The newest euro price is the one every list shows. A price that is only known for the card, not for this
+    printing, has low confidence.
+    """
+    cards = await ygo_service.load_card_database("en")
+    card = next((one for one in cards if one.id == card_id), None)
+    variant_id = printing_variant(card, card_id, set_code, rarity, image_id)
+    return await io_bound(price_chart, pricing_service.history, card_id, variant_id,
+                          start and start.isoformat(), end and end.isoformat(), max_points)
+
+
+@router.get("/prices/latest", response_model=List[LatestPrice], response_model_exclude_unset=True)
 async def latest_prices(
     card_id: Optional[str] = None, variant_id: Optional[str] = None, set_code: Optional[str] = None,
     product: Optional[str] = None, kind: Optional[str] = None, source: Optional[str] = None,

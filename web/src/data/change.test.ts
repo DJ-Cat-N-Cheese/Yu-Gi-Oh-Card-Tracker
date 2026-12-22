@@ -2,7 +2,7 @@ import { QueryClient } from "@tanstack/react-query";
 import { expect, test } from "vitest";
 
 import { collectionKey } from "./catalog";
-import { refresh } from "./change";
+import { refresh } from "./refresh";
 
 test("a change to the collections makes the open one load again", async () => {
   const client = new QueryClient();

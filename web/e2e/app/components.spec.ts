@@ -33,6 +33,40 @@ test("a long price has room in a tile at every width (N-06), and only the mark i
   await expect(page.locator(".wall").first()).not.toContainText("source lists");
 });
 
+test("a card with several prices says that this is the lowest", async ({ page }) => {
+  await open(page, "cards");
+  await expect(page.locator(".tile", { hasText: "Azure Dragon" }).locator(".price")).toContainText("from");
+  await expect(page.locator(".tile", { hasText: "Magicians' Souls" }).locator(".price")).not.toContainText("from");
+});
+
+test("marks say what is unusual, and in words on keyboard focus and while a finger is held", async ({ page, browserName }, { project }) => {
+  await open(page, "cards");
+  const tile = page.locator(".tile", { hasText: "Magicians' Souls" }).first();
+  await expect(tile.locator(".art .mark")).toHaveText(["GD1", "1st"]); // one of them is Good, all are 1st edition
+  await expect(tile.locator(".flag")).toHaveCount(2);
+  await expect(tile).toContainText("English, German, Japanese");
+  const words = page.locator(".tip");
+  await tile.getByRole("link").focus();
+  await expect(async () => {
+    // The part with the bubbles comes a moment after the page.
+    await page.keyboard.press("Shift+Tab");
+    await page.keyboard.press("Tab");
+    await expect(words).toContainText("German, Near Mint, 1st edition", { timeout: 500 });
+  }).toPass();
+  await page.keyboard.press("Escape");
+  await expect(words).toHaveCount(0);
+  if (browserName !== "chromium" || !project.use.hasTouch) return;
+  const box = (await tile.boundingBox())!;
+  const point = { x: box.x + 30, y: box.y + 40 };
+  const session = await page.context().newCDPSession(page);
+  await session.send("Input.dispatchTouchEvent", { type: "touchStart", touchPoints: [point] });
+  await expect(words).toContainText("German, Near Mint, 1st edition");
+  await session.send("Input.dispatchTouchEvent", { type: "touchEnd", touchPoints: [] });
+  await page.waitForTimeout(300);
+  await expect(words).toBeVisible();
+  await expect(page).toHaveURL(/components/); // the held link was not opened
+});
+
 test("a tile shows its number from two copies on, and says one", async ({ page }) => {
   await open(page, "cards");
   await expect(page.locator(".tile", { hasText: "Azure Dragon" }).locator(".count")).toHaveText("33 copies");

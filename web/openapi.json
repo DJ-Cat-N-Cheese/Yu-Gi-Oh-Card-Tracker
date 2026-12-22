@@ -6816,6 +6816,91 @@
         }
       }
     },
+    "/api/v1/live/poll": {
+      "get": {
+        "tags": [
+          "live"
+        ],
+        "summary": "Poll Live",
+        "description": "The same events as the WebSocket. Answers as soon as there is one, or empty after 25 seconds.",
+        "operationId": "poll_live_api_v1_live_poll_get",
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "after",
+            "in": "query",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "minimum": 0,
+              "description": "The `seq` of the last answer, or of `GET /session`",
+              "title": "After"
+            },
+            "description": "The `seq` of the last answer, or of `GET /session`"
+          },
+          {
+            "name": "server_id",
+            "in": "query",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "maxLength": 64,
+              "title": "Server Id"
+            }
+          },
+          {
+            "name": "topics",
+            "in": "query",
+            "required": true,
+            "schema": {
+              "type": "array",
+              "items": {
+                "type": "string"
+              },
+              "minItems": 1,
+              "maxItems": 20,
+              "title": "Topics"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/LiveNews"
+                }
+              }
+            }
+          },
+          "4XX": {
+            "description": "The request was refused",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "5XX": {
+            "description": "The server failed",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/v1/card-pictures": {
       "get": {
         "tags": [
@@ -8042,10 +8127,151 @@
                 "schema": {
                   "type": "array",
                   "items": {
-                    "type": "object",
-                    "additionalProperties": true
+                    "$ref": "#/components/schemas/StoredPriceSeries"
                   },
                   "title": "Response Price History Api V1 Prices History Get"
+                }
+              }
+            }
+          },
+          "4XX": {
+            "description": "The request was refused",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "5XX": {
+            "description": "The server failed",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/prices/chart": {
+      "get": {
+        "tags": [
+          "prices"
+        ],
+        "summary": "Get Price Chart",
+        "description": "The prices of one printing over time, one value a day, and what was paid. Empty if nothing is known.\n\nThe newest euro price is the one every list shows. A price that is only known for the card, not for this\nprinting, has low confidence.",
+        "operationId": "get_price_chart_api_v1_prices_chart_get",
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "card_id",
+            "in": "query",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "title": "Card Id"
+            }
+          },
+          {
+            "name": "set_code",
+            "in": "query",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "maxLength": 40,
+              "title": "Set Code"
+            }
+          },
+          {
+            "name": "rarity",
+            "in": "query",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "maxLength": 80,
+              "title": "Rarity"
+            }
+          },
+          {
+            "name": "image_id",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "integer"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Tells apart printings that differ only in the artwork",
+              "title": "Image Id"
+            },
+            "description": "Tells apart printings that differ only in the artwork"
+          },
+          {
+            "name": "from",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string",
+                  "format": "date"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "From"
+            }
+          },
+          {
+            "name": "to",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string",
+                  "format": "date"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "To"
+            }
+          },
+          {
+            "name": "max_points",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "maximum": 400,
+              "minimum": 2,
+              "default": 400,
+              "title": "Max Points"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PriceChart"
                 }
               }
             }
@@ -8224,8 +8450,7 @@
                 "schema": {
                   "type": "array",
                   "items": {
-                    "type": "object",
-                    "additionalProperties": true
+                    "$ref": "#/components/schemas/LatestPrice"
                   },
                   "title": "Response Latest Prices Api V1 Prices Latest Get"
                 }
@@ -13624,6 +13849,229 @@
         ],
         "title": "CatalogVersion"
       },
+      "ChartEvent": {
+        "properties": {
+          "date": {
+            "type": "string",
+            "title": "Date"
+          },
+          "type": {
+            "type": "string",
+            "enum": [
+              "purchase",
+              "sale",
+              "opening"
+            ],
+            "title": "Type"
+          },
+          "quantity": {
+            "type": "integer",
+            "title": "Quantity"
+          },
+          "amount": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Amount",
+            "description": "For one piece"
+          },
+          "currency": {
+            "type": "string",
+            "title": "Currency"
+          },
+          "reference": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Reference"
+          }
+        },
+        "type": "object",
+        "required": [
+          "date",
+          "type",
+          "quantity",
+          "amount",
+          "currency"
+        ],
+        "title": "ChartEvent"
+      },
+      "ChartPoint": {
+        "properties": {
+          "date": {
+            "type": "string",
+            "title": "Date",
+            "description": "YYYY-MM-DD"
+          },
+          "value": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Value",
+            "description": "Price for one piece"
+          },
+          "low": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Low",
+            "description": "Between `low` and `high` where the value is uncertain"
+          },
+          "high": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "High"
+          },
+          "confidence": {
+            "type": "string",
+            "enum": [
+              "high",
+              "medium",
+              "low",
+              "none"
+            ],
+            "title": "Confidence"
+          },
+          "raw": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Raw",
+            "description": "What the source itself said, where `value` is a corrected one"
+          },
+          "rate": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Rate",
+            "description": "Exchange rate of the day, for a converted price"
+          },
+          "from_date": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "From Date",
+            "description": "First day an average covers; `date` is the last"
+          }
+        },
+        "type": "object",
+        "required": [
+          "date",
+          "value",
+          "low",
+          "confidence"
+        ],
+        "title": "ChartPoint"
+      },
+      "ChartSeries": {
+        "properties": {
+          "id": {
+            "type": "string",
+            "title": "Id"
+          },
+          "item_ref": {
+            "type": "string",
+            "title": "Item Ref"
+          },
+          "source": {
+            "type": "string",
+            "title": "Source"
+          },
+          "currency": {
+            "type": "string",
+            "title": "Currency"
+          },
+          "kind": {
+            "type": "string",
+            "enum": [
+              "combined",
+              "trend",
+              "average",
+              "archived",
+              "converted"
+            ],
+            "title": "Kind"
+          },
+          "starts_on": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Starts On",
+            "description": "First day with a price, also if it is before the asked time"
+          },
+          "link_confirmed": {
+            "type": "boolean",
+            "title": "Link Confirmed",
+            "description": "False: it is not sure which version the source means"
+          },
+          "points": {
+            "items": {
+              "$ref": "#/components/schemas/ChartPoint"
+            },
+            "type": "array",
+            "title": "Points",
+            "description": "Oldest first"
+          }
+        },
+        "type": "object",
+        "required": [
+          "id",
+          "item_ref",
+          "source",
+          "currency",
+          "kind",
+          "starts_on",
+          "link_confirmed",
+          "points"
+        ],
+        "title": "ChartSeries"
+      },
       "CollectedPrices": {
         "properties": {
           "source": {
@@ -16113,6 +16561,158 @@
         ],
         "title": "ImportUrlRequest"
       },
+      "LatestPrice": {
+        "properties": {
+          "key": {
+            "type": "string",
+            "title": "Key"
+          },
+          "subject": {
+            "$ref": "#/components/schemas/PriceSubjectOut"
+          },
+          "source": {
+            "type": "string",
+            "title": "Source"
+          },
+          "currency": {
+            "type": "string",
+            "title": "Currency"
+          },
+          "price_type": {
+            "type": "string",
+            "title": "Price Type",
+            "description": "low, trend, avg, market, sold, offer, purchase ..."
+          },
+          "condition": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Condition"
+          },
+          "language": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Language"
+          },
+          "first_edition": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "First Edition"
+          },
+          "point": {
+            "$ref": "#/components/schemas/PricePoint"
+          }
+        },
+        "type": "object",
+        "required": [
+          "key",
+          "subject",
+          "source",
+          "currency",
+          "price_type",
+          "point"
+        ],
+        "title": "LatestPrice"
+      },
+      "LiveEvent": {
+        "properties": {
+          "seq": {
+            "type": "integer",
+            "title": "Seq"
+          },
+          "topic": {
+            "type": "string",
+            "title": "Topic",
+            "description": "`collection:<file>`, `changes`, `jobs`, `scan` or `openings`"
+          },
+          "type": {
+            "type": "string",
+            "title": "Type"
+          },
+          "data": {
+            "title": "Data",
+            "description": "Depends on the topic; see docs/API.md"
+          }
+        },
+        "type": "object",
+        "required": [
+          "seq",
+          "topic",
+          "type",
+          "data"
+        ],
+        "title": "LiveEvent"
+      },
+      "LiveNews": {
+        "properties": {
+          "server_id": {
+            "type": "string",
+            "title": "Server Id",
+            "description": "New with every start of the server; then the numbers begin again"
+          },
+          "seq": {
+            "type": "integer",
+            "title": "Seq"
+          },
+          "resync": {
+            "type": "boolean",
+            "title": "Resync",
+            "description": "True: events are missing. Load again what you show, then go on from `seq`"
+          },
+          "events": {
+            "items": {
+              "$ref": "#/components/schemas/LiveEvent"
+            },
+            "type": "array",
+            "title": "Events"
+          }
+        },
+        "type": "object",
+        "required": [
+          "server_id",
+          "seq",
+          "resync",
+          "events"
+        ],
+        "title": "LiveNews"
+      },
+      "LivePosition": {
+        "properties": {
+          "server_id": {
+            "type": "string",
+            "title": "Server Id",
+            "description": "New with every start of the server; then the numbers begin again"
+          },
+          "seq": {
+            "type": "integer",
+            "title": "Seq"
+          }
+        },
+        "type": "object",
+        "required": [
+          "server_id",
+          "seq"
+        ],
+        "title": "LivePosition",
+        "description": "Where the live channel stands. Whoever loads data after this and reads on from here misses nothing."
+      },
       "Manifest": {
         "properties": {
           "server_id": {
@@ -16410,6 +17010,40 @@
         ],
         "title": "PriceBatchIn"
       },
+      "PriceChart": {
+        "properties": {
+          "series": {
+            "items": {
+              "$ref": "#/components/schemas/ChartSeries"
+            },
+            "type": "array",
+            "title": "Series"
+          },
+          "events": {
+            "items": {
+              "$ref": "#/components/schemas/ChartEvent"
+            },
+            "type": "array",
+            "title": "Events"
+          },
+          "revision": {
+            "type": "string",
+            "title": "Revision"
+          },
+          "rule_version": {
+            "type": "string",
+            "title": "Rule Version"
+          }
+        },
+        "type": "object",
+        "required": [
+          "series",
+          "events",
+          "revision",
+          "rule_version"
+        ],
+        "title": "PriceChart"
+      },
       "PriceCollectionStatus": {
         "properties": {
           "collected": {
@@ -16437,6 +17071,63 @@
           "rate"
         ],
         "title": "PriceCollectionStatus"
+      },
+      "PricePoint": {
+        "properties": {
+          "t": {
+            "type": "string",
+            "title": "T",
+            "description": "Day, or day and time, when the price was seen"
+          },
+          "p": {
+            "type": "number",
+            "title": "P",
+            "description": "Price for one piece"
+          },
+          "url": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Url"
+          },
+          "x": {
+            "anyOf": [
+              {
+                "additionalProperties": true,
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "X",
+            "description": "What the source adds, e.g. the seller of an offer"
+          },
+          "flag": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Flag",
+            "description": "`outlier`: far from its neighbours"
+          }
+        },
+        "additionalProperties": true,
+        "type": "object",
+        "required": [
+          "t",
+          "p"
+        ],
+        "title": "PricePoint"
       },
       "PricePointIn": {
         "properties": {
@@ -16612,6 +17303,75 @@
           "kind"
         ],
         "title": "PriceSubject"
+      },
+      "PriceSubjectOut": {
+        "properties": {
+          "kind": {
+            "type": "string",
+            "title": "Kind",
+            "description": "variant, card, set or product"
+          },
+          "card_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Card Id"
+          },
+          "variant_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Variant Id"
+          },
+          "set_code": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Set Code"
+          },
+          "product": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Product"
+          },
+          "name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Name"
+          }
+        },
+        "type": "object",
+        "required": [
+          "kind"
+        ],
+        "title": "PriceSubjectOut"
       },
       "PriceVersion": {
         "properties": {
@@ -17767,6 +18527,17 @@
             "title": "Default Password",
             "description": "The password is still the one of a new installation",
             "default": false
+          },
+          "live": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/LivePosition"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Where to read on in the live channel"
           }
         },
         "type": "object",
@@ -18355,6 +19126,81 @@
           "name"
         ],
         "title": "StorageWithCount"
+      },
+      "StoredPriceSeries": {
+        "properties": {
+          "key": {
+            "type": "string",
+            "title": "Key"
+          },
+          "subject": {
+            "$ref": "#/components/schemas/PriceSubjectOut"
+          },
+          "source": {
+            "type": "string",
+            "title": "Source"
+          },
+          "currency": {
+            "type": "string",
+            "title": "Currency"
+          },
+          "price_type": {
+            "type": "string",
+            "title": "Price Type",
+            "description": "low, trend, avg, market, sold, offer, purchase ..."
+          },
+          "condition": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Condition"
+          },
+          "language": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Language"
+          },
+          "first_edition": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "First Edition"
+          },
+          "points": {
+            "items": {
+              "$ref": "#/components/schemas/PricePoint"
+            },
+            "type": "array",
+            "title": "Points",
+            "description": "Oldest first"
+          }
+        },
+        "type": "object",
+        "required": [
+          "key",
+          "subject",
+          "source",
+          "currency",
+          "price_type",
+          "points"
+        ],
+        "title": "StoredPriceSeries"
       },
       "Term": {
         "properties": {
@@ -19015,6 +19861,14 @@
             "type": "array",
             "title": "Spell Trap Types"
           },
+          "limited_editions": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Limited Editions",
+            "description": "Patterns of set codes that were only printed as Limited Edition, for the code in capital letters"
+          },
           "regions": {
             "additionalProperties": {
               "type": "string"
@@ -19034,6 +19888,7 @@
           "monster_categories",
           "attributes",
           "spell_trap_types",
+          "limited_editions",
           "regions"
         ],
         "title": "Vocabulary"

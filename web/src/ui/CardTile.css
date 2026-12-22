@@ -21,7 +21,7 @@
 }
 .tile .meta { display: flex; flex-wrap: wrap; align-items: center; gap: 3px 7px; margin-top: 5px; }
 .tile .price { margin-left: auto; font-size: var(--t-small); }
-.tile .code { margin-top: 3px; color: var(--mute); font-size: var(--t-tiny); overflow-wrap: anywhere; }
+.tile .code { display: flex; flex-wrap: wrap; align-items: center; gap: 3px 6px; margin-top: 5px; color: var(--mute); font-size: var(--t-tiny); overflow-wrap: anywhere; }
 .tile .check { position: absolute; left: 8px; top: 8px; z-index: 1; min-height: 0; }
 .tile .check i { background: var(--shade); border-color: var(--ink); }
 .tile .check input:checked + i { background: var(--act); border-color: var(--act); }
@@ -29,3 +29,5 @@
   position: absolute; right: -6px; top: -7px; z-index: 1; display: grid; place-items: center; min-width: 25px; height: 25px; padding: 0 7px;
   border-radius: 13px; background: var(--ink); color: var(--on-ink); font-size: var(--t-ui); font-weight: 700; box-shadow: 0 0 0 3px var(--bg);
 }
+.art .marks { position: absolute; left: 5px; bottom: 5px; gap: 4px; }
+.art .mark { box-shadow: 0 0 0 1.5px var(--mark-ring); }

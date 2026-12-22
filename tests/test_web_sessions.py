@@ -115,11 +115,12 @@ def test_device_label(agent, label):
 
 def test_sign_in_sets_a_strict_cookie_and_opens_the_api(server):
     client = server.browser(signed_in=False)
-    assert client.get(SESSION).json() == {"signed_in": False, "username": None, "default_password": False}
+    assert client.get(SESSION).json() == {"signed_in": False, "username": None, "default_password": False, "live": None}
     assert client.get(DATA).status_code == 401
 
     response = client.post(SESSION, json=ACCOUNT, headers=WEB)
-    assert response.json() == {"signed_in": True, "username": "admin", "default_password": True}
+    assert response.json() == {"signed_in": True, "username": "admin", "default_password": True, "live": response.json()["live"]}
+    assert set(response.json()["live"]) == {"server_id", "seq"}
     cookie = response.headers["set-cookie"]
     assert cookie.startswith(f"{COOKIE_NAME}=") and "HttpOnly" in cookie and "samesite=strict" in cookie.lower()
     assert "Path=/" in cookie and f"Max-Age={90 * 24 * 3600}" in cookie
@@ -271,7 +272,8 @@ def test_changing_the_password_signs_out_every_other_device(server):
     old = here.cookies[COOKIE_NAME]
     response = here.put(f"{SESSION}/account", headers=WEB, json={
         "current_password": "admin", "username": "collector", "new_password": "a-new-password"})
-    assert response.json() == {"signed_in": True, "username": "collector", "default_password": False}
+    state = response.json()
+    assert state.pop("live") and state == {"signed_in": True, "username": "collector", "default_password": False}
     assert here.get(DATA).json()["name"] == "collector" and there.get(DATA).status_code == 401
     assert server.store.verify(old) is None
     client = server.browser(signed_in=False)

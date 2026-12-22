@@ -32,7 +32,7 @@ from src.services.auth_middleware import AuthenticationMiddleware
 from src.services.scan_timestamp_migration import migrate_all
 from src.services.updates import update_scheduler
 from src.services.ygo_api import ygo_service
-from src.web import media, pages
+from src.web import live, media, pages
 from src.web.idempotency import IdempotencyMiddleware
 from src.web.security import SecurityHeadersMiddleware
 from src.web.shutdown import RunningRequestsMiddleware
@@ -71,6 +71,7 @@ async def lifespan(_app: FastAPI) -> AsyncIterator[None]:
     for folder in DATA_FOLDERS:
         os.makedirs(folder, exist_ok=True)
     # Write history entries that were spooled because a previous write failed, and keep retrying.
+    live.channel.start()
     await _step("history recovery", lambda: io_bound(audit.recover))
     await _step("scanner timestamps", lambda: io_bound(_migrate_scanner_timestamps))
     await _step("history retry worker", lambda: io_bound(audit.start_retry_worker))
@@ -81,6 +82,7 @@ async def lifespan(_app: FastAPI) -> AsyncIterator[None]:
         yield
     finally:
         await _stop()
+        live.channel.stop()
 
 
 def openapi_document() -> Dict[str, Any]:

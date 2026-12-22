@@ -184,6 +184,39 @@ def test_idle_and_live_connections_do_not_hold_up_the_server(process):
     assert "cut off" not in process.log()
 
 
+def test_whoever_waits_for_news_does_not_hold_up_the_server(process):
+    """The real live channel hears of a change, and both ways to listen end with the server."""
+    from websockets.exceptions import ConnectionClosed
+    from websockets.sync.client import connect
+
+    def ask(method, path, body=None):
+        connection = process.connect()
+        connection.request(method, path, body, process.user)
+        return json.loads(connection.getresponse().read())
+
+    position = ask("GET", SESSION)["live"]
+    address = f"127.0.0.1:{process.port}"
+    with connect(f"ws://{address}/api/v1/live", additional_headers={"Cookie": process.user["Cookie"]},
+                 origin=f"http://{address}") as channel:
+        channel.send(json.dumps({"subscribe": ["collection"], "resume": position}))
+        assert json.loads(channel.recv())["type"] == "ready"
+        ask("POST", "/api/v1/collections", b'{"name": "Fresh"}')
+        assert json.loads(channel.recv(timeout=10))["topic"] == "collection:Fresh.json"
+        address = f"/api/v1/live/poll?after={ask('GET', SESSION)['live']['seq']}&server_id={position['server_id']}&topics=jobs"
+        thread, answer = _in_background(process.connect(), "GET", address, None, process.user)
+        time.sleep(0.5)
+        started = time.monotonic()
+        process.server.send_signal(signal.SIGTERM)
+        with pytest.raises(ConnectionClosed):
+            while True:
+                channel.recv(timeout=10)
+        process.server.wait(timeout=20)
+        thread.join()
+    assert time.monotonic() - started < 1.0  # the limit for readers is 1 s in this test
+    assert answer["status"] == 200
+    assert "cut off" not in process.log()
+
+
 def test_reading_and_silent_clients_are_cut_off_and_named(process):
     thread, answer = _in_background(process.connect(), "GET", "/api/v1/test/read", None, process.user)
     with socket.create_connection(("127.0.0.1", process.port)) as silent:

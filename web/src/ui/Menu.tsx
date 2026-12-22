@@ -2,6 +2,7 @@ import { type MouseEvent, type ReactNode, useState } from "react";
 
 import { Button, IconButton } from "./Button";
 import { Dialog } from "./Dialog";
+import { Icon } from "./Icon";
 import type { IconShape } from "./icons";
 import { useOverlays } from "./overlays/load";
 
@@ -11,6 +12,8 @@ interface Entry {
   hint?: string;
   icon?: IconShape;
   danger?: boolean;
+  /** For a choice: whether this one is chosen. */
+  checked?: boolean;
   disabled?: boolean;
 }
 /** An action, a page to go to, or a line between groups. */
@@ -37,8 +40,9 @@ export function MenuButton({ label, entries, children, icon = "more", small = fa
   return (
     <>
       {children ? (
-        <Button {...common} small={small}>
+        <Button {...common} small={small} aria-label={label}>
           {children}
+          <Icon name="down" />
         </Button>
       ) : (
         <IconButton {...common} icon={icon} label={label} />

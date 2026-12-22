@@ -122,6 +122,8 @@ class Vocabulary(BaseModel):
     monster_categories: List[Term]
     attributes: List[Term]
     spell_trap_types: List[Term]
+    limited_editions: List[str] = Field(..., description="Patterns of set codes that were only printed as Limited "
+                                                         "Edition, for the code in capital letters")
     regions: Dict[str, str] = Field(..., description="Language per region letters in a set code: `LOB-DE001`, `LOB-G001`")
 
 

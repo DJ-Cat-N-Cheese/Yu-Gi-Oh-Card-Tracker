@@ -112,6 +112,14 @@ async def session_principal(connection: HTTPConnection) -> tuple[Principal | Non
     return Principal(kind='user', name=username, scope='admin', session_id=session.id), renew
 
 
+def still_signed_in(principal: Principal) -> bool:
+    """For a channel that stays open: whether the session or key it began with still counts. Extends neither."""
+    if principal.session_id is not None:
+        return sessions.session_store.is_live(principal.session_id)
+    record = api_key_service.get_key(principal.key_id) if principal.key_id else None
+    return record is not None and record.status == 'active' and record.scope == principal.scope
+
+
 class AuthenticationMiddleware:
     """Let only signed-in browsers and API keys reach the API, pictures and live channels.
 

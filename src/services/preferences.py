@@ -31,6 +31,13 @@ def load_preferences() -> Dict[str, Any]:
     return stored if isinstance(stored, dict) else {}
 
 
+def collection_renamed(old: str, new: str) -> None:
+    """The collection last opened stays open under its new file name."""
+    with lock_for(preferences_path()):
+        if load_preferences().get("collection") == old:
+            update_preferences({"collection": new})
+
+
 def update_preferences(changes: Dict[str, Any]) -> Dict[str, Any]:
     """Merge ``changes`` one level deep and store the result. ``None`` forgets a choice."""
     path = preferences_path()

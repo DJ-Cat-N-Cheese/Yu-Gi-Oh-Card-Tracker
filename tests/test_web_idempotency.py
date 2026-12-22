@@ -106,6 +106,31 @@ def test_the_same_key_for_something_else_is_refused(server, made, other):
     assert made == ["A"]
 
 
+def test_a_newer_revision_does_not_make_it_another_change(server, made):
+    """The first answer was lost, the page has loaded the collection again, and somebody presses "Try again"."""
+    client = server.browser()
+    for revision, replayed in (('"1"', "false"), ('"2"', "true")):
+        answer = client.post(ADD, json={"name": "A"}, headers={**KEY, "If-Match": revision})
+        assert answer.status_code == 201 and answer.headers["Idempotency-Replayed"] == replayed
+    assert made == ["A"]
+
+
+def test_a_source_that_is_away_is_a_refusal(server):
+    router, tries = APIRouter(), []
+
+    @router.post("/api/v1/test/source")
+    def source():
+        tries.append(1)
+        raise HTTPException(503, "The source does not answer")
+
+    server.app.router.routes[:0] = router.routes
+    client = server.browser()
+    for _ in range(2):
+        answer = client.post("/api/v1/test/source", headers=KEY)
+        assert answer.status_code == 503 and answer.headers["Idempotency-Replayed"] == "false"
+    assert len(tries) == 2
+
+
 def test_keys_of_others_do_not_matter(server, made):
     server.browser().post(ADD, json={}, headers=KEY)
     key = {"Idempotency-Key": KEY["Idempotency-Key"]}
@@ -232,9 +257,12 @@ def test_a_refusal_after_a_part_was_saved_is_no_refusal(server, tmp_path):
 
     server.app.router.routes[:0] = router.routes
     client = server.browser()
+    reasons = []
     for _ in range(2):
         answer = client.post("/api/v1/test/steps", headers=KEY)
         assert answer.status_code == 409 and answer.json()["code"] == "outcome_unknown"
+        reasons.append(answer.json()["detail"])
+    assert "The second step was refused" in reasons[0]
     assert tries == [400]  # not done again
     assert client.post("/api/v1/test/steps", headers=WEB).status_code == 400  # without a key as before
 
