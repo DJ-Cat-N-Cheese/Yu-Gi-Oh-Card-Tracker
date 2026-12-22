@@ -57,8 +57,7 @@ Sources, in this order:
    small and large from `cards_small/` and `cards/`).
 2. For printing-specific art versions (image ids only printings or collection entries use, and cards
    without any artwork): the passcode's Konami id (YGOPRODeck `misc=yes`), the printing's art id from
-   the official **Konami card database** card page (each print row's `pack_iid_N`, by set code and
-   rarity), and that art's picture from the **YGOResources** `manifest.json` (`bestTCG`, else
+   the Konami print rows an earlier version stored (the app does not read Konami's card pages any more), and that art's picture from the **YGOResources** `manifest.json` (`bestTCG`, else
    `bestArt`). The art id is used only when it is certain: the printing has one art, or the printing
    lists the passcode's own image (Konami art 1) next to exactly one other id and Konami has exactly
    two arts for it. Otherwise the image is listed as ambiguous, never guessed.
@@ -75,13 +74,13 @@ confirmed. Otherwise it is reported as:
 - `unverified`: it shows a YGOPRODeck alternate id, and no source says which Konami art that is;
 - `unmatched`: no Konami row for the set code and rarity (unmapped rarities are counted in
   `art_check.unmatched_rarities`);
-- `pending`: the card's Konami page has not been fetched yet.
+- `pending`: the card's Konami id has not been looked up yet. Without stored print rows a printing is
+  `unverified`.
 
 Rarity names are matched by name, then by Konami's spelling (for example `Gold Secret Rare` is
 `Gold Secret`, DUSA's `Ultra Rare` is `Ultra Rare (Duelist Saga Version)`, `Ghost/Gold Rare` is
 `Ghost Rare`), then by set code alone when all its rows have one art. The catalog's image ids are not
-changed: the art id per printing is recorded in `data/image_sources.json` (`printings`). The first full
-check fetches about 440 Konami pages for the real catalog (about 45 minutes, once; cached for 180 days).
+changed: the art id per printing is recorded in `data/image_sources.json` (`printings`).
 
 **Showing the confirmed art.** A printing whose confirmed Konami art is not the catalog image's art
 gets that art's own file, `data/images/<1000000000 + Konami id × 100 + art>.jpg` (stable,
@@ -105,7 +104,7 @@ source has, such as uploaded artworks (kept; copy them from another install with
 
 `data/image_sources.json` records per file its source, URL, Yugipedia or Konami page and attribution
 (shown under the image in the card detail view), and caches the lookups: passcodes to Konami ids,
-Konami print rows per card (refreshed after 180 days), Yugipedia answers, and the art id per printing
+Konami print rows an earlier version read, Yugipedia answers, and the art id per printing
 (`printings`). `art_overrides` (`{"<image id>": <Konami art id>}`) sets an art by hand; the sync uses
 it and never changes it. The YGOResources manifest is cached slimmed down in
 `data/image_cache/ygoresources_manifest.json` (refreshed after 30 days); image paths are only taken
@@ -113,9 +112,7 @@ from it, and images are fetched one at a time when needed.
 
 Politeness: the User-Agent names OpenYuGi (set your own with `OPENYUGI_IMAGE_SYNC_USER_AGENT` or
 `image_sync_user_agent` in `config.json`; it always starts with `OpenYuGi`); per host at most 4
-parallel requests to YGOPRODeck, 2 to YGOResources, 1 to Yugipedia (one per second) and 1 to the
-Konami database (one card page every 6 seconds; if it answers without print rows, for example bot
-protection, it is not asked again in that run). `429`/`5xx` and MediaWiki `maxlag` are retried with
+parallel requests to YGOPRODeck, 2 to YGOResources and 1 to Yugipedia (one per second). `429`/`5xx` and MediaWiki `maxlag` are retried with
 backoff, honouring `Retry-After`. The sync is resumable: stop it any time; the next run skips
 finished files and cached lookups. `OPENYUGI_IMAGE_SYNC_MAX_LOOKUPS` limits the network lookups per
 run (`0`: cached answers only); the rest are reported as pending. API and MCP: `POST /api/v1/images/sync` (`dry_run`, `high_res`,
@@ -134,8 +131,9 @@ run (`0`: cached answers only); the rest are reported as pending. API and MCP: `
   When the catalog overlay exists, export waits until its migration is `done` for every language,
   unless `allow_pending_migration` is set (see `docs/Catalog.md`, "Small servers"): the restored
   instance then runs the migration itself.
-  Collections, their changelogs, purchases, imports and decks are copied at one moment, so a change is in
-  the bundle completely or not at all; pictures follow afterwards. A file whose name no restore would accept
+  The card database, collections, their changelogs, purchases, imports, stored prices and decks are copied at one moment, so a change is in
+  the bundle completely or not at all. An automatic catalog update, the repair of old entries and their undo are finished
+  first (the backup waits up to two minutes) and wait while a backup copies; pictures follow afterwards. A file whose name no restore would accept
   (for example with a backslash) is left out; the page, the CLI, the history and `left_out` in the manifest name it.
 - **Automatic backup**: the first start of a version that changes how data is stored makes a backup before anything
   is changed: `data/backups/openyugi-before-update-v2-<time>.zip` (`v2`: the version of the data), without card images.

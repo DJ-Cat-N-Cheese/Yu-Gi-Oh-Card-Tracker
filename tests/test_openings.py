@@ -66,7 +66,7 @@ def test_stock_and_state_come_from_the_ledger(world):
     world.openings.finish(first, accept_unrecorded=True)
     [row] = world.products.stock(day="2026-12-22")
     assert (row.sealed, row.opening, row.opened, row.sold) == (1, 1, 1, 1)
-    assert (row.known_cost, row.unknown_cost_copies) == (0, 1)
+    assert (row.known_cost, row.unknown_cost_copies) == (None, 1)
     assert row.price.confidence == "none"
     with pytest.raises(ConflictError):
         world.products.delete(product_id)

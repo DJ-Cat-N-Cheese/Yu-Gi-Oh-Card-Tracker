@@ -66,7 +66,7 @@ def test_building_the_app_starts_nothing_and_the_lifespan_starts_and_stops_the_w
         return run
 
     monkeypatch.setattr(web_app.audit, "recover", lambda: calls.append("recover"))
-    monkeypatch.setattr(web_app.operations, "recover", lambda: calls.append("operations"))
+    monkeypatch.setattr(web_app.catalog_updates.repair.operations, "recover", lambda: calls.append("operations"))
     monkeypatch.setattr(web_app.audit, "start_retry_worker", lambda: calls.append("retry"))
     monkeypatch.setattr(web_app.audit, "stop_retry_worker", lambda: calls.append("stop"))
     monkeypatch.setattr(web_app, "migrate_all", lambda _persistence: None)

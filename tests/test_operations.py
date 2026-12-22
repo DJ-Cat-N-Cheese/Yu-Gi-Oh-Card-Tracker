@@ -75,7 +75,7 @@ def test_every_step_can_be_interrupted(tmp_path):
     assert ran.returncode == 0, ran.stderr[-3000:]
     found = json.loads(ran.stdout)
     assert found["complaints"] == []
-    assert len(found["summary"]) == 9
+    assert len(found["summary"]) == 30
     for one in found["summary"]:
         assert one["steps"] > 40 and one["after"] > 0, "it did interrupt something"
         assert one["before"] > 0 or one["case"] == "recovery", "some of it before the decision"
@@ -709,3 +709,19 @@ def test_a_second_server_changing_the_collection_meanwhile(imports):
 def _one_more(collection):
     collection.cards[0].variants[0].entries[0].quantity += 1
     return Parts({}, "One more")
+
+
+def test_undoing_an_import_and_editing_one_do_not_wait_for_each_other(imports):
+    """The undo takes the lock of the imports before those of collection and purchases, see src/core/file_locks.py."""
+    _, done = save(imports, ready_order(imports))
+    other = read(imports, ORDER).draft.id
+    undo = threading.Thread(target=imports.world.operations.undo, args=(done.operation_id,), daemon=True)
+    with imports._writing():  # somebody edits another import, and that needs a look at the purchases
+        undo.start()
+        undo.join(0.5)
+        look = threading.Thread(target=imports.ledger.lots, daemon=True)
+        look.start()
+        look.join(5)
+        assert not look.is_alive(), "the undo holds the purchases while it waits for the imports"
+    undo.join(20)
+    assert not undo.is_alive() and imports.get(other).draft.state != "committed"

@@ -25,9 +25,17 @@ A part that can never follow, for example a damaged import draft, is left out an
 
 If something else changed the same stacks in between, nothing is overwritten. The operation waits in `GET /operations/pending` with its `problem`, and `POST /operations/{id}/resolve` decides: `keep` the collection as it is, or `take_back` the ledger entry and every stack that still is as the operation left it.
 
-There is one undo for all of it, however it is started: `POST /undo`, `POST /ledger/undo` or the undo of the collection page. `data/operations/log.jsonl` keeps what was done, with the changed stacks. An older change can be undone only while no later one touched the same stacks; the answer names the one to undo first (`undo_first`). Otherwise the later one could never be undone.
+There is one undo for all of it, however it is started: `POST /undo`, `POST /ledger/undo` or the undo of the collection page. `data/operations/log.jsonl` keeps what was done, with the changed stacks. An older change can be undone only while no later one touched the same stacks or the same scan; the answer names the one to undo first (`undo_first`). A collection renamed since is found; if one of the collections is gone or cannot be read, nothing is undone and the answer names it. Otherwise the later one could never be undone.
 
 Collection files are locked between OpenYuGi processes too. Whoever finds one busy waits three seconds at most, then gets "try again in a moment" (API: `503`); reading never waits. On a drive that refuses locks, or in a read-only folder, collections are saved and backups made without this protection, and the log says so once. An older OpenYuGi running on the same data does not know the locks. If another program that knows no locks writes the collection file while an operation is being saved, the operation is refused.
+
+### Sales take the copies out of the collection
+
+`POST /ledger/transactions` accepts `apply_to {collection, entries}` for sales and for copies that were lost, damaged or given away. The named stacks shrink in the same operation, and one undo brings copies and money back. Without `entries` the stack is chosen only if there is one choice; otherwise `409` lists them. Copies of the entry that are not taken from a stack are named in `warnings`. Removing or correcting only the entry later leaves the collection as it is, and says so.
+
+### Old storages of the type "Sealed Product"
+
+`GET /sealed/old-storages` lists them with a product each could become; nothing changes by looking. `POST /sealed/old-storages/convert` takes the owner's answer (product, number of copies, price if known) and makes product, stock and storage change together, with one undo. An empty storage goes away; one with cards in it stays as a box. Its description becomes the note of the entry. Two storages of one name are refused. A missing price means unknown cost, not free.
 
 ### Transactions
 
@@ -39,7 +47,7 @@ Collection files are locked between OpenYuGi processes too. Whoever finds one bu
 | `expense` | Sleeves, grading, ... |
 | `adjust` | Copies in (`opening_balance`, `found`), copies out (`missing`, `not_sent`, `cancelled`, `lost`, `damaged`, `given_away`, with the money refunded for them), or only money back (`refund`) |
 
-A **lot** is the copies of one purchase line, or one card pulled from a product. Costs belong to lots. An item is an `item_ref` (`kind`, `game`, `key`, plus facets such as language and condition); the ledger itself knows no game rules.
+A **lot** is the copies of one purchase line, or one card pulled from a product. Costs belong to lots. An item is an `item_ref` (`kind`, `game`, `key`, plus facets such as language and condition); the ledger itself knows no game rules. Requests need only `kind` and `key` (`<card_id>/<variant_id>`, or the product id): game, name and details are filled in from the card database, your collections and earlier entries. A product or printing nobody knows is refused; a new printing can be described with `info: {set_code, rarity}`. If exactly one known printing fits that description, it is used; if several fit, the answer names them. `kind: accessory` (sleeves, boxes) is known by its name and counts neither as card nor as sealed product.
 
 ## Cost rules
 
@@ -87,10 +95,46 @@ A running opening fits if it contains the card's set (or lists the card), has th
 
 Ordered copies count as expected if the purchase line says so (`expected`) until they are confirmed (`POST /ledger/transactions/{id}/receive`, or a scan with `order_lot_id`). Copies received or counted long ago play no role: the scanned card is another physical card. The choice "I am scanning into this one" (`/openings/scan-target`) is kept for all devices until it is cleared, the product is finished, or no card came for 12 hours. The same printing twice in one pack is recorded with a hint (`same_in_pack`), because it is often one card scanned twice.
 
-Cards already in a collection are never claimed: only a scan that is handed in with its own `source_ref` can be assigned, once. Assigning does not add the card to a collection. The next card goes to the highest started pack until it is full, then to the next pack, and to gaps in earlier packs last. Every assignment can be moved, released or corrected, one or many at once, also after the product is finished; counts and costs follow. If a released card was already sold, that sale's cost becomes unknown.
+### Scanning while a product is open
+
+`POST /openings/cards/scan` saves each recognised card at once: one operation adds the copy to the collection and assigns it to product and pack, with its own undo. Nothing is collected for a later commit.
+
+- **Once per scan:** the same `source_ref` never records twice, whatever the second request says, after a crash or from another device. After an undo, or after the card was taken out, the scan is asked about.
+- **Not clear, not saved:** only `auto`, a named product or order, or the owner's `ordinary` is saved. Otherwise the answer is `saved: false` with the suggestion. A copy whose language or edition is unknown is refused.
+- **Not identified yet:** `POST /openings/cards/hold` keeps the place in the pack, so that the next cards go to the right one. It is no copy and has no cost, but counts as `undecided`, and the opening cannot be finished unnoticed. Scanning the same `source_ref` again puts the card there; `POST /openings/cards/drop` frees the place.
+- **Corrections:** `PATCH /openings/cards/{pull_id}` changes the printing in collection and product together. `POST /openings/cards/take-out` removes a card that was scanned twice from both, in any order. Only the scanned copy is touched: at the place where it was saved, or where the history shows it was moved. If it was sold or is not there any more, only the product changes and `warnings` says so. Moving and releasing change only the product; the card stays in the collection.
+
+Only the opened products a change touches are calculated again, so scanning a display does not get slower with a long history.
+
+Cards already in a collection are never claimed: only a scan that is handed in with its own `source_ref` can be assigned, once. `POST /openings/assign` alone does not add the card to a collection. The next card goes to the highest started pack until it is full, then to the next pack, and to gaps in earlier packs last. Every assignment can be moved, released or corrected, one or many at once, also after the product is finished; counts and costs follow. If a released card was already sold, that sale's cost becomes unknown.
+
+## Profit and loss
+
+`GET /ledger/results` adds up what was paid, sold, opened, lost and what is still held, as one total and by `area`, `item`, `product`, `opening`, `set` or `month`. Every grouping adds up to the same totals.
+
+- **Unknown is never 0.** An amount of which nothing is known is `null`. If a part is unknown, the amount holds the known part and `unknown` counts the copies that are missing in it; show both together.
+- Shipping and fees (`of_which_shipping_fees`, `sale_fees`) and discounts (`purchase_discounts`, `sale_discounts`) are separate figures, also while they wait for a price. `money_out` and `money_in` are after both.
+- `result` = `realized` + `lost_result` + `unrealized` - `expenses` - `not_recorded_cost`. It is given without a period only: with `from` and `to` there is no value of that day.
+- Opening moves cost, it is no profit or loss. Closed packs are valued by the price of a loose pack, otherwise by their share of the box price (`estimated`).
+- Copies in a collection that the ledger does not know count as held with unknown cost. All collection files count, so the same cards in two files count twice.
+- `POST /ledger/opening-amount` spreads one amount ("about 800 for everything I had") over those copies by today's value; `preview` shows the rows, `token` saves exactly them. The amount is in EUR: an entry without any price that named another currency becomes one in EUR. An entry with other prices in a foreign currency is left out, with the reason.
+- `collection` (repeatable; in `POST /ledger/opening-amount`: `collections`) chooses whose cards count as held; default: all. With a choice, cards that lie only in other files, or in none, are neither held nor "not in collection", and are left out of the opening amount with the reason. The figures of all files add up to the whole if no file repeats another. Which file holds the copy with which cost is taken from the scan, the import or the order that put it there. Where that is not recorded, or where copies of the same printing were taken out of that file by hand since, the purchases are shared out in the order of their dates and of the file names; if another split would give other costs, `notes` says for how many cards. Money and sealed products belong to no file and are always counted. If two of the files hold the same stacks, `overlaps` and `notes` say so, because their cards may be counted twice.
+- `GET /ledger/items/{ref}` answers "What you paid" for `card:<id>`, `card:<id>/<variant>` or `sealed:<id>`: totals, average cost, purchases, sales and openings.
 
 ## API
 
 Request and response types are in `/api/docs`. Amounts are strings such as `"12.34"`, `null` is unknown. Errors carry `detail.code` and `detail.message`. Send an `Idempotency-Key` header with writes: repeating the same request returns the first answer with `"replayed": true`; the same key for something else gives `409`.
 
 What happens to opened products arrives on the live channel (`docs/API.md`), topic `openings`, as an `OpeningEventOut`: `opening.changed`, `cards.unassigned` (scans that need a decision) and `scan_target.changed`. `GET /openings/events/latest` shows the last saved one.
+
+## Orders from before the ledger
+
+Older versions kept orders in `data/purchases/purchases.json`. They are still shown under `/purchases`, but do not count in the results until they are moved; the results say so in `notes`.
+
+- `GET /ledger/old-orders` is the dry run. It lists what would happen to each order, the unclear ones once more in `unclear`, the totals before and after per currency, products that would be created, and cards of which the ledger would then have more copies than the collections (`not_in_collection`: sold, given away or entered twice). A purchase the ledger already has counts once in the totals, in its own currency. If a collection file cannot be read, the dry run stops with the reason (409).
+- `POST /ledger/old-orders/move` with the `token` of the dry run moves them in one operation with one undo (`POST /undo`). If anything shown there changed in between (orders, products, copies in the collections), it answers 409.
+- Nothing is made up: an order without a date or items stays a note without copies; a price of 0 is unknown unless the order's total shows that the item was free; an order in another currency has no cost in EUR until you enter the rate; an order whose total differs from its items keeps its items.
+- An order number that the ledger already has is not entered again: note, received date, attachments and the links to the collection are added to that purchase, and a different date or different articles are named. For the platform `other` the seller has to be the same too. Moving twice adds nothing.
+- A sale recorded before the move keeps its unknown cost until it is saved again; `reasons` names it.
+- The old file stays as it is, with a copy next to it (`purchases-before-ledger-….json`). If you undo the move, the orders are shown from the file again. Undo is refused while copies of these orders were sold or opened; undo that first.
+- Prices that are written only on stacks of a collection, without an order, are not moved. For those there is the opening amount.

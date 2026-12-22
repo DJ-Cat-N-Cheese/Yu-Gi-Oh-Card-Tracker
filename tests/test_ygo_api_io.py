@@ -48,7 +48,8 @@ class TestYugiohServiceIO(unittest.TestCase):
              patch.object(ygo_api, '_parse_json_bytes', side_effect=parsing):
             self.service._save_json_file(safe_sets_file, self.data)
             asyncio.run(self.service.fetch_all_sets(force_refresh=False))
-        self.assertEqual(self.service._sets_cache, self.data)
+        for code, entry in self.data.items():  # the names and ids are added when it is loaded
+            self.assertEqual({**self.service._sets_cache[code], **entry}, self.service._sets_cache[code])
         self.assertTrue(threads)
         self.assertNotIn(threading.main_thread(), threads)
 

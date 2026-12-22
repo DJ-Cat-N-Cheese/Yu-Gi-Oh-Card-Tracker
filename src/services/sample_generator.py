@@ -110,7 +110,7 @@ async def generate_sample_collection(base_filename: str = "sample_collection") -
                 else:
                     image_id = card.card_images[0].id
 
-            var_id = generate_variant_id(card.id, final_set_code, base_set.set_rarity, image_id)
+            var_id = generate_variant_id(card.id, final_set_code, base_set.set_rarity, image_id, base_set.set_name)
 
             # Check if we already added this variant
             if any(v.variant_id == var_id for v in variants):

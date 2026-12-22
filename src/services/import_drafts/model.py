@@ -26,6 +26,7 @@ class Printing(_Stored):
     set_name: str = ""
     rarity: str = ""
     image_id: Optional[int] = None
+    in_catalog: bool = True  # False: the catalog may lack this rarity; a choice, never taken by itself
 
 
 class Row(_Stored):

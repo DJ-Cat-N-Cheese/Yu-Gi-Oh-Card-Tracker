@@ -209,3 +209,13 @@ def test_damaged_files_are_treated_as_missing(tmp_path):
     (tmp_path / "cards.json.gz").write_bytes(b"\x1f\x8bbroken")
     (tmp_path / "status.json").write_text("{")
     assert store.read("cards") is None and store.status() == {}
+
+
+def test_every_fetch_is_logged_without_its_parameters(tmp_path, caplog):
+    async def transport(url, params, headers):
+        return ok([1])
+
+    client = SourceClient(SourceStore(str(tmp_path)), settings(), transport)
+    with caplog.at_level("INFO"):
+        asyncio.run(client.json("https://db.ygoprodeck.com/api/v7/cardinfo.php", {"name": "Secret Card"}))
+    assert "ygoprodeck: /api/v7/cardinfo.php (HTTP 200" in caplog.text and "Secret" not in caplog.text

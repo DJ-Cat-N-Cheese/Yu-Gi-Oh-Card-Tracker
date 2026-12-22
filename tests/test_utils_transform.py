@@ -1,11 +1,29 @@
 import unittest
-from src.core.utils import transform_set_code
+from src.core.utils import extract_language_code, transform_set_code
 
 class TestTransformSetCode(unittest.TestCase):
     def test_no_region_change(self):
         # SDY-006 -> SDY-006 (No region)
         self.assertEqual(transform_set_code('SDY-006', 'DE'), 'SDY-006')
         self.assertEqual(transform_set_code('SDY-006', 'EN'), 'SDY-006')
+
+    def test_letters_that_are_no_region_stay(self):
+        # Special Edition cards and the Indonesian tournament card are on the English lists.
+        for code in ('IOC-SE1', 'IOC-SE4', 'TAMA-IN051', 'SDY-A024'):
+            for language in ('EN', 'DE', 'ES', 'IT'):
+                self.assertEqual(transform_set_code(code, language), code)
+            self.assertEqual(extract_language_code(code), 'EN')
+
+    def test_the_language_of_a_code(self):
+        languages = {
+            'EN': ('IOC-SE1', 'IOC-SE2', 'IOC-SE3', 'IOC-SE4', 'TAMA-IN051', 'LOB-E001', 'LOB-EN001', 'SDY-006'),
+            'DE': ('LOB-G001', 'LOB-DE001', 'LDK2-GJ15', 'LDK2-GJ19', 'LDK2-GY01', 'L5DD-GC23', 'L5DD-GC31', 'LEDD-GA22', 'MVP1-GG09',
+                   'DCR-GEN047', 'DCR-GEN048', 'DANE-GSE1', 'RGBT-GPP1'),
+            'ES': ('LOB-S001', 'LOB-SP001'), 'IT': ('LOB-I001', 'LOB-IT001'), 'KR': ('LOB-KR001',)}
+        for language, codes in languages.items():
+            for code in codes:
+                self.assertEqual(extract_language_code(code), language, code)
+        self.assertEqual(transform_set_code('DANE-GSE1', 'EN'), 'DANE-ESE1')  # as before; only S and I are special
 
     def test_standard_region_change(self):
         # LOB-EN001 -> LOB-DE001

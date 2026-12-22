@@ -1,8 +1,9 @@
 # Card database and local edits (catalog overlay)
 
 The card database (`data/db/card_db.json`, `card_db_<lang>.json` for other languages) started as a
-cache of [YGOPRODeck](https://db.ygoprodeck.com/api-guide/). It is updated with the **reviewed
-update** below (Settings → **Card database update**), not by downloading it again blindly.
+cache of [YGOPRODeck](https://db.ygoprodeck.com/api-guide/). The [automatic update](#automatic-update)
+keeps it current. The [reviewed update](#reviewed-update-yugipedia-and-ygoprodeck) (Settings → **Card database update**)
+is for looking through old differences by hand.
 
 ## Duplicate passcodes
 
@@ -32,6 +33,123 @@ The merge is in the history; `POST /api/v1/db/duplicates/undo` puts the base cop
 were (a
 card changed since the merge is left alone and listed under `kept`). Decks reference passcodes and
 collections reference card id + variant id, so both stay valid.
+
+## Automatic update
+
+New sets, cards, artworks and rarities come by themselves, once a day, in every language you have a card database for
+([Updates.md](Updates.md) has the jobs and switches; `src/services/catalog_updates.py`, rules in `catalog_auto.py`). The app
+does not wait for it, neither at the start nor while it works.
+
+**What goes in by itself**
+
+* a new printing or rarity: its rarity is one the app knows, its set is out, and no source contradicts another;
+* a new card that has at least one such printing;
+* new artworks of a card, prices, and changed card texts;
+* a changed name or stat, once Yugipedia says the same.
+
+**What never happens.** No card or printing is removed or renamed, also when a source drops it. Printing ids stay, so
+collections and decks keep pointing at the right card. A value you edited, a printing you deleted and a card you added
+stay as you left them; the update writes the base file only, your edits are in the overlay. The result is compared with
+the old view before it is written (see "Base and local edits"). If anything would be lost, nothing is written, and the job
+shows why. A failed or implausible download changes nothing.
+
+**Far more changes than usual.** Between 18 and 22 December 2026 YGOPRODeck changed 1 of 14,178 cards. If a new version
+changes or drops known texts, values or printings of more than 2 % of the cards (at least 20), nothing of it is used and there is one
+question (`many_changes`). New cards and sets do not count. Meanwhile the previous version stays in use.
+
+**One source.** Some printings are only listed by Yugipedia. They go in as well, with `one_source: "yugipedia"` on the printing
+(`GET /api/v1/db/cards?one_source=true` lists the cards);
+the mark goes away when a second source lists the same. If the other source then lists another rarity, or Yugipedia
+drops the printing, that is a question (`unlisted`). A rarity that a regional list has and the English list has not goes in by
+itself only if the regional list is complete; otherwise it is a question.
+
+**A new number for a card.** If a "new" card has the name and the set codes of one you have, it is the same card with another
+passcode. It does not become a second card: it is a question (`renumbered`). "Accept" keeps your card with its number and
+gives it the new data; "dismiss" makes two cards.
+
+**Questions.** What the sources disagree on, or do not say, waits for you:
+
+| Kind | Example | Answer |
+| --- | --- | --- |
+| `printing` | only Yugipedia lists this rarity; or no release date is known | add it, or dismiss |
+| `artwork` | Yugipedia says that a code has two artworks, but not which of the card's pictures they are | choose the pictures, or dismiss |
+| `field` | a name or stat that Yugipedia does not confirm (applied by itself when it does later) | take it over, or dismiss |
+| `rarity` | a rarity name the app does not know, with no other source for the code | dismiss |
+| `many_changes` | a download with far more changes than usual | use it, or dismiss |
+| `renumbered` | a known card under a new number | same card, or dismiss for two cards |
+| `unlisted` | the only source of a printing dropped it, or the other one says something else | take it out (not if a collection has copies), or dismiss |
+
+A question is asked once for all languages. An accepted answer is a local edit. A dismissed one does not come back.
+
+**Texts that are no rarity.** Some old printings have "New", "Reprint" or a number where the rarity belongs. When a source
+knows the real one, it takes their place ([repair](#repair-of-existing-entries)). Until then the row stays, without a
+price. `rarities.is_junk` tells them apart; do not offer them as a choice.
+
+**Regional codes** (`RA03-DE055`) that the card database already has are completed from Yugipedia's list for that region;
+others are not added. `GET /updates/catalog/doubts` lists what is possibly incomplete: codes without a real rarity, and
+regional codes where a list has more. Scanner and import should ask there (`?code=`) and not assume.
+
+**Announced.** Printings that are not out yet, or without a code or rarity, are listed apart and are not in the card
+database: they cannot be collected, scanned or valued. On the release day they join.
+
+**History and undo.** Every update is in the history. The last 60 can be undone, always the whole run with all its languages:
+what an update added goes, and the same change does not return. Two things stay and are listed in `kept` with the reason: `in use`
+(a collection or deck uses the card, printing or picture, or a local edit does) and `changed since` (a later update or edit changed the
+card). They do not count as undone, and the undo can be repeated once the reason is gone. An update is in the list only if
+the card database was really written, also after a crash. If the list itself cannot be read, nothing is updated. Before the first
+automatic update the untouched files are copied to `data/catalog/backup/`.
+
+`data/catalog/` holds the questions with your answers, the undo records, the announced printings, and in `printings/` what
+each source says per code, also for regional codes (`LOB-G001`). Your answers cannot be built again: if `review.json` is
+damaged, the update stops and says so.
+
+## Repair of existing entries
+
+Card databases, local edits and collections from earlier versions can hold wrong entries. The last step of every update
+corrects them (`catalog_repair.py`, rules in `catalog_faults.py`). It does nothing if nothing changed since the last time.
+
+| By itself | Condition |
+| --- | --- |
+| `SP17-G037` becomes `SP17-DE037`, and other codes with wrong or lost letters | the set's list for the language of the copies is complete, no code of the set is written the old way, and exactly one code there has this card, number and rarity. Where a set has several codes per number (`DE`, `DEG`, `DES`), the rarity decides; it cannot if two of them have it, if none has it, or if the rarity itself is unclear |
+| "New" or "2" becomes the real rarity | the list has exactly one for this code |
+| one spelling per rarity ("Starfoil" is "Starfoil Rare") | a source lists that rarity for the code |
+| rows without a real rarity go, doubled printings become one | the real rarity of the code is known; no collection uses the row |
+| an owned printing that is missing in the card database is added | it is on the list |
+| a link rating stored as level, "Effect Monster" for every type | the marks of an earlier import, and both sources agree on another value |
+| a local copy of an official card goes | nothing differs |
+
+Everything else is a question, one per kind of fault: "Common or Short Print", other rarities that contradict the list,
+codes with several possible targets, names, texts and values where both sources agree against yours. "Keep mine" answers
+it for good. A rarity that contradicts the list is never replaced without asking.
+
+**Collections.** Owned copies follow a corrected printing. Number, price, date, condition, language, edition, storage and
+position stay. Two stacks in the same place are only joined if nothing but their number differs; else it is a question.
+Where only the inner id differs, the card database takes the id of the collection.
+
+**Purchases and everything else that names the printing** follow (`printing_moves.py`): purchases, sales, openings and products
+in the ledger change together with the collection, as one operation. Import drafts that are not saved yet, the review queue, the
+last scans, orders of older versions, recorded prices and stated product links follow right after, also after a crash. Only the name changes, never an
+amount, a date or a number of copies; a ledger that is damaged or would not add up stops the correction before anything is written.
+If stacks of two codes have one inner id, a record follows the stack whose code it names.
+Until the next picture sync a corrected printing may show the card's other artwork.
+A question remains if two different codes share one inner id that such a record uses. Undo takes everything back together. If
+several collections have the printing they share its purchases, so all of them go back or none.
+
+**Safety.** Every file is copied to `data/catalog/repairs/<id>/` and checked before it changes, the history has one entry
+for the whole repair, and undo puts the files back byte for byte (after a crash in the undo, with the same content). **The undo works until one of the corrected cards is changed**, in a collection or in a
+purchase, sale or opening: then all collections stay as they are, and the answer (`kept`) names the cards. So a price or a date that
+you entered after the repair is never reset. In the card database what you changed since, and cards with a printing that a collection
+uses since, stay and are listed; the undo can be repeated. The list of repairs says only what really happened, also after a failed
+write or a crash; a run that corrected nothing and only took over inner ids is not in it. An undone or refused
+correction is not made again. After a crash or with a full disk every file is whole, old or new, and the next run does the rest.
+The result does not depend on time or device, so two devices with a shared folder write the same.
+
+Entries in `overlay.json` that the app made carry their origin: `"origin": "repair"`, or `"origin": "scan"` with
+`"confirmed": false` until a list has the printing. Your own edits have neither.
+
+**Letters that are no region.** `IOC-SE1` (Special Edition) and `TAMA-IN051` are on the English lists. The app does not read them as
+Spanish or Italian, and changing the language of a copy leaves such a code as it is. This holds for `S` and `I` before a letter;
+`LDK2-GJ15` stays German.
 
 ## Reviewed update (Yugipedia and YGOPRODeck)
 
@@ -130,6 +248,28 @@ identical, the one whose variant id your collections already use is kept.
 Prices (`set_price`, `card_prices`) and `cardmarket_url` values written by the price tools
 are not local edits; they come from their sources.
 
+## Base file and view
+
+`card_db*.json` is the **base**: what the sources say. The app shows the **view**: the base with the
+overlay on top. A local edit changes the overlay and the view, never the base, also when the whole
+database is saved (#643). So forgetting an edit shows the source's value at once, and an undo finds the
+original value.
+
+Versions before this wrote the view into the base. `GET /api/v1/db/overlay/baked` lists edits that are
+still in there. They are harmless while the overlay holds them, and the next refresh takes them out.
+
+Before a refresh or an automatic update is written, a guard compares the old and the new view. It refuses
+the whole update, and changes nothing, if a card or printing would disappear, a printing would get another
+set code, rarity or artwork, or a local edit would stop working.
+
+## Sets
+
+Every set has an id (`LOB~legend-of-blue-eyes-white-dragon`), because several sets can share a prefix.
+`data/db/set_catalog.json` holds all of them with the source's prefix; `sets.json` is the index by prefix,
+built from it, where the largest set answers for a shared prefix. Everything that takes a set code also
+takes a set id, for example `GET /api/v1/db/sets/{id}`. A prefix rename in the DB Editor also moves the
+set's entry and survives a refresh of the set list (#589).
+
 ## File format (`schema_version: 1`)
 
 ```json
@@ -167,7 +307,7 @@ are not local edits; they come from their sources.
   (`entity_type` `catalog_overlay`, plus the `card`/`catalog` entries of the database save).
 - **Backups (#572)** include `data/db/overlay.json` as is. `GET /api/v1/db/overlay` returns
   the document, `PUT /api/v1/db/overlay` (admin) validates and replaces it and applies it
-  to the loaded databases. Replacing the overlay does not undo edits already written into
+  to the loaded databases. Replacing the overlay does not undo edits that older versions wrote into
   `card_db.json`.
 
 ## Conflicts
@@ -210,7 +350,7 @@ kind. The DB Editor shows a notice with a **View report** button;
 `GET /api/v1/db/overlay/migration` the status (`pending`, `deferred`, `done`, `failed`, counts, and
 `needs_review` / `review`: what is still undecided, counted against the current overlay).
 To undo a kept text edit that was really an errata, use **Use upstream text** in the report
-or `DELETE /api/v1/db/cards/{id}/edits` (the next refresh restores the upstream text).
+or `DELETE /api/v1/db/cards/{id}/edits` (the source's text shows again).
 Add `variant_id=` to undo one variant's add, edit or deletion. Custom cards are refused
 (`400`): their record is the card itself, so edit or delete the card instead.
 
