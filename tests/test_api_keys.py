@@ -653,8 +653,14 @@ SUGGEST_MAY = {
 }
 
 
-def test_a_key_that_suggests_reaches_nothing_else_of_all_routes(api):
+def test_a_key_that_suggests_reaches_nothing_else_of_all_routes(api, monkeypatch):
     """Every route there is, also one that is added later: it has to be named here before such a key gets there."""
+    async def catalog(*_, **__):  # the real one would be fetched, and stay for the tests after this
+        return []
+
+    for name in ("load_card_database", "get_all_sets_info", "get_set_info", "get_set_cards"):
+        monkeypatch.setattr(common.ygo_service, name, catalog)
+
     headers = bearer(api.service.create_key('assistant', 'suggest').key)
     reached = set()
     for route in iter_routes(main.app.router.routes):

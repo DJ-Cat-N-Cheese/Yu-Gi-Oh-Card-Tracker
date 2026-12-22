@@ -22,9 +22,9 @@ from mcp import Client
 
 from tests.api_coverage_helpers import build_env
 
-from src.api import auth_routes
+from src.api import auth_routes, common
 from src.core.audit import audit
-from src.core.models import Collection, StorageDefinition
+from src.core.models import ApiCard, Collection, StorageDefinition
 from src.mcp import client as mcp_client
 from src.mcp.__main__ import main as mcp_main
 from src.mcp.client import OpenYuGiApi
@@ -211,7 +211,12 @@ def test_an_assistant_can_look_check_and_propose_but_not_decide(app_env):
     assert "scope" in _error(run(_call(app_env.api("read"), "deck_propose", {"name": "Wave", "reason": "r", "main": [1]})))
 
 
-def test_an_assistant_that_only_suggests_can_do_that_and_nothing_else(app_env):
+def test_an_assistant_that_only_suggests_can_do_that_and_nothing_else(app_env, monkeypatch):
+    async def catalog(*_, **__):  # the real one would be fetched, and stay for the tests after this
+        return [ApiCard(id=one, name=f"Card {one}", type="Normal Monster", frameType="normal", desc="") for one in (1, 2)]
+
+    monkeypatch.setattr(common.ygo_service, "load_card_database", catalog)
+
     run(_call(app_env.api("write"), "deck_create", {"name": "Dragons", "main": [1, 1, 2]}))
     api, one = app_env.api("suggest"), {"reason": "One is enough", "changes": [{"card_id": 1, "from_section": "main"}]}
     allowed = [
