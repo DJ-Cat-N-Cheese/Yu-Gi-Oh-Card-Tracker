@@ -143,7 +143,9 @@ class ScanSaver:
     def follow(self, data: Dict[str, Any]) -> None:
         """Called by the operations service, also again after a crash. The pictures follow later, by the worker: other
         requests must not wait for them."""
-        if "fields" in data:
+        if "take_back" in data:
+            self.session.taken_back(data["item_ids"][0], data["take_back"], data["step"])
+        elif "fields" in data:
             self.session.follow_operation(data["item_ids"], data["fields"], data.get("undoes"))
         elif data.get("undoes"):
             self.session.mark_unsaved([ScanItem.model_validate(item) for item in data["items"]], data["undoes"], filed=data.get("filed", False))
