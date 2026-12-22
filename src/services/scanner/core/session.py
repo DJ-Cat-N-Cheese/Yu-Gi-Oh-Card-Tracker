@@ -16,7 +16,7 @@ import logging
 import uuid
 from collections import OrderedDict
 from dataclasses import asdict, dataclass, field, replace
-from typing import Any, Callable, Dict, List, Optional, Sequence, Tuple
+from typing import Any, Callable, Collection, Dict, List, Optional, Sequence, Tuple
 
 import cv2
 import numpy as np
@@ -136,6 +136,7 @@ class _Placed:
     key: Optional[Tuple[Optional[str], str]]    # device and its placement
     forced: Optional[tuple] = None      # capture with which the user added this copy
     repeats: Optional[str] = None
+    asked: Optional[str] = None         # whom it asked about when a person answered. Kept, see ``_leads_to``.
     closed: bool = False                # a person saved, corrected or removed it
     card: Optional[Card] = None
     language: str = "EN"
@@ -290,7 +291,8 @@ class ScanSession:
         placed = self._known.get(item_id)
         if placed is not None:
             self._touched.add(item_id)
-            placed.closed, placed.repeats, placed.picture = True, None, None
+            placed.asked, placed.repeats = placed.repeats or placed.asked, None
+            placed.closed, placed.picture = True, None
             if placed.evidence is not None:
                 placed.evidence.release()
 
@@ -323,7 +325,8 @@ class ScanSession:
         if placed is None or placed.closed:
             return None
         self._touched.add(item_id)
-        placed.repeats, placed.forced = None, placed.forced or ("confirmed",)
+        placed.asked, placed.repeats = placed.repeats or placed.asked, None
+        placed.forced = placed.forced or ("confirmed",)
         placed.shown = self._item(placed)
         return placed.shown
 
@@ -389,11 +392,12 @@ class ScanSession:
         placed = self._known.get(item_id)
         return placed.picture if placed else None
 
-    def match_crop(self, crop: np.ndarray, card_id: int) -> Tuple[Item, Optional[str]]:
+    def match_crop(self, crop: np.ndarray, card_id: int, owned: Collection[str] = (),
+                   limit: int = 6) -> Tuple[Item, Optional[str], Tuple[Suggestion, ...]]:
         """One finished picture of a single card, said to be ``card_id``. Same rules as a live picture.
 
-        Returns the item and, when the picture clearly shows another card, that card's name. It neither
-        uses nor changes the card on the table. See ``crop.py`` for the function to call.
+        Returns the item, the name of another card when the picture clearly shows one, and the printings to choose
+        from. It neither uses nor changes the card on the table. See ``crop.py`` for the function to call.
         """
         said = self.catalog.by_id.get(card_id)
         if said is None:
@@ -408,13 +412,14 @@ class ScanSession:
         if about is None or not about.named:
             other = self._other_card(picture, matches, said, located=where is not None)
             if other is not None:
-                return self._item(placed), other
+                return self._item(placed), other, ()
         if where is not None or about is not None and about.named:
             match = about or NameMatch(said, 0., 0., False, "EN")
             lower = self.reader.read(lower_card(gray, where.matrix)) if where is not None else ()
             place = where.matrix if where is not None else None
             self._add_evidence(placed, _Seen(gray, lines, match, where, place, lower, measure(gray)))
-        return self._item(placed), None
+        item = self._item(placed)
+        return item, None, self._suggest(placed if placed.card else _Placed("crop", None, card=said), item, limit, owned)
 
     def _other_card(self, picture, matches, said, located) -> Optional[str]:
         """Another card, by its artwork or by a complete name. A located artwork of ``said`` needs both."""
@@ -532,7 +537,7 @@ class ScanSession:
         other.count(look)
         new = self._start(meta)
         new.card, new.evidence, new.where, new.certain = match.card, other, seen.where, True
-        new.language, new.language_read = match.language, match.text >= .3
+        new.language, new.language_read = match.language, match.language_read
         new.repeats = self._earlier_copy(new)
         return new
 
@@ -703,6 +708,20 @@ class ScanSession:
     def _capture(meta) -> tuple:
         return meta.device, meta.capture_id
 
+    def _leads_to(self, one, placed) -> bool:
+        """Whether the question of ``one``, open or answered, leads to ``placed``, over any number of items.
+
+        Then ``placed`` must not ask about ``one``: "the same card again" to every question would remove them all.
+        """
+        passed = set()
+        while one is not None and one.id not in passed:
+            passed.add(one.id)
+            about = one.repeats or one.asked
+            if about == placed.id:
+                return True
+            one = self._known.get(about)
+        return False
+
     def _earlier_copy(self, placed) -> Optional[str]:
         """The same card seen before in this session: lying there still, uncovered again, or one more copy.
 
@@ -714,9 +733,7 @@ class ScanSession:
         code = placed.evidence.code() if placed.evidence is not None else None
         order = list(self._known)
         for one in reversed(self._known.values()):
-            # Of two items only one asks about the other, or both could be answered away. That is the later one,
-            # unless it was named first, from pictures that came before those of this one.
-            if one is placed or one.repeats == placed.id:
+            if one is placed or self._leads_to(one, placed):
                 continue
             if one.card is not placed.card:
                 if one.unnamed and order[-2:] == [one.id, placed.id]:
@@ -734,8 +751,8 @@ class ScanSession:
         if placed.card is None:
             placed.card, placed.certain, placed.where = match.card, False, None
             placed.evidence = self._new_evidence(match.card, match.card.spellings())
-        if match.text >= .3 or not placed.language_read:
-            placed.language, placed.language_read = match.language, match.text >= .3
+        if match.language_read or not placed.language_read:
+            placed.language, placed.language_read = match.language, match.language_read
         placed.evidence.language = placed.language if placed.language_read else None
         placed.evidence.count(look or self._print_look(placed.evidence, seen))
         if where is not None:
@@ -818,8 +835,14 @@ class ScanSession:
         if unknown or not missing:
             return item
         proposal = self._propose(placed, code, suggestions, item)
-        return replace(item, proposal=proposal, likely=() if proposal.complete else suggest(
-            card, item, self.CHOICES, artworks=possible if placed.where else ()))
+        return replace(item, proposal=proposal, likely=() if proposal.complete else self._suggest(
+            placed, item, self.CHOICES, artworks=possible if placed.where else ()))
+
+    @staticmethod
+    def _suggest(placed, item, limit, owned=(), artworks=()) -> Tuple[Suggestion, ...]:
+        evidence = placed.evidence
+        return suggest(placed.card, item, limit, owned, artworks, evidence.codes_read() if evidence is not None else (),
+                       placed.language, placed.language_read)
 
     @staticmethod
     def _edition_of(evidence, printings) -> Value:
@@ -838,8 +861,10 @@ class ScanSession:
         found = [p for p in (self._printings(placed, likely) if likely else ()) if rarity is None or p.rarity == rarity]
         found = [p for p in found if p.image_id == image] or found
         edition = item.first_edition
-        # Another line was read, such as "Limited Edition": not a first one. The word alone is no "1st": it is asked.
-        first = edition.value if edition.value is not None else False if edition.options == (False,) else None
+        # Another line was read, such as "Limited Edition": not a first one, unless one picture shows a line that is no
+        # such one. The word alone is no "1st" either: both are asked.
+        other = edition.options == (False,) and not evidence.edition_seen()
+        first = edition.value if edition.value is not None else False if other else None
         spoken, read = code_language(likely) if likely else None, placed.language if placed.language_read else None
         # A code without region is English on paper. Where code and text disagree, or neither says it, it is asked.
         if spoken:

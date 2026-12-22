@@ -414,10 +414,56 @@ def test_one_more_copy_is_accepted_while_a_picture_is_read(busy, tmp_path):
     scanner, reading_one, answers = busy
     scanner.TAP = .1
     assert scanner.confirm_copy("item-1") is True and scanner.confirm_copy("unknown") is None
+    assert scanner.confirm_copy("item-1") is True                            # tapped twice, answered once
     (tmp_path / "hang").unlink()
     reading_one.join(20.)
     assert [event.item_id for event in answers[0] if event.type == "item"] == ["item-1"]
     assert scanner.confirm_copy("item-1").id == "item-1"                     # at once when nothing is in the way
+
+
+@pytest.mark.parametrize("listening", [True, False])
+def test_an_answer_does_not_wait_for_the_next_live_picture(engine, tmp_path, listening):
+    """While an old scan or an uploaded photo is read. Without ``on_item`` the next live picture brings it."""
+    told = []
+    scanner = engine(confirming, timeout=20., on_item=told.append if listening else None)
+    scanner.TAP = .1
+    scanner.add_frame(PICTURE, FrameMeta("a"))
+    (tmp_path / "hang").touch()
+    upload = threading.Thread(target=scanner.read_picture, args=(PICTURE,))
+    upload.start()
+    time.sleep(.5)
+    assert scanner.confirm_copy("item-1") is True
+    (tmp_path / "hang").unlink()
+    upload.join(20.)
+    assert [item.id for item in told] == ["item-1"] * listening and not scanner._confirmed
+    later = [event.item_id for event in scanner.add_frame(PICTURE, FrameMeta("b")) if event.type == "item"]
+    assert later == ["item-1"] * (not listening)
+
+
+def test_a_stop_while_the_catalogue_is_loaded_leaves_no_process(engine):
+    loading, go_on = threading.Event(), threading.Event()
+
+    def cards():
+        loading.set()
+        go_on.wait(20.)
+        return {"en": []}
+    scanner, answers = engine(cards=cards), []
+
+    def first_picture():
+        try:
+            answers.append(scanner.add_frame(PICTURE, FrameMeta("a")))
+        except EngineError as error:
+            answers.append(error.code)
+    picture = threading.Thread(target=first_picture)
+    picture.start()
+    assert loading.wait(20.)
+    began = time.monotonic()
+    scanner.stop()
+    assert time.monotonic() - began < .5
+    go_on.set()
+    picture.join(20.)
+    assert answers == ["engine_stopped"] and scanner._process is None and scanner.status == "stopped"
+    assert scanner.add_frame(PICTURE, FrameMeta("b"))[0].accepted            # and it starts again when needed
 
 
 @pytest.mark.parametrize("known", [("before", [1]), ("before", None), ("before", 99999999)])

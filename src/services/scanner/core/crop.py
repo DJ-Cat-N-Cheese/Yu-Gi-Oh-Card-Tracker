@@ -8,6 +8,7 @@ from typing import Any, Collection, Dict, List, Optional, Tuple
 
 import numpy as np
 
+from .catalog import code_language
 from .rarity import by_likelihood
 
 
@@ -19,7 +20,7 @@ class Suggestion:
     rarity: str
     image_id: Optional[int]
     owned: bool
-    read: bool = False                  # something of this code was read; otherwise it is only one of the card's codes
+    read: bool = False                  # this very code was read; otherwise it is only one of the card's codes
 
 
 @dataclass(frozen=True)
@@ -50,7 +51,7 @@ def match_crop(session, crop: np.ndarray, card_id: int, owned: Collection[str] =
 
     Raises ``ValueError`` for a card the catalogue does not have and for an unusable picture.
     """
-    item, other = session.match_crop(crop, card_id)
+    item, other, suggestions = session.match_crop(crop, card_id, set(owned), limit)
     if other is not None:
         return CropMatch("other_card", ("other_card",), card_id, *[None] * 7, other, ())
 
@@ -63,18 +64,27 @@ def match_crop(session, crop: np.ndarray, card_id: int, owned: Collection[str] =
     if item.reason and item.reason not in reasons:
         reasons.insert(0, item.reason)
     state = "certain" if item.state == "ready" and not reasons else "open"
-    card = session.catalog.by_id[card_id]
     return CropMatch(state, tuple(reasons), item.card_id or card_id, item.variant_id if state == "certain" else None,
                      certain(item.set_code), certain(item.rarity), certain(item.language), certain(item.first_edition),
                      item.image_id if item.reason not in ("unconfirmed", "no_card", "artwork") else None,
                      item.read_code, None,
-                     () if state == "certain" else suggest(card, item, limit, set(owned)))
+                     () if state == "certain" else suggestions)
 
 
-def suggest(card, item, limit: int, owned: Collection[str] = (), artworks: Collection[int] = ()) -> Tuple[Suggestion, ...]:
-    """The printings of the card that fit best what was read, for a person to choose from: by code, then by the artworks
-    seen, then what the user owns, then how usual the rarity is."""
+def suggest(card, item, limit: int, owned: Collection[str] = (), artworks: Collection[int] = (),
+            codes_read: Collection[str] = (), language: Optional[str] = None,
+            language_read: bool = False) -> Tuple[Suggestion, ...]:
+    """The printings of the card that fit best what was read, for a person to choose from: by code, then in the language
+    of the effect text, then by the artworks seen, then what the user owns, then how usual the rarity is.
+    A ``language`` that is only assumed comes after what the user owns."""
     spellings = card.spellings()
+    really = {spellings[code] for code in codes_read if code in spellings}
+    # A German card may be listed only with its English code; so that one comes second, before other languages.
+    printed = {listed for code, listed in spellings.items() if code_language(code) == language}
+
+    def foreign(code):
+        own = code_language(code)
+        return 0 if language is None or own in (None, language) else 1 if own == "EN" and code in printed else 2
     if item.set_code.state == "certain":
         read = [spellings[item.set_code.value]]
     else:       # without any reading all codes are equal, and their order says nothing
@@ -87,10 +97,10 @@ def suggest(card, item, limit: int, owned: Collection[str] = (), artworks: Colle
         usual = by_likelihood(p.rarity for p in printings if p.rarity)
         for printing in printings:
             mine = printing.variant_id in owned
-            rank = (read.index(code) if code in read else len(read),
-                    bool(artworks) and printing.image_id is not None and printing.image_id not in artworks, not mine,
+            rank = (read.index(code) if code in read else len(read), foreign(code) * language_read,
+                    bool(artworks) and printing.image_id is not None and printing.image_id not in artworks, not mine, foreign(code),
                     next((i for i, name in enumerate(usual) if name.casefold() == printing.rarity.casefold()), 99),
                     code)
             found.append((rank, Suggestion(printing.variant_id, code, printing.rarity, printing.image_id, mine,
-                                            code in read)))
+                                            code in really)))
     return tuple(one for _, one in sorted(found, key=lambda pair: pair[0])[:limit])

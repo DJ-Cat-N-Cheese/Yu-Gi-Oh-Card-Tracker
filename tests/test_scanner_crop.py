@@ -1,4 +1,6 @@
 """Old saved scans: the printing of a finished picture whose card is known."""
+from dataclasses import replace
+
 import numpy as np
 import pytest
 
@@ -51,6 +53,17 @@ def test_owning_a_printing_orders_the_suggestions_but_proves_nothing(old):
     match = match_crop(session, crops[10000001], 10000001, owned=["TSTB-EN044-Common"])
     assert (match.state, match.variant_id, match.set_code) == ("open", None, None) and "set_code" in match.reasons
     assert [(s.set_code, s.owned) for s in match.suggestions] == [("TSTB-EN044", True), ("TSTA-EN001", False)]
+
+
+def test_what_the_user_owns_stands_before_a_language_nobody_read(old):
+    session, show, crops = old
+    card = session.catalog.by_id[10000001]
+    german = replace(card.printings["TSTB-EN044"][0], code="TSTB-DE044", variant_id="mine")
+    card.printings = {**card.printings, "TSTB-DE044": [german]}
+    card._spellings = None
+    for text, first in (("smeared", "TSTB-DE044"), (LANTERN, "TSTA-EN001")):
+        show("Lantern Keeper Ondra", text)
+        assert match_crop(session, crops[10000001], 10000001, owned=["mine"]).suggestions[0].set_code == first
 
 
 def test_only_the_rarity_open(old):

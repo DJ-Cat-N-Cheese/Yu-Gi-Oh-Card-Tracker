@@ -16,7 +16,10 @@ from src.services.scanner.old_scans import MATCHER_VERSION, find_scans, make_han
 
 class Engine:
     def __init__(self, **answers):
-        self.answers, self.asked = answers, []
+        self.answers, self.asked, self.simple = answers, [], False
+
+    def details(self):
+        return {"simple": self.simple}
 
     def match_crop(self, picture, card_id, owned):
         self.asked.append((card_id, tuple(owned)))
@@ -155,6 +158,28 @@ def test_an_outage_after_a_first_failure_does_not_blame_that_picture(folder):
     assert len(store.saved) == 2 and set(store.states().values()) == {"certain"}
     list(make_handler(str(folder), Engine(), store)(job(work.position)))
     assert len(store.saved) == 5 and set(store.states().values()) == {"certain"}
+
+
+@pytest.mark.parametrize("calls", [{2}, {1}, {2, 4}, range(1, 99)])
+def test_while_only_the_weaker_reader_works_an_open_scan_waits(folder, calls):
+    """The others it reads for certain say nothing against that picture. The job stops before it and goes on there."""
+    store, work = Store(), job()
+    with pytest.raises(EngineError):
+        list(make_handler(str(folder), Outage(calls, "reader_simple"), store)(work))
+    before = min(calls) - 1
+    assert list(store.states().values()) == ["certain"] * before == ["certain"] * work.done
+    engine = Engine()
+    list(make_handler(str(folder), engine, store)(job(work.position)))
+    assert len(engine.asked) == 5 - before and len(store.saved) == 5 and set(store.states().values()) == {"certain"}
+
+
+def test_what_the_weaker_reader_can_read_is_no_proof_against_another_picture(folder):
+    """The first scan meets an outage, then only the weaker reader is there."""
+    store, work, engine = Store(), job(), Engine(c502=EngineError("reader_failed", "no answer"))
+    engine.simple = True
+    with pytest.raises(EngineError):
+        list(make_handler(str(folder), engine, store)(work))
+    assert "open" not in store.states().values() and work.position is None
 
 
 def test_it_waits_while_the_reader_gets_ready(folder):

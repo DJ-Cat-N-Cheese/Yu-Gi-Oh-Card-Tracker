@@ -132,7 +132,7 @@ class ReadingSession(CrashingSession):
     def prepare(self):
         self.reader.prepare()
 
-    def match_crop(self, crop, card_id):
+    def match_crop(self, crop, card_id, owned, limit):
         raise OSError("the reader does not answer")
 
     def forget(self, item_id):
@@ -144,6 +144,10 @@ class Kept:
 
 
 class ConfirmingSession(ReadingSession):
+    def read_picture(self, image):
+        self.reader.read(image)
+        return Kept()
+
     def changes(self):
         return False, {"item-1": Kept()}, self.count
 
@@ -223,11 +227,11 @@ class MacSession(ReadingSession):
         CrashingSession.__init__(self)
         self.reader, self.forgotten = mac_reader(folder), []
 
-    def match_crop(self, crop, card_id):
+    def match_crop(self, crop, card_id, owned, limit):
         from types import SimpleNamespace
         self.reader.read(crop)
         found = SimpleNamespace(value=None, state="open", options=())
-        return SimpleNamespace(set_code=found, first_edition=found, rarity=found, language=found), "Another Card"
+        return SimpleNamespace(set_code=found, first_edition=found, rarity=found, language=found), "Another Card", ()
 
 
 def on_a_mac(cards, images_dir, network_dir):

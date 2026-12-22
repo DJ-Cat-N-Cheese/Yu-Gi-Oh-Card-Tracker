@@ -120,6 +120,8 @@ def make_handler(folder: str, engine, store: ScanStore,
                                     raise
                                 yield                   # it has an end of its own, then it is an outage
                     except EngineError as error:
+                        if error.code == "reader_simple":
+                            raise               # not for this picture alone: go on here when the better one is back
                         # An outage says nothing about the picture. Nothing is saved, and it is tried again.
                         logger.warning("Old scan has to wait (%s)", error.code)
                         waiting.append((name, card_id))
@@ -146,9 +148,11 @@ def make_handler(folder: str, engine, store: ScanStore,
                     match = _match(engine, data, card_id, owned)
                 except EngineError as error:
                     # Is it this picture, or does the reader not work at all? One that it has read before tells.
-                    if proven is None:
+                    if proven is None or error.code == "reader_simple":
                         raise
                     _match(engine, *proven, owned)
+                    if engine.details()["simple"]:
+                        raise                   # only the weaker reader works, and that proves nothing against it
                     logger.warning("Old scan not matched (%s)", error.code)
                     match = _open(card_id, "recognition_failed")
                 store.save(OldScan(name, card_id, hashlib.sha256(data).hexdigest()), match, MATCHER_VERSION)
