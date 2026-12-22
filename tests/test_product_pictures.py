@@ -9,10 +9,11 @@ from src.core.models import Collection, StorageDefinition
 from src.services import storage as storage_module
 from src.services.sealed.openings import OpeningService
 from src.services.sealed.products import ProductInput
+from tests.api_coverage_helpers import picture
 from tests.ledger_helpers import world  # noqa: F401
 from tests.test_ledger_api import api, ok  # noqa: F401
 
-PNG, JPG = b"\x89PNG\r\n\x1a\nfictional", b"\xff\xd8\xfffictional"
+PNG, JPG = picture(), picture("JPEG")
 OLD = "Test Display-0123456789ab.jpg".replace(" ", "-")
 
 
@@ -80,7 +81,7 @@ def test_added_replaced_removed_and_undone(world, folder, api, send):  # noqa: F
     ok(api("POST", "/undo", {"operation_id": gone["operation_id"]}))
     ok(api("POST", "/undo", {"operation_id": second["operation_id"]}))
     assert world.products.get(product).picture == first["product"]["product"]["picture"] and send("GET", product).content == PNG
-    assert send("POST", product, b"no picture").status_code == 400 and send("POST", "sp-none", PNG).status_code == 404
+    assert send("POST", product, b"no picture").status_code == send("POST", product, PNG[:-40]).status_code == 400 and send("POST", "sp-none", PNG).status_code == 404
 
 
 def test_another_change_keeps_the_picture_and_is_no_conflict_with_it(world, folder, api, send):  # noqa: F811

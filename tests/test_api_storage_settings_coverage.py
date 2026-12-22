@@ -7,8 +7,9 @@ from types import SimpleNamespace
 
 import pytest
 from fastapi.testclient import TestClient
+from PIL import Image
 
-from tests.api_coverage_helpers import build_env, client, env, history  # noqa: F401
+from tests.api_coverage_helpers import build_env, client, env, history, picture  # noqa: F401
 
 from src.api import routes_settings
 from src.api.errors import install_error_handlers
@@ -20,7 +21,7 @@ from src.services import auth_middleware
 from src.services import storage as storage_module
 from src.services.api_key_service import ApiKeyService, FailedAttemptLimiter
 
-PNG = b"\x89PNG\r\n\x1a\n" + b"\0" * 32
+PNG = picture()
 
 
 @pytest.fixture
@@ -137,6 +138,21 @@ def test_storage_image_upload_is_sniffed_and_named_by_server(client, env, images
         os.utime(file, (0, 0))
     assert client.patch("/api/v1/collections/main.json/storage/Binder A", json={"image_path": None}).json()["image_path"] is None
     assert [p.name for p in images.iterdir()] == [second]
+
+
+def test_a_damaged_picture_is_refused_and_every_whole_one_is_taken(client, env, images):
+    _seed(env)
+    send = lambda data: client.post("/api/v1/collections/main.json/storage/Binder A/image", content=data, headers={"Content-Type": "image/png"})  # noqa: E731
+    whole = [picture(kind) for kind in ("JPEG", "PNG", "GIF", "WEBP")]
+    for data in (*whole, b"\x89PNG\r\n\x1a\n" + b"\0" * 32):
+        cut = send(data[:len(data) // 2])
+        assert cut.status_code == 400 and "damaged" in cut.json()["detail"]
+    assert not images.exists() or not list(images.iterdir())
+    several = picture("MPO", save_all=True, append_images=[Image.new("RGB", (64, 48), "red")])  # as some phones save a photo
+    for data in (*whole, several):
+        answer = send(data)
+        assert answer.status_code == 200, answer.text
+        assert (images / answer.json()["image_path"]).read_bytes() == data
 
 
 def test_image_still_used_by_another_storage_is_kept(client, env, images):

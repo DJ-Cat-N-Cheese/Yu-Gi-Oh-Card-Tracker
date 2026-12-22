@@ -78,3 +78,14 @@ def client(env) -> Any:
 
 def history(entity_type: str | None = None, entity_id: str | None = None) -> List[dict]:
     return audit.query(entity_type=entity_type, entity_id=entity_id, limit=500)["items"]
+
+
+def picture(kind="PNG", **options):
+    """A small whole picture of this format, as a file."""
+    from io import BytesIO
+
+    from PIL import Image
+
+    data = BytesIO()
+    Image.effect_noise((64, 48), 60).convert("RGB").save(data, kind, **options)
+    return data.getvalue()

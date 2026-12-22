@@ -9,6 +9,7 @@ deleting one unassigns (or remaps) its cards.
 from __future__ import annotations
 
 import hashlib
+import io
 import os
 import re
 import time
@@ -208,6 +209,19 @@ def _sniff(data: bytes) -> Optional[str]:
     return None
 
 
+def _is_whole(data: bytes) -> bool:
+    """Whether the picture can be shown to its end. Some phones put several pictures into a JPEG; the first counts."""
+    from PIL import Image
+
+    try:
+        with Image.open(io.BytesIO(data), formats=["JPEG", "PNG", "GIF", "WEBP"]) as picture:
+            picture.draft("L", (1, 1))  # a JPEG is read in an eighth of its size
+            picture.load()
+        return True
+    except Exception:  # Pillow has many ways to say no
+        return False
+
+
 def _write_image(data: bytes, ext: str, storage_name: str) -> str:
     slug = re.sub(r"[^A-Za-z0-9_-]+", "-", storage_name).strip("-")[:40] or "storage"
     image_name = f"{slug}-{uuid.uuid4().hex[:12]}.{ext}"
@@ -253,6 +267,8 @@ async def sent_image(request: Request) -> Tuple[bytes, str]:
     ext = _sniff(data)
     if ext is None:
         raise bad_request("Not a JPEG, PNG, GIF or WebP image")
+    if not await _io_bound(_is_whole, data):
+        raise bad_request("The picture is damaged or not complete")
     return data, ext
 
 
