@@ -456,8 +456,8 @@ async def change_items(request: m.ScanItemsBatch) -> m.ScanItemsChanged:
     """Change or remove several cards: all or none, and one undo step."""
     def work() -> m.ScanItemsChanged:
         session, seen = scanning.scan_session, {item.id: item.revision for item in request.items}
-        if request.action == "remove":
-            return m.ScanItemsChanged(changed=session.remove(list(seen), seen=seen), items=[], undo_id=session.undo_id(next(iter(seen))))
+        if request.action != "change":
+            return m.ScanItemsChanged(changed=session.remove(list(seen), seen=seen, again=request.action == "take_again"), items=[], undo_id=session.undo_id(next(iter(seen))))
         items = session.edit(list(seen), request.changes(), seen=seen)
         return m.ScanItemsChanged(changed=len(items), undo_id=session.undo_id(items[0].id), items=[item_out(i) for i in items])
 

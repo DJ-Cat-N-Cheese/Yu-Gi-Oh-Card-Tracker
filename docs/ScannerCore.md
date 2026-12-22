@@ -22,7 +22,7 @@ The core, not the page, makes sure that no card is doubled or lost:
 * Evidence never moves from one card to the next. If the name or the printed code changes although the device noticed nothing, the first such picture only makes a question and the second starts an item of its own. The one before keeps what was read of it.
 * If something was put down but looks like the card before, only nudged, the frame event says `again`: the page then offers "one more copy" for a moment (`force`). So no copy disappears without a trace.
 * The page asks once per such item. Yes: `confirm_copy(item_id)`; nothing has to be read again. No: `forget(item_id)`. Whom an item asked about is remembered after the answer, and no item ever asks about one whose own questions lead back to it. So "the same card again" to every question always leaves one item.
-* Call `forget(item_id)` after a person saved, corrected or removed an item. The card may go on lying there; it is not reported again.
+* Call `forget(item_id)` after a person saved, corrected or removed an item. The card may go on lying there; it is not reported again. With `forget(item_id, again=True)` a person takes it once more: with the next placement it is a new card, also where it lies, and it is not asked about.
 * One picture with another name in the middle of a placement is `unsure`, not an entry. The next picture decides.
 * A picture the reader could not read is tried again. If that fails too, the card stays open with the reason `not_read`. Send the same capture again or take another; nothing is counted twice.
 

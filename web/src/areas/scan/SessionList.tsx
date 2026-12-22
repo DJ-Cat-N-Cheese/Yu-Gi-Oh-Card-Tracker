@@ -7,7 +7,7 @@ import { MenuButton } from "../../ui/Menu";
 import { Row, Thumb } from "../../ui/Row";
 import { ItemDoubt, ItemMarks, ItemPrinting, ItemProduct, ItemThumb, itemWords } from "./ItemRow";
 import { laying, type Laying, useLaying } from "./laying";
-import { ago, canAgree, canSayFrom, doubtOf, nameOrState, packName, type Run, type SessionLine, sessionLines } from "./list";
+import { ago, agreed, canAgree, canSayFrom, doubtOf, nameOrState, packName, type Run, type SessionLine, sessionLines } from "./list";
 import { rightClick } from "./rightClick";
 import { useNow } from "./useNow";
 
@@ -111,11 +111,11 @@ const Line = memo(function Line({ item, waiting, number, library, inPack, lit, a
       detail={unread ? "Choose the card" : (
         <>
           {!fits && <ItemPrinting item={item} library={library} />}{" "}
-          {item.fits && <Proposal item={item} withCode={fits !== null} />}{" "}
+          {item.fits && <span className="scan-fits">{agreed(item, library?.vocabulary.languages)}?</span>}{" "}
           <ItemMarks item={item} library={library} place={item.position !== null} /> <ItemProduct item={item} inPack={inPack} onChange={() => onFrom(item)} />
         </>
       )}
-      figure={canAgree(item) ? <Agree item={item} onAgree={() => onAgree(item)} /> : doubtOf(item) ? <ItemDoubt item={item} /> : <Ago at={item.created_at} />}
+      figure={canAgree(item) ? <Agree item={item} library={library} onAgree={() => onAgree(item)} /> : doubtOf(item) ? <ItemDoubt item={item} /> : <Ago at={item.created_at} />}
       actions={
         <MenuButton
           label={`More for ${item.name ?? "this card"}`} entries={[
@@ -134,13 +134,9 @@ const Line = memo(function Line({ item, waiting, number, library, inPack, lit, a
 /** The how manyth card of the session it is, in the order of laying down. */
 const Number = ({ value }: { value: number }) => <small className="scan-number">{value}</small>;
 
-/** Only one printing goes with what was read. */
-function Proposal({ item: { fits }, withCode }: { item: Item; withCode: boolean }) {
-  return fits && <span className="scan-fits">{[withCode && fits.set_code, fits.rarity].filter(Boolean).join(", ")}?</span>;
-}
-/** One press says yes to it. If more is open, the line asks the rest instead. */
-function Agree({ item: { fits, name }, onAgree }: { item: Item; onAgree: () => void }) {
-  return fits && <Button small aria-label={`Yes, ${name ?? "this card"} is ${fits.set_code}, ${fits.rarity}`} onClick={onAgree}>Yes</Button>;
+/** One press says yes to the only printing that goes with what was read. If more is open, the line asks the rest instead. */
+function Agree({ item, library, onAgree }: { item: Item; library: Library | undefined; onAgree: () => void }) {
+  return <Button small aria-label={`Yes, ${item.name ?? "this card"} is ${agreed({ ...item, set_code: null }, library?.vocabulary.languages)}`} onClick={onAgree}>Yes</Button>;
 }
 
 const Ago = ({ at }: { at: string }) => <small>{ago(at, useContext(Now))}</small>;

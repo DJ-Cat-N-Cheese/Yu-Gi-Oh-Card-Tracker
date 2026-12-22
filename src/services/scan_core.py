@@ -382,9 +382,9 @@ class ScanCore:
             logger.error("The scanner failed", exc_info=error)
         return PictureFailed(code, str(error) or "This picture could not be recognised.")
 
-    def done_with(self, item_id: str) -> None:
-        """A person corrected, saved or removed the card: later pictures must not change it."""
-        self._tell("forget", item_id)
+    def done_with(self, item_id: str, again: bool = False) -> None:
+        """A person corrected, saved or removed the card: later pictures must not change it. ``again``: it is taken once more."""
+        self._tell("forget", item_id, *([True] if again else []))
 
     def confirm_copy(self, item_id: str) -> Union[CardSeen, bool, None]:
         """A person says: the repeated card is one more copy. ``True``: :attr:`on_item` or a later picture brings it.

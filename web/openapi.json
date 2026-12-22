@@ -64656,9 +64656,11 @@
             "type": "string",
             "enum": [
               "change",
-              "remove"
+              "remove",
+              "take_again"
             ],
-            "title": "Action"
+            "title": "Action",
+            "description": "take_again: removed, and the card may still lie there: the next picture of it is a new card"
           },
           "items": {
             "items": {

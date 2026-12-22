@@ -1352,6 +1352,8 @@ class ScanSession:
                         reading.item_id in draft.state.items or reading.item_id in draft.state.gone):
                     draft.join(laid, reading.item_id)  # the card before, moved by a hand
                     laid = None
+                elif capture.meta.get("began") == "moved" and reading.accepted:
+                    self._join_blurred(draft, capture, draft.state.items.get(reading.item_id or ""))
                 # Said only while the edition is open and no other line, such as "Limited Edition", was seen there.
                 item = draft.state.items.get(reading.item_id or "")
                 reading = replace(reading, lamp=reading.lamp and item is not None and self._edition_open(item) and not item.looks_other)
@@ -1527,6 +1529,19 @@ class ScanSession:
         if (item.laid_at - brief.laid_at < ARRIVING and brief.state in ("reading", "needs_review") and not (brief.edited or brief.is_copy)
                 and first.card_id == brief.card_id != item.card_id and brief.copy_of in (first.id, first.copy_of or first.id)):
             draft.join(brief, first.id, known=True)
+
+    @staticmethod
+    def _join_blurred(draft: _Draft, capture: Capture, item: Optional[ScanItem]) -> None:
+        """No picture of this card was good enough until a hand moved it. The page followed it, so the line from before is its own."""
+        if item is None or item.card_id is None:
+            return
+        before = max((one for one in draft.state.items.values() if one.source == "camera" and one.device == capture.meta.get("device") and one.order < capture.order
+                      and one.id != item.id), key=lambda one: one.order, default=None)
+        # If the scanner named an older card, this one may be another copy of it: then both lines stay.
+        if (before is None or not before.unseen or before.edited or before.order > item.order or before.state not in ("reading", "needs_review")
+                or any(one.state == "waiting" and one.meta.get("item") == before.id for one in draft.state.captures.values())):
+            return
+        draft.join(before, item.id)
 
     def _item_followed(self, card: CardSeen) -> None:
         """The scanner worked a card out anew, without a picture: a person had said that it is one more copy. Comes from any
@@ -1708,13 +1723,14 @@ class ScanSession:
             self.done_with(item.id for item in items if item.state == "ready")
             return [self.item(item.id) for item in items]
 
-    def remove(self, item_ids: Sequence[str], *, seen: Optional[Mapping[str, int]] = None, scope: Scope = "scan") -> int:
+    def remove(self, item_ids: Sequence[str], *, seen: Optional[Mapping[str, int]] = None, scope: Scope = "scan", again: bool = False) -> int:
+        """``again``: these cards are taken once more, so what lies there is a new card for the scanner, also the same one."""
         with self.lock:
             items = self.open_items(item_ids, seen, late=len(item_ids) == 1)
             with self.change(summary_of("Discarded" if scope == "review" else "Removed", items), undo=scope) as draft:
                 for item in items:
                     draft.change(item, state="removed", edited=True)
-            self.done_with(item.id for item in items)
+            self.done_with((item.id for item in items), again)
             return len(items)
 
     def add_copy(self, item_id: str) -> ScanItem:
@@ -1767,11 +1783,11 @@ class ScanSession:
         self._wake.notify_all()
         self._ensure_worker()
 
-    def done_with(self, item_ids: Iterable[str]) -> None:
+    def done_with(self, item_ids: Iterable[str], again: bool = False) -> None:
         """A person decided about these cards; the scanner need not follow them any more."""
         with self.lock:
             for item_id in item_ids:
-                self._errand(lambda item_id=item_id: self.core.done_with(item_id))
+                self._errand(lambda item_id=item_id: self.core.done_with(item_id, again))
 
     # ------------------------------------------------------------------ undo
     def undo_list(self, scope: Optional[Scope] = None, limit: int = 20, device: Optional[str] = None) -> List[Dict[str, Any]]:

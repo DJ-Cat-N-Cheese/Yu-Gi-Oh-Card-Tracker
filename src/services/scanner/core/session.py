@@ -145,6 +145,7 @@ class _Placed:
     repeats: Optional[str] = None
     asked: Optional[str] = None         # whom it asked about when a person answered. Kept, see ``_leads_to``.
     closed: bool = False                # a person saved, corrected or removed it
+    away: bool = False                  # a person takes this card once more: it lies on no table and is not asked about
     card: Optional[Card] = None
     language: str = "EN"
     language_read: bool = False         # the effect text was matched in this language
@@ -408,10 +409,11 @@ class ScanSession:
         self._second.clear()
         self._cleared = True
 
-    def forget(self, item_id: str) -> None:
+    def forget(self, item_id: str, again: bool = False) -> None:
         """The user corrected, saved or removed this item: later pictures must not change it.
 
-        The card may still lie there. It stays known, so it is not reported as a new one.
+        The card may still lie there. It stays known, so it is not reported as a new one. ``again``: it is to be taken once
+        more, so with the next placement it is a new one, wherever it lies.
         """
         placed = self._known.get(item_id)
         if placed is not None:
@@ -421,6 +423,11 @@ class ScanSession:
             self._second.forget(item_id)
             if placed.evidence is not None:
                 placed.evidence.release()
+            if again:
+                placed.away, placed.thumbnail = True, None
+                for device in [device for device, one in self._tables.items() if one is placed]:
+                    del self._tables[device]
+                    self._doubts.pop(device, None)
 
     def remember(self, items: Sequence[Known]) -> None:
         """After a restart: the items of this scan session that were not removed, oldest first.
@@ -815,7 +822,8 @@ class ScanSession:
             tapped = table is not None and table.forced == self._capture(meta)
             return (table if tapped else self._start(meta, forced=self._capture(meta))), None
         if table is None:
-            return self._start(meta), None
+            late = self._find(meta)             # a picture from before the card was to be taken again
+            return late if late is not None and late.away else self._start(meta), None
         # Another name and its artwork in the picture weigh more than what the device saw of the movement.
         another = card is not None and card is not table.card is not None and seen.where is not None
         if meta.began == "moved" and not another and not self._same_placement(table, meta) and self._find(meta) is None:
@@ -916,7 +924,7 @@ class ScanSession:
         code = placed.evidence.code() if placed.evidence is not None else None
         order = list(self._known)
         for one in reversed(self._known.values()):
-            if one.id == placed.id or self._leads_to(one, placed):
+            if one.id == placed.id or one.away or self._leads_to(one, placed):
                 continue
             if one.card is not placed.card:
                 if one.unnamed and order[-2:] == [one.id, placed.id]:
@@ -924,7 +932,8 @@ class ScanSession:
                 continue
             theirs = one.evidence.code() if one.evidence is not None else None
             if None in (code, theirs) or code == theirs:
-                return one.repeats or one.id
+                about = self._known.get(one.repeats)
+                return one.id if about is None or about.away else about.id
         return None
 
     # -- which printing ---------------------------------------------------

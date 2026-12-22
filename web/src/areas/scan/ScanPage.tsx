@@ -18,7 +18,7 @@ import { Empty, Page } from "../../ui/Page";
 import { useArrived } from "../../ui/useArrived";
 import { useKeys } from "../../ui/useKeys";
 import { CameraView } from "./CameraView";
-import { priceOf, seen, useAgree, type SettingsChange, useClear, useSave, useItemsChange, useOneMore, useSameAgain, useSettings, useTakeOut } from "./data";
+import { priceOf, seen, useAgree, type SettingsChange, useClear, useSave, useItemsChange, useOneMore, useSameAgain, useSettings, useTakeAgain, useTakeOut } from "./data";
 import { exportSession } from "./export";
 import { PAUSE } from "./icons";
 import { FromDialog } from "./FromDialog";
@@ -144,6 +144,7 @@ function SessionPanel({ session, items, target, onSettings, joined, onAgain }: P
   const remove = useItemsChange();
   const takeOut = useTakeOut();
   const agree = useAgree();
+  const again = useTakeAgain(onAgain);
   const removeOne = (item: Item) => (item.filed ? takeOut.run(item) : remove.run({ action: "remove", items: seen([item]) }));
   const ready = useMemo(() => items.filter(({ state }) => state === "ready"), [items]);
   const { library } = target;
@@ -176,13 +177,11 @@ function SessionPanel({ session, items, target, onSettings, joined, onAgain }: P
       <NotSavedNote change={remove} />
       <NotSavedNote change={takeOut} />
       <NotSavedNote change={agree} />
+      <NotSavedNote change={again} />
       {count === 0 ? <p className="scan-none">Scanned cards wait here until you save them.</p> : (
         <SessionList
           items={items} library={library} joined={joined} onChange={(item) => setChanging([item])} onRemove={removeOne}
-          onAgain={(item) => {
-            removeOne(item);
-            onAgain(item);
-          }}
+          onAgain={again.run}
           onFrom={(item) => setAsking([item])} onAgree={agree.run}
         />
       )}
