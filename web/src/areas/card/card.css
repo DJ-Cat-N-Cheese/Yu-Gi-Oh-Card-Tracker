@@ -25,6 +25,7 @@
 .card-part > h2 + .small { margin-top: -8px; }
 .card-chart-waiting { min-height: 390px; }
 @media (max-width: 699px) {
+  .card-price { display: none; } /* stands beside the picture there */
   .card-art { width: 62%; margin: 0 auto; }
 }
 /* By the room of the list, not of the page: beside the picture there is little on a tablet too. */

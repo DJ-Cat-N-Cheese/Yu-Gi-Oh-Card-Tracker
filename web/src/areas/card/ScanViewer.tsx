@@ -38,6 +38,9 @@ function Viewer({ library, card, file, pictures, shown, active, onPick, onClose 
   const name = library.cards.name[card]!;
   const [compare, setCompare] = useState(true);
   const [moving, setMoving] = useState(false);
+  const [zoomed, setZoomed] = useState({ id: "", scale: 1 }); // both pictures together, for comparing
+  const scale = zoomed.id === pictureId(active) ? zoomed.scale : 1;
+  const setScale = (next: number) => setZoomed({ id: pictureId(active), scale: within(next) });
   const place = Math.max(0, shown.findIndex((one) => pictureId(one) === pictureId(active)));
   const step = (by: number) => onPick(shown[(place + by + shown.length) % shown.length]!);
   const scan = active.kind === "scan" ? pictures.scans.find(({ scan_id: id }) => id === active.scan) : undefined;
@@ -53,7 +56,7 @@ function Viewer({ library, card, file, pictures, shown, active, onPick, onClose 
       role="group"
       aria-label="Pictures"
       onKeyDown={(event) => {
-        if (moving || shown.length < 2 || (event.target as HTMLElement).matches("input")) return;
+        if (moving || shown.length < 2 || (event.target as HTMLElement).matches("input, .card-zoom-window")) return;
         if (event.key === "ArrowLeft") step(-1);
         if (event.key === "ArrowRight") step(1);
       }}
@@ -62,7 +65,7 @@ function Viewer({ library, card, file, pictures, shown, active, onPick, onClose 
         {shown.length > 1 && <IconButton icon="back" label="Previous picture" look="quiet" onClick={() => step(-1)} />}
         <div className={scan && compare ? "card-viewer-two" : "card-viewer-one"}>
           <figure>
-            <Zoom key={pictureId(active)}><BigPicture picture={active} name={name} /></Zoom>
+            <Zoom key={pictureId(active)} scale={scale} onScale={setScale}><BigPicture picture={active} name={name} /></Zoom>
             <figcaption>
               {active.kind === "catalog" && "Catalog picture"}
               {active.kind === "real" && <>Real picture, <PrintingWords library={library} printing={active.printing} /></>}
@@ -71,12 +74,16 @@ function Viewer({ library, card, file, pictures, shown, active, onPick, onClose 
           </figure>
           {scan && compare && catalog && (
             <figure>
-              <Zoom><BigPicture picture={catalog} name={name} /></Zoom>
+              <Zoom scale={scale} onScale={setScale}><BigPicture picture={catalog} name={name} /></Zoom>
               <figcaption>Catalog picture</figcaption>
             </figure>
           )}
         </div>
         {shown.length > 1 && <IconButton icon="forward" label="Next picture" look="quiet" onClick={() => step(1)} />}
+        <span className="card-zoom-buttons">
+          <IconButton icon="minus" label="Smaller" disabled={scale <= 1} onClick={() => setScale(scale - 0.5)} />
+          <IconButton icon="plus" label="Larger" disabled={scale >= MOST} onClick={() => setScale(scale + 0.5)} />
+        </span>
       </div>
 
       {scan && (
@@ -157,8 +164,7 @@ const DOUBLE_TAP = 2.5;
 const within = (scale: number): number => Math.min(MOST, Math.max(1, scale));
 
 /** One to four times as large: with two fingers, a double tap or the buttons. What does not fit is scrolled. */
-function Zoom({ children }: { children: ReactNode }) {
-  const [scale, setScale] = useState(1);
+function Zoom({ scale, onScale, children }: { scale: number; onScale: (scale: number) => void; children: ReactNode }) {
   const fingers = useRef(new Map<number, { x: number; y: number }>());
   const start = useRef<{ distance: number; scale: number }>(undefined);
   const distance = () => {
@@ -170,10 +176,10 @@ function Zoom({ children }: { children: ReactNode }) {
     start.current = undefined;
   };
   return (
-    <div className="card-zoom">
       <div
         className="card-zoom-window"
-        onDoubleClick={() => setScale(scale > 1 ? 1 : DOUBLE_TAP)}
+        {...(scale > 1 && { tabIndex: 0, role: "group", "aria-label": "Enlarged, scroll to see the rest" })}
+        onDoubleClick={() => onScale(scale > 1 ? 1 : DOUBLE_TAP)}
         onPointerDown={(event) => {
           fingers.current.set(event.pointerId, { x: event.clientX, y: event.clientY });
           if (fingers.current.size === 2) start.current = { distance: distance(), scale };
@@ -181,7 +187,7 @@ function Zoom({ children }: { children: ReactNode }) {
         onPointerMove={(event) => {
           if (!fingers.current.has(event.pointerId)) return;
           fingers.current.set(event.pointerId, { x: event.clientX, y: event.clientY });
-          if (start.current && start.current.distance > 0) setScale(within((start.current.scale * distance()) / start.current.distance));
+          if (start.current && start.current.distance > 0) onScale((start.current.scale * distance()) / start.current.distance);
         }}
         onPointerUp={forget}
         onPointerCancel={forget}
@@ -189,11 +195,6 @@ function Zoom({ children }: { children: ReactNode }) {
       >
         <div style={{ width: `${scale * 100}%` }}>{children}</div>
       </div>
-      <span className="card-zoom-buttons">
-        <IconButton icon="minus" label="Smaller" disabled={scale <= 1} onClick={() => setScale(within(scale - 0.5))} />
-        <IconButton icon="plus" label="Larger" disabled={scale >= MOST} onClick={() => setScale(within(scale + 0.5))} />
-      </span>
-    </div>
   );
 }
 

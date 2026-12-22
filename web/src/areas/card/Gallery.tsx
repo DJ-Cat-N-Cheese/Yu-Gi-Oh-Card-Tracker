@@ -1,7 +1,7 @@
 import "./gallery.css";
 
 import { useQuery } from "@tanstack/react-query";
-import { useState } from "react";
+import { type ReactNode, useState } from "react";
 
 import { cardPicture } from "../../data/addresses";
 import { stacksOfCard } from "../../data/copies";
@@ -25,6 +25,8 @@ export interface GalleryProps {
   stack?: number | undefined;
   /** Another artwork was chosen that has a printing. */
   onPrinting: (printing: number) => void;
+  /** Stands beside the picture on a phone only. */
+  beside?: ReactNode;
 }
 
 /**
@@ -51,7 +53,7 @@ function fromCatalog(library: Library, card: number): CardPictures {
   return { card_id: id[card]!, catalog: images[card]!.map((picture_id) => ({ picture_id, photo: false })), real: [], confirmed: [], scans: [], open_scans: 0, deleted_scans: [] };
 }
 
-function Pictures({ library, card, file, chosen, onPrinting }: GalleryProps & { chosen: ExactPrinting | undefined }) {
+function Pictures({ library, card, file, chosen, onPrinting, beside }: GalleryProps & { chosen: ExactPrinting | undefined }) {
   const { cards } = library;
   const name = cards.name[card]!;
   const { data, isError, refetch } = useQuery(cardPicturesQuery(cards.id[card]!));
@@ -75,10 +77,13 @@ function Pictures({ library, card, file, chosen, onPrinting }: GalleryProps & { 
     <div className="card-gallery">
       <figure>
         <BigPicture key={pictureId(active)} picture={active} name={name} onOpen={() => setLarge(true)} />
-        <figcaption>
-          <div>{scan ? <ScanCaption library={library} card={card} file={file} scan={scan} /> : <PictureCaption picture={active} library={library} />}</div>
-          <IconButton icon="expand" label="Enlarge" look="quiet" onClick={() => setLarge(true)} />
-        </figcaption>
+        <div className="card-gallery-beside">
+          {beside}
+          <figcaption>
+            <div>{scan ? <ScanCaption library={library} card={card} file={file} scan={scan} /> : <PictureCaption picture={active} library={library} />}</div>
+            <IconButton icon="expand" label="Enlarge" look="quiet" onClick={() => setLarge(true)} />
+          </figcaption>
+        </div>
       </figure>
 
       {chosen ? <p className="card-gallery-of">Pictures of <PrintingWords library={library} printing={chosen} /></p> : null}

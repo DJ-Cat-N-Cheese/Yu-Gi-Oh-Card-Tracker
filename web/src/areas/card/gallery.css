@@ -1,6 +1,8 @@
 .card-gallery { display: grid; grid-template-columns: minmax(0, 1fr); gap: var(--s4); }
 .card-gallery figure { margin: 0; display: grid; gap: var(--s3); }
 .card-gallery figcaption { display: flex; align-items: start; gap: var(--s3); }
+.card-gallery-price { display: none; }
+.card-gallery-beside { display: grid; align-content: space-between; gap: var(--s4); min-width: 0; }
 .card-gallery figcaption > div { flex: 1; min-width: 0; display: grid; gap: 3px; }
 .card-gallery figcaption b { display: flex; align-items: center; gap: 7px; color: var(--ink); font-size: var(--t-ui); }
 .card-gallery-big { display: block; width: 100%; padding: 0; border: 0; border-radius: var(--r-card); background: var(--up2); overflow: hidden; aspect-ratio: 59/86; box-shadow: var(--shadow-card); }
@@ -32,9 +34,12 @@ button.card-gallery-big { cursor: zoom-in; }
 
 .card-viewer { display: grid; grid-template-columns: minmax(0, 1fr); gap: var(--s5); }
 .card-viewer:has(.card-viewer-side) { grid-template-columns: minmax(0, 1fr) 300px; }
-.card-viewer-stage { display: flex; align-items: center; justify-content: center; gap: var(--s4); min-width: 0; }
-.card-viewer-one, .card-viewer-two { display: grid; flex: 0 1 auto; gap: var(--s5); min-width: 0; width: min(100%, calc((100dvh - 370px) * .686)); }
-.card-viewer-two { grid-template-columns: repeat(2, minmax(0, 1fr)); width: min(100%, calc((100dvh - 370px) * 1.372 + var(--s5))); }
+.card-viewer-stage { display: grid; grid-template: "back pictures forward" auto ". zoom ." auto / auto minmax(0, 1fr) auto; align-items: center; justify-items: center; gap: var(--s2) var(--s4); min-width: 0; }
+.card-viewer-stage > div { grid-area: pictures; }
+.card-viewer-stage > :first-child:is(button) { grid-area: back; }
+.card-viewer-stage > div + button { grid-area: forward; }
+.card-viewer-one, .card-viewer-two { display: grid; flex: 0 1 auto; gap: var(--s5); min-width: 0; width: min(100%, calc((100dvh - 410px) * .686)); }
+.card-viewer-two { grid-template-columns: repeat(2, minmax(0, 1fr)); width: min(100%, calc((100dvh - 410px) * 1.372 + var(--s5))); }
 .card-viewer figure { min-width: 0; margin: 0; display: grid; gap: 10px; align-content: start; }
 .card-viewer figcaption { display: flex; flex-wrap: wrap; align-items: center; justify-content: center; gap: 4px 7px; color: var(--ink); font-size: var(--t-small); font-weight: 600; }
 .card-viewer figcaption .icon { width: 16px; height: 16px; }
@@ -45,23 +50,25 @@ button.card-gallery-big { cursor: zoom-in; }
 .card-viewer-move { display: grid; gap: var(--s4); }
 .card-viewer-move small { display: block; }
 .card-viewer-strip { grid-column: 1 / -1; display: flex; align-items: center; justify-content: center; gap: var(--s4); min-width: 0; }
+.card-viewer-strip > .small { flex: none; }
 .card-viewer-strip .card-gallery-strip { min-width: 0; }
 .card-details { display: grid; gap: 9px; margin: 0; font-size: var(--t-ui); }
 .card-details > div { display: flex; justify-content: space-between; gap: 16px; }
 .card-details dt { flex: none; color: var(--mute); }
 .card-details dd { margin: 0; color: var(--ink); text-align: right; overflow-wrap: anywhere; }
-.card-zoom { position: relative; }
 .card-zoom-window { max-width: 100%; aspect-ratio: 59/86; overflow: auto; border-radius: var(--r-card); touch-action: pan-x pan-y; scrollbar-width: none; }
-.card-zoom-buttons { position: absolute; right: 8px; bottom: 8px; display: flex; gap: 6px; border-radius: var(--r-full); background: var(--shade); }
+.card-zoom-buttons { grid-area: zoom; display: flex; gap: 6px; }
 @media (max-width: 899px) {
   .card-viewer:has(.card-viewer-side) { grid-template-columns: minmax(0, 1fr); }
-  .card-viewer-stage { gap: var(--s2); }
+  .card-viewer-stage { grid-template: "pictures pictures pictures" auto "back zoom forward" auto / auto minmax(0, 1fr) auto; }
   .card-viewer-one, .card-viewer-two { width: min(100%, calc((100dvh - 250px) * .686)); }
   .card-viewer-two { width: 100%; gap: 10px; }
   .card-viewer-actions { grid-template-columns: repeat(2, minmax(0, 1fr)); }
   .card-viewer-actions p { grid-column: 1 / -1; }
 }
 @media (max-width: 699px) {
-  .card-gallery-big { width: 66%; margin: 0 auto; }
-  .card-viewer .card-gallery-big { width: 100%; }
+  .card-gallery > figure { grid-template-columns: minmax(0, 47fr) minmax(0, 53fr); gap: var(--s4); }
+  /* Printing and price stand beside the picture there, so nobody has to scroll for them. */
+  .card-gallery-price { display: grid; justify-items: start; gap: 6px; font-size: var(--t-ui); }
+  .card-gallery-price .price { font-size: var(--t-figure); font-weight: 700; color: var(--ink); }
 }

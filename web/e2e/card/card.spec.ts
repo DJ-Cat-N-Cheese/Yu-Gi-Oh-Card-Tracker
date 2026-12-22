@@ -153,6 +153,49 @@ test("copies go into the chosen part of a deck, three at most", async ({ page })
   expect([deck.main.length, deck.side.length]).toEqual([1, 2]);
 });
 
+test("a wrong printing is corrected without losing the scan or what the copy cost", async ({ page }) => {
+  await openSignedIn(page, "/");
+  const [first, second] = (await printingsOf(page, CARD)) as [TestPrinting, TestPrinting];
+  const file = await ownCollection(page, "Wrong", [{ card_id: CARD, ...first, language: "EN" }]);
+  const path = `/collections/${encodeURIComponent(file)}`;
+  interface Stored { cards: { variants: { variant_id: string; set_code: string; entries: { purchase_price: number; purchase_date: string }[] }[] }[] }
+  const stored = async () => ((await (await page.request.get(`/api/v1${path}`)).json()) as Stored).cards[0]!.variants[0]!;
+  const { variant_id: variant } = await stored();
+  await change(page, "PATCH", `${path}/entries`, { entry: { card_id: CARD, variant_id: variant, language: "EN" }, changes: { purchase_price: 7.5, purchase_date: "2026-03-04" } });
+  const scan = await addScan(page, { card_id: CARD, ...first, colour: RED! });
+  await change(page, "PUT", `/card-scans/${scan}/link`, { file, key: `${CARD}|${variant}|Near Mint|EN|unl||` });
+  await page.goto(`/cards/${CARD}`);
+  await copies(page).getByRole("button", { name: /^Edit / }).click();
+  const form = page.getByRole("dialog", { name: "Edit copy" });
+  await form.getByLabel("Printing").selectOption({ label: await form.getByLabel("Printing").getByRole("option", { name: second.set_code }).first().innerText() });
+  await form.getByRole("button", { name: "Save copy" }).click();
+  await expect(copies(page)).toContainText(second.set_code);
+  expect(await stored()).toMatchObject({ set_code: second.set_code, entries: [{ purchase_price: 7.5, purchase_date: "2026-03-04" }] });
+  await copies(page).getByRole("button", { name: second.set_code }).first().click();
+  await expect(page.locator(`.card-gallery-strip img[src*="${scan}"]`)).toHaveCount(1);
+});
+
+test("on a phone name, printing and price are there without scrolling, and compared pictures use the width", async ({ page }) => {
+  test.skip(!isPhone(page), "a phone");
+  const { first } = await start(page);
+  const scan = await addScan(page, { card_id: CARD, ...first, colour: RED! });
+  await page.goto(at(first));
+  await expect(page.locator(`.card-gallery-strip img[src*="${scan}"]`)).toHaveCount(1);
+  const above = (await page.getByRole("navigation", { name: "Main" }).last().boundingBox())!.y;
+  for (const part of [page.getByRole("heading", { level: 1 }), page.locator(".card-gallery-price")]) {
+    const box = (await part.boundingBox())!;
+    expect(box.y + box.height).toBeLessThan(above);
+  }
+  await expect(page.locator(".card-gallery-price")).toContainText(first.set_code);
+  await page.locator(`.card-gallery-strip button:has(img[src*="${scan}"])`).click();
+  await page.getByRole("button", { name: "Enlarge" }).last().click();
+  for (const picture of await page.locator(".card-viewer-two .card-zoom-window").all()) expect((await picture.boundingBox())!.width).toBeGreaterThan(page.viewportSize()!.width * 0.42);
+  await expect(page.getByRole("button", { name: "Larger" })).toHaveCount(1);
+  await page.getByRole("button", { name: "Larger" }).click();
+  await expect(page.locator(".card-viewer-two .card-zoom-window > div").last()).toHaveAttribute("style", /150%/);
+  await expectAccessible(page, "[role=dialog]");
+});
+
 test("the printings can be searched, and a copy added to one", async ({ page }) => {
   const { first, second } = await start(page);
   await page.goto(`/cards/${CARD}`);

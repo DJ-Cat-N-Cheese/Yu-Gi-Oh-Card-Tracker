@@ -133,20 +133,20 @@ function CardView({ library, card, file, problem }: { library: Library; card: nu
     "line",
     undo,
   ];
+  const price = printing >= 0 && (
+    <>
+      <Price price={printingPrice(library, printing)} />
+      <span>{printings.code[printing]} <RarityStamp rarity={rarities[printings.rarity[printing]!]!} /></span>
+      {chosen !== undefined && all.length > 1 && <Button small look="quiet" onClick={showAll}>Show all printings</Button>}
+    </>
+  );
   return (
     <Page
       title={name}
-      beside={<Gallery library={library} card={card} file={file} printing={chosen} stack={shownStack} onPrinting={(one) => show(one)} />}
+      beside={<Gallery library={library} card={card} file={file} printing={chosen} stack={shownStack} onPrinting={(one) => show(one)} beside={price && <div className="card-gallery-price">{price}</div>} />}
       intro={<Facts library={library} card={card} />}
     >
-      {printing >= 0 && (
-        <p className="card-price">
-          <Price price={printingPrice(library, printing)} />
-          <span>{printings.code[printing]}</span>
-          <RarityStamp rarity={rarities[printings.rarity[printing]!]!} />
-          {chosen !== undefined && all.length > 1 && <Button small look="quiet" onClick={showAll}>Show all printings</Button>}
-        </p>
-      )}
+      {price && <p className="card-price">{price}</p>}
       {problem}
       <div className="card-actions">
         {file && printing >= 0 && <Button look="main" onClick={() => setOpen({ is: "add", printing: chosen === undefined ? undefined : id })}><Icon name="plus" />Add copy</Button>}
