@@ -270,3 +270,18 @@ test("the edition is asked once on the scan page, and the answer can be undone",
   await expect(page.getByText("Which edition are these cards?")).toBeVisible();
   expect((await items(page)).map(({ state }) => state)).toEqual(["needs_review", "needs_review"]);
 });
+
+test("a card is told even if the list was faster than the news of it", async ({ page }) => {
+  await emptySession(page, "Slow news");
+  // The news come late, as on a busy computer; whatever else happens loads the list before.
+  await page.routeWebSocket(/\/live/, (socket) => {
+    const server = socket.connectToServer();
+    socket.onMessage((message) => server.send(message));
+    server.onMessage((message) => {
+      if (String(message).includes("item.changed")) setTimeout(() => socket.send(message), 1500);
+      else socket.send(message);
+    });
+  });
+  await startScanning(page);
+  await Promise.all([lay(page, 12), expect(line(page)).toContainText("Got it")]);
+});

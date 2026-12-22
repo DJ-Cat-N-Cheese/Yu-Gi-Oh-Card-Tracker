@@ -63,7 +63,8 @@ export function useScanner(video: RefObject<HTMLVideoElement | null>, onOneMore:
   const [plane, setPlane] = useState<Plane>();
   const [sendingFiles, setSendingFiles] = useState(false);
   const outlines = useRef(new Set<(outline: Outline) => void>());
-  const told = useRef(new Map<string, string>());
+  // What is news: everything that was not there when the page opened. The list itself may be faster than the news.
+  const [told] = useState(() => new Map(items?.map(({ id, state }) => [id, state as string])));
   const warned = useRef(-1);
 
   const settings = session?.settings;
@@ -90,8 +91,8 @@ export function useScanner(video: RefObject<HTMLVideoElement | null>, onOneMore:
   });
 
   function tell(id: string, state: string): void {
-    const before = told.current.get(id) ?? items?.find((item) => item.id === id)?.state;
-    told.current.set(id, state);
+    const before = told.get(id);
+    told.set(id, state);
     if (before === state || (before && before !== "reading") || !["ready", "needs_review", "reading"].includes(state)) return;
     setLatestId(id);
     if (state === "reading" || !looking) return;
