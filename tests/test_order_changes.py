@@ -266,3 +266,29 @@ def test_more_than_was_paid_and_days_to_come_are_refused(order, api, wrong):  # 
 def test_all_of_it_can_come_back_but_not_more(order, api):  # noqa: F811
     assert look(api, {"do": "remove", "line": "TLK-EN004", "refund": "3.35"}, {"do": "remove", "line": "TDE-EN001", "refund": "6.40"})["paid"] == "0.00"
     look(api, {"do": "remove", "line": "TLK-EN004", "refund": "3.35"}, {"do": "remove", "line": "TDE-EN001", "refund": "6.41"}, status=422)
+
+
+def test_sealed_products_of_an_order(imports, order, api):  # noqa: F811
+    box = {"kind": "sealed", "name": "Test Defenders Booster Box", "language": "EN"}
+    change(api, {"do": "add", "to": box, "price": "50"}, answers={"1.product": "new"})
+    cards = stacks(imports)
+    change(api, {"do": "change", "line": "Booster Box", "to": {"language": "DE"}})
+    change(api, {"do": "replace", "line": "Booster Box", "to": {"kind": "sealed", "name": "Test Starter Tin"}, "price": "20"}, answers={"1.product": "new"})
+    assert stacks(imports) == cards
+    line = detail(api, order)["line_list"][-1]
+    assert (line["item"]["kind"], line["amount"]) == ("sealed", "20.00") and "Test Starter Tin" in line["label"]
+    change(api, {"do": "replace", "line": "Starter Tin", "to": {"name": "Test Mage", "code": "TDE-EN002", "rarity": "Ultra Rare"}})
+    assert sum(count for count, _ in stacks(imports).values()) == sum(count for count, _ in cards.values()) + 1
+
+
+def test_an_agent_reads_why_something_was_not_found(evening):  # noqa: F811
+    async def story(use, refused):
+        text = await refused("purchases_change", order={"number": "4711"}, changes=[{"do": "tip", "amount": "1"}])
+        assert "No purchase fits this order" in text
+        draft = (await use("import_start", text=ORDER, options={"collection": "main.json", "record_purchase": True}))["draft"]
+        await use("import_save", import_id=draft["id"], revision=draft["revision"], base=draft["base"], request_id="save")
+        for change, why in (({"do": "remove", "line": "Blue Something"}, "'Blue Something' is not in"), ({"do": "add", "to": {"name": "Blue Something"}}, "Blue Something")):
+            text = await refused("purchases_change", order={"number": "9200002"}, changes=[change])
+            assert why in text
+
+    evening.play(story)

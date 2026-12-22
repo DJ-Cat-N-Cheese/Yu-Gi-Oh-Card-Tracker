@@ -549,7 +549,7 @@ class _Work:
         if count > waiting:
             here, is_card = count - waiting, item.kind == "card"
             self.moves.append(_Move(number, line.id, before, old, here, item if is_card else None, here if is_card else 0, old_price, self._each(line),
-                                    None if old.kind == "card" else self._usual()))
+                                    self._usual() if is_card and old.kind != "card" else None))
 
     def _add(self, number: int, change: OrderChange, day: str, step: Step) -> None:
         item, count = self._item(number, change, None), change.quantity or 1
