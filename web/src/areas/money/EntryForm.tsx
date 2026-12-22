@@ -18,7 +18,7 @@ import { fieldsReady, useField } from "../../ui/useField";
 import { useAmount, useDay } from "../../ui/useReadField";
 import { type EntryDetail, type EntryInput, useCorrect, useRecord } from "./data";
 import { Decision } from "./Decision";
-import { type EntryType, differences, type FormLine, inputOf, linesOf, newLine, totalOf } from "./formLines";
+import { type EntryType, differences, type FormLine, inputOf, linesOf, momentsOf, newLine, standsForPaid, totalOf } from "./formLines";
 import { type EditorHandle, LineEditor } from "./LineEditor";
 import { MoneyNotSaved } from "./MoneyNotSaved";
 import { useEntryPicture } from "./useEntryPicture";
@@ -85,6 +85,13 @@ function Fields({ id, type, now, platforms, onBusy, onClose, onAgain }: { id: st
   const sign = signOf(currency);
   const day = useDay({ past: true, start: entry ? (entry.date ?? undefined) : today() });
   const received = useDay({ past: true, optional: true, start: entry?.received_on ?? undefined, check: (one) => (day.value && one < day.value ? "This is before the order" : undefined) });
+  // The day of an entry is the one of the payment if a document names both. The other one is a field of its own then.
+  const moments = entry?.type === "buy" ? entry.moments : null;
+  const isPaidDay = moments !== null && standsForPaid(moments, entry?.date);
+  const beside = useDay({ past: true, optional: true, start: (isPaidDay ? moments.ordered : moments?.paid)?.slice(0, 10) });
+  const orderedOn = isPaidDay ? beside.value : day.value;
+  const sentOn = useDay({ past: true, optional: true, start: moments?.sent?.slice(0, 10), check: (one) => (orderedOn && one < orderedOn ? "This is before the order" : undefined) });
+  const [tracking, setTracking] = useState(moments?.tracking ?? "");
   const rate = useRate({ currency, date: day.value, stored: entry && { currency: entry.currency, date: entry.date, rate: entry.fx_rate, source: entry.fx_source, day: entry.fx_day } });
   const before = costsOf(entry?.extras ?? []);
   const options = (start: number) => ({ currency: sign, strict: true, optional: true, start: start || undefined });
@@ -136,7 +143,7 @@ function Fields({ id, type, now, platforms, onBusy, onClose, onAgain }: { id: st
   });
   /** `over`: the entry as it is now, which somebody has seen and wants to replace. */
   const save = (element: HTMLFormElement, again: boolean, over?: EntryDetail) => {
-    const own = [day, ...(place === OTHER ? [other] : []), ...(isForeign ? [rate] : []), ...(type === "adjust" ? [] : [postage, fees, got, discount, more]), ...(isBuy ? [stated, received] : [])];
+    const own = [day, ...(place === OTHER ? [other] : []), ...(isForeign ? [rate] : []), ...(type === "adjust" ? [] : [postage, fees, got, discount, more]), ...(isBuy ? [stated, received] : []), ...(moments ? [beside, sentOn] : [])];
     if (!fieldsReady(element, [...(editing !== null && editor.current ? editor.current.fields : []), ...own])) return;
     const kept = commit();
     if (!kept) return;
@@ -148,7 +155,7 @@ function Fields({ id, type, now, platforms, onBusy, onClose, onAgain }: { id: st
       const untouched = stated.value === (cents(entry.stated_total ?? undefined) ?? null);
       const there = over && new Set(over.line_list.map((line) => line.id));
       const input: EntryInput = {
-        ...body, received_on: received.value, ...(isBuy && !untouched && { stated_total: textOf(stated.value) }),
+        ...body, received_on: received.value, ...(moments && momentsOf(moments, entry.date, { own: day.value!, beside: beside.value, sent: sentOn.value, received: received.value, tracking: tracking.trim() })), ...(isBuy && !untouched && { stated_total: textOf(stated.value) }),
         ...(there && { lines: body.lines.map(({ id: line, ...rest }) => (line && there.has(line) ? { id: line, ...rest } : rest)) }), // one that is gone is a new one
       };
       setSent(input);
@@ -212,19 +219,23 @@ function Fields({ id, type, now, platforms, onBusy, onClose, onAgain }: { id: st
         )}
       </div>
       <div className="money-pair">
-        <div className="money-day"><DateField label={isBuy ? "Ordered" : isSale ? "Sold on" : "Date"} {...day.props} /></div>
+        {isPaidDay && <div className="money-day"><DateField label="Ordered" {...beside.props} /></div>}
+        <div className="money-day"><DateField label={isPaidDay ? "Paid on" : isBuy ? "Ordered" : isSale ? "Sold on" : "Date"} {...day.props} /></div>
+        {moments && !isPaidDay && <div className="money-day"><DateField label="Paid on" {...beside.props} /></div>}
+        {moments && <div className="money-day"><DateField label="Sent" {...sentOn.props} /></div>}
         {isBuy && entry && <div className="money-day"><DateField label="Received" {...received.props} /></div>}
         {type !== "adjust" && type !== "expense" && <AmountField label={isSale ? "Postage you paid" : "Postage"} {...postage.props} />}
         {type !== "adjust" && type !== "expense" && <AmountField label="Fees" {...fees.props} />}
       </div>
       {type !== "adjust" && names}
       {isBuy && !entry && <CheckBox label="It has not arrived yet" checked={waits} onChange={({ target }) => setWaits(target.checked)} />}
-      <Fold title="More" open={Boolean(entry && (isForeign || before.received || before.discount || before.other || entry.stated_total || entry.note || (isBuy && entry.reference)))}>
+      <Fold title="More" open={Boolean(entry && (isForeign || before.received || before.discount || before.other || entry.stated_total || entry.note || (isBuy && (entry.reference || tracking))))}>
         <div className="money-form">
           <div className="money-pair">
             <CurrencySelect value={currency} onChange={setCurrency} />
             {isForeign && <RateField currency={currency} amount={worth === 0 ? null : Math.abs(worth) / 100} was={was} {...rate.props} />}
             {type !== "adjust" && <TextField label="Order number" autoComplete="off" value={reference} onChange={({ target }) => setReference(target.value)} />}
+            {moments && <TextField label="Tracking code" autoComplete="off" maxLength={120} value={tracking} onChange={({ target }) => setTracking(target.value)} />}
             {isSale && <AmountField label="Postage the buyer paid" {...got.props} />}
             {type !== "adjust" && type !== "expense" && <AmountField label={isSale ? "Discount you gave" : "Discount"} {...discount.props} />}
             {type !== "adjust" && type !== "expense" && <AmountField label="Other costs" {...more.props} />}

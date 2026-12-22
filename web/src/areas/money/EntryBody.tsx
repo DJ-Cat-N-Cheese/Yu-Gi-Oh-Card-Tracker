@@ -53,7 +53,7 @@ function Shown({ entry, gone, onGone, onForm }: { entry: EntryDetail; gone: bool
   const isUndone = entry.state === "undone";
   const isChangeable = isBuy && entry.state === "counted" && lines.length > 0;
   const more: MenuEntry[] = [
-    ...(isChangeable ? [{ label: "Edit", hint: "Seller, dates, prices, notes", icon: "edit", onSelect: () => setAsks("edit") } satisfies MenuEntry] : []),
+    ...(isChangeable ? [{ label: "Edit", hint: "Seller, dates, tracking code, prices, notes", icon: "edit", onSelect: () => setAsks("edit") } satisfies MenuEntry] : []),
     ...(entry.documents.length > 1 ? entry.documents.map((name, at): MenuEntry => ({ label: name, icon: "download", onSelect: () => void download(entry.id, at, name) })) : []),
     ...(isChangeable ? [{ label: "Something went wrong", hint: "Did not arrive, lost, damaged", icon: "warning", onSelect: () => setAsks("report") } satisfies MenuEntry] : []),
   ];

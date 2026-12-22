@@ -77,15 +77,15 @@ interface FormProps<Value> {
   children?: ReactNode;
 }
 
-/** The choice of one item. `fresh`: another card than `item`, searched for from the start. */
-function ItemFields({ item, library, fresh = false, onChange }: { item: Item; library: Library | undefined; fresh?: boolean; onChange: (item: Item) => void }) {
+/** The choice of one item. `fresh`: another card than `item`, searched for from the start. `onlyThis`: another card is chosen elsewhere. */
+function ItemFields({ item, library, fresh = false, onlyThis = false, onChange }: { item: Item; library: Library | undefined; fresh?: boolean; onlyThis?: boolean; onChange: (item: Item) => void }) {
   const [start] = useState(fresh ? null : item.printing);
   const products = useQuery({ ...productsQuery, enabled: item.kind === "sealed" });
   if (item.kind === "accessory") return <TextField label="Name" placeholder="Sleeves" autoComplete="off" value={item.name} onChange={({ target }) => onChange({ ...item, name: target.value })} />;
   const known = [...new Map([...(item.product ? [item.product] : []), ...(products.data ?? []).map(({ product }) => product)].map((one) => [one.id, one])).values()];
   return (
     <>
-      {item.kind === "card" ? <PrintingPicker library={library} start={start} language={item.language || null} onChoose={(printing) => onChange({ ...item, printing })} />
+      {item.kind === "card" ? <PrintingPicker library={library} start={start} onlyThis={onlyThis && start !== null} language={item.language || null} onChoose={(printing) => onChange({ ...item, printing })} />
         : products.data?.length === 0 ? <Note>There are no sealed products yet. Create one under Sealed products, then it can be chosen here.</Note> : (
           <Select label="Product" value={item.product?.id ?? ""} onChange={({ target }) => onChange({ ...item, product: known.find(({ id }) => id === target.value) ?? null })}>
             <option value="" disabled>{products.data ? "Choose the product" : "Loading the products"}</option>
@@ -180,7 +180,7 @@ export function LineForm({ id, library, currency, ordered, line, before, day: us
           options={(["change", "replace", "gone"] as const).filter((one) => one !== "change" || hasFacts).map((value) => ({ value, label: value === "replace" ? REPLACE[now.kind] : NAMES[value] }))}
         />
       )}
-      {what === "change" && <ItemFields key="change" item={changed} library={library} onChange={(item) => { setChanged(item); setProblem(undefined); }} />}
+      {what === "change" && <ItemFields key="change" onlyThis item={changed} library={library} onChange={(item) => { setChanged(item); setProblem(undefined); }} />}
       {what === "replace" && <ItemFields key="replace" fresh={other.printing === null} item={other} library={library} onChange={(item) => { setOther(item); setProblem(undefined); }} />}
       {most > 1 && <div className="order-count"><span>Copies, of {most}</span><Stepper label={what === "gone" ? "Copies not available" : "Copies"} min={1} max={most} value={copies} onChange={setCount} /></div>}
       {what === "gone" ? (

@@ -101,6 +101,29 @@ test("the same order again brings its new dates, and never its cards", async ({ 
   await expect(add).toBeVisible();
 });
 
+test("paid, sent and the tracking code are written by hand", async ({ page }) => {
+  await openSignedIn(page, "/money");
+  const seller = ownName("Papierdrache");
+  const id = await record(page, { type: "buy", counterparty: seller, lines: [line(3, 1, "2.00")] });
+  await page.goto(`/money/purchases/${id}`);
+  await page.getByRole("button", { name: "More for this entry" }).click();
+  await page.getByRole("menuitem", { name: /^Edit/ }).click();
+  const window = page.getByRole("dialog", { name: "Edit order" });
+  await window.getByLabel("Sent", { exact: true }).fill("30.10.2026");
+  await window.getByLabel("Paid on", { exact: true }).fill("2.11.2026");
+  await expect(window.getByText("This is before the order")).toBeVisible();
+  await window.getByLabel("Sent", { exact: true }).fill("3.11.2026");
+  await window.getByText("More", { exact: true }).click();
+  await window.getByLabel("Tracking code").fill("LX000000000DE");
+  await expectAccessible(page);
+  await expectNoSidewaysScroll(page);
+  await window.getByRole("button", { name: "Save", exact: true }).click();
+  await expect(window).toBeHidden();
+  await expect(page.getByRole("list", { name: "Way of this order" }).getByRole("listitem")).toHaveText([/^Ordered.*1 November 2026$/, /^Paid.*2 November 2026$/, /^Sent.*3 November 2026$/, /^Arrived/]);
+  await expect(page.getByText(/tracking LX000000000DE/)).toBeVisible();
+  expect((await entryOf(page, id)).moments).toMatchObject({ ordered: "2026-11-01", paid: "2026-11-02", sent: "2026-11-03", arrived: null, tracking: "LX000000000DE" });
+});
+
 test("without a collection the page says at once what is missing", async ({ page }) => {
   await openSignedIn(page, "/import");
   await page.goto(`/import/${await makeImport(page, null, purchase(numbered(), ownName("Ohne Ziel"), "arrived"))}`);

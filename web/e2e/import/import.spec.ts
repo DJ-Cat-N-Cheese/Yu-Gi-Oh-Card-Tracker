@@ -115,14 +115,14 @@ test("an order: what is unclear is decided, missing copies are not counted", asy
   await expect(rows(page).filter({ hasText: "Unknown Thing" })).toContainText("Left out");
   await rows(page).getByRole("button", { name: "Hollow Dragon 4" }).click();
   const hollow = page.getByRole("dialog", { name: "Hollow Dragon 4" });
-  await hollow.getByText("Not available", { exact: true }).click();
+  await hollow.getByRole("radio", { name: "Not available", exact: true }).check();
   await hollow.getByRole("checkbox", { name: "Not back yet" }).check();
   await hollow.getByRole("button", { name: "Done" }).click();
   await expect(rows(page).filter({ hasText: "Hollow Dragon 4" })).toContainText("Not available");
   await expect(page.getByText(/to claim back/).filter({ visible: true }).first()).toBeVisible();
   await rows(page).getByRole("button", { name: "Crimson Dragon 3" }).click();
   const dialog = page.getByRole("dialog", { name: "Crimson Dragon 3" });
-  await dialog.getByText("Not available", { exact: true }).click();
+  await dialog.getByRole("radio", { name: "Not available", exact: true }).check();
   await dialog.getByRole("button", { name: "One less" }).click();
   await expect(dialog.getByLabel("Money back", { exact: true })).toHaveValue("3.00");
   await dialog.getByRole("button", { name: "Done" }).click();

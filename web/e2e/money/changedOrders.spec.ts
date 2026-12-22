@@ -55,7 +55,7 @@ test("before saving: German, another card, not available, a gift and a tip", asy
 
   await button(rows(page), "Emerald Dragon 5").click();
   const emerald = dialog(page, "Emerald Dragon 5");
-  await emerald.getByText("Other card", { exact: true }).click();
+  await emerald.getByRole("radio", { name: "Other card", exact: true }).check();
   await button(emerald, "Done").click();
   await expect(emerald.getByRole("alert")).toContainText("Choose the card and its printing.");
   await choose(page, emerald, "Silent Dragon 2");
@@ -65,7 +65,7 @@ test("before saving: German, another card, not available, a gift and a tip", asy
 
   await button(rows(page), "Frozen Dragon 6").click();
   const frozen = dialog(page, "Frozen Dragon 6");
-  await frozen.getByText("Not available", { exact: true }).click();
+  await frozen.getByRole("radio", { name: "Not available", exact: true }).check();
   await expect(frozen.getByLabel("Money back", { exact: true })).toHaveValue("1.10");
   await button(frozen, "Done").click();
   await expect(rows(page).filter({ hasText: "Frozen Dragon 6" })).toContainText("Not available, €1.10 back on 3 November 2026");
@@ -137,11 +137,11 @@ test("a saved order: one change of everything, seen before it is saved, and one 
 
   await button(items(window), "Frozen Dragon 6").click();
   const frozen = dialog(page, "Frozen Dragon 6");
-  await frozen.getByText("Not available", { exact: true }).click();
+  await frozen.getByRole("radio", { name: "Not available", exact: true }).check();
   await button(frozen, "Done").click();
   await button(window, "Tip or refund").click();
   const money = dialog(page, "Tip or refund");
-  await money.getByText("Refund", { exact: true }).click();
+  await money.getByRole("radio", { name: "Refund", exact: true }).check();
   await money.getByLabel("Amount").fill("1");
   await money.getByLabel("Note").fill("Bent sleeve");
   await button(money, "Add").click();
@@ -171,7 +171,7 @@ test("a copy that was sold is asked about, and nothing is guessed", async ({ pag
   const window = dialog(page, "Change order");
   await button(items(window), /^Emerald Dragon 5/).click();
   const emerald = dialog(page, "Emerald Dragon 5");
-  await emerald.getByText("Not available", { exact: true }).click();
+  await emerald.getByRole("radio", { name: "Not available", exact: true }).check();
   await button(emerald, "Done").click();
   await expect(button(window, "Save 1 change")).toBeDisabled();
   await expect(window.locator(".note--warn")).toBeVisible();
