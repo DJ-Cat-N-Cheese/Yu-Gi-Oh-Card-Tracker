@@ -1,12 +1,13 @@
 from __future__ import annotations
 
 import re
-from typing import Any, Callable, Dict, List, Mapping, Optional, Tuple, Union
+from typing import Any, Callable, Dict, List, Mapping, Optional, Set, Tuple, Union
 
 from src.core import rarities
 from src.core.models import ApiCard, ApiCardSet
 from src.core.utils import (
     LANGUAGE_TO_LEGACY_REGION_MAP,
+    REGION_TO_LANGUAGE_MAP,
     generate_variant_id,
     normalize_card_name,
     normalize_set_code_format_safe,
@@ -109,6 +110,8 @@ class VariantResolver:
         # Lazy set-name -> prefix index keyed by (service_id, card_count)
         self._set_name_cache_key: Optional[Tuple[int, int]] = None
         self._set_name_to_prefix: Dict[str, str] = {}
+        self._letters_key: Optional[Tuple[int, int]] = None
+        self._letters: Dict[str, Set[int]] = {}
 
     # ------------------------------------------------------------------
     # Low-level O(1) wrappers (gracefully handle minimal mocks in tests)
@@ -197,6 +200,20 @@ class VariantResolver:
                     return prefix
         return None
 
+    def letters_of_set(self, prefix: str) -> Set[int]:
+        """How many letters the codes of a set have before the number: 0 (LOB-001), 1 (LOB-E001), 2 (LOB-EN001)."""
+        cards = (getattr(self.ygo_service, "_cards_cache", None) or {}).get(self.default_language) or []
+        key = (id(cards), len(cards))
+        if self._letters_key != key:
+            found: Dict[str, Set[int]] = {}
+            for card in cards:
+                for printed in card.card_sets or []:
+                    code = re.match(r"^([A-Z0-9]+)-([A-Z]{0,2})\d+$", printed.set_code.strip().upper())
+                    if code:
+                        found.setdefault(code[1], set()).add(len(code[2]))
+            self._letters_key, self._letters = key, found
+        return self._letters.get(prefix.strip().upper(), set())
+
     # ------------------------------------------------------------------
     # ImportRecord Resolution
     # ------------------------------------------------------------------
@@ -255,6 +272,14 @@ class VariantResolver:
                 if hits:
                     all_hits.extend(hits)
                     break
+        # The name of one of them exactly: the others only share a word with it (LOB-003 and LOB-E003 can be two cards).
+        exact = [hit for hit in all_hits if name_hint and normalize_card_name(hit[0].name) == normalize_card_name(name_hint)]
+        all_hits = exact or all_hits
+        # Letters that name no language, such as SDK-A034, are a printing of their own as well.
+        other = re.compile(rf"{re.escape(pref)}-([A-Z]+){re.escape(num)}")
+        for card in {c.id: c for c, _ in all_hits}.values():
+            all_hits += [(card, s) for s in card.card_sets
+                         if (code := other.fullmatch(s.set_code.strip().upper())) and code[1] not in REGION_TO_LANGUAGE_MAP]
         return _dedupe_variant_pairs(all_hits)
 
     def _filter_by_rarity(

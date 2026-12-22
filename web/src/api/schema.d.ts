@@ -16188,7 +16188,7 @@ export interface components {
         /** PrintingList */
         PrintingList: {
             /** Printings */
-            printings: components["schemas"]["Printing"][];
+            printings: components["schemas"]["PrintingOut"][];
         };
         /** PrintingModel */
         PrintingModel: {
@@ -16204,6 +16204,39 @@ export interface components {
              * @default false
              */
             exact_code: boolean;
+        };
+        /** PrintingOut */
+        PrintingOut: {
+            /** Card Id */
+            card_id: number;
+            /** Variant Id */
+            variant_id: string;
+            /**
+             * Name
+             * @default
+             */
+            name: string;
+            /** Set Code */
+            set_code: string;
+            /**
+             * Set Name
+             * @default
+             */
+            set_name: string;
+            /**
+             * Rarity
+             * @default
+             */
+            rarity: string;
+            /** Image Id */
+            image_id?: number | null;
+            /**
+             * In Catalog
+             * @default true
+             */
+            in_catalog: boolean;
+            /** Value */
+            value: string | null;
         };
         /** PrintingPrices */
         PrintingPrices: {
@@ -18368,6 +18401,12 @@ export interface components {
             /** @description Any printing of the catalog */
             printing?: components["schemas"]["src__services__import_drafts__service__PrintingChoice"] | null;
             /**
+             * For Equal
+             * @description With `printing`: it also counts for the other open rows with the very same question (`equal_rows`)
+             * @default false
+             */
+            for_equal: boolean;
+            /**
              * Product Id
              * @description An existing sealed product
              */
@@ -18515,7 +18554,9 @@ export interface components {
             /** Version Hint */
             version_hint: string | null;
             /** Alternatives */
-            alternatives: components["schemas"]["Printing"][];
+            alternatives: components["schemas"]["PrintingOut"][];
+            /** Equal Rows */
+            equal_rows: number;
             /** Alternatives Total */
             alternatives_total: number;
             product: components["schemas"]["SealedProduct"] | null;

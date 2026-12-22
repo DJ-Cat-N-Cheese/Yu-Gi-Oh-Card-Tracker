@@ -2,6 +2,7 @@ import { useQuery } from "@tanstack/react-query";
 import { useMemo, useState } from "react";
 
 import type { Library } from "../data/library";
+import { money } from "../data/money";
 import { type CardPrinting, cardPrintingsQuery } from "../data/printings";
 import { codeForLanguage } from "../data/setCodes";
 import { Artworks } from "./Artworks";
@@ -65,7 +66,7 @@ export function PrintingPicker<P extends CardPrinting>({ library, start = null, 
         <Select label="Printing" value={printing} onChange={({ target }) => choose(all.find((one) => idOf(one) === target.value))}>
           {printing === "" && <option value="" disabled>{offersLoading || ofCard.isLoading ? "Loading the printings" : "Choose the printing"}</option>}
           {options.map((one) => (
-            <option key={idOf(one)} value={idOf(one)}>{[several && one.name, codeOn(one), one.rarity, images.length > 1 && shows === null && typeof one.image_id === "number" && `artwork ${images.indexOf(one.image_id) + 1}`].filter(Boolean).join(", ")}</option>
+            <option key={idOf(one)} value={idOf(one)}>{[several && one.name, codeOn(one), one.rarity, images.length > 1 && shows === null && typeof one.image_id === "number" && `artwork ${images.indexOf(one.image_id) + 1}`, one.value && money(Number(one.value), "EUR")].filter(Boolean).join(", ")}</option>
           ))}
         </Select>
       )}

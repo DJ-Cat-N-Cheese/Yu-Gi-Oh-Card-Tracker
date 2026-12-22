@@ -56681,7 +56681,7 @@
         "properties": {
           "printings": {
             "items": {
-              "$ref": "#/components/schemas/Printing"
+              "$ref": "#/components/schemas/PrintingOut"
             },
             "type": "array",
             "title": "Printings"
@@ -56731,6 +56731,73 @@
           "rarity"
         ],
         "title": "PrintingModel"
+      },
+      "PrintingOut": {
+        "properties": {
+          "card_id": {
+            "type": "integer",
+            "title": "Card Id"
+          },
+          "variant_id": {
+            "type": "string",
+            "title": "Variant Id"
+          },
+          "name": {
+            "type": "string",
+            "title": "Name",
+            "default": ""
+          },
+          "set_code": {
+            "type": "string",
+            "title": "Set Code"
+          },
+          "set_name": {
+            "type": "string",
+            "title": "Set Name",
+            "default": ""
+          },
+          "rarity": {
+            "type": "string",
+            "title": "Rarity",
+            "default": ""
+          },
+          "image_id": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Image Id"
+          },
+          "in_catalog": {
+            "type": "boolean",
+            "title": "In Catalog",
+            "default": true
+          },
+          "value": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Value"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "card_id",
+          "variant_id",
+          "set_code",
+          "value"
+        ],
+        "title": "PrintingOut"
       },
       "PrintingPrices": {
         "properties": {
@@ -62668,6 +62735,12 @@
             ],
             "description": "Any printing of the catalog"
           },
+          "for_equal": {
+            "type": "boolean",
+            "title": "For Equal",
+            "description": "With `printing`: it also counts for the other open rows with the very same question (`equal_rows`)",
+            "default": false
+          },
           "product_id": {
             "anyOf": [
               {
@@ -63189,10 +63262,14 @@
           },
           "alternatives": {
             "items": {
-              "$ref": "#/components/schemas/Printing"
+              "$ref": "#/components/schemas/PrintingOut"
             },
             "type": "array",
             "title": "Alternatives"
+          },
+          "equal_rows": {
+            "type": "integer",
+            "title": "Equal Rows"
           },
           "alternatives_total": {
             "type": "integer",
@@ -63474,6 +63551,7 @@
           "printing",
           "version_hint",
           "alternatives",
+          "equal_rows",
           "alternatives_total",
           "product",
           "new_product",

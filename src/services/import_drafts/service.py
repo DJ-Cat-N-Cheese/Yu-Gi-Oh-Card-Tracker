@@ -35,7 +35,7 @@ from src.services.exchange_rates import exchange_rates, is_close
 from src.services.import_drafts import prices_paid
 from src.services.import_drafts.commit import change_collection, included, ledger_change, saved_rows, summary
 from src.services.import_drafts.model import ORDERS, Draft, Kind, Mode, Options, Printing, Row, RowKind
-from src.services.import_drafts.plan import STATUSES, UNRESOLVED, Plan, RowPlan, State, make_plan, only_rates_differ
+from src.services.import_drafts.plan import STATUSES, UNRESOLVED, Plan, RowPlan, State, make_plan, only_rates_differ, question_of
 from src.services.import_drafts.reader import UnreadableSource, printings, read_source, table_lines
 from src.services.importers.resolver import VariantResolver
 from src.services.ledger.model import Transaction
@@ -118,6 +118,7 @@ class RowChange(_Input):
     """Correct a row. Fields left out stay as they are."""
 
     printing: Optional[PrintingChoice] = Field(None, description="Any printing of the catalog")
+    for_equal: bool = Field(False, description="With `printing`: it also counts for the other open rows with the very same question (`equal_rows`)")
     product_id: Optional[str] = Field(None, description="An existing sealed product")
     new_product: Optional[ProductInput] = Field(None, description="Create this product when the draft is saved")
     kind: Optional[Literal["card", "sealed", "accessory"]] = Field(None, description="What an unread line is")
@@ -684,6 +685,9 @@ class ImportDraftService:
                        if not p.row.saved and (storages or p.row.kind != "storage")]
             places = {row.id: index for index, row in enumerate(draft.rows)}
             ids = list(dict.fromkeys(ids))
+            if data.for_equal and data.printing is not None:
+                asked = {question_of(row) for row in draft.rows if row.id in ids} - {None}
+                ids += [row.id for row in draft.rows if row.id not in ids and question_of(row) in asked]
             for row_id in ids:
                 if row_id not in places:
                     raise NotFoundError(f"row {row_id} not found")

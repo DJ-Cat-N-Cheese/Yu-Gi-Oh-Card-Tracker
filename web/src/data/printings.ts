@@ -16,4 +16,6 @@ export interface CardPrinting {
   set_code: string;
   rarity: string;
   image_id?: number | null | undefined;
+  /** Euros, where a question names what each choice is worth. */
+  value?: string | null;
 }

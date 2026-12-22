@@ -23,10 +23,12 @@ from src.services.import_drafts.service import DraftChange, DraftView, OptionsIn
 from src.services.import_drafts.stacks import RateBasis
 from src.services.ledger.model import ItemRef
 from src.services.import_drafts.shop_order import ShopOrder
+from src.services.market_values import CardRef
 from src.services.order_times import Moments
 from src.services.ledger.money import format_amount
 from src.core.process_lock import LockTimeout
 from src.services.sealed.products import ProductInput, SealedProduct
+from src.services.updates import shown_prices
 
 T = TypeVar("T")
 MAX_BODY = (drafts.MAX_BYTES + 2) // 3 * 4 + 64 * 1024  # the largest file in base64, plus the other fields
@@ -250,6 +252,20 @@ class NotReceivedOut(BaseModel):
     refunded: Optional[str]  # what you entered
 
 
+class PrintingOut(Printing):
+    value: Optional[str]  # euros; null: the price of this printing is not known
+
+    @classmethod
+    def all(cls, found: List[Printing]) -> "List[PrintingOut]":
+        """With what each is worth, as everywhere in the app. A price that is only known for the card says nothing here."""
+        prices = shown_prices.table({}) if found else None
+        out = []
+        for p in found:
+            shown = prices.of(CardRef(p.card_id, p.set_code, p.rarity, p.image_id, p.variant_id))
+            out.append(cls(**p.model_dump(), value=None if shown.cents is None or shown.of_card else format_amount(shown.cents, "EUR")))
+        return out
+
+
 class RowOut(BaseModel):
     id: int
     kind: RowKind
@@ -263,7 +279,8 @@ class RowOut(BaseModel):
     item: Optional[ItemRef]
     printing: Optional[Printing]
     version_hint: Optional[str]
-    alternatives: List[Printing]  # the first ones; all: GET .../printings
+    alternatives: List[PrintingOut]  # the first ones; all: GET .../printings
+    equal_rows: int  # other open rows with the same question; `for_equal` answers them too
     alternatives_total: int
     product: Optional[SealedProduct]
     new_product: Optional[ProductInput]
@@ -309,7 +326,7 @@ class RowOut(BaseModel):
             **row.model_dump(include={"id", "kind", "source_text", "section", "version_hint", "storage_position", "scanned_at", "alternatives_total",
                                       "quantity", "condition", "language", "first_edition", "storage", "purchase_date", "comment"}),
             status=plan.status, reason=plan.reason, notes=drafts.open_notes(row), edited=sorted(row.original), name=row.name, item=plan.item, printing=row.printing,
-            alternatives=row.alternatives, product=plan.product, new_product=row.new_product, product_alternatives=plan.products,
+            alternatives=PrintingOut.all(row.alternatives), equal_rows=len(plan.equal), product=plan.product, new_product=row.new_product, product_alternatives=plan.products,
             proposed_product=proposed_product(row) if create else None, arrived=row.arrived,
             not_received=NotReceivedOut(missing=row.missing, not_sent=row.not_sent, cancelled=row.cancelled,
                                         suggested_refund=text(plan.refund_share), refunded=text(row.refunded, order_currency)),
@@ -372,7 +389,7 @@ class OpenRows(BaseModel):
 
 
 class PrintingList(BaseModel):
-    printings: List[Printing]
+    printings: List[PrintingOut]
 
 
 # --------------------------------------------------------------------------- requests
@@ -601,7 +618,7 @@ async def get_row(import_id: str, row_id: int) -> RowSeen:
     row = next((plan for plan in view.plan.rows if plan.row.id == row_id), None)
     if row is None:
         raise _error(404, "not_found", f"row {row_id} is not in this import any more")
-    return RowSeen(revision=view.draft.revision, row=RowOut.of(row, view.draft.order.currency))
+    return RowSeen(revision=view.draft.revision, row=await _do(RowOut.of, row, view.draft.order.currency))
 
 
 @router.patch("/imports/{import_id}/rows/{row_id}", response_model=RowChanged)
@@ -611,7 +628,7 @@ async def change_row(import_id: str, row_id: int, data: RowChange, revision: Opt
     await common.card_database()
     view = await _do(drafts.import_draft_service.change_rows, import_id, data, row_ids=[row_id], revision=revision, request_id=key)
     row = next(plan for plan in view.plan.rows if plan.row.id == row_id)
-    return RowChanged(draft=ImportOut.of(view), row=RowOut.of(row, view.draft.order.currency))
+    return RowChanged(draft=ImportOut.of(view), row=await _do(RowOut.of, row, view.draft.order.currency))
 
 
 @router.post("/imports/{import_id}/rows/batch", response_model=ImportOut)
@@ -627,4 +644,4 @@ async def change_rows(import_id: str, data: BatchInput, revision: Optional[int] 
 async def row_printings(import_id: str, row_id: int) -> PrintingList:
     """Every printing of the card a row is about. A row also accepts any other printing of the catalog."""
     await common.card_database()
-    return PrintingList(printings=await _do(drafts.import_draft_service.printings_of, import_id, row_id))
+    return PrintingList(printings=await _do(lambda: PrintingOut.all(drafts.import_draft_service.printings_of(import_id, row_id))))

@@ -42,6 +42,7 @@ class RowPlan:
     products: List[SealedProduct] = field(default_factory=list)  # alternatives
     extras: Optional[int] = None  # this row's share of shipping and fees
     rates: Dict[str, UsedRate] = field(default_factory=dict)  # "unit" and "market", if they are in another currency
+    equal: List[int] = field(default_factory=list)  # other open rows with the very same question
     refund_share: Optional[int] = None  # what the copies that never arrived cost, as a suggestion
 
     @property
@@ -173,6 +174,13 @@ def find_products(row: Row, products: Iterable[SealedProduct]) -> Tuple[Optional
 def proposed_product(row: Row) -> ProductInput:
     """A product to create from the line. Its contents stay open; they are asked for when it is opened."""
     return ProductInput(name=(row.name.strip() or row.source_text.strip() or "Unnamed")[:200], type=product_type(row), set_codes=[row.code] if row.code else [])
+
+
+def question_of(row: Row) -> Optional[Tuple[Any, ...]]:
+    """What is open about the printing of a row: the same for rows that one answer can count for."""
+    if row.kind != "card" or row.printing is not None or not row.alternatives or row.saved or row.excluded:
+        return None
+    return (row.language, row.version_hint, row.code, row.problem, *(p.variant_id for p in row.alternatives))
 
 
 def card_input(row: Row) -> CardInput:
@@ -485,9 +493,6 @@ class _Planner:
         self.stacks[key] = out.after = before + arriving
         out.status = "adds_to_existing" if before else "new"
         out.reason = f"Added to {_count(before)}{where}." if before else f"New{where}."
-        pictures = {p.image_id for p in row.alternatives if row.printing and (p.set_code, p.rarity) == (row.printing.set_code, row.printing.rarity)}
-        if row.version_hint and len(pictures) > 1:  # with one picture, "V.2 - Common" only says which rarity it is
-            out.reason += f" The document says {row.version_hint}; check the artwork."
         return self.arrival(row, out)
 
 
@@ -544,6 +549,12 @@ def make_plan(draft: Draft, state: State) -> Plan:
     done = {row.id: planner.plan(row) for row in sorted(draft.rows, key=lambda r: r.kind != "storage")}
     rows = [done[row.id] for row in draft.rows]
     planner.settle(rows)
+    questions: Dict[Any, List[int]] = defaultdict(list)
+    for p in rows:
+        if question_of(p.row):
+            questions[question_of(p.row)].append(p.row.id)
+    for p in rows:
+        p.equal = [other for other in questions.get(question_of(p.row), ()) if other != p.row.id]
     for p in rows if draft.state == "ready" else ():
         p.rates = _used(draft, p.row)
     if draft.state == "committed":  # its copies are in the collection already

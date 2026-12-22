@@ -23,9 +23,10 @@ import yaml
 from src.core import rarities
 from src.core.utils import normalize_card_name
 from src.services.cardmarket_parser import CardmarketParser, OrderLine, parse_order_meta, section_kind
-from src.services.import_drafts.model import Csv, Draft, Kind, Printing, Row
+from src.services.import_drafts.model import MAX_ALTERNATIVES, Csv, Draft, Kind, Printing, Row
 from src.services.import_drafts.pdf import UnreadablePdf, pdf_text
 from src.services.import_drafts.shop_order import ShopOrder, record_of, shown
+from src.services.import_drafts.which_printing import ask_again
 from src.services.importers.adapters import (
     CSV_PRESETS, CardmarketAdapter, CsvColumnMapperAdapter, JsonBackupAdapter, ScanExportAdapter,
 )
@@ -41,7 +42,6 @@ from src.services.sealed.yugioh import CardInput, check_language
 
 logger = logging.getLogger(__name__)
 
-MAX_ALTERNATIVES = 20
 MAX_ROWS = 50_000
 MAX_COPIES = 100_000
 MAX_YAML = 3_000_000
@@ -280,7 +280,7 @@ def _read_order(draft: Draft, text: str, resolver: VariantResolver) -> str:
             draft.ignored_lines.append(line.text)
         else:
             draft.rows.append(_order_row(line, len(draft.rows) + 1, order.currency, resolver))
-    _versions(draft.rows)
+    ask_again(draft.rows, resolver)
     _line_prices(draft)
     copies = sum(row.quantity for row in draft.rows)
     if meta.contents is not None and meta.contents != copies:
@@ -374,19 +374,6 @@ def _match_prismatic(row: Row, record: ImportRecord, resolver: VariantResolver) 
     if other.printing is not None:
         row.printing, row.problem, row.name, row.notes = other.printing, "", other.name, other.notes
         row.alternatives, row.alternatives_total = other.alternatives, other.alternatives_total
-
-
-def _versions(rows: List[Row]) -> None:
-    """Two versions of one card number in the document, but one printing in the catalog: they are different artworks."""
-    same: Dict[str, List[Row]] = {}
-    for row in rows:
-        if row.printing is not None and row.version_hint:
-            same.setdefault(row.printing.variant_id, []).append(row)
-    for group in same.values():
-        if len({row.version_hint for row in group}) > 1:
-            for row in group:
-                row.notes.append(f"The document has several versions of this card ({', '.join(sorted({r.version_hint or '' for r in group}))}), "
-                                 "the catalog has one. Check the artwork.")
 
 
 def _noted(row: Row, answer: Tuple[Any, str]) -> Any:
@@ -610,7 +597,9 @@ def _match(row: Row, record: ImportRecord, resolver: VariantResolver) -> None:
         same = [p for p in known.values() if p.set_code == found.set_code]
         row.problem = _doubt(record, chosen, resolver) or _unusable(chosen)
         if row.problem:
-            _offer(row, [chosen, *(p for p in known.values() if p.variant_id != chosen.variant_id)])
+            named = resolver._lookup_by_normalized_name(record.name) if record.name else None
+            of_name = printings(resolver, named) if named is not None and named.id != chosen.card_id else []
+            _offer(row, [chosen, *of_name, *(p for p in known.values() if p.variant_id != chosen.variant_id)])
             return
         row.printing = chosen
         if record.name and not _same_name(record.name, chosen.name) and resolver._lookup_by_normalized_name(record.name) is None:

@@ -643,7 +643,7 @@ def test_a_pdf_is_read_while_the_app_itself_is_large(tmp_path):
 
 def test_the_pdf_reader_ends_by_itself(tmp_path):
     """Its own limit counts when the app that would stop it is gone."""
-    limits = [str(pdf.MAX_PAGES), str(pdf.MAX_CHARS), str(pdf.MAX_MEMORY), "1"]
+    limits = [str(pdf.MAX_PAGES), str(pdf.MAX_CHARS), str(pdf.MAX_MEMORY), "1", "1"]
     child = subprocess.Popen([sys.executable, "-I", pdf._CHILD, *limits], stdin=subprocess.PIPE, stdout=subprocess.DEVNULL)
     try:
         assert child.wait(timeout=60) in pdf._EXIT_TIME  # it still waits for its input

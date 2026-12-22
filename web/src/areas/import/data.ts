@@ -146,8 +146,8 @@ async function changeDraft(client: QueryClient, id: string, step: Step, once: On
   const draft = "draft" in step
     ? await take(api.PATCH("/api/v1/imports/{import_id}", { params: { path, query }, body: step.draft, headers: once }))
     : "row" in step
-      ? (await take(api.PATCH("/api/v1/imports/{import_id}/rows/{row_id}", { params: { path: { ...path, row_id: step.row }, query }, body: { reset: false, ...step.change }, headers: once }))).draft
-      : await take(api.POST("/api/v1/imports/{import_id}/rows/batch", { params: { path, query }, body: { filter: step.filter, change: { reset: false, ...step.change } }, headers: once }));
+      ? (await take(api.PATCH("/api/v1/imports/{import_id}/rows/{row_id}", { params: { path: { ...path, row_id: step.row }, query }, body: { reset: false, for_equal: false, ...step.change }, headers: once }))).draft
+      : await take(api.POST("/api/v1/imports/{import_id}/rows/batch", { params: { path, query }, body: { filter: step.filter, change: { reset: false, for_equal: false, ...step.change } }, headers: once }));
   if (from !== undefined && draft.revision > from) made.set(`${id}/${from}`, draft.revision);
   client.setQueryData<Draft>(draftKey(id), (old) => (old && old.revision > draft.revision ? old : draft));
   return draft;

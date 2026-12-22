@@ -20,6 +20,8 @@ ORDERS = ("cardmarket_order", "shop_order")
 class _Stored(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
+MAX_ALTERNATIVES = 20  # printings kept with a row
+
 
 class Printing(_Stored):
     """One printing of the catalog (or, for a backup, of the file) that a row can stand for."""

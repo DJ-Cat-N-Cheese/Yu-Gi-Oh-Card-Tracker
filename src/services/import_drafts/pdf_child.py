@@ -17,8 +17,8 @@ EXIT_MEMORY = 70
 EXIT_TIME = 71
 
 
-def _limit_time(seconds: float) -> None:
-    """``pdf.py`` stops this process in time, but only while the app itself is alive."""
+def _limit_time(seconds: float, wait: float) -> None:
+    """``seconds`` of the processor, ``wait`` by the clock. ``pdf.py`` stops this process too, but only while the app is alive."""
     try:
         import resource
 
@@ -28,7 +28,9 @@ def _limit_time(seconds: float) -> None:
         pass
 
     def watch() -> None:
-        time.sleep(seconds)
+        end = time.monotonic() + wait
+        while time.process_time() < seconds and time.monotonic() < end:
+            time.sleep(0.05)
         os._exit(EXIT_TIME)
 
     threading.Thread(target=watch, daemon=True).start()
@@ -81,8 +83,8 @@ def _limit_memory(limit: int) -> None:
     threading.Thread(target=watch, daemon=True).start()
 
 
-def main(max_pages: int, max_chars: int, max_memory: int, max_seconds: float) -> dict:
-    _limit_time(max_seconds)
+def main(max_pages: int, max_chars: int, max_memory: int, max_seconds: float, max_wait: float) -> dict:
+    _limit_time(max_seconds, max_wait)
     _limit_memory(max_memory)
     import logging
 
@@ -113,7 +115,7 @@ def main(max_pages: int, max_chars: int, max_memory: int, max_seconds: float) ->
 
 
 def run(arguments: list) -> None:
-    answer = main(*(int(value) for value in arguments[:3]), float(arguments[3]))
+    answer = main(*(int(value) for value in arguments[:3]), *(float(value) for value in arguments[3:5]))
     sys.stdout.buffer.write(json.dumps(answer).encode("ascii"))
     sys.stdout.buffer.flush()
 

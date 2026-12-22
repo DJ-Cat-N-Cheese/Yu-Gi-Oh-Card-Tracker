@@ -85,6 +85,7 @@ export function RowLine({ row, draft, library, heading, onOpen }: { row: ImportR
             {plain && <span>{plain}</span>}
             {traits && row.target_storage && <StoragePlace traits={traits} />}
             {open ? <span className="import-asks" data-tip={row.reason}><Icon name="warning" />{askWords(row)}</span> : <span>{rowWords(row)}</span>}
+            {open && row.version_hint && <span>Cardmarket says {row.version_hint}</span>}
             {ready && !out && row.unit_rate && <span>{rowRate(row.unit_rate, row.currency, rateText(row.unit_rate.eur))}</span>}
             {!open && row.notes.length > 0 && <span className="import-asks" data-tip={row.notes.join("\n")}><Icon name="info" />{checkWords(row)}</span>}
           </span>
@@ -92,7 +93,7 @@ export function RowLine({ row, draft, library, heading, onOpen }: { row: ImportR
         figure={price}
         actions={ready && (
           <span className="import-actions">
-            {open && row.kind === "card" && !printing && <Choices row={row} busy={change.busy} onChoose={(id) => send({ printing: { card_id: id.card_id, variant_id: id.variant_id } })} onOpen={onOpen} />}
+            {open && row.kind === "card" && !printing && <Choices row={row} busy={change.busy} onChoose={(id, for_equal) => send({ printing: { card_id: id.card_id, variant_id: id.variant_id }, for_equal })} onOpen={onOpen} />}
             {open && row.kind === "sealed" && <Products row={row} busy={change.busy} onChoose={send} onOpen={onOpen} />}
             {open && (row.kind === "unread" || (printing && !row.target_storage && row.storage)) && <Button small onClick={onOpen}>Correct</Button>}
             {order ? !out && !open && (
@@ -110,22 +111,25 @@ export function RowLine({ row, draft, library, heading, onOpen }: { row: ImportR
 }
 
 /** What it can be, one press each. Nothing is chosen before. */
-function Choices({ row, busy, onChoose, onOpen }: { row: ImportRow; busy: boolean; onChoose: (printing: ImportRow["alternatives"][number]) => void; onOpen: () => void }) {
+function Choices({ row, busy, onChoose, onOpen }: { row: ImportRow; busy: boolean; onChoose: (printing: ImportRow["alternatives"][number], forEqual: boolean) => void; onOpen: () => void }) {
+  const [forEqual, setForEqual] = useState(false);
   const { alternatives: all } = row;
   if (all.length === 0) return <Button small onClick={onOpen}>Find the card</Button>;
   if (all.length > FEW || row.alternatives_total > FEW) return <Button small onClick={onOpen}>Choose the printing</Button>;
+  const equal = row.equal_rows;
   const names = new Set(all.map(({ card_id }) => card_id)).size > 1;
   const codes = new Set(all.map(({ set_code }) => set_code)).size > 1;
   const images = [...new Set(all.map(({ image_id }) => image_id))];
   return (
     <>
       {all.map((one) => (
-        <Button key={`${one.card_id}/${one.variant_id}`} small disabled={busy} onClick={() => onChoose(one)}>
+        <Button key={`${one.card_id}/${one.variant_id}`} small disabled={busy} onClick={() => onChoose(one, forEqual)}>
           {images.length > 1 && <Thumb picture={cardPicture(one.image_id ?? one.card_id)} />}
-          {[names && one.name, codes && one.set_code, one.rarity || "No rarity", !names && images.length > 1 && `artwork ${images.indexOf(one.image_id) + 1}`].filter(Boolean).join(", ")}
+          {[names && one.name, codes && one.set_code, one.rarity || "No rarity", !names && images.length > 1 && `artwork ${images.indexOf(one.image_id) + 1}`, one.value !== null && amount(one.value, "EUR")].filter(Boolean).join(", ")}
         </Button>
       ))}
       <Button small look="quiet" onClick={onOpen}>Another</Button>
+      {equal > 0 && <Chip on={forEqual} onChange={setForEqual}>Also for {equal === 1 ? "the equal line" : `${equal} equal lines`}</Chip>}
     </>
   );
 }

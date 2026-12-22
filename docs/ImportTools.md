@@ -55,6 +55,15 @@ A Cardmarket order (the PDF of a purchase, or its text) is read by **fixed rules
 - **On its way:** if the document says "Not yet arrived", `options.arrived` starts as `false`: the cards wait until the parcel is marked as arrived (**Arrived** at the order, or `POST /money/entries/{id}/arrived` with `collection`), and then go where the import was to put them. You can switch it before saving.
 - **The same order again:** upload the document again after it was sent or arrived. The draft names the order that is there (`order.duplicate_of`) and what the document newly knows (`order.new_dates`). `POST /imports/{id}/dates` with the `revision` and `base` you looked at adds exactly that; cards and costs never come twice. One undo takes the dates away again. An order that was saved without its number is recognized by its day, seller, copies and prices.
 
+A document does not always say which printing you got. Then the line is asked, never taken:
+
+- **Several artworks.** The catalog rarely knows which picture a printing shows, so a card with several is asked.
+- **With or without letters.** Early sets exist as `LOB-005` and as `LOB-EN005`, at very different prices. Both are offered, also if the catalog lists only the one without letters; the other is then marked `in_catalog: false`.
+- **Another number, name or rarity** than the catalog knows for this card.
+- **Two versions in one document** (`V.3`, `V.4`) where the catalog knows one printing.
+
+`(V.2 - Common)` is Cardmarket's own count. In which order it counts is known nowhere, so it never decides; it stands beside the question. Each choice shows picture, code, rarity and `value`, the price of that very printing. Lines with the same question have `equal_rows` above 0: with `for_equal: true` one answer counts for all of them.
+
 ### Orders from other sites
 Give the confirmation (a mail, a page, a PDF) to an assistant that is connected to OpenYuGi ([MCP](MCP.md)). It reads the confirmation and sends what it says with `import_order`, or `POST /api/v1/imports/orders`. The order lands in the same preview as a Cardmarket order, with the same matching and the same questions, under **Add → Import**. Nothing is saved until you save it there, or tell the assistant to (`import_save`). Whether the assistant may call that tool without asking you is a setting of the assistant; a `read` key can neither send nor save.
 
