@@ -6,12 +6,12 @@ import { Artworks } from "../../ui/Artworks";
 import { Button } from "../../ui/Button";
 import { Combobox } from "../../ui/Combobox";
 import { Dialog } from "../../ui/Dialog";
-import { AmountField, Select, TextField } from "../../ui/Field";
+import { AmountField, DateField, Select, TextField } from "../../ui/Field";
 import { Note } from "../../ui/Note";
 import { NotSavedNote } from "../../ui/NotSavedNote";
 import { Stepper } from "../../ui/Stepper";
 import { fieldsReady, useField } from "../../ui/useField";
-import { useAmount } from "../../ui/useReadField";
+import { useAmount, useDay } from "../../ui/useReadField";
 import { cardPrintingsQuery, type Draft, type ImportRow, type RowChange, rowPrintingsQuery, useDraftChange } from "./data";
 import { SIGNS, storageNames } from "./Options";
 import { amount, amountOf, centsOf, isLeftOut, isOrder } from "./words";
@@ -64,6 +64,8 @@ function Form({ id, row, draft, library, change, onNothing }: Props & { id: stri
   const count = useField(row.quantity > 0 ? `${row.quantity}` : "", (text) => (/^[1-9]\d{0,4}$/.test(text.trim()) ? undefined : "Enter how many copies"));
   const sign = SIGNS[row.currency] ?? row.currency;
   const price = useAmount({ currency: sign, strict: true, optional: true, start: centsOf(row.unit_amount) });
+  const market = useAmount({ currency: SIGNS[row.market_currency] ?? row.market_currency, strict: true, optional: true, start: centsOf(row.market_amount) });
+  const bought = useDay({ past: true, optional: true, start: row.purchase_date ?? undefined });
   const refunded = useAmount({ currency: sign, strict: true, optional: true, start: centsOf(row.not_received.refunded) });
 
   const cards = useMemo(() => library?.cards.id.map((cardId, at) => ({ value: `${cardId}`, label: library.cards.name[at]! })).toSorted((a, b) => (a.label < b.label ? -1 : 1)) ?? [], [library]);
@@ -84,7 +86,7 @@ function Form({ id, row, draft, library, change, onNothing }: Props & { id: stri
 
   const submit = (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault();
-    if (!fieldsReady(event.currentTarget, [count, price, refunded])) return;
+    if (!fieldsReady(event.currentTarget, [count, price, ...(kind === "card" ? [market, bought] : []), refunded])) return;
     const what: RowChange = {
       ...(kind === "card" && chosen && printing !== now && { printing: { card_id: chosen.card_id, variant_id: chosen.variant_id! } }),
       ...(kind === "sealed" && product !== productNow && (product === NEW ? { new_product: row.proposed_product ?? row.new_product } : product && { product_id: product })),
@@ -96,6 +98,8 @@ function Form({ id, row, draft, library, change, onNothing }: Props & { id: stri
       ...(kind === "card" && edition !== row.first_edition && { first_edition: edition }),
       ...(kind === "card" && storage !== (row.storage ?? "") && { storage: storage || null }),
       ...(price.value !== (centsOf(row.unit_amount) ?? null) && { unit_amount: amountOf(price.value) }),
+      ...(kind === "card" && market.value !== (centsOf(row.market_amount) ?? null) && { market_amount: amountOf(market.value) }),
+      ...(kind === "card" && bought.value !== row.purchase_date && { purchase_date: bought.value }),
       ...(refunded.value !== (centsOf(row.not_received.refunded) ?? null) && { refunded: amountOf(refunded.value) }),
       ...(["missing", "not_sent", "cancelled"] as const).filter((one) => lost[one] !== row.not_received[one]).reduce((sum, one) => ({ ...sum, [one]: lost[one] }), {}),
     };
@@ -135,8 +139,14 @@ function Form({ id, row, draft, library, change, onNothing }: Props & { id: stri
       {kind === "accessory" && <TextField label="Name" autoComplete="off" value={name} onChange={({ target }) => setName(target.value)} />}
       <div className="import-pair">
         <TextField label="Copies" inputMode="numeric" autoComplete="off" {...count.props} />
-        <AmountField label="Price per copy" {...price.props} />
+        <AmountField label="Price per copy" hint={row.priced_copies < row.quantity && row.unit_amount !== null ? `Known for ${row.priced_copies} of ${row.quantity}` : undefined} {...price.props} />
       </div>
+      {kind === "card" && (
+        <div className="import-pair">
+          <DateField label="Bought on" {...bought.props} />
+          <AmountField label="Market price" {...market.props} />
+        </div>
+      )}
       {kind !== "accessory" && (
         <div className="import-pair">
           <Select label="Language" value={language} onChange={({ target }) => setLanguage(target.value)}>{library ? library.vocabulary.languages.map(({ id: value, label }) => <option key={value} value={value}>{label}</option>) : <option>{language}</option>}</Select>

@@ -52,7 +52,7 @@ New: the edition is asked once per session (`counts.asks_edition`, `same_for_all
 ## Import (`src/ui/import_tools.py`)
 Asked for by the inventory for the switch (L4), all five there: own column choice with presets; target of orders; filling in empty purchase fields; report of lines that were not understood; undo of an import.
 
-Ei = `web/e2e/import/import.spec.ts`, P = `tests/test_import_orders_api.py` (the cases of `tests/test_purchase_import_e2e.py` against `POST /imports`), D = `tests/test_import_drafts.py`, O = `tests/test_operations.py`, W = `web/src/areas/import/words.test.ts`.
+Ei = `web/e2e/import/import.spec.ts`, P = `tests/test_import_orders_api.py` (the cases of `tests/test_purchase_import_e2e.py` against `POST /imports`), D = `tests/test_import_drafts.py`, V = `tests/test_import_values.py`, O = `tests/test_operations.py`, W = `web/src/areas/import/words.test.ts`.
 
 | Older function | New | Status | Test |
 |---|---|---|---|
@@ -61,22 +61,24 @@ Ei = `web/e2e/import/import.spec.ts`, P = `tests/test_import_orders_api.py` (the
 | `refresh_dry_run`, step 2 summary | `preview`, `saves`, `GET /imports/{id}/rows` | page: Before you save; every row with search, filters, sort | D, Ei rows |
 | target collection (also of an order), new collection, default storage, storage policy and remap | `options` | page: Save to, More options | D, Ei a file; new collection: Ei; remap not tested in the browser |
 | modes add, replace, subtract; warning | `options.mode`, `GET /imports/{id}/removals` | page: What to do; "View what goes" names every stack | D, Ei replacing |
-| `set_backfill_overwrite`, `commit_backfill`: empty purchase prices and dates | mode `prices_only`, `overwrite_prices` | page: Only prices and dates; the switch also replaces what is there. Not taken over: recording the order as a purchase at the same time, because the ledger would count the copies twice | P, Ei an order for cards that are there |
+| `set_backfill_overwrite`, `commit_backfill`: empty purchase prices and dates | mode `prices_only`, `overwrite_prices` | page: Only prices and dates, for a file and for an order; in every storage; the switch also replaces what is there. The order is recorded as the purchase of these copies, a second import is refused, and copies whose origin is known are asked about | V, P, Ei an order for cards that are there |
 | `is_purchase_import`, `records_order`, `set_order_field`, purchase panel | `order`, `record_purchase`, `arrived` | page: the order with its sums, details, postage and fees | D, Ei an order |
 | `handle_review_resolved`, `handle_review_undone` | `PATCH /imports/{id}/rows/{row}` | page: printings as buttons, Find the card, New product, Leave out | D, Ei rows, an order |
 | `commit_import` | `POST /imports/{id}/commit`: one operation or nothing | page: the button says how many copies | O, P, Ei lost answer, changed meanwhile |
 | `undo_last_import` | `POST /undo` | page: Undo in the message, on the import and in the list | O, P, Ei undo, two devices |
-| `download_unparsed_report` | rows of the statuses `unread`, `needs_decision`; `ignored_lines` | page: Open rows as a file, Lines without an article | D, Ei open rows |
+| `download_unparsed_report` | rows of the statuses `unread`, `needs_decision`; `ignored_lines` | page: Open rows as a file (with headings, line and reason, to be imported again), Lines without an article | V, Ei open rows |
+| a backup with prices, `priced_quantity`, dates, slot, time of the scan | `replace` and `add` keep all of it | page: "Stacks with other values" | V, Ei a backup |
+| a purchase price as a point in the price history (`cardmarket-purchase`) | not written by the new import; the ledger has the purchase | open: needs a yes or no | none |
 | `handle_merge` (two collections into a third) | with the collections, see `PARITY-g1.md` | not part of the import page | |
 
-New: a price that can be read in two ways is left open and asked, in the file and in the field; several rows are changed together; copies that never came; damaged imports can be thrown away.
+New: prices keep their currency, and a missing exchange rate is asked for before anything is lost; the same file a second time is told; a price that can be read in two ways is left open and asked, in the file and in the field; several rows are changed together; copies that never came; damaged imports can be thrown away.
 
 | Concept | Where on Import | Test |
 |---|---|---|
 | 2, 17 | options and details folded; 200 rows at a time | Ei |
 | 3, 21 | "Import 4 copies", "Which price?", "Not found" | W, Ei |
 | 5 | numbers of rows at once, one after the other; saving waits for the server | Ei fast changes |
-| 7, 8 | the kind of the file is recognized; collection from last time | Ei |
+| 7, 8 | the kind of the file is recognized; the collection that is open | Ei a day |
 | 9, 10 | amounts and dates as people write them, unclear ones asked | Ei a price, `reading.test.ts` |
 | 11 | everything before saving can be looked at; Undo after it | Ei |
 | 12 | dropping a file | Ei through the file field only |

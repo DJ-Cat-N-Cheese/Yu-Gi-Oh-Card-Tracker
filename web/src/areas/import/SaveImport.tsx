@@ -5,8 +5,9 @@ import { Button, ButtonLink } from "../../ui/Button";
 import { Note } from "../../ui/Note";
 import { NotSavedNote } from "../../ui/NotSavedNote";
 import type { Draft, useSaveImport } from "./data";
+import { MoneyQuestions } from "./Options";
 import { Removals } from "./Removals";
-import { saveLabel, some } from "./words";
+import { askedElsewhere, saveLabel, some } from "./words";
 
 type Save = ReturnType<typeof useSaveImport>;
 const REMOVES = ["replace", "subtract"];
@@ -30,7 +31,8 @@ export function SaveNotes({ draft, save }: { draft: Draft; save: Save }) {
   return (
     <>
       <NotSavedNote change={save} />
-      {draft.state === "ready" && reason && <Note kind="warn" action={saves.open_rows > 0 && options.collection ? decide : undefined}>{reason}</Note>}
+      <MoneyQuestions draft={draft} />
+      {draft.state === "ready" && reason && !askedElsewhere(reason) && <Note kind="warn" action={saves.open_rows > 0 && options.collection ? decide : undefined}>{reason}</Note>}
       {draft.state === "ready" && saves.removed > 0 && (
         <Note kind="warn" action={<Button small onClick={() => setLooking(true)}>View what goes</Button>}>
           {some(saves.removed, "copy", "copies")} will be removed from {some(saves.removed_stacks, "place")}. You can undo it.

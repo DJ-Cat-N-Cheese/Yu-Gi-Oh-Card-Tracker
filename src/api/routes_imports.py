@@ -92,13 +92,14 @@ class OrderOut(BaseModel):
     date: Optional[str]
     currency: str
     fx_rate: Optional[str]
+    rates: Dict[str, str]  # EUR for one unit of the other currencies among the prices
     shipping: str
     fees: str
     stated_articles: Optional[str]  # as printed on the document
     stated_total: Optional[str]
     adds_up: Optional[bool]  # null: the document states no totals
     difference: Optional[str]  # stated minus calculated
-    unclear: List[str]  # shipping or fees that are printed but not readable for certain; enter them
+    unclear: List[str]  # shipping or fees that are printed but not readable for certain, or the currency of prices without a sign; enter them
     duplicate_of: Optional[str]  # a purchase with this reference exists already
 
 
@@ -113,7 +114,8 @@ class SavesOut(BaseModel):
     removed: int  # cards that will be gone; GET .../removals names each stack
     removed_stacks: int
     expected: int  # recorded as ordered; neither owned nor part of the collection's value
-    prices: int
+    prices: int  # stacks whose price, date or other values change
+    lost_prices: Dict[str, int]  # by currency: prices that stay empty as long as its exchange rate is not known
     accessories: int  # part of the purchase, never of the collection
     new_products: int
     new_storages: int
@@ -131,6 +133,15 @@ class MoneyOut(BaseModel):
     not_received: str  # articles that did not arrive: the refund to expect, only a suggestion
     refunded: str  # what you entered
     rows_without_price: int
+    rows_in_other_currencies: int  # not in these sums
+
+
+class EarlierOut(BaseModel):
+    """The same file was read before."""
+
+    id: str
+    saved: bool  # its rows, or a part of them, are in the collection already
+    at: str
 
 
 class PreviewOut(BaseModel):
@@ -167,6 +178,7 @@ class ImportOut(ImportHead):
     new_storages: List[str]
     warnings: List[str]
     ignored_lines: List[str]  # lines of the document that are no articles
+    earlier: Optional[EarlierOut]
     block_reason: Optional[str]  # why it cannot be saved yet
     operation_id: Optional[str]  # what saved it, or its latest part, for ``POST /undo``
     replayed: bool = False
@@ -183,13 +195,14 @@ class ImportOut(ImportHead):
             **ImportHead.values(draft), base=plan.base, options=draft.options, csv=draft.csv, counts=plan.counts, kinds=plan.kinds,
             order=OrderOut(
                 platform=order.platform, reference=order.reference, seller=order.seller, date=order.date, currency=order.currency,
-                fx_rate=order.fx_rate, shipping=text(order.shipping), fees=text(order.fees),
+                fx_rate=order.fx_rate, rates=order.rates, shipping=text(order.shipping), fees=text(order.fees),
                 stated_articles=text(order.stated_articles), stated_total=text(order.stated_total), adds_up=money.adds_up,
                 difference=text(money.difference), unclear=order.unclear, duplicate_of=plan.duplicate_of),
             saves=SavesOut.model_validate(plan.saves),
             money=MoneyOut(currency=order.currency, articles=text(money.articles), extras=text(money.extras), total=text(money.total),
                            left_out=text(money.left_out), not_received=text(money.not_received), refunded=text(money.refunded),
-                           rows_without_price=money.unknown_price_rows),
+                           rows_without_price=money.unknown_price_rows, rows_in_other_currencies=money.other_currency_rows),
+            earlier=EarlierOut(id=view.earlier.id, saved=view.earlier.operation_id is not None, at=view.earlier.updated_at) if view.earlier else None,
             preview=PreviewOut(before=plan.copies_before, after=plan.copies_after), new_storages=plan.new_storages,
             warnings=plan.warnings, ignored_lines=draft.ignored_lines, block_reason=plan.block_reason, operation_id=draft.operation_id,
             replayed=replayed)
@@ -236,6 +249,10 @@ class RowOut(BaseModel):
     cost: Optional[str]
     market_amount: Optional[str]
     currency: str
+    market_currency: str
+    priced_copies: int  # the price covers only so many of the copies
+    storage_position: Optional[str]  # the slot
+    scanned_at: Optional[str]
     purchase_date: Optional[str]
     comment: Optional[str]
     before_quantity: Optional[int]
@@ -246,20 +263,23 @@ class RowOut(BaseModel):
     def of(cls, plan: RowPlan, currency: str) -> "RowOut":
         row = plan.row
 
-        def text(minor: Optional[int]) -> Optional[str]:
+        order_currency, currency, market_currency = currency, row.unit_currency or currency, row.market_currency or currency
+
+        def text(minor: Optional[int], currency: str = currency) -> Optional[str]:
             return format_amount(minor, currency)
 
         create = row.kind == "sealed" and plan.product is None and row.new_product is None
         return cls(
-            **row.model_dump(include={"id", "kind", "source_text", "section", "notes", "version_hint", "alternatives_total",
+            **row.model_dump(include={"id", "kind", "source_text", "section", "version_hint", "storage_position", "scanned_at", "alternatives_total",
                                       "quantity", "condition", "language", "first_edition", "storage", "purchase_date", "comment"}),
-            status=plan.status, reason=plan.reason, edited=sorted(row.original), name=row.name, item=plan.item, printing=row.printing,
+            status=plan.status, reason=plan.reason, notes=drafts.open_notes(row), edited=sorted(row.original), name=row.name, item=plan.item, printing=row.printing,
             alternatives=row.alternatives, product=plan.product, new_product=row.new_product, product_alternatives=plan.products,
             proposed_product=proposed_product(row) if create else None, arrived=row.arrived,
             not_received=NotReceivedOut(missing=row.missing, not_sent=row.not_sent, cancelled=row.cancelled,
-                                        suggested_refund=text(plan.refund_share), refunded=text(row.refunded)),
+                                        suggested_refund=text(plan.refund_share), refunded=text(row.refunded, order_currency)),
             target_storage=plan.storage, unit_amount=text(row.unit_amount), line_amount=text(row.line_amount),
-            extras=text(plan.extras), cost=text(plan.cost), market_amount=text(row.market_amount), currency=currency,
+            extras=text(plan.extras), cost=text(plan.cost), market_amount=text(row.market_amount, market_currency), currency=currency, market_currency=market_currency,
+            priced_copies=row.priced,
             before_quantity=plan.before, after_quantity=plan.after, saved_by=row.saved)
 
 
@@ -303,6 +323,11 @@ class RemovalList(BaseModel):
 class RowChanged(BaseModel):
     draft: ImportOut
     row: RowOut
+
+
+class OpenRows(BaseModel):
+    filename: str
+    text: str
 
 
 class PrintingList(BaseModel):
@@ -464,6 +489,14 @@ async def list_rows(import_id: str, q: Optional[str] = Query(None, max_length=20
                        rows=[RowOut.of(row, page.currency) for row in page.rows])
 
     return await _do(work)
+
+
+@router.get("/imports/{import_id}/open-rows", response_model=OpenRows)
+async def open_rows(import_id: str) -> OpenRows:
+    """The rows that are still open as a file: a table with its headings and the reason, or lines with the reason above.
+    Corrected, it can be imported again."""
+    name, text = await _do(drafts.import_draft_service.open_rows, import_id)
+    return OpenRows(filename=name, text=text)
 
 
 @router.patch("/imports/{import_id}/rows/{row_id}", response_model=RowChanged)

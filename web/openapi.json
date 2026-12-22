@@ -8754,6 +8754,76 @@
         }
       }
     },
+    "/api/v1/imports/{import_id}/open-rows": {
+      "get": {
+        "tags": [
+          "imports"
+        ],
+        "summary": "Open Rows",
+        "description": "The rows that are still open as a file: a table with its headings and the reason, or lines with the reason above.\nCorrected, it can be imported again.",
+        "operationId": "open_rows_api_v1_imports__import_id__open_rows_get",
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "import_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Import Id"
+            }
+          },
+          {
+            "name": "allow_incomplete",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "boolean",
+              "description": "If the ledger is damaged: answer with what comes before the damaged line. The header X-Ledger-Incomplete then names that line; figures are incomplete.",
+              "default": false,
+              "title": "Allow Incomplete"
+            },
+            "description": "If the ledger is damaged: answer with what comes before the damaged line. The header X-Ledger-Incomplete then names that line; figures are incomplete."
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/OpenRows"
+                }
+              }
+            }
+          },
+          "4XX": {
+            "description": "The request was refused",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "5XX": {
+            "description": "The server failed",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/v1/imports/{import_id}/rows/{row_id}": {
       "patch": {
         "tags": [
@@ -32236,6 +32306,30 @@
         "type": "object",
         "title": "DuplicateUndoRequest"
       },
+      "EarlierOut": {
+        "properties": {
+          "id": {
+            "type": "string",
+            "title": "Id"
+          },
+          "saved": {
+            "type": "boolean",
+            "title": "Saved"
+          },
+          "at": {
+            "type": "string",
+            "title": "At"
+          }
+        },
+        "type": "object",
+        "required": [
+          "id",
+          "saved",
+          "at"
+        ],
+        "title": "EarlierOut",
+        "description": "The same file was read before."
+      },
       "EditedCard": {
         "properties": {
           "id": {
@@ -33921,6 +34015,16 @@
             "type": "array",
             "title": "Ignored Lines"
           },
+          "earlier": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/EarlierOut"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
           "block_reason": {
             "anyOf": [
               {
@@ -33970,6 +34074,7 @@
           "new_storages",
           "warnings",
           "ignored_lines",
+          "earlier",
           "block_reason",
           "operation_id"
         ],
@@ -35780,6 +35885,10 @@
           "rows_without_price": {
             "type": "integer",
             "title": "Rows Without Price"
+          },
+          "rows_in_other_currencies": {
+            "type": "integer",
+            "title": "Rows In Other Currencies"
           }
         },
         "type": "object",
@@ -35791,7 +35900,8 @@
           "left_out",
           "not_received",
           "refunded",
-          "rows_without_price"
+          "rows_without_price",
+          "rows_in_other_currencies"
         ],
         "title": "MoneyOut"
       },
@@ -36308,6 +36418,24 @@
           "action"
         ],
         "title": "OlderCards"
+      },
+      "OpenRows": {
+        "properties": {
+          "filename": {
+            "type": "string",
+            "title": "Filename"
+          },
+          "text": {
+            "type": "string",
+            "title": "Text"
+          }
+        },
+        "type": "object",
+        "required": [
+          "filename",
+          "text"
+        ],
+        "title": "OpenRows"
       },
       "OpeningAmountInput": {
         "properties": {
@@ -37492,6 +37620,11 @@
             "title": "Record Purchase",
             "default": false
           },
+          "without_prices": {
+            "type": "boolean",
+            "title": "Without Prices",
+            "default": false
+          },
           "arrived": {
             "type": "boolean",
             "title": "Arrived",
@@ -37608,6 +37741,18 @@
             "title": "Record Purchase",
             "description": "Also record a purchase in the ledger"
           },
+          "without_prices": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Without Prices",
+            "description": "Save although prices without an exchange rate stay empty"
+          },
           "arrived": {
             "anyOf": [
               {
@@ -37705,6 +37850,35 @@
             "title": "Fx Rate",
             "description": "EUR for one unit of the currency on that day"
           },
+          "rates": {
+            "anyOf": [
+              {
+                "additionalProperties": {
+                  "anyOf": [
+                    {
+                      "type": "string"
+                    },
+                    {
+                      "type": "integer"
+                    },
+                    {
+                      "type": "number"
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ]
+                },
+                "type": "object",
+                "maxProperties": 20
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Rates",
+            "description": "The same for each currency among the prices, e.g. {\"USD\": \"0.92\"}; null: not known. Currencies left out stay as they are"
+          },
           "shipping": {
             "anyOf": [
               {
@@ -37792,6 +37966,13 @@
             ],
             "title": "Fx Rate"
           },
+          "rates": {
+            "additionalProperties": {
+              "type": "string"
+            },
+            "type": "object",
+            "title": "Rates"
+          },
           "shipping": {
             "type": "string",
             "title": "Shipping"
@@ -37871,6 +38052,7 @@
           "date",
           "currency",
           "fx_rate",
+          "rates",
           "shipping",
           "fees",
           "stated_articles",
@@ -44885,6 +45067,36 @@
             "type": "string",
             "title": "Currency"
           },
+          "market_currency": {
+            "type": "string",
+            "title": "Market Currency"
+          },
+          "priced_copies": {
+            "type": "integer",
+            "title": "Priced Copies"
+          },
+          "storage_position": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Storage Position"
+          },
+          "scanned_at": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Scanned At"
+          },
           "purchase_date": {
             "anyOf": [
               {
@@ -44975,6 +45187,10 @@
           "cost",
           "market_amount",
           "currency",
+          "market_currency",
+          "priced_copies",
+          "storage_position",
+          "scanned_at",
           "purchase_date",
           "comment",
           "before_quantity",
@@ -45092,6 +45308,13 @@
             "type": "integer",
             "title": "Prices"
           },
+          "lost_prices": {
+            "additionalProperties": {
+              "type": "integer"
+            },
+            "type": "object",
+            "title": "Lost Prices"
+          },
           "accessories": {
             "type": "integer",
             "title": "Accessories"
@@ -45126,6 +45349,7 @@
           "removed_stacks",
           "expected",
           "prices",
+          "lost_prices",
           "accessories",
           "new_products",
           "new_storages",

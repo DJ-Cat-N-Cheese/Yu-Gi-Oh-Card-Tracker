@@ -1717,6 +1717,27 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/imports/{import_id}/open-rows": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Open Rows
+         * @description The rows that are still open as a file: a table with its headings and the reason, or lines with the reason above.
+         *     Corrected, it can be imported again.
+         */
+        get: operations["open_rows_api_v1_imports__import_id__open_rows_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/imports/{import_id}/rows/{row_id}": {
         parameters: {
             query?: never;
@@ -8004,6 +8025,18 @@ export interface components {
             /** Merge Id */
             merge_id?: string | null;
         };
+        /**
+         * EarlierOut
+         * @description The same file was read before.
+         */
+        EarlierOut: {
+            /** Id */
+            id: string;
+            /** Saved */
+            saved: boolean;
+            /** At */
+            at: string;
+        };
         /** EditedCard */
         EditedCard: {
             /** Id */
@@ -8650,6 +8683,7 @@ export interface components {
             warnings: string[];
             /** Ignored Lines */
             ignored_lines: string[];
+            earlier: components["schemas"]["EarlierOut"] | null;
             /** Block Reason */
             block_reason: string | null;
             /** Operation Id */
@@ -9362,6 +9396,8 @@ export interface components {
             refunded: string;
             /** Rows Without Price */
             rows_without_price: number;
+            /** Rows In Other Currencies */
+            rows_in_other_currencies: number;
         };
         /** MonthOut */
         MonthOut: {
@@ -9569,6 +9605,13 @@ export interface components {
              * @enum {string}
              */
             action: "take" | "leave";
+        };
+        /** OpenRows */
+        OpenRows: {
+            /** Filename */
+            filename: string;
+            /** Text */
+            text: string;
         };
         /** OpeningAmountInput */
         OpeningAmountInput: {
@@ -9968,6 +10011,11 @@ export interface components {
              */
             record_purchase: boolean;
             /**
+             * Without Prices
+             * @default false
+             */
+            without_prices: boolean;
+            /**
              * Arrived
              * @default true
              */
@@ -10001,6 +10049,11 @@ export interface components {
              */
             record_purchase?: boolean | null;
             /**
+             * Without Prices
+             * @description Save although prices without an exchange rate stay empty
+             */
+            without_prices?: boolean | null;
+            /**
              * Arrived
              * @description False: still on its way; copies count as expected until confirmed
              */
@@ -10026,6 +10079,13 @@ export interface components {
              * @description EUR for one unit of the currency on that day
              */
             fx_rate?: string | number | null;
+            /**
+             * Rates
+             * @description The same for each currency among the prices, e.g. {"USD": "0.92"}; null: not known. Currencies left out stay as they are
+             */
+            rates?: {
+                [key: string]: string | number | null;
+            } | null;
             /** Shipping */
             shipping?: string | number | null;
             /** Fees */
@@ -10045,6 +10105,10 @@ export interface components {
             currency: string;
             /** Fx Rate */
             fx_rate: string | null;
+            /** Rates */
+            rates: {
+                [key: string]: string;
+            };
             /** Shipping */
             shipping: string;
             /** Fees */
@@ -12496,6 +12560,14 @@ export interface components {
             market_amount: string | null;
             /** Currency */
             currency: string;
+            /** Market Currency */
+            market_currency: string;
+            /** Priced Copies */
+            priced_copies: number;
+            /** Storage Position */
+            storage_position: string | null;
+            /** Scanned At */
+            scanned_at: string | null;
             /** Purchase Date */
             purchase_date: string | null;
             /** Comment */
@@ -12556,6 +12628,10 @@ export interface components {
             expected: number;
             /** Prices */
             prices: number;
+            /** Lost Prices */
+            lost_prices: {
+                [key: string]: number;
+            };
             /** Accessories */
             accessories: number;
             /** New Products */
@@ -19724,6 +19800,49 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["RowList"];
+                };
+            };
+            /** @description The request was refused */
+            "4XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description The server failed */
+            "5XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
+    open_rows_api_v1_imports__import_id__open_rows_get: {
+        parameters: {
+            query?: {
+                /** @description If the ledger is damaged: answer with what comes before the damaged line. The header X-Ledger-Incomplete then names that line; figures are incomplete. */
+                allow_incomplete?: boolean;
+            };
+            header?: never;
+            path: {
+                import_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["OpenRows"];
                 };
             };
             /** @description The request was refused */

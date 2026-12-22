@@ -5,6 +5,7 @@ import { type FormEvent, useId, useState } from "react";
 import { useNavigate } from "react-router";
 
 import { messageOf } from "../../api/errors";
+import { useOpenCollection } from "../../data/openCollection";
 import { timeWords } from "../../data/text";
 import { Button } from "../../ui/Button";
 import { Dialog } from "../../ui/Dialog";
@@ -29,7 +30,8 @@ export function Component() {
   const navigate = useNavigate();
   const [pasting, setPasting] = useState(false);
   const [tooLarge, setTooLarge] = useState<string>();
-  const create = useCreate((id) => {
+  const { file: open } = useOpenCollection();
+  const create = useCreate(open, (id) => {
     setPasting(false);
     void navigate(`/import/${id}`);
   });
@@ -40,7 +42,7 @@ export function Component() {
         <FileDrop
           label={create.busy && !pasting ? `Reading ${reading}` : "Drop a file here, or choose one"}
           hint="Cardmarket order (PDF), table (CSV), backup or scan session. The kind is recognized."
-          accept=".pdf,.csv,.tsv,.json,.yaml,.yml,.txt"
+          accept=".pdf,.csv,.tsv,.json,.yaml,.yml,.txt,.xlsx,.xls,.ods" // the answer to a spreadsheet says how to go on
           onFiles={([file]) => {
             if (!file || create.busy) return;
             setTooLarge(file.size > MOST_BYTES ? `${file.name} is larger than 20 MB. Split it into several files.` : undefined);

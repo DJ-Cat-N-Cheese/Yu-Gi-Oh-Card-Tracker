@@ -8,7 +8,9 @@ the collection, products and purchases of that moment.
 
 from __future__ import annotations
 
+import csv
 import hashlib
+import io
 import json
 import logging
 import os
@@ -31,8 +33,8 @@ from src.core.models import Collection
 from src.core.persistence import PersistenceManager, persistence, sanitize_collection_filename
 from src.services.import_drafts.commit import change_collection, ledger_change, saved_rows, summary
 from src.services.import_drafts.model import Draft, Mode, Options, Printing, Row, RowKind
-from src.services.import_drafts.plan import STATUSES, Plan, RowPlan, State, make_plan
-from src.services.import_drafts.reader import UnreadableSource, printings, read_source
+from src.services.import_drafts.plan import STATUSES, UNRESOLVED, Plan, RowPlan, State, make_plan
+from src.services.import_drafts.reader import UnreadableSource, printings, read_source, table_lines
 from src.services.importers.resolver import VariantResolver
 from src.services.ledger.model import Transaction
 from src.services.ledger.money import MoneyError, exponent, parse_amount, parse_rate
@@ -40,6 +42,7 @@ from src.core.process_lock import process_lock
 from src.services.ledger.service import Amount, ConflictError, LedgerService, NotFoundError, fingerprint, ledger_service
 from src.services.operations import Done, Operations, Parts
 from src.services.operations import operations as shared_operations
+from src.services.results_service import ResultsService
 from src.services.sealed.products import ProductInput, ProductService, SealedProduct, product_service
 from src.services.sealed.yugioh import check_language
 from src.services.ygo_api import ygo_service
@@ -65,6 +68,8 @@ class OrderInput(_Input):
     date: Optional[date_type] = None
     currency: Optional[str] = Field(None, pattern=r"^[A-Z]{3}$")
     fx_rate: Optional[Amount] = Field(None, description="EUR for one unit of the currency on that day")
+    rates: Optional[Dict[str, Optional[Amount]]] = Field(None, max_length=20, description="The same for each currency among the prices, "
+                                                         "e.g. {\"USD\": \"0.92\"}; null: not known. Currencies left out stay as they are")
     shipping: Optional[Amount] = None
     fees: Optional[Amount] = None
 
@@ -77,6 +82,7 @@ class OptionsInput(_Input):
     storage_map: Optional[Dict[str, Optional[str]]] = None
     overwrite_prices: Optional[bool] = None
     record_purchase: Optional[bool] = Field(None, description="Also record a purchase in the ledger")
+    without_prices: Optional[bool] = Field(None, description="Save although prices without an exchange rate stay empty")
     arrived: Optional[bool] = Field(None, description="False: still on its way; copies count as expected until confirmed")
 
 
@@ -138,6 +144,7 @@ class RowFilter(_Input):
 class DraftView:
     draft: Draft
     plan: Plan
+    earlier: Optional[Draft] = None  # the latest other import of the same file, without its rows
 
 
 @dataclass
@@ -175,12 +182,14 @@ class ImportDraftService:
                  store: PersistenceManager = persistence, catalog: Any = ygo_service,
                  duplicate_order: Optional[Callable[[str, str], Optional[str]]] = None,
                  operations: Operations = shared_operations, products: ProductService = product_service,
-                 doubts: Optional[Callable[[], Dict[str, Dict[str, Any]]]] = None) -> None:
+                 doubts: Optional[Callable[[], Dict[str, Dict[str, Any]]]] = None,
+                 owned_copies: Optional[Callable[[], Any]] = None) -> None:
         self.directory = directory
         self.ledger, self.store, self.products, self.operations = ledger, store, products, operations
         operations.add_store("import_draft", self._mark, self._writing)
         self.resolver = VariantResolver(catalog, doubts=doubts or _known_doubts)
         self._duplicate_order = duplicate_order or _older_order
+        self._owned_copies = owned_copies or ResultsService(ledger, store).owned_copies
         self._plans: Dict[str, Tuple[Any, Plan]] = {}
         self._collection: Optional[Tuple[Any, Collection]] = None  # last one compared with, only read
         self._drafts: Dict[str, Tuple[Any, Draft]] = {}  # recently read, shared: never changed
@@ -282,14 +291,11 @@ class ImportDraftService:
             draft.options.collection = files[0] if len(files) == 1 else None
         if request_id:
             draft.requests[request_id] = mark
-        view = self._view(draft)
+        self._view(draft)  # before saving, so that nothing impossible is stored
         with self._writing():
             earlier = self._earlier(request_id, mark)
             if earlier is not None:
                 return self._view(earlier), True
-            twin = next((d.id for d in self.list() if d.sha256 == digest), None)
-            if twin:
-                draft.warnings.append(f"This source was read before ({twin}).")
             try:
                 self._write(self._folder(draft.id), "source.bin", content)
                 self._save(draft)
@@ -298,7 +304,7 @@ class ImportDraftService:
                 raise
         audit.record("import_draft", draft.id, "create", summary=f"Read {draft.filename or 'pasted text'} for import",
                      metadata={"kind": draft.kind, "rows": len(draft.rows)})
-        return self._view(draft) if twin else view, False
+        return self._view(draft), False
 
     def _earlier(self, request_id: Optional[str], mark: str) -> Optional[Draft]:
         for head in self.list() if request_id else ():
@@ -349,18 +355,26 @@ class ImportDraftService:
         return self._view(self._load(draft_id))
 
     def _view(self, draft: Draft) -> DraftView:
-        return DraftView(draft, self._plan(draft))
+        same = [head for head in self.list() if head.sha256 == draft.sha256 and head.id != draft.id and draft.sha256]
+        saved = [head for head in same if head.operation_id]
+        return DraftView(draft, self._plan(draft), next(iter(saved or same), None))
 
     def _plan(self, draft: Draft) -> Plan:
         name, signature = draft.options.collection, None
         if name:
             path = os.path.join(self.store.data_dir, name)
             signature = (path, *_signature(path)) if os.path.exists(path) else (path,)
+        owned, unread = (), None
+        if draft.options.mode == "prices_only" and draft.options.record_purchase:
+            try:
+                owned = self._owned()
+            except ConflictError as exc:  # a collection that cannot be read
+                unread = str(exc)
         with self.ledger.journal.lock:  # one consistent state
             book = self.ledger.book()
             products = self.ledger.records("product", SealedProduct)
             key = (draft.revision, draft.updated_at, signature, self.ledger.path, len(self.ledger.journal.operations),
-                   self._duplicate(draft), len(draft.warnings))
+                   self._duplicate(draft), len(draft.warnings), owned, unread)
             known = self._plans.get(draft.id)
             if known is not None and known[0] == key:
                 return known[1]
@@ -369,7 +383,11 @@ class ImportDraftService:
                 if lot.item.kind == "sealed":
                     place = (lot.item.key, lot.item.facets.get("language"))
                     stock[place] = stock.get(place, 0) + lot.on_hand
-        state = State(products=products, sealed_stock=stock, duplicate_of=key[5])
+            bought: Dict[str, int] = {}
+            for lot in book.lots.values() if owned else ():
+                if lot.item.kind == "card" and lot.on_hand > 0:
+                    bought[lot.item.key] = bought.get(lot.item.key, 0) + lot.on_hand
+        state = State(products=products, sealed_stock=stock, duplicate_of=key[5], owned=dict(owned), bought=bought, collection_problem=unread)
         if name:
             try:
                 if self._collection is None or self._collection[0] != signature:
@@ -382,6 +400,31 @@ class ImportDraftService:
         plan = make_plan(draft, state)
         self._keep(self._plans, draft.id, (key, plan))
         return plan
+
+    def _owned(self) -> Tuple[Tuple[str, int], ...]:
+        """Copies of each printing in all collections: a purchase belongs to no file."""
+        out: Dict[str, int] = {}
+        for item, copies in self._owned_copies():
+            if item.kind == "card":
+                out[item.key] = out.get(item.key, 0) + copies
+        return tuple(sorted(out.items()))
+
+    def open_rows(self, draft_id: str) -> Tuple[str, str]:
+        """(name, text): the rows that are still open, to put them right elsewhere and import them again."""
+        draft = self._load(draft_id)
+        rows = [plan for plan in self._plan(draft).rows if plan.status in UNRESOLVED]
+        name = os.path.splitext(draft.filename)[0] or "import"
+        if draft.csv is None:
+            return f"{name}-open.txt", "".join(f"# {plan.reason}\n{plan.row.source_text}\n" for plan in rows)
+        with open(os.path.join(self._folder(draft.id), "source.bin"), "rb") as handle:
+            lines = table_lines(draft, handle.read())
+        out = io.StringIO(newline="")
+        writer = csv.writer(out, delimiter=draft.csv.separator, lineterminator="\r\n")
+        writer.writerow([*draft.csv.headers, "Line", "What is open"])
+        for plan in rows:
+            line = lines[plan.row.line - 2] if plan.row.line else []
+            writer.writerow([*line, *[""] * (len(draft.csv.headers) - len(line)), plan.row.line, plan.reason])
+        return f"{name}-open.csv", out.getvalue()
 
     def _duplicate(self, draft: Draft) -> Optional[str]:
         platform, reference = draft.order.platform.strip().lower(), draft.order.reference
@@ -423,7 +466,7 @@ class ImportDraftService:
             if (wanted.status and plan.status not in wanted.status) or (wanted.kind and row.kind not in wanted.kind) \
                     or (wanted.set and _set_of(plan) != wanted.set) or (wanted.storage and plan.storage != wanted.storage) \
                     or (wanted.rarity and (p is None or p.rarity != wanted.rarity)) \
-                    or wanted.noted not in (None, bool(row.notes)) or wanted.edited not in (None, bool(row.original)) \
+                    or wanted.noted not in (None, bool(open_notes(row))) or wanted.edited not in (None, bool(row.original)) \
                     or wanted.left_out not in (None, row.excluded):
                 continue
             if words:
@@ -466,7 +509,7 @@ class ImportDraftService:
         audit.record("import_draft", draft.id, action, summary=summary, metadata={"revision": draft.revision},
                      before={str(r.id): old[r.id].model_dump(mode="json", exclude={"alternatives"}) for r in changed if r.id in old},
                      after={str(r.id): r.model_dump(mode="json", exclude={"alternatives"}) for r in changed})
-        return DraftView(draft, plan)
+        return DraftView(draft, plan, self._view(draft).earlier)
 
     def change(self, draft_id: str, data: DraftChange, *, revision: Optional[int] = None,
                request_id: Optional[str] = None) -> DraftView:
@@ -498,7 +541,9 @@ class ImportDraftService:
         if data.currency is not None and data.currency != order.currency:
             _nothing_saved(draft)
             ImportDraftService._set_currency(draft, data.currency)
-            order.fx_rate = None  # it was the rate of the other currency
+            order.fx_rate = order.rates.pop(data.currency, None)  # it was the rate of the other currency
+        if data.currency is not None:  # said by a person, also if it is the assumed one
+            order.unclear = [other for other in order.unclear if other != "currency"]
         for name in ("platform", "seller"):
             if name in given:
                 setattr(order, name, (getattr(data, name) or "").strip())
@@ -508,6 +553,14 @@ class ImportDraftService:
             order.date = data.date.isoformat() if data.date else None
         if "fx_rate" in given:
             order.fx_rate = None if data.fx_rate is None else parse_rate(data.fx_rate)
+        for currency, rate in (data.rates or {}).items():
+            known = None if rate is None else parse_rate(rate)
+            if not re.fullmatch(r"[A-Z]{3}", currency):
+                raise ValueError(f"{currency[:20]!r} is not a currency")
+            if currency == order.currency:
+                order.fx_rate = known
+            else:
+                order.rates = {name: value for name, value in {**order.rates, currency: known}.items() if value is not None}
         for name in ("shipping", "fees"):
             if name in given:
                 setattr(order, name, parse_amount(getattr(data, name) or 0, order.currency))
@@ -530,6 +583,8 @@ class ImportDraftService:
         for index in range(len(draft.rows)):
             row = _own(draft, index)
             for name in ("unit_amount", "market_amount", "refunded"):
+                if name != "refunded" and getattr(row, name.replace("amount", "currency")) is not None:
+                    continue  # its own sign says it
                 setattr(row, name, same(getattr(row, name)))
                 if name in row.original:
                     row.original[name] = same(row.original[name])
@@ -537,7 +592,7 @@ class ImportDraftService:
 
     def _set_options(self, draft: Draft, data: OptionsInput) -> None:
         values = {name: getattr(data, name) for name in data.model_fields_set}
-        for name in ("mode", "missing_storages", "storage_map", "overwrite_prices", "record_purchase", "arrived"):
+        for name in ("mode", "missing_storages", "storage_map", "overwrite_prices", "record_purchase", "without_prices", "arrived"):
             if name in values and values[name] is None:
                 raise ValueError(f"{name} must have a value")
         if values.get("collection"):
@@ -599,7 +654,8 @@ class ImportDraftService:
         for name in ("unit_amount", "market_amount", "refunded"):
             if name in given:
                 amount = getattr(data, name)
-                values[name] = None if amount is None else parse_amount(amount, draft.order.currency)
+                own = None if name == "refunded" else getattr(row, name.replace("amount", "currency"))
+                values[name] = None if amount is None else parse_amount(amount, own or draft.order.currency)
         if data.exclude is not None:
             values["excluded"] = data.exclude
         for name in ("missing", "not_sent", "cancelled"):
@@ -697,6 +753,13 @@ class ImportDraftService:
         card = self.resolver._lookup_card_by_id(row.printing.card_id) if row.printing else \
             self.resolver._lookup_by_normalized_name(row.name) if row.name else None
         return printings(self.resolver, card) or row.alternatives
+
+
+def open_notes(row: Row) -> List[str]:
+    """What was not certain while reading, without what somebody has entered since."""
+    answered = tuple(start for name, start in (("unit_amount", "The price "), ("market_amount", "The market price "), ("purchase_date", "The date "))
+                     if name in row.original)
+    return [note for note in row.notes if not (answered and note.startswith(answered))]
 
 
 def _own(draft: Draft, index: int) -> Row:

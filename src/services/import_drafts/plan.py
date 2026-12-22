@@ -13,9 +13,10 @@ from collections import Counter, defaultdict
 from dataclasses import dataclass, field
 from typing import Any, Dict, Iterable, List, Literal, Optional, Tuple
 
-from src.core.models import Collection
+from src.core.models import Collection, CollectionEntry, StorageDefinition
 from src.services.import_drafts.model import Draft, Row
 from src.services.import_drafts.reader import product_type
+from src.services.import_drafts.stacks import StackKey, differences, fill_in, replaced, without_rate
 from src.services.ledger.model import ItemRef
 from src.services.ledger.money import MoneyError, portion, split
 from src.services.sealed.products import ProductInput, SealedProduct
@@ -24,7 +25,6 @@ from src.services.sealed.yugioh import GAME, CardInput
 Status = Literal["new", "adds_to_existing", "changes", "skipped", "needs_decision", "unread", "saved"]
 STATUSES = ("new", "adds_to_existing", "changes", "skipped", "needs_decision", "unread", "saved")
 UNRESOLVED = ("needs_decision", "unread")
-StackKey = Tuple[int, str, str, str, bool, Optional[str]]
 
 
 @dataclass
@@ -39,7 +39,6 @@ class RowPlan:
     product: Optional[SealedProduct] = None
     products: List[SealedProduct] = field(default_factory=list)  # alternatives
     extras: Optional[int] = None  # this row's share of shipping and fees
-    sets: Tuple[str, ...] = ()  # prices_only: "price", "market", "date"
     refund_share: Optional[int] = None  # what the copies that never arrived cost, as a suggestion
 
     @property
@@ -51,6 +50,7 @@ class RowPlan:
 class Money:
     articles: int = 0  # every row with a price, left-out rows included
     unknown_price_rows: int = 0
+    other_currency_rows: int = 0  # not in the sums, which are in the currency of the order
     extras: int = 0
     total: int = 0
     left_out: int = 0
@@ -70,7 +70,8 @@ class Saves:
     removed: int = 0  # cards taken out (replace, subtract)
     removed_stacks: int = 0  # from how many stacks; ``Plan.removals`` names them
     expected: int = 0  # ordered copies recorded as still on their way
-    prices: int = 0  # card entries whose price or date is set
+    prices: int = 0  # stacks whose price or date is set; when everything is replaced: whose values change
+    lost_prices: Dict[str, int] = field(default_factory=dict)  # by currency: prices that stay empty without an exchange rate
     accessories: int = 0  # recorded with the purchase only
     new_products: int = 0
     new_storages: int = 0
@@ -111,6 +112,8 @@ class Plan:
     duplicate_of: Optional[str]
     base: str
     removals: List[Removal] = field(default_factory=list)
+    # replace and prices_only: what each stack holds afterwards. No entry: it is not touched, or with replace it goes.
+    stacks: Dict[StackKey, List[CollectionEntry]] = field(default_factory=dict)
 
 
 @dataclass
@@ -122,6 +125,9 @@ class State:
     products: Dict[str, SealedProduct] = field(default_factory=dict)
     sealed_stock: Dict[Tuple[str, Optional[str]], int] = field(default_factory=dict)  # without copies on their way
     duplicate_of: Optional[str] = None
+    # Per printing ("card/variant"), for an order whose cards are there already:
+    owned: Dict[str, int] = field(default_factory=dict)  # copies in all collections
+    bought: Dict[str, int] = field(default_factory=dict)  # those the ledger knows the origin of
 
 
 def normal(name: str) -> str:
@@ -156,6 +162,19 @@ def card_input(row: Row) -> CardInput:
                      image_id=p.image_id, language=row.language, condition=row.condition, first_edition=row.first_edition)
 
 
+def _list(names: List[str]) -> str:
+    text = " and ".join(filter(None, [", ".join(names[:-1]), *names[-1:]]))
+    return text[:1].upper() + text[1:]
+
+
+def definition_of(row: Row) -> Optional[StorageDefinition]:
+    """How a file describes a storage. ``None``: its text was cut because it is very long."""
+    try:
+        return StorageDefinition(**{**json.loads(row.source_text), "name": row.storage})
+    except (ValueError, TypeError):
+        return None
+
+
 def _count(number: int, one: str = "copy", many: str = "copies") -> str:
     return f"{number} {one if number == 1 else many}"
 
@@ -166,10 +185,18 @@ class _Planner:
         self.stacks: Dict[StackKey, int] = Counter()
         self.prices: Dict[StackKey, List[Any]] = defaultdict(list)
         self.stack_rows: Dict[StackKey, List[RowPlan]] = defaultdict(list)  # replace and prices_only: one result per stack
+        self.entries: Dict[StackKey, List[CollectionEntry]] = defaultdict(list)  # as they are now; shared, never changed
+        self.after: Dict[StackKey, List[CollectionEntry]] = {}  # the same, as they will be
+        self.alike: Dict[Tuple[Any, ...], List[StackKey]] = defaultdict(list)  # the same copies, whatever the storage
+        self.places: Dict[int, List[StackKey]] = {}  # prices_only: the stacks of each row
+        self.revalued: Dict[StackKey, List[str]] = {}
+        self.new_copies: Dict[str, int] = Counter()  # rows of an order so far, by printing
+        self.definitions: Dict[str, StorageDefinition] = {}
         self.storages: set = set()
         self.names: Dict[Tuple[int, str], Tuple[str, str, str]] = {}
         if state.collection is not None:
-            self.storages = {s.name for s in state.collection.storage_definitions}
+            self.definitions = {s.name: s for s in state.collection.storage_definitions}
+            self.storages = set(self.definitions)
             for card in state.collection.cards:
                 for variant in card.variants:
                     self.names[card.card_id, variant.variant_id] = card.name, variant.set_code, variant.rarity
@@ -177,7 +204,11 @@ class _Planner:
                         key = (card.card_id, variant.variant_id, entry.condition, entry.language, entry.first_edition,
                                entry.storage_location or None)
                         self.stacks[key] += entry.quantity
-                        self.prices[key].append([entry.purchase_price, entry.market_value, entry.quantity, entry.purchase_date])
+                        self.prices[key].append([entry.purchase_price, entry.market_value, entry.quantity, entry.purchase_date,
+                                                 entry.priced_quantity, entry.storage_position, entry.scanned_at])
+                        if not self.entries[key]:
+                            self.alike[key[:5]].append(key)
+                        self.entries[key].append(entry)
         self.before = dict(self.stacks)
         self.sealed = dict(state.sealed_stock)
         self.replaced: Dict[StackKey, int] = Counter()
@@ -239,6 +270,8 @@ class _Planner:
                 return RowPlan(row, "skipped", "Storages are not needed for this.")
             exists = row.storage in self.storages
             self.listed_storages.add(row.storage)
+            if exists and self.options.mode == "replace" and definition_of(row) not in (None, self.definitions.get(row.storage or "")):
+                return RowPlan(row, "changes", "Its layout becomes that of the file.")
             return RowPlan(row, "skipped" if exists else "new", "This storage exists already." if exists else "New storage.")
         if row.quantity < 1:
             return RowPlan(row, "needs_decision", "Enter how many copies.")
@@ -258,22 +291,33 @@ class _Planner:
 
     def settle(self, plans: Iterable[RowPlan]) -> None:
         """Rows about the same stack get one common result, once all of them are known."""
+        plans = list(plans)
         if self.options.mode == "prices_only":
-            for rows in self.stack_rows.values():
+            # Rows of a purchase share the copies among them. Otherwise each row speaks for the whole stack.
+            shared = self.options.record_purchase and not self.options.overwrite_prices
+            for rows in () if shared else self.stack_rows.values():
                 for said in ({p.row.unit_amount for p in rows}, {p.row.market_amount for p in rows}, {self.date(p.row) for p in rows}):
                     if len(said - {None}) > 1:
                         for plan in rows:
                             plan.status = "needs_decision"
                             plan.reason = f"{len(rows)} rows give different prices or dates for the same copies; leave out all but one."
+            for plan in plans:
+                if plan.status == "changes" and plan.row.kind == "card":
+                    self.fill_in(plan)
         elif self.options.mode == "replace":
             for key, rows in self.stack_rows.items():
                 before, after = self.before.get(key, 0), self.replaced.get(key, 0)
+                present = self.entries.get(key, [])
+                self.after[key] = replaced(self.draft, present, [p.row for p in rows], key[5])
+                values = differences(present, self.after[key]) if before == after and before else []
+                if values:
+                    self.revalued[key] = values
                 where = f" in {key[5]}" if key[5] else ""
                 together = f" {len(rows)} rows together." if len(rows) > 1 else ""
                 for plan in rows:
                     plan.before, plan.after = before, after
-                    plan.status = "skipped" if before == after else "changes" if before else "new"
-                    plan.reason = ("Stays as it is." if before == after else f"{before} becomes {after}{where}." if before
+                    plan.status = "changes" if values else "skipped" if before == after else "changes" if before else "new"
+                    plan.reason = (f"{_list(values)} as in the file." if values else "Stays as it is." if before == after else f"{before} becomes {after}{where}." if before
                                    else f"New{where}.") + together
                     if before and not after:
                         plan.reason = f"{_count(before)}{where} will be removed."
@@ -288,6 +332,57 @@ class _Planner:
                         plan.before, plan.after = before, after
                         where = f" in {key[5]}" if key[5] else ""
                         plan.reason = f"Left out by you; {_count(before - after)}{where} will be removed."
+
+    def priced(self, row: Row, out: RowPlan) -> RowPlan:
+        """The copies a row gives a price to: in the storage it names, otherwise wherever they are."""
+        where, bought = f" in {row.storage}" if row.storage else "", self.options.record_purchase
+        found = [key for key in self.alike[self.key(row, None)[:5]] if row.storage in (None, key[5]) and self.before.get(key)]
+        out.storage, out.before = row.storage, sum(self.before[key] for key in found)
+        out.after = out.before
+        twice = self.known(row, out.item.key) if bought and out.item is not None else None
+        if twice:
+            out.status, out.reason = "needs_decision", twice
+        elif not found:
+            out.status, out.reason = "skipped", (f"You have no such copy{where}. Only the purchase is recorded." if bought else
+                                                 f"You have no such copy{where}, so there is nothing to price.")
+        elif row.unit_amount is None and row.market_amount is None and self.date(row) is None:
+            out.status, out.reason = "skipped", "The file gives no price."
+        else:
+            out.status, self.places[row.id] = "changes", found
+            for key in found:
+                self.stack_rows[key].append(out)
+        return out  # ``settle`` says the rest
+
+    def known(self, row: Row, printing: str) -> Optional[str]:
+        """Copies whose purchase is recorded already must not be paid for a second time."""
+        there, known = self.state.owned.get(printing, 0), self.state.bought.get(printing, 0)
+        if known and row.arrived > max(0, there - known) - self.new_copies[printing]:
+            return (f"What {known} of your {_count(there)} cost is recorded already. " if known < there else
+                    f"What your {_count(there)} cost is recorded already. ") + "Leave this row out, or undo that entry first."
+        self.new_copies[printing] += row.arrived
+        return None
+
+    def fill_in(self, plan: RowPlan) -> None:
+        """Say what a row sets, and keep it for saving."""
+        row, keys, bought = plan.row, self.places[plan.row.id], self.options.record_purchase
+        copies = {key: self.after.get(key) or [entry.model_copy() for entry in self.entries[key]] for key in keys}
+        flat = [entry for entries in copies.values() for entry in entries]
+        before = [entry.model_dump() for entry in flat]
+        sets = fill_in(self.draft, row, flat, bought=bought)
+        found = f"{plan.before} of {_count(row.arrived)} found. " if bought and (plan.before or 0) < row.arrived else ""
+        if not sets:
+            plan.status = "skipped"
+            plan.reason = found + ("The price stays empty without a rate." if without_rate(self.draft, row, "unit") else
+                                   "A price is recorded already and is kept." if row.unit_amount is not None else "A date is recorded already and is kept.")
+            return
+        touched = sum(entry.quantity for entry, old in zip(flat, before) if entry.model_dump() != old)
+        if bought and not self.options.overwrite_prices:
+            touched = min(touched, row.arrived)
+        where = f" in {keys[0][5]}" if len(keys) == 1 and keys[0][5] else ""
+        plan.reason = f"{found}Sets the {' and '.join(sets)} of {_count(touched)}{where}."
+        for key, entries in copies.items():
+            if differences(self.entries[key], entries):
+                self.after[key], self.revalued[key] = entries, sets
 
     def accessory(self, row: Row) -> RowPlan:
         item = ItemRef(kind="accessory", game=GAME, key=normal(row.name)[:200] or "accessory", label=row.name)
@@ -304,8 +399,13 @@ class _Planner:
             problem = "The chosen product does not exist any more." if row.product_id else \
                 "Choose the product, or create it." if others else "This product is not known yet; create it."
             return RowPlan(row, "needs_decision", problem, products=others)
-        if self.options.mode != "add":
+        bought_before = self.options.mode == "prices_only" and self.options.record_purchase
+        if self.options.mode != "add" and not bought_before:
             return RowPlan(row, "skipped", "Sealed products can only be added.", product=chosen, products=others)
+        if bought_before and chosen is not None and self.sealed.get((chosen.id, row.language)):
+            there = self.sealed[chosen.id, row.language]
+            return RowPlan(row, "needs_decision", f"{_count(there)} sealed in stock already. Leave this row out if it is about {'it' if there == 1 else 'them'}.",
+                           product=chosen, products=others)
         if chosen is None:
             item, key = ItemRef(kind="sealed", game=GAME, key="new", label=row.new_product.name), None
             before = 0
@@ -343,27 +443,7 @@ class _Planner:
         before = self.stacks.get(key, 0)
         out = RowPlan(row, "new", "", storage, before, before, item)
         if mode == "prices_only":
-            if not self.before.get(key):
-                out.status, out.reason = "skipped", f"You have no such copy{where}, so there is nothing to price."
-                return out
-            date = self.date(row)
-            if row.unit_amount is None and row.market_amount is None and date is None:
-                out.status, out.reason = "skipped", "The file gives no price."
-                return out
-            held, replace = self.prices.get(key, ()), self.options.overwrite_prices
-            keeps_price = row.unit_amount is not None and not replace and any(old[0] for old in held)
-            out.sets = tuple(name for name, there in (
-                ("price", row.unit_amount is not None and not keeps_price),
-                ("market", row.market_amount is not None and not keeps_price),
-                ("date", date is not None and any(old[3] != date if replace else not old[3] for old in held))) if there)
-            if not out.sets:
-                out.status, out.reason = "skipped", ("A price is recorded already and is kept." if keeps_price
-                                                     else "A date is recorded already and is kept.")
-                return out
-            what = " and ".join(["price"] * bool({"price", "market"} & set(out.sets)) + ["date"] * ("date" in out.sets))
-            out.status, out.reason = "changes", f"Sets the {what} of {_count(before)}{where}."
-            self.stack_rows[key].append(out)
-            return out
+            return self.priced(row, out)
         if mode == "subtract":
             if before < row.arrived:
                 out.status, out.reason = "needs_decision", f"Only {_count(before)}{where}, not {row.arrived}."
@@ -393,11 +473,13 @@ def _share(total: int, plans: List[RowPlan]) -> None:
 def _money(draft: Draft, rows: List[RowPlan]) -> Money:
     """Totals, and each row's share of shipping and fees by the ledger's own rule."""
     order, out = draft.order, Money()
-    priced = [p for p in rows if p.row.kind != "storage" and p.row.line_amount is not None]
-    out.unknown_price_rows = sum(1 for p in rows if p.row.kind != "storage" and p.row.line_amount is None)
+    foreign = [p for p in rows if p.row.unit_currency not in (None, order.currency)]
+    own = [p for p in rows if p.row.kind != "storage" and p.row.unit_currency in (None, order.currency)]
+    priced = [p for p in own if p.row.line_amount is not None]
+    out.unknown_price_rows, out.other_currency_rows = len(own) - len(priced), len(foreign)
     out.extras = order.shipping + order.fees
     amounts = [p.row.line_amount for p in priced]
-    if priced and not out.unknown_price_rows:  # the ledger spreads them only once every price is known
+    if priced and not out.unknown_price_rows and not foreign:  # the ledger spreads them only once every price is known
         _share(out.extras, priced)
         kept, gone = [p for p in priced if not p.row.excluded], [p for p in priced if p.row.excluded]
         if kept and gone:  # the ledger will not see the rows left out: spread the rest as it will do
@@ -417,7 +499,7 @@ def _money(draft: Draft, rows: List[RowPlan]) -> Money:
         out.difference = order.stated_articles - out.articles
     if order.stated_total is not None and not out.difference:
         out.difference = order.stated_total - out.total
-    out.adds_up = None if out.difference is None else out.difference == 0 and not out.unknown_price_rows
+    out.adds_up = None if out.difference is None else out.difference == 0 and not out.unknown_price_rows and not foreign
     return out
 
 
@@ -460,7 +542,8 @@ def make_plan(draft: Draft, state: State) -> Plan:
         [[p.row.id, p.status, p.reason, p.before, p.after, p.storage, p.product.model_dump(mode="json") if p.product else None]
          for p in rows]
         + [planner.touched(), total_before, after, block, state.duplicate_of, storages]).encode()).hexdigest()[:20]
-    return Plan(rows, counts, kinds, saves, money, total_before, after, storages, warnings, block, state.duplicate_of, digest, removals)
+    return Plan(rows, counts, kinds, saves, money, total_before, after, storages, warnings, block, state.duplicate_of, digest, removals,
+                planner.after)
 
 
 # --------------------------------------------------------------------------- what is saved
@@ -480,9 +563,9 @@ def _saves(draft: Draft, planner: _Planner, rows: List[RowPlan], counts: Dict[st
     options, out = draft.options, Saves(open_rows=sum(counts[s] for s in UNRESOLVED), purchase=draft.options.record_purchase,
                                         left_out=sum(1 for p in rows if p.row.excluded and not p.row.saved))
     saved = [p for p in rows if p.status in SAVED]
+    out.lost_prices, out.prices = _lost_prices(draft, rows), len(planner.revalued)
     if options.mode == "prices_only":
-        out.prices = len({(p.item.key, p.row.condition, p.row.language, p.row.first_edition, p.storage)
-                          for p in saved if p.row.kind == "card"})
+        out.sealed = sum(p.row.arrived for p in saved if p.row.kind == "sealed")
     elif options.mode == "replace":
         for key in {**planner.before, **planner.replaced}:
             change = planner.replaced.get(key, 0) - planner.before.get(key, 0)
@@ -499,6 +582,16 @@ def _saves(draft: Draft, planner: _Planner, rows: List[RowPlan], counts: Dict[st
     out.new_products = len({normal(p.row.new_product.name) for p in saved
                             if p.row.kind == "sealed" and p.product is None and p.row.new_product})
     return out
+
+
+def _lost_prices(draft: Draft, rows: List[RowPlan]) -> Dict[str, int]:
+    """Prices of the rows to be saved that no exchange rate is known for."""
+    out: Dict[str, int] = Counter()
+    if draft.options.mode != "subtract":
+        for p in rows:
+            if p.row.kind in ("card", "sealed", "accessory") and not p.row.excluded and not p.row.saved and p.status not in UNRESOLVED:
+                out.update(filter(None, (without_rate(draft, p.row, what) for what in ("unit", "market"))))
+    return dict(sorted(out.items()))
 
 
 def _block_reason(draft: Draft, state: State, planner: _Planner, counts: Dict[str, int],
@@ -518,9 +611,19 @@ def _block_reason(draft: Draft, state: State, planner: _Planner, counts: Dict[st
         return "Decide the open rows first; replacing the collection would remove their copies."
     if options.missing_storages == "stop" and planner.unknown_storages:
         return "These storages do not exist: " + ", ".join(planner.unknown_storages)
+    if "currency" in order.unclear:
+        return "Say in which currency the prices without a sign are."
+    if saves.lost_prices and not options.without_prices:
+        count, currencies = sum(saves.lost_prices.values()), " and ".join(saves.lost_prices)
+        return f"{count} {'price is' if count == 1 else 'prices are'} in {currencies}. Enter the rate, or import without {'it' if count == 1 else 'them'}."
+    if any(p.row.unit_currency not in (None, order.currency) for p in rows if not p.row.excluded and (options.record_purchase or p.row.kind == "sealed")):
+        return "These prices are in several currencies, and a purchase has one. " + (
+            "Import them without recording a purchase." if options.record_purchase else "Leave the sealed products out and import them on their own.")
     if options.record_purchase:
-        if options.mode != "add":
-            return "A purchase can only be recorded when copies are added."
+        if options.mode not in ("add", "prices_only"):
+            return "A purchase can only be recorded when copies are added or get their price."
+        if options.mode == "prices_only" and not options.arrived:
+            return "Only copies that have arrived can get their price."
         if state.duplicate_of:
             return f"The order {order.reference} is already recorded."
         if order.date is None:
