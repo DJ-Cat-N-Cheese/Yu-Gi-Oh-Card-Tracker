@@ -150,3 +150,28 @@ test("an answer that has to wait for a check says so, and its question is gone",
   await expect(page.getByText("Saved. Corrected with the next check", { exact: true })).toBeVisible();
   await expect(page.getByRole("region", { name: "Common or Short Print" })).toHaveCount(0);
 });
+
+test("a card that could not be corrected says why, opens, and can be left as it is", async ({ page }) => {
+  let sent: unknown;
+  const entry = { id: "left", card_id: 1002, name: "Lantern Oracle", copies: 2, reason: "the correction would also change other printings", language: null, field: null, current: { set_code: "DS12-EN002", rarity: "Common" }, proposed: null, options: [] };
+  await page.route("**/api/v1/updates/catalog/repair", (route) => route.fulfill({ json: { last: null, groups: sent ? [] : [{ topic: "left", title: "Could not be corrected automatically", copies: 2, entries: [entry] }] } }));
+  await page.route("**/api/v1/updates/catalog/repair/answers", (route) => {
+    sent = route.request().postDataJSON();
+    return route.fulfill({ json: { answered: 1, corrected: 0, waiting: false, undo_id: "ca-2", skipped: [] } });
+  });
+  await open(page);
+  const group = page.getByRole("region", { name: "Could not be corrected automatically" });
+  await expect(group).toContainText("The correction would also change other printings");
+  await expect(group).toContainText("DS12-EN002 · Common");
+  await group.scrollIntoViewIfNeeded();
+  await shot(page, "questions-left");
+  await expectAccessible(page);
+  await expectNoSidewaysScroll(page);
+  await group.getByRole("link", { name: /^Open card.*Lantern Oracle/ }).click();
+  await expect(page).toHaveURL(/1002/);
+  await page.goBack();
+  await group.getByRole("button", { name: /^Leave as it is.*Lantern Oracle/ }).click();
+  await expect(page.getByText("Left as it is: Lantern Oracle", { exact: true })).toBeVisible();
+  await expect(group).toHaveCount(0);
+  expect(sent).toMatchObject({ answers: [{ topic: "left", decision: "keep", ids: ["left"] }] });
+});

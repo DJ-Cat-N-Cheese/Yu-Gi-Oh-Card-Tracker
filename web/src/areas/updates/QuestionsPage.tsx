@@ -6,7 +6,7 @@ import { type MouseEvent, useMemo, useState } from "react";
 import { messageOf } from "../../api/errors";
 import { cardAddress, cardPicture } from "../../data/addresses";
 import { useUndoEntry } from "../../data/lastUndo";
-import { Button } from "../../ui/Button";
+import { Button, ButtonLink } from "../../ui/Button";
 import { Dialog } from "../../ui/Dialog";
 import { counted } from "../../ui/Figures";
 import { LargePicture } from "../../ui/LargePicture";
@@ -88,7 +88,7 @@ function nextFocus(button: HTMLElement): void {
 }
 
 function QuestionRow({ question, onAnswer }: { question: Question; onAnswer: OnAnswer }) {
-  const { card, name, detail, texts, copies, reason, images, yes, no } = question;
+  const { card, name, detail, texts, copies, reason, images, yes, no, onCard } = question;
   const [chosen, setChosen] = useState<readonly number[]>(images.length === 1 ? images : []);
   const [comparing, setComparing] = useState(false);
   const answer = ({ label, send }: Choice) => (event: MouseEvent<HTMLElement>) => {
@@ -97,6 +97,7 @@ function QuestionRow({ question, onAnswer }: { question: Question; onAnswer: OnA
   };
   const buttons = (
     <>
+      {onCard && card !== undefined && <ButtonLink small to={cardAddress(card)}>Open card<span className="sr">, {name}</span></ButtonLink>}
       {yes.map((choice) => <Button key={choice.label} small disabled={images.length > 0 && chosen.length === 0} onClick={answer(choice)}>{choice.label}<span className="sr">, {name}</span></Button>)}
       <Button small look="quiet" onClick={answer(no)}>{no.label}<span className="sr">, {name}</span></Button>
     </>

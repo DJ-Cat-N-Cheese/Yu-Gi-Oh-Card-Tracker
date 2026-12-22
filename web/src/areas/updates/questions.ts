@@ -28,6 +28,8 @@ export interface Question {
   /** The first is the one that changes something; there can be several, or none. */
   yes: Choice[];
   no: Choice;
+  /** Nothing to choose from: it can only be put right on the page of the card. */
+  onCard?: boolean;
 }
 
 export interface Group {
@@ -86,11 +88,12 @@ function ofRepair(topic: string, entry: RepairQuestion["entries"][number]): Ques
   const now = isPrinting(current) ? current : undefined;
   const [mine, theirs] = now ? ["", ""] : [fieldText(current as CatalogQuestion["current"]), fieldText(proposed)];
   const isLong = mine.length + theirs.length > LONG;
+  const onCard = now !== undefined && options.length === 0;
   return {
     id,
     card: entry.card_id,
     name: entry.name,
-    detail: now ? `${now.set_code} · ${now.rarity}` : isLong ? fieldName(field) : `${fieldName(field)}: ${mine} → ${theirs}`,
+    detail: now ? [now.set_code, now.rarity].filter(Boolean).join(" · ") : isLong ? fieldName(field) : `${fieldName(field)}: ${mine} → ${theirs}`,
     ...(isLong && { texts: { mine, theirs } }),
     copies: entry.copies,
     reason: entry.reason,
@@ -98,7 +101,8 @@ function ofRepair(topic: string, entry: RepairQuestion["entries"][number]): Ques
     yes: now
       ? options.map((option, at) => ({ label: [option.set_code !== now.set_code && option.set_code, option.rarity !== now.rarity && option.rarity].filter(Boolean).join(" ") || "Correct", send: answer("fix", at) }))
       : [{ label: "Use new", send: answer("fix") }],
-    no: { label: "Keep mine", send: answer("keep") },
+    no: { label: topic === "left" ? "Leave as it is" : "Keep mine", send: answer("keep") },
+    ...(onCard && { onCard }),
   };
 }
 
@@ -127,7 +131,7 @@ function group(id: string, title: string, questions: Question[], all: string | u
 
 /** What only the owner can decide, by kind: first what is already in the collection. */
 export function groupQuestions(updates: readonly CatalogQuestion[], repairs: readonly RepairQuestion[]): Group[] {
-  const corrections = repairs.map(({ topic, title, entries }) => group(topic, title, entries.map((entry) => ofRepair(topic, entry)), "Correct all", "Keep all mine"));
+  const corrections = repairs.map(({ topic, title, entries }) => group(topic, title, entries.map((entry) => ofRepair(topic, entry)), "Correct all", topic === "left" ? "Leave all as they are" : "Keep all mine"));
   const news = (Object.keys(KINDS) as Kind[]).flatMap((kind) => {
     const found = updates.filter((question) => question.kind === kind).map(ofUpdate);
     return found.length > 0 ? [group(kind, KINDS[kind].title, found, KINDS[kind].all, KINDS[kind].none)] : [];
@@ -142,7 +146,7 @@ export function withImages(answers: Answers, images: readonly number[]): Answers
 
 const DONE: Record<string, string> = {
   "Take over": "Taken over", "Leave out": "Left out", "Leave out all": "Left out", "Same card": "Same card", "Another card": "Another card", "All are other cards": "Other cards",
-  "Use new": "New value taken", "Use all new": "New values taken", "Keep mine": "Kept", "Keep all mine": "Kept", Remove: "Removed", "Remove all": "Removed", Keep: "Kept", "Keep all": "Kept", Add: "Added", "Add all": "Added",
+  "Use new": "New value taken", "Use all new": "New values taken", "Keep mine": "Kept", "Keep all mine": "Kept", Remove: "Removed", "Remove all": "Removed", "Leave as it is": "Left as it is", "Leave all as they are": "Left as they are", Keep: "Kept", "Keep all": "Kept", Add: "Added", "Add all": "Added",
 };
 /** What an answer did, for the message: `Added: Oracle`, `Added 42`. A button with a set code or rarity corrects. */
 export const doneText = (label: string, count: number, name?: string): string => {

@@ -742,6 +742,24 @@ def test_a_card_that_cannot_be_corrected_does_not_hold_up_the_others(world, monk
     assert ("GAM-DE050", "Super Rare", 2) in world.owned()
 
 
+def test_a_question_is_answered_while_another_card_cannot_be_corrected(world, monkeypatch):
+    _lists(world, *_regions((50,)), *[(code, region, ["Short Print"], "Second Mage") for code, region, _ in _regions((60,))])
+    world.own(_stack("GAM-G050", "Super Rare", 2), _stack("GAM-DE060", "Common", 3, card=2, image=2))
+    _update_only(world, monkeypatch)
+    real = catalog_repair.LanguageRepair._card
+
+    def wrong(self, card):
+        card = real(self, card)
+        return {**card, "desc": "Something else"} if card["id"] == 1 else card
+
+    monkeypatch.setattr(catalog_repair.LanguageRepair, "_card", wrong)
+    run(world.repair.run(["en"]))
+    assert set(world.topics()) == {"left", "stock"}
+    done = run(world.repair.answer([{"topic": "stock", "decision": "fix", "choice": 0}]))
+    assert (done["answered"], done["waiting"]) == (1, False) and done["corrected"] > 0
+    assert world.owned() == {("GAM-G050", "Super Rare", 2), ("GAM-DE060", "Short Print", 3)}
+
+
 def test_with_many_such_cards_the_repair_itself_is_wrong_and_nothing_is_written(world, monkeypatch):
     _other_card(world)
     _update_only(world, monkeypatch)

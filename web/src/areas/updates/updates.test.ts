@@ -24,6 +24,14 @@ test("where something has to be chosen there is no answer that changes the whole
   expect(group!.none.send.answers).toHaveLength(2);
 });
 
+test("a card that could not be corrected is put right on its own page, or left as it is", () => {
+  const [group] = groupQuestions([], [{ topic: "left", title: "Could not be corrected automatically", copies: 3, entries: [entry("x", {}), entry("y", { current: { set_code: "", rarity: "" } })] } as RepairQuestion]);
+  expect(group!.questions.map(({ detail, yes, no, onCard }) => [detail, yes.length, no.label, onCard])).toEqual([["A-E1 · New", 0, "Leave as it is", true], ["", 0, "Leave as it is", true]]);
+  expect(group).toMatchObject({ none: { label: "Leave all as they are" } });
+  expect(group!.all).toBeUndefined();
+  expect(doneText("Leave as it is", 1, "Golem")).toBe("Left as it is: Golem");
+});
+
 test("chosen artworks go with the answer, long texts are for reading side by side", () => {
   const [texts, artwork] = groupQuestions([ask("a", { kind: "artwork", image_ids: [5, 6] }), ask("t", { kind: "field", field: "desc", current: "a".repeat(80), proposed: "b".repeat(80) })], []);
   expect(withImages(artwork!.questions[0]!.yes[0]!.send, [6]).answers[0]).toMatchObject({ id: "a", decision: "accept", image_ids: [6] });

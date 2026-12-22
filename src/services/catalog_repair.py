@@ -106,9 +106,15 @@ class Findings:
     refused: Dict[int, "Refusal"] = field(default_factory=dict)  # further ones, found in the collections
 
 
+def _of(refused: Mapping[int, "Refusal"]) -> str:
+    """The first of them, for a message."""
+    card_id, refusal = next(iter(refused.items()))
+    return f"Card {card_id}: {refusal.reason}"
+
+
 @dataclass(frozen=True)
 class Refusal:
-    """Why one card cannot be corrected. The others are, and this one becomes a question."""
+    """Why one card cannot be corrected, in words for the owner. The others are, and this one becomes a question."""
 
     name: str
     reason: str
@@ -418,7 +424,7 @@ class LanguageRepair:
         values = {name for c in mine if c["kind"] in ("value", "card") for name in (
             c["to"] if c["kind"] == "value" else catalog_overlay.EDITABLE_CARD_FIELDS)}
         if any(old.get(k) != new.get(k) for k in {*old, *new} - {"card_sets", "card_prices"} - values):
-            return f"the repair would change other values of card {old['id']}"
+            return "the correction would also change other values"
         moved = {(c["from"][0], _same(c["from"][1])): (c["to"][0], _same(c["to"][1])) for c in mine if c["kind"] in ("edit", "spelling")}
         junk = {(c["from"][0], _same(c["from"][1])) for c in mine if c["kind"] == "junk"}
         extra = {(c["to"][0], _same(c["to"][1])) for c in mine if c["kind"] == "missing"}
@@ -426,14 +432,14 @@ class LanguageRepair:
         has = {(s.get("set_code"), _same(s.get("set_rarity"))) for s in new.get("card_sets") or []}
         # A corrected code or a junk rarity can still be there from another entry.
         if {moved.get(p, p) for p in had - junk} - has or has - {moved.get(p, p) for p in had} - had - extra:
-            return f"the repair would change other printings of card {old['id']}"
+            return "the correction would also change other printings"
         pictures = [{s.get("card_image_id") for s in card.get("card_sets") or []} | {None} for card in (old, new)]
         if pictures[1] - pictures[0] - {i["id"] for i in new.get("card_images") or []} or (pictures[0] - pictures[1] and not mine):
-            return f"the repair would change artworks of card {old['id']}"
+            return "the correction would also change artworks"
         kept_ids = {s.get("variant_id") for s in new.get("card_sets") or []}
         lost = {s.get("variant_id") for s in old.get("card_sets") or []} & (self.found.owned_ids | self.found.used) - kept_ids
         if lost:
-            return f"the catalog would lose a printing of card {old['id']} that is in use"
+            return "the correction would remove a printing that is in use"
         return None
 
 
@@ -661,7 +667,7 @@ class CatalogRepair:
         for filename, collection in loaded.items():
             for old, new in zip(collection.cards, after[filename].cards):
                 if totals(old) != totals(new):
-                    refuse(old.card_id, old.name, f"copies or cost of {old.name} in {filename} would change")
+                    refuse(old.card_id, old.name, "the number or cost of the copies would change")
             mine = [move.beside(found.stacks.get((move.card_id, move.old_id), ())) for name, move in moves if name == filename]
             try:
                 ledger_changes(self.operations.ledger, Moves(mine))
@@ -748,7 +754,7 @@ class CatalogRepair:
             for card_id, refusal in refused.items():
                 logger.warning("Card %s is left as it is: %s", card_id, refusal.reason)
             if len(left) > LEFT_AT_MOST:
-                raise RepairRefused(f"{len(left)} cards could not be corrected, the first one because {next(iter(left.values())).reason}")
+                raise RepairRefused(f"{len(left)} cards could not be corrected. {_of(left)}")
 
     def _try(self, language: str, current: Any, found: Findings, upstream: Mapping[int, RawCard], records: Mapping[int, Any],
              check: Check) -> Dict[int, Refusal]:
@@ -909,7 +915,7 @@ class CatalogRepair:
             current = await io_bound(self.updates._now, language)
             plan, view, before, after, refused = await stoppable(self._plan, language, current, found, upstream, records)
             if refused:  # something changed since it was tried
-                raise RepairRefused(next(iter(refused.values())).reason)
+                raise RepairRefused(_of(refused))
             if plan.changes:
                 try:
                     await to_the_end(self._write, language, current, plan, before, after, set(found.owned_ids), record)
@@ -932,16 +938,16 @@ class CatalogRepair:
         preferred = {s["variant_id"] for c in current.view for s in c.get("card_sets") or [] if s.get("variant_id")}
         view, stats = self.service._view_of(plan.new_base, plan.overlay, preferred | found.owned_ids)
         # An edit of a card that is left alone could not be applied before either.
-        failed = {cid: Refusal((plan.view.get(cid) or {}).get("name") or "", "its local edits could not be applied")
+        failed = {cid: Refusal((plan.view.get(cid) or {}).get("name") or "", "your changes to it could not be applied")
                   for cid in stats.get("error_cards", ()) if cid not in found.left}
         check()
         from src.services.catalog_updates import _Shown
 
         before, after = catalog_base.changed_cards(_Shown(current.view), view)
         refused = {**plan.check(before, after, (list(current.view.ids), [card.id for card in view])), **failed}
-        again = [refusal for cid, refusal in refused.items() if cid in found.left]
+        again = {cid: refusal for cid, refusal in refused.items() if cid in found.left}
         if again or len(refused) > LEFT_AT_MOST:
-            raise RepairRefused((again or list(refused.values()))[0].reason)
+            raise RepairRefused(_of(again or refused))
         return plan, view, before, after, refused
 
     # write -------------------------------------------------------------------------
