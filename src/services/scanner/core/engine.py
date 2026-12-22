@@ -32,7 +32,8 @@ from .session import Event, FrameMeta, Item, Known, ScanSession
 logger = logging.getLogger(__name__)
 
 # The few catalogue fields recognition uses. Sending these is much cheaper than whole records.
-_Record = namedtuple("_Record", "id name type desc card_images card_sets")
+_Record = namedtuple("_Record", "id name type desc card_images card_sets race atk def_ linkval",
+                     defaults=(None,) * 4)
 _Image = namedtuple("_Image", "id")
 _Set = namedtuple("_Set", "set_code set_rarity image_id variant_id set_name")
 Cards = Dict[str, List[_Record]]
@@ -42,7 +43,8 @@ def slim(cards_by_language: Dict[str, Iterable]) -> Cards:
     return {language: [_Record(card.id, card.name, card.type, card.desc,
                                tuple(_Image(image.id) for image in card.card_images or ()),
                                tuple(_Set(s.set_code, s.set_rarity, s.image_id, s.variant_id, s.set_name)
-                                     for s in card.card_sets or ()))
+                                     for s in card.card_sets or ()),
+                               *(getattr(card, name, None) for name in ("race", "atk", "def_", "linkval")))
                        for card in cards]
             for language, cards in cards_by_language.items()}
 
