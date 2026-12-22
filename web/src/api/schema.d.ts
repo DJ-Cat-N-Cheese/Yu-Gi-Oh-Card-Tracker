@@ -18754,7 +18754,7 @@ export interface components {
             first_edition?: boolean | null;
             /**
              * Printing Id
-             * @description From GET /scan/printings
+             * @description From GET /scan/printings. The card keeps its language, if none is sent: the set code is written in it
              */
             printing_id?: string | null;
             /**

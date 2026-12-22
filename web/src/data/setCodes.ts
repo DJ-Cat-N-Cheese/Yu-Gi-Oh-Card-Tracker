@@ -35,6 +35,33 @@ export function asksLanguage(code: string, before: { code: string; language: str
   return before.language !== undefined && before.language !== "EN" && !named(code) && (before.code === "" || named(before.code));
 }
 
+/**
+ * How a printing of the catalog is written on a card of this language. Asian English is English and stays as it is, like
+ * every code that fits already. As on the server, when only the printing of a scanned card is chosen.
+ */
+export function codeOnCard(code: string, language: string | null | undefined, regions: Regions): string {
+  const region = splitSetCode(code, regions)[1];
+  return !language || !region || regions[region] === (regions[language] ?? language) ? code : codeForLanguage(code, language, regions);
+}
+
+const keyOf = ({ code, rarity, image_id: image }: { code: string; rarity: string; image_id: number | null }) => `${code}|${rarity}|${image}`;
+
+/**
+ * The printings of the catalog as they are on a card of this language, each once: LOB-EN001 and LOB-DE001 are the same
+ * one for a German card. `set_code` stays the one of the catalog, `code` is the one to show.
+ */
+export function onCard<One extends { set_code: string; rarity: string; image_id: number | null; source: string }>(printings: readonly One[], language: string | null | undefined, regions: Regions): (One & { code: string })[] {
+  const shown = printings.map((one) => ({ ...one, code: one.source === "catalog" ? codeOnCard(one.set_code, language, regions) : one.set_code }));
+  const exact = new Set(shown.filter((one) => one.code === one.set_code).map(keyOf));
+  const seen = new Set<string>();
+  return shown.filter((one) => {
+    const key = keyOf(one);
+    if (seen.has(key) || (one.code !== one.set_code && exact.has(key))) return false;
+    seen.add(key);
+    return true;
+  });
+}
+
 /** The code without its region, so that prints of all languages are equal: `LOB-DE001` becomes `LOB-001`. */
 export function withoutRegion(code: string, regions: Regions): string {
   const [prefix, region, number] = splitSetCode(code, regions);

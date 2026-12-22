@@ -63518,7 +63518,7 @@
               }
             ],
             "title": "Printing Id",
-            "description": "From GET /scan/printings"
+            "description": "From GET /scan/printings. The card keeps its language, if none is sent: the set code is written in it"
           },
           "card_id": {
             "anyOf": [
