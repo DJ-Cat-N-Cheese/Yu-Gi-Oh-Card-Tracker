@@ -270,16 +270,16 @@ class ResultsService:
                     notes.append(f"The collection {name} could not be read, its cards are missing here.")
         self._collections = everything = files
         files = {name: one for name, one in everything.items() if name in names}
+        held: Dict[Key, Tuple[ItemRef, int]] = {}  # first: it says what the ids in the files mean
+        for one in [*files.values(), *(one for name, one in everything.items() if name not in files)]:
+            for item, quantity in one.holdings:
+                first, before = held.get(identity(item), (item, 0))
+                held[identity(item)] = first, before + quantity
         overlaps = _overlaps(files)
         for one in overlaps:
             first, second = one.collections
             notes.append(f"{first} and {second} have {one.stacks} of the same stacks ({one.copies} {'copy' if one.copies == 1 else 'copies'}). If one is a copy of the other, "
                          "these cards and their value are counted twice here; choose only one of them.")
-        held: Dict[Key, Tuple[ItemRef, int]] = {}
-        for one in [*files.values(), *(one for name, one in everything.items() if name not in files)]:
-            for item, quantity in one.holdings:
-                first, before = held.get(identity(item), (item, 0))
-                held[identity(item)] = first, before + quantity
         return Owned([h for f in files.values() for h in f.holdings], list(files), overlaps,
                      None if names == there else _counts(everything, set(files)), held)
 
@@ -549,15 +549,20 @@ class ResultsService:
         return OpeningAmount(rows, left_out, assumed if len(priced) < len(rows) else None, token, state.collections, state.overlaps, state.notes_about())
 
 
+def _alike(file: _File) -> Dict[Stack, int]:
+    """The stacks of a file by printing, whatever ids the file has for it."""
+    found: Dict[Stack, int] = defaultdict(int)
+    for (card_id, variant_id, *rest), copies in file.stacks.items():
+        found[(identity(ItemRef(kind="card", game=GAME, key=f"{card_id}/{variant_id}")), *rest)] += copies
+    return found
+
+
 def _counts(files: Dict[str, _File], names: Set[str]) -> Dict[Key, Dict[str, Tuple[int, int]]]:
     """Copies per printing and file; see :class:`Chosen`."""
     counts: Dict[Key, Dict[str, List[int]]] = {}
     seen: Dict[Stack, int] = {}
     for name in sorted(files, key=lambda n: (n not in names, n)):  # what two files have in common belongs to the chosen one
-        alike: Dict[Stack, int] = defaultdict(int)
-        for (card_id, variant_id, *rest), copies in files[name].stacks.items():
-            alike[(identity(ItemRef(kind="card", game=GAME, key=f"{card_id}/{variant_id}")), *rest)] += copies
-        for stack, quantity in alike.items():
+        for stack, quantity in _alike(files[name]).items():
             new = quantity if name in names else max(0, quantity - seen.get(stack, 0))
             seen[stack] = max(quantity, seen.get(stack, 0))
             both = counts.setdefault(stack[0], {}).setdefault(name, [0, 0])
@@ -568,15 +573,16 @@ def _counts(files: Dict[str, _File], names: Set[str]) -> Dict[Key, Dict[str, Tup
 
 def _overlaps(files: Dict[str, _File]) -> List[Overlap]:
     where: Dict[Stack, List[str]] = {}
-    for name, one in files.items():
-        for stack in one.stacks:
+    stacks = {name: _alike(one) for name, one in files.items()} if len(files) > 1 else {}
+    for name, one in stacks.items():
+        for stack in one:
             where.setdefault(stack, []).append(name)
     found: Dict[Tuple[str, str], Overlap] = {}
     for stack, names in where.items():
         for pair in combinations(names, 2):
-            same = found.setdefault(pair, Overlap(pair, 0, 0, min(len(files[name].stacks) for name in pair)))
+            same = found.setdefault(pair, Overlap(pair, 0, 0, min(len(stacks[name]) for name in pair)))
             same.stacks += 1
-            same.copies += min(files[name].stacks[stack] for name in pair)
+            same.copies += min(stacks[name][stack] for name in pair)
     return [found[pair] for pair in sorted(found)]
 
 

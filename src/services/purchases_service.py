@@ -178,9 +178,14 @@ class PurchasesService:
         since = _moment(new.created_at) - EQUAL_WITHIN
         return next((o for o in orders if o.status != "undone" and _moment(o.created_at) >= since and content(o) == content(new)), None)
 
+    def _printing(self, card_id: int, variant_id: Optional[str]) -> Optional[ItemRef]:
+        from src.services.sealed.items import known_item  # it knows the entries, which know this module
+
+        return known_item(ItemRef(kind="card", key=f"{card_id}/{variant_id}"), self.ledger) if variant_id else None
+
     def purchases_for_variant(self, card_id: int, variant_id: Optional[str] = None) -> List[Dict[str, Any]]:
         """Every purchase of a card (or one printing), newest first, with its order context."""
-        rows, wanted = [], ItemRef(kind="card", key=f"{card_id}/{variant_id}") if variant_id else None
+        rows, wanted = [], self._printing(card_id, variant_id)
         for order in self.list_orders(card_id=card_id):
             if order.status == "undone":
                 continue
@@ -194,19 +199,19 @@ class PurchasesService:
                 })
         return rows
 
-    def purchases_in(self, card_id: int, collection: str, lots: Mapping[str, int]) -> List[Dict[str, Any]]:
+    def purchases_in(self, card_id: int, collection: str, lots: Mapping[str, int], variant_id: Optional[str] = None) -> List[Dict[str, Any]]:
         """As :meth:`purchases_for_variant`, with ``here``: how many of the copies lie in this collection now. ``lots`` says
         it for the purchases of the ledger; an order that was not moved there yet names its collection itself."""
-        orders, here = self._all(), []
+        orders, here, wanted = self._all(), [], self._printing(card_id, variant_id)
         for order in self.list_orders(card_id=card_id):
             if order.status == "undone":
                 continue
             _, tx = orders.parts(order.id)
             lines = shown_lines(tx)
             for number, item in enumerate(order.items):
-                if item.card_id == card_id:
+                if item.card_id == card_id and (wanted is None or card_ref(item).same_item(wanted)):
                     here.append(lots.get(f"{tx.id}:{lines[number].id}", 0) if tx else item.quantity if item.collection == collection else 0)
-        return [{**row, "here": copies} for row, copies in zip(self.purchases_for_variant(card_id), here)]
+        return [{**row, "here": copies} for row, copies in zip(self.purchases_for_variant(card_id, variant_id), here)]
 
     def cost_basis(self, card_id: int, variant_id: Optional[str] = None) -> Dict[str, Dict[str, float]]:
         """``{currency: {"quantity", "cost", "average"}}`` over all purchases (shipping not allocated)."""

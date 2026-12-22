@@ -136,16 +136,19 @@ def _take(collection: Collection, line: LineInput, choice: StackChoice, name: st
     wanted = (choice.condition, choice.language, choice.first_edition, choice.storage or None, choice.position or None)
     alike = [p for p in _stacks(collection, line.item) if (
         p[2].condition, p[2].language, p[2].first_edition, p[2].storage_location or None, p[2].storage_position or None) == wanted]
-    place = next((p for p in alike if p[2].quantity >= choice.quantity), alike[0] if alike else None)
-    if place is None or place[2].quantity < choice.quantity:
-        there = place[2].quantity if place else 0
+    there, left = sum(entry.quantity for *_, entry in alike), choice.quantity
+    if there < left:
         raise ConflictError(f"{_name(line)}: only {there} of {choice.quantity} copies are in '{name}', {choice.storage or 'no storage'}, now; "
                             "load the card again")
-    card, variant, entry = place
-    take_copies(entry, choice.quantity)
-    if entry.quantity == 0:
-        remove_entry(variant, entry)
-        CollectionEditor.drop_empty(collection, card.card_id)
+    for card, variant, entry in alike:  # several, if the file has the printing under several ids
+        count = min(left, entry.quantity)
+        if count == 0:
+            break
+        left -= count
+        take_copies(entry, count)
+        if entry.quantity == 0:
+            remove_entry(variant, entry)
+            CollectionEditor.drop_empty(collection, card.card_id)
 
 
 sale_service = SaleService()

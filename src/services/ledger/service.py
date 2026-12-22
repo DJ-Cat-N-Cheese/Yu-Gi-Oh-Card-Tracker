@@ -18,7 +18,7 @@ import uuid
 from contextlib import nullcontext
 from dataclasses import dataclass
 from datetime import datetime, timezone
-from typing import Annotated, Any, Callable, Container, ContextManager, Dict, FrozenSet, Iterable, List, Literal, Optional, Tuple, Type, TypeVar, Union
+from typing import Annotated, Any, Callable, Container, ContextManager, Dict, FrozenSet, Iterable, List, Literal, Optional, Set, Tuple, Type, TypeVar, Union
 
 from pydantic import BaseModel, BeforeValidator, ConfigDict, Field, ValidationError
 
@@ -170,6 +170,7 @@ class Draft:
         self.changes: Dict[Key, Union[BaseModel, Raw, None]] = {}
         self.warnings: List[str] = []
         self.undoes: Optional[str] = None
+        self.before: Optional[int] = None  # an undo: the state it goes back to is the one after so many operations
         self.seq = service.journal.next_seq
         self.now = datetime.now(timezone.utc).isoformat(timespec="milliseconds").replace("+00:00", "Z")
 
@@ -229,13 +230,23 @@ class Draft:
             quick = update_book(self._service.book(), self.transactions(), self.pulls(), self.holds(), touched)
             if quick is not None:
                 return quick
+        records, stored = (self.transactions(), self.pulls(), self.holds()), _links(self._service)
         try:
-            lots = self._service.book().lots
-        except LedgerError:  # this change may be the one that puts it right
-            lots = {}
-        stored = {(line.item.key, source.lot, lots[source.lot].item.key) for tx in self._service._parsed("tx", Transaction).values()
-                  for line in tx.lines if line.item for source in line.sources if source.lot in lots}
-        return build_book(self.transactions(), self.pulls(), self.holds(), stored)
+            return build_book(*records, stored)
+        except LedgerError:
+            if self.before is None:
+                raise
+        return build_book(*records, stored | _links(_Past(self._service, self.before)))
+
+
+def _links(ledger: "LedgerService") -> Set[Tuple[str, str, str]]:
+    """Which copies are taken from which lot, see :func:`build_book`."""
+    try:
+        lots = ledger.book().lots
+    except LedgerError:  # the next change may be the one that puts it right
+        return set()
+    return {(line.item.key, source.lot, lots[source.lot].item.key) for tx in ledger._parsed("tx", Transaction).values()
+            for line in tx.lines if line.item for source in line.sources if source.lot in lots}
 
 
 class LedgerService:
@@ -537,7 +548,7 @@ class LedgerService:
                     later = next(o for o in reversed(journal.operations) if key in o.changes)
                     raise ConflictError(f"{key[0]} {key[1]} was changed again later "
                                         f"({later.summary or later.name}); undo that first", later.id)
-            draft.undoes = op.id
+            draft.undoes, draft.before = op.id, op.seq - 1
             before, repairs = self._before(op, stay)
             for key, value in before.items():
                 now = journal.records.get(key)
@@ -565,6 +576,7 @@ class LedgerService:
                     later = next(o for o in reversed(self.journal.operations) if key in o.changes)
                     return f"a purchase or sale was changed since ({later.summary or later.name})"
             draft = Draft(self)
+            draft.before = op.seq - 1
             draft.changes.update({**before, **(also or {})})
             try:
                 draft.book()
@@ -860,12 +872,17 @@ class LedgerService:
             out.append(tx)
         return sorted(out, key=lambda t: (t.date, t.seq), reverse=True)
 
-    def lots(self, *, kind: Optional[str] = None, key: Optional[str] = None, only_open: bool = False) -> List[Lot]:
-        """Lots, oldest first. ``key``: of this item, also under another key; see :meth:`ItemRef.same_item`."""
-        lots = self.book().lots.values()
-        named = next((lot.item for lot in lots if lot.item.key == key), None)  # it says more than the key alone
-        wanted = None if key is None else named or ItemRef(kind=kind or "card", key=key)
-        return sorted((lot for lot in lots
+    def described(self, kind: str, key: str) -> Optional[ItemRef]:
+        """An item of this key as an entry has it: that says more than the key alone."""
+        lines = (line.item for tx in self.records("tx", Transaction).values() for line in tx.lines if line.item)
+        pulled = (pull.item for pull in self.records("pull", Pull).values())
+        return next((item for items in (lines, pulled) for item in items if (item.kind, item.key) == (kind, key) and item.info), None)
+
+    def lots(self, *, kind: Optional[str] = None, key: Optional[str] = None, only_open: bool = False,
+             item: Optional[ItemRef] = None) -> List[Lot]:
+        """Lots, oldest first. ``key`` or ``item``: of this one, also under another key; see :meth:`ItemRef.same_item`."""
+        wanted = item or (None if key is None else self.described(kind or "card", key) or ItemRef(kind=kind or "card", key=key))
+        return sorted((lot for lot in self.book().lots.values()
                        if (kind is None or lot.item.kind == kind) and (wanted is None or lot.item.key == key or lot.item.same_item(wanted))
                        and (not only_open or lot.remaining > 0)), key=lambda l: (l.date, l.seq, l.order))
 

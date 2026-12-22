@@ -5,12 +5,12 @@ from types import SimpleNamespace
 import pytest
 
 from src.core.models import Collection, CollectionCard, CollectionEntry, CollectionVariant
-from src.services import printing_ids
+from src.services import operations, printing_ids
 from src.services.ledger.model import ItemRef
 from src.services.printing_correction import follow
 from src.services.collection_operations import Correction
 from src.services.results_service import ResultsService
-from src.services.sales import ApplyTo, SaleService
+from src.services.sales import ApplyTo, SaleService, StackChoice
 from src.services.money_entries import MoneyEntries
 from src.services.operations import Operations
 from src.services.sealed.yugioh import CardInput
@@ -128,6 +128,56 @@ def test_the_sale_window_offers_the_purchase_under_the_id_of_the_file(world):  #
     offered = MoneyEntries(SimpleNamespace(ledger=world.ledger)).sale_options(ItemRef(kind="card", key="1/german-in-file"), quantity=1, amount="15.00", costs=None,
                                                             currency="EUR", fx_rate=None, date="2026-10-05", collection=file)
     assert [(one.available, one.cost, one.result) for one in offered.choices] == [(2, 1000, 500)] and len(offered.stacks) == 1
+
+
+def test_a_sale_that_is_edited_keeps_its_purchase_after_the_catalog_was_loaded_again(world, lines):  # noqa: F811
+    """The window sends the id alone and names no collection."""
+    buy(world, GERMAN)
+    sale = world.ledger.record(tx("sell", {"item": GERMAN_IN_FILE.item(), "quantity": 1, "amount": "15.00"}, date="2026-10-05")).result["id"]
+    alone = ItemRef(kind="card", key="1/german-in-file")
+    for _ in range(2):
+        offered = MoneyEntries(SimpleNamespace(ledger=world.ledger)).sale_options(
+            alone, quantity=1, amount="15.00", costs=None, currency="EUR", fx_rate=None, date="2026-10-05", without=sale)
+        assert [(one.available, one.cost) for one in offered.choices] == [(2, 1000)]
+        assert len(world.ledger.lots(kind="card", key="1/german-in-file")) == 1
+        lines("listed", MAIN)
+
+
+def test_an_id_that_only_a_collection_has_finds_its_purchase(world, monkeypatch):  # noqa: F811
+    buy(world, GERMAN)
+    put(world, (GERMAN_IN_FILE, 2))
+    monkeypatch.setattr(operations, "operations", SimpleNamespace(store=world.store))
+    offered = MoneyEntries(SimpleNamespace(ledger=world.ledger)).sale_options(
+        ItemRef(kind="card", key="1/german-in-file"), quantity=1, amount=None, costs=None, currency="EUR", fx_rate=None, date="2026-10-05")
+    assert [one.available for one in offered.choices] == [2]
+
+
+def test_a_deleted_sale_can_come_back_after_the_catalog_changed(world, lines):  # noqa: F811
+    unnamed = ItemRef(kind="card", key="1/unnamed", info={"set_code": "TST-EN001", "rarity": "Ultra Rare"})
+    buy(world, LISTED)
+    sale = world.ledger.record(tx("sell", {"item": unnamed, "quantity": 1, "amount": "9.00"}, date="2026-10-05")).result["id"]
+    gone = world.ledger.void(sale)
+    lines("alternative", OTHER)
+    assert world.ledger.blocks_undo(gone.operation_id) is None
+    world.ledger.undo(gone.operation_id)
+    assert sum(lot.used for lot in world.ledger.book().lots.values()) == 1
+
+
+def test_two_files_with_the_same_cards_under_two_ids_are_named(world):  # noqa: F811
+    put(world, (GERMAN, 2))
+    put(world, (GERMAN_IN_FILE, 2), file="second.json")
+    [same] = copies(world)[0].overlaps
+    assert (same.stacks, same.copies) == (1, 2)
+
+
+@pytest.mark.parametrize("asked", [(1, 2), (2, 1), (3,)])
+def test_a_sale_takes_a_printing_that_the_file_has_under_two_ids(world, tmp_path, asked):  # noqa: F811
+    buy(world, LISTED, 3, "30.00")
+    put(world, (IN_FILE, 2), (LISTED, 1))
+    chosen = [StackChoice(line=0, quantity=count, condition="Near Mint", language="EN", first_edition=False) for count in asked]
+    SaleService(Operations(str(tmp_path / "operations"), ledger=world.ledger, store=world.store)).record(
+        tx("sell", {"item": LISTED.item(), "quantity": 3, "amount": "45.00"}, date="2026-10-05"), ApplyTo(collection="main.json", entries=chosen))
+    assert not world.store.load_collection("main.json").cards
 
 
 def test_a_sale_cannot_name_the_purchase_of_another_printing(world):  # noqa: F811

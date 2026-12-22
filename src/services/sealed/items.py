@@ -10,10 +10,10 @@ import logging
 import re
 from typing import Any, Dict, Iterator, Optional
 
-from src.core.models import CollectionCard, CollectionVariant
+from src.core.models import Collection, CollectionCard, CollectionVariant
 from src.services.import_drafts.plan import normal
 from src.services.ledger.model import ItemRef, Pull, Transaction, compare_by
-from src.services.ledger.service import Draft, TransactionInput
+from src.services.ledger.service import Draft, LedgerService, TransactionInput
 from src.services.printing_ids import printing_ids
 from src.services.purchases_service import CONDITIONS
 from src.services.sealed.products import SealedProduct
@@ -81,6 +81,17 @@ def complete(data: TransactionInput, draft: Draft) -> TransactionInput:
 
 def complete_item(item: ItemRef, draft: Draft) -> ItemRef:
     return _Known(draft).item(item)
+
+
+def known_item(item: ItemRef, ledger: LedgerService, collection: Optional[Collection] = None) -> ItemRef:
+    """An item of which only the id is given, with what an entry or a collection says about that id. The catalog has no
+    German printings, for example, and then the id alone does not say which printing it is."""
+    if item.kind != "card" or "/" not in item.key or item.info or printing_ids.printing_key(item) != item.key:
+        return item
+    held = next((held_as(card, variant) for card in (collection.cards if collection else ()) for variant in card.variants
+                 if f"{card.card_id}/{variant.variant_id}" == item.key), None) or ledger.described(item.kind, item.key)
+    info = held.info if held else _Known(Draft(ledger))._in_collections().get(item.key)
+    return item.model_copy(update={"info": info}) if info else item
 
 
 class _Known:

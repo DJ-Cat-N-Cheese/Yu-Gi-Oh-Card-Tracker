@@ -18,9 +18,11 @@ from src.api.routes_undo import guarded, undo_entry
 from src.services import sales
 from src.services.ledger import repair
 from src.services.ledger import service as ledger
+from src.services.ledger.book import Lot
+from src.services.ledger.model import ItemRef
 from src.services.ledger.service import Outcome, TransactionInput
 from src.services.sales import ApplyTo
-from src.services.sealed.items import complete, named_text
+from src.services.sealed.items import complete, known_item, named_text
 
 router = ledger_router("ledger")
 TransactionKind = Literal["buy", "sell", "open", "expense", "adjust"]
@@ -106,7 +108,11 @@ async def receive_order(transaction_id: str, data: ReceiveInput,
 @router.get("/ledger/lots", response_model=LotList, dependencies=NAMES)
 async def list_lots(kind: Optional[str] = None, key: Optional[str] = None, only_open: bool = True) -> LotList:
     """Copies from one purchase or opening at one cost, oldest first."""
-    lots = await call(ledger.ledger_service.lots, kind=kind, key=key, only_open=only_open)
+    def find() -> List[Lot]:
+        item = known_item(ItemRef(kind=kind or "card", key=key), ledger.ledger_service) if key else None
+        return ledger.ledger_service.lots(kind=kind, key=key, only_open=only_open, item=item)
+
+    lots = await call(find)
     return LotList(lots=[LotOut.of(lot) for lot in lots])
 
 
