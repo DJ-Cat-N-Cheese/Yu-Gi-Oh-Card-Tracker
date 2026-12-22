@@ -37,23 +37,27 @@ async function enter(page: Page, currency: string, day: string, value: string): 
   await dialog(page).getByLabel("Day").fill(day);
   await dialog(page).getByLabel(`${currency} for 1 €`).fill(value);
 }
+const words = (iso: string) => new Date(iso).toLocaleDateString("en-GB", { day: "numeric", month: "short", year: "numeric", timeZone: "UTC" });
+/** On a busy computer a save takes seconds. */
+const expectSaved = (page: Page) => expect(dialog(page)).toHaveCount(0, { timeout: 15_000 });
 const save = (page: Page) => dialog(page).getByRole("button", { name: "Save" }).click();
 
 test("a rate by hand counts, reaches saved orders only when asked, and each step can be undone", async ({ page }) => {
   const [currency, listed] = own();
-  const day = "2026-10-10"; // a Saturday
+  const turn = test.info().repeatEachIndex * 3 + test.info().retry; // each run has a Saturday of its own
+  const [friday, day] = [8, 9].map((past) => new Date(Date.UTC(2026, 9, 1 + past + 7 * (turn % 10))).toISOString().slice(0, 10)) as [string, string];
   const order = await record(page, { type: "buy", date: day, currency, lines: [line(1, 1, "100.00")] });
   const typed = await record(page, { type: "buy", date: day, currency, fx_rate: "0.5", lines: [line(1, 1, "100.00")] });
-  expect(await entryOf(page, order)).toMatchObject({ fx_source: "ecb", fx_day: "2026-10-09" });
+  expect(await entryOf(page, order)).toMatchObject({ fx_source: "ecb", fx_day: friday });
   const before = (await entryOf(page, order)).fx_rate;
 
   await openRates(page);
   await page.getByRole("button", { name: "Enter a rate" }).click();
   await dialog(page).getByLabel("Currency").selectOption(currency);
-  await dialog(page).getByLabel("Day").fill("10.10.2026");
+  await dialog(page).getByLabel("Day").fill(day);
   const field = dialog(page).getByLabel(`${currency} for 1 €`);
   await expect(field).toHaveValue(listed); // nothing to look up
-  await expect(dialog(page)).toContainText(`European Central Bank, 9 Oct 2026: ${listed}`);
+  await expect(dialog(page)).toContainText(`European Central Bank, ${words(friday)}: ${listed}`);
   await field.fill("0,05");
   await expect(dialog(page)).toContainText("Is it the rate for 1 €?");
   await expectAccessible(page, ".dialog");
@@ -61,8 +65,8 @@ test("a rate by hand counts, reaches saved orders only when asked, and each step
   await field.fill((Number(listed) * 1.1).toFixed(2).replace(".", ","));
   await expect(dialog(page)).not.toContainText("Is it the rate for 1 €?");
   await save(page);
-  await expect(dialog(page)).toHaveCount(0);
-  await expect(byHand(page).getByRole("listitem").filter({ hasText: `${currency}, 10 Oct 2026` })).toBeVisible();
+  await expectSaved(page);
+  await expect(byHand(page).getByRole("listitem").filter({ hasText: `${currency}, ${words(day)}` })).toBeVisible();
   expect((await entryOf(page, order)).fx_rate).toBe(before);
 
   await expectNoSidewaysScroll(page);
@@ -74,10 +78,9 @@ test("a rate by hand counts, reaches saved orders only when asked, and each step
   await message(page).getByRole("button", { name: "Undo" }).first().click();
   await expect(message(page)).toContainText("Undone: New rate for 1 purchase or sale");
   expect((await entryOf(page, order)).fx_rate).toBe(before);
-  await message(page).getByRole("button", { name: "Close message" }).first().click();
-  await page.evaluate(() => (document.activeElement as HTMLElement | null)?.blur()); // in a message the keys belong to it
+  await message(page).getByRole("button", { name: "Close message" }).first().focus(); // where the focus may stay after Undo
   await page.keyboard.press("ControlOrMeta+z"); // the step before
-  await expect(byHand(page).getByText(`${currency}, 10 Oct 2026`)).toHaveCount(0);
+  await expect(byHand(page).getByText(`${currency}, ${words(day)}`)).toHaveCount(0);
 });
 
 test("the rate of the European Central Bank can be used again", async ({ page }) => {
@@ -86,8 +89,8 @@ test("the rate of the European Central Bank can be used again", async ({ page })
   await enter(page, currency, "2.11.2026", listed + (listed.includes(".") ? "5" : ".5"));
   await save(page);
   const row = byHand(page).getByRole("listitem").filter({ hasText: `${currency}, 2 Nov 2026` });
+  await expectSaved(page);
   await expect(row).toContainText(`ECB: ${listed}`);
-  await expect(dialog(page)).toHaveCount(0);
   await expectAccessible(page);
   await expectNoSidewaysScroll(page);
   await row.evaluate((element) => element.scrollIntoView({ block: "center" }));
@@ -140,7 +143,7 @@ test("on a slow line it is saved once, and a rate that another device changed is
   await dialog(page).getByRole("button", { name: "Try again" }).click();
   await expect(dialog(page).getByRole("button", { name: "Save" })).toHaveAttribute("aria-busy", "true");
   answer.resolve();
-  await expect(dialog(page)).toHaveCount(0);
+  await expectSaved(page);
   await expect(byHand(page).getByText(`${currency}, 10 Nov 2026`)).toBeVisible();
   expect(sent).toBe(2);
 
@@ -160,11 +163,12 @@ test("says where the rates are from, and when none came", async ({ page }) => {
     const json = await answer.json() as { today: object[] };
     const day = (json.today[0] as { day: string }).day;
     // The demo data has no dollar, for the sake of other tests.
-    await route.fulfill({ json: { ...json, on: true, by_hand: [], without_rate: 0, used: ["USD", currency], today: [...json.today, { currency: "USD", day, per_eur: "1.1234", eur: "0.890154887", source: "ecb" }], ...more } });
+    await route.fulfill({ json: { ...json, on: true, by_hand: [], without_rate: 0, used: [currency], today: [...json.today, { currency: "USD", day, per_eur: "1.1234", eur: "0.890154887", source: "ecb" }], ...more } });
   });
   await openRates(page);
   const today = page.getByRole("list", { name: "Exchange rates today" });
   await expect(today.getByRole("listitem").first()).toContainText("USD");
+  await expect(today.getByRole("listitem").nth(1)).toContainText(currency);
   await expect(page.getByText(/^European Central Bank, \d/)).toBeVisible();
   await expectAccessible(page);
   await page.getByText("Exchange rates", { exact: true }).last().evaluate((element) => element.scrollIntoView({ block: "center" }));

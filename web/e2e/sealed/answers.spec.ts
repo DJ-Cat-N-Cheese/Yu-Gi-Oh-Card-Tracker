@@ -111,6 +111,30 @@ test("more copies: after a lost answer another number does not add them twice", 
   expect(await sealedNow(page)).toEqual([2]);
 });
 
+test("copies bought in another currency take the rate of their day, until one is typed", async ({ page }) => {
+  await change(page, "PUT", "/exchange-rates/PLN/2026-11-20", { per_eur: "4" });
+  await product(page, "Zloty Box", { copies: 0 });
+  const bought = async () => (await get<{ transactions: { currency: string; fx_source: string | null; fx_rate: string | null }[] }>(page, "/ledger/transactions?type=buy&limit=500"))
+    .transactions.filter(({ currency }) => currency === "PLN").map((one) => [one.fx_source, Number(one.fx_rate)]);
+  const add = async (typed?: string) => {
+    await page.getByRole("button", { name: "More about Zloty Box" }).click();
+    await page.getByRole("menuitem", { name: "Add copies" }).click();
+    await field(page, "Bought on").fill("20.11.2026");
+    await field(page, "Paid").fill("40");
+    await dialog(page).getByLabel("Currency").selectOption("PLN");
+    const rate = dialog(page).getByLabel("PLN for 1 €");
+    await expect(rate).toHaveValue("4");
+    if (typed) await rate.fill(typed);
+    await dialog(page).getByRole("button", { name: "Add", exact: true }).click();
+    await expect(dialog(page)).toHaveCount(0);
+  };
+  await page.goto("/sealed");
+  await add();
+  expect(await bought()).toEqual([["hand", 0.25]]);
+  await add("5");
+  expect((await bought()).sort()).toEqual([["hand", 0.25], ["typed", 0.2]]);
+});
+
 test("a new product whose copies were refused is finished in the same window, with one Undo", async ({ page }) => {
   let refused = false;
   await page.route("**/stock", (route) => {

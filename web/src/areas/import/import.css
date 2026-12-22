@@ -70,3 +70,5 @@
   .import-bar--phone { position: sticky; bottom: calc(var(--tabbar) + 10px + env(safe-area-inset-bottom)); z-index: var(--z-sticky); display: flex; box-shadow: var(--shadow-pop); }
   .import-buttons--order > .btn--wide { display: none; }
 }
+.import-rate { display: block; }
+.import-rate + .import-buttons, .import-rate + .import-form { margin-top: var(--s3); }

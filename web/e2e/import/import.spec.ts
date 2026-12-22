@@ -369,6 +369,55 @@ test("prices in another currency are not lost without a word", async ({ page }) 
   expect((await entriesIn(page, file)).map(({ purchase_price: price }) => price).toSorted()).toEqual([1.5, 2.4]);
 });
 
+test("the rate of an order goes with its day, also after another detail was changed", async ({ page }) => {
+  const file = await ownFile(page, "Rate");
+  for (const [day, per_eur] of [["2026-11-02", "1.6"], ["2026-11-03", "1.5"]]) {
+    await page.request.put(`/api/v1/exchange-rates/CAD/${day}`, { data: { per_eur }, headers: { "X-OpenYuGi-Client": "web" } });
+  }
+  const id = await makeImport(page, file, order(reference()));
+  const rate = async () => ((await (await page.request.get(`/api/v1/imports/${id}`)).json()) as { order: object }).order;
+  await page.request.patch(`/api/v1/imports/${id}`, { data: { order: { currency: "CAD" } }, headers: { "X-OpenYuGi-Client": "web" } });
+  await page.goto(`/import/${id}`);
+  await page.getByText("Order details").first().click();
+  const field = page.getByLabel("CAD for 1 €");
+  await expect(field).toHaveValue("1.5");
+  const keep = page.getByRole("button", { name: "Keep these details" });
+  await page.getByLabel("Seller").fill("Other Cards");
+  await keep.click();
+  await expect.poll(rate).toMatchObject({ seller: "Other Cards", fx_source: "hand", fx_day: "2026-11-03" });
+  await expect(page.getByLabel("Seller")).toHaveValue("Other Cards");
+  await page.getByLabel("Date", { exact: true }).fill("2.11.2026");
+  await expect(field).toHaveValue("1.6");
+  await keep.click();
+  await expect.poll(rate).toMatchObject({ date: "2026-11-02", fx_rate: "0.625", fx_source: "hand", fx_day: "2026-11-02" });
+});
+
+test("each row of a table takes the rate of its own day, and the page says which", async ({ page }) => {
+  const file = await ownFile(page, "Days");
+  await page.request.put("/api/v1/exchange-rates/CAD/2026-11-03", { data: { per_eur: "1.5" }, headers: { "X-OpenYuGi-Client": "web" } });
+  const id = await makeImport(page, file, `Name;Set code;Rarity;Quantity;Price;Purchase date;Comment\nCrimson Dragon 3;DS13-EN003;Ultra Rare;1;3,00 CAD;2026-11-03;${reference()}\nEmerald Dragon 5;DS15-EN005;Starlight Rare;1;3,20 CAD;;\n`);
+  await page.goto(`/import/${id}`);
+  const before = page.getByRole("region", { name: "Before you save" });
+  await expect(before).toContainText("1 price in CAD, with the rate of 3 November 2026: 1 € = 1.5 CAD");
+  await expect(before).toContainText("1 price in CAD without a date, so today's rate is used: 1 € = 1.6 CAD");
+  await expectAccessible(page);
+  await expectNoSidewaysScroll(page);
+  await before.getByRole("button", { name: "Enter a rate" }).click();
+  await before.getByLabel("CAD for 1 €").fill("2");
+  await before.getByRole("button", { name: "Use this rate" }).click();
+  await expect(before).toContainText("2 prices in CAD, with the rate you entered: 1 € = 2 CAD");
+  await before.getByRole("button", { name: "Use the rate of the day" }).click();
+  await expect(before).toContainText("without a date");
+  await page.goto(`/import/${id}/rows`);
+  await expect(rows(page).filter({ hasText: "Crimson" })).toContainText("1 € = 1.5 CAD on 3 November 2026");
+  await expect(rows(page).filter({ hasText: "Emerald" })).toContainText("1 € = 1.6 CAD today, no date");
+  await expectNoSidewaysScroll(page);
+  await page.goto(`/import/${id}`);
+  await saveButton(page, "Import 2 copies").click();
+  await expect(message(page).getByText(/2 copies added/)).toBeVisible();
+  expect((await entriesIn(page, file)).map(({ purchase_price: price }) => price)).toEqual([2, 2]);
+});
+
 test("a backup brings back prices too, and the page says so", async ({ page }) => {
   const own = { card_id: 1003, set_code: "DS13-EN003", rarity: "Ultra Rare", variant_id: "v3-0", image_id: 1003, quantity: 2 };
   const file = await ownFile(page, "Backup", [own], ["Blue Binder"]);

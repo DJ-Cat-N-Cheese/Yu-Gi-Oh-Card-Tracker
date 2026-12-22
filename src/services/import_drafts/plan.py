@@ -10,16 +10,17 @@ import hashlib
 import json
 import re
 from collections import Counter, defaultdict
-from dataclasses import dataclass, field
+from dataclasses import asdict, dataclass, field
 from typing import Any, Dict, Iterable, List, Literal, Optional, Tuple
 
 from src.core.models import Collection, CollectionEntry, StorageDefinition
 from src.core.stack_cost import entry_cost
 from src.services.import_drafts.model import Draft, Row
 from src.services.import_drafts.reader import product_type
-from src.services.import_drafts.stacks import WORDS, StackKey, differences, fill_in, kept_values, other_values, partly_said, replaced, without_rate
+from src.services.import_drafts.stacks import (WORDS, RateBasis, StackKey, UsedRate, differences, fill_in, kept_values, other_values, partly_said, rate_of,
+                                               replaced, without_rate)
 from src.services.ledger.model import ItemRef
-from src.services.ledger.money import MoneyError, portion, split
+from src.services.ledger.money import BASE_CURRENCY, MoneyError, portion, split
 from src.services.sealed.products import ProductInput, SealedProduct
 from src.services.sealed.yugioh import GAME, CardInput
 
@@ -40,6 +41,7 @@ class RowPlan:
     product: Optional[SealedProduct] = None
     products: List[SealedProduct] = field(default_factory=list)  # alternatives
     extras: Optional[int] = None  # this row's share of shipping and fees
+    rates: Dict[str, UsedRate] = field(default_factory=dict)  # "unit" and "market", if they are in another currency
     refund_share: Optional[int] = None  # what the copies that never arrived cost, as a suggestion
 
     @property
@@ -62,6 +64,17 @@ class Money:
 
 
 @dataclass
+class RateUse:
+    """The prices of one currency that are converted for the same reason. ``eur`` and ``day``: if all have the same."""
+
+    currency: str
+    basis: RateBasis  # see ``stacks.UsedRate``
+    prices: int
+    eur: Optional[str]
+    day: Optional[str]
+
+
+@dataclass
 class Saves:
     """Exactly what saving does, for the button. Accessories and copies on their way are never in ``copies``."""
 
@@ -75,6 +88,7 @@ class Saves:
     new_prices: int = 0  # copies whose purchase price becomes another one, or that get their first
     kept_storages: int = 0  # replace: storages the source does not name; they stay, without cards
     lost_prices: Dict[str, int] = field(default_factory=dict)  # by currency: prices that stay empty without an exchange rate
+    rates: List[RateUse] = field(default_factory=list)  # how prices in other currencies become euro
     accessories: int = 0  # recorded with the purchase only
     new_products: int = 0
     new_storages: int = 0
@@ -519,6 +533,8 @@ def make_plan(draft: Draft, state: State) -> Plan:
     done = {row.id: planner.plan(row) for row in sorted(draft.rows, key=lambda r: r.kind != "storage")}
     rows = [done[row.id] for row in draft.rows]
     planner.settle(rows)
+    for p in rows if draft.state == "ready" else ():
+        p.rates = _used(draft, p.row)
     if draft.state == "committed":  # its copies are in the collection already
         for p in rows:
             p.before = p.after = None
@@ -551,7 +567,7 @@ def make_plan(draft: Draft, state: State) -> Plan:
     digest = hashlib.sha256(json.dumps(
         [[p.row.id, p.status, p.reason, p.before, p.after, p.storage, p.product.model_dump(mode="json") if p.product else None]
          for p in rows]
-        + [planner.touched(), total_before, after, block, state.duplicate_of, storages]).encode()).hexdigest()[:20]
+        + [planner.touched(), total_before, after, block, state.duplicate_of, storages, [asdict(one) for one in saves.rates]]).encode()).hexdigest()[:20]
     return Plan(rows, counts, kinds, saves, money, total_before, after, storages, warnings, block, state.duplicate_of, digest, removals,
                 planner.after)
 
@@ -574,6 +590,7 @@ def _saves(draft: Draft, planner: _Planner, rows: List[RowPlan], counts: Dict[st
                                         left_out=sum(1 for p in rows if p.row.excluded and not p.row.saved))
     saved = [p for p in rows if p.status in SAVED]
     out.lost_prices, out.prices = _lost_prices(draft, rows), len(planner.revalued)
+    out.rates = _rates_used(draft, rows)
     if options.mode == "prices_only":
         out.new_prices = sum(entry.quantity for key in planner.revalued for old, entry in zip(planner.entries[key], planner.after[key])
                              if entry_cost(old) != entry_cost(entry))
@@ -598,14 +615,35 @@ def _saves(draft: Draft, planner: _Planner, rows: List[RowPlan], counts: Dict[st
     return out
 
 
+def _priced(draft: Draft, rows: List[RowPlan]) -> List[RowPlan]:
+    """The rows to be saved whose prices count."""
+    return [] if draft.options.mode == "subtract" else [
+        p for p in rows if p.row.kind in ("card", "sealed", "accessory") and not p.row.excluded and not p.row.saved and p.status not in UNRESOLVED]
+
+
 def _lost_prices(draft: Draft, rows: List[RowPlan]) -> Dict[str, int]:
     """Prices of the rows to be saved that no exchange rate is known for."""
     out: Dict[str, int] = Counter()
-    if draft.options.mode != "subtract":
-        for p in rows:
-            if p.row.kind in ("card", "sealed", "accessory") and not p.row.excluded and not p.row.saved and p.status not in UNRESOLVED:
-                out.update(filter(None, (without_rate(draft, p.row, what) for what in ("unit", "market"))))
+    for p in _priced(draft, rows):
+        out.update(filter(None, (without_rate(draft, p.row, what) for what in ("unit", "market"))))
     return dict(sorted(out.items()))
+
+
+def _used(draft: Draft, row: Row) -> Dict[str, UsedRate]:
+    if row.saved:
+        return {}  # with the rate of then
+    found = {what: rate_of(draft, row, what) for what in ("unit", "market") if getattr(row, f"{what}_amount") is not None
+             and (getattr(row, f"{what}_currency") or draft.order.currency) != BASE_CURRENCY}
+    return {what: used for what, used in found.items() if used}
+
+
+def _rates_used(draft: Draft, rows: List[RowPlan]) -> List[RateUse]:
+    groups: Dict[Tuple[str, str], List[UsedRate]] = defaultdict(list)
+    for p in _priced(draft, rows):
+        for used in p.rates.values():
+            groups[used.currency, used.basis].append(used)
+    return [RateUse(currency, basis, len(uses), *(values.pop() if len(values) == 1 else None for values in ({u.eur for u in uses}, {u.day for u in uses})))
+            for (currency, basis), uses in sorted(groups.items())]
 
 
 def _block_reason(draft: Draft, state: State, planner: _Planner, counts: Dict[str, int],

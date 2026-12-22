@@ -20,6 +20,7 @@ from src.services.import_drafts import service as drafts
 from src.services.import_drafts.model import Csv, Draft, Kind, Options, Printing, RowKind
 from src.services.import_drafts.plan import RowPlan, Status, proposed_product
 from src.services.import_drafts.service import DraftChange, DraftView, OptionsInput, RowChange, RowFilter
+from src.services.import_drafts.stacks import RateBasis
 from src.services.ledger.model import ItemRef
 from src.services.ledger.money import format_amount
 from src.core.process_lock import LockTimeout
@@ -105,6 +106,26 @@ class OrderOut(BaseModel):
     duplicate_of: Optional[str]  # a purchase with this reference exists already
 
 
+class RateUseOut(BaseModel):
+    """Prices in another currency that are converted for the same reason."""
+
+    model_config = ConfigDict(from_attributes=True)
+
+    currency: str
+    basis: RateBasis
+    prices: int
+    eur: Optional[str]  # euro for one unit; null: not the same for all
+    day: Optional[str]  # of the rate; null: typed, or not the same for all
+
+
+class RowRateOut(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+
+    eur: str  # euro for one unit
+    basis: RateBasis
+    day: Optional[str]  # of the rate: that of the purchase, or the last one before; null: typed
+
+
 class SavesOut(BaseModel):
     """What saving would do, exactly. ``copies`` is the number for the button."""
 
@@ -119,6 +140,7 @@ class SavesOut(BaseModel):
     prices: int  # stacks whose price, date or other values change
     new_prices: int = 0  # prices_only: copies that get a purchase price they did not have
     kept_storages: int = 0  # replace: storages the source does not name; they stay, without cards
+    rates: List[RateUseOut] = []  # how prices in other currencies become euro
     lost_prices: Dict[str, int]  # by currency: prices that stay empty as long as its exchange rate is not known
     accessories: int  # part of the purchase, never of the collection
     new_products: int
@@ -256,6 +278,8 @@ class RowOut(BaseModel):
     market_amount: Optional[str]
     currency: str
     market_currency: str
+    unit_rate: Optional[RowRateOut]  # what the price becomes euro with; null: it is in euro, no rate is known, or it is saved
+    market_rate: Optional[RowRateOut]  # the same for market_amount
     priced_copies: int  # the price covers only so many of the copies
     storage_position: Optional[str]  # the slot
     scanned_at: Optional[str]
@@ -285,7 +309,7 @@ class RowOut(BaseModel):
                                         suggested_refund=text(plan.refund_share), refunded=text(row.refunded, order_currency)),
             target_storage=plan.storage, unit_amount=text(row.unit_amount), line_amount=text(row.line_amount),
             extras=text(plan.extras), cost=text(plan.cost), market_amount=text(row.market_amount, market_currency), currency=currency, market_currency=market_currency,
-            priced_copies=row.priced,
+            priced_copies=row.priced, unit_rate=plan.rates.get("unit"), market_rate=plan.rates.get("market"),
             before_quantity=plan.before, after_quantity=plan.after, saved_by=row.saved)
 
 

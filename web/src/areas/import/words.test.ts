@@ -1,6 +1,6 @@
 import { expect, test } from "vitest";
 
-import { amountOf, askedElsewhere, askWords, centsOf, checkWords, readWords, rowWords, saveLabel, savedWords } from "./words";
+import { amountOf, askedElsewhere, askWords, centsOf, checkWords, ratesUsed, readWords, rowRate, rowWords, saveLabel, savedWords } from "./words";
 
 const saves = { copies: 0, removed: 0, removed_stacks: 0, prices: 0, expected: 0, sealed: 0, purchase: false, open_rows: 0, left_out: 0, new_storages: 0, new_prices: 0, kept_storages: 0 } as unknown as Parameters<typeof savedWords>[0];
 const label = (mode: string, more: object = {}, before = 5) => saveLabel({ options: { mode }, saves: { ...saves, ...more }, preview: { before, after: 7 } } as Parameters<typeof saveLabel>[0]);
@@ -36,6 +36,16 @@ test("rows say in a word what is asked", () => {
   expect(askWords({ ...row, kind: "sealed" })).toBe("New product?");
   expect(askWords({ ...row, kind: "unread" })).toBe("Not readable");
   expect(rowWords({ status: "adds_to_existing", reason: "", before_quantity: 1 })).toBe("1 copy already");
+});
+
+test("the exchange rate of a price is said with its day", () => {
+  const use = { currency: "USD", prices: 1, eur: "0.5", day: "2026-03-05" };
+  expect(ratesUsed({ ...use, basis: "day" }, "2")).toBe("1 price in USD, with the rate of 5 March 2026: 1 € = 2 USD");
+  expect(ratesUsed({ ...use, basis: "day", prices: 3, eur: null, day: null }, "")).toBe("3 prices in USD, each with the rate of its own day");
+  expect(ratesUsed({ ...use, basis: "today" }, "2")).toBe("1 price in USD without a date, so today's rate is used: 1 € = 2 USD");
+  expect(ratesUsed({ ...use, basis: "typed", day: null }, "2")).toBe("1 price in USD, with the rate you entered: 1 € = 2 USD");
+  expect(rowRate({ eur: "0.5", basis: "day", day: "2026-03-05" }, "USD", "2")).toBe("1 € = 2 USD on 5 March 2026");
+  expect(rowRate({ eur: "0.5", basis: "today", day: "2026-12-22" }, "USD", "2")).toBe("1 € = 2 USD today, no date");
 });
 
 test("an unclear price is asked, and unknown is never 0", () => {

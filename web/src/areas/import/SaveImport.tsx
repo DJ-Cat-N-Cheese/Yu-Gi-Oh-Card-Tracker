@@ -6,6 +6,7 @@ import { Note } from "../../ui/Note";
 import { NotSavedNote } from "../../ui/NotSavedNote";
 import type { Draft, useSaveImport } from "./data";
 import { MoneyQuestions } from "./Options";
+import { RatesUsed } from "./RatesUsed";
 import { Removals } from "./Removals";
 import { askedElsewhere, saveLabel, some } from "./words";
 
@@ -32,6 +33,7 @@ export function SaveNotes({ draft, save }: { draft: Draft; save: Save }) {
     <>
       <NotSavedNote change={save} />
       <MoneyQuestions draft={draft} />
+      <RatesUsed draft={draft} />
       {draft.state === "ready" && reason && !askedElsewhere(reason) && <Note kind="warn" action={saves.open_rows > 0 && options.collection ? decide : undefined}>{reason}</Note>}
       {draft.state === "ready" && saves.removed > 0 && (
         <Note kind="warn" action={<Button small onClick={() => setLooking(true)}>View what goes</Button>}>

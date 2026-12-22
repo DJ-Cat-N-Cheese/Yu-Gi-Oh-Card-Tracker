@@ -5,7 +5,8 @@ fills in what its copies cost. The preview and the save use the same result. Pur
 from __future__ import annotations
 
 from dataclasses import dataclass
-from typing import Any, Dict, FrozenSet, List, Optional, Sequence, Tuple
+from datetime import date as date_type
+from typing import Any, Dict, FrozenSet, Iterable, List, Literal, NamedTuple, Optional, Sequence, Tuple
 
 from src.core.models import CollectionEntry
 from src.core.stack_cost import Cost, add_copies, cost_from, entry_cost, merge_stack, set_cost, set_price, take_copies
@@ -21,12 +22,41 @@ WORDS = {"price": "price", "market": "market price", "date": "date", "position":
 # --------------------------------------------------------------------------- money of a row
 
 
+RateBasis = Literal["typed", "day", "today", "market"]
+
+
+class UsedRate(NamedTuple):
+    """The exchange rate a price of a row is converted with."""
+
+    currency: str
+    eur: str
+    # typed: somebody entered it for this import. day: that of the day of the purchase, or the last one before.
+    # today: nobody knows the day. market: what the copy is worth is asked for now, not on the day it was bought.
+    basis: RateBasis
+    day: Optional[str]  # of the rate
+
+
+def rate_of(draft: Draft, row: Row, what: str) -> Optional[UsedRate]:
+    """``None``: not known. A recorded purchase has one day and one rate for all its rows, as the ledger has."""
+    order, currency = draft.order, getattr(row, f"{what}_currency") or draft.order.currency
+    bought = order.date if draft.options.record_purchase else row.purchase_date or order.date
+    today = date_type.today().isoformat()
+    day = today if what == "market" else bought or today
+    eur, listed = order.rate(currency, day), order.listed(currency, day)
+    if eur is None:
+        return None
+    if listed is None:
+        return UsedRate(currency, eur, "typed", None)
+    return UsedRate(currency, eur, "market" if what == "market" else "day" if bought else "today", listed.day)
+
+
 def euros(draft: Draft, row: Row, what: str) -> Optional[float]:
     """``what``: "unit" or "market", of one copy. ``None``: not known, also while its currency has no exchange rate."""
     minor, currency = getattr(row, f"{what}_amount"), getattr(row, f"{what}_currency") or draft.order.currency
-    rate = draft.order.rate(currency)
-    if minor is None or rate is None:
+    used = rate_of(draft, row, what) if minor is not None else None
+    if minor is None or used is None:
         return None
+    rate = used.eur
     exact = getattr(row, f"{what}_exact")
     if exact is not None and f"{what}_amount" not in row.original:
         return exact if currency == BASE_CURRENCY else exact * float(rate)
@@ -36,7 +66,7 @@ def euros(draft: Draft, row: Row, what: str) -> Optional[float]:
 def without_rate(draft: Draft, row: Row, what: str) -> Optional[str]:
     """The currency for which a rate is missing, if this price is lost without it."""
     currency = getattr(row, f"{what}_currency") or draft.order.currency
-    return currency if getattr(row, f"{what}_amount") is not None and draft.order.rate(currency) is None else None
+    return currency if getattr(row, f"{what}_amount") is not None and rate_of(draft, row, what) is None else None
 
 
 def cost_of(draft: Draft, row: Row, copies: int) -> Cost:

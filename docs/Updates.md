@@ -101,7 +101,13 @@ the last rate before counts, and the answer names its day.
 - **By hand**: Updates > Exchange rates, or `PUT /exchange-rates/USD/2026-10-02 {"per_eur": "1.08"}`, also for a currency the
   European Central Bank does not have; such a rate counts for up to 31 days. A rate by hand wins and no download changes
   it. `DELETE` uses that of the bank again. They are in `data/prices/rates-by-hand.json`.
-- **For one order only**: enter the rate in the order (`fx_rate`, euro for one unit). It stays, whatever changes in the list.
+- **For one order only**: enter the rate in the order (`fx_rate`, euro for one unit, with `"fx_source": "typed"`). It stays,
+  whatever changes in the list, until its currency changes or somebody empties the field (`"fx_rate": null`).
+- **A corrected day or currency** takes the rate of the new one, unless a rate was typed for the order. A program that does
+  not send `fx_source` and only sends back the rate it was given gets the same: a rate equal to the stored one is not
+  taken for a typed one. Left out of a correction, a typed rate stays.
+- **A value that cannot be true** is refused: more than twice or less than half of the rate before. The last good one goes on
+  counting for up to 7 days, and the next good file corrects a wrong one that was stored.
 - A saved order keeps its rate. After a change of the list the page offers to use the new rate for the orders of that
   day (`POST /exchange-rates/USD/2026-10-02/entries`), as one step with one undo.
 - Orders without a rate, saved by an earlier version, get that of their day after the next download: one operation, in the

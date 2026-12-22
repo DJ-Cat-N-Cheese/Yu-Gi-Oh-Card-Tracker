@@ -1,13 +1,13 @@
 import { useState } from "react";
 
-import { checkRate, rateOf, rateText, signOf } from "../../data/currency";
+import { signOf } from "../../data/currency";
 import type { Library } from "../../data/library";
 import { today } from "../../data/money";
 import { centsOf } from "../../data/openings";
 import { CurrencySelect, RateField } from "../../ui/CurrencyField";
 import { AmountField, DateField, Select, TextField } from "../../ui/Field";
 import { Stepper } from "../../ui/Stepper";
-import { useField } from "../../ui/useField";
+import { useRate } from "../../ui/useRate";
 import { useAmount, useDay } from "../../ui/useReadField";
 import type { Copies } from "./data";
 
@@ -19,15 +19,17 @@ export function useCopies(withSeller: boolean, sent?: Copies) {
   const [seller, setSeller] = useState(sent?.counterparty ?? "");
   const date = useDay({ past: true, start: sent?.date ?? today() });
   const total = useAmount({ currency: signOf(currency), optional: true, start: centsOf(sent?.total?.toString()) ?? undefined });
-  const before = sent?.fx_rate ? `${sent.fx_rate}` : null;
-  const rate = useField(rateText(before), (text) => (currency === "EUR" || total.value === null ? undefined : checkRate(text)));
+  const rate = useRate({
+    currency, date: date.value,
+    stored: sent?.fx_rate ? { currency: sent.currency ?? "EUR", date: sent.date ?? null, rate: `${sent.fx_rate}`, source: "typed", day: null } : undefined,
+  });
   return {
     fields: [date, total, rate],
     get value(): Copies {
       const paid = total.value !== null;
       return {
         quantity, date: date.value ?? today(), total: total.value === null ? null : (total.value / 100).toFixed(2), currency: paid ? currency : "EUR", note: "",
-        ...(paid && currency !== "EUR" && { fx_rate: rateOf(rate.value, before) }), language: language || null, counterparty: withSeller ? seller.trim() : "",
+        ...(paid && currency !== "EUR" && { fx_rate: rate.typed }), language: language || null, counterparty: withSeller ? seller.trim() : "",
       };
     },
     view: (library: Library | undefined) => (

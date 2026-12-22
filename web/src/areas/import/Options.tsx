@@ -119,7 +119,7 @@ export function MoneyQuestions({ draft }: { draft: Draft }) {
   return (
     <Note kind="warn">
       {lost.map(([currency, count]) => `${some(count, "price")} in ${currency}`).join(", ")}{options.without_prices ? ": will stay empty." : ". What was it worth?"}
-      <Rates key={lost.map(([currency]) => currency).join()} draft={draft} currencies={lost.map(([currency]) => currency)} />
+      <Rates key={lost.map(([currency]) => currency).join()} canLeave draft={draft} currencies={lost.map(([currency]) => currency)} />
     </Note>
   );
 }
@@ -134,7 +134,7 @@ function CurrencyChoice({ draft, ask = false }: { draft: Draft; ask?: boolean })
   );
 }
 
-function Rates({ draft, currencies }: { draft: Draft; currencies: readonly string[] }) {
+export function Rates({ draft, currencies, canLeave = false }: { draft: Draft; currencies: readonly string[]; canLeave?: boolean }) {
   const change = useDraftChange(draft.id);
   const [texts, setTexts] = useState<Record<string, string>>({});
   const [tried, setTried] = useState(false);
@@ -154,7 +154,7 @@ function Rates({ draft, currencies }: { draft: Draft; currencies: readonly strin
       <NotSavedNote change={change} />
       <div className="import-buttons">
         <Button small type="submit" busy={change.busy}>Use this rate</Button>
-        {!draft.options.without_prices && <Button small look="quiet" disabled={change.busy} onClick={() => change.run({ draft: { options: { without_prices: true } } })}>Leave empty</Button>}
+        {canLeave && !draft.options.without_prices && <Button small look="quiet" disabled={change.busy} onClick={() => change.run({ draft: { options: { without_prices: true } } })}>Leave empty</Button>}
       </div>
     </form>
   );
@@ -295,7 +295,7 @@ export function OrderDetails({ draft }: { draft: Draft }) {
     if (!fieldsReady(event.currentTarget, [date, shipping, fees, rate])) return;
     change.run({ draft: { order: {
       seller: seller.trim(), reference: reference.trim() || null, date: date.value, currency, shipping: amountOf(shipping.value) ?? "0", fees: amountOf(fees.value) ?? "0",
-      ...(currency !== "EUR" && { fx_rate: rate.typed }),
+      ...(currency !== "EUR" && rate.sent),
     } }, revision: draft.revision });
   };
   return (
