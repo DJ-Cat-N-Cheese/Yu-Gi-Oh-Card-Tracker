@@ -11,7 +11,6 @@ from test_scanner_core import CLOCK, LANTERN, SeesText, catalog, line, table  # 
 class CropReader:
     """The whole crop is 600 x 875; the straightened lower card is 1072 x 484."""
     name = "scripted"
-    independent = True
 
     def __init__(self):
         self.whole, self.lower = [], []

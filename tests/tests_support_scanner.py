@@ -139,6 +139,22 @@ class ReadingSession(CrashingSession):
         self.forgotten.append(item_id)
 
 
+class Kept:
+    id, picture = "item-1", "straight picture"
+
+
+class ConfirmingSession(ReadingSession):
+    def changes(self):
+        return False, {"item-1": Kept()}, self.count
+
+    def confirm_copy(self, item_id):
+        return Kept() if item_id == "item-1" else None
+
+
+def confirming(cards, images_dir, network_dir):
+    return ConfirmingSession(images_dir)
+
+
 def reading(cards, images_dir, network_dir):
     return ReadingSession(images_dir)
 
@@ -170,3 +186,49 @@ def limited(cards, images_dir, network_dir):
         def add_frame(self, image, meta):
             return [Event("frame", meta.capture_id, item_id=f"{self.SLOW} {self.ENOUGH_PICTURES}")]
     return Limited()
+
+
+MAC_HELPER = """
+import json, os, sys, time
+folder, simple = sys.argv[1], "fast" in sys.argv
+with open(os.path.join(folder, "simple" if simple else "accurate"), "a") as file:
+    file.write(f"{os.getpid()}\\n")
+state = lambda name: os.path.exists(os.path.join(folder, name))
+refused = not simple and state("refuse")            # as seen on a Mac: a helper refused once never recovers
+for _ in sys.stdin:
+    while state("hang") and not simple or state("hang all"):
+        time.sleep(.02)
+    print("null" if refused else json.dumps([["SIMPLE" if simple else "ACCURATE", 1.0, [0, 0, 9, 0, 9, 9, 0, 9], []]]), flush=True)
+"""
+
+
+def mac_reader(folder):
+    """The reader of a Mac with a helper of our own. Files in ``folder`` say how it behaves."""
+    import sys
+
+    from src.services.scanner.core.readers import AppleVisionReader, MacReader
+    script = os.path.join(folder, "helper.py")
+    with open(script, "w") as file:
+        file.write(MAC_HELPER)
+
+    class Helper(AppleVisionReader):
+        command = staticmethod(lambda _="": [sys.executable, script, folder])
+    reader = MacReader(best=Helper(timeout=1.), others=[Helper(first_timeout=8., timeout=1., simple=True)])
+    reader.WAIT, reader.PAUSES = 1., (0., .3, .6)
+    return reader
+
+
+class MacSession(ReadingSession):
+    def __init__(self, folder):
+        CrashingSession.__init__(self)
+        self.reader, self.forgotten = mac_reader(folder), []
+
+    def match_crop(self, crop, card_id):
+        from types import SimpleNamespace
+        self.reader.read(crop)
+        found = SimpleNamespace(value=None, state="open", options=())
+        return SimpleNamespace(set_code=found, first_edition=found, rarity=found, language=found), "Another Card"
+
+
+def on_a_mac(cards, images_dir, network_dir):
+    return MacSession(images_dir)

@@ -105,7 +105,13 @@ Readable set letters only change the order. They would settle more codes, but a 
 
 docTR is slower and is loaded only when scanning starts, the first time after a download of 165 MB (`db_resnet50` and `crnn_vgg16_bn`, from their makers, compared with their full checksums before they are opened). Pictures of that time keep their card open and may be sent again. If the package is missing, `create_reader()` raises `ReaderUnavailable` with a message for the user.
 
-**docTR proves nothing about the printing by itself.** The small print network comes from the same weights, so both make the same mistakes. What docTR read of the code or the edition is a proposal. Automatic is only what the network alone finds certain, with the larger distance it needs without any reading. A reader says so with `independent`; one without that attribute counts as such a reader too.
+**The server calls `engine.forget(id)` after an item was saved, corrected or removed.** An open item holds about 155 kB in the process and in both copies of its memory; `forget` frees it. `picture`, `forget` and `stop` never wait for a picture that is being read. `confirm_copy` waits a second at most and then returns `True`: accepted, the item comes with the events of that picture.
+
+**One tap never saves a guess.** `proposal.complete` needs a code that was never contradicted and that no neighbour beats, one artwork, and an edition that was read. The word "Edition" without its "1st" is asked.
+
+**A weaker reader proves nothing about the printing by itself.** Its lines have `proof = False`: what docTR, or the "fast" level of macOS, read of the code or the edition is a proposal. Automatic is only what the small print network alone finds certain, with the larger distance it needs without any reading. docTR's weights are those of the network, so both make the same mistakes.
+
+**When macOS fails.** The accurate level sometimes cannot be prepared for minutes, and a helper that was refused once never recovers. `MacReader` therefore prepares it in the background, with a new helper for every attempt and growing pauses (up to ten minutes). The first picture waits three seconds for it, later ones not at all: the "fast" level reads meanwhile, or docTR where it is installed. `engine.details()["simple"]` is then true, the status stays `ready`, and `message` says why cards need a confirmation. Afterwards it changes back by itself, also for the card on the table. Old scans that are not certain are not settled in that time.
 
 The small print network is optional; without it more cards end in review. It is made on the user's computer: the first scan starts a separate low-priority process that downloads docTR's `crnn_vgg16_bn` weights from their makers, compares the full checksum before opening the file, converts them and stores the result in `network_dir`. Scanning goes on meanwhile. The converted file is compared with its checksum at every start.
 
