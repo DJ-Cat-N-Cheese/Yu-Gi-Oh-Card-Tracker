@@ -111,7 +111,7 @@ export function ChangeDialog({ items, library, onClose, onDone }: { items: reado
   return (
     <Dialog open={items !== undefined} onClose={close} title={first ? (only?.name ?? "Unknown card") : `Change ${cardsOf(items?.length ?? 0)}`} actions={actions}>
       {!first ? items && <SeveralForm {...props} items={items} /> : (
-        <div className={now?.asked ? "scan-one scan-one--asked" : "scan-one"}>
+        <div className={now?.asked ? "scan-one scan-one--asked dialog-question" : "scan-one"}>
           <FromTheTop key={`${now?.id} ${asks} ${now?.turn}`} />
           {!only ? <form id={form} onSubmit={(event) => { event.preventDefault(); done(); }}><p>This card is not in the list any more.</p></form> : !asks || questions.failed ? (
             <OneForm key={`${only.id} ${now?.turn}`} {...props} item={only}>{now?.asked && !asks && !now.undone && <Answered id={`${form}-said`} item={only} here={now.answered} forWhom={now.forWhom} onUndone={() => setLast({ ...now, answered: false, undone: true })} />}</OneForm>

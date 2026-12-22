@@ -108,10 +108,7 @@
 @media (max-width: 699px) {
   .scan-one--asked .scan-compare { justify-content: center; gap: 14px; }
   .scan-one--asked .scan-compare figure { flex-basis: 104px; }
-  .sheet:has(.scan-one--asked) .actions > .btn:not(.btn--main) { flex: none; }
 }
-/* Room for two answers beside each other, and the same width for the fields after the answer. */
-@media (min-width: 700px) { .dialog:has(> .scan-one--asked) { width: min(760px, calc(100vw - 32px)); } }
 .scan-slots { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: var(--s2); align-items: start; }
 .scan-facts { display: grid; gap: 8px; margin: 0 0 14px; font-size: var(--t-ui); }
 .scan-facts > div { display: flex; justify-content: space-between; gap: 16px; }
