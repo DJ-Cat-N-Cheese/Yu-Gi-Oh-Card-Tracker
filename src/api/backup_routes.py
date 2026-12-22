@@ -4,11 +4,11 @@ from __future__ import annotations
 
 import os
 import tempfile
-from typing import Any, Dict, Optional
+from typing import Any, Dict, List, Literal, Optional, Union
 
 from fastapi import HTTPException, Query, Request, status
 from fastapi.responses import FileResponse
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, ConfigDict, Field
 from starlette.background import BackgroundTask
 
 from src.api.common import ADMIN, make_router
@@ -46,8 +46,80 @@ async def make_automatic_backup() -> JobOut:
     before an update. The answer is the job; see `/jobs`."""
     return JobOut(**(await io_bound(jobs.run_now, "backup")).public())
 
+
+
 DATA_DIR = "data"
 MAX_UPLOAD_BYTES = 64 * 1024 ** 3
+
+
+class LegacyTotals(BaseModel):
+    """Lines of the old change logs."""
+
+    model_config = ConfigDict(extra="allow")
+    files: int
+    lines: int
+    converted: int
+    already_present: int
+    superseded: int = Field(description="The history had them already, recorded by itself")
+    blank: int
+    invalid: int = Field(description="Not readable")
+
+
+class LegacyImport(BaseModel):
+    model_config = ConfigDict(extra="allow")
+    dry_run: bool
+    ok: bool = Field(description="Every line is accounted for")
+    totals: LegacyTotals
+
+
+class LeftOutFile(BaseModel):
+    path: str
+    reason: str
+
+
+class BackupCheck(BaseModel):
+    """What stands in the way of a backup, before it is made."""
+
+    problems: List[str] = Field(description="While there is one, `/backup/export` is refused")
+    left_out: List[LeftOutFile] = Field(description="Files whose names a restore would refuse, so they are not in it")
+
+
+class RestorePlan(BaseModel):
+    """What a restore would do. The counts by folder count files."""
+
+    mode: Literal["replace", "merge"]
+    format_version: int
+    bundle_app_version: Optional[str] = None
+    bundle_created_at: Optional[str] = None
+    include_images: bool = True
+    bundle_counts: Dict[str, int]
+    current_counts: Dict[str, int]
+    files: int
+    bytes: int
+    added: Dict[str, int]
+    unchanged: int
+    changed: Dict[str, int] = Field({}, description="`replace`: by folder")
+    removed: Dict[str, int] = Field({}, description="`replace`: by folder")
+    conflicts: List[str] = Field([], description="`merge`: these differ and stay as they are here")
+
+
+class CheckedBackup(RestorePlan):
+    dry_run: Literal[True]
+
+
+class RestoredBackup(BaseModel):
+    model_config = ConfigDict(extra="allow")
+    dry_run: Literal[False]
+    mode: Literal["replace", "merge"]
+    plan: RestorePlan
+    restored_files: int
+    restored_bytes: int
+    verified: bool = Field(description="Every file of the backup is there with its size")
+    mismatched: List[str]
+    counts: Dict[str, int]
+    restart_required: bool = Field(description="The app works with the data from before until it is started again")
+    pre_restore_backup: Optional[str] = Field(None, description="The folder that has the data from before")
+    legacy_history: Optional[LegacyTotals] = None
 
 
 def _remove(path: str) -> None:
@@ -75,6 +147,16 @@ def export_to_temp(include_images: bool, data_dir: str | None = None,
                  metadata={"format_version": manifest["format_version"], "bytes": manifest["total_bytes"],
                            "overlay_migration": manifest.get("overlay_migration"), "left_out": manifest["left_out"][:50]})
     return path, manifest
+
+
+@router.get("/backup/check", dependencies=ADMIN, response_model=BackupCheck)
+async def check_backup(images: bool = Query(True, description="With the card image cache")) -> BackupCheck:
+    """Whether a backup can be made, and what it would leave out. Makes none."""
+    def read() -> BackupCheck:
+        return BackupCheck(problems=backup_service.overlay_migration_problems(DATA_DIR),
+                           left_out=[LeftOutFile(**one) for one in backup_service.left_out_files(DATA_DIR, images)])
+
+    return await io_bound(read)
 
 
 @router.get("/backup/export", dependencies=ADMIN, response_class=FileResponse,
@@ -117,14 +199,14 @@ async def _receive_upload(request: Request) -> str:
     return path
 
 
-@router.post("/backup/restore", dependencies=ADMIN,
+@router.post("/backup/restore", dependencies=ADMIN, response_model=Union[CheckedBackup, RestoredBackup], response_model_exclude_unset=True,
              openapi_extra={"requestBody": {"required": True, "content": {"application/zip": {
                  "schema": {"type": "string", "format": "binary"}}}}})
 async def restore_backup(request: Request,
                          mode: str = Query("replace", pattern="^(replace|merge)$"),
                          dry_run: bool = Query(True, description="Only verify and report (default)"),
                          legacy: bool = Query(True, description="Convert legacy changelogs after restoring")
-                         ) -> Dict[str, Any]:
+                         ) -> Any:
     """Verify a bundle (request body) and, unless ``dry_run``, restore it.
 
     A tampered or incomplete bundle is rejected with 422 before anything changes.
@@ -140,8 +222,8 @@ async def restore_backup(request: Request,
         _remove(path)
 
 
-@router.post("/history/legacy-import", dependencies=ADMIN)
-async def import_legacy_history(dry_run: bool = Query(False)) -> Dict[str, Any]:
+@router.post("/history/legacy-import", dependencies=ADMIN, response_model=LegacyImport)
+async def import_legacy_history(dry_run: bool = Query(False)) -> Any:
     """Convert legacy changelogs (``data/changelogs``) into history entries. Idempotent;
     the report accounts for every line and the original files stay unchanged."""
     return await io_bound(convert_legacy_history, DATA_DIR, None, dry_run)

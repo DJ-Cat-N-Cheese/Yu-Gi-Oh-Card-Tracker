@@ -1,0 +1,232 @@
+import { expect, type Page } from "@playwright/test";
+
+import { expectAccessible, expectNoSidewaysScroll, later, openSignedIn, signIn } from "../app/helpers";
+import { test } from "../quiet";
+
+declare const process: { env: Record<string, string | undefined> }; // no Node types are installed
+
+const WEB = { "X-OpenYuGi-Client": "web" };
+const part = (page: Page) => page.locator(".settings-part:visible");
+const done = (page: Page, text: string | RegExp) => expect(page.locator(".toast-text").first()).toHaveText(text);
+const shot = async (page: Page, name: string) => {
+  if (process.env.SHOTS) await page.screenshot({ path: `${process.env.SHOTS}/settings-${name}-${test.info().project.name}.png` });
+};
+const TITLES = ["General", "Account", "Assistants and API", "Backup", "Data", "About"];
+
+test("every part opens by its name, stands in the address where there is room, and passes the checks", async ({ page }) => {
+  await openSignedIn(page, "/settings");
+  const isWide = (page.viewportSize()?.width ?? 0) >= 900;
+  for (const title of TITLES) {
+    if (isWide) {
+      await page.getByRole("navigation", { name: "Settings", exact: true }).getByRole("link", { name: title }).click();
+      await expect(page.getByRole("heading", { level: 2, name: title })).toBeVisible();
+    } else await page.locator("summary", { hasText: title }).click();
+    await expect(part(page).first()).toBeVisible();
+    await expect(page.locator("[aria-busy=true]")).toHaveCount(0);
+    await expectNoSidewaysScroll(page);
+    if (isWide) await expectAccessible(page);
+  }
+  if (!isWide) await expectAccessible(page);
+  await shot(page, "all");
+});
+
+test("the language of card texts holds, and a refused choice goes back", async ({ page }) => {
+  await openSignedIn(page, "/settings?tab=general");
+  const language = part(page).getByLabel("Language of card texts");
+  await page.route("**/api/v1/settings/app", (route) => route.fulfill({ status: 422, json: { detail: "The disk is full.", code: "disk_full" } }));
+  await language.selectOption("fr");
+  await expect(part(page).getByText(/The disk is full/)).toBeVisible();
+  await expect(language).toHaveValue("en");
+  await page.unroute("**/api/v1/settings/app");
+  await language.selectOption("de");
+  await expect(part(page).getByText("German texts are not here yet.")).toBeVisible();
+  await page.reload();
+  await expect(language).toHaveValue("de");
+  await language.selectOption("en");
+  await expect(part(page).getByText(/are not here yet/)).toBeHidden();
+  await expect(part(page).getByRole("link", { name: "Scan lab" })).toHaveAttribute("href", "/scan/lab");
+});
+
+test("Cardmadillo stays away when it is switched off", async ({ page }) => {
+  await openSignedIn(page, "/settings?tab=general");
+  const visits = part(page).getByRole("switch", { name: "Cardmadillo visits" });
+  const saved = page.waitForResponse((answer) => answer.url().endsWith("/preferences") && answer.request().method() === "PATCH");
+  await expect(visits).toBeChecked();
+  await visits.click({ force: true });
+  expect((await saved).request().postDataJSON()).toEqual({ guest: false });
+  await expect(visits).not.toBeChecked();
+  await visits.click({ force: true });
+  await expect.poll(async () => (await (await page.request.get("/api/v1/preferences")).json()).guest).toBe(true);
+});
+
+test("name and password: every mistake stands at its field, and other devices are named", async ({ page, browser }) => {
+  const other = await browser.newContext();
+  await signIn(await other.newPage());
+  await openSignedIn(page, "/settings?tab=account");
+  const save = part(page).getByRole("button", { name: "Save", exact: true });
+  const field = (label: string) => part(page).getByLabel(label, { exact: true });
+  await expect(save).toBeDisabled();
+  await field("New password").fill("short");
+  await field("New password again").fill("other");
+  await save.click();
+  await expect(part(page).getByText("Use at least 8 characters.")).toBeVisible();
+  await expect(part(page).getByText("The two passwords differ.")).toBeVisible();
+  await expect(part(page).getByText("Enter your current password.")).toBeVisible();
+  await expect(field("New password")).toBeFocused();
+  await shot(page, "account");
+  await field("New password").fill("another-password");
+  await field("New password again").fill("another-password");
+  await field("Current password").fill("wrong-password");
+  await save.click();
+  await expect(part(page).getByText("The current password is wrong.")).toBeVisible();
+  // Not on the shared server: every other test would be signed out.
+  let sent: unknown;
+  await page.route("**/api/v1/session/account", (route) => {
+    sent = route.request().postDataJSON();
+    return route.fulfill({ json: { signed_in: true, username: "admin", default_password: false } });
+  });
+  await field("Current password").fill("fictional-password");
+  await save.click();
+  await done(page, /^Password changed/);
+  expect(sent).toEqual({ username: "admin", current_password: "fictional-password", new_password: "another-password" });
+  await expect(field("New password")).toHaveValue("");
+
+  const devices = part(page).getByRole("list", { name: "Signed in" });
+  await expect(devices.getByText("This device")).toHaveCount(1);
+  const id = (await (await other.request.get("/api/v1/session/devices")).json()).find(({ current }: { current: boolean }) => current).id;
+  await page.request.delete(`/api/v1/session/devices/${id}`, { headers: WEB });
+  expect((await (await other.request.get("/api/v1/session")).json()).signed_in).toBe(false);
+  await other.close();
+});
+
+test("a device is signed out from the list", async ({ page }) => {
+  await signIn(page);
+  await page.route("**/api/v1/session/devices", (route) => route.fulfill({ json: [
+    { id: "a", device: "Safari on Mac", created_at: "2026-05-01T10:00:00Z", last_used_at: "2026-05-04T10:00:00Z", current: false },
+    { id: "b", device: "Chrome on Windows", created_at: "2026-05-01T10:00:00Z", last_used_at: "2026-05-05T10:00:00Z", current: true },
+  ] }));
+  let ended = "";
+  await page.route("**/api/v1/session/devices/*", (route) => {
+    ended = route.request().url().split("/").at(-1)!;
+    return route.fulfill({ json: { ended: 1 } });
+  });
+  await openSignedIn(page, "/settings?tab=account");
+  await part(page).getByRole("button", { name: /^Sign out Safari on Mac/ }).click();
+  await done(page, "Signed out");
+  expect(ended).toBe("a");
+});
+
+test("a key is made, shown once, and revoked", async ({ page }) => {
+  const name = `Script ${test.info().project.name}`;
+  await openSignedIn(page, "/settings?tab=keys");
+  await part(page).getByRole("button", { name: "New key" }).click();
+  const window = page.locator(".dialog");
+  await window.getByRole("button", { name: "Create key" }).click();
+  await expect(window.getByText("Enter a name.")).toBeVisible();
+  await window.getByLabel("Name").fill(name);
+  await window.getByText("Admin", { exact: true }).click();
+  await expect(window.getByText("An admin key can delete everything.")).toBeVisible();
+  await shot(page, "key");
+  await window.getByText("Read", { exact: true }).click();
+  await window.getByRole("button", { name: "Create key" }).click();
+  const secret = await window.getByLabel(name).inputValue();
+  const allowed = async () => (await page.context().request.fetch("/api/v1/auth/me", { headers: { Authorization: `Bearer ${secret}` } })).status();
+  await expectAccessible(page);
+  await page.keyboard.press("Escape");
+  await expect(window.getByText(/Closing again loses it/)).toBeVisible();
+  await window.getByRole("button", { name: "I have copied it" }).click();
+  await expect(window).toBeHidden();
+  expect(await page.content()).not.toContain(secret);
+  await expect(part(page).getByRole("listitem").filter({ hasText: name }).getByText(/Read, created today, not used yet, ends /)).toBeVisible();
+  expect(await allowed()).toBe(200);
+  await part(page).getByRole("button", { name: `Revoke ${name}` }).click();
+  await window.getByRole("button", { name: "Revoke" }).click();
+  await done(page, `${name} revoked`);
+  await expect(part(page).getByRole("list", { name: "Keys" }).getByText(name)).toBeHidden();
+  await part(page).locator("summary", { hasText: "Ended" }).click();
+  await expect(part(page).getByRole("list", { name: "Ended keys" }).getByText(name)).toBeVisible();
+});
+
+test("a key whose answer was lost is not made twice", async ({ page }) => {
+  const name = `Lost ${test.info().project.name}`;
+  await openSignedIn(page, "/settings?tab=keys");
+  await page.route("**/api/v1/keys", async (route) => {
+    if (route.request().method() !== "POST") return route.fallback();
+    await route.fetch();
+    return route.abort();
+  });
+  await part(page).getByRole("button", { name: "New key" }).click();
+  const window = page.locator(".dialog");
+  await window.getByLabel("Name").fill(name);
+  await window.getByRole("button", { name: "Create key" }).click();
+  await expect(window.getByText(/The answer was lost/)).toBeVisible();
+  await expect(window.getByRole("button", { name: "Create key" })).toBeHidden();
+  await window.getByRole("button", { name: "Close" }).last().click();
+  await expect(part(page).getByRole("list", { name: "Keys" }).getByText(name)).toHaveCount(1);
+});
+
+/** A small backup of the test server. */
+async function backup(page: Page) {
+  const answer = await page.request.get("/api/v1/backup/export?images=false&allow_pending_migration=true");
+  expect(answer.status()).toBe(200);
+  return { name: "backup.zip", mimeType: "application/zip", buffer: await answer.body() };
+}
+
+test("a backup is downloaded, and what it leaves out is named", async ({ page }) => {
+  await openSignedIn(page, "/settings?tab=backup");
+  const get = part(page).getByRole("button", { name: "Download backup" });
+  await page.route("**/api/v1/backup/check?*", (route) => route.fulfill({ json: { problems: ["de: not done"], left_out: [] } }));
+  await get.click();
+  await expect(part(page).getByText(/^No backup yet/)).toBeVisible();
+  await page.route("**/api/v1/backup/check?*", (route) => route.fulfill({ json: { problems: [], left_out: [{ path: "decks/odd.ydk", reason: "its name" }] } }));
+  await page.route("**/api/v1/backup/export?*", (route) => route.fulfill({ headers: { "Content-Type": "application/zip", "Content-Disposition": 'attachment; filename="openyugi-backup.zip"' }, body: "zip" }));
+  await part(page).getByText("With card pictures (large)").click();
+  const download = page.waitForEvent("download");
+  await get.click();
+  expect((await download).url()).toContain("images=false");
+  await expect(part(page).getByText(/decks\/odd\.ydk/)).toBeVisible();
+});
+
+test("a backup is checked before anything changes, and restored once although the answer was lost", async ({ page }) => {
+  await signIn(page);
+  const file = await backup(page);
+  await openSignedIn(page, "/settings?tab=backup");
+  const choose = part(page).locator("input[type=file]");
+  await choose.setInputFiles({ ...file, buffer: file.buffer.subarray(0, 900) });
+  await expect(part(page).getByText(/^backup\.zip cannot be used\./)).toBeVisible();
+  await choose.setInputFiles(file);
+  await expect(part(page).getByRole("row", { name: /^Collections/ })).toBeVisible();
+  await part(page).getByText("Only add what is missing").click(); // the shared server keeps its data
+  await part(page).getByRole("button", { name: "Restore", exact: true }).scrollIntoViewIfNeeded();
+  await shot(page, "restore");
+  await expectNoSidewaysScroll(page);
+  await expectAccessible(page);
+  const gate = later();
+  let [sent, arrived] = [0, false];
+  await page.route("**/api/v1/backup/restore?*", async (route) => {
+    sent++;
+    if (sent > 1) return route.fallback();
+    await gate.promise;
+    arrived = (await route.fetch()).ok(); // Playwright cannot send a file on in every browser
+    return route.abort();
+  });
+  await part(page).getByRole("button", { name: "Restore", exact: true }).click();
+  const window = page.locator(".dialog");
+  await window.getByRole("button", { name: "Restore now" }).click();
+  await expect(window.getByRole("button", { name: "Cancel" })).toBeDisabled();
+  await page.keyboard.press("Escape"); // does nothing now
+  expect(sent).toBe(1);
+  gate.resolve();
+  await expect(window.getByText(/Trying again is safe/)).toBeVisible();
+  const again = page.waitForResponse("**/api/v1/backup/restore?*");
+  await window.getByRole("button", { name: "Try again" }).click();
+  expect((await again).headers()["idempotency-replayed"]).toBe(String(arrived));
+  if (test.info().project.name.startsWith("chromium")) expect(arrived).toBe(true);
+  await expect(part(page).getByText(/^Restored: .* Restart OpenYuGi now\.$/)).toBeVisible();
+});
+
+test("old change logs are added once", async ({ page }) => {
+  await openSignedIn(page, "/settings?tab=data");
+  await part(page).getByRole("button", { name: "Add to the history" }).click();
+  await expect(part(page).getByText(/^(There are no old change logs\.|[\d,]+ lines? added)/)).toBeVisible();
+});

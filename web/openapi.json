@@ -20266,6 +20266,67 @@
         ]
       }
     },
+    "/api/v1/backup/check": {
+      "get": {
+        "tags": [
+          "backup"
+        ],
+        "summary": "Check Backup",
+        "description": "Whether a backup can be made, and what it would leave out. Makes none.",
+        "operationId": "check_backup_api_v1_backup_check_get",
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "images",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "boolean",
+              "description": "With the card image cache",
+              "default": true,
+              "title": "Images"
+            },
+            "description": "With the card image cache"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/BackupCheck"
+                }
+              }
+            }
+          },
+          "4XX": {
+            "description": "The request was refused",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "5XX": {
+            "description": "The server failed",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/v1/backup/export": {
       "get": {
         "tags": [
@@ -20391,8 +20452,14 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "type": "object",
-                  "additionalProperties": true,
+                  "anyOf": [
+                    {
+                      "$ref": "#/components/schemas/CheckedBackup"
+                    },
+                    {
+                      "$ref": "#/components/schemas/RestoredBackup"
+                    }
+                  ],
                   "title": "Response Restore Backup Api V1 Backup Restore Post"
                 }
               }
@@ -20463,9 +20530,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "type": "object",
-                  "additionalProperties": true,
-                  "title": "Response Import Legacy History Api V1 History Legacy Import Post"
+                  "$ref": "#/components/schemas/LegacyImport"
                 }
               }
             }
@@ -22521,6 +22586,33 @@
         "type": "object",
         "title": "AutomaticBackup",
         "description": "The backup from before the last update of the app (``src/services/automatic_backup.py``)."
+      },
+      "BackupCheck": {
+        "properties": {
+          "problems": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Problems",
+            "description": "While there is one, `/backup/export` is refused"
+          },
+          "left_out": {
+            "items": {
+              "$ref": "#/components/schemas/LeftOutFile"
+            },
+            "type": "array",
+            "title": "Left Out",
+            "description": "Files whose names a restore would refuse, so they are not in it"
+          }
+        },
+        "type": "object",
+        "required": [
+          "problems",
+          "left_out"
+        ],
+        "title": "BackupCheck",
+        "description": "What stands in the way of a backup, before it is made."
       },
       "BakedEdit": {
         "properties": {
@@ -26644,6 +26736,127 @@
           "points"
         ],
         "title": "ChartSeries"
+      },
+      "CheckedBackup": {
+        "properties": {
+          "mode": {
+            "type": "string",
+            "enum": [
+              "replace",
+              "merge"
+            ],
+            "title": "Mode"
+          },
+          "format_version": {
+            "type": "integer",
+            "title": "Format Version"
+          },
+          "bundle_app_version": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Bundle App Version"
+          },
+          "bundle_created_at": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Bundle Created At"
+          },
+          "include_images": {
+            "type": "boolean",
+            "title": "Include Images",
+            "default": true
+          },
+          "bundle_counts": {
+            "additionalProperties": {
+              "type": "integer"
+            },
+            "type": "object",
+            "title": "Bundle Counts"
+          },
+          "current_counts": {
+            "additionalProperties": {
+              "type": "integer"
+            },
+            "type": "object",
+            "title": "Current Counts"
+          },
+          "files": {
+            "type": "integer",
+            "title": "Files"
+          },
+          "bytes": {
+            "type": "integer",
+            "title": "Bytes"
+          },
+          "added": {
+            "additionalProperties": {
+              "type": "integer"
+            },
+            "type": "object",
+            "title": "Added"
+          },
+          "unchanged": {
+            "type": "integer",
+            "title": "Unchanged"
+          },
+          "changed": {
+            "additionalProperties": {
+              "type": "integer"
+            },
+            "type": "object",
+            "title": "Changed",
+            "description": "`replace`: by folder",
+            "default": {}
+          },
+          "removed": {
+            "additionalProperties": {
+              "type": "integer"
+            },
+            "type": "object",
+            "title": "Removed",
+            "description": "`replace`: by folder",
+            "default": {}
+          },
+          "conflicts": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Conflicts",
+            "description": "`merge`: these differ and stay as they are here",
+            "default": []
+          },
+          "dry_run": {
+            "type": "boolean",
+            "const": true,
+            "title": "Dry Run"
+          }
+        },
+        "type": "object",
+        "required": [
+          "mode",
+          "format_version",
+          "bundle_counts",
+          "current_counts",
+          "files",
+          "bytes",
+          "added",
+          "unchanged",
+          "dry_run"
+        ],
+        "title": "CheckedBackup"
       },
       "ClosedProductOut": {
         "properties": {
@@ -33541,6 +33754,24 @@
         "title": "LeftOut",
         "description": "A printing of a source that has something else where the rarity belongs, such as a number."
       },
+      "LeftOutFile": {
+        "properties": {
+          "path": {
+            "type": "string",
+            "title": "Path"
+          },
+          "reason": {
+            "type": "string",
+            "title": "Reason"
+          }
+        },
+        "type": "object",
+        "required": [
+          "path",
+          "reason"
+        ],
+        "title": "LeftOutFile"
+      },
       "LeftOutOut": {
         "properties": {
           "item": {
@@ -33567,6 +33798,77 @@
           "transaction_id"
         ],
         "title": "LeftOutOut"
+      },
+      "LegacyImport": {
+        "properties": {
+          "dry_run": {
+            "type": "boolean",
+            "title": "Dry Run"
+          },
+          "ok": {
+            "type": "boolean",
+            "title": "Ok",
+            "description": "Every line is accounted for"
+          },
+          "totals": {
+            "$ref": "#/components/schemas/LegacyTotals"
+          }
+        },
+        "additionalProperties": true,
+        "type": "object",
+        "required": [
+          "dry_run",
+          "ok",
+          "totals"
+        ],
+        "title": "LegacyImport"
+      },
+      "LegacyTotals": {
+        "properties": {
+          "files": {
+            "type": "integer",
+            "title": "Files"
+          },
+          "lines": {
+            "type": "integer",
+            "title": "Lines"
+          },
+          "converted": {
+            "type": "integer",
+            "title": "Converted"
+          },
+          "already_present": {
+            "type": "integer",
+            "title": "Already Present"
+          },
+          "superseded": {
+            "type": "integer",
+            "title": "Superseded",
+            "description": "The history had them already, recorded by itself"
+          },
+          "blank": {
+            "type": "integer",
+            "title": "Blank"
+          },
+          "invalid": {
+            "type": "integer",
+            "title": "Invalid",
+            "description": "Not readable"
+          }
+        },
+        "additionalProperties": true,
+        "type": "object",
+        "required": [
+          "files",
+          "lines",
+          "converted",
+          "already_present",
+          "superseded",
+          "blank",
+          "invalid"
+        ],
+        "title": "LegacyTotals",
+        "description": "Lines of the old change logs."
       },
       "LineInput": {
         "properties": {
@@ -40908,6 +41210,122 @@
         "type": "object",
         "title": "ReportPrinting"
       },
+      "RestorePlan": {
+        "properties": {
+          "mode": {
+            "type": "string",
+            "enum": [
+              "replace",
+              "merge"
+            ],
+            "title": "Mode"
+          },
+          "format_version": {
+            "type": "integer",
+            "title": "Format Version"
+          },
+          "bundle_app_version": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Bundle App Version"
+          },
+          "bundle_created_at": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Bundle Created At"
+          },
+          "include_images": {
+            "type": "boolean",
+            "title": "Include Images",
+            "default": true
+          },
+          "bundle_counts": {
+            "additionalProperties": {
+              "type": "integer"
+            },
+            "type": "object",
+            "title": "Bundle Counts"
+          },
+          "current_counts": {
+            "additionalProperties": {
+              "type": "integer"
+            },
+            "type": "object",
+            "title": "Current Counts"
+          },
+          "files": {
+            "type": "integer",
+            "title": "Files"
+          },
+          "bytes": {
+            "type": "integer",
+            "title": "Bytes"
+          },
+          "added": {
+            "additionalProperties": {
+              "type": "integer"
+            },
+            "type": "object",
+            "title": "Added"
+          },
+          "unchanged": {
+            "type": "integer",
+            "title": "Unchanged"
+          },
+          "changed": {
+            "additionalProperties": {
+              "type": "integer"
+            },
+            "type": "object",
+            "title": "Changed",
+            "description": "`replace`: by folder",
+            "default": {}
+          },
+          "removed": {
+            "additionalProperties": {
+              "type": "integer"
+            },
+            "type": "object",
+            "title": "Removed",
+            "description": "`replace`: by folder",
+            "default": {}
+          },
+          "conflicts": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Conflicts",
+            "description": "`merge`: these differ and stay as they are here",
+            "default": []
+          }
+        },
+        "type": "object",
+        "required": [
+          "mode",
+          "format_version",
+          "bundle_counts",
+          "current_counts",
+          "files",
+          "bytes",
+          "added",
+          "unchanged"
+        ],
+        "title": "RestorePlan",
+        "description": "What a restore would do. The counts by folder count files."
+      },
       "RestoreRequest": {
         "properties": {
           "maybe_saved": {
@@ -40963,6 +41381,94 @@
           "left_over"
         ],
         "title": "Restored"
+      },
+      "RestoredBackup": {
+        "properties": {
+          "dry_run": {
+            "type": "boolean",
+            "const": false,
+            "title": "Dry Run"
+          },
+          "mode": {
+            "type": "string",
+            "enum": [
+              "replace",
+              "merge"
+            ],
+            "title": "Mode"
+          },
+          "plan": {
+            "$ref": "#/components/schemas/RestorePlan"
+          },
+          "restored_files": {
+            "type": "integer",
+            "title": "Restored Files"
+          },
+          "restored_bytes": {
+            "type": "integer",
+            "title": "Restored Bytes"
+          },
+          "verified": {
+            "type": "boolean",
+            "title": "Verified",
+            "description": "Every file of the backup is there with its size"
+          },
+          "mismatched": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Mismatched"
+          },
+          "counts": {
+            "additionalProperties": {
+              "type": "integer"
+            },
+            "type": "object",
+            "title": "Counts"
+          },
+          "restart_required": {
+            "type": "boolean",
+            "title": "Restart Required",
+            "description": "The app works with the data from before until it is started again"
+          },
+          "pre_restore_backup": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Pre Restore Backup",
+            "description": "The folder that has the data from before"
+          },
+          "legacy_history": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/LegacyTotals"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
+        "additionalProperties": true,
+        "type": "object",
+        "required": [
+          "dry_run",
+          "mode",
+          "plan",
+          "restored_files",
+          "restored_bytes",
+          "verified",
+          "mismatched",
+          "counts",
+          "restart_required"
+        ],
+        "title": "RestoredBackup"
       },
       "ResultLineOut": {
         "properties": {
@@ -44121,6 +44627,18 @@
           },
           "scanner": {
             "$ref": "#/components/schemas/ScannerSettings"
+          },
+          "version": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Version",
+            "description": "Of OpenYuGi, if it is known"
           }
         },
         "type": "object",

@@ -530,3 +530,4 @@ class ScannerSettingsUpdate(BaseModel):
 class SettingsResponse(BaseModel):
     app: AppSettings
     scanner: ScannerSettings
+    version: Optional[str] = Field(None, description="Of OpenYuGi, if it is known")

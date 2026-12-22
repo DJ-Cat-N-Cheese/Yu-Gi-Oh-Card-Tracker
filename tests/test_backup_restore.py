@@ -361,8 +361,18 @@ def test_api_export_download_and_restore_dry_run_then_restore(api, instance):
 
     done = api.post("/api/v1/backup/restore", params={"dry_run": "false"}, content=body)
     assert done.status_code == 200 and done.json()["verified"]
+    assert done.json()["restart_required"] and done.json()["plan"]["removed"] == {"collections": 1}
+    assert os.path.isdir(done.json()["pre_restore_backup"])
     assert not (instance / "collections" / "Extra.json").exists()
     assert (instance / "images" / "1.jpg").exists()  # bundle without images keeps the local cache
+
+
+def test_api_says_before_a_backup_what_it_leaves_out(api, instance, monkeypatch):
+    assert api.get("/api/v1/backup/check").json() == {"problems": [], "left_out": []}
+    _write(str(instance / "decks" / "what\\\\ever.ydk"), "#main")
+    monkeypatch.setattr(bs, "overlay_migration_problems", lambda *a, **k: ["de: not done"])
+    answer = api.get("/api/v1/backup/check", params={"images": "false"}).json()
+    assert answer["problems"] == ["de: not done"] and [one["path"] for one in answer["left_out"]] == ["decks/what\\\\ever.ydk"]
 
 
 def test_api_rejects_a_tampered_bundle_with_422(api, instance, tmp_path):
@@ -377,6 +387,7 @@ def test_api_rejects_a_tampered_bundle_with_422(api, instance, tmp_path):
 def test_api_backup_routes_need_admin(api):
     api.scope["value"] = "write"
     assert api.get("/api/v1/backup/export").status_code == 403
+    assert api.get("/api/v1/backup/check").status_code == 403
     assert api.post("/api/v1/backup/restore", content=b"x").status_code == 403
     assert api.post("/api/v1/history/legacy-import").status_code == 403
 

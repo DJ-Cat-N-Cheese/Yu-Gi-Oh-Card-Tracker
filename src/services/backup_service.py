@@ -600,7 +600,7 @@ def plan_restore(bundle_path: str, data_dir: str = "data", mode: str = "replace"
         "bundle_app_version": manifest.get("app_version"),
         "bundle_created_at": manifest.get("created_at"),
         "include_images": manifest.get("include_images", True),
-        "bundle_counts": manifest.get("counts", {}),
+        "bundle_counts": {name: count for name, count in (manifest.get("counts") or {}).items() if isinstance(count, int)},
         "current_counts": entity_counts(local),
         "files": verified["files"],
         "bytes": verified["bytes"],
@@ -800,6 +800,7 @@ def restore_bundle(bundle_path: str, data_dir: str = "data", mode: str = "replac
                 raise
     restored = _local_files(data_dir)
     completed = {TOTALS, STATED_LINKS} | ({PRICE_RATES} if mode == "replace" and more_rates else set())
+    completed |= set(plan.get("conflicts") or [])  # `merge`: they stay as they are here, on purpose
     mismatched = [item["path"] for item in manifest["files"] if item["path"] not in completed and not item["path"].startswith(PRICE_SERIES)
                   and (item["path"] not in restored or os.path.getsize(restored[item["path"]]) != item["size"])]
     report["verified"] = not mismatched

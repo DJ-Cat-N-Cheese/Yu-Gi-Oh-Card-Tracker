@@ -4060,6 +4060,26 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/backup/check": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Check Backup
+         * @description Whether a backup can be made, and what it would leave out. Makes none.
+         */
+        get: operations["check_backup_api_v1_backup_check_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/backup/export": {
         parameters: {
             query?: never;
@@ -4787,6 +4807,22 @@ export interface components {
              * @description Why there is none of this update
              */
             problem?: string | null;
+        };
+        /**
+         * BackupCheck
+         * @description What stands in the way of a backup, before it is made.
+         */
+        BackupCheck: {
+            /**
+             * Problems
+             * @description While there is one, `/backup/export` is refused
+             */
+            problems: string[];
+            /**
+             * Left Out
+             * @description Files whose names a restore would refuse, so they are not in it
+             */
+            left_out: components["schemas"]["LeftOutFile"][];
         };
         /** BakedEdit */
         BakedEdit: {
@@ -6201,6 +6237,70 @@ export interface components {
              * @description Oldest first
              */
             points: components["schemas"]["ChartPoint"][];
+        };
+        /** CheckedBackup */
+        CheckedBackup: {
+            /**
+             * Mode
+             * @enum {string}
+             */
+            mode: "replace" | "merge";
+            /** Format Version */
+            format_version: number;
+            /** Bundle App Version */
+            bundle_app_version?: string | null;
+            /** Bundle Created At */
+            bundle_created_at?: string | null;
+            /**
+             * Include Images
+             * @default true
+             */
+            include_images: boolean;
+            /** Bundle Counts */
+            bundle_counts: {
+                [key: string]: number;
+            };
+            /** Current Counts */
+            current_counts: {
+                [key: string]: number;
+            };
+            /** Files */
+            files: number;
+            /** Bytes */
+            bytes: number;
+            /** Added */
+            added: {
+                [key: string]: number;
+            };
+            /** Unchanged */
+            unchanged: number;
+            /**
+             * Changed
+             * @description `replace`: by folder
+             * @default {}
+             */
+            changed: {
+                [key: string]: number;
+            };
+            /**
+             * Removed
+             * @description `replace`: by folder
+             * @default {}
+             */
+            removed: {
+                [key: string]: number;
+            };
+            /**
+             * Conflicts
+             * @description `merge`: these differ and stay as they are here
+             * @default []
+             */
+            conflicts: string[];
+            /**
+             * Dry Run
+             * @constant
+             */
+            dry_run: true;
         };
         /**
          * ClosedProductOut
@@ -8833,6 +8933,13 @@ export interface components {
              */
             rarity: string | null;
         };
+        /** LeftOutFile */
+        LeftOutFile: {
+            /** Path */
+            path: string;
+            /** Reason */
+            reason: string;
+        };
         /** LeftOutOut */
         LeftOutOut: {
             item: components["schemas"]["ItemRef"];
@@ -8842,6 +8949,47 @@ export interface components {
             reason: string;
             /** Transaction Id */
             transaction_id: string;
+        };
+        /** LegacyImport */
+        LegacyImport: {
+            /** Dry Run */
+            dry_run: boolean;
+            /**
+             * Ok
+             * @description Every line is accounted for
+             */
+            ok: boolean;
+            totals: components["schemas"]["LegacyTotals"];
+        } & {
+            [key: string]: unknown;
+        };
+        /**
+         * LegacyTotals
+         * @description Lines of the old change logs.
+         */
+        LegacyTotals: {
+            /** Files */
+            files: number;
+            /** Lines */
+            lines: number;
+            /** Converted */
+            converted: number;
+            /** Already Present */
+            already_present: number;
+            /**
+             * Superseded
+             * @description The history had them already, recorded by itself
+             */
+            superseded: number;
+            /** Blank */
+            blank: number;
+            /**
+             * Invalid
+             * @description Not readable
+             */
+            invalid: number;
+        } & {
+            [key: string]: unknown;
         };
         /** LineInput */
         LineInput: {
@@ -11460,6 +11608,68 @@ export interface components {
         } & {
             [key: string]: unknown;
         };
+        /**
+         * RestorePlan
+         * @description What a restore would do. The counts by folder count files.
+         */
+        RestorePlan: {
+            /**
+             * Mode
+             * @enum {string}
+             */
+            mode: "replace" | "merge";
+            /** Format Version */
+            format_version: number;
+            /** Bundle App Version */
+            bundle_app_version?: string | null;
+            /** Bundle Created At */
+            bundle_created_at?: string | null;
+            /**
+             * Include Images
+             * @default true
+             */
+            include_images: boolean;
+            /** Bundle Counts */
+            bundle_counts: {
+                [key: string]: number;
+            };
+            /** Current Counts */
+            current_counts: {
+                [key: string]: number;
+            };
+            /** Files */
+            files: number;
+            /** Bytes */
+            bytes: number;
+            /** Added */
+            added: {
+                [key: string]: number;
+            };
+            /** Unchanged */
+            unchanged: number;
+            /**
+             * Changed
+             * @description `replace`: by folder
+             * @default {}
+             */
+            changed: {
+                [key: string]: number;
+            };
+            /**
+             * Removed
+             * @description `replace`: by folder
+             * @default {}
+             */
+            removed: {
+                [key: string]: number;
+            };
+            /**
+             * Conflicts
+             * @description `merge`: these differ and stay as they are here
+             * @default []
+             */
+            conflicts: string[];
+        };
         /** RestoreRequest */
         RestoreRequest: {
             /**
@@ -11488,6 +11698,48 @@ export interface components {
              * @description For `POST /undo`. Null if they also changed something that is no copy
              */
             undo_id?: string | null;
+        };
+        /** RestoredBackup */
+        RestoredBackup: {
+            /**
+             * Dry Run
+             * @constant
+             */
+            dry_run: false;
+            /**
+             * Mode
+             * @enum {string}
+             */
+            mode: "replace" | "merge";
+            plan: components["schemas"]["RestorePlan"];
+            /** Restored Files */
+            restored_files: number;
+            /** Restored Bytes */
+            restored_bytes: number;
+            /**
+             * Verified
+             * @description Every file of the backup is there with its size
+             */
+            verified: boolean;
+            /** Mismatched */
+            mismatched: string[];
+            /** Counts */
+            counts: {
+                [key: string]: number;
+            };
+            /**
+             * Restart Required
+             * @description The app works with the data from before until it is started again
+             */
+            restart_required: boolean;
+            /**
+             * Pre Restore Backup
+             * @description The folder that has the data from before
+             */
+            pre_restore_backup?: string | null;
+            legacy_history?: components["schemas"]["LegacyTotals"] | null;
+        } & {
+            [key: string]: unknown;
         };
         /**
          * ResultLineOut
@@ -12486,6 +12738,11 @@ export interface components {
         SettingsResponse: {
             app: components["schemas"]["AppSettings"];
             scanner: components["schemas"]["ScannerSettings"];
+            /**
+             * Version
+             * @description Of OpenYuGi, if it is known
+             */
+            version?: string | null;
         };
         /** ShareOut */
         ShareOut: {
@@ -25094,6 +25351,47 @@ export interface operations {
             };
         };
     };
+    check_backup_api_v1_backup_check_get: {
+        parameters: {
+            query?: {
+                /** @description With the card image cache */
+                images?: boolean;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["BackupCheck"];
+                };
+            };
+            /** @description The request was refused */
+            "4XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description The server failed */
+            "5XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
     export_backup_api_v1_backup_export_get: {
         parameters: {
             query?: {
@@ -25162,9 +25460,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": {
-                        [key: string]: unknown;
-                    };
+                    "application/json": components["schemas"]["CheckedBackup"] | components["schemas"]["RestoredBackup"];
                 };
             };
             /** @description The request was refused */
@@ -25204,9 +25500,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": {
-                        [key: string]: unknown;
-                    };
+                    "application/json": components["schemas"]["LegacyImport"];
                 };
             };
             /** @description The request was refused */
