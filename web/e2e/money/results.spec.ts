@@ -85,8 +85,8 @@ test("a year counts only its own money, and the grouping stands in the address",
 
 test("copies without a cost get one amount together, and Undo takes it back", async ({ page }) => {
   const file = await makeCollection(page, "Opening");
-  // Nobody else owns these: what two collections share counts for both.
-  const number = 151 + Math.floor(Math.random() * 145);
+  // Nobody else owns these: what two collections share counts for both. The ones from 150 on belong to money.spec.ts.
+  const number = 160 + Math.floor(Math.random() * 136);
   const owned = [number, number + 1].map((one, at) => ({ op: "add", card_id: 1000 + one, variant_id: `v${one}-0`, set_code: `DS${10 + (one % 16)}-EN${`${one % 1000}`.padStart(3, "0")}`, rarity: "Rare", quantity: 2 - at }));
   await send(page, "POST", `/collections/${encodeURIComponent(file)}/batch`, { operations: owned });
   await ownPreferences(page, { collection: file });
@@ -192,7 +192,7 @@ test("older orders show what moving them does before anything happens", async ({
 
 test("an opening amount for one collection is never shared over all of them when that one is deleted", async ({ page }) => {
   const [file, other] = [await makeCollection(page, "Own"), await makeCollection(page, "Other")];
-  const number = 151 + Math.floor(Math.random() * 145);
+  const number = 160 + Math.floor(Math.random() * 136);
   for (const [one, id] of [[file, number], [other, number + 1]] as const) {
     const set = `DS${10 + (id % 16)}-EN${`${id % 1000}`.padStart(3, "0")}`;
     await send(page, "POST", `/collections/${encodeURIComponent(one)}/batch`, { operations: [{ op: "add", card_id: 1000 + id, variant_id: `v${id}-0`, set_code: set, rarity: "Rare", quantity: 2 }] });

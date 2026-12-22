@@ -423,6 +423,7 @@ test("with a mouse: the right button adds one and takes one out, and so does dra
 });
 
 test("1st edition and the order of the cards are remembered", async ({ page }) => {
+  test.slow(); // three times a page full of pictures: 3 seconds on a Mac, up to 90 in WebKit on the computers of GitHub
   await stored(page, "Kept", []);
   await openSignedIn(page, "/add");
   await button(page, "Change").click();
