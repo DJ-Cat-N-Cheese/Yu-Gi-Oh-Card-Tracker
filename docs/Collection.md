@@ -32,7 +32,7 @@ A click opens the card.
 
 - **My copies**: how many, in which condition, language and storage. Plus and minus change the number, the pencil the rest.
 - **Printings**: all sets the card is in, with prices.
-- **Card text**: text and values.
+- **Card text**: text, values, and what the newest TCG and Genesys lists say.
 - **Price history**: the price over time.
 - **Pictures**: the catalog picture and your own scans.
 - The menu with the three dots corrects the card, adds an artwork or enters a price.

@@ -1,7 +1,7 @@
 import { expect, type Page } from "@playwright/test";
 
 import { test } from "../quiet";
-import { change, expectAccessible, expectNoSidewaysScroll, isPhone, makeCollection, openSignedIn, ownCollection } from "../app/helpers";
+import { change, expectAccessible, expectNoSidewaysScroll, isPhone, later, makeCollection, openSignedIn, ownCollection } from "../app/helpers";
 import { addScan, CARD, printingsOf, type TestPrinting } from "./helpers";
 
 const [BLUE, GREEN, RED] = ["#33a", "#3a3", "#a33"];
@@ -675,4 +675,26 @@ test("a copy can get a set code and a rarity that the catalog does not have", as
   await page.getByRole("button", { name: "Undo", exact: true }).click();
   await expect(copies(page)).not.toContainText("ZZZZ-EN999");
   await expect(copies(page)).toContainText(first.set_code);
+});
+
+const banList = (name: string, rest: object) => ({ name, family: name.split("_")[0], kind: "limits", date: "2026-10-19", date_seen: false, own: false, newest: true, cards: 1, max_points: null, unclear: null, ...rest });
+test("the card text says what the newest ban list and the points list say, and nothing moves when they come", async ({ page }) => {
+  await start(page);
+  const lists = [banList("TCG_2026-07-01", { newest: false }), banList("TCG_2026-10-19", {}), banList("Genesys_2026-12-01", { kind: "points", max_points: 100 }), banList("TCG_mine", { own: true })];
+  const gate = later();
+  await page.route("**/api/v1/banlists**", async (route) => {
+    const name = new URL(route.request().url()).pathname.split("/banlists/")[1];
+    if (!name) return route.fulfill({ json: lists });
+    await gate.promise;
+    return route.fulfill({ json: name === "TCG_2026-10-19" ? { type: "classical", cards: { [CARD]: "Limited" } } : name.startsWith("Genesys") ? { type: "genesys", cards: { [CARD]: "15" } } : { type: "classical", cards: { [CARD]: "Forbidden" } } });
+  });
+  await page.goto(`/cards/${CARD}?tab=text`);
+  const line = page.locator(".card-details > div").filter({ hasText: "Ban list" });
+  await expect(line).toContainText("TCG …");
+  const height = (await line.boundingBox())!.height;
+  gate.resolve();
+  await expect(line).toHaveText("Ban listTCG Limited to 1Genesys 15 points");
+  expect(Math.abs((await line.boundingBox())!.height - height)).toBeLessThan(2);
+  await expectNoSidewaysScroll(page);
+  await expectAccessible(page);
 });
