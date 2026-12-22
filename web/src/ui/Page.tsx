@@ -1,7 +1,7 @@
 import { type ReactNode, useEffect, useRef } from "react";
 
 import { Icon } from "./Icon";
-import type { IconName } from "./icons";
+import type { IconShape } from "./icons";
 
 let focusWanted = false;
 
@@ -34,7 +34,7 @@ export function Page({ title, intro, actions, children }: { title: string; intro
 }
 
 /** Nothing to show, and what to do about it. */
-export function Empty({ icon = "info", title, children, action }: { icon?: IconName; title: string; children?: ReactNode; action?: ReactNode }) {
+export function Empty({ icon = "info", title, children, action }: { icon?: IconShape; title: string; children?: ReactNode; action?: ReactNode }) {
   return (
     <div className="empty">
       <Icon name={icon} />

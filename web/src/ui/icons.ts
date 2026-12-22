@@ -1,4 +1,4 @@
-/** Icon outlines on a 24 x 24 grid, drawn as lines. */
+/** Icon outlines on a 24 x 24 grid, drawn as lines. One that only one area needs stands in that area's `icons.ts`. */
 export const ICONS = {
   home: "M4 11l8-7 8 7v9h-5v-6H9v6H4z",
   cards: "M8 4h11v15H8zM5 7v14h11",
@@ -32,3 +32,5 @@ export const ICONS = {
 } as const;
 
 export type IconName = keyof typeof ICONS;
+/** One of these, or the outline itself. */
+export type IconShape = IconName | `M${string}`;

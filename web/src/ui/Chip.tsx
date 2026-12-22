@@ -3,14 +3,14 @@ import "./Chip.css";
 import type { ReactNode } from "react";
 
 import { Icon } from "./Icon";
-import type { IconName } from "./icons";
+import type { IconShape } from "./icons";
 
 export function Chips({ label, children }: { label: string; children: ReactNode }) {
   return <div className="chips" role="group" aria-label={label}>{children}</div>;
 }
 
 /** Something that is on or off. */
-export function Chip({ on, onChange, icon, disabled, children }: { on: boolean; onChange: (on: boolean) => void; icon?: IconName; disabled?: boolean; children: ReactNode }) {
+export function Chip({ on, onChange, icon, disabled, children }: { on: boolean; onChange: (on: boolean) => void; icon?: IconShape; disabled?: boolean; children: ReactNode }) {
   return (
     <button type="button" className="chip" aria-pressed={on} disabled={disabled} onClick={() => onChange(!on)}>
       {icon && <Icon name={icon} />}

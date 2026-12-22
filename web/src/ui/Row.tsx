@@ -4,11 +4,11 @@ import type { ReactNode } from "react";
 import { Link } from "react-router";
 
 import { Icon } from "./Icon";
-import type { IconName } from "./icons";
+import type { IconShape } from "./icons";
 import { Tick } from "./Field";
 
 /** A small picture, or an icon where there is none. */
-export function Thumb({ picture, icon = "cards" }: { picture?: string | undefined; icon?: IconName }) {
+export function Thumb({ picture, icon = "cards" }: { picture?: string | undefined; icon?: IconShape }) {
   return picture ? <img className="thumb" src={picture} alt="" loading="lazy" decoding="async" /> : <span className="thumb"><Icon name={icon} /></span>;
 }
 

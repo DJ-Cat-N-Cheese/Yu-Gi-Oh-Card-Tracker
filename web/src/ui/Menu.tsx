@@ -2,14 +2,14 @@ import { type MouseEvent, type ReactNode, useState } from "react";
 
 import { Button, IconButton } from "./Button";
 import { Dialog } from "./Dialog";
-import type { IconName } from "./icons";
+import type { IconShape } from "./icons";
 import { useOverlays } from "./overlays/load";
 
 interface Entry {
   label: string;
   /** A second line, e.g. why an entry is off. */
   hint?: string;
-  icon?: IconName;
+  icon?: IconShape;
   danger?: boolean;
   disabled?: boolean;
 }
@@ -22,7 +22,7 @@ interface MenuButtonProps {
   entries: MenuEntry[];
   /** Text on the button. Without it the button is only an icon. */
   children?: ReactNode;
-  icon?: IconName;
+  icon?: IconShape;
   small?: boolean;
 }
 

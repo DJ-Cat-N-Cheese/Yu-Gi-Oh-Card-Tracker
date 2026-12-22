@@ -2,7 +2,7 @@ import type { ComponentProps, ReactNode } from "react";
 import { Link, type LinkProps } from "react-router";
 
 import { Icon } from "./Icon";
-import type { IconName } from "./icons";
+import type { IconShape } from "./icons";
 
 interface Look {
   /** main: the one most likely action of a page. danger: leads to a loss. confirm: does it. */
@@ -36,7 +36,7 @@ export function Button({ look, small, wide, busy = false, onClick, children, typ
 }
 
 /** A button with only an icon. `label` is its name and its tooltip. */
-export function IconButton({ look = "quiet", icon, label, type = "button", ...rest }: Omit<ButtonProps, "children" | "small" | "wide"> & { icon: IconName; label: string }) {
+export function IconButton({ look = "quiet", icon, label, type = "button", ...rest }: Omit<ButtonProps, "children" | "small" | "wide"> & { icon: IconShape; label: string }) {
   return (
     <button {...rest} type={type} className={classes({ look }, true)} aria-label={label} data-tip={label}>
       <Icon name={icon} />

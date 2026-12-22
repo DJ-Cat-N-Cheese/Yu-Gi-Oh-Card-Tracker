@@ -125,6 +125,19 @@ does every change to its cards, entries or details. Send it back as `If-Match` w
 was changed since by anyone (another client, a page, the scanner), the answer is `412` with the current `ETag`,
 and nothing is written. Without `If-Match` a change applies to the current state, as before.
 
+**Sending a change again (`Idempotency-Key`).** Give a change a key of your own (8 to 128 visible characters, new for
+every change). If the connection breaks before the answer, send the same request with the same key: it is made once, and
+you get the first answer with the header `Idempotency-Replayed: true`. Keys count per user or API key, for 24 hours, also
+after a restart. A refused change (4xx) frees its key. Special answers:
+
+| Status, `code` | Meaning |
+| --- | --- |
+| 422 `idempotency_key_reused` | The key was used for another request |
+| 409 `outcome_unknown` | The first try ended without a result (the server stopped or failed). Check before trying with a new key |
+| 409 `already_done` | The change was made, but its answer was too large to keep (over 256 kB) |
+
+`/keys` and `/session` ignore the header, because their answers contain secrets.
+
 | Area | Routes |
 | --- | --- |
 | Collections | `GET/POST /collections`, `GET/PATCH /collections/{f}` (name, description), `DELETE /collections/{f}` (**admin**), `POST /collections/{f}/rename` (`new_name`, `display_name`), `GET /collections/{f}/export` (full JSON, `schema_version: 1`; `download=true` for a file) |

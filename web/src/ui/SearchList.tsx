@@ -3,14 +3,14 @@ import "./overlays/search.css";
 import { Autocomplete } from "@base-ui/react/autocomplete";
 
 import { Icon } from "./Icon";
-import type { IconName } from "./icons";
+import type { IconShape } from "./icons";
 
 export interface SearchItem {
   key: string;
   label: string;
   detail?: string | undefined;
   picture?: string | undefined;
-  icon?: IconName | undefined;
+  icon?: IconShape | undefined;
   to: string;
 }
 export interface SearchGroup {

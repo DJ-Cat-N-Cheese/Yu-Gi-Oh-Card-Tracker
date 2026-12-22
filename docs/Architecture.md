@@ -61,19 +61,40 @@ web/src/
   api/      schema.d.ts (generated), the typed client, errors, the connection watch
   data/     what is loaded from the server and how it changes
   areas/    one folder per area; each exports its `routes` from index.tsx
-web/e2e/    browser tests against the real server with fictional data
+web/e2e/    browser tests against the real server with fictional data (WEB_TEST_PORT, 8110 if not set)
 ```
 
-- An area imports only from `ui`, `data` and `api`, never from another area or from `app` (checked by the linter). `app/router.tsx` registers all areas once.
+- An area imports only its own files and those of `ui`, `data` and `api`, never another area or `app`. The linter refuses it, and `scripts/lint-rules.test.mjs` tries every way. The files of an area lie directly in its folder. `app/router.tsx` registers all areas once.
+- A style sheet of an area is imported by the page that needs it, and all its classes start with the area's name (`.decks-list`), because all sheets share one page. `scripts/area-styles.test.mjs` checks it. Values come from `tokens.css`.
+- An icon only one area needs stands in that area's `icons.ts` as an outline (`"M5 12h14"`) and is passed as `icon` or `name` like the others. `ui/icons.ts` is for icons that several areas use.
 - Every page is a file of its own with an exported `Component` and is loaded when it is opened. It starts with `<Page title=...>`, which sets the heading and the browser tab.
 - Requests go through `take(api.GET("/api/v1/..."))`. A failure is an `ApiError` with a stable `code`, or a `ConnectionError`; the frame shows lost connections, so pages do not.
 - The types come from the server: `web/openapi.json` and `schema.d.ts` are generated and committed. `tests/test_web_contract.py` fails if they are out of date, if a new route has no response model, or if the web app uses one without. Request and response models of an area live in `src/api/models_<area>.py`.
+- Never merge `web/openapi.json` or `schema.d.ts` by hand. After a conflict take either side and make them again: `python -m src.cli openapi > web/openapi.json`, then `npm run api` in `web/`.
 - Everything in `ui` is shown on `/dev/components`, which exists in the development server and the browser tests but not in the release build.
 - Behaviour of menus, windows, sheets, messages, tabs, sliders and search lists comes from Base UI, which only files in `ui` import; moving rows comes from dnd-kit in `ui/dnd`. The look is only in the style sheets.
 - `ui/overlays` (menus, windows, messages, tooltips) and the quick search are fetched when the browser has nothing else to do (`app/idle.ts`). If one is needed earlier, it shows a reaction at once and opens when its file is there.
 - `npm run build` fails above three limits (gzip): 130 kB for the first load, 215 kB for the frame including the parts loaded ahead, 110 kB for all of Base UI. They are in `web/scripts/check-size.mjs`; raising one is a decision of its own. `web/scripts/measure-start.mjs` measures the start on a simulated phone.
 - Short messages: `say("3 cards moved", { undo })`. Failures (`{ bad: true }`) are read out at once and stay until closed.
 - The pages may load nothing from other sites and contain no inline scripts or styles; the `Content-Security-Policy` in `src/web/security.py` blocks both.
+
+### Changes
+
+Everything that changes something on the server goes through `useChange` (`data/change.ts`); its comment and *A change that can fail* on `/dev/components?part=saving` show the pattern.
+
+- One change at a time: further presses do nothing while it runs. Each change carries an `Idempotency-Key` (`docs/API.md`); after a lost connection the same input keeps its key, so it is done once.
+- `<NotSavedNote change={...} />` stands at the form. It says either *not saved* and why, or that it is not certain, and offers to try again. What was typed stays. If the page was left meanwhile, the failure shows as a message.
+- Query keys are `[area, ...]`; the areas are the type `QueryArea`. A change names the areas it touches, and the history always belongs to them:
+
+| Change | `refreshes` |
+| --- | --- |
+| Copies, storages, a scan that is confirmed, an import | `collections`, and `purchases` if it has a cost |
+| Decks and their folders | `decks` |
+| Purchases, sales, sealed products | `purchases`, `sealed`, and `collections` if cards come in or go out |
+| Card and set data, prices | `app` |
+| Settings, keys, pictures, background jobs | `settings`, `keys`, `images`, `jobs` |
+
+- When the session ends, the page and its open windows stay as they are and signing in is asked above them (`SignInAgain`). Only signing out on purpose forgets what was loaded.
 
 ### Data in the browser
 
