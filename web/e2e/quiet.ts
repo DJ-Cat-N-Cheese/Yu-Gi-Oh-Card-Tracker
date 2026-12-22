@@ -18,8 +18,8 @@ async function quiet(context: BrowserContext): Promise<BrowserContext> {
  * It is done to the browser, so that a second one opened with `browser.newContext()` is quiet too.
  */
 export const test = base.extend<object, { browser: Browser }>({
-  page: async ({ page }, use) => {
-    await use(page);
+  page: async ({ page }, run) => {
+    await run(page);
     await page.unrouteAll({ behavior: "ignoreErrors" }); // an answer still on its way would count as an error of no test
   },
   browser: [
