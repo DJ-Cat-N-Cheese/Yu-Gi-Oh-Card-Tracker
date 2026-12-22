@@ -230,6 +230,7 @@ for (const way of ["a tap on the card", "the button on the page of the card"]) {
     for (const path of ["/cards", "/storage", "/scan"]) {
       await page.locator(`a[href='${path}']`).filter({ visible: true }).first().click();
       await expect(page).toHaveURL(new RegExp(`${path}$`));
+      if (path === "/cards") continue; // it shows all collections here
       await expect(open(page)).toHaveText(nameOf(mine));
       await page.waitForTimeout(300);
       await expect(open(page)).toHaveText(nameOf(mine));

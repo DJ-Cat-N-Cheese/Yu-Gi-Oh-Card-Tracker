@@ -177,3 +177,32 @@ def test_at_random_moments_every_card_is_saved_once(app, desk):  # noqa: F811
         name = new
         assert copies(store) == {new: number + 1}
         assert desk.session.state.settings.collection == new
+
+
+@pytest.mark.parametrize("meanwhile", ["the next card", "a rename"])
+@pytest.mark.parametrize("act", ["correct", "take_out"])
+def test_a_filed_card_is_changed_while(app, box, monkeypatch, act, meanwhile):  # noqa: F811
+    app(box)
+    box.running_box()
+    box.session.open_collection = lambda: preferences.where_cards_go(None, box.store.list_collections()).collection
+    box.session.opens_product = box.openings.scanning_into
+    box.desk.scan(tde("a", 1))
+    revision, real, saving = box.session.item("a").revision, box.store.save_collection, threading.Event()
+
+    def slow(*args, **kwargs):
+        saving.set()
+        time.sleep(0.4)
+        return real(*args, **kwargs)
+
+    def other():
+        assert saving.wait(WAIT)
+        if meanwhile == "a rename":
+            box.store.rename_collection("main.json", "new.json", "new")
+        else:
+            box.desk.scan(tde("b", 2))
+
+    monkeypatch.setattr(box.store, "save_collection", slow)
+    change = (lambda: box.filer.correct("a", revision, {"first_edition": True})) if act == "correct" else (lambda: box.filer.take_out("a", revision))
+    assert together(change, other) == [None, None]
+    assert (box.session.item("a").first_edition is True) if act == "correct" else (box.session.item("a").state == "removed")
+    assert sum(copies(box.store).values()) == (act == "correct") + (meanwhile == "the next card")

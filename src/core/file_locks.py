@@ -18,7 +18,8 @@ several threads (API requests, UI handlers) write the same file.
 9. every other file (prices, choices, decisions about the catalog, history): nothing of 1 to 8 is taken while one of them is held
 
 A single change takes only what it needs. A backup takes 1 to 3, 5, 7, 8 and the price history. A collection that is
-renamed or merged takes the scan session along, so it needs 4 before 5: ``persistence.moving_files``.
+renamed or merged takes the scan session along, so it needs 4 before 5: ``persistence.moving_files``. So does the repair
+of the catalog, whose corrections the scans follow.
 """
 
 from __future__ import annotations
