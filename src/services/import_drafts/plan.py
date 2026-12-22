@@ -17,7 +17,7 @@ from src.core.models import Collection, CollectionEntry, StorageDefinition
 from src.core.stack_cost import entry_cost
 from src.services.import_drafts.model import Draft, Row
 from src.services.import_drafts.reader import product_type
-from src.services.import_drafts.stacks import WORDS, StackKey, differences, fill_in, kept_values, other_values, replaced, without_rate
+from src.services.import_drafts.stacks import WORDS, StackKey, differences, fill_in, kept_values, other_values, partly_said, replaced, without_rate
 from src.services.ledger.model import ItemRef
 from src.services.ledger.money import MoneyError, portion, split
 from src.services.sealed.products import ProductInput, SealedProduct
@@ -314,6 +314,8 @@ class _Planner:
                 self.after[key] = replaced(self.draft, present, [p.row for p in rows], key[5])
                 values = other_values(present, self.after[key]) if before and after else []
                 stays = kept_values(self.draft, present, [p.row for p in rows]) if before and after else []
+                partly = partly_said(self.draft, [p.row for p in rows], stays)
+                nowhere = [WORDS[name] for name in stays if name not in partly]
                 if values:
                     self.revalued[key] = values
                 where = f" in {key[5]}" if key[5] else ""
@@ -323,7 +325,8 @@ class _Planner:
                     plan.status = "changes" if values else "skipped" if before == after else "changes" if before else "new"
                     says = [f"{before} becomes {after}{where}." if before else f"New{where}."] if before != after else []
                     says += [f"{_list(values)} as in the file."] if values else []
-                    says += [f"{_list([WORDS[name] for name in stays])} not said, so kept."] if stays else []
+                    says += [f"{_list(nowhere)} not said, so kept."] if nowhere else []
+                    says += [f"Not every row has a {WORDS[name]}, so the old one is kept." for name in partly]
                     plan.reason = (" ".join(says) or "Stays as it is.") + together
                     if before and not after:
                         plan.reason = f"{_count(before)}{where} will be removed."

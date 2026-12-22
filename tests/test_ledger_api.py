@@ -14,7 +14,8 @@ from src.core import live
 from src.services import auth_middleware
 from src.services.api_key_service import ApiKeyService, FailedAttemptLimiter
 from src.services.ledger import service as ledger_module
-from src.services.sealed import events, openings, products
+from src.services.results_service import ResultsService
+from src.services.sealed import events, openings, prices, products
 from src.web import opening_news
 from tests.ledger_helpers import card, thing, world  # noqa: F401
 
@@ -67,6 +68,7 @@ LEDGER_SCOPE_TABLE = {
     ("GET", "/api/v1/sealed/products/{product_id}/contents-proposal"): "read",
     ("GET", "/api/v1/sealed/old-storages"): "read",
     ("POST", "/api/v1/sealed/old-storages/convert"): "write",
+    ("POST", "/api/v1/sealed/old-storages/keep"): "write",
     ("GET", "/api/v1/openings"): "read",
     ("POST", "/api/v1/openings"): "write",
     ("POST", "/api/v1/openings/suggest"): "write",
@@ -157,7 +159,8 @@ def test_a_box_from_purchase_to_settlement(api):
     assert refused.status_code == 422 and refused.json()["detail"]["fields"] == ["packs_per_box", "cards_per_pack"]
     opened = ok(api("POST", "/openings", {"product_id": product_id, "date": "2026-12-05", "packs": 2,
                                           "cards_per_pack": 2}), 201)["opening"]
-    assert opened["packs"] == {"total": 2, "taken_out": 0, "done": 0, "unopened": 2, "current": 1, "cards_per_pack": 2, "started": []}
+    assert opened["packs"] == {"total": 2, "taken_out": 0, "done": 0, "unopened": 2, "current": 1, "cards_per_pack": 2, "started": [],
+                               "closed_worth": {"amount": None, "currency": "EUR", "price_date": None, "confidence": "none", "by_share": False}}
 
     cards = [{"card": dump(card(n)), "source_ref": f"s{n}"} for n in (1, 2, 3)]
     preview = ok(api("POST", "/openings/suggest", {"cards": cards}))["suggestions"]
@@ -174,7 +177,7 @@ def test_a_box_from_purchase_to_settlement(api):
 
     early = api("POST", f"/openings/{opened['id']}/finish", {})
     assert early.status_code == 409 and early.json()["detail"] == {
-        "code": "not_all_recorded", "message": "not recorded yet: 1 card from recorded packs", "packs": 0, "cards": 1, "undecided": 0}
+        "code": "not_all_recorded", "message": "Not recorded yet: 1 card from recorded packs", "packs": 0, "cards": 1, "undecided": 0}
     done = ok(api("POST", f"/openings/{opened['id']}/finish", {"accept_missing_cards": True}))["opening"]
     assert (done["status"], done["cost"]["recorded_cards"], done["cost"]["not_recorded_cards"]) == ("finished", "6.75", "2.25")
     assert ok(api("GET", "/ledger/balance", scope="read"))["difference"] == "0.00"
@@ -460,3 +463,59 @@ def test_a_restore_preview_counts_the_ledger(world):
 
     world.product()
     assert entity_counts({"ledger/journal.jsonl": world.path})["ledger_operations"] == 1
+
+
+def test_a_product_changed_elsewhere_is_not_overwritten(api):
+    start = {"name": "Test Box", "type": "booster_box", "set_codes": ["TDE"], "packs_per_box": 24}
+    made = ok(api("POST", "/sealed/products", start), 201)["product"]
+    url = f"/sealed/products/{made['product']['id']}"
+    seen = made["revision"]
+    theirs = ok(api("PUT", f"{url}?revision={seen}", {**start, "packs_per_box": 36}))["product"]
+    assert theirs["revision"] != seen and ok(api("GET", url, scope="read"))["revision"] == theirs["revision"]
+    refused = api("PUT", f"{url}?revision={seen}", {**start, "note": "mine"}, key="mine")
+    body = refused.json()
+    assert refused.status_code == 409 and body["code"] == "revision_changed"
+    assert (body["current"]["revision"], body["current"]["product"]["packs_per_box"]) == (theirs["revision"], 36)
+    assert (body["current"]["seen"]["revision"], body["current"]["seen"]["product"]["packs_per_box"]) == (seen, 24)
+    assert ok(api("GET", url, scope="read"))["product"]["note"] == ""
+    # The same change on two devices is no conflict, and a repeat after a lost answer gets the first one.
+    assert ok(api("PUT", f"{url}?revision={seen}", {**start, "packs_per_box": 36}))["operation_id"] is None
+    saved = ok(api("PUT", f"{url}?revision={theirs['revision']}", {**start, "note": "mine"}, key="mine2"))
+    again = ok(api("PUT", f"{url}?revision={theirs['revision']}", {**start, "note": "mine"}, key="mine2"))
+    assert again["replayed"] and again["operation_id"] == saved["operation_id"]
+    # Unknown revision: refused too, and it says that it does not know what was seen.
+    assert api("PUT", f"{url}?revision=other", start).json()["current"]["seen"] is None
+    # Without a revision as before.
+    assert ok(api("PUT", url, {**start, "note": "old client"}))["product"]["product"]["note"] == "old client"
+
+
+def test_closed_packs_that_are_kept_keep_their_value(api, world):  # noqa: F811
+    product = {"name": "Test Box", "type": "booster_box", "set_codes": ["TDE"], "packs_per_box": 4, "cards_per_pack": 1}
+    product_id = ok(api("POST", "/sealed/products", product), 201)["product"]["product"]["id"]
+    prices.price_adapter.cents[product_id] = 9600
+    ok(api("POST", f"/sealed/products/{product_id}/stock", {"quantity": 1, "date": "2026-12-01", "total": "8.00"}), 201)
+    opening = ok(api("POST", "/openings", {"product_id": product_id}), 201)["opening"]
+    assert opening["packs"]["closed_worth"]["amount"] == "96.00" and opening["packs"]["closed_worth"]["by_share"]
+    ok(api("POST", f"/openings/{opening['id']}/finish", {"packs": {"kept": 3, "sold": 1}, "sold_for": "20"}))
+
+    def pack():
+        return next(row for row in ok(api("GET", "/sealed/products", scope="read"))["products"] if row["product"]["type"] == "booster_pack")
+
+    assert (pack()["price"]["amount"], pack()["price"]["confidence"]) == ("24.00", "low"), pack()
+    assert ResultsService(world.ledger, world.store).results().totals.money["held_value"] == 7200
+    prices.price_adapter.cents[pack()["product"]["id"]] = 3000  # a price of its own counts first
+    assert pack()["price"]["amount"] == "30.00"
+
+
+def test_finishing_with_a_number_for_each_reason(api):
+    product = {"name": "Test Box", "type": "booster_box", "set_codes": ["TDE"], "packs_per_box": 4, "cards_per_pack": 1}
+    product_id = ok(api("POST", "/sealed/products", product), 201)["product"]["product"]["id"]
+    ok(api("POST", f"/sealed/products/{product_id}/stock", {"quantity": 1, "date": "2026-12-01", "total": "8.00"}), 201)
+    opening = ok(api("POST", "/openings", {"product_id": product_id}), 201)["opening"]
+    worth = opening["packs"]["closed_worth"]
+    assert worth["amount"] is None and worth["by_share"] is False
+    url = f"/openings/{opening['id']}/finish"
+    assert api("POST", url, {"packs": {"kept": 3}}).status_code == 409
+    assert api("POST", url, {"packs": {"kept": 4}, "packs_left": "sold"}).status_code == 422
+    done = ok(api("POST", url, {"packs": {"kept": 1, "sold": 1, "given_away": 1, "lost": 1}, "sold_for": "5"}))["opening"]
+    assert (done["status"], done["packs"]["taken_out"], done["packs"]["closed_worth"]) == ("finished", 4, None)

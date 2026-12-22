@@ -16486,7 +16486,7 @@
           "openings"
         ],
         "summary": "Tick Contents",
-        "description": "Tick cards off the list of fixed contents (structure decks, promos) without scanning them.",
+        "description": "Tick cards off the list of fixed contents (structure decks, promos) without scanning them. Cards that were scanned\ninto this product already are not on the list any more, so nothing is added twice.",
         "operationId": "tick_contents_api_v1_openings__opening_id__contents_post",
         "security": [
           {
@@ -16585,7 +16585,7 @@
           "openings"
         ],
         "summary": "Finish Opening",
-        "description": "Settle the cost. 409 ``not_all_recorded`` says how many packs and cards are missing; then send\n``packs_left`` and ``accept_missing_cards``.",
+        "description": "Settle the cost. 409 ``not_all_recorded`` says how many packs and cards are missing; then send\n``packs`` (a number for each answer) or ``packs_left`` (one answer for all), and ``accept_missing_cards``.",
         "operationId": "finish_opening_api_v1_openings__opening_id__finish_post",
         "security": [
           {
@@ -24664,6 +24664,25 @@
             }
           },
           {
+            "name": "revision",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string",
+                  "maxLength": 64
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "The revision you looked at; 409 `revision_changed` if the product changed since, with the product as it is now in `current` and as you saw it in `current.seen`",
+              "title": "Revision"
+            },
+            "description": "The revision you looked at; 409 `revision_changed` if the product changed since, with the product as it is now in `current` and as you saw it in `current.seen`"
+          },
+          {
             "name": "allow_incomplete",
             "in": "query",
             "required": false,
@@ -25046,6 +25065,96 @@
               "application/json": {
                 "schema": {
                   "$ref": "#/components/schemas/StockChange"
+                }
+              }
+            }
+          },
+          "4XX": {
+            "description": "The request was refused",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "5XX": {
+            "description": "The server failed",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/sealed/old-storages/keep": {
+      "post": {
+        "tags": [
+          "sealed"
+        ],
+        "summary": "Keep Old Storage",
+        "description": "It is no sealed product: the storage becomes a box and is not listed any more. One undo.",
+        "operationId": "keep_old_storage_api_v1_sealed_old_storages_keep_post",
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "allow_incomplete",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "boolean",
+              "description": "If the ledger is damaged: answer with what comes before the damaged line. The header X-Ledger-Incomplete then names that line; figures are incomplete.",
+              "default": false,
+              "title": "Allow Incomplete"
+            },
+            "description": "If the ledger is damaged: answer with what comes before the damaged line. The header X-Ledger-Incomplete then names that line; figures are incomplete."
+          },
+          {
+            "name": "Idempotency-Key",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string",
+                  "maxLength": 200
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Send the same key again to repeat a request safely",
+              "title": "Idempotency-Key"
+            },
+            "description": "Send the same key again to repeat a request safely"
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/Kept"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ChangeOut"
                 }
               }
             }
@@ -36542,6 +36651,105 @@
         ],
         "title": "CheckedBackup"
       },
+      "ClosedPacks": {
+        "properties": {
+          "kept": {
+            "type": "integer",
+            "maximum": 1000.0,
+            "minimum": 0.0,
+            "title": "Kept",
+            "description": "Still closed: they become loose packs in stock",
+            "default": 0
+          },
+          "not_scanned": {
+            "type": "integer",
+            "maximum": 1000.0,
+            "minimum": 0.0,
+            "title": "Not Scanned",
+            "description": "Opened, but nobody recorded their cards",
+            "default": 0
+          },
+          "sold": {
+            "type": "integer",
+            "maximum": 1000.0,
+            "minimum": 0.0,
+            "title": "Sold",
+            "default": 0
+          },
+          "given_away": {
+            "type": "integer",
+            "maximum": 1000.0,
+            "minimum": 0.0,
+            "title": "Given Away",
+            "default": 0
+          },
+          "lost": {
+            "type": "integer",
+            "maximum": 1000.0,
+            "minimum": 0.0,
+            "title": "Lost",
+            "default": 0
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "title": "ClosedPacks",
+        "description": "What became of the packs that were not recorded: a number for each answer. Together they are all of them."
+      },
+      "ClosedPacksOut": {
+        "properties": {
+          "amount": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Amount"
+          },
+          "currency": {
+            "type": "string",
+            "title": "Currency",
+            "default": "EUR"
+          },
+          "price_date": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Price Date"
+          },
+          "confidence": {
+            "type": "string",
+            "enum": [
+              "high",
+              "medium",
+              "low",
+              "none"
+            ],
+            "title": "Confidence"
+          },
+          "by_share": {
+            "type": "boolean",
+            "title": "By Share"
+          }
+        },
+        "type": "object",
+        "required": [
+          "amount",
+          "price_date",
+          "confidence",
+          "by_share"
+        ],
+        "title": "ClosedPacksOut",
+        "description": "What the packs still closed are worth today, all together. ``amount`` null: nobody knows."
+      },
       "ClosedProduct": {
         "properties": {
           "product_id": {
@@ -37881,6 +38089,17 @@
             ],
             "title": "Slots",
             "description": "Copies per entry of `contents`; default: all that are left"
+          },
+          "into": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/NewCopiesInput"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Also add the copies to this collection, as one operation with one undo. Without it they are only recorded in the opening"
           }
         },
         "additionalProperties": false,
@@ -43959,7 +44178,18 @@
               }
             ],
             "title": "Packs Left",
-            "description": "What became of packs that were not recorded; needed if there are any"
+            "description": "What became of packs that were not recorded; needed if there are any. One answer for all of them"
+          },
+          "packs": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/ClosedPacks"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Instead of `packs_left`: how many were kept, sold, ..."
           },
           "sold_for": {
             "anyOf": [
@@ -43977,7 +44207,7 @@
               }
             ],
             "title": "Sold For",
-            "description": "For 'sold': EUR for all of them together, after fees"
+            "description": "For sold packs: EUR for all of them together, after fees"
           },
           "pack_product_id": {
             "anyOf": [
@@ -46446,6 +46676,29 @@
         ],
         "title": "JobOut",
         "description": "The last run of one kind of job. The topic `jobs` of the live channel sends the same."
+      },
+      "Kept": {
+        "properties": {
+          "collection": {
+            "type": "string",
+            "maxLength": 200,
+            "minLength": 1,
+            "title": "Collection"
+          },
+          "storage": {
+            "type": "string",
+            "maxLength": 300,
+            "minLength": 1,
+            "title": "Storage"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "collection",
+          "storage"
+        ],
+        "title": "Kept"
       },
       "KeptCard": {
         "properties": {
@@ -49998,6 +50251,68 @@
         ],
         "title": "NeutralPicture"
       },
+      "NewCopiesInput": {
+        "properties": {
+          "collection": {
+            "type": "string",
+            "maxLength": 200,
+            "minLength": 1,
+            "title": "Collection",
+            "description": "File name"
+          },
+          "storage": {
+            "anyOf": [
+              {
+                "type": "string",
+                "maxLength": 200
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Storage"
+          },
+          "condition": {
+            "type": "string",
+            "enum": [
+              "Mint",
+              "Near Mint",
+              "Excellent",
+              "Good",
+              "Light Played",
+              "Played",
+              "Poor",
+              "Damaged"
+            ],
+            "title": "Condition",
+            "default": "Near Mint"
+          },
+          "language": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Language",
+            "description": "A set code of another language is changed to this one. Default: the language of the opened product, else the one the set code names, else EN"
+          },
+          "first_edition": {
+            "type": "boolean",
+            "title": "First Edition",
+            "default": false
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "collection"
+        ],
+        "title": "NewCopiesInput",
+        "description": "Where the copies go and what they are."
+      },
       "NewHand": {
         "properties": {
           "action": {
@@ -52846,6 +53161,16 @@
             },
             "type": "array",
             "title": "Started"
+          },
+          "closed_worth": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/ClosedPacksOut"
+              },
+              {
+                "type": "null"
+              }
+            ]
           }
         },
         "type": "object",
@@ -52856,7 +53181,8 @@
           "unopened",
           "current",
           "cards_per_pack",
-          "started"
+          "started",
+          "closed_worth"
         ],
         "title": "PacksOut"
       },
@@ -55061,6 +55387,19 @@
             "maxLength": 2000,
             "title": "Note",
             "default": ""
+          },
+          "stored_in": {
+            "anyOf": [
+              {
+                "type": "string",
+                "maxLength": 200
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Stored In",
+            "description": "Where the copies are, in the owner's words. In a change, null keeps what was said"
           }
         },
         "additionalProperties": false,
@@ -55226,6 +55565,10 @@
           "product": {
             "$ref": "#/components/schemas/SealedProduct"
           },
+          "revision": {
+            "type": "string",
+            "title": "Revision"
+          },
           "missing": {
             "items": {
               "type": "string"
@@ -55250,6 +55593,7 @@
         "type": "object",
         "required": [
           "product",
+          "revision",
           "missing",
           "stock",
           "price"
@@ -55415,6 +55759,19 @@
               }
             ],
             "title": "Note"
+          },
+          "stored_in": {
+            "anyOf": [
+              {
+                "type": "string",
+                "maxLength": 200
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Stored In",
+            "description": "Where the copies are, in the owner's words. In a change, null keeps what was said"
           }
         },
         "additionalProperties": false,
@@ -64716,6 +65073,19 @@
             "maxLength": 2000,
             "title": "Note",
             "default": ""
+          },
+          "stored_in": {
+            "anyOf": [
+              {
+                "type": "string",
+                "maxLength": 200
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Stored In",
+            "description": "Where the copies are, in the owner's words. In a change, null keeps what was said"
           },
           "id": {
             "type": "string",

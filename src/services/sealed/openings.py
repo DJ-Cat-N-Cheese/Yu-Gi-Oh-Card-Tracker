@@ -17,11 +17,12 @@ from dataclasses import dataclass, field
 from datetime import date as date_type
 from typing import Any, Callable, Dict, Iterable, List, Literal, Mapping, Optional, Set, Tuple
 
-from pydantic import BaseModel, ConfigDict, Field, field_validator
+from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 
 from src.services.ledger.book import OpeningResult, opening_progress
-from src.services.ledger.model import Hold, Line, OpenInfo, Pull, Source, Transaction, UnitInfo, Valuation
+from src.services.ledger.model import Hold, ItemRef, Line, OpenInfo, Pull, Source, Transaction, UnitInfo, Valuation
 from src.services.ledger.money import BASE_CURRENCY, parse_amount, portion
+from src.services.ledger.results import PackValue
 from src.services.ledger.service import (
     Amount, ConflictError, Draft, LedgerService, NotFoundError, Outcome, fingerprint, ledger_service, new_id,
 )
@@ -32,6 +33,10 @@ from src.services.sealed.matching import (
 from src.services.sealed.scan_target import ScanTarget
 from src.services.sealed.products import SealedProduct
 from src.services.sealed.yugioh import CardInput, check_language, same_language, same_printing, set_prefix
+
+
+class StateChanged(ConflictError):
+    """It is no longer as the caller saw it, so the same request can never succeed."""
 
 
 class MissingValues(ValueError):
@@ -124,10 +129,28 @@ class OpeningChange(_Input):
         return None if value is None else date_type.fromisoformat(value).isoformat()
 
 
+class ClosedPacks(_Input):
+    """What became of the packs that were not recorded: a number for each answer. Together they are all of them."""
+
+    kept: int = Field(0, ge=0, le=1000, description="Still closed: they become loose packs in stock")
+    not_scanned: int = Field(0, ge=0, le=1000, description="Opened, but nobody recorded their cards")
+    sold: int = Field(0, ge=0, le=1000)
+    given_away: int = Field(0, ge=0, le=1000)
+    lost: int = Field(0, ge=0, le=1000)
+
+    @property
+    def taken(self) -> int:
+        return self.kept + self.sold + self.given_away + self.lost
+
+
+_ONE_ANSWER = {"keep_sealed": "kept", "not_scanned": "not_scanned", "sold": "sold", "given_away": "given_away"}
+
+
 class FinishOpening(_Input):
     packs_left: Optional[Literal["keep_sealed", "not_scanned", "sold", "given_away"]] = Field(
-        None, description="What became of packs that were not recorded; needed if there are any")
-    sold_for: Optional[Amount] = Field(None, description="For 'sold': EUR for all of them together, after fees")
+        None, description="What became of packs that were not recorded; needed if there are any. One answer for all of them")
+    packs: Optional[ClosedPacks] = Field(None, description="Instead of `packs_left`: how many were kept, sold, ...")
+    sold_for: Optional[Amount] = Field(None, description="For sold packs: EUR for all of them together, after fees")
     pack_product_id: Optional[str] = Field(None, description="The booster pack they are; default: known or created")
     missing_cards: Optional[int] = Field(None, ge=0, le=100000, description="How many cards of recorded packs were not "
                                          "recorded; asked for when the pack size is not known")
@@ -137,6 +160,15 @@ class FinishOpening(_Input):
     accept_unknown_split: bool = Field(False, description="Finish without it: only the total stays known, the cost of "
                                        "each card and pack is unknown until `cards_per_pack` is entered")
     date: Optional[str] = None
+
+    @model_validator(mode="after")
+    def _one_way(self) -> "FinishOpening":
+        if self.packs is not None:
+            if self.packs_left is not None:
+                raise ValueError("send either packs_left or packs")
+            if self.sold_for is not None and not self.packs.sold:
+                raise ValueError("sold_for needs the number of packs that were sold")
+        return self
 
     @field_validator("date")
     @classmethod
@@ -165,6 +197,7 @@ class OpeningView:
     sold: Dict[str, bool]
     estimated: Set[str]
     holds: List[Hold] = field(default_factory=list)  # scanned cards to be decided, by pack
+    closed: Optional[PackValue] = None  # what the packs still closed are worth today; None: none are, or nobody knows how many
 
 
 class OpeningService:
@@ -323,8 +356,8 @@ class OpeningService:
         if language is not None:
             lots = [lot for lot in lots if same_language(lot.item.facets.get("language")) in (None, language)]
         if not lots:
-            raise ConflictError(f"no sealed copy of {product.name} is in stock"
-                                + (f" in {language}" if language else "") + "; add it first")
+            raise StateChanged(f"no sealed copy of {product.name} is in stock"
+                               + (f" in {language}" if language else "") + "; add it first")
         lots, ordered = [lot for lot in lots if lot.on_hand > 0], lots
         if not lots:
             raise ConflictError(f"{product.name} is still on its way; confirm first that it arrived", ordered[0].transaction_id)
@@ -620,7 +653,7 @@ class OpeningService:
             if tx is None or tx.type != "open":
                 raise NotFoundError(f"opening {opening_id} not found")
             if tx.open.finished:
-                raise ConflictError("this opening is already finished")
+                raise StateChanged("this opening is already finished")
         self.target.set(opening_id)
         return opening_id
 
@@ -764,7 +797,9 @@ class OpeningService:
             [pull] = self._selected(draft, [pull_id])
             tx = self._opening(draft, pull.opening_id)
             if card is not None:
+                was = pull.item.facets  # what is not said stays as it is
                 pull.item = card.item()
+                pull.item.facets = {**{name: value for name, value in was.items() if name in ("condition", "edition", "language")}, **pull.item.facets}
                 self._correct_uses(draft, pull)
                 state = self._state(draft, tx, [pull.id])
                 if state.info.fixed_slots and pull.unit == 0:
@@ -890,7 +925,15 @@ class OpeningService:
 
     def tick_fixed(self, opening_id: str, slots: Optional[Dict[str, int]] = None, *,
                    request_id: Optional[str] = None) -> Outcome:
-        """Record cards from the list of fixed contents without scanning them (default: all that are left)."""
+        """Record cards from the list of fixed contents without scanning them (default: all that are left). Only in the
+        ledger; ``OpeningScanner.tick`` also puts the copies into a collection."""
+        return self.ledger.run("tick contents", self.ticking(opening_id, slots), summary=lambda r: f"Ticked off {_count(len(r['pull_ids']), 'card')}",
+                               request_id=request_id, payload=[opening_id, slots], entity="opening", action="create")
+
+    def ticking(self, opening_id: str, slots: Optional[Dict[str, int]] = None,
+                copy_of: Optional[Callable[[ItemRef, int, Optional[str]], Tuple[ItemRef, str]]] = None) -> Callable[[Draft], Dict[str, Any]]:
+        """The change :meth:`tick_fixed` makes; also a part of a combined operation. ``copy_of(item, number, language of the
+        opened product)`` names the copy that goes into a collection, and its ``source_ref``."""
         def change(draft: Draft) -> Dict[str, Any]:
             tx = self._opening(draft, opening_id)
             state = self._state(draft, tx)
@@ -906,21 +949,22 @@ class OpeningService:
                     raise NotFoundError(f"no entry {slot} on the list of contents")
                 left = entries[slot]["quantity"] - state.slot_counts[slot]
                 if slots is not None and wanted > left:
-                    raise ConflictError(f"only {left} left of {entries[slot]['item']['label']}")
+                    raise StateChanged(f"only {left} left of {entries[slot]['item']['label']}")
                 for _ in range(min(wanted, left)):
                     pull = Pull(id=new_id("p-"), seq=draft.seq, order=len(added), opening_id=tx.id, item=entries[slot]["item"], unit=0,
                                 slot=slot, assigned_by="checklist", reasons=["Ticked off the list of contents."],
                                 created_at=draft.now)
                     language = tx.open.plan.get("language")
-                    if language:
+                    if copy_of is not None:
+                        pull.item, pull.source_ref = copy_of(pull.item, len(added), same_language(language))
+                    elif language:
                         pull.item.facets.setdefault("language", language)
                     pull.valuation = self._value(pull.item, tx.date, None)
                     draft.put("pull", pull.id, pull)
                     added.append(pull.id)
             return {"id": tx.id, "pull_ids": added}
 
-        return self.ledger.run("tick contents", change, summary=lambda r: f"Ticked off {_count(len(r['pull_ids']), 'card')}",
-                               request_id=request_id, payload=[opening_id, slots], entity="opening", action="create")
+        return change
 
     @staticmethod
     def _list_from_product(draft: Draft, tx: Transaction) -> bool:
@@ -1064,9 +1108,10 @@ class OpeningService:
     # ------------------------------------------------------------------ ending
     def finish(self, opening_id: str, data: Optional["FinishOpening"] = None, *, accept_unrecorded: bool = False,
                date: Optional[str] = None, request_id: Optional[str] = None) -> Outcome:
-        """Settle the opening. ``data.packs_left`` says what became of packs that were not recorded.
+        """Settle the opening. ``data.packs`` says what became of packs that were not recorded, ``data.packs_left``
+        the same with one answer for all of them.
 
-        ``keep_sealed``: they go into stock as loose packs. ``sold`` and ``given_away``: the same,
+        ``kept``: they go into stock as loose packs. ``sold``, ``given_away`` and ``lost``: the same,
         and they leave again in this operation. ``not_scanned``: they were opened, but nobody
         recorded their cards; they keep their share of the cost, visibly.
         """
@@ -1077,7 +1122,7 @@ class OpeningService:
         def change(draft: Draft) -> Dict[str, Any]:
             tx = self._opening(draft, opening_id)
             if tx.open.finished:
-                raise ConflictError("this opening is already finished")
+                raise StateChanged("this opening is already finished")
             if given.cards_per_pack is not None:
                 tx.open.unit_size = given.cards_per_pack
             self._size_from_product(draft, tx)
@@ -1089,7 +1134,7 @@ class OpeningService:
                 if given.missing_cards is not None:
                     tx.open.unrecorded_cards = given.missing_cards
                 cards = tx.open.unrecorded_cards
-            if (packs != 0 and given.packs_left is None) or ((cards != 0 or progress.undecided) and not given.accept_missing_cards):
+            if (packs != 0 and given.packs_left is None and given.packs is None) or ((cards != 0 or progress.undecided) and not given.accept_missing_cards):
                 raise IncompleteOpening(packs, cards, progress.undecided)
             if progress.undecided:
                 draft.warnings.append(f"{_count(progress.undecided, 'card')} still to be decided in Review. The cost is shared again "
@@ -1098,13 +1143,15 @@ class OpeningService:
                 draft.warnings.append("Nobody knows how many cards of the recorded packs are missing, so the recorded cards "
                                       "carry the whole cost of those packs. Enter the number to correct that.")
             result: Dict[str, Any] = {"id": tx.id, "packs_not_recorded": packs, "cards_not_recorded": cards}
-            if packs and given.packs_left != "not_scanned":
-                result["pull_ids"] = self._take(draft, tx, packs, given.pack_product_id)
-                result["packs_not_recorded"] = 0
-                if given.packs_left != "keep_sealed":
-                    result["transaction_id"] = self._packs_gone(draft, tx, result["pull_ids"], given, day)
-            elif packs is None and given.packs_left != "not_scanned":
+            if packs is None and given.packs_left != "not_scanned":
                 raise MissingValues(["packs"])
+            became = self._became(packs or 0, given)
+            if became.taken:
+                result["pull_ids"] = self._take(draft, tx, became.taken, given.pack_product_id)
+                result["packs_not_recorded"] = became.not_scanned
+                gone = self._packs_gone(draft, tx, result["pull_ids"][became.kept:], became, given.sold_for, day)
+                if gone:
+                    result["transaction_ids"] = gone
             self._fill_prices(draft, tx)
             tx.open.finished, tx.open.finished_on = True, day
             draft.put_transaction(tx)
@@ -1120,24 +1167,38 @@ class OpeningService:
                                payload=[opening_id, given], entity="opening")
 
     @staticmethod
-    def _packs_gone(draft: Draft, tx: Transaction, pull_ids: List[str], given: "FinishOpening", day: str) -> str:
-        sold = given.packs_left == "sold"
-        if sold and given.sold_for is None:
+    def _became(packs: int, given: "FinishOpening") -> ClosedPacks:
+        if given.packs is None:
+            return ClosedPacks(**{_ONE_ANSWER[given.packs_left]: packs}) if packs and given.packs_left else ClosedPacks()
+        said = given.packs.taken + given.packs.not_scanned
+        if said != packs:
+            raise StateChanged(f"{_count(packs, 'pack')} not opened yet, but the answer is for {said}")
+        return given.packs
+
+    @staticmethod
+    def _packs_gone(draft: Draft, tx: Transaction, pull_ids: List[str], became: ClosedPacks, sold_for: Optional[Amount], day: str) -> List[str]:
+        """The packs that left leave the stock again, one entry for each reason."""
+        if became.sold and sold_for is None:
             raise ValueError("say what the packs were sold for (0 is possible)")
-        line = Line(id="1", item=draft.pulls()[pull_ids[0]].item, quantity=len(pull_ids),
-                    sources=[Source(lot=i, quantity=1) for i in pull_ids],
-                    amount=parse_amount(given.sold_for, BASE_CURRENCY) if sold else None,
-                    reason=None if sold else "given_away")
-        gone = Transaction(id=new_id("tx-"), type="sell" if sold else "adjust", date=max(day, tx.date), lines=[line],
-                           next_line=2, note=f"Unopened packs of {tx.open.plan.get('product_name') or ''}".strip())
-        draft.put_transaction(gone)
-        return gone.id
+        out, left = [], list(pull_ids)
+        for reason, count in (("sold", became.sold), ("given_away", became.given_away), ("lost", became.lost)):
+            mine, left = left[:count], left[count:]
+            if not mine:
+                continue
+            sold = reason == "sold"
+            line = Line(id="1", item=draft.pulls()[mine[0]].item, quantity=count, sources=[Source(lot=i, quantity=1) for i in mine],
+                        amount=parse_amount(sold_for, BASE_CURRENCY) if sold else None, reason=None if sold else reason)
+            gone = Transaction(id=new_id("tx-"), type="sell" if sold else "adjust", date=max(day, tx.date), lines=[line],
+                               next_line=2, note=f"Unopened packs of {tx.open.plan.get('product_name') or ''}".strip())
+            draft.put_transaction(gone)
+            out.append(gone.id)
+        return out
 
     def reopen(self, opening_id: str, *, request_id: Optional[str] = None) -> Outcome:
         def change(draft: Draft) -> Dict[str, Any]:
             tx = self._opening(draft, opening_id)
             if not tx.open.finished:
-                raise ConflictError("this opening is still running")
+                raise StateChanged("this opening is still running")
             tx.open.finished, tx.open.finished_on = False, None
             draft.put_transaction(tx)
             return {"id": tx.id}
@@ -1161,6 +1222,10 @@ class OpeningService:
                                request_id=request_id, payload=opening_id, entity="opening", action="delete")
 
     # ------------------------------------------------------------------ reading
+    def name_of(self, opening_id: str) -> str:
+        tx = self.view(opening_id).transaction
+        return tx.open.plan.get("product_name") or tx.lines[0].item.label
+
     def view(self, opening_id: str) -> OpeningView:
         found = self.views([opening_id])
         if not found:
@@ -1174,6 +1239,7 @@ class OpeningService:
             pulls = self.ledger.records("pull", Pull)
             holds = sorted(self.ledger.records("hold", Hold).values(), key=lambda h: (h.unit, h.seq))
             book = self.ledger.book()
+            products = self.ledger.records("product", SealedProduct)
         wanted = {tx.id: tx for tx in transactions.values() if tx.type == "open" and (ids is None or tx.id in ids)
                   and (running is None or tx.open.finished != running)}
         grouped: Dict[str, List[Pull]] = defaultdict(list)
@@ -1185,8 +1251,34 @@ class OpeningService:
             mine = sorted(grouped[tx.id], key=lambda p: (p.unit, p.seq, p.order))
             out.append(OpeningView(tx, book.openings[tx.id], mine, {p.id: book.lots[p.id].cost for p in mine},
                                    {p.id: book.lots[p.id].used > 0 for p in mine},
-                                   {p.id for p in mine if book.lots[p.id].estimated}, [h for h in holds if h.opening_id == tx.id]))
+                                   {p.id for p in mine if book.lots[p.id].estimated}, [h for h in holds if h.opening_id == tx.id],
+                                   self._closed(products, tx, book.openings[tx.id])))
         return sorted(out, key=lambda v: max([v.transaction.seq, *(p.seq for p in v.pulls), *(h.seq for h in v.holds)]), reverse=True)
+
+
+    @classmethod
+    def _closed(cls, products: Mapping[str, SealedProduct], tx: Transaction, result: OpeningResult) -> Optional[PackValue]:
+        left = 0 if tx.open.finished else result.progress.units_unopened
+        today = date_type.today().isoformat()
+        return cls.pack_value(products, tx, left, today, lambda item: prices.price_adapter.quote(item, today)) if left else None
+
+    @classmethod
+    def pack_value(cls, products: Mapping[str, SealedProduct], tx: Transaction, left: int, day: str,
+                   quote: Callable[[ItemRef], Valuation]) -> PackValue:
+        """What ``left`` closed packs would bring: loose packs if they have a price, else a share of the closed product."""
+        for pack in cls.known_packs(products, tx):
+            each = quote(pack.item(tx.open.plan.get("language")))
+            if each.amount is not None:
+                return PackValue(_times(each, lambda cents: cents * left), False)
+        whole, total = quote(tx.lines[0].item), tx.open.units_total
+        if whole.amount is None or not total:
+            return PackValue(Valuation(as_of=day), False)
+        return PackValue(_times(whole, lambda cents: portion(cents, total, 0, left)), True)
+
+
+def _times(value: Valuation, change: Callable[[int], int]) -> Valuation:
+    return value.model_copy(update={name: None if getattr(value, name) is None else change(getattr(value, name))
+                                    for name in ("amount", "low", "high")})
 
 
 def _contents(product: SealedProduct) -> List[Dict[str, Any]]:

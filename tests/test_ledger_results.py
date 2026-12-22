@@ -562,7 +562,7 @@ def test_a_sealed_product_as_the_agent_tool_describes_it(world, results, api):  
     ({"kind": "card", "key": "1001/vTDE1C", "facets": {"colour": "red"}}, "colour")])
 def test_an_item_nobody_knows_is_refused(world, results, api, catalog, item, says):  # noqa: F811
     refused = _post(api, "buy", item, quantity=1, amount="1.00")
-    assert refused.status_code == 422 and says in refused.text and not world.ledger.list()
+    assert refused.status_code == 422 and says.lower() in refused.text.lower() and not world.ledger.list()
 
 
 def test_a_printing_is_known_from_a_collection_an_entry_or_its_description(world, results, api, catalog):  # noqa: F811

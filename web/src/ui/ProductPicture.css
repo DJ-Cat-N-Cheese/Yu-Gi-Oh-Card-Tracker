@@ -1,0 +1,3 @@
+.product-picture { flex: none; display: grid; place-items: center; width: 52px; aspect-ratio: 5 / 8; border-radius: var(--r-s); overflow: hidden; background: var(--up3); color: var(--soft); font-size: var(--t-tiny); font-weight: 700; text-align: center; overflow-wrap: anywhere; }
+.product-picture img { width: 100%; height: 100%; object-fit: contain; }
+.row .product-picture { width: 34px; }

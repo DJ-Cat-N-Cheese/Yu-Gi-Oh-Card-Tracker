@@ -62,3 +62,8 @@ The undo of a save goes through the operation and brings the cards back to the l
 
 ## Events (`/api/v1/live`)
 Topic `scan`: `session.changed`, `capture.queued`, `capture.done`, `capture.failed`, `item.changed`, `item.removed`, `engine.changed`, `camera.changed`. Topic `review`: `review.changed` with `pending` and `skipped`. Events carry ids and counts, never pictures.
+
+## Cards of a product that is being opened
+While a sealed product is being opened, a clear card that fits is saved by itself into its pack (`src/services/scan_filing.py`; rules in `Ledger.md`). It stays in the list with `state: "saved"`, `filed` and `product`; `GET /scan/items` shows it only with `filed=true`. If two products fit, the card becomes a question (`question: "product"`) and nothing is saved before the answer: `POST /scan/items/product`. The same call moves cards that are saved already, to another pack, another product, or none. `POST /scan/items/{id}/take-out` takes a card that was scanned twice out of the collection too. A product opened after a card was scanned is never proposed for that card; the page can still name it.
+
+A window of the page works with what was there when it opened (`useAsOpened` in `web/src/data/openings.ts`). Otherwise a press repeated after a lost answer would be another request, and a second copy would be opened.

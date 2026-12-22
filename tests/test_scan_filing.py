@@ -2,13 +2,17 @@
 
 import pytest
 
+from src.api import common
 from src.core.models import Collection, StorageDefinition
+from src.services import scanning
 from src.services.scan_filing import OpeningFiler
-from src.services.scan_into_opening import OpeningScanner
+from src.services.scan_into_opening import OpeningScanner, Place
 from src.services.scan_saving import ScanSaver
 from src.services.scan_session import SessionError
-from tests.ledger_helpers import world  # noqa: F401
-from tests.scan_helpers import Scanner, seen, shows, value
+from src.services.sealed.products import FixedCard, ProductInput
+from tests.ledger_helpers import card as tde_card, world  # noqa: F401
+from tests.scan_helpers import Scanner, catalog, seen, shows, value
+from tests.web_helpers import WEB, server  # noqa: F401
 
 
 @pytest.fixture
@@ -206,3 +210,99 @@ def test_a_product_still_marked_as_closed_is_asked_about_once(box):
     box.session.update_settings({"not_from": [product]})
     box.desk.work()
     assert box.filer.still_closed() == []
+
+
+# --------------------------------------------------------------------------- the routes
+
+
+@pytest.fixture
+def web(box, server, monkeypatch):  # noqa: F811
+    async def cards():
+        return catalog()["en"]
+
+    monkeypatch.setattr(common, "card_database", cards)
+    for name, service in {"scan_session": box.session, "review_desk": box.desk.desk, "scan_saver": box.saver, "opening_filer": box.filer}.items():
+        monkeypatch.setattr(scanning, name, service)
+    client = server.browser()
+    client.headers.update(WEB)
+
+    def call(method, path, body=None, *, key=None, code=200):
+        answer = client.request(method, f"/api/v1/scan{path}", json=body, headers={"Idempotency-Key": key} if key else {})
+        assert answer.status_code == code, answer.text
+        return answer.json()
+
+    return call
+
+
+def test_the_page_sees_and_corrects_where_a_card_went(web, box):
+    opening = box.running_box()
+    box.desk.scan(tde("a"))
+    assert web("GET", "/items")["items"] == [], "agents see only what still waits"
+    [item] = web("GET", "/items?filed=true")["items"]
+    assert (item["state"], item["filed"], item["product"]["opening_id"], item["product"]["pack"]) == ("saved", True, opening, 1)
+    products = web("GET", "/session")["products"]
+    assert (products["filed"], products["waiting"], products["still_closed"]) == (1, 0, [])
+    box.running_box(name="Another Box")
+    assert web("GET", "/items/a/products")["products"] == [], "a product opened after the card was scanned is not offered"
+    # Said once, however often it is sent; a page that saw an older card is refused.
+    body = {"items": [{"id": "a", "revision": item["revision"]}], "opening_id": opening, "pack": 2}
+    first = web("POST", "/items/product", body, key="move-it-1")
+    assert web("POST", "/items/product", body, key="move-it-1") == first and packs(box, opening) == {"a": 2} and copies(box) == 1
+    web("POST", "/items/product", {**body, "items": [{"id": "a", "revision": item["revision"] - 1}], "pack": 3}, code=409)
+    [item] = web("GET", "/items?filed=true")["items"]
+    web("POST", "/items/a/take-out", {"revision": item["revision"]}, key="take-it-out")
+    web("POST", "/items/a/take-out", {"revision": item["revision"]}, key="take-it-out")
+    assert copies(box) == 0 and packs(box, opening) == {} and web("GET", "/items?filed=true")["items"] == []
+
+
+def test_the_question_which_product_is_answered_over_the_page(web, box):
+    one, other = box.running_box(), box.running_box(name="Another Box")
+    box.desk.scan(tde("a"))
+    assert states(box) == {"a": ("needs_review", "product")}
+    assert {choice["opening_id"] for choice in web("GET", "/items/a/products")["products"]} == {one, other}
+    web("POST", "/items/product", {"items": [{"id": "a", "revision": box.session.item("a").revision}], "opening_id": other})
+    box.desk.work()
+    assert packs(box, other) == {"a": 1} and packs(box, one) == {} and copies(box) == 1
+    web("POST", "/items/product", {"items": [{"id": "a", "revision": box.session.item("a").revision}], "opening_id": None})
+    assert packs(box, other) == {} and copies(box) == 1, "it stays in the collection"
+
+
+def test_a_scan_of_a_card_that_is_ticked_off_is_asked_about(box):
+    fixed = [FixedCard(item=tde_card(number).item(), quantity=1) for number in (1, 2)]
+    product = box.products.create(ProductInput(name="Test Deck", type="structure_deck", set_codes=["TDE"], fixed_cards=fixed)).result["id"]
+    box.stock(product, 1, "10.00")
+    opening = box.start(product)
+    box.desk.scan(tde("before", 9))  # not from it
+    box.filer.scanner.tick(opening, None, Place("main.json"), condition="Near Mint", language="EN", first_edition=False)
+    box.desk.scan(tde("again", 1))
+    assert states(box) == {"before": ("ready", None), "again": ("needs_review", "product")} and copies(box) == 2
+    assert "ticked off in Test Deck" in box.session.item("again").product_note
+    box.filer.say({"again": box.session.item("again").revision}, None)  # it is one more copy
+    box.desk.work()
+    assert states(box)["again"] == ("ready", None)
+
+
+def test_a_correction_in_the_list_keeps_the_condition_the_copy_has_now(box):
+    box.running_box()
+    box.desk.scan(tde("a"))
+    collection = box.store.load_collection("main.json")
+    collection.cards[0].variants[0].entries[0].condition = "Played"
+    box.store.save_collection(collection, "main.json")
+    box.filer.correct("a", box.session.item("a").revision, {"first_edition": True})
+    [entry] = [e for c in box.store.load_collection("main.json").cards for v in c.variants for e in v.entries]
+    assert (entry.condition, entry.first_edition) == ("Played", True)
+
+
+def test_a_full_disk_at_the_undo_list_does_not_deny_what_is_saved(box, monkeypatch):
+    opening = box.running_box()
+    box.desk.scan(tde("a"))
+
+    def full(*_):
+        raise OSError(28, "No space left on device")
+
+    monkeypatch.setattr(box.session, "note_operation", full)
+    _, operation = box.filer.correct("a", box.session.item("a").revision, {"first_edition": True})
+    assert operation and box.session.item("a").first_edition
+    assert box.filer.say({"a": box.session.item("a").revision}, None) and packs(box, opening) == {}
+    box.filer.say({"a": box.session.item("a").revision}, opening)
+    assert box.filer.take_out("a", box.session.item("a").revision) and copies(box) == 0

@@ -45,10 +45,10 @@ export const sessionQuery = queryOptions({
   queryFn: ({ signal }) => take(api.GET("/api/v1/scan/session", { params: { query: { device_id: DEVICE } }, signal })),
 });
 
-/** Everything that is not saved yet, in the order of scanning. */
+/** Everything that is not saved yet, in the order of scanning, and what was saved by itself because a product is being opened. */
 export const itemsQuery = queryOptions({
   queryKey: ["scan", "items"],
-  queryFn: async ({ signal }) => (await take(api.GET("/api/v1/scan/items", { params: { query: { limit: 5000 } }, signal }))).items,
+  queryFn: async ({ signal }) => (await take(api.GET("/api/v1/scan/items", { params: { query: { limit: 5000, filed: true } }, signal }))).items,
 });
 
 /**

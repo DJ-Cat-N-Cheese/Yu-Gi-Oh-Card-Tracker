@@ -14,13 +14,13 @@ from src.services.ledger.book import SPLIT_RULES, Lot, UnitProgress
 from src.services.ledger.model import ItemRef, Pull, Transaction, Valuation
 from src.services.ledger.money import BASE_CURRENCY, format_amount, portion
 from src.services.ledger.repair import RepairLine
-from src.services.ledger.results import COPIES, UNKNOWN, ResultLine
+from src.services.ledger.results import COPIES, UNKNOWN, PackValue, ResultLine
 from src.services.results_service import Acquired, ItemResults, Left, OpeningAmount, Overlap
 from src.services.sealed.events import OpeningEvent
 from src.services.sealed.items import named, only_number
 from src.services.sealed.matching import Suggestion
 from src.services.sealed.openings import AssignResult, OpeningView
-from src.services.sealed.products import FixedCard, SealedProduct, Stock
+from src.services.sealed.products import FixedCard, SealedProduct, Stock, revision_of
 
 
 def eur(minor: Optional[int]) -> Optional[str]:
@@ -286,13 +286,14 @@ class StockOut(BaseModel):
 
 class ProductOut(BaseModel):
     product: SealedProduct
+    revision: str  # send it back with a change, so that nobody else's is overwritten
     missing: List[str]  # contents that must be entered before a copy can be opened
     stock: StockOut
     price: Optional[PriceOut]
 
     @classmethod
     def of(cls, row: Stock) -> "ProductOut":
-        return cls(product=row.product, missing=row.product.missing_values(), price=PriceOut.of(row.price),
+        return cls(product=row.product, revision=revision_of(row.product), missing=row.product.missing_values(), price=PriceOut.of(row.price),
                    stock=StockOut(sealed=row.sealed, expected=row.expected, opening=row.opening, opened=row.opened, sold=row.sold,
                                   gone=row.gone, known_cost=eur(row.known_cost),
                                   unknown_cost_copies=row.unknown_cost_copies,
@@ -335,6 +336,23 @@ class PackOut(BaseModel):
 SplitRule = Literal["none", "value", "cards", "fullest_pack", "unknown"]
 
 
+class ClosedPacksOut(BaseModel):
+    """What the packs still closed are worth today, all together. ``amount`` null: nobody knows."""
+
+    amount: Optional[str]
+    currency: str = BASE_CURRENCY
+    price_date: Optional[str]
+    confidence: Literal["high", "medium", "low", "none"]
+    by_share: bool  # no price for a loose pack: a share of the price of the closed product
+
+    @classmethod
+    def of(cls, closed: Optional[PackValue]) -> Optional["ClosedPacksOut"]:
+        if closed is None:
+            return None
+        value = closed.value
+        return cls(amount=eur(value.amount), price_date=value.price_date, confidence=value.confidence, by_share=closed.by_share)
+
+
 class PacksOut(BaseModel):
     total: Optional[int]  # without the packs taken out
     taken_out: int  # unopened packs that are now loose packs in stock (or sold)
@@ -343,6 +361,7 @@ class PacksOut(BaseModel):
     current: Optional[int]  # where the next card goes; null: every pack is full
     cards_per_pack: Optional[int]
     started: List[PackOut]
+    closed_worth: Optional[ClosedPacksOut]  # null: none is closed, it is finished, or nobody knows how many
 
 
 class CardCountOut(BaseModel):
@@ -475,7 +494,7 @@ def opening_out(view: OpeningView, detail: bool = False) -> OpeningOut:
         finished_on=info.finished_on,
         packs=PacksOut(total=progress.units_total, taken_out=progress.units_taken, done=progress.units_done, unopened=progress.units_unopened,
                        current=progress.current_unit, cards_per_pack=progress.unit_size,
-                       started=[PackOut.of(u) for u in progress.units]),
+                       started=[PackOut.of(u) for u in progress.units], closed_worth=ClosedPacksOut.of(view.closed)),
         cards=CardCountOut(recorded=progress.recorded, expected=progress.expected, left=progress.cards_left,
                            not_recorded=result.unrecorded_cards, undecided=progress.undecided),
         fixed=None if info.fixed_total == 0 and not progress.fixed.count else PackOut.of(progress.fixed),

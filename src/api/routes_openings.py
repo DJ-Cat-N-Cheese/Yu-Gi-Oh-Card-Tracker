@@ -5,13 +5,14 @@ from __future__ import annotations
 from datetime import datetime
 from typing import Dict, List, Literal, Optional
 
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, ConfigDict, Field, field_validator
 
 from src.api.ledger_common import IdempotencyKey, answer, call, change_fields, ledger_router
 from src.api.ledger_views import (
     AssignOut, AssignResultOut, CardsChangeOut, ChangeOut, OpeningChangeOut, OpeningDetail, OpeningEventOut, OpeningList,
     OpeningOut, RemovedOut, ScanSavedOut, ScanTargetOut, SuggestionList, SuggestionOut, event_out, opening_out,
 )
+from src.api.models import Condition
 from src.api.routes_undo import guarded
 from src.core.actor_context import get_current_actor
 from src.core.persistence import CollectionFile
@@ -21,7 +22,7 @@ from src.services.scan_into_opening import Place, ScanSaved
 from src.services.sealed import events as live
 from src.services.sealed import openings
 from src.services.sealed.openings import Assignment, FinishOpening, OpeningChange, StartOpening
-from src.services.sealed.yugioh import CardInput
+from src.services.sealed.yugioh import CardInput, check_language
 
 router = ledger_router("openings")
 
@@ -315,20 +316,44 @@ async def update_prices(opening_id: str, data: PricesInput, key: Optional[str] =
                                      request_id=key))
 
 
+class NewCopiesInput(_Input):
+    """Where the copies go and what they are."""
+
+    collection: CollectionFile = Field(min_length=1, max_length=200, description="File name")
+    storage: Optional[str] = Field(None, max_length=200)
+    condition: Condition = "Near Mint"
+    language: Optional[str] = Field(None, description="A set code of another language is changed to this one. Default: the language of the "
+                                                      "opened product, else the one the set code names, else EN")
+    first_edition: bool = False
+
+    @field_validator("language")
+    @classmethod
+    def _language(cls, value: Optional[str]) -> Optional[str]:
+        return check_language(value)
+
+
 class ContentsInput(_Input):
     slots: Optional[Dict[str, int]] = Field(None, description="Copies per entry of `contents`; default: all that are left")
+    into: Optional[NewCopiesInput] = Field(None, description="Also add the copies to this collection, as one operation with one undo. "
+                                                             "Without it they are only recorded in the opening")
 
 
 @router.post("/openings/{opening_id}/contents", response_model=OpeningChangeOut)
 async def tick_contents(opening_id: str, data: ContentsInput, key: Optional[str] = IdempotencyKey) -> OpeningChangeOut:
-    """Tick cards off the list of fixed contents (structure decks, promos) without scanning them."""
+    """Tick cards off the list of fixed contents (structure decks, promos) without scanning them. Cards that were scanned
+    into this product already are not on the list any more, so nothing is added twice."""
+    if data.into is not None:
+        into = data.into
+        done = await guarded(scanning.opening_scanner.tick, opening_id, data.slots, Place(into.collection, into.storage),
+                             condition=into.condition, language=into.language, first_edition=into.first_edition, request_id=key)
+        return await _changed(Outcome(done.result, done.operation_id, done.replayed), opening_id)
     return await _changed(await call(openings.opening_service.tick_fixed, opening_id, data.slots, request_id=key))
 
 
 @router.post("/openings/{opening_id}/finish", response_model=OpeningChangeOut)
 async def finish_opening(opening_id: str, data: FinishOpening, key: Optional[str] = IdempotencyKey) -> OpeningChangeOut:
     """Settle the cost. 409 ``not_all_recorded`` says how many packs and cards are missing; then send
-    ``packs_left`` and ``accept_missing_cards``."""
+    ``packs`` (a number for each answer) or ``packs_left`` (one answer for all), and ``accept_missing_cards``."""
     return await _changed(await call(openings.opening_service.finish, opening_id, data, request_id=key))
 
 

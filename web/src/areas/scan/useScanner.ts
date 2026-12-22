@@ -123,11 +123,11 @@ export function useScanner(video: RefObject<HTMLVideoElement | null>, onOneMore:
   function tell(id: string, state: string): void {
     const before = told.get(id);
     told.set(id, state);
-    if (before === state || (before && before !== "reading") || !["ready", "needs_review", "reading"].includes(state)) return;
+    if (before === state || (before && before !== "reading") || !["ready", "saved", "needs_review", "reading"].includes(state)) return;
     setLatestId(id);
     if (state === "reading" || !looking) return;
-    light(state === "ready" ? "good" : "question");
-    signals.give(state === "ready" ? "recognised" : "question");
+    light(state !== "needs_review" ? "good" : "question");
+    signals.give(state !== "needs_review" ? "recognised" : "question");
   }
 
   // A card is news for a moment; one that is still being read, until it is read.

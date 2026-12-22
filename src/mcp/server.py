@@ -1057,7 +1057,8 @@ def build_server(api: OpenYuGiApi, *, output_dir: Optional[str] = None) -> MCPSe
         changes: Annotated[Dict[str, Any], Field(description="card (the right printing), or value (EUR on opening day), or market_value: true")],
         request_id: REQUEST_ID = None,
     ) -> Dict[str, Any]:
-        """Correct the printing or value of a recorded card. A copy the scan put into the collection is corrected with it."""
+        """Correct the printing or value of a recorded card. A copy the scan put into the collection is corrected with it.
+        In `card`, leave out condition, language and first_edition to keep them as the copy is now."""
         r = await call("PATCH", f"/openings/cards/{seg(pull_id)}", json=changes, request_id=request_id)
         return changed(r, f"Corrected card {pull_id}")
 
@@ -1084,7 +1085,7 @@ def build_server(api: OpenYuGiApi, *, output_dir: Optional[str] = None) -> MCPSe
         opening_id: str,
         request_id: NEW_ID,
         options: Annotated[Optional[Dict[str, Any]], Field(description=(
-            "The user's answers if the server says that something is not recorded: packs_left (keep_sealed, not_scanned, sold, given_away), "
+            "The user's answers if the server says that something is not recorded: packs ({kept, not_scanned, sold, given_away, lost}, together all closed packs), sold_for, "
             "accept_missing_cards, ... See info_describe_route('POST', '/openings/{opening_id}/finish')"))] = None,
     ) -> Dict[str, Any]:
         """Finish an opened product. Ask the user first if cards are missing or undecided."""

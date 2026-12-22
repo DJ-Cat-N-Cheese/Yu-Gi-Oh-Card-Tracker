@@ -98,7 +98,7 @@ def price_points(order: PurchaseOrder) -> List[Dict[str, Any]]:
     if not order.order_date:
         return []
     points = []
-    for item in order.items:
+    for line, item in enumerate(order.items, 1):
         if item.kind != "card" or not item.variant_id or item.unit_price <= 0:
             continue
         points.append({
@@ -107,7 +107,7 @@ def price_points(order: PurchaseOrder) -> List[Dict[str, Any]]:
             "currency": order.currency, "price_type": "purchase", "observed_at": order.order_date,
             "price": item.unit_price, "condition": item.condition, "language": item.language,
             "first_edition": item.first_edition,
-            "extra": {"order_id": order.id, "seller": order.seller, "quantity": item.quantity},
+            "extra": {"order_id": order.id, "seller": order.seller, "quantity": item.quantity, "line": f"item-{line}"},
         })
     return points
 

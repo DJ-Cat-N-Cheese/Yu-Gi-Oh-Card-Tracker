@@ -122,3 +122,16 @@
 /* A message at the bottom must not cover Save at the end of the page. */
 @media (max-width: 559px), (max-width: 699px) and (min-height: 500px) { .scan-session { padding-bottom: 84px; } }
 .scan-tests { display: flex; flex-wrap: wrap; align-items: center; gap: var(--s2); }
+
+/* The product that is being opened. */
+.scan-into { display: grid; grid-template-columns: auto minmax(0, 1fr); gap: var(--s3); align-items: start; padding: var(--s3); border-radius: var(--r2); background: var(--up); }
+.scan-into > div { display: grid; gap: 4px; min-width: 0; }
+.scan-into h2 { font-size: var(--t-body); overflow-wrap: anywhere; }
+.scan-into p { color: var(--soft); font-size: var(--t-small); }
+.scan-into > .scan-into-buttons { grid-column: 1 / -1; display: flex; flex-wrap: wrap; gap: var(--s2); }
+.scan-into--none { grid-template-columns: minmax(0, 1fr) auto; align-items: center; }
+.scan-into .pack-places { grid-column: 1 / -1; grid-template-columns: repeat(auto-fill, minmax(36px, 1fr)); gap: 6px; }
+.scan-into .pack-places li { max-width: 48px; }
+.scan-into-buttons b { margin-right: auto; align-self: center; font-size: var(--t-small); font-variant-numeric: tabular-nums; }
+.scan-from { display: inline-flex; align-items: center; gap: 4px; color: var(--soft); }
+.scan-from .icon { width: 14px; height: 14px; }

@@ -16,7 +16,8 @@ from src.services.ledger.book import LedgerError
 from src.services.ledger.journal import JournalError, JournalFault
 from src.services.ledger.repair import RepairRefused
 from src.services.ledger.service import ConflictError, LedgerService, NotFoundError, Outcome
-from src.services.sealed.openings import IncompleteOpening, MissingValues
+from src.services.sealed.openings import IncompleteOpening, MissingValues, StateChanged
+from src.services.sealed.products import ProductChanged, SealedProduct, revision_of
 from src.services.ygo_api import ygo_service
 
 logger = logging.getLogger(__name__)
@@ -27,21 +28,35 @@ IdempotencyKey = Header(None, alias="Idempotency-Key", max_length=200,
                         description="Send the same key again to repeat a request safely")
 
 
+def _sentence(text: str) -> str:
+    first = text.split(" ", 1)[0]
+    return text if "." in first.rstrip(".") or "_" in first else text[:1].upper() + text[1:]  # not a file or field name
+
+
 def _error(status: int, code: str, message: str, **more: Any) -> HTTPException:
-    return HTTPException(status_code=status, detail={"code": code, "message": message, **more})
+    return HTTPException(status_code=status, detail={"code": code, "message": _sentence(message), **more})
 
 
 def nothing_saved(status: int, code: str, message: str, **more: Any) -> HTTPException:
     """An error of the server before anything was changed. A page then says "not saved" instead of "not known yet"."""
-    return HTTPException(status_code=status, detail={"code": code, "message": message, **more}, headers=NOTHING_SAVED)
+    return HTTPException(status_code=status, detail={"code": code, "message": _sentence(message), **more}, headers=NOTHING_SAVED)
 
 
 REFUSALS = (NotFoundError, ConflictError, LedgerError, IncompleteOpening, MissingValues, JournalError, RepairRefused, ValueError, ArithmeticError)
 
 
+def _state(product: SealedProduct) -> dict:
+    return {"product": product.model_dump(mode="json"), "revision": revision_of(product)}
+
+
 def refusal(exc: Exception) -> HTTPException:
+    """The answer for people and programs: a sentence, and a code that says what kind of refusal it is."""
     if isinstance(exc, NotFoundError):
         return _error(404, "not_found", str(exc))
+    if isinstance(exc, ProductChanged):
+        return _error(409, "revision_changed", str(exc), existing_id=exc.existing_id, current={**_state(exc.now), "seen": exc.seen and _state(exc.seen)})
+    if isinstance(exc, StateChanged):
+        return _error(409, "state_changed", str(exc), existing_id=exc.existing_id)
     if isinstance(exc, ConflictError):
         return _error(409, "conflict", str(exc), existing_id=exc.existing_id, **({"current": {"existing_id": exc.existing_id}} if exc.existing_id else {}))
     if isinstance(exc, LedgerError):

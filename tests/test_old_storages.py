@@ -116,3 +116,14 @@ def test_a_price_for_a_converted_storage_can_follow_later_in_euro(world, old, ap
     service = ResultsService(world.ledger, world.store)
     service.record_opening_amount("90.00", "2026-12-22")
     assert sum(lot.cost or 0 for lot in world.ledger.lots()) == 9000
+
+
+def test_a_storage_is_kept_as_one_and_undo_brings_the_question_back(world, old, api):  # noqa: F811
+    kept = ok(api("POST", "/sealed/old-storages/keep", {"collection": "main.json", "storage": "Opened tin"}, key="k"))
+    assert old() == [*BEFORE[:2], ("Opened tin", "Box"), BEFORE[3]] and not world.products.stock()
+    assert ok(api("POST", "/sealed/old-storages/keep", {"collection": "main.json", "storage": "Opened tin"}, key="k"))["replayed"]
+    assert [s["storage"] for s in ok(api("GET", "/sealed/old-storages", scope="read"))["storages"]] == [DISPLAY.name]
+    assert api("POST", "/sealed/old-storages/keep", {"collection": "main.json", "storage": "Opened tin"}).status_code == 409
+    assert api("POST", "/sealed/old-storages/keep", {"collection": "main.json", "storage": "Nothing"}).status_code == 404
+    ok(api("POST", "/undo", {"operation_id": kept["operation_id"]}))
+    assert old() == BEFORE

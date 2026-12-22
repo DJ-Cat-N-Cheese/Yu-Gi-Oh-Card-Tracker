@@ -19,7 +19,7 @@ from src.core.persistence import PersistenceManager, persistence
 from src.services import operations
 from src.services.ledger.book import Book, Lot, median_low
 from src.services.ledger.model import ESTIMATE, ItemRef, Pull, Transaction, Valuation
-from src.services.ledger.money import BASE_CURRENCY, format_amount, parse_amount, portion, split
+from src.services.ledger.money import BASE_CURRENCY, format_amount, parse_amount, split
 from src.services.ledger.results import (
     Chosen, Extras, Fact, GroupBy, Holding, Key, Month, PackValue, Held, ResultLine, cards_held, collect, extra_shares, group, held_in, identity, part_of, timeline,
 )
@@ -30,7 +30,7 @@ from src.services.purchase_orders import KIND as ORDER, OrderRecord
 from src.services.sealed import prices
 from src.services.sealed.items import shown_label
 from src.services.sealed.openings import OpeningService
-from src.services.sealed.products import SealedProduct
+from src.services.sealed.products import SealedProduct, closed_quote
 from src.services.sealed.yugioh import GAME, CardInput, set_prefix
 
 from src.services.stack_history import Departures, moment_of
@@ -94,21 +94,14 @@ class State:
     def quote(self, item: ItemRef) -> Valuation:
         found = self._quotes.get(identity(item))
         if found is None:
-            found = self._quotes[identity(item)] = prices.price_adapter.quote(item, self.day)
+            found = self._quotes[identity(item)] = closed_quote(self.products, item, self.day)
             if found.rule:
                 self.rules.add(found.rule)
         return found
 
     def pack_value(self, tx: Transaction, left: int) -> PackValue:
         """What the packs still closed would bring: loose packs if they have a price, else a share of the closed product."""
-        for pack in OpeningService.known_packs(self.products, tx):
-            each = self.quote(pack.item(tx.open.plan.get("language")))
-            if each.amount is not None:
-                return PackValue(_times(each, lambda cents: cents * left), False)
-        whole, total = self.quote(tx.lines[0].item), tx.open.units_total
-        if whole.amount is None or not total:
-            return PackValue(Valuation(as_of=self.day), False)
-        return PackValue(_times(whole, lambda cents: portion(cents, total, 0, left)), True)
+        return OpeningService.pack_value(self.products, tx, left, self.day, lambda item: prices.price_adapter.quote(item, self.day))
 
     def set_of(self, item: ItemRef) -> Tuple[str, str]:
         if item.kind == "card":
@@ -122,11 +115,6 @@ class State:
 
     def facts(self) -> List[Fact]:
         return collect(self.transactions, self.book, quote=self.quote, pack_value=self.pack_value, holdings=self.holdings, held=self.held)
-
-
-def _times(value: Valuation, change: Callable[[int], int]) -> Valuation:
-    return value.model_copy(update={name: None if getattr(value, name) is None else change(getattr(value, name))
-                                    for name in ("amount", "low", "high")})
 
 
 @dataclass
@@ -305,7 +293,9 @@ class ResultsService:
             if row["undone"] or row["undoes"] or row["state"] != "done" or not row["collection"]:
                 continue
             result = row["result"]
-            if result.get("source_ref"):
+            if result.get("copies"):  # ticked off together
+                scans.update(dict.fromkeys(result["copies"], today(row)))
+            elif result.get("source_ref"):
                 scans[result["source_ref"]] = today(row) if result.get("copy") and not result["copy"].get("gone") else None
             elif result.get("transaction_id"):
                 imports[result["transaction_id"]] = today(row)

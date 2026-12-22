@@ -238,7 +238,7 @@ function undoOnce(client: QueryClient, changes: readonly string[], text?: string
       stopSaying();
       free();
       running = false;
-      void refresh(client, changes.some(isOfCatalog) ? ["collections", "decks", "updates", "app"] : ["collections", "decks"]);
+      void refresh(client, changes.some(isOfCatalog) ? ["collections", "decks", "updates", "app"] : ["collections", "decks", "sealed"]);
     }
   };
   const undoOne = async (id: string): Promise<boolean> => {

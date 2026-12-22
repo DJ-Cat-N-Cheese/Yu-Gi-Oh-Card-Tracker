@@ -2,6 +2,7 @@
 
 import random
 import threading
+import time
 
 import pytest
 
@@ -13,7 +14,8 @@ from src.services.ledger.service import ConflictError, NotFoundError, Transactio
 from src.services.results_service import ResultsService
 from src.services.sales import ApplyTo, SaleService, StackChoice
 from src.services.scan_into_opening import OpeningScanner, Place
-from src.services.sealed.openings import Assignment, FinishOpening, IncompleteOpening
+from src.services.sealed.openings import Assignment, FinishOpening, IncompleteOpening, StateChanged
+from src.services.sealed.products import FixedCard, ProductInput
 from tests.ledger_helpers import card as any_card, check_results, correct_catalog, tx, world  # noqa: F401
 from tests.test_ledger_api import api, dump, ok  # noqa: F401
 
@@ -656,3 +658,150 @@ def test_a_card_that_two_devices_send_is_saved_once(world, scan):  # noqa: F811
             saved.append(scan(card(1), "same", storage="Box A"))
     assert saved[0].operation_id == saved[1].operation_id and saved[1].replayed
     assert owned(world) == {("TDE-EN001", "Box A"): 1}
+
+
+# ------------------------------------------------------------------------------ cards that are ticked off
+
+INTO = {"condition": "Good", "language": "EN", "first_edition": True}
+
+
+def deck(world, language=None):  # noqa: F811
+    """1 x card 1 and 3 x card 2 lie in every copy."""
+    fixed = [FixedCard(item=any_card(1, "TSD").item(), quantity=1), FixedCard(item=any_card(2, "TSD").item(), quantity=3)]
+    product = world.products.create(ProductInput(name="Test Deck", type="structure_deck", set_codes=["TSD"], fixed_cards=fixed)).result["id"]
+    world.stock(product, 1, "10.00", language=language or "EN")
+    return world.start(product)
+
+
+def test_ticked_cards_go_into_the_collection_as_one_operation(world, scan):  # noqa: F811
+    opening = deck(world)
+    done = world.scanner.tick(opening, None, Place("main.json", "Box A"), **INTO, request_id="k")
+    assert owned(world) == {("TSD-EN001", "Box A"): 1, ("TSD-EN002", "Box A"): 3} and len(world.view(opening).pulls) == 4
+    assert world.view(opening).result.progress.complete
+    again = world.scanner.tick(opening, None, Place("main.json", "Box A"), **INTO, request_id="k")  # the answer got lost
+    assert again.replayed and sum(owned(world).values()) == 4
+    with pytest.raises(StateChanged, match="recorded already"):
+        world.scanner.tick(opening, None, Place("main.json"), **INTO)
+    [entry] = [e for card_ in world.store.load_collection("main.json").cards if card_.card_id == 1001 for v in card_.variants for e in v.entries]
+    assert (entry.condition, entry.language, entry.first_edition) == ("Good", "EN", True)
+    world.operations.undo(done.operation_id)
+    assert not owned(world) and not world.view(opening).pulls
+    check_results(world, ResultsService(world.ledger, world.store))
+
+
+def test_a_card_that_was_scanned_is_not_ticked_off_again(world, scan):  # noqa: F811
+    opening = deck(world)
+    scan(card(2, "TSD"), "s", opening_id=opening, pack=0)
+    world.scanner.tick(opening, None, Place("main.json"), **INTO)
+    assert owned(world) == {("TSD-EN001", None): 1, ("TSD-EN002", None): 3}
+
+
+def test_a_ticked_card_is_corrected_and_removed_like_a_scanned_one(world, scan):  # noqa: F811
+    opening = deck(world)
+    world.scanner.tick(opening, {"1": 2}, Place("main.json"), **INTO)
+    first, second = (p.source_ref for p in world.view(opening).pulls)
+    world.scanner.correct(first, any_card(3, "TSD"))
+    assert owned(world) == {("TSD-EN002", None): 1, ("TSD-EN003", None): 1}
+    changed = next(p for p in world.view(opening).pulls if p.source_ref == first)
+    assert changed.item.facets == {"condition": "Good", "edition": "1st", "language": "EN"}  # nobody said anything else
+    gone = world.scanner.take_out(second)
+    assert owned(world) == {("TSD-EN003", None): 1} and len(world.view(opening).pulls) == 1
+    world.operations.undo(gone[1])
+    assert sum(owned(world).values()) == 2
+
+
+def test_another_language_changes_the_set_code(world, scan):  # noqa: F811
+    opening = deck(world)
+    world.scanner.tick(opening, {"0": 1}, Place("main.json"), condition="Mint", language="DE", first_edition=False)
+    assert owned(world) == {("TSD-DE001", None): 1}
+
+
+def test_the_api_ticks_into_a_collection_or_only_in_the_books(world, scan, api):  # noqa: F811
+    opening = deck(world)
+    ok(api("POST", f"/openings/{opening}/contents", {"slots": {"0": 1}}))
+    assert not owned(world)
+    done = ok(api("POST", f"/openings/{opening}/contents", {"into": {"collection": "main.json", "language": "en"}}, key="k"))
+    assert owned(world) == {("TSD-EN002", None): 3} and done["opening"]["cards"]["recorded"] == 4
+    assert api("POST", f"/openings/{opening}/contents", {"into": {"collection": "main.json"}}).json()["code"] == "state_changed"
+    ok(api("POST", "/undo", {"operation_id": done["operation_id"]}))
+    assert not owned(world) and len(world.view(opening).pulls) == 1
+
+
+def test_the_language_of_the_opened_product_counts_if_none_is_said(world, scan):  # noqa: F811
+    opening = deck(world, "DE")
+    world.scanner.tick(opening, {"0": 1}, Place("main.json"), condition="Mint", language=None, first_edition=False)
+    assert owned(world) == {("TSD-DE001", None): 1}
+
+
+def test_asian_english_stays_the_printing_it_is(world, scan):  # noqa: F811
+    product = world.products.create(ProductInput(name="Test Deck", type="structure_deck", set_codes=["TSD"], fixed_cards=[
+        FixedCard(item=any_card(1, "TSD", "AE").item(), quantity=1)])).result["id"]
+    world.stock(product, 1, "10.00")
+    opening = world.start(product)
+    world.scanner.tick(opening, None, Place("main.json"), **INTO)
+    assert owned(world) == {("TSD-AE001", None): 1}
+
+
+def test_ticked_cards_are_undone_with_what_was_done_to_them_first(world, scan):  # noqa: F811
+    opening = deck(world)
+    done = world.scanner.tick(opening, None, Place("main.json"), **INTO)
+    gone = world.scanner.take_out(world.view(opening).pulls[0].source_ref)
+    with pytest.raises(ConflictError):
+        world.operations.undo(done.operation_id)
+    assert sum(owned(world).values()) == len(world.view(opening).pulls) == 3
+    world.operations.undo(gone[1])
+    world.operations.undo(done.operation_id)
+    assert not owned(world) and not world.view(opening).pulls
+
+
+def test_a_storage_that_is_not_there_changes_nothing(world, scan):  # noqa: F811
+    opening = deck(world)
+    with pytest.raises(ConflictError, match="no storage"):
+        world.scanner.tick(opening, None, Place("main.json", "Nowhere"), **INTO)
+    assert not owned(world) and not world.view(opening).pulls
+
+
+def test_two_devices_tick_the_same_cards_once(world, scan):  # noqa: F811
+    opening, results = deck(world), []
+
+    def press():
+        try:
+            results.append(world.scanner.tick(opening, None, Place("main.json"), **INTO))
+        except StateChanged as refused:
+            results.append(refused)
+
+    threads = [threading.Thread(target=press) for _ in range(4)]
+    [t.start() for t in threads], [t.join() for t in threads]
+    assert sum(isinstance(one, StateChanged) for one in results) == 3 and sum(owned(world).values()) == 4
+
+
+def test_a_full_disk_at_the_note_of_the_chosen_product_refuses_nothing(world, scan, monkeypatch):  # noqa: F811
+    """It is only written if the last card is more than 5 minutes ago."""
+    opening, target, tried = world.running_box(), world.openings.target, []
+    world.openings.scan_into(opening)
+
+    def full(chosen):
+        tried.append(chosen)
+        raise OSError(28, "No space left on device")
+
+    monkeypatch.setattr(target, "set", full)
+    monkeypatch.setattr(target, "_read", lambda: {"opening_id": opening, "used_at": time.time() - 301})
+    assert scan(card(1), "a").operation_id and owned(world) == {("TDE-EN001", None): 1}
+    outcome, [row] = world.openings.assign([Assignment(card=card(2), source_ref="b", opening_id=opening)])
+    assert outcome.operation_id and row.status == "assigned"
+    assert world.openings.hold("c")[0].operation_id
+    assert tried == [opening] * 3
+    with pytest.raises(OSError):  # a choice of the owner that is not saved is said
+        world.openings.scan_into(opening)
+
+
+def test_a_correction_keeps_what_the_copy_is_now(world, scan):  # noqa: F811
+    opening = world.running_box()
+    scan(card(1), "a")
+    collection = world.store.load_collection("main.json")
+    collection.cards[0].variants[0].entries[0].condition = "Played"  # changed on the page of the card
+    world.store.save_collection(collection, "main.json")
+    world.scanner.correct("a", any_card(2))
+    [entry] = [e for c in world.store.load_collection("main.json").cards for v in c.variants for e in v.entries]
+    assert (entry.condition, entry.first_edition) == ("Played", False)
+    assert world.view(opening).pulls[0].item.facets["condition"] == "Played"

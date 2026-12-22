@@ -102,9 +102,13 @@ async def get_product(product_id: str) -> ProductOut:
 
 
 @router.put("/sealed/products/{product_id}", response_model=ProductChange)
-async def update_product(product_id: str, data: ProductInput, key: Optional[str] = IdempotencyKey) -> ProductChange:
+async def update_product(
+    product_id: str, data: ProductInput, revision: Optional[str] = Query(None, max_length=64, description=(
+        "The revision you looked at; 409 `revision_changed` if the product changed since, with the product as it is now in `current` and as you saw it in `current.seen`")),
+    key: Optional[str] = IdempotencyKey,
+) -> ProductChange:
     """Replace a product's details. Openings keep the contents they were started with."""
-    outcome = await call(products.product_service.update, product_id, data, request_id=key)
+    outcome = await call(products.product_service.update, product_id, data, revision=revision, request_id=key)
     return ProductChange(**change_fields(outcome), product=await _answer(outcome, product_id))
 
 
@@ -155,6 +159,12 @@ async def convert_old_storage(data: old_storages.Conversion, key: Optional[str] 
     outcome = await guarded(old_storages.convert, data, request_id=key)
     return StockChange(**change_fields(outcome), transaction_id=outcome.result["transaction_id"],
                        product=await _answer(outcome, outcome.result["product_id"]))
+
+
+@router.post("/sealed/old-storages/keep", response_model=ChangeOut)
+async def keep_old_storage(data: old_storages.Kept, key: Optional[str] = IdempotencyKey) -> ChangeOut:
+    """It is no sealed product: the storage becomes a box and is not listed any more. One undo."""
+    return ChangeOut(**change_fields(await guarded(old_storages.keep, data, request_id=key)))
 
 
 @router.post("/sealed/products/{product_id}/stock", response_model=StockChange, status_code=201)

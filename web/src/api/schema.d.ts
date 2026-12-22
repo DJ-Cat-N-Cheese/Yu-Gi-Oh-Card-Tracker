@@ -3327,7 +3327,8 @@ export interface paths {
         put?: never;
         /**
          * Tick Contents
-         * @description Tick cards off the list of fixed contents (structure decks, promos) without scanning them.
+         * @description Tick cards off the list of fixed contents (structure decks, promos) without scanning them. Cards that were scanned
+         *     into this product already are not on the list any more, so nothing is added twice.
          */
         post: operations["tick_contents_api_v1_openings__opening_id__contents_post"];
         delete?: never;
@@ -3348,7 +3349,7 @@ export interface paths {
         /**
          * Finish Opening
          * @description Settle the cost. 409 ``not_all_recorded`` says how many packs and cards are missing; then send
-         *     ``packs_left`` and ``accept_missing_cards``.
+         *     ``packs`` (a number for each answer) or ``packs_left`` (one answer for all), and ``accept_missing_cards``.
          */
         post: operations["finish_opening_api_v1_openings__opening_id__finish_post"];
         delete?: never;
@@ -5082,6 +5083,26 @@ export interface paths {
          * @description Turn one such storage into sealed stock: product, copies and storage in one operation with one undo.
          */
         post: operations["convert_old_storage_api_v1_sealed_old_storages_convert_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/sealed/old-storages/keep": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Keep Old Storage
+         * @description It is no sealed product: the storage becomes a box and is not listed any more. One undo.
+         */
+        post: operations["keep_old_storage_api_v1_sealed_old_storages_keep_post"];
         delete?: never;
         options?: never;
         head?: never;
@@ -8674,6 +8695,61 @@ export interface components {
             dry_run: true;
         };
         /**
+         * ClosedPacks
+         * @description What became of the packs that were not recorded: a number for each answer. Together they are all of them.
+         */
+        ClosedPacks: {
+            /**
+             * Kept
+             * @description Still closed: they become loose packs in stock
+             * @default 0
+             */
+            kept: number;
+            /**
+             * Not Scanned
+             * @description Opened, but nobody recorded their cards
+             * @default 0
+             */
+            not_scanned: number;
+            /**
+             * Sold
+             * @default 0
+             */
+            sold: number;
+            /**
+             * Given Away
+             * @default 0
+             */
+            given_away: number;
+            /**
+             * Lost
+             * @default 0
+             */
+            lost: number;
+        };
+        /**
+         * ClosedPacksOut
+         * @description What the packs still closed are worth today, all together. ``amount`` null: nobody knows.
+         */
+        ClosedPacksOut: {
+            /** Amount */
+            amount: string | null;
+            /**
+             * Currency
+             * @default EUR
+             */
+            currency: string;
+            /** Price Date */
+            price_date: string | null;
+            /**
+             * Confidence
+             * @enum {string}
+             */
+            confidence: "high" | "medium" | "low" | "none";
+            /** By Share */
+            by_share: boolean;
+        };
+        /**
          * ClosedProduct
          * @description Still marked as sealed, but cards of this list could come out of it. Ask once whether it was opened.
          */
@@ -9210,6 +9286,8 @@ export interface components {
             slots?: {
                 [key: string]: number;
             } | null;
+            /** @description Also add the copies to this collection, as one operation with one undo. Without it they are only recorded in the opening */
+            into?: components["schemas"]["NewCopiesInput"] | null;
         };
         /**
          * Conversion
@@ -11592,12 +11670,14 @@ export interface components {
         FinishOpening: {
             /**
              * Packs Left
-             * @description What became of packs that were not recorded; needed if there are any
+             * @description What became of packs that were not recorded; needed if there are any. One answer for all of them
              */
             packs_left?: ("keep_sealed" | "not_scanned" | "sold" | "given_away") | null;
+            /** @description Instead of `packs_left`: how many were kept, sold, ... */
+            packs?: components["schemas"]["ClosedPacks"] | null;
             /**
              * Sold For
-             * @description For 'sold': EUR for all of them together, after fees
+             * @description For sold packs: EUR for all of them together, after fees
              */
             sold_for?: string | number | null;
             /**
@@ -12607,6 +12687,13 @@ export interface components {
             started_at?: string | null;
             /** Ended At */
             ended_at?: string | null;
+        };
+        /** Kept */
+        Kept: {
+            /** Collection */
+            collection: string;
+            /** Storage */
+            storage: string;
         };
         /** KeptCard */
         KeptCard: {
@@ -13949,6 +14036,35 @@ export interface components {
             /** Picture Id */
             picture_id: number;
         };
+        /**
+         * NewCopiesInput
+         * @description Where the copies go and what they are.
+         */
+        NewCopiesInput: {
+            /**
+             * Collection
+             * @description File name
+             */
+            collection: string;
+            /** Storage */
+            storage?: string | null;
+            /**
+             * Condition
+             * @default Near Mint
+             * @enum {string}
+             */
+            condition: "Mint" | "Near Mint" | "Excellent" | "Good" | "Light Played" | "Played" | "Poor" | "Damaged";
+            /**
+             * Language
+             * @description A set code of another language is changed to this one. Default: the language of the opened product, else the one the set code names, else EN
+             */
+            language?: string | null;
+            /**
+             * First Edition
+             * @default false
+             */
+            first_edition: boolean;
+        };
         /** NewHand */
         NewHand: {
             /**
@@ -14928,6 +15044,7 @@ export interface components {
             cards_per_pack: number | null;
             /** Started */
             started: components["schemas"]["PackOut"][];
+            closed_worth: components["schemas"]["ClosedPacksOut"] | null;
         };
         /** PagesOfRun */
         PagesOfRun: {
@@ -15730,6 +15847,11 @@ export interface components {
              * @default
              */
             note: string;
+            /**
+             * Stored In
+             * @description Where the copies are, in the owner's words. In a change, null keeps what was said
+             */
+            stored_in?: string | null;
         };
         /** ProductLink */
         ProductLink: {
@@ -15781,6 +15903,8 @@ export interface components {
         /** ProductOut */
         ProductOut: {
             product: components["schemas"]["SealedProduct"];
+            /** Revision */
+            revision: string;
             /** Missing */
             missing: string[];
             stock: components["schemas"]["StockOut"];
@@ -15824,6 +15948,11 @@ export interface components {
             } | null;
             /** Note */
             note?: string | null;
+            /**
+             * Stored In
+             * @description Where the copies are, in the owner's words. In a change, null keeps what was said
+             */
+            stored_in?: string | null;
         };
         /** ProductSaid */
         ProductSaid: {
@@ -19171,6 +19300,11 @@ export interface components {
              * @default
              */
             note: string;
+            /**
+             * Stored In
+             * @description Where the copies are, in the owner's words. In a change, null keeps what was said
+             */
+            stored_in?: string | null;
             /** Id */
             id: string;
             /** Origin */
@@ -34484,6 +34618,8 @@ export interface operations {
     update_product_api_v1_sealed_products__product_id__put: {
         parameters: {
             query?: {
+                /** @description The revision you looked at; 409 `revision_changed` if the product changed since, with the product as it is now in `current` and as you saw it in `current.seen` */
+                revision?: string | null;
                 /** @description If the ledger is damaged: answer with what comes before the damaged line. The header X-Ledger-Incomplete then names that line; figures are incomplete. */
                 allow_incomplete?: boolean;
             };
@@ -34694,6 +34830,54 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["StockChange"];
+                };
+            };
+            /** @description The request was refused */
+            "4XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description The server failed */
+            "5XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
+    keep_old_storage_api_v1_sealed_old_storages_keep_post: {
+        parameters: {
+            query?: {
+                /** @description If the ledger is damaged: answer with what comes before the damaged line. The header X-Ledger-Incomplete then names that line; figures are incomplete. */
+                allow_incomplete?: boolean;
+            };
+            header?: {
+                /** @description Send the same key again to repeat a request safely */
+                "Idempotency-Key"?: string | null;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["Kept"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ChangeOut"];
                 };
             };
             /** @description The request was refused */

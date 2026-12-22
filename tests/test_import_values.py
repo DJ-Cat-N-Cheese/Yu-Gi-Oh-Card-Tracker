@@ -360,6 +360,12 @@ def test_a_table_replaces_only_what_it_knows(imports):
     assert (there(imports)[0].quantity, there(imports)[0].purchase_price, there(imports)[0].priced_quantity) == (3, 2.0, 2)
 
 
+def test_a_price_that_only_one_of_two_rows_has_is_not_called_unsaid(imports):
+    with_entries(imports, dict(quantity=3, storage_location="Box", purchase_price=5.1))
+    view = read(imports, HEAD + "Test Dragon,TDE-EN001,2,1st,Box,3.00\nTest Dragon,TDE-EN001,1,1st,Box,\n", mode="replace")
+    assert {row.reason for row in view.plan.rows} == {"Not every row has a price, so the old one is kept. 2 rows together."}
+
+
 def test_an_empty_field_of_a_table_keeps_what_is_there_and_says_so(imports):
     with_entries(imports, dict(quantity=3, storage_location="Box", purchase_price=2.0, purchase_date="2024-01-01"))
     view = read(imports, HEAD + "Test Dragon,TDE-EN001,3,1st,Box,\n", mode="replace")
