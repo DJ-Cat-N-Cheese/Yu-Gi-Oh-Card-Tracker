@@ -158,7 +158,7 @@ export function Component() {
       {!nothingAtAll && (
         <div className="review-bar">
           <Chips label="Questions">
-            <Chip on={!isFiltered && question.state === "pending"} onChange={() => { showAll(); put({ show: undefined, from: undefined, skipped: undefined }); }}>{`All ${question.state === "pending" && !question.text ? total : pending}`}</Chip>
+            <Chip on={!isFiltered && !inGroups && question.state === "pending"} onChange={() => { showAll(); put({ show: undefined, from: undefined, skipped: undefined, groups: undefined }); }}>{`All ${question.state === "pending" && !question.text ? total : pending}`}</Chip>
             {(Object.keys(KINDS) as Asked[]).filter((kind) => kinds[kind] || question.reason === kind).map((kind) => (
               <Chip key={kind} on={question.reason === kind} onChange={(on) => put({ show: on ? kind : undefined })}>{`${KINDS[kind]} ${kinds[kind] ?? 0}`}</Chip>
             ))}

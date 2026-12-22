@@ -130,6 +130,7 @@ class ScanItem(BaseModel):
     evidence: Tuple[str, ...] = ()
     likely: Tuple[LikelyPrinting, ...] = ()  # best first; only an order, nothing of it is chosen
     proposal: Optional[Proposal] = None
+    other_languages: Tuple[str, ...] = ()  # than English, that the picture may show
     copy_of: Optional[str] = None
     is_copy: bool = False  # a person said: not the card before once more, but one more copy
     asked: bool = False  # it was on the Review page
@@ -249,6 +250,8 @@ class UndoEntry(BaseModel):
     same: Optional[Tuple[SameForAll, SameForAll]] = None
     device: Optional[str] = None  # which page did it
     operation_id: Optional[str] = None  # a save: undone in the collection, and this step goes with it
+    saved_from: Dict[str, ScanItem] = Field(default_factory=dict)  # a card that was filed by itself, as it was before
+    about: List[str] = Field(default_factory=list)  # saved cards that ``operation_id`` changed later
 
 
 class NewPrinting(BaseModel):
@@ -428,7 +431,8 @@ def fields_of(card: CardSeen, same: Optional[SameForAll] = None, one_artwork: bo
         variant_id=card.variant_id, language=card.language.value, first_edition=card.first_edition.value, read_code=card.read_code,
         copy_of=card.repeats, codes=tuple(code for code in card.set_code.options if code), rarities=tuple(r for r in card.rarity.options if r),
         evidence=card.evidence, note="", likely=_likely_of(card), proposal=None, looks_first=card.first_edition.value is None and True in card.first_edition.options,
-        looks_other=card.first_edition.value is None and card.first_edition.options == (False,))
+        looks_other=card.first_edition.value is None and card.first_edition.options == (False,),
+        other_languages=tuple(option for option in dict.fromkeys((*card.language.options, card.language.value)) if option not in (None, "EN")))
     said, against = set(), []
     for part, name in (("edition", "first_edition"), ("language", "language")):
         wanted = getattr(same, name, None)
@@ -524,13 +528,25 @@ class _Draft:
     def follow_scanner(self, item: ScanItem, **fields: Any) -> ScanItem:
         """The scanner knows more about a card. What people did to it before (its condition, its place) can still be
         undone, and then what the scanner found out stays."""
-        changed = self.change(item, **fields)
+        changed = self.follow(item, **fields)
         for place, entry in enumerate(self.state.undo):
             before = entry.before.get(item.id)
             # What was read since then was filled up with what was said for all. If that is undone, the old question is back.
-            if before is not None and not (entry.same and entry.same[0] != entry.same[1]):
-                entry = entry.model_copy(update={"before": {**entry.before, item.id: before.model_copy(update=fields)}})
-            self.state.undo[place] = _expects(entry, item.id, item.revision, changed.revision)
+            if before is None or entry.same and entry.same[0] != entry.same[1]:
+                continue
+            found = fields
+            if item.is_copy and not before.is_copy:
+                # The scanner answers to "one more copy". Without that word it is not known whether the card counts at all.
+                found = {name: value for name, value in fields.items() if name not in ("state", "question", "copy_of")}
+                if before.state == "reading" and changed.state != "reading":
+                    found["state"] = "needs_review"
+            self.state.undo[place] = entry.model_copy(update={"before": {**entry.before, item.id: before.model_copy(update=found)}})
+        return changed
+
+    def follow(self, item: ScanItem, **fields: Any) -> ScanItem:
+        """A change that nobody made. The last thing a person did to the card can still be undone, and brings back what was before."""
+        changed = self.change(item, **fields)
+        self.state.undo = [_expects(entry, item.id, item.revision, changed.revision) for entry in self.state.undo]
         return changed
 
     def bring_back(self, before: ScanItem) -> None:
@@ -653,6 +669,7 @@ class ScanSession:
         self.file_cards: Callable[[], bool] = lambda: False
         self.to_be_filed: Callable[[], Set[str]] = set  # ready cards whose product is not decided yet
         self.is_undone: Callable[[str], bool] = lambda _operation_id: False
+        self.take_back: Callable[[Sequence[ScanItem], str], None] = lambda _items, _step: None  # filed cards, out of the collection
         # Hears once what became of a picture: its id, the card, and why it was of no use.
         self.was_read: Callable[[str, Optional[CardSeen], Optional[str]], None] = lambda _capture, _card, _failure: None
 
@@ -1492,10 +1509,25 @@ class ScanSession:
             return self._mine.step_id
         return next((e.id for e in reversed(self.state.undo) if item_id is None or item_id in e.after), None)
 
-    def _why_not(self, entry: UndoEntry) -> str:
+    def _filing(self, state: SessionState, item: ScanItem) -> Optional[UndoEntry]:
+        """The step that put this card to its product, if nothing was done to it in the collection since."""
+        for entry in reversed(state.undo):
+            if item.id in entry.about and not self.is_undone(entry.operation_id or ""):
+                return None
+            if item.id in entry.saved_from and entry.operation_id == item.operation_id:
+                return entry
+        return None
+
+    def _why_not(self, entry: UndoEntry, state: Optional[SessionState] = None) -> str:
+        state = state or self.state
         for item_id, revision in entry.after.items():
-            item = self.state.items.get(item_id)
-            cleared = item is None and not any(i == item_id and r is None for e in self.state.undo for i, r in e.after.items())
+            item = state.items.get(item_id)
+            cleared = item is None and not any(i == item_id and r is None for e in state.undo for i, r in e.after.items())
+            if item is not None and item.state == "saved" and item.filed:  # it went there by itself, and comes back the same way
+                filing = self._filing(state, item)
+                if filing is None:
+                    return "The card was changed in the collection since. Undo that first."
+                item = filing.saved_from[item_id]
             if cleared or (item is not None and item.state == "saved"):
                 return "The card was saved to the collection. Undo the saving first."
             if (item.revision if item else None) != revision:
@@ -1503,37 +1535,74 @@ class ScanSession:
         return ""
 
     def undo(self, entry_id: Optional[str] = None, scope: Optional[Scope] = None) -> Dict[str, Any]:
-        """Take back one change, whichever page made it; without an id the latest one of ``scope``."""
+        """Take back one change, whichever page made it; without an id the latest one of ``scope``. Cards that went to an
+        opened product by themselves meanwhile are taken out of the collection with it."""
         with self.lock:
-            entry = next((e for e in reversed(self.state.undo) if (e.id == entry_id if entry_id else scope in (None, e.scope))), None)
-            if entry is None:
-                raise SessionError("nothing_to_undo", "There is nothing to undo.", status=404)
-            if entry.operation_id:
-                raise SessionError("is_a_save", "The latest step is a save. Undo it with its operation_id.", current={"operation_id": entry.operation_id})
-            why = self._why_not(entry)
-            if why:
-                raise SessionError("cannot_undo", why)
-            with self.change(f"Undid: {entry.summary}") as draft:
-                draft.state.undo = [e for e in draft.state.undo if e.id != entry.id]
-                for item_id, before in entry.before.items():
-                    now = draft.state.items.get(item_id)
-                    if before is not None:
-                        draft.bring_back(before)
-                    elif now is not None and (entry.captures or now.source == "copy"):  # its picture waits again, or it never was a card
-                        draft.never_there(item_id)
-                        draft.drop(item_id)
-                    elif now is not None:
-                        draft.never_there(item_id)
-                        draft.change(now, state="removed", edited=True)
-                for capture in entry.captures:
-                    draft.put_capture(capture)
-                    draft.state.results.pop(capture.id, None)
-                for name, step in (("auto_slot", entry.slot), ("same_for_all", entry.same)):
-                    if step and step[0] != step[1] and getattr(draft.state.settings, name) == step[1]:
-                        draft.set_settings(draft.state.settings.model_copy(update={name: step[0]}))
-            self.done_with(entry.before)
-            self._ensure_worker()
-            return {"id": entry.id, "scope": entry.scope, "summary": entry.summary, "item_ids": list(entry.before)}
+            entry = self._can_undo(entry_id, scope)
+            filed = [item for item in map(self.state.items.get, entry.after) if item is not None and item.state == "saved"]
+            if not filed:
+                with self.change(f"Undid: {entry.summary}") as draft:
+                    self._undo_in(draft, entry)
+        if filed:
+            self.take_back(filed, entry.id)  # without the lock: the collection is locked first
+            with self.lock:
+                if any(e.id == entry.id for e in self.state.undo):  # somebody answered in the middle of it
+                    raise SessionError("cannot_undo", "The cards are out of the collection again, but were changed meanwhile. Look at them in Review.")
+        self.done_with(entry.before)
+        self._ensure_worker()
+        return {"id": entry.id, "scope": entry.scope, "summary": entry.summary, "item_ids": list(entry.before)}
+
+    def _can_undo(self, entry_id: Optional[str], scope: Optional[Scope]) -> UndoEntry:
+        entry = next((e for e in reversed(self.state.undo) if (e.id == entry_id if entry_id else scope in (None, e.scope))), None)
+        if entry is None:
+            raise SessionError("nothing_to_undo", "There is nothing to undo.", status=404)
+        if entry.operation_id:
+            raise SessionError("is_a_save", "The latest step is a save. Undo it with its operation_id.", current={"operation_id": entry.operation_id})
+        why = self._why_not(entry)
+        if why:
+            raise SessionError("cannot_undo", why)
+        return entry
+
+    @staticmethod
+    def _undo_in(draft: _Draft, entry: UndoEntry) -> None:
+        draft.state.undo = [e for e in draft.state.undo if e.id != entry.id]
+        for item_id, before in entry.before.items():
+            now = draft.state.items.get(item_id)
+            if before is not None:
+                draft.bring_back(before)
+            elif now is not None and (entry.captures or now.source == "copy"):  # its picture waits again, or it never was a card
+                draft.never_there(item_id)
+                draft.drop(item_id)
+            elif now is not None:
+                draft.never_there(item_id)
+                draft.change(now, state="removed", edited=True)
+        for capture in entry.captures:
+            draft.put_capture(capture)
+            draft.state.results.pop(capture.id, None)
+        for name, step in (("auto_slot", entry.slot), ("same_for_all", entry.same)):
+            if step and step[0] != step[1] and getattr(draft.state.settings, name) == step[1]:
+                draft.set_settings(draft.state.settings.model_copy(update={name: step[0]}))
+
+    def taken_back(self, item_id: str, operation_id: str, step: Optional[str]) -> None:
+        """The card that ``operation_id`` had filed is out of the collection, because ``step`` is undone. With the last card
+        that is done here too, so a crash leaves nothing in between. Can be called again."""
+        with self.change(by_person=False) as draft:
+            now = draft.state.items.get(item_id)
+            filing = next((e for e in draft.state.undo if e.operation_id == operation_id and item_id in e.saved_from), None)
+            if now is not None and now.state == "saved" and now.operation_id == operation_id and filing:
+                self._unsave(draft, filing.saved_from[item_id], operation_id)
+                self._ask_product(draft, draft.state.items[item_id], None)
+                draft.state.undo = [e for e in draft.state.undo if e is not filing]
+            entry = next((e for e in draft.state.undo if e.id == step), None)
+            if entry and not self._why_not(entry, draft.state):
+                self._undo_in(draft, entry)
+
+    @staticmethod
+    def _unsave(draft: _Draft, item: ScanItem, operation_id: str) -> None:
+        saved_as = item.scan_of or operation_id
+        draft.bring_back(item.model_copy(update={"scan_of": saved_as}))
+        draft.hide_scans(saved_as, [item.id])
+        draft.state.new_printings = [printing for printing in draft.state.new_printings if printing.operation_id != operation_id]
 
     # ------------------------------------------------------------------ saving (src/services/scan_saving.py)
     def ready(self) -> List[ScanItem]:
@@ -1562,7 +1631,8 @@ class ScanSession:
                 if scan and not saved[0].asked and not saved[0].product:  # laid down and saved by itself: one step, and one undo
                     draft.state.undo = [entry for entry in draft.state.undo if entry is not scan]
                 step = self._undo_entry("scan", summary_of("Scanned" if filed else "Saved", saved), (), self.state, draft.state, draft.now)
-                draft.state.undo.append(step.model_copy(update={"device": device, "operation_id": operation_id}))
+                draft.state.undo.append(step.model_copy(update={"device": device, "operation_id": operation_id,
+                                                                "saved_from": {item.id: item for item in waiting} if filed else {}}))
         self.done_with(item.id for item in saved)
         self._ensure_worker()
         return saved
@@ -1570,8 +1640,8 @@ class ScanSession:
     # ------------------------------------------------------------------ opened products (src/services/scan_filing.py)
     @staticmethod
     def _ask_product(draft: _Draft, item: ScanItem, note: Optional[str]) -> None:
-        draft.follow_scanner(item, state="needs_review", question="product", product=None, product_pack=None, product_order=None,
-                             product_note=note or None, asked=True, edited=True)
+        draft.follow(item, state="needs_review", question="product", product=None, product_pack=None, product_order=None,
+                     product_note=note or None, asked=True, edited=True)
 
     def ask_product(self, item: ScanItem, note: str = "") -> None:
         """More than one opened product fits this card, or something speaks against the only one."""
@@ -1597,7 +1667,7 @@ class ScanSession:
         with self.change(by_person=False) as draft:
             if not any(entry.operation_id == operation_id for entry in draft.state.undo):
                 draft.touched = True
-                draft.state.undo.append(self._undo_entry("scan", summary, (), self.state, draft.state, draft.now).model_copy(update={"operation_id": operation_id}))
+                draft.state.undo.append(self._undo_entry("scan", summary, (), self.state, draft.state, draft.now).model_copy(update={"operation_id": operation_id, "about": list(item_ids)}))
 
     def follow_operation(self, item_ids: Sequence[str], fields: Dict[str, Any], undoes: Optional[str]) -> None:
         """A saved card was corrected or taken out, or that was undone. Can be called again."""
@@ -1646,13 +1716,11 @@ class ScanSession:
             for item in items:
                 now = draft.state.items.get(item.id)
                 if now is None or (now.state == "saved" and now.operation_id == operation_id):
-                    saved_as = item.scan_of or operation_id
-                    draft.bring_back(item.model_copy(update={"scan_of": saved_as}))
+                    self._unsave(draft, item, operation_id)
                     if filed and (item.asked or item.product):
                         self._ask_product(draft, draft.state.items[item.id], None)
                     elif filed:
                         draft.follow_scanner(draft.state.items[item.id], state="removed")
-                    draft.hide_scans(saved_as, [item.id])
             draft.state.new_printings = [printing for printing in draft.state.new_printings if printing.operation_id != operation_id]
             step = next((entry for entry in draft.state.undo if entry.operation_id == operation_id), None)
             draft.state.undo = [entry for entry in draft.state.undo if entry is not step]

@@ -199,20 +199,38 @@ class OpeningScanner:
         return self.operations.run("correct scan", prepare, collection=self._file(saved), request_id=request_id,
                                    payload=payload)
 
-    def take_out(self, name: str, *, request_id: Optional[str] = None, follow: Steps = (), undo_follow: Steps = ()) -> Tuple[Dict[str, Any], str, bool]:
+    def check_take_out(self, names: Sequence[str]) -> None:
+        """Raises unless every one of these cards can be taken out of both the collection and its product."""
+        collections: Dict[str, Collection] = {}
+        for name in names:
+            pull, saved = self._find(name)
+            file = self._file(saved)
+            if file not in collections:
+                collections[file] = self.operations.store.load_collection(file)  # nothing of it is written
+            self._take_whole(collections[file], pull, saved)
+
+    def _take_whole(self, collection: Collection, pull: Optional[Pull], saved: Dict[str, Any]) -> None:
+        taken, why = self._remove(collection, pull, saved)
+        if taken is None:
+            raise ConflictError(why["warnings"][0])
+
+    def take_out(self, name: str, *, request_id: Optional[str] = None, follow: Steps = (), undo_follow: Steps = (),
+                 whole: bool = False) -> Tuple[Dict[str, Any], str, bool]:
         """This card should not have been saved, for example because it was scanned twice: it leaves the collection
-        and its pack, also after it was corrected or moved to another pack."""
+        and its pack, also after it was corrected or moved to another pack. ``whole``: refused if its copy is not found."""
         again = self.operations.answered(TAKEN_OUT, name, request_id)
         if again is not None:
             return again.result, again.operation_id, True
-        return self._with_found(name, lambda pull, saved: self._take_out(name, pull, saved, request_id, follow, undo_follow))
+        return self._with_found(name, lambda pull, saved: self._take_out(name, pull, saved, request_id, follow, undo_follow, whole))
 
-    def _take_out(self, name: str, pull: Optional[Pull], saved: Dict[str, Any], request_id: Optional[str], follow: Steps, undo_follow: Steps) -> Done:
+    def _take_out(self, name: str, pull: Optional[Pull], saved: Dict[str, Any], request_id: Optional[str], follow: Steps, undo_follow: Steps, whole: bool) -> Done:
         change = self.openings.releasing([pull.id]) if pull else None
 
         def prepare(collection: Collection) -> Parts:
             self._still(name, pull, saved)
-            _, why = self._remove(collection, pull, saved)
+            taken, why = self._remove(collection, pull, saved)
+            if whole and taken is None:
+                raise ConflictError(why["warnings"][0])
             return Parts({"source_ref": saved["result"]["source_ref"], **why}, f"Took out: {saved['summary']}",
                          (lambda key: self.ledger.run(TAKEN_OUT, change, summary="Took a scanned card out", request_id=key,
                                                       entity="opening", action="delete")) if change else None,
