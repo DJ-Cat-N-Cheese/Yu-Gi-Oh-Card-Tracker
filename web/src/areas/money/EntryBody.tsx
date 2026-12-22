@@ -13,6 +13,7 @@ import { MenuButton, type MenuEntry } from "../../ui/Menu";
 import { Note } from "../../ui/Note";
 import { List, Row, Thumb } from "../../ui/Row";
 import { say } from "../../ui/say";
+import { isListed, RATE_SOURCE } from "../../ui/useRate";
 import { documentAddress, type EntryDetail, type EntryLine, entryQuery, GONE, isGone, reasonOf, useRemove } from "./data";
 import { EntryForm } from "./EntryForm";
 import { MoneyNotSaved } from "./MoneyNotSaved";
@@ -166,7 +167,7 @@ function Facts({ entry }: { entry: EntryDetail }) {
     part("Postage", entry.postage), part("Fees", entry.fees), part("Other costs", entry.other_costs), part("Discount", entry.discounts),
     entry.stated_total !== null && show("Total you entered", `${amount(entry.stated_total, currency)}, ${signed(entry.stated_difference, currency)} beside the items`),
     currency !== "EUR" && show("Paid in", currency),
-    currency !== "EUR" && entry.fx_rate !== null && show(entry.date ? `Rate on ${dayWords(entry.date)}` : "Rate", `1 € = ${rateText(entry.fx_rate)} ${signOf(currency)}`),
+    currency !== "EUR" && entry.fx_rate !== null && show(entry.fx_day ?? entry.date ? `Rate on ${dayWords((entry.fx_day ?? entry.date)!)}` : "Rate", `1 € = ${rateText(entry.fx_rate)} ${signOf(currency)}${isListed(entry.fx_source) ? `, ${RATE_SOURCE[entry.fx_source]}` : ""}`),
     currency !== "EUR" && entry.fx_rate !== null && show("In euro", amount(entry.total_eur)),
     (isSale || (type === "adjust" && entry.cost !== null && !isZero(entry.cost))) && show("Cost of the cards", amount(entry.cost)),
     (isSale || (type === "adjust" && entry.cost !== null && !isZero(entry.cost))) && show("Result", signed(entry.result), lookOf(entry.result)),

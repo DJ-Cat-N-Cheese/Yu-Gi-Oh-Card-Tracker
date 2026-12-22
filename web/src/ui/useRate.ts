@@ -17,7 +17,9 @@ interface Stored {
   day: string | null;
 }
 
-const SOURCE: Record<KnownRate["source"], string> = { ecb: "European Central Bank", hand: "Entered by you" };
+export const RATE_SOURCE: Record<KnownRate["source"], string> = { ecb: "European Central Bank", hand: "Entered by you" };
+
+export const isListed = (source: Stored["source"]): source is KnownRate["source"] => source === "ecb" || source === "hand";
 
 /**
  * The exchange rate of a purchase, for `RateField`. It fills itself with the rate of that day and follows the date and
@@ -28,23 +30,23 @@ const SOURCE: Record<KnownRate["source"], string> = { ecb: "European Central Ban
  */
 export function useRate({ currency, date, stored }: { currency: string; date: string | null; stored?: Stored | undefined }) {
   const isForeign = currency !== "EUR";
-  const { data, error } = useQuery({ ...rateQuery(currency, date ?? ""), enabled: isForeign && date !== null });
+  const { data, error } = useQuery(rateQuery(currency, date ?? ""));
   const known = isForeign && date !== null ? (data?.rate ?? null) : null;
   const before = stored?.currency === currency && stored.rate !== null ? stored : undefined;
-  const [isTyped, setTyped] = useState(before !== undefined && before.source !== "ecb" && before.source !== "hand");
+  const [isTyped, setTyped] = useState(before !== undefined && !isListed(before.source));
   const field = useField(before ? rateText(before.rate) : "", (text) => (text.trim() === "" ? undefined : checkRate(text)));
   const [of, setOf] = useState(currency);
   if (of !== currency) { // a rate belongs to its currency
     setOf(currency);
     setTyped(false);
   }
-  const kept = before && before.date === date && (before.source === "ecb" || before.source === "hand") ? { day: before.day ?? before.date!, source: before.source } : undefined;
+  const kept = before && before.date === date && isListed(before.source) ? { day: before.day ?? before.date!, source: before.source } : undefined;
   const filled = kept ? rateText(before!.rate) : (known?.per_eur ?? "");
   if (!isTyped && field.value !== filled) field.set(filled);
 
   const from = kept ?? known;
   const hint = isTyped ? known && `Listed: ${known.per_eur}, ${longDate(known.day)}`
-    : from ? `${SOURCE[from.source]}, ${longDate(from.day)}`
+    : from ? `${RATE_SOURCE[from.source]}, ${longDate(from.day)}`
       : date === null ? "Enter the day, and its rate is looked up"
         : data === undefined && !error ? "Looking up the rate of that day"
           : "No rate is known for that day. Without one this is not in Profit and loss";
@@ -52,11 +54,14 @@ export function useRate({ currency, date, stored }: { currency: string; date: st
     setTyped(typed);
     field.set(text);
   };
+  const typed = isForeign && isTyped && field.problem === undefined ? rateOf(field.value, before?.rate) : null;
   return {
     problem: isForeign ? field.problem : undefined,
     show: field.show,
-    /** For the server. `null` for euro, and where the server keeps or finds the rate of the day itself. */
-    value: !isForeign || field.problem !== undefined ? null : isTyped ? rateOf(field.value, before?.rate) : kept ? null : (known?.eur ?? null),
+    /** What somebody entered. `null`: the rate of the day counts, and the server finds it. */
+    typed,
+    /** The same for the ledger. There `null` means "as it was", so a new rate of the day is sent. */
+    value: isTyped || !isForeign || kept ? typed : (known?.eur ?? null),
     props: {
       ...field.props, hint, known,
       onChange: (event: Parameters<typeof field.props.onChange>[0]) => {

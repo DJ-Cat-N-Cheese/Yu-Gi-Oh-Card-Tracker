@@ -95,6 +95,7 @@ function says(one: Both): Record<string, string> {
 /** What the entry says now beside what somebody was about to save, only where the two differ. */
 export function differences(now: EntryDetail, mine: EntryInput): { label: string; now: string; mine: string }[] {
   // A total that nobody touched is not sent, and then it stays.
-  const [there, here] = [says({ ...now, lines: now.line_list }), says({ ...mine, stated_total: mine.stated_total === undefined ? now.stated_total : mine.stated_total })];
+  // The same goes for the exchange rate.
+  const [there, here] = [says({ ...now, lines: now.line_list }), says({ ...mine, fx_rate: mine.fx_rate ?? now.fx_rate, stated_total: mine.stated_total === undefined ? now.stated_total : mine.stated_total })];
   return Object.keys(there).filter((label) => there[label] !== here[label]).map((label) => ({ label, now: there[label]!, mine: here[label]! }));
 }

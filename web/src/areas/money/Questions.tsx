@@ -8,6 +8,7 @@ import { AmountField, DateField, RadioList, Select, TextField } from "../../ui/F
 import { Link } from "../../ui/Link";
 import { Note } from "../../ui/Note";
 import { fieldsReady, useField } from "../../ui/useField";
+import { isListed } from "../../ui/useRate";
 import { useAmount, useDay } from "../../ui/useReadField";
 import { signOf } from "../../data/currency";
 import { type EntryDetail, useArrived, useReport } from "./data";
@@ -133,7 +134,7 @@ function ReportForm({ id, entry, change, onClose }: { onClose: () => void; id: s
     change.run({
       words: `${REASONS[reason]}: ${lineWords(line).name}`,
       body: {
-        type: "adjust", date: day.value!, currency: entry.currency, fx_rate: entry.fx_rate, platform: entry.platform, counterparty: entry.counterparty, note: "",
+        type: "adjust", date: day.value!, currency: entry.currency, fx_rate: isListed(entry.fx_source) ? null : entry.fx_rate, platform: entry.platform, counterparty: entry.counterparty, note: "",
         lines: [{ item: line.item, label: line.label, quantity, amount: textOf(back.value), reason, sources: [{ lot: `${entry.transaction_id}:${line.id}`, quantity }] }],
       },
     });
