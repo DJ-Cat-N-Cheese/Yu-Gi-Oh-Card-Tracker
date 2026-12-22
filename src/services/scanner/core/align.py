@@ -45,6 +45,11 @@ def _reference(path: str, modified: int, strong: bool):
     return np.float32([p.pt for p in points]) + [x0, y0], features
 
 
+def comparable(path: str) -> bool:
+    """Whether the scanner can use this card picture. Reads the file, whatever was read before."""
+    return _reference.__wrapped__(path, 0, False) is not None
+
+
 class Picture:
     """One upright gray camera picture with its features, computed once and only when needed."""
 

@@ -174,13 +174,24 @@ class _Seen:
 
 
 class _Reading:
-    """The second reader with a time limit of its own: the first one's belongs to another picture."""
+    """The second reader with a time limit of its own: the first one's belongs to another picture.
 
-    def __init__(self, reader, deadline: float):
-        self._reader, self._deadline = reader, deadline
+    One picture takes several readings. When the better reader comes back between them, the second one was closed, and
+    asking it again would load it for nothing. So that is looked at before each reading, and once more after it, for a
+    return at the very moment the reading began.
+    """
+
+    def __init__(self, reader, deadline: float, wanted):
+        self._reader, self._deadline, self._wanted = reader, deadline, wanted
 
     def read(self, gray: np.ndarray) -> List[Line]:
-        return self._reader.read(gray, self._deadline)
+        if self._wanted() is not self._reader:
+            raise TimeoutError("the second reader is not needed any more")
+        try:
+            return self._reader.read(gray, self._deadline)
+        finally:
+            if self._wanted() is not self._reader:
+                self._reader.close()
 
 
 def _thumbnail(gray):
@@ -225,7 +236,7 @@ class ScanSession:
         self._cleared = False
         self._nudges = 0
         self._answered: "OrderedDict[tuple, List[Event]]" = OrderedDict()
-        self._second = SecondLook(self._look_again, lambda: getattr(self.reader, "second", None))
+        self._second = SecondLook(self._look_again, self._second_reader)
 
     @property
     def _table(self) -> Optional[_Placed]:
@@ -299,6 +310,9 @@ class ScanSession:
 
     # -- a second reader --------------------------------------------------
 
+    def _second_reader(self):
+        return getattr(self.reader, "second", None)
+
     @property
     def waiting(self) -> bool:
         """Whether ``second_opinions`` will have something to tell."""
@@ -314,7 +328,7 @@ class ScanSession:
 
     def _look_again(self, reader, one, deadline=float("inf")) -> _Seen:
         """Runs in the thread of the second reader and touches nothing of this session."""
-        alone = ScanSession(self.catalog, _Reading(reader, deadline), self.images_dir)
+        alone = ScanSession(self.catalog, _Reading(reader, deadline, self._second_reader), self.images_dir)
         return alone._look(one.gray, one.meta)
 
     def second_opinions(self) -> List[Item]:

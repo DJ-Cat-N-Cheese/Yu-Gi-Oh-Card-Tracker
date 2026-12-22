@@ -545,6 +545,7 @@ class DoctrReader:
         self._failed: Optional[float] = None
         self._slowest = 0.
         self._lock = threading.Lock()
+        self._change = threading.Lock()                 # of ``_model`` and ``_loading``, never held for long
 
     @property
     def state(self) -> str:
@@ -572,25 +573,31 @@ class DoctrReader:
         letters.from_pretrained(weights("crnn_vgg16_bn", recognition["crnn_vgg16_bn"]["url"]))
         return ocr_predictor(det_arch=finder, reco_arch=letters, assume_straight_pages=True)
 
-    def _start(self) -> None:
+    def _start(self) -> threading.Thread:
+        def finished(model=None, reason=None) -> None:
+            with self._change:
+                if self._loading is threading.current_thread():     # else it was closed meanwhile
+                    self._model, self.reason = model, reason
+                    self._failed = time.monotonic() if reason else None
+
         def work():
             if self.background:
                 stand_back()
             try:
-                model = self._load()
-                if self._loading is threading.current_thread():     # not closed meanwhile
-                    self._model, self.reason = model, None
+                finished(self._load())
             except Exception as error:
-                self.reason = getattr(error, "reason", "failed")
                 logger.warning("Text recognition could not be loaded (%s: %s)", type(error).__name__, error)
-                self._failed = time.monotonic()
+                finished(reason=getattr(error, "reason", None) or "failed")
 
-        self._failed = None
-        self._loading = threading.Thread(target=work, name="doctr", daemon=True)
-        self._loading.start()
+        loading = threading.Thread(target=work, name="doctr", daemon=True)
+        with self._change:
+            self._failed, self._loading = None, loading
+        loading.start()
+        return loading
 
     def close(self) -> None:
-        self._model = self._loading = None
+        with self._change:
+            self._model = self._loading = None
 
     def prepare(self) -> None:
         self.read(_test_picture())
@@ -600,9 +607,9 @@ class DoctrReader:
         with self._lock:
             deadline = self.deadline if deadline is None else deadline
             if self._model is None:
-                if self._loading is None or self._failed is not None and time.monotonic() - self._failed >= self.RETRY:
-                    self._start()
                 loading = self._loading
+                if loading is None or self._failed is not None and time.monotonic() - self._failed >= self.RETRY:
+                    loading = self._start()
                 loading.join(max(0., min(self.WAIT, deadline - time.monotonic())))
                 if self._model is None:
                     raise TimeoutError("text recognition is not ready yet")
