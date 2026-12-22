@@ -11,10 +11,10 @@ import asyncio
 import ipaddress
 import socket
 from typing import Any, Dict, List
-from urllib.parse import urljoin, urlsplit
 
 import aiohttp
 from aiohttp.abc import AbstractResolver
+from yarl import URL
 
 from src.services.image_sync import MAX_IMAGE_BYTES, configured_user_agent
 
@@ -26,7 +26,7 @@ class PictureNotFetched(ValueError):
     """Says in one sentence why there is no picture."""
 
 
-_NAT64 = ipaddress.ip_network("64:ff9b::/96")  # an IPv4 address in an IPv6 one; counts as public by itself
+_PUBLIC_IPV6 = ipaddress.ip_network("2000::/3")  # everything given out so far; the rest wraps IPv4 or is special
 
 
 def is_public(address: str) -> bool:
@@ -35,8 +35,8 @@ def is_public(address: str) -> bool:
     except ValueError:
         return False
     embedded = getattr(found, "ipv4_mapped", None) or getattr(found, "sixtofour", None)
-    if found.version == 6 and found in _NAT64:
-        embedded = ipaddress.IPv4Address(int(found) & 0xFFFFFFFF)
+    if found.version == 6 and embedded is None and found not in _PUBLIC_IPV6:
+        return False
     return found.is_global and not found.is_multicast and (embedded is None or is_public(str(embedded)))
 
 
@@ -57,43 +57,64 @@ class PublicResolver(AbstractResolver):
         pass
 
 
-def _checked(url: str) -> str:
-    try:
-        parts = urlsplit(url.strip())
-        host, _ = parts.hostname, parts.port
-    except ValueError:
-        raise PictureNotFetched("This is not a web address.") from None
-    if parts.scheme not in ("http", "https") or not host or parts.username or parts.password:
+def _checked(url: URL) -> URL:
+    """The same object goes to the HTTP library, so both read the address in the same way."""
+    if url.scheme not in ("http", "https") or not url.host or url.user or url.password:
         raise PictureNotFetched("The address has to start with https:// or http://.")
     try:
-        ipaddress.ip_address(host)
+        ipaddress.ip_address(url.host)
     except ValueError:
-        return url.strip()
-    if not is_public(host):  # the resolver is not asked for plain addresses
+        return url
+    if not is_public(url.host):  # the resolver is not asked for plain addresses
         raise PictureNotFetched("This address is not on the public internet.")
-    return url.strip()
+    return url
+
+
+def _open_socket(address: Any) -> socket.socket:
+    """The last check, on the very address the connection goes to, before anything is sent."""
+    family, kind, protocol, _, target = address
+    if not is_public(str(target[0])):
+        raise PictureNotFetched("This address is not on the public internet.")
+    return socket.socket(family, kind, protocol)
 
 
 async def fetch_picture(url: str) -> bytes:
-    """The content behind ``url``. Whether it is a picture is for the caller to check."""
-    connector = aiohttp.TCPConnector(resolver=PublicResolver(), use_dns_cache=False)
+    """The content behind ``url``. Whether it is a picture is for the caller to check. All redirects together have
+    ``TIMEOUT_SECONDS``."""
+    try:
+        async with asyncio.timeout(TIMEOUT_SECONDS):
+            return await _fetch(url.strip())
+    except TimeoutError as error:
+        raise PictureNotFetched("The website took too long to answer.") from error
+
+
+def public_connector() -> aiohttp.TCPConnector:
+    """Reaches public addresses only, also after a redirect. For every download whose address a person or a page gave."""
+    return aiohttp.TCPConnector(resolver=PublicResolver(), use_dns_cache=False, socket_factory=lambda info: _open_socket(info))
+
+
+async def _fetch(address: str) -> bytes:
+    connector = public_connector()
     timeout = aiohttp.ClientTimeout(total=TIMEOUT_SECONDS)
     # trust_env stays off: a proxy would resolve the name itself.
     async with aiohttp.ClientSession(connector=connector, timeout=timeout, cookie_jar=aiohttp.DummyCookieJar(),
                                      headers={"User-Agent": configured_user_agent()}) as session:
         try:
+            url = URL(address)
             for _ in range(MAX_REDIRECTS + 1):
                 url = _checked(url)
                 async with session.get(url, allow_redirects=False) as response:
                     if response.status in (301, 302, 303, 307, 308) and response.headers.get("Location"):
-                        url = urljoin(url, response.headers["Location"])
+                        url = url.join(URL(response.headers["Location"]))
                         continue
                     if response.status != 200:
                         raise PictureNotFetched(f"The website answered with an error ({response.status}).")
                     return await _read(response)
         except PictureNotFetched:
             raise
-        except (aiohttp.ClientError, asyncio.TimeoutError, OSError, ValueError) as error:
+        except TimeoutError:
+            raise
+        except (aiohttp.ClientError, OSError, ValueError) as error:
             refused = _cause(error)
             raise refused or PictureNotFetched("The picture could not be loaded from this address.") from error
     raise PictureNotFetched("The address leads on to too many others.")

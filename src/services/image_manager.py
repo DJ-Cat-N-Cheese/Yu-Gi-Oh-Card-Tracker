@@ -63,8 +63,9 @@ class ImageManager:
                     pass
 
         # Download
+        from src.services.remote_picture import public_connector
         try:
-            async with aiohttp.ClientSession() as session:
+            async with aiohttp.ClientSession(connector=public_connector()) as session:
                 # Reuse the internal downloader logic but with string ID
                 async with session.get(url) as response:
                     if response.status == 200:

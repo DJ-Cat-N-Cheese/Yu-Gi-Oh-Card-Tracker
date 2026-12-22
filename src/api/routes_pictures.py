@@ -5,6 +5,7 @@ Own scans are private like the collection: they are only served here, never from
 
 from __future__ import annotations
 
+import asyncio
 import json
 import logging
 from collections import Counter
@@ -24,7 +25,7 @@ from src.services import card_pictures
 from src.services.card_scans import MAX_PICTURE_BYTES, CardScans, OtherPrinting, ScanError
 from src.services.catalog_duplicates import DuplicatePasscodeError
 from src.services.image_sync import MAX_IMAGE_BYTES
-from src.services.remote_picture import PictureNotFetched, fetch_picture
+from src.services.remote_picture import TIMEOUT_SECONDS, PictureNotFetched, fetch_picture
 from src.services.ygo_api import ygo_service
 
 logger = logging.getLogger(__name__)
@@ -302,10 +303,14 @@ async def add_artwork(card_id: int, request: Request) -> Any:
     printing = next((one for one in card.card_sets if variant_id and one.variant_id == variant_id), None)
     if printing is None:
         raise ApiError(422, "Choose the printing the artwork belongs to.", "unknown_printing", field="variant_id")
-    normal = await _picture_from(form, "")
+    try:
+        async with asyncio.timeout(TIMEOUT_SECONDS):  # for both links together
+            normal = await _picture_from(form, "")
+            large = await _picture_from(form, "large_") if normal is not None else None
+    except TimeoutError as error:
+        raise ApiError(422, "The website took too long to answer.", "picture_not_loaded", field="link") from error
     if normal is None:
         raise ApiError(422, "Choose a picture or enter a link.", "picture_missing", field="file")
-    large = await _picture_from(form, "large_")
     try:
         files = await _io_bound(card_pictures.prepare_artwork, normal, large)
     except card_pictures.UnusablePicture as error:
