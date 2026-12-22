@@ -24242,6 +24242,24 @@
         ],
         "title": "MutationResponse"
       },
+      "NeutralPicture": {
+        "properties": {
+          "card_id": {
+            "type": "integer",
+            "title": "Card Id"
+          },
+          "picture_id": {
+            "type": "integer",
+            "title": "Picture Id"
+          }
+        },
+        "type": "object",
+        "required": [
+          "card_id",
+          "picture_id"
+        ],
+        "title": "NeutralPicture"
+      },
       "NotReceivedOut": {
         "properties": {
           "missing": {
@@ -25975,6 +25993,14 @@
             "title": "Photos",
             "description": "Pictures of the catalog that show one printed card. They stand for no other printing, also where the catalog names them as artwork"
           },
+          "neutral": {
+            "items": {
+              "$ref": "#/components/schemas/NeutralPicture"
+            },
+            "type": "array",
+            "title": "Neutral",
+            "description": "Cards whose main picture is such a photo: the picture to show instead for the card and its other printings"
+          },
           "scans": {
             "items": {
               "$ref": "#/components/schemas/ScanCount"
@@ -25999,6 +26025,7 @@
           "real",
           "confirmed",
           "photos",
+          "neutral",
           "scans",
           "open_scans"
         ],

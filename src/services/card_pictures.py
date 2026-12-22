@@ -130,6 +130,25 @@ def photos(cards: Iterable[ApiCard]) -> List[int]:
     return sorted(named & printed.keys())
 
 
+def neutral_pictures(cards: Iterable[ApiCard]) -> List[Dict[str, int]]:
+    """For cards whose main picture is such a photo: the picture that stands for the card instead, if it has one."""
+    printed = _printed_cards()
+    found = []
+    for card in cards if printed else ():
+        if card.get_best_image_id() in printed:
+            neutral = next((image_id for image_id in _artworks(card) if image_id not in printed), None)
+            if neutral is not None:
+                found.append({"card_id": card.id, "picture_id": neutral})
+    return found
+
+
+def _artworks(card: ApiCard) -> List[int]:
+    """The pictures of a card in the catalog, the main one first."""
+    corrected = [row["picture_id"] for row in confirmed_artworks([card])]
+    return list(dict.fromkeys([card.get_best_image_id(), *(image.id for image in card.card_images),
+                               *(p.image_id for p in card.card_sets if p.image_id), *corrected]))
+
+
 def confirmed_artworks(cards: Iterable[ApiCard]) -> List[Dict[str, Any]]:
     """Printings whose artwork the official card database corrects (#621), if that picture is here."""
     corrected = {(card_id, code, rarity, image_id) for card_id, code, rarity, image_id
@@ -149,13 +168,11 @@ def confirmed_artworks(cards: Iterable[ApiCard]) -> List[Dict[str, Any]]:
 def catalog_pictures(card: ApiCard) -> List[Dict[str, Any]]:
     """Every artwork of a card, the main one first, with where its picture comes from."""
     urls: Dict[int, Optional[str]] = {image.id: image.image_url for image in card.card_images}
-    corrected = [row["picture_id"] for row in confirmed_artworks([card])]
-    ids = [card.get_best_image_id(), *urls, *(p.image_id for p in card.card_sets if p.image_id), *corrected]
     printed = _printed_cards()
     shows = {row["picture_id"]: {name: row[name] for name in ("set_code", "rarity", "language", "first_edition", "image_id")}
              for row in real_pictures([card])} if printed else {}
     found = []
-    for image_id in dict.fromkeys(ids):
+    for image_id in _artworks(card):
         source = image_sync.attribution_for(image_id, high=True, fallback_url=urls.get(image_id)) or {}
         own = not source and image_id in OWN_IDS
         found.append({"picture_id": image_id, "source": "own" if own else source.get("source"),

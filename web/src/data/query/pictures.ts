@@ -106,8 +106,10 @@ export function gallery(pictures: CardPictures, printing?: ExactPrinting): Pictu
 }
 
 /** A photo of one printing stands for no other one. */
-const neutral = (overview: PictureOverview | undefined, image: number, mainImage: number): number =>
-  overview?.photos.includes(image) ? mainImage : image;
+function neutral(overview: PictureOverview | undefined, card: number, image: number, mainImage: number): number {
+  if (!overview?.photos.includes(image)) return image;
+  return overview.neutral.find((one) => one.card_id === card)?.picture_id ?? mainImage;
+}
 
 export interface TilePicture {
   picture: number;
@@ -121,7 +123,7 @@ export interface TilePicture {
  */
 export function tilePicture(overview: PictureOverview | undefined, card: number, image: number, mainImage: number, printings: readonly ExactPrinting[]): TilePicture {
   const [first] = printings;
-  if (!overview || !first) return { picture: neutral(overview, image, mainImage), real: false };
+  if (!overview || !first) return { picture: neutral(overview, card, image, mainImage), real: false };
   const real = overview.real.find(
     (one) => one.card_id === card && printings.every((printing) => samePrinting(one, printing, mainImage)),
   );
@@ -130,7 +132,7 @@ export function tilePicture(overview: PictureOverview | undefined, card: number,
     (one) => one.card_id === card && sameLine(one, first) && (one.image_id ?? mainImage) === image,
   );
   const wanted = confirmed?.picture_id ?? image;
-  return { picture: neutral(overview, wanted, mainImage), real: false };
+  return { picture: neutral(overview, card, wanted, mainImage), real: false };
 }
 
 /** Own scans of the printings on a tile, for its camera mark. */

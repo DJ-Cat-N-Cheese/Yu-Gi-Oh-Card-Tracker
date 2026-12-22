@@ -74,6 +74,7 @@ async def get_picture_overview() -> Any:
     return {"real": await _io_bound(card_pictures.real_pictures, cards),
             "confirmed": await _io_bound(card_pictures.confirmed_artworks, cards),
             "photos": await _io_bound(card_pictures.photos, cards),
+            "neutral": await _io_bound(card_pictures.neutral_pictures, cards),
             "scans": _counts(scans), "open_scans": sum(scan["state"] == "open" for scan in scans),
             "damaged_scans": len(await _scans(CardScans.damaged))}
 
