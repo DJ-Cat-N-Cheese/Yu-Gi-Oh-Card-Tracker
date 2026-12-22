@@ -51,22 +51,35 @@ def test_it_runs_elsewhere_starts_on_demand_and_reports_its_status(engine):
     assert seen == ["starting", "ready", "stopped"] and not alive(child)
 
 
-def test_a_crash_or_a_hang_costs_one_picture(engine):
+def test_a_crash_or_a_hang_costs_one_picture_and_no_memory(engine):
     scanner = engine(timeout=2.)
     first = pid(scanner.add_frame(PICTURE, FrameMeta("a")))
-    for name, code in (("crash", "engine_stopped"), ("hang", "engine_timeout")):
-        with pytest.raises(EngineError) as error:
-            scanner.add_frame(PICTURE, FrameMeta(name))
-        assert error.value.code == code
-    assert pid(scanner.add_frame(PICTURE, FrameMeta("b"))) != first
-    assert not alive(first)
+    for name in ("crash", "hang", "fail"):
+        event = scanner.add_frame(PICTURE, FrameMeta(name))[0]
+        assert (event.accepted, event.reason) == (False, "not_read")
+    after = scanner.add_frame(PICTURE, FrameMeta("b"))
+    assert pid(after) != first and not alive(first)
+    assert after[0].reason == "2"                       # it still knows the picture from before
+
+
+def test_an_engine_that_does_not_start_again_is_an_error(engine):
+    calls = []
+
+    def cards():
+        calls.append(1)
+        if len(calls) > 1:
+            raise EngineError("engine_stopped", "no")
+        return {"en": []}
+    scanner = engine(cards=cards)
+    scanner.add_frame(PICTURE, FrameMeta("a"))
+    with pytest.raises(EngineError):
+        scanner.add_frame(PICTURE, FrameMeta("crash"))
 
 
 def test_a_failed_or_invalid_picture_keeps_the_process(engine):
     scanner = engine()
     child = pid(scanner.add_frame(PICTURE, FrameMeta("a")))
-    with pytest.raises(EngineError):
-        scanner.add_frame(PICTURE, FrameMeta("fail"))
+    assert scanner.add_frame(PICTURE, FrameMeta("fail"))[0].reason == "not_read"
     with pytest.raises(ValueError):
         scanner.add_frame(PICTURE, FrameMeta("invalid"))
     assert pid(scanner.add_frame(PICTURE, FrameMeta("b"))) == child

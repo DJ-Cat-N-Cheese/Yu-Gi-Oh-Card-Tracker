@@ -5,7 +5,7 @@ import pytest
 cv2 = pytest.importorskip("cv2")
 
 from src.services.scanner.core.crop import match_crop
-from test_scanner_core import CLOCK, LANTERN, catalog, line, table  # noqa: F401
+from test_scanner_core import CLOCK, LANTERN, SeesText, catalog, line, table  # noqa: F401
 
 
 class CropReader:
@@ -28,6 +28,7 @@ def old(table):  # noqa: F811
     session.reader = reader = CropReader()
 
     def show(name, text, code=None, edition=True):
+        session.net = SeesText({code: 0.} if code else {}, lambda text: -9.)
         reader.whole = [line(name, 50, 40), line(text, 50, 660)]
         if code:
             reader.whole.append(line(code, 400, 620))
@@ -86,9 +87,9 @@ def test_an_unreadable_scan_stays_open_with_the_printings_of_its_card(old):
 def test_the_card_on_the_table_is_not_touched(old):
     session, show, crops = old
     show("Lantern Keeper Ondra", LANTERN, "TSTA-EN001")
-    before = session.state()["placed"]
+    before = session.state()
     match_crop(session, crops[10000001], 10000001)
-    assert session.state()["placed"] is before and not session.state()["answered"]
+    assert session.state() == before and before["table"] is None and not before["known"] and not before["answered"]
 
 
 def test_unknown_cards_and_unusable_pictures_are_errors(old):

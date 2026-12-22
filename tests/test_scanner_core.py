@@ -97,6 +97,19 @@ def table(catalog, tmp_path):
     return session, reader, cards
 
 
+class SeesText:
+    """Stands in for the small network: a fixed score per text, or one from ``other``."""
+
+    def __init__(self, scores, other=lambda text: -20.):
+        self.scores, self.other = scores, other
+
+    def views(self, crops, temperature):
+        return [None]
+
+    def explain(self, views, texts, worst=-20.):
+        return {text: self.scores[text] if text in self.scores else self.other(text) for text in texts}
+
+
 def items(events):
     return [e.item for e in events if e.type == "item"]
 
@@ -224,33 +237,32 @@ def test_an_artwork_the_catalogue_does_not_list_for_the_code_goes_to_review(tmp_
 
 def test_late_pictures_improve_their_own_card_until_the_user_took_over(table):
     session, reader, cards = table
+    page = dict(device="page-1")
     reader.show("Lantern Keeper Ondra", LANTERN, "TSTA-EN001")
-    first = items(session.add_frame(photo(cards[10000001]), FrameMeta("a", placement="1")))[-1]
+    first = items(session.add_frame(photo(cards[10000001]), FrameMeta("a", placement="1", **page)))[-1]
     reader.show("Clockwork Heron", CLOCK, "TSTA-EN002")
-    second = items(session.add_frame(photo(cards[10000002]), FrameMeta("b", placement="2", covered=.9)))[-1]
-    wrong = session.add_frame(photo(cards[10000002]), FrameMeta("c", placement="1"))
-    assert [(e.accepted, e.reason) for e in wrong] == [(False, "late")]
+    second = items(session.add_frame(photo(cards[10000002]), FrameMeta("b", placement="2", covered=.9, **page)))[-1]
+    wrong = session.add_frame(photo(cards[10000002]), FrameMeta("c", placement="1", **page))
+    assert [(e.accepted, e.reason, e.item_id) for e in wrong] == [(False, "late", second.id)]
     reader.show("Lantern Keeper Ondra", LANTERN, "TSTA-EN001")
-    late = items(session.add_frame(photo(cards[10000001]), FrameMeta("d", placement="1")))[-1]
+    late = items(session.add_frame(photo(cards[10000001]), FrameMeta("d", placement="1", **page)))[-1]
     assert (late.id, late.state) == (first.id, "ready")
     reader.show("Clockwork Heron", CLOCK, "TSTA-EN002")
-    assert session.add_frame(photo(cards[10000002]), FrameMeta("e", placement="2"))[0].item_id == second.id
+    assert session.add_frame(photo(cards[10000002]), FrameMeta("e", placement="2", **page))[0].item_id == second.id
     session.forget(first.id)
     reader.show("Lantern Keeper Ondra", LANTERN, "TSTA-EN001")
-    assert not items(session.add_frame(photo(cards[10000001]), FrameMeta("f", placement="1")))
+    assert not items(session.add_frame(photo(cards[10000001]), FrameMeta("f", placement="1", **page)))
 
 
 def test_repeating_a_doubtful_reading_never_makes_it_certain(tmp_path):
     where = Picture(photo(picture_of(1, tmp_path))).locate([1], str(tmp_path))
     reader = ScriptedReader()
 
-    class Doubtful:
-        def advantage(self, crops, texts, **_):
-            return {t: {"TSTA-EN001": -3., "TSTA-EN007": -4.2}.get(t, 0.) for t in texts}
+    net = SeesText({"TSTA-EN001": -3., "TSTA-EN007": -4.2})
 
-    evidence = PrintEvidence({"TSTA-EN001": "", "TSTA-EN007": ""}, False, Doubtful())
+    evidence = PrintEvidence({"TSTA-EN001": "", "TSTA-EN007": ""}, False, net)
     for _ in range(30):
-        evidence.add(np.full((1920, 1080), 90, np.uint8), where.matrix, reader, [1])
+        evidence.add(np.full((1920, 1080), 90, np.uint8), where.matrix, reader.whole, reader.lower, [1])
     assert evidence.code() is None
 
 
@@ -273,23 +285,27 @@ def ready(session, reader, cards, placement="1"):
     return items(events)[-1]
 
 
-def test_an_unmoved_and_uncovered_card_is_not_announced_again(table):
+def test_an_uncovered_card_is_not_announced_again(table):
     session, reader, cards = table
     ready(session, reader, cards)
-    for number, covered in ((2, None), (3, .1)):
-        events = session.add_frame(photo(cards[10000001], (4, 3)),
-                                   FrameMeta(f"later{number}", placement=str(number), covered=covered))
-        assert [e.type for e in events] == ["frame"]
+    events = session.add_frame(photo(cards[10000001], (4, 3)), FrameMeta("later", placement="2", covered=.1))
+    assert [e.type for e in events] == ["frame"]
 
 
-@pytest.mark.parametrize("shift, reason", [((120, 80), "moved"), ((4, 3), "same_place")])
-def test_the_same_card_after_a_hand_is_a_question_not_an_entry(table, shift, reason):
-    """Also for a copy laid exactly on top: it must not vanish without a trace."""
+@pytest.mark.parametrize("shift, covered", [((120, 80), .8), ((4, 3), .8), ((4, 3), None)])
+def test_the_same_card_after_a_hand_is_a_question(table, shift, covered):
+    """Also for a copy laid exactly on top, and when the device does not know how much was covered."""
     session, reader, cards = table
     first = ready(session, reader, cards)
-    events = session.add_frame(photo(cards[10000001], shift), FrameMeta("n", placement="2", covered=.8))
-    assert [(e.type, e.item_id, e.reason) for e in events] == [
-        ("copy_question", first.id, reason), ("frame", first.id, "same_card")]
+    for name in "nm":
+        events = session.add_frame(photo(cards[10000001], shift), FrameMeta(name, placement="2", covered=covered))
+    copy = items(events)[-1]
+    assert copy.id != first.id and (copy.state, copy.reason, copy.repeats) == ("needs_review", "same_card", first.id)
+    assert not events[0].more and not items(session.add_frame(photo(cards[10000001], shift),
+                                                              FrameMeta("o", placement="2")))
+    added = session.confirm_copy(copy.id)                # nothing has to be read again
+    assert (added.id, added.state, added.repeats) == (copy.id, "ready", None)
+    assert not items(session.add_frame(photo(cards[10000001], shift), FrameMeta("p", placement="2")))
 
 
 def test_pictures_taken_while_the_camera_refocuses_do_not_use_up_the_budget(table):
@@ -320,7 +336,7 @@ def test_a_complete_text_names_a_card_whose_title_is_hidden_unless_another_share
     for cards, name in (([one, other], "Lantern Keeper Ondra"), ([one, other, twin], None)):
         session = ScanSession(CoreCatalog({"en": cards}), reader, str(tmp_path))
         session.add_frame(blank, FrameMeta("a"))
-        item = session._placed.shown or items(session.add_frame(blank, FrameMeta("b")))[-1]
+        item = session._table.shown or items(session.add_frame(blank, FrameMeta("b")))[-1]
         assert (item.name, item.state) == (name, "needs_review")
 
 
@@ -355,7 +371,7 @@ def test_a_nudge_without_a_hand_over_the_card_is_the_same_card(table):
     session, reader, cards = table
     ready(session, reader, cards)
     events = session.add_frame(photo(cards[10000001], (60, 0)), FrameMeta("n", placement="2", covered=.1))
-    assert "copy_question" not in [e.type for e in events] and not items(events)
+    assert not items(events)
 
 
 def test_the_user_can_force_one_more_copy(table):
@@ -398,15 +414,12 @@ def test_edition_unknown_until_seen_or_clearly_absent(catalog, tmp_path):
     reader = ScriptedReader()
     reader.show("x", "x", "TSTA-EN001", edition=False)
 
-    class Nothing:                                        # a network that sees no edition line
-        def advantage(self, crops, texts, **_):
-            return {t: 0. if t == "" else -9. for t in texts}
-
+    nothing = SeesText({"": 0.}, lambda text: -9.)        # a network that sees no edition line
     for passcode, expected in ((None, None), ("10000001", False), ("99999999", None)):
         reader.show("x", "x", "TSTA-EN001", edition=False, passcode=passcode)
-        evidence = PrintEvidence({"TSTA-EN001": "TSTA-EN001"}, False, Nothing())
+        evidence = PrintEvidence({"TSTA-EN001": "TSTA-EN001"}, False, nothing)
         for _ in range(2):
-            evidence.add(photo(card), where.matrix, reader, [10000001])
+            evidence.add(photo(card), where.matrix, reader.whole, reader.lower, [10000001])
         assert evidence.first_edition() is expected
 
 
@@ -569,3 +582,313 @@ def test_reader_process_that_dies_is_restarted(tmp_path, monkeypatch):
 def test_outline_shift_is_relative_to_the_card():
     square = np.float32([[0, 0], [70, 0], [70, 100], [0, 100]])
     assert outline_shift(square, square + [0, 10]) == pytest.approx(.1)
+
+
+# -- nothing doubled, nothing lost ---------------------------------------
+
+A, B = ("Lantern Keeper Ondra", LANTERN, "TSTA-EN001"), ("Clockwork Heron", CLOCK, "TSTA-EN002")
+
+
+def lay(session, reader, cards, card, placement, names="ab", **meta):
+    reader.show(*card)
+    picture = photo(cards[10000001 if card is A else 10000002])
+    return [event for name in names for event in session.add_frame(
+        picture, FrameMeta(f"{meta.get('device')}{placement}{name}", placement=placement, **meta))]
+
+
+def test_a_saved_card_that_still_lies_there_is_no_second_item(table):
+    session, reader, cards = table
+    first = ready(session, reader, cards)
+    session.forget(first.id)
+    later = lay(session, reader, cards, A, "1", "cd") + lay(session, reader, cards, A, None, "ef")
+    assert not items(later) and {e.item_id for e in later} == {first.id} and not any(e.more for e in later)
+    again = items(lay(session, reader, cards, A, "2", covered=.9))[-1]        # and a real second copy is not lost
+    assert again.repeats == first.id and session.confirm_copy(again.id).state == "ready"
+
+
+def test_every_saved_card_can_be_forgotten_in_any_order(table):
+    session, reader, cards = table
+    found = [items(lay(session, reader, cards, card, str(n), covered=.9, device="p"))[-1].id
+             for n, card in enumerate((A, B, A, B))]
+    for item_id in (found[1], found[0], found[0], "unknown", found[3], found[2]):
+        session.forget(item_id)
+    assert not items(lay(session, reader, cards, A, "0", "z", device="p"))
+    assert session.confirm_copy(found[2]) is None
+
+
+def test_one_misread_picture_makes_no_entry_and_does_not_repeat_the_card(table):
+    session, reader, cards = table
+    first = ready(session, reader, cards)
+    reader.show(*B)                                        # the title of another card over this artwork
+    event, = session.add_frame(photo(cards[10000001]), FrameMeta("x", placement="1"))
+    assert (event.accepted, event.reason, event.more, event.item_id) == (False, "unsure", True, first.id)
+    assert not items(lay(session, reader, cards, A, "1", "cd"))
+
+
+def test_a_card_the_device_did_not_notice_is_found_without_the_artwork_too(table):
+    session, reader, cards = table
+    first = ready(session, reader, cards)
+    reader.show(*B)
+    blank = np.full((1920, 1080), 140, np.uint8)
+    found = [items(session.add_frame(blank, FrameMeta(name, placement="1"))) for name in "xy"]
+    assert not found[0] and found[1][-1].name == B[0] and found[1][-1].id != first.id
+
+
+def test_a_misread_first_picture_is_corrected_in_place(table):
+    session, reader, cards = table
+    reader.show(*B)
+    wrong = items(session.add_frame(photo(cards[10000001]), FrameMeta("x", placement="1")))[-1]
+    right = items(lay(session, reader, cards, A, "1"))[-1]
+    assert (wrong.name, wrong.reason) == (B[0], "unconfirmed")
+    assert (right.id, right.name, right.state, right.repeats) == (wrong.id, A[0], "ready", None)
+
+
+def test_lifting_the_top_card_and_putting_it_back_is_never_ready_by_itself(table):
+    session, reader, cards = table
+    found = [items(lay(session, reader, cards, card, str(n), covered=.9))[-1] for n, card in enumerate((A, B, A, B))]
+    assert [item.repeats for item in found] == [None, None, found[0].id, found[1].id]
+    assert found[0].state == "ready" and found[2].reason == "same_card" and found[3].state == "needs_review"
+
+
+@pytest.mark.parametrize("devices", [("page-1", "page-2"), (None, None)])
+def test_after_a_reload_the_counter_starts_again_and_no_card_is_dropped(table, devices):
+    session, reader, cards = table
+    before, after = (dict(device=name) for name in devices)
+    first = items(lay(session, reader, cards, A, "1", covered=.9, **before))[-1]
+    lay(session, reader, cards, B, "2", covered=.9, **before)
+    copy = items(lay(session, reader, cards, A, "1", "cd", covered=.9, **after))[-1]
+    assert copy.id != first.id and copy.repeats == first.id
+    other = items(lay(session, reader, cards, B, "2", "cd", covered=.9, **after))[-1]
+    assert other.id not in (first.id, copy.id)
+
+
+def test_a_second_copy_never_changes_the_first_and_another_printing_is_no_question(table):
+    session, reader, cards = table
+    reader.show(A[0], A[1])
+    first = items(session.add_frame(photo(cards[10000001]), FrameMeta("a", placement="1")))[-1]
+    second = ("Lantern Keeper Ondra", LANTERN, "TSTB-EN044")
+    reader.show(*second)
+    for name in "bcde":
+        session.add_frame(photo(cards[10000001], (90, 60)), FrameMeta(name, placement="2", covered=.9))
+    copy = session._table.shown
+    assert (copy.set_code.value, copy.reason, copy.repeats) == ("TSTB-EN044", "same_card", first.id)
+    assert session._known[first.id].shown == first
+    session.clear()
+    first = ready(session, reader, cards)
+    reader.show(*second)
+    for name in "fg":
+        events = session.add_frame(photo(cards[10000001], (90, 60)), FrameMeta(name, placement="2", covered=.9))
+    other = items(events)[-1]
+    assert other.id != first.id and (other.state, other.repeats) == ("ready", None)
+
+
+def test_two_pictures_of_one_tap_are_one_more_copy(table):
+    session, reader, cards = table
+    ready(session, reader, cards)
+    made = [e.item_id for tap in "xy" for n in range(2) for e in session.add_frame(
+        photo(cards[10000001]), FrameMeta(tap, sequence=n, placement="1", force=True))]
+    assert len(set(made)) == 2 and session._table.shown.state == "ready"
+
+
+class Failing(ScriptedReader):
+    def __init__(self):
+        super().__init__()
+        self.fail = lambda gray: False
+
+    def read(self, gray):
+        if self.fail(gray):
+            raise TimeoutError("text recognition did not answer")
+        return super().read(gray)
+
+
+@pytest.fixture
+def slow(table):
+    session, _, cards = table
+    session.reader = Failing()
+    return session, session.reader, cards
+
+
+@pytest.mark.parametrize("part", ["whole", "lower"])
+def test_a_picture_the_reader_missed_leaves_the_card_open_and_counts_nothing(slow, part):
+    session, reader, cards = slow
+    reader.show(*A)
+    reader.whole.append(line("TSTA-EN001", 720, 1030))
+    reader.fail = lambda gray: (gray.shape[0] > 1000) == (part == "whole")
+    for _ in range(3):
+        events = session.add_frame(photo(cards[10000001]), FrameMeta("x", placement="1"))
+        assert (events[0].accepted, events[0].reason, events[0].more) == (False, "not_read", True)
+    open_item = session._table.shown
+    assert (open_item.state, open_item.reason) == ("needs_review", "not_read")
+    reader.fail = lambda gray: False
+    item = items(session.add_frame(photo(cards[10000001]), FrameMeta("x", placement="1")))[-1]    # the same capture
+    assert (item.id, item.reason, item.pictures) == (open_item.id, "set_code", 1)                 # still one vote
+    assert session._table.evidence.reads == {"TSTA-EN001": 1}
+
+
+def test_a_reader_that_stumbles_once_costs_nothing(slow):
+    session, reader, cards = slow
+    calls = iter([True])
+    reader.fail = lambda gray: next(calls, False)
+    assert items(lay(session, reader, cards, A, "1"))[-1].state == "ready"
+
+
+def test_an_unread_picture_of_a_new_card_does_not_vanish_behind_the_one_before(slow):
+    session, reader, cards = slow
+    first = ready(session, reader, cards)
+    reader.fail = lambda gray: True
+    events = session.add_frame(photo(cards[10000002]), FrameMeta("n", placement="2", covered=.9))
+    assert items(events)[-1].id != first.id and items(events)[-1].reason == "not_read"
+    assert not items(session.add_frame(photo(cards[10000002]), FrameMeta("m", placement="3", covered=.1)))
+
+
+# -- no wrong printing ---------------------------------------------------
+
+def evidence_of(tmp_path, codes, net, frames=1, lower=(), whole=(), **options):
+    card = photo(picture_of(1, tmp_path))
+    where = Picture(card).locate([1], str(tmp_path))
+    evidence = PrintEvidence(dict.fromkeys(codes, ""), False, net, **options)
+    for _ in range(frames):
+        evidence.add(card, where.matrix, whole, lower, [1])
+    return evidence
+
+
+@pytest.mark.parametrize("neighbour, accepted", [(-9., None), (-3.5, None), (-5.5, "TSTA-EN023")])
+def test_a_code_one_digit_off_is_not_taken_for_the_listed_one(tmp_path, neighbour, accepted):
+    """...025 is printed and missing in the catalogue; ...023 is listed. Its score alone looks fine."""
+    net = SeesText({"TSTA-EN023": -3., "TSTB-EN044": -19., "TSTA-EN025": 0. if neighbour == -9. else neighbour})
+    assert evidence_of(tmp_path, ["TSTA-EN023", "TSTB-EN044"], net).code() == accepted
+
+
+def test_a_single_reading_of_another_code_stops_the_network(tmp_path):
+    net = SeesText({"TSTA-EN023": 0.})
+    printed = [line("TSTA-EN025", 760, 40)]
+    assert evidence_of(tmp_path, ["TSTA-EN023"], net).code() == "TSTA-EN023"
+    assert evidence_of(tmp_path, ["TSTA-EN023"], net, lower=printed).code() is None
+
+
+@pytest.mark.parametrize("read, accepted", [("SDK-007", None), ("SDK-001", "SDK-001"), ("RA05-044", "SDK-001")])
+def test_old_codes_without_a_region_are_compared_as_well(tmp_path, read, accepted):
+    codes = ["SDK-001"] if read.startswith("SDK") else ["TSTA-EN044"]
+    evidence = evidence_of(tmp_path, codes, SeesText({codes[0]: 0.}), lower=[line(read, 760, 40)])
+    assert evidence.code() == (accepted if read.startswith("SDK") else codes[0])
+
+
+def test_a_code_counts_only_at_its_place_on_this_card(table):
+    session, reader, cards = table
+    for foreign in ((700, 1700), (60, 1000), (430, 500)):   # beside the card, left of it, on its artwork
+        session.clear()
+        reader.show(A[0], A[1])
+        reader.whole.append(line("TSTB-EN044", *foreign))
+        for name in "abc":
+            session.add_frame(photo(cards[10000001]), FrameMeta(f"{foreign}{name}"))
+        assert session._table.shown.reason == "set_code" and not session._table.evidence.reads
+    session.clear()
+    reader.show(A[0], A[1])
+    reader.whole.append(line("TSTA-EN001", 720, 1030))      # where it is printed
+    for name in "xy":
+        events = session.add_frame(photo(cards[10000001]), FrameMeta(name))
+    assert items(events)[-1].state == "ready"
+
+
+def test_one_picture_is_one_vote_however_often_the_code_is_read_in_it(table):
+    session, reader, cards = table
+    reader.show(*A)
+    reader.whole.append(line("TSTA-EN001", 720, 1030))
+    item = items(session.add_frame(photo(cards[10000001]), FrameMeta("x")))[-1]
+    assert (item.state, item.reason) == ("needs_review", "set_code")
+
+
+@pytest.mark.parametrize("sets, options", [
+    ([("TSTA-EN001", "Ultra Rare"), ("TSTA-EN001", "Secret Rare"), ("TSTA-DE001", "Ultra Rare")],
+     ("Ultra Rare", "Secret Rare")),
+    ([("TSTA-DE001", "New")], ()),
+    ([("TSTA-DE001", "Reprint"), ("TSTA-EN001", "Common")], ("Common",)),
+    ([("TSTA-DE001", "Common"), ("TSTA-EN001", "Common")], None),
+])
+def test_an_incomplete_regional_listing_does_not_decide_the_rarity(tmp_path, sets, options):
+    card, reader = photo(picture_of(10000001, tmp_path)), ScriptedReader()
+    session = ScanSession(CoreCatalog({"en": [record(10000001, A[0], LANTERN, sets)]}), reader, str(tmp_path))
+    reader.show(A[0], "unreadable", "TSTA-DE001")
+    for name in "ab":
+        session.add_frame(card, FrameMeta(name))
+    item = session._table.shown
+    if options is None:
+        assert (item.state, item.rarity.value) == ("ready", "Common")
+    else:
+        assert (item.reason, item.rarity.value, item.rarity.options) == ("rarity", None, options)
+
+
+@pytest.mark.parametrize("text, first", [
+    *((text, True) for text in ("1st Edition", "Ist Edition", "lst Edition", "1. Auflage", "1a Edizione",
+                                "1ª Edición", "1a Edição", "1re Édition", "1e Edition")),
+    *((text, None) for text in ("Limited Edition", "Limlted Edition", "Llmited Edition", "Lirnited Edition",
+                                "LIMITED EDITION", "Limitierte Auflage", "Llmitierte Auflage", "Edizione Limitata",
+                                "Duel Terminal Edition", "Duel Termlnal Edition", "Unlimited Edition", "Edition")),
+])
+def test_only_a_line_that_says_first_is_a_first_edition(tmp_path, text, first):
+    evidence = evidence_of(tmp_path, ["TSTA-EN001"], None, 3, lower=[line(text, 200, 420)])
+    assert evidence.first_edition() is first
+
+
+def test_a_damaged_artwork_file_is_a_question_like_a_missing_one(tmp_path):
+    card, reader = photo(picture_of(501, tmp_path)), ScriptedReader()
+    (tmp_path / "502.jpg").write_bytes(b"\xff\xd8broken")
+    session = ScanSession(CoreCatalog({"en": [record(10000005, A[0], LANTERN, [("TSTA-EN001", "Common")],
+                                                     images=[501, 502])]}), reader, str(tmp_path))
+    reader.show(*A)
+    for name in "ab":
+        session.add_frame(card, FrameMeta(name))
+    assert session._table.shown.reason == "artwork"
+
+
+@pytest.mark.parametrize("change", [lambda p: p.astype(np.uint16) * 256, lambda p: p / 255.,
+                                    lambda p: np.dstack([p] * 2)])
+def test_only_pictures_with_8_bits_are_taken(table, change):
+    with pytest.raises(ValueError):
+        table[0].add_frame(change(photo(table[2][10000001])), FrameMeta("a"))
+
+
+@pytest.mark.parametrize("change", [lambda p: p[..., None], lambda p: cv2.cvtColor(p, cv2.COLOR_GRAY2BGRA)])
+def test_usual_colour_layouts_are_taken(table, change):
+    session, reader, cards = table
+    reader.show(*A)
+    assert items(session.add_frame(change(photo(cards[10000001])), FrameMeta("a")))
+
+
+def test_after_the_last_picture_more_of_the_same_add_nothing(table):
+    session, reader, cards = table
+    reader.show(A[0], LANTERN)
+    for number in range(16):
+        session.add_frame(photo(cards[10000001]), FrameMeta(str(number)))
+    assert session._table.evidence.pictures == ScanSession.MOST_PICTURES
+
+
+@pytest.mark.parametrize("answer", ["[[1]]", "{}", "[[\"T\", 1.0, [0, 0], []]]", "5", "[[\"T\", null, null, null]]"])
+def test_a_helper_answer_of_the_wrong_shape_restarts_it(tmp_path, monkeypatch, answer):
+    import sys
+    script = tmp_path / "helper.py"
+    script.write_text(f"import sys\nfor _ in sys.stdin:\n    print({answer!r}, flush=True)\n")
+    monkeypatch.setattr(readers.AppleVisionReader, "command", staticmethod(lambda: [sys.executable, str(script)]))
+    reader = readers.AppleVisionReader(first_timeout=20, timeout=5)
+    if answer == "{}":
+        assert reader.read(np.zeros((300, 300), np.uint8)) == []
+    else:
+        with pytest.raises(OSError):
+            reader.read(np.zeros((300, 300), np.uint8))
+        assert reader._process is None
+    reader.close()
+
+
+def test_one_finished_picture_is_read_without_touching_the_table(table):
+    session, reader, cards = table
+    first = ready(session, reader, cards)
+    before = session.state()["table"], len(session._known), len(session._answered)
+    session.net = SeesText({"TSTA-EN002": 0., "": -50.}, lambda text: -9.)
+    reader.show(*B)
+    item = session.read_picture(photo(cards[10000002]))
+    assert (item.name, item.reason, item.set_code.value, item.repeats) == (B[0], "rarity", "TSTA-EN002", None)
+    reader.show(*A)
+    assert session.read_picture(photo(cards[10000001])).repeats is None
+    assert (session.state()["table"], len(session._known), len(session._answered)) == before
+    reader.show(None, None, edition=False)
+    assert session.read_picture(np.full((1920, 1080), 90, np.uint8)).reason == "no_card" and first

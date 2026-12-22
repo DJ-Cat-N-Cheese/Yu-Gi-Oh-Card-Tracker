@@ -81,7 +81,7 @@ def _suggest(card, item, owned, limit) -> Tuple[Suggestion, ...]:
     for code, printings in card.printings.items():
         if item.set_code.state == "certain" and code not in read:
             continue
-        usual = by_likelihood(p.rarity for p in printings)
+        usual = by_likelihood(p.rarity for p in printings if p.rarity)
         for printing in printings:
             mine = printing.variant_id in owned
             rank = (read.index(code) if code in read else len(read), not mine,

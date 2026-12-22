@@ -9,6 +9,7 @@ import json
 import logging
 import re
 from collections import Counter
+from dataclasses import dataclass
 from pathlib import Path
 from typing import Dict, Iterable, List, Optional, Sequence, Set
 
@@ -26,7 +27,17 @@ _STRIP_SCALE = 5.
 _CODE_BOX = (176, 275, 248, 297)
 _LINK_CODE_BOX = (158, 275, 232, 297)
 _EDITION_BOX = (48, 369, 96, 391)
+# Where a printed code may stand on the card. A code anywhere else belongs to another card in the picture.
+_CODE_PLACE, _LINK_CODE_PLACE = (160, 266, 262, 304), (142, 266, 246, 304)
+_PENDULUM_CODE_PLACE = (8, 352, 120, 391)       # below the lower text, not seen on a recorded card yet
+_FOOTER = 365
 _FREE_CODE = re.compile(r"[A-Z0-9]{3,4}-[A-Z]{2}[0-9O]{3}")
+_OLD_FREE_CODE = re.compile(r"[A-Z0-9]{2,4}-[EGFISP]?[0-9O]{3}(?![A-Z0-9])")
+_OLD_CODE = re.compile(r"[A-Z0-9]+-[EGFISP]?\d+")
+_EDITION = r"(?:[eé]di[tlf][il1l]on|auflage|edizione|edi[cç][il1][oó]n|edi[cç][aã]o)"
+# The "1st" itself must be read, in any of the languages, not only the word next to it.
+_FIRST = re.compile(r"(?:^|[^a-z0-9])[1il|!]\s?(?:st|s[f7]|er|[eè]?re|[eaª°º\"'’])?\s?[.,]?\s*" + _EDITION, re.IGNORECASE)
+_NOT_FIRST = re.compile(r"[il1]{1,2}[mrn]{1,3}[il1]t|duel|dual|term[il1]n", re.IGNORECASE)
 
 
 def lower_card(gray, matrix) -> np.ndarray:
@@ -35,43 +46,40 @@ def lower_card(gray, matrix) -> np.ndarray:
     return cv2.createCLAHE(4, (4, 8)).apply(view)
 
 
-class LowerCard:
-    """What the text reader saw on the lower card, sorted by printed line."""
+@dataclass(frozen=True)
+class _Word:
+    text: str
+    x: float            # its middle, in card coordinates
+    y: float
 
-    def __init__(self, lines: Sequence[Line]):
-        self._code = [line for line in lines if line.top <= 28 * _LOWER_SCALE]
-        self._footer = [line for line in lines if line.top > 95 * _LOWER_SCALE]
 
-    def known_codes(self, spellings: Iterable[str]) -> Set[str]:
-        """Codes of this card that equal a read word, apart from look-alike glyphs."""
-        by_fold: Dict[str, List[str]] = {}
-        for code in spellings:
-            by_fold.setdefault(fold(code), []).append(code)
-        found = set()
-        for line in self._code:
-            for word in (w for reading in line.readings for w in reading.split()):
-                match = by_fold.get(fold(word), ())
-                if len(match) == 1:
-                    found.add(match[0])
-        return found
+def _words(lines: Iterable[Line], matrix: np.ndarray) -> List[_Word]:
+    """Every read word with its place on the card. ``matrix``: pixels of the read picture -> card."""
+    found = []
+    for line in lines:
+        corners = np.float32(line.corners).reshape(1, 4, 2)
+        top_left, top_right, bottom_right, bottom_left = cv2.perspectiveTransform(corners, matrix)[0]
+        start, end = (top_left + bottom_left) / 2, (top_right + bottom_right) / 2
+        for reading in line.readings:
+            for match in re.finditer(r"\S+", reading):
+                x, y = start + (end - start) * (match.start() + match.end()) / 2 / len(reading)
+                found.append(_Word(match[0], float(x), float(y)))
+    return found
 
-    def free_code(self) -> Optional[str]:
-        """A complete code exactly as read, whether or not the catalogue knows it."""
-        for line in self._code:
-            match = _FREE_CODE.search(line.text.upper())
-            if match:
-                return match[0]
-        return None
 
-    def first_edition(self) -> bool:
-        text = " ".join(r for line in self._footer if line.left < 140 * _LOWER_SCALE for r in line.readings)
-        return bool(re.search(r"dition|uflage|dizione|dici[oó]n|di[cç][aã]o", text)) and not re.search("imit", text)
+_LOWER_TO_CARD = np.float64([[1 / _LOWER_SCALE, 0, 0], [0, 1 / _LOWER_SCALE, _LOWER_TOP], [0, 0, 1]])
 
-    def passcode_digits(self) -> str:
-        """Digits at the left end of the footer, where no edition line hides them."""
-        text = " ".join(line.text for line in self._footer if line.left < 60 * _LOWER_SCALE)
-        match = re.search(r"\d{4,8}", text)
-        return match[0] if match else ""
+
+def _is_first_edition(footer: Iterable[Line]) -> bool:
+    readings = [reading for line in footer if line.left < 140 * _LOWER_SCALE for reading in line.readings]
+    return any(_FIRST.search(r) for r in readings) and not any(_NOT_FIRST.search(r) for r in readings)
+
+
+def _passcode_digits(footer: Iterable[Line]) -> str:
+    """Digits at the left end of the footer, where no edition line hides them."""
+    text = " ".join(line.text for line in footer if line.left < 60 * _LOWER_SCALE)
+    match = re.search(r"\d{4,8}", text)
+    return match[0] if match else ""
 
 
 def _log_softmax(raw, floor, temperature):
@@ -81,25 +89,30 @@ def _log_softmax(raw, floor, temperature):
     return np.log((1 - floor) * odds + floor / odds.shape[1])
 
 
-def ctc_score(log_probs: np.ndarray, symbols: Sequence[int], blank: int) -> float:
-    """log P(symbols | picture), summed over all ways to spell them out."""
-    if not symbols:
-        return float(log_probs[:, blank].sum())
-    if len(log_probs) < 2 * len(symbols):
-        return -99.
-    states = np.full(2 * len(symbols) + 1, blank)
-    states[1::2] = symbols
-    skip = np.zeros(len(states), bool)
-    skip[3::2] = [symbols[i] != symbols[i - 1] for i in range(1, len(symbols))]
-    score = np.full(len(states), -np.inf)
-    score[0], score[1] = log_probs[0, blank], log_probs[0, states[1]]
-    nothing = -np.inf
-    for step in log_probs[1:]:
-        before = np.concatenate([[nothing], score[:-1]])
-        two = np.concatenate([[nothing, nothing], score[:-2]])
+def ctc_scores(log_probs: np.ndarray, texts: np.ndarray, blank: int) -> np.ndarray:
+    """log P(text | picture) for texts of one length (one per row), summed over all ways to spell them out."""
+    count, length = texts.shape
+    if not length:
+        return np.full(count, float(log_probs[:, blank].sum()))
+    if len(log_probs) < 2 * length:
+        return np.full(count, -99.)
+    states = np.full((count, 2 * length + 1), blank)
+    states[:, 1::2] = texts
+    skip = np.zeros(states.shape, bool)
+    skip[:, 3::2] = texts[:, 1:] != texts[:, :-1]
+    steps = log_probs[:, states]
+    score = np.full(states.shape, -np.inf)
+    score[:, :2] = steps[0, :, :2]
+    before, two = np.full(states.shape, -np.inf), np.full(states.shape, -np.inf)
+    for step in steps[1:]:
+        before[:, 1:], two[:, 2:] = score[:, :-1], score[:, :-2]
         best = np.logaddexp(score, before)
-        score = np.where(skip, np.logaddexp(best, two), best) + step[states]
-    return float(np.logaddexp(score[-1], score[-2]))
+        score = np.where(skip, np.logaddexp(best, two), best) + step
+    return np.logaddexp(score[:, -1], score[:, -2])
+
+
+def ctc_score(log_probs: np.ndarray, symbols: Sequence[int], blank: int) -> float:
+    return float(ctc_scores(log_probs, np.array(symbols, int).reshape(1, -1), blank)[0])
 
 
 class GlyphNet:
@@ -117,6 +130,9 @@ class GlyphNet:
             raise ValueError("small print network does not match its checksum")
         self._symbols = {char: i for i, char in enumerate(info["vocabulary"])}
         self._blank = len(info["vocabulary"])
+        plain = [char for char in self._symbols if char.isascii()]
+        self._columns = {char: at for at, char in enumerate(plain)}
+        self._kept = [self._symbols[char] for char in plain] + [self._blank]
         self._mean = np.float32(info["mean"])[:, None, None]
         self._std = np.float32(info["std"])[:, None, None]
         self._net = cv2.dnn.readNetFromONNX(np.frombuffer(model, np.uint8))
@@ -140,14 +156,35 @@ class GlyphNet:
         output = self._net.forward().reshape(-1, self._blank + 1)
         return output[:max(4, round(width / 4) + 2)]
 
-    def advantage(self, crops: Sequence[np.ndarray], texts: Iterable[str], *,
-                  temperature: float, floor: float = .001, worst: float = -20.) -> Dict[str, float]:
-        """How well each text explains the best crop, compared with the best free reading (about 0)."""
-        views = [_log_softmax(self._raw(crop), floor, temperature) for crop in crops]
-        free = [float(view.max(1).sum()) for view in views]
-        return {text: max(worst, max((ctc_score(view, [self._symbols[c] for c in text], self._blank) - top
-                                      for view, top in zip(views, free)), default=worst))
-                for text in texts if all(c in self._symbols for c in text)}
+    def views(self, crops: Sequence[np.ndarray], temperature: float, floor: float = .001) -> List["View"]:
+        """What the network sees in each crop. Texts can be compared with it later."""
+        found = []
+        for crop in crops:
+            log = _log_softmax(self._raw(crop), floor, temperature)
+            free = float(log.max(1).sum())
+            found.append(View(log[:, self._kept].astype(np.float32), free))
+        return found
+
+    def explain(self, views: Sequence["View"], texts: Iterable[str], worst: float = -20.) -> Dict[str, float]:
+        """How well each text explains the best view, compared with the best free reading (about 0)."""
+        columns, by_length = self._columns, {}
+        for text in texts:
+            if all(char in columns for char in text):
+                by_length.setdefault(len(text), []).append(text)
+        found = {}
+        for length, group in by_length.items():
+            symbols = np.array([[columns[char] for char in text] for text in group], int).reshape(len(group), length)
+            scores = np.full(len(group), worst)
+            for view in views:
+                scores = np.maximum(scores, ctc_scores(view.log, symbols, len(columns)) - view.free)
+            found.update(zip(group, map(float, scores)))
+        return found
+
+
+@dataclass(frozen=True)
+class View:
+    log: np.ndarray         # steps x (plain characters, blank)
+    free: float
 
 
 def _normalize(strip):
@@ -188,25 +225,41 @@ def line_crops(gray, matrix, field: str, link: bool = False) -> List[np.ndarray]
     return crops
 
 
+def _neighbours(code: str) -> List[str]:
+    """The codes one digit away. They exist somewhere, whether or not the catalogue lists them for this card."""
+    return [code[:at] + digit + code[at + 1:] for at in range(max(0, len(code) - 3), len(code))
+            for digit in "0123456789" if digit != code[at] and code[at] != "-"]
+
+
 class PrintEvidence:
-    """Everything read about the printing of one placed card, added up over its pictures."""
+    """Everything read about the printing of one placed card, added up over its pictures.
+
+    One picture is one vote, however often the code was read in it.
+    """
     # Fixed on three recorded sessions (research round 1). Units: log likelihood.
     CODE_MARGIN, CODE_FIT, EDITION_MARGIN, READ_BONUS = 8., -9., 8., 12.
+    # The network alone must also prefer the code to its neighbours, which nobody asked it about before.
+    # Without this a code missing in the catalogue is taken for the listed one next to it.
+    NEIGHBOUR_LEAD = 2.
     ABSENT_READS = 2
     # Pictures of a card lying still repeat the same error. Beyond this many they refine the
     # average but add no weight, so waiting never turns a doubtful code into a certain one.
     MAX_WEIGHT = 6
 
-    def __init__(self, spellings: Dict[str, str], link: bool, net: Optional[GlyphNet]):
-        self.spellings, self._link, self._net = spellings, link, net
+    def __init__(self, spellings: Dict[str, str], link: bool, net: Optional[GlyphNet], pendulum: bool = False):
+        self.spellings, self._link, self._pendulum, self._net = spellings, link, pendulum, net
         self.scores = dict.fromkeys(spellings, 0.)
-        self.reads: Counter = Counter()
-        self.free: Counter = Counter()
+        self.reads: Counter = Counter()     # pictures in which a code of this card was read at its place
+        self.hints: Counter = Counter()     # read somewhere, place unknown: orders suggestions, proves nothing
+        self.free: Counter = Counter()      # complete codes exactly as read at their place
         self.pictures = 0
+        self._views: List[List[View]] = []
+        self._leads: Dict[str, tuple] = {}
         self._best_fit = -99.
         self._edition = 0.
         self._edition_read = False
         self._absent = 0
+        self._final: Optional[tuple] = None
 
     def __getstate__(self):
         return {**self.__dict__, "_net": None}      # the network is loaded, never sent
@@ -217,38 +270,58 @@ class PrintEvidence:
         lowest = min(self.scores.values(), default=0.)
         self.scores = {code: self.scores.get(code, lowest) for code in spellings}
 
-    def add_whole_read(self, lines: Sequence[Line]) -> None:
-        """A code readable in the unstraightened picture counts as one more reading."""
+    def release(self) -> None:
+        """No more pictures will be added: keep the result and give the memory back."""
+        if self._final is None:
+            self._final = (self.code(),)
+            self._views = []
+
+    def _known_codes(self, words: Iterable[_Word]) -> Set[str]:
+        """Codes of this card that equal a read word, apart from look-alike glyphs."""
         by_fold: Dict[str, List[str]] = {}
         for code in self.spellings:
             by_fold.setdefault(fold(code), []).append(code)
-        seen = {fold(word) for line in lines for reading in line.readings for word in reading.split()}
-        self.reads.update(by_fold[word][0] for word in seen if len(by_fold.get(word, ())) == 1)
+        return {by_fold[key][0] for key in {fold(word.text) for word in words} if len(by_fold.get(key, ())) == 1}
 
-    def add(self, gray, matrix, reader, card_ids: Sequence[int]) -> None:
+    def _at_code_place(self, word: _Word) -> bool:
+        places = [_LINK_CODE_PLACE if self._link else _CODE_PLACE] + [_PENDULUM_CODE_PLACE] * self._pendulum
+        return any(x0 <= word.x <= x1 and y0 <= word.y <= y1 for x0, y0, x1, y1 in places)
+
+    def add(self, gray, matrix: Optional[np.ndarray], whole: Sequence[Line], lower: Sequence[Line],
+            card_ids: Sequence[int]) -> None:
+        """One picture. ``whole`` was read in all of it, ``lower`` in its ``lower_card``. ``matrix`` is None if the
+        card was not found in it; then no place is known and nothing in it can prove a printing."""
+        if matrix is None:
+            self.hints.update(self._known_codes(_words(whole, np.eye(3))))
+            return
         self.pictures += 1
-        lower = LowerCard(reader.read(lower_card(gray, matrix)))
-        found = lower.known_codes(self.spellings)
+        words = [word for word in [*_words(whole, np.linalg.inv(matrix)), *_words(lower, _LOWER_TO_CARD)]
+                 if self._at_code_place(word)]
+        found = self._known_codes(words)
         self.reads.update(found)
-        free = lower.free_code()
-        if free:
-            self.free[free] += 1
-        if lower.first_edition():
-            self._edition_read = True
+        forms = [_FREE_CODE] + [_OLD_FREE_CODE] * any(map(_OLD_CODE.fullmatch, self.spellings))
+        self.free.update({match[0] for word in words for form in forms
+                          for match in [form.search(word.text.upper())] if match})
+        footer = [line for line in lower if line.top > (_FOOTER - _LOWER_TOP) * _LOWER_SCALE]
+        self._edition_read = self._edition_read or _is_first_edition(footer)
         if self._net is not None and self.spellings:
-            crops = line_crops(gray, matrix, "code", self._link)[:1 if found else 3]
-            values = self._net.advantage(crops, self.spellings, temperature=2.)
+            views = self._net.views(line_crops(gray, matrix, "code", self._link)[:1 if found else 3], 2.)
+            values = self._net.explain(views, self.spellings)
             for code, value in values.items():
                 self.scores[code] += value
             self._best_fit = max([self._best_fit, *values.values()])
+            self._views.append(views)
+            self._leads = {}
+        self._add_edition(gray, matrix, _passcode_digits(footer), card_ids)
+
+    def _add_edition(self, gray, matrix, digits, card_ids) -> None:
         edition = 0.
         if self._net is not None and not self._edition_read:
-            values = self._net.advantage(line_crops(gray, matrix, "edition")[:1], ("Edition", "Auflage", ""),
-                                         temperature=1.5, worst=-200.)
+            values = self._net.explain(self._net.views(line_crops(gray, matrix, "edition")[:1], 1.5),
+                                       ("Edition", "Auflage", ""), worst=-200.)
             edition = max(values["Edition"], values["Auflage"]) - values[""]
             self._edition += edition
         # "No edition line" is only believed where the darker, smaller number next to it was readable.
-        digits = lower.passcode_digits()
         if (not self._edition_read and edition < 0 and len(digits) >= 6
                 and any(digits in f"{card_id:08}" for card_id in card_ids)):
             self._absent += 1
@@ -256,29 +329,43 @@ class PrintEvidence:
     def ranking(self) -> List[tuple]:
         weight = min(1., self.MAX_WEIGHT / max(1, self.pictures))
         total = {code: weight * score + self.READ_BONUS * self.reads[code] for code, score in self.scores.items()}
-        return sorted(total.items(), key=lambda item: (-item[1], item[0]))
+        return sorted(total.items(), key=lambda item: (-item[1], -self.hints[item[0]], item[0]))
 
     def unknown_code(self) -> Optional[str]:
-        """A code read the same way twice that this card does not have in the catalogue."""
+        """A code read the same way in two pictures that this card does not have in the catalogue."""
         known = {fold(code) for code in self.spellings}
         for code, count in self.free.most_common():
             if count >= 2 and fold(code) not in known:
                 return code
         return None
 
+    def _lead(self, code: str) -> float:
+        """How much better the network finds this code than any code one digit away."""
+        if code not in self._leads:
+            total = Counter()
+            for views in self._views:
+                total.update(self._net.explain(views, [code, *_neighbours(code)]))
+            own = total.pop(code, 0.)
+            self._leads[code] = own - max(total.values(), default=-99.)
+        return self._leads[code]
+
     def code(self) -> Optional[str]:
         """The one code the evidence supports, or None. Never the least bad of several."""
+        if self._final is not None:
+            return self._final[0] if self._final[0] in self.spellings else None
         ranking = self.ranking()
         if not ranking or self.unknown_code():
             return None
         code, score = ranking[0]
-        others = {c for c, n in self.reads.items() if n and c != code}
         margin = score - ranking[1][1] if len(ranking) > 1 else 99.
-        seen = self.reads[code]
-        fits = self.pictures and self._net is not None and self._best_fit > self.CODE_FIT
-        if margin <= self.CODE_MARGIN or others and seen < 3:
+        if margin <= self.CODE_MARGIN or any(n and c != code for c, n in self.reads.items()):
             return None
-        return code if seen >= 2 or fits else None
+        if any(fold(read) != fold(code) for read in self.free):
+            return None                             # read differently at the same place, if only once
+        if self.reads[code] >= 2:
+            return code
+        fits = self._net is not None and self._views and self._best_fit > self.CODE_FIT
+        return code if fits and self._lead(code) > self.NEIGHBOUR_LEAD else None
 
     def first_edition(self) -> Optional[bool]:
         if self._edition_read or self._edition * min(1., self.MAX_WEIGHT / max(1, self.pictures)) >= self.EDITION_MARGIN:

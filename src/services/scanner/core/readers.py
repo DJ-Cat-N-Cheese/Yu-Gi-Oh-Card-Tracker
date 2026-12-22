@@ -63,7 +63,7 @@ class AppleVisionReader:
     """A small helper process around macOS text recognition. It uses the Neural Engine."""
     name = "apple_vision"
 
-    def __init__(self, first_timeout: float = 210., timeout: float = 4.):
+    def __init__(self, first_timeout: float = 210., timeout: float = 10.):
         self._timeouts = first_timeout, timeout
         self._process: Optional[subprocess.Popen] = None
         self._lock = threading.Lock()
@@ -124,11 +124,19 @@ class AppleVisionReader:
         with self._lock:
             try:
                 rows = self._exchange(base64.b64encode(image) + b"\n")
-            except (OSError, EOFError, ValueError):       # TimeoutError is an OSError
+                return [self._line(*row) for row in rows]
+            except (OSError, EOFError):                   # TimeoutError is an OSError
                 self.close()
                 raise
-        return [Line(str(text), float(score), tuple(map(float, corners)), tuple(map(str, others)))
-                for text, score, corners, others in rows]
+            except (TypeError, ValueError) as error:
+                self.close()
+                raise OSError("text recognition gave an unusable answer") from error
+
+    @staticmethod
+    def _line(text, score, corners, others) -> Line:
+        if len(corners) != 8:
+            raise ValueError("four corners expected")
+        return Line(str(text), float(score), tuple(map(float, corners)), tuple(map(str, others)))
 
 
 class DoctrReader:

@@ -31,7 +31,7 @@ def _enhance(gray, strong):
     return cv2.createCLAHE(3.0, (8, 8)).apply(gray) if strong else gray
 
 
-@functools.lru_cache(maxsize=512)
+@functools.lru_cache(maxsize=64)
 def _reference(path: str, modified: int, strong: bool):
     image = cv2.imread(path, cv2.IMREAD_GRAYSCALE)
     if image is None:
@@ -100,7 +100,10 @@ class Picture:
                 except OSError:
                     missing.add(image_id)
                     continue
-                found = self._fit(reference, strong) if reference else None
+                if reference is None:           # damaged, or a picture without any detail: cannot be ruled out
+                    missing.add(image_id)
+                    continue
+                found = self._fit(reference, strong)
                 if found and (best is None or found[1] > best.inliers):
                     best = Placement(found[0], found[1], image_id)
                 if found:

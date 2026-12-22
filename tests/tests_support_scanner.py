@@ -2,6 +2,8 @@
 import os
 import time
 
+from src.services.scanner.core.session import Event
+
 
 class _Reader:
     name = "stand-in"
@@ -15,7 +17,6 @@ class CrashingSession:
         self.reader, self.net, self.count = _Reader(), None, 0
 
     def add_frame(self, image, meta):
-        from src.services.scanner.core.session import Event
         if meta.capture_id == "crash":
             os._exit(3)
         if meta.capture_id == "hang":
@@ -27,6 +28,9 @@ class CrashingSession:
         self.count += 1
         reason = os.environ.get("OMP_NUM_THREADS") if meta.capture_id == "threads" else str(self.count)
         return [Event("frame", meta.capture_id, item_id=str(os.getpid()), reason=reason)]
+
+    def unread(self, meta):
+        return [Event("frame", meta.capture_id, item_id=str(os.getpid()), accepted=False, reason="not_read")]
 
     def state(self):
         return self.count

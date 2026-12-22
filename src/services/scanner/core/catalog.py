@@ -9,7 +9,7 @@ import re
 from array import array
 from collections import defaultdict
 from dataclasses import dataclass, field
-from typing import Dict, Iterable, List, Optional, Sequence, Tuple
+from typing import Dict, Iterable, List, Optional, Sequence, Set, Tuple
 
 import numpy as np
 from rapidfuzz import fuzz, process
@@ -28,6 +28,12 @@ _FOLD = str.maketrans("OQDILSZBG", "000115286")
 def fold(text: str) -> str:
     """One spelling for look-alike glyphs, without punctuation."""
     return re.sub(r"[^A-Z0-9]", "", text.upper()).translate(_FOLD)
+
+
+def _rarity(text: Optional[str]) -> str:
+    """The rarity, or "" where the catalogue has a note about the print run instead (``New``, ``Reprint``, ``2``)."""
+    text = (text or "").strip()
+    return "" if text.isdigit() or text.casefold() in ("new", "reprint") else text
 
 
 def words(text: str) -> List[str]:
@@ -52,6 +58,7 @@ class Card:
     images: List[int] = field(default_factory=list)
     owners: Dict[int, int] = field(default_factory=dict)      # artwork -> catalogue record
     link: bool = False
+    pendulum: bool = False
     printings: Dict[str, List[Printing]] = field(default_factory=dict)
     _spellings: Optional[Dict[str, str]] = None
 
@@ -76,6 +83,19 @@ class Card:
                             found.setdefault(f"{match[1]}-{region}{match[3]}", code)
             self._spellings = found
         return self._spellings
+
+    def rarities(self, code: str) -> Tuple[Set[str], bool]:
+        """The rarities a printed code can have, and whether the catalogue is clear about them.
+
+        Regional listings are often incomplete. When the English code of the same number has
+        rarities the regional one lacks, all of them are possible and none is certain.
+        """
+        listed = {p.rarity for p in self.printings.get(self.spellings().get(code, code), ())}
+        match = _REGIONAL.fullmatch(code) or _LEGACY.fullmatch(code)
+        english = {p.rarity for region in ("EN", "E", "") for p in self.printings.get(
+            f"{match[1]}-{region}{match[3]}", ())} if match else set()
+        found = (listed | english) - {""}
+        return found, bool(listed) and "" not in listed and not (english - {""}) - listed
 
 
 def code_language(code: str) -> Optional[str]:
@@ -149,6 +169,7 @@ class CoreCatalog:
 
     def _add_printings(self, card: Card, record) -> None:
         card.link = card.link or "link" in (record.type or "").lower()
+        card.pendulum = card.pendulum or "pendulum" in (record.type or "").lower()
         for image in record.card_images or ():
             if image.id not in card.images:
                 card.images.append(image.id)
@@ -157,7 +178,7 @@ class CoreCatalog:
             code = (entry.set_code or "").strip().upper()
             if not code:
                 continue
-            printing = Printing(record.id, code, entry.set_rarity, entry.image_id, entry.variant_id)
+            printing = Printing(record.id, code, _rarity(entry.set_rarity), entry.image_id, entry.variant_id)
             known = card.printings.setdefault(code, [])
             if not any((p.rarity, p.image_id) == (printing.rarity, printing.image_id) for p in known):
                 known.append(printing)

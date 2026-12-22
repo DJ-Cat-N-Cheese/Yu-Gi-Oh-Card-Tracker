@@ -5,10 +5,24 @@
 ```python
 session = ScanSession(CoreCatalog({"en": cards, "de": german_cards}), create_reader(), "data/images",
                       net=GlyphNet.load("data/models/glyphs"))
-events = session.add_frame(image, FrameMeta(capture_id="c1", rotation=90, placement="7", covered=0.8))
+events = session.add_frame(image, FrameMeta(capture_id="c1", rotation=90, device="k3f9", placement="7",
+                                            covered=0.8))
 ```
 
-`add_frame` takes about half a second and works on the calling thread: run it on a worker, never on the event loop, or use `ScanEngine` below. One session is used by one thread. Pictures of an earlier card (same `placement`) may follow later, when nothing else waits: they improve that card. Call `forget(item_id)` once a person has saved, corrected or removed an item.
+`add_frame` takes about half a second and works on the calling thread: run it on a worker, never on the event loop, or use `ScanEngine` below. One session is used by one thread. Pictures of an earlier card (same `device` and `placement`) may follow later, when nothing else waits: they improve that card.
+
+`read_picture(image)` answers for one finished picture of one card, such as an upload: an item that is named, ready or open. It leaves the card on the table alone.
+
+## One item for each card put down
+
+The core, not the page, makes sure that no card is doubled or lost:
+
+* Every card put down is an item with evidence of its own. Pictures of one never change another.
+* The same card again within the last 12, or after a hand was over it, may be one more copy or the same one: lifted, moved, uncovered. A picture cannot tell. It becomes an item in review with `repeats` = the other item's ID. Two certain, different printings need no question.
+* The page asks once per such item. Yes: `confirm_copy(item_id)`; nothing has to be read again. No: `forget(item_id)`.
+* Call `forget(item_id)` after a person saved, corrected or removed an item. The card may go on lying there; it is not reported again.
+* One picture with another name in the middle of a placement is `unsure`, not an entry. The next picture decides.
+* A picture the reader could not read is tried again. If that fails too, the card stays open with the reason `not_read`. Send the same capture again or take another; nothing is counted twice.
 
 ## Input
 
@@ -16,29 +30,29 @@ events = session.add_frame(image, FrameMeta(capture_id="c1", rotation=90, placem
 |---|---|
 | `capture_id`, `sequence` | Identity of the picture. Sent twice, it gets the first answer again and changes nothing |
 | `rotation` | Clockwise degrees that make the picture upright (0, 90, 180, 270) |
+| `device` | Random name the page makes up each time it loads. Without it a counter that starts again cannot be told from a late picture, and late pictures become a question instead of improving their card |
 | `placement` | The device's counter. It changes when something covered the card and the picture became still again |
-| `covered` | Largest share of the card area hidden since the last placement, 0 to 1, if the device knows it |
-| `at` | Device clock in seconds, if known. A picture without a name less than a second before the next placement was the same card arriving |
-| `force` | The user says: this is one more copy |
+| `covered` | Largest share of the card area hidden since the last placement, 0 to 1, if the device knows it. Unknown counts as covered |
+| `at` | Device clock in seconds, if known. Less than a second after its first picture it is the same card, still arriving |
+| `force` | The user says: this is one more copy. Several pictures of one tap share the `capture_id` and differ in `sequence` |
 
 ## Events
 
 | `type` | Meaning |
 |---|---|
-| `frame` | Always sent. `accepted`, `reason` (`blurry`, `no_card`, `same_card`, `late`), `more` (another picture of this card would help) and `after` (seconds to wait for it), `light` |
+| `frame` | Always sent. `accepted`, `reason` (`blurry`, `no_card`, `unsure`, `late`, `not_read`), `more` (another picture of this card would help) and `after` (seconds to wait for it), `light` |
 | `item` | A new or changed card. The same `item.id` is updated as more is read. An item that was `ready` never changes again |
-| `copy_question` | The card of `item_id` was moved, or a second copy lies on it. A picture cannot tell. `reason` is `moved` or `same_place`. Nothing is added; it may be sent again, so show one question per item |
 
 `light.problems` is what was measured: `reflection`, `dark`, `dark_edge` (lower edge of the card), `blur`, `far`. Show these. `light.advice` is a guess at what helps, not yet proven with recordings in other light: `move_lamp`, `tilt_camera`, `more_light`, `hold_still`, `closer` or empty. `light.hidden` names the printed areas nobody could read: `name`, `artwork`, `set_code`, `edition`.
 
-An item is `ready` or `needs_review`. Reasons: `no_card`, `unconfirmed` (name read, but neither artwork nor code confirms it), `set_code`, `code_not_in_catalog` (see `read_code`), `edition`, `rarity`, `language` (code and text disagree, or neither says it), `artwork` (several artworks fit, or the catalogue lists another one for this code). Each field has its own state: `certain`, `suggested` or `unknown`. Only `certain` fields may be saved without a person.
+An item is `ready` or `needs_review`. Reasons: `no_card`, `not_read`, `unconfirmed` (name read, but neither artwork nor code confirms it), `set_code`, `code_not_in_catalog` (see `read_code`), `edition`, `rarity`, `language` (code and text disagree, or neither says it), `artwork` (several artworks fit, or the catalogue lists another one for this code), `same_card` (all is clear except whether it is one more copy; `repeats` is set earlier). Each field has its own state: `certain`, `suggested` or `unknown`. Only `certain` fields may be saved without a person.
 
 ## How a card is decided
 
 1. **Name.** The text reader reads the whole picture. A strong title at the top is enough to show the name; so are title and effect text that agree. Accepting the card also needs the catalogue artwork in the picture or its printed code. If neither works, a brightened copy is read once more, and a damaged title is checked against the artwork.
 2. **Place.** The artwork gives the exact position of every printed line, whatever the angle.
-3. **Printing.** The lower card is straightened and read again. A small network scores the codes this card can carry. The evidence of all pictures is added, with a limit, because pictures of a card lying still repeat the same error. A code needs two independent readings or a clear lead with a good fit; contradicting readings are a question.
-4. **Rarity** follows from the code only if the catalogue has a single rarity for it. Otherwise the item needs review with everything else filled in.
+3. **Printing.** The lower card is straightened and read again. A small network scores the codes this card can carry. The evidence of all pictures is added, with a limit, because pictures of a card lying still repeat the same error. Only what stands at the place of the code on this card counts, and one picture is one vote. A code needs two pictures in which it was read, or a clear lead with a good fit that also beats every code one digit away: otherwise a code missing in the catalogue would be taken for its listed neighbour. A single contradicting reading makes it a question.
+4. **Rarity** follows from the code only if the catalogue has a single rarity for it, and for a regional code only if its English sibling has no others. `New`, `Reprint` and numbers in the catalogue are no rarities. Otherwise the item needs review with everything else filled in.
 5. **No edition line** is believed only when the smaller number beside it was readable twice.
 
 Catalogue rules: records with the same name are one card; every artwork is tried; a clear code the catalogue does not have is reported, never replaced.
@@ -47,16 +61,16 @@ Catalogue rules: records with the same name are one card; every artwork is tried
 
 `session.picture(item_id)` (or `engine.picture`) gives the best straightened colour picture of the item: 750 x 1095 JPEG without metadata, plus `quality`, `complete` (share of the card that was in view, the rest is black), `image_id` and `capture_id`. It is `None` when the artwork could not be located.
 
-* Ask when saving, before `forget(item_id)`. The core keeps the last 12 items in memory and writes nothing.
+* Ask when saving, before `forget(item_id)`. The core keeps the last 13 items in memory and writes nothing.
 * It belongs to the item, not to the card name. A corrected card keeps its picture.
-* After a `copy_question` it no longer changes, because another copy may lie there.
+* It never comes from a possible second copy: that one has an item and a picture of its own.
 * For a frame kept in review, `portrait.from_frame(image, image_ids, images_dir)` straightens it once a person has said which card it is.
 
 Storing, showing and deleting it is the server's job.
 
 ## Own process
 
-`ScanEngine(load_cards, images_dir, network_dir, on_status=...)` runs a session in a child process: `add_frame`, `picture`, `forget`, `clear`, `catalog_changed`, `stop`. It starts with the first picture and stops after five idle minutes; the card on the table survives that. A crash or a hang costs one picture (`EngineError`). Without a reader it raises `ReaderUnavailable`, and `status` is `unavailable` with a message for the user.
+`ScanEngine(load_cards, images_dir, network_dir, on_status=...)` runs a session in a child process: `add_frame`, `read_picture`, `match_crop`, `picture`, `confirm_copy`, `forget`, `clear`, `catalog_changed`, `stop`. It starts with the first picture and stops after five idle minutes. All cards seen survive a stop, a crash and a hang. The picture that caused it is answered with `not_read`; `EngineError` only comes when the process does not start again. Without a reader it raises `ReaderUnavailable`, and `status` is `unavailable` with a message for the user.
 
 ## When to send a picture
 
