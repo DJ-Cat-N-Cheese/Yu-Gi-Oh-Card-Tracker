@@ -1,5 +1,6 @@
 """Text readers. The core needs one that returns lines with their position; which one is a detail."""
 import base64
+import hashlib
 import importlib.util
 import json
 import logging
@@ -59,27 +60,71 @@ class ReaderUnavailable(RuntimeError):
         self.code = code
 
 
+# Seconds one picture may take. The engine waits for the reader exactly as long, so neither gives up while the other
+# still works. Before its first answer macOS prepares the models for the helper, which may take minutes on a busy
+# computer and begins again with every new helper. So that one is not ended because a picture ran out of time.
+PICTURE, PREPARING = 45., 600.
+
+
+def build_helper(folder: str) -> Optional[str]:
+    """The text helper as a program of its own in ``folder``, built only when its source is new.
+
+    macOS keeps the prepared models for a program it knows; a script would be a new one at every start.
+    """
+    source = Path(__file__).with_name("text_reader.swift")
+    try:
+        program = Path(folder) / f"text_reader-{hashlib.sha256(source.read_bytes()).hexdigest()[:16]}"
+        if not program.is_file():
+            Path(folder).mkdir(parents=True, exist_ok=True)
+            partial = program.with_name(f".{program.name}.{os.getpid()}")
+            try:
+                subprocess.run(["/usr/bin/swiftc", "-O", str(source), "-o", str(partial)], check=True, timeout=180,
+                               stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+                os.replace(partial, program)
+            finally:
+                partial.unlink(missing_ok=True)
+            for old in Path(folder).glob("text_reader-*"):
+                if old != program:
+                    old.unlink(missing_ok=True)
+        return str(program)
+    except (OSError, subprocess.SubprocessError) as error:
+        logger.warning("Text helper not built, the script is used instead (%s)", type(error).__name__)
+        return None
+
+
 class AppleVisionReader:
-    """A small helper process around macOS text recognition. It uses the Neural Engine."""
+    """A small helper process around macOS text recognition. It uses the Neural Engine.
+
+    Only one helper runs at a time, and it ends with this reader. ``deadline`` (``time.monotonic``) is when whoever
+    asked stops waiting. ``state``: ``cold``, ``preparing`` until the first answer of all, ``ready``, or
+    ``restarting`` for a helper that follows one that failed.
+    """
     name = "apple_vision"
 
-    def __init__(self, first_timeout: float = 210., timeout: float = 10.):
-        self._timeouts = first_timeout, timeout
+    def __init__(self, folder: str = "", first_timeout: float = PREPARING, timeout: float = 10.):
+        self._folder, self._first_timeout, self._timeout = folder, first_timeout, timeout
+        self.deadline = float("inf")
         self._process: Optional[subprocess.Popen] = None
+        self._warm, self._answered, self._started = False, False, 0.
+        self._unsent, self._answer, self._owed = memoryview(b""), bytearray(), False
         self._lock = threading.Lock()
 
+    @property
+    def state(self) -> str:
+        if self._process is None:
+            return "cold"
+        return "ready" if self._warm else "restarting" if self._answered else "preparing"
+
     @staticmethod
-    def command() -> Optional[List[str]]:
-        if sys.platform != "darwin":
+    def command(folder: str = "") -> Optional[List[str]]:
+        if sys.platform != "darwin" or not os.path.exists("/usr/bin/swift"):
             return None
-        source = Path(__file__).with_name("text_reader.swift")
-        binary = source.with_suffix("")
-        if binary.is_file():
-            return [str(binary)]
-        return ["/usr/bin/swift", str(source)] if os.path.exists("/usr/bin/swift") and source.is_file() else None
+        program = build_helper(folder) if folder else None
+        return [program] if program else ["/usr/bin/swift", str(Path(__file__).with_name("text_reader.swift"))]
 
     def close(self) -> None:
         process, self._process = self._process, None
+        self._warm, self._owed = False, False
         if process:
             process.kill()
             process.wait(timeout=2)
@@ -87,45 +132,54 @@ class AppleVisionReader:
             process.stdout.close()
 
     def _exchange(self, payload: bytes) -> list:
-        cold = self._process is None
-        if cold:
-            command = self.command()
+        if self._process is None:
+            command = self.command(self._folder)
             if not command:
                 raise ReaderUnavailable("reader_missing", "Text recognition of macOS is not available.")
             self._process = subprocess.Popen(command, stdin=subprocess.PIPE, stdout=subprocess.PIPE,
                                              stderr=subprocess.DEVNULL, bufsize=0)
-        process = self._process
-        end = time.monotonic() + self._timeouts[0 if cold else 1]
-        remaining, answer = memoryview(payload), bytearray()
-        with selectors.DefaultSelector() as selector:
-            for stream, event in ((process.stdin, selectors.EVENT_WRITE), (process.stdout, selectors.EVENT_READ)):
+            self._started = time.monotonic()
+            for stream in (self._process.stdin, self._process.stdout):
                 os.set_blocking(stream.fileno(), False)
+        end = min(self.deadline, time.monotonic() + self._timeout if self._warm else self._started + self._first_timeout)
+        if self._owed:
+            self._finish(end)               # the answer for a picture nobody waits for any more
+        self._unsent, self._answer, self._owed = memoryview(payload), bytearray(), True
+        return self._finish(end)
+
+    def _finish(self, end: float) -> list:
+        """Send what is left of the picture and wait for its line. May be called again after a ``TimeoutError``."""
+        for stream, event in ((self._process.stdin, selectors.EVENT_WRITE), (self._process.stdout, selectors.EVENT_READ)):
+            with selectors.DefaultSelector() as selector:
                 selector.register(stream, event)
-                while True:
+                while self._unsent if event == selectors.EVENT_WRITE else not self._answer.endswith(b"\n"):
                     if not selector.select(max(0., end - time.monotonic())):
                         raise TimeoutError("text recognition did not answer")
                     if event == selectors.EVENT_WRITE:
-                        remaining = remaining[os.write(stream.fileno(), remaining):]
-                        if not remaining:
-                            break
-                    else:
-                        chunk = os.read(stream.fileno(), 65536)
-                        if not chunk:
-                            raise EOFError("text recognition stopped")
-                        answer.extend(chunk)
-                        if answer.endswith(b"\n"):
-                            return json.loads(answer)
-                selector.unregister(stream)
+                        self._unsent = self._unsent[os.write(stream.fileno(), self._unsent):]
+                        continue
+                    chunk = os.read(stream.fileno(), 65536)
+                    if not chunk:
+                        raise EOFError("text recognition stopped")
+                    self._answer.extend(chunk)
+        self._owed, self._warm, self._answered = False, True, True
+        return json.loads(self._answer)
 
     def read(self, gray: np.ndarray) -> List[Line]:
         ok, image = cv2.imencode(".jpg", gray, [cv2.IMWRITE_JPEG_QUALITY, 92])
         if not ok:
             raise ValueError("invalid picture")
         with self._lock:
+            if time.monotonic() >= self.deadline:       # nothing is wrong with the helper
+                raise TimeoutError("no time left for this picture")
             try:
                 rows = self._exchange(base64.b64encode(image) + b"\n")
                 return [self._line(*row) for row in rows]
-            except (OSError, EOFError):                   # TimeoutError is an OSError
+            except TimeoutError:
+                if self._warm or time.monotonic() >= self._started + self._first_timeout:
+                    self.close()
+                raise
+            except (OSError, EOFError):
                 self.close()
                 raise
             except (TypeError, ValueError) as error:
@@ -175,14 +229,14 @@ class DoctrReader:
         return lines
 
 
-def create_reader(prefer: Optional[str] = None) -> TextReader:
-    """The reader of this machine. Raises ReaderUnavailable with a message for the user.
+def create_reader(prefer: Optional[str] = None, folder: str = "") -> TextReader:
+    """The reader of this machine; ``folder`` is where its helper program may be kept. Raises ReaderUnavailable with a message for the user.
 
     docTR only runs when asked for by name: it downloads model weights whose
     licence its project does not state.
     """
-    if prefer in (None, "apple_vision") and AppleVisionReader.command():
-        return AppleVisionReader()
+    if prefer in (None, "apple_vision") and AppleVisionReader.command(folder):
+        return AppleVisionReader(folder)
     if prefer == "doctr" and DoctrReader.installed():
         return DoctrReader()
     raise ReaderUnavailable(

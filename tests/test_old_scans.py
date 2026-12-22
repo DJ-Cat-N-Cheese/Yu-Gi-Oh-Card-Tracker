@@ -117,15 +117,53 @@ def test_bad_files_and_links_do_not_stop_the_job(folder):
     assert (work.counts, work.done) == ({"open": 1, "unreadable": 3, "certain": 5}, 9)
 
 
-def test_an_unknown_card_or_one_failure_stays_open_but_a_broken_engine_ends_the_job(folder):
-    store, broken = Store(), EngineError("engine_stopped", "stopped")
-    list(make_handler(str(folder), Engine(c502=broken), store)(job()))
-    assert store.states()["502.jpg"] == "open" and store.states()["7001.jpg"] == "certain"
-    store = Store()
-    list(make_handler(str(folder), Engine(c502=ValueError("unknown")), store)(job()))
-    assert store.states()["502.jpg"] == "open"
+class Outage(Engine):
+    """Fails for the given calls, counted from 1, with the reader's outage; works otherwise."""
+    def __init__(self, calls, code="reader_failed"):
+        super().__init__()
+        self.calls, self.code = calls, code
+
+    def match_crop(self, picture, card_id, owned):
+        match = super().match_crop(picture, card_id, owned)
+        if len(self.asked) in self.calls:
+            raise EngineError(self.code, "no answer")
+        return match
+
+
+def test_an_outage_is_no_result_and_the_picture_is_tried_again(folder):
+    store, work = Store(), job()
+    list(make_handler(str(folder), Outage({1, 3}), store)(work))
+    assert set(store.states().values()) == {"certain"} and len(store.saved) == store.calls == 5
+    assert (work.done, work.counts, work.position) == (5, {"certain": 5}, {"last": "7001(10).jpg"})
+
+
+@pytest.mark.parametrize("calls, saved", [(range(1, 99), 0), (range(3, 99), 2)])
+def test_a_longer_outage_ends_the_job_and_a_later_start_leaves_nothing_out(folder, calls, saved):
+    store, work = Store(), job()
     with pytest.raises(EngineError):
-        list(make_handler(str(folder), Engine(c7001=broken), Store())(job()))
+        list(make_handler(str(folder), Outage(calls), store)(work))
+    assert len(store.saved) == saved and "open" not in store.states().values()
+    list(make_handler(str(folder), Engine(), store)(job(work.position)))
+    assert len(store.saved) == 5 and set(store.states().values()) == {"certain"}
+
+
+def test_it_waits_while_the_reader_gets_ready(folder):
+    store, work = Store(), job()
+    steps = len(list(make_handler(str(folder), Outage(range(1, 9), "reader_preparing"), store)(work)))
+    assert steps == 13 and work.done == 5 and set(store.states().values()) == {"certain"}
+
+
+def test_a_picture_that_always_fails_while_others_work_is_open(folder):
+    store, work = Store(), job()
+    list(make_handler(str(folder), Engine(c502=EngineError("engine_stopped", "stopped")), store)(work))
+    assert store.states()["502.jpg"] == "open" and work.counts == {"certain": 4, "open": 1}
+
+
+def test_an_unknown_card_or_a_picture_the_program_stumbles_over_stays_open(folder):
+    for error in (ValueError("unknown"), EngineError("recognition_failed", "failed")):
+        store = Store()
+        list(make_handler(str(folder), Engine(c502=error), store)(job()))
+        assert store.states()["502.jpg"] == "open" and store.states()["7001.jpg"] == "certain"
     with pytest.raises(ReaderUnavailable):
         list(make_handler(str(folder), Engine(c502=ReaderUnavailable("reader_missing", "none")), Store())(job()))
 

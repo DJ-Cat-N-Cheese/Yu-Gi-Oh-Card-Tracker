@@ -87,9 +87,9 @@ def test_an_unreadable_scan_stays_open_with_the_printings_of_its_card(old):
 def test_the_card_on_the_table_is_not_touched(old):
     session, show, crops = old
     show("Lantern Keeper Ondra", LANTERN, "TSTA-EN001")
-    before = session.state()
     match_crop(session, crops[10000001], 10000001)
-    assert session.state() == before and before["table"] is None and not before["known"] and not before["answered"]
+    assert session._table is None and not session._known and not session._answered
+    assert session.changes()[1] == {}
 
 
 def test_unknown_cards_and_unusable_pictures_are_errors(old):

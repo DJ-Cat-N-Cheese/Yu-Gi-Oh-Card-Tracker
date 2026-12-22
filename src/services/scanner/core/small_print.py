@@ -9,7 +9,7 @@ import json
 import logging
 import re
 from collections import Counter
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from pathlib import Path
 from typing import Dict, Iterable, List, Optional, Sequence, Set, Tuple
 
@@ -41,12 +41,17 @@ _OTHER_LINES = ("LimitedEditi", "LimitedEdit", "LimitedEd", "LIMITEDED", "LIMITE
 _CODE_PLACE, _LINK_CODE_PLACE = (160, 266, 262, 304), (142, 266, 246, 304)
 _PENDULUM_CODE_PLACE = (8, 352, 120, 391)       # below the lower text, not seen on a recorded card yet
 _FOOTER = 365
+# Older cards have the edition line under the picture on the left, at the height of the code: x, then y.
+_UNDER_PICTURE = (130, 268, 300)
 _FREE_CODE = re.compile(r"[A-Z0-9]{3,4}-[A-Z]{2}[0-9O]{3}")
 _OLD_FREE_CODE = re.compile(r"[A-Z0-9]{2,4}-[EGFISP]?[0-9O]{3}(?![A-Z0-9])")
 _OLD_CODE = re.compile(r"[A-Z0-9]+-[EGFISP]?\d+")
-_EDITION = r"(?:[eé]di[tlf][il1l]on|auflage|edizione|edi[cç][il1][oó]n|edi[cç][aã]o)"
-# The "1st" itself must be read, in any of the languages, not only the word next to it.
-_FIRST = re.compile(r"(?:^|[^a-z0-9])[1il|!]\s?(?:st|s[f7]|er|[eè]?re|[eaª°º\"'’])?\s?[.,]?\s*" + _EDITION, re.IGNORECASE)
+_SET_LETTERS = re.compile(r"(?<![A-Z0-9])([A-Z0-9]{3,4})\s?[-–—]\s?[A-Z0-9]")
+# The whole "1st" must be read, in any of the languages. A lone stroke before the word may be what is left of
+# "Limited", so it does not count, and only "1st" itself may be read with a letter for the digit.
+_FIRST = re.compile(r"(?:^|[^a-z0-9])(?:[1il|!]\s?(?:s[tf7]|5t)\s?\.?\s*[eé]di[tlf][il1]on"
+                    r"|1\s?(?:[eèé]?re|er|e)\s?\.?\s*[eé]di[tlf][il1]on|1\s?[.,]\s*auflage"
+                    r"|1\s?[aª°º]\s?\.?\s*(?:edizione|edi[cç][il1][oó]n|edi[cç][aã]o))", re.IGNORECASE)
 _NOT_FIRST = re.compile(r"[il1]{1,2}[mrn]{1,3}[il1]t|duel|dual|term[il1]n", re.IGNORECASE)
 
 
@@ -78,6 +83,17 @@ def _words(lines: Iterable[Line], matrix: np.ndarray) -> List[_Word]:
 
 
 _LOWER_TO_CARD = np.float64([[1 / _LOWER_SCALE, 0, 0], [0, 1 / _LOWER_SCALE, _LOWER_TOP], [0, 0, 1]])
+
+
+def _edition_lines(lower: Iterable[Line], pendulum: bool) -> List[Line]:
+    """What was read at the two places where the edition is printed. A pendulum card has text at one of them."""
+    found = []
+    for line in lower:
+        x, y = line.left / _LOWER_SCALE, _LOWER_TOP + (line.top + line.height / 2) / _LOWER_SCALE
+        right, first, last = _UNDER_PICTURE
+        if x < 140 and line.top > (_FOOTER - _LOWER_TOP) * _LOWER_SCALE or not pendulum and x < right and first <= y <= last:
+            found.append(line)
+    return found
 
 
 def _is_first_edition(footer: Iterable[Line]) -> bool:
@@ -236,8 +252,14 @@ def line_crops(gray, matrix, link: bool = False) -> List[np.ndarray]:
 
 
 def _neighbours(code: str) -> List[str]:
-    """The codes one digit away. They exist somewhere, whether or not the catalogue lists them for this card."""
-    return [code[:at] + digit + code[at + 1:] for at in range(max(0, len(code) - 3), len(code))
+    """The codes one digit or one set letter away. They may exist, whether or not the catalogue lists them here.
+
+    Glyphs that look alike are no neighbours: nobody can tell them apart, and no two sets differ only by them.
+    """
+    letters = code.split("-")[0]
+    other_sets = [code[:at] + char + code[at + 1:] for at in range(len(letters)) for char in
+                  "ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789" if fold(char) != fold(code[at])] if "-" in code else []
+    return other_sets + [code[:at] + digit + code[at + 1:] for at in range(max(0, len(code) - 3), len(code))
             for digit in "0123456789" if digit != code[at] and code[at] != "-"]
 
 
@@ -265,16 +287,36 @@ def read_edition(gray, matrix, net: GlyphNet) -> EditionLine:
                        lead(line, _OTHER_LINES, whole))
 
 
-def edition_place_is_clear(gray, matrix) -> bool:
-    """Whether the place of the edition line looks like the bare card right of it: not burnt out, dark or covered."""
-    place = rectify(gray, matrix, (50, 378, 92, 386), 2.).astype(np.float32)
-    beside = rectify(gray, matrix, (97, 378, 111, 386), 2.).astype(np.float32)
+def _is_clear(gray, matrix, place, beside) -> bool:
+    """Whether a place looks like the bare card right of it: not burnt out, dark, covered or printed on."""
+    place, beside = (rectify(gray, matrix, box, 2.).astype(np.float32) for box in (place, beside))
     level = float(np.median(beside))
     return (30 < level < 225 and abs(float(np.median(place)) - level) < .12 * level
-            and float((place > 245).mean()) < .02)
+            and float((place > 245).mean()) < .02 and float(place.std()) < 1.6 * float(beside.std()) + 3)
 
 
-_SET_LETTERS = re.compile(r"(?<![A-Z0-9])([A-Z0-9]{3,4})\s?[-–—]\s?[A-Z0-9]")
+def edition_places_are_clear(gray, matrix) -> bool:
+    """Both places of the line. It only suggests an answer: a sleeve or a finger may look like a bare card."""
+    return (_is_clear(gray, matrix, (50, 378, 92, 386), (97, 378, 111, 386))
+            and _is_clear(gray, matrix, (24, 280, 84, 289), (96, 280, 150, 289)))
+
+
+@dataclass(frozen=True)
+class PrintLook:
+    """What one picture shows of the printing, before it counts for any card."""
+    hints: Set[str]                             # codes of the card, read somewhere
+    placed: bool = False                        # the place of the card is known; without it nothing below is
+    found: Set[str] = frozenset()               # codes of the card, read where the code is printed
+    free: Set[str] = frozenset()                # complete codes exactly as read there
+    letters: Set[str] = frozenset()             # set letters as read there, folded
+    views: Optional[list] = None                # for the network, and what it says to the codes of the card
+    values: Optional[Dict[str, float]] = None
+    supported: Set[str] = frozenset()           # codes of the card for which this picture alone speaks
+    edition_read: bool = False                  # by the text reader, the whole "1st Edition"
+    edition_word: bool = False                  # by the network: the word at its place ...
+    edition_first: bool = False                 # ... and the "1st" before it
+    edition_other: bool = False                 # another line, such as "Limited Edition"
+    edition_absent: bool = False                # both places look empty
 
 
 def code_area(matrix: np.ndarray, link: bool, width: int, height: int) -> Optional[Tuple[float, float, float, float]]:
@@ -298,14 +340,10 @@ class PrintEvidence:
     # The network alone must also prefer the code to its neighbours, which nobody asked it about before.
     # Without this a code missing in the catalogue is taken for the listed one next to it.
     NEIGHBOUR_LEAD, NEIGHBOUR_LEAD_UNREAD = 2., 3.      # with one reading of the code, and without any
-    # The edition line: the word at its place, the "1st" itself in the same or another picture, and clearly no
-    # other line such as "Limited Edition". Set on 58 recorded first editions: 27 found, 0 hits at 500 other
+    # The edition line at the bottom: the word at its place, the "1st" itself in the same or another picture, no
+    # line such as "Limited Edition". Set on 58 recorded first editions: 27 found, 0 hits at 500 other
     # places and 0 of 360 drawn lines with other wording. No real card with other wording was available yet.
     EDITION_WORD, EDITION_FIRST, EDITION_OTHER = 12., 1.5, -10.
-    ABSENT_READS = 2
-    # Off on purpose. The readable set letters alone ("ABCD-") would settle many codes, but a code missing in the
-    # catalogue would then be taken for its listed neighbour. They only order the suggestions.
-    LETTERS_DECIDE = False
     # Pictures of a card lying still repeat the same error. Beyond this many they refine the
     # average but add no weight, so waiting never turns a doubtful code into a certain one.
     MAX_WEIGHT = 6
@@ -322,9 +360,8 @@ class PrintEvidence:
         self._views: List[List[View]] = []
         self._leads: Dict[str, tuple] = {}
         self._best_fit = -99.
-        self._edition_word = self._edition_first = self._edition_other = False
-        self._edition_read = False
-        self._absent = 0
+        self._editions: List[PrintLook] = []
+        self._edition_other = self._edition_absent = False
         self._final: Optional[tuple] = None
 
     def __getstate__(self):
@@ -353,51 +390,75 @@ class PrintEvidence:
         places = [_LINK_CODE_PLACE if self._link else _CODE_PLACE] + [_PENDULUM_CODE_PLACE] * self._pendulum
         return any(x0 <= word.x <= x1 and y0 <= word.y <= y1 for x0, y0, x1, y1 in places)
 
-    def add(self, gray, matrix: Optional[np.ndarray], whole: Sequence[Line], lower: Sequence[Line],
-            card_ids: Sequence[int], exact: bool = True) -> None:
-        """One picture. ``whole`` was read in all of it, ``lower`` in its ``lower_card``. ``matrix`` is None if the
-        card was not found in it; then no place is known and nothing in it can prove a printing. ``exact``: it comes from the artwork."""
+    def look(self, gray, matrix: Optional[np.ndarray], whole: Sequence[Line], lower: Sequence[Line],
+             card_ids: Sequence[int], exact: bool = True) -> PrintLook:
+        """Read one picture; nothing is counted yet. ``whole`` was read in all of it, ``lower`` in its
+        ``lower_card``. ``matrix`` is None if the card was not found in it; then no place is known and nothing in
+        it can prove a printing. ``exact``: the matrix comes from the artwork."""
         if matrix is None:
-            self.hints.update(self._known_codes(_words(whole, np.eye(3))))
-            return
-        self.pictures += 1
+            return PrintLook(self._known_codes(_words(whole, np.eye(3))))
         words = [word for word in [*_words(whole, np.linalg.inv(matrix)), *_words(lower, _LOWER_TO_CARD)]
                  if self._at_code_place(word)]
         found = self._known_codes(words)
-        self.reads.update(found)
         forms = [_FREE_CODE] + [_OLD_FREE_CODE] * any(map(_OLD_CODE.fullmatch, self.spellings))
-        self.free.update({match[0] for word in words for form in forms
-                          for match in [form.search(word.text.upper())] if match})
-        self.letters.update({fold(match[1]) for word in words
-                             for match in [_SET_LETTERS.search(word.text.upper())] if match})
-        footer = [line for line in lower if line.top > (_FOOTER - _LOWER_TOP) * _LOWER_SCALE]
-        self._edition_read = self._edition_read or _is_first_edition(footer)
-        self._edition_other = self._edition_other or any(
-            _NOT_FIRST.search(reading) for line in footer if line.left < 140 * _LOWER_SCALE for reading in line.readings)
+        free = {match[0] for word in words for form in forms
+                for match in [form.search(word.text.upper())] if match}
+        letters = {fold(match[1]) for word in words
+                   for match in [_SET_LETTERS.search(word.text.upper())] if match}
+        views = values = None
+        supported = set(found)
         if self._net is not None and self.spellings:
             views = self._net.views(line_crops(gray, matrix, self._link)[:1 if found else 3], 2.)
             values = self._net.explain(views, self.spellings)
-            for code, value in values.items():
-                self.scores[code] += value
-            self._best_fit = max([self._best_fit, *values.values()])
-            self._views.append(views)
-            self._leads = {}
-        self._add_edition(gray, matrix, _passcode_digits(footer) if exact else "", card_ids)
+            best = max(values, key=values.get)
+            if values[best] > self.CODE_FIT:
+                supported.add(best)
 
-    def _add_edition(self, gray, matrix, digits, card_ids) -> None:
-        if self._edition_read:
+        lines = _edition_lines(lower, self._pendulum)
+        read = _is_first_edition(lines)
+        other = any(_NOT_FIRST.search(reading) for line in lines for reading in line.readings)
+        word = first = False
+        empty = True
+        if self._net is not None:
+            seen = read_edition(gray, matrix, self._net)
+            if seen.other <= self.EDITION_OTHER:
+                word, first = seen.word >= self.EDITION_WORD, seen.first >= self.EDITION_FIRST
+            other = other or seen.other > 0 and seen.word >= self.EDITION_WORD
+            empty = seen.word < 0 and seen.first < 0
+        footer = [line for line in lower if line.top > (_FOOTER - _LOWER_TOP) * _LOWER_SCALE]
+        digits = _passcode_digits(footer) if exact else ""
+        # Both places visible and empty, and the darker, smaller number beside one of them was readable.
+        absent = (empty and not (read or word or first or other) and len(digits) >= 6
+                  and any(digits in f"{card_id:08}" for card_id in card_ids) and edition_places_are_clear(gray, matrix))
+        return PrintLook(set(), True, found, free, letters, views, values, supported, read, word, first, other, absent)
+
+    def add(self, *picture, **options) -> None:
+        """Read one picture and count it. Arguments as for ``look``."""
+        self.count(self.look(*picture, **options))
+
+    def count(self, look: PrintLook) -> None:
+        self.hints.update(look.hints)
+        if not look.placed:
             return
-        seen = read_edition(gray, matrix, self._net) if self._net is not None else EditionLine(0., 0., 0.)
-        if seen.other <= self.EDITION_OTHER:
-            self._edition_word = self._edition_word or seen.word >= self.EDITION_WORD
-            self._edition_first = self._edition_first or seen.first >= self.EDITION_FIRST
-        elif seen.other > 0 and seen.word >= self.EDITION_WORD:
-            self._edition_other = True              # one picture that says something else is a contradiction
-        # "No edition line" is only believed where its place is clearly visible and empty,
-        # and the darker, smaller number next to it was readable.
-        if (seen.word < 0 and seen.first < 0 and len(digits) >= 6 and edition_place_is_clear(gray, matrix)
-                and any(digits in f"{card_id:08}" for card_id in card_ids)):
-            self._absent += 1
+        self.pictures += 1
+        self.reads.update(look.found)
+        self.free.update(look.free)
+        self.letters.update(look.letters)
+        if look.values is not None:
+            for code, value in look.values.items():
+                self.scores[code] += value
+            self._best_fit = max([self._best_fit, *look.values.values()])
+            self._views.append(look.views)
+            self._leads = {}
+        # One picture that says something else is a contradiction, however many say "first".
+        self._edition_other = self._edition_other or look.edition_other
+        self._edition_absent = self._edition_absent or look.edition_absent
+        if look.edition_read or look.edition_word or look.edition_first:
+            self._editions.append(replace(look, views=None, values=None))
+
+    def doubt(self, codes: Iterable[str]) -> None:
+        """Another code was read on this card once. It is a question from now on."""
+        self.free.update(codes)
 
     def ranking(self) -> List[tuple]:
         weight = min(1., self.MAX_WEIGHT / max(1, self.pictures))
@@ -449,8 +510,6 @@ class PrintEvidence:
         ranking = self.ranking()
         if not ranking or self.unknown_code():
             return None
-        if self.LETTERS_DECIDE and len(self._by_letters()) == 1 and not self.free:
-            return self._by_letters()[0]
         code, score = ranking[0]
         margin = score - ranking[1][1] if len(ranking) > 1 else 99.
         if margin <= self.CODE_MARGIN and self.language and code_language(code) in (None, self.language):
@@ -462,25 +521,29 @@ class PrintEvidence:
         if any(fold(read) != fold(code) for read in self.free):
             return None                             # read differently at the same place, if only once
         if self.reads[code] >= 2:
-            return code
+            # The reader may repeat an error. Where the network clearly sees another code, it is a question.
+            return code if self._net is None or not self._views or self._lead(code) > -self.NEIGHBOUR_LEAD else None
         fits = self._net is not None and self._views and self._best_fit > self.CODE_FIT
         lead = self.NEIGHBOUR_LEAD if self.reads[code] else self.NEIGHBOUR_LEAD_UNREAD
         return code if fits and self._lead(code) > lead else None
 
-    def first_edition(self) -> Optional[bool]:
-        if self._edition_other:
-            return None
-        if self._edition_read or self._edition_word and self._edition_first:
-            return True
-        # A word there, even without a readable "1st", is no proof of a card without the line.
-        return False if self._absent >= self.ABSENT_READS and not self._edition_word else None
+    def _edition_looks(self) -> List[PrintLook]:
+        """Only pictures that show the same copy: a line seen before another code came to light proves nothing."""
+        code = self.code()
+        return [look for look in self._editions if code is None or code in look.supported]
 
-    def looks_like_first_edition(self) -> bool:
-        """A hint for a person, never a proof: the word is there, the "1st" before it was not readable."""
-        return (self._edition_word or self._edition_read) and not self._edition_other
+    def first_edition(self) -> Optional[bool]:
+        """True or None. A place that looks empty is no proof: it may be covered, or the line stands elsewhere."""
+        looks = self._edition_looks()
+        if self._edition_other or not looks:
+            return None
+        by_network = any(look.edition_word for look in looks) and any(look.edition_first for look in looks)
+        return True if by_network or any(look.edition_read for look in looks) else None
 
     def edition_hint(self) -> Optional[bool]:
-        """What the picture suggests. None: nothing was seen there, which speaks neither for nor against it."""
-        if self.looks_like_first_edition():
+        """What the picture suggests to a person. None: nothing was seen, which speaks neither for nor against it."""
+        if self._edition_other:
+            return False
+        if any(look.edition_read or look.edition_word for look in self._edition_looks()):
             return True
-        return False if self._edition_other or self._absent else None
+        return False if self._edition_absent and not self._editions else None

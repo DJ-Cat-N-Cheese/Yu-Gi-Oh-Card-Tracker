@@ -32,11 +32,17 @@ class CrashingSession:
     def unread(self, meta):
         return [Event("frame", meta.capture_id, item_id=str(os.getpid()), accepted=False, reason="not_read")]
 
-    def state(self):
-        return self.count
+    def changes(self):
+        return False, {}, self.count
 
-    def restore(self, state):
-        self.count = state
+    def known(self):
+        return []
+
+    def restore(self, items, rest):
+        self.count = rest
+
+    def remember(self, items):
+        pass
 
     def use_network(self, folder):
         self.net = folder
@@ -81,3 +87,59 @@ def network_download_fails(folder):
 
 def network_crashes(folder):
     os._exit(1)
+
+
+HELPER = """
+import base64, json, os, sys, time
+folder = sys.argv[1]
+with open(os.path.join(folder, "started"), "a") as file:
+    file.write(f"{os.getpid()}\\n")
+for text in sys.stdin:
+    while os.path.exists(os.path.join(folder, "hang")):
+        time.sleep(.02)
+    print(json.dumps([["TITLE", 1.0, [0, 0, 9, 0, 9, 9, 0, 9], []]]), flush=True)
+"""
+
+
+class ReadingSession(CrashingSession):
+    """With the real reader class, but a helper of our own instead of the one of macOS."""
+
+    def __init__(self, folder):
+        super().__init__()
+        import sys
+
+        from src.services.scanner.core.readers import AppleVisionReader
+        script = os.path.join(folder, "helper.py")
+        with open(script, "w") as file:
+            file.write(HELPER)
+        AppleVisionReader.command = staticmethod(lambda _="": [sys.executable, script, folder])
+        self.reader = AppleVisionReader(timeout=30., first_timeout=4.)
+        self.forgotten = []
+
+    def add_frame(self, image, meta):
+        if meta.capture_id.startswith("stuck"):
+            time.sleep(60)
+        try:
+            self.reader.read(image)
+        except OSError:
+            return self.unread(meta)
+        return [Event("frame", meta.capture_id, item_id=",".join(self.forgotten))]
+
+    def match_crop(self, crop, card_id):
+        raise OSError("the reader does not answer")
+
+    def forget(self, item_id):
+        self.forgotten.append(item_id)
+
+
+def reading(cards, images_dir, network_dir):
+    return ReadingSession(images_dir)
+
+
+def memory_breaks(cards, images_dir, network_dir):
+    session = real(cards, images_dir, network_dir)
+
+    def restore(items, rest):
+        raise KeyError("another version")
+    session.restore = restore
+    return session

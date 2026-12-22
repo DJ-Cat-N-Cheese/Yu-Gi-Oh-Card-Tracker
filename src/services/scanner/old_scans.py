@@ -99,7 +99,7 @@ def make_handler(folder: str, engine, store: ScanStore,
         job.total = len(scans)
         if not done:
             job.done = 0
-        failures = 0
+        waiting, answered = [], 0       # pictures the reader did not answer, and how many answers it gave
         for name, card_id in scans:
             if name in done:
                 continue
@@ -111,21 +111,51 @@ def make_handler(folder: str, engine, store: ScanStore,
                 scan = OldScan(name, card_id, hashlib.sha256(data).hexdigest())
                 if not store.settled(scan, MATCHER_VERSION):
                     try:
-                        match = _match(engine, data, card_id, owned)
-                        failures = 0
+                        while True:
+                            try:
+                                match = _match(engine, data, card_id, owned)
+                                break
+                            except EngineError as error:
+                                if error.code != "reader_preparing":
+                                    raise
+                                yield                   # it has an end of its own, then it is an outage
                     except EngineError as error:
-                        # One bad picture is left for the next version; a broken engine ends the job.
-                        failures += 1
-                        if failures >= 3:
-                            raise
-                        logger.warning("Old scan not matched (%s)", error.code)
-                        match = _open(card_id, "recognition_failed")
+                        # An outage says nothing about the picture. Nothing is saved, and it is tried again.
+                        logger.warning("Old scan has to wait (%s)", error.code)
+                        waiting.append((name, card_id, answered))
+                        if len(waiting) >= 3 and waiting[-3][2] == answered:
+                            raise               # it does not come back at the moment
+                        yield
+                        continue
+                    answered += 1
                     store.save(scan, match, MATCHER_VERSION)
                     state = match.state
             job.counts[state] = job.counts.get(state, 0) + 1
             job.done += 1
-            job.position = {"last": name}
+            if not waiting:                     # a later start begins again at the first one that waits
+                job.position = {"last": name}
             yield
+
+        for name, card_id, before in waiting:
+            data = _read(os.path.join(folder, name))
+            if data is None:
+                state = "unreadable"
+            else:
+                try:
+                    match = _match(engine, data, card_id, owned)
+                    answered += 1
+                except EngineError as error:
+                    if answered == before:      # no other picture was answered since: still the outage
+                        raise
+                    logger.warning("Old scan not matched (%s)", error.code)
+                    match = _open(card_id, "recognition_failed")
+                store.save(OldScan(name, card_id, hashlib.sha256(data).hexdigest()), match, MATCHER_VERSION)
+                state = match.state
+            job.counts[state] = job.counts.get(state, 0) + 1
+            job.done += 1
+            yield
+        if scans:
+            job.position = {"last": scans[-1][0]}
 
     return match_old_scans
 
@@ -138,3 +168,7 @@ def _match(engine, data, card_id, owned) -> CropMatch:
         return engine.match_crop(picture, card_id, owned(card_id))
     except ValueError:                  # too small, or a card the catalogue does not have
         return _open(card_id, "unknown_card_or_picture")
+    except EngineError as error:
+        if error.code != "recognition_failed":
+            raise
+        return _open(card_id, error.code)       # the program stumbled over this very picture

@@ -12,9 +12,12 @@ import logging
 import multiprocessing
 import os
 import pickle
+import signal
+import sys
 import threading
 import time
-from collections import namedtuple
+from collections import deque, namedtuple
+from dataclasses import dataclass, field
 from typing import Any, Callable, Dict, Iterable, List, Optional, Sequence
 
 import numpy as np
@@ -22,7 +25,7 @@ import numpy as np
 from .crop import CropMatch, match_crop
 from .network import NetworkSetup
 from .portrait import CardPicture
-from .readers import ReaderUnavailable
+from .readers import PICTURE, PREPARING, ReaderUnavailable
 from .session import Event, FrameMeta, Item, Known
 
 logger = logging.getLogger(__name__)
@@ -60,58 +63,130 @@ def _default_session(cards: Cards, images_dir: str, network_dir: str):
     from .small_print import GlyphNet
 
     cv2.setNumThreads(2)
-    reader = create_reader()
+    # Beside the network, whose own folder is replaced as a whole.
+    reader = create_reader(folder=network_dir and os.path.join(os.path.dirname(os.path.abspath(network_dir)), "text_reader"))
     return ScanSession(CoreCatalog(cards), reader, images_dir, GlyphNet.load(network_dir))
 
 
 _CHANGES = {"add_frame", "unread", "forget", "confirm_copy", "remember", "clear"}       # commands that change the memory
 
 
-def _serve(pipe, make_session, cards, images_dir, network_dir, state) -> None:
+@dataclass
+class _Memory:
+    """All that the session knows, pickled by the process and opened only by it. Both sides keep a copy."""
+    items: Dict[str, bytes] = field(default_factory=dict)
+    rest: Optional[bytes] = None
+    known: Sequence[Known] = ()         # the least of it, readable whatever happens to the rest
+
+    def update(self, change: tuple) -> None:
+        cleared, items, self.rest, self.known = change
+        if cleared:
+            self.items = {}
+        self.items.update(items)
+
+    def __bool__(self) -> bool:
+        return self.rest is not None
+
+
+def _change(session) -> tuple:
+    def dump(value):
+        return pickle.dumps(value, pickle.HIGHEST_PROTOCOL)
+
+    cleared, items, rest = session.changes()
+    return cleared, {name: dump(item) for name, item in items.items()}, dump(rest), session.known()
+
+
+def _go_on(session, memory: _Memory) -> None:
+    """Continue from this memory. If it cannot be opened, the cards seen are at least still known."""
+    if not memory:
+        session.clear()
+        return
+    try:
+        session.restore({name: pickle.loads(item) for name, item in memory.items.items()}, pickle.loads(memory.rest))
+    except Exception as error:
+        logger.warning("Memory of the scan session not usable (%s)", type(error).__name__, exc_info=True)
+        session.clear()
+        session.remember(memory.known)
+
+
+def _own_group() -> bool:
+    """Everything this process starts ends with it, also when it is killed."""
+    try:
+        os.setpgid(0, 0)
+        return True
+    except (AttributeError, OSError):
+        return False
+
+
+def _end_group(leader: int) -> None:
+    try:
+        os.killpg(leader, signal.SIGKILL)
+    except (AttributeError, OSError):       # no groups on this system, or nobody left in it
+        pass
+
+
+def _state(reader) -> str:
+    return getattr(reader, "state", "ready")
+
+
+def _serve(pipe, make_session, cards, images_dir, network_dir, memory) -> None:
+    own_group = _own_group()
     session = None
     try:
+        signal.signal(signal.SIGTERM, lambda *_: sys.exit())        # the server ends: clean up below
         try:
             session = make_session(cards, images_dir, network_dir)
-            del cards
-            if state is not None:
-                session.restore(pickle.loads(state))
         except ReaderUnavailable as error:
             pipe.send(("unavailable", error.code, str(error)))
             return
-        pipe.send(("ready", session.reader.name, session.net is not None))
+        del cards
+        if memory:
+            _go_on(session, memory)
+        reader = session.reader
+        pipe.send(("ready", reader.name, session.net is not None, _state(reader)))
         while True:
-            command, *values = pipe.recv()
+            limit, command, *values = pipe.recv()
             if command == "stop":
                 return
+            reader.deadline = time.monotonic() + limit
             try:
                 answer = (match_crop(session, *values) if command == "match_crop"
                           else getattr(session, command)(*values))
-                if command in _CHANGES:
-                    state = pickle.dumps(session.state(), pickle.HIGHEST_PROTOCOL)
-                    pipe.send(("ok", answer, state))
-                else:
-                    pipe.send(("ok", answer))
+                change = _change(session) if command in _CHANGES else None
+                if change:
+                    memory.update(change)
+                pipe.send(("ok", answer, change, _state(reader)))
             except ValueError as error:
                 pipe.send(("invalid", str(error)))
+            except (OSError, EOFError) as error:            # the text reader, even at the second try
+                logger.warning("Picture not read (%s)", type(error).__name__)
+                pipe.send(("not_read", _state(reader)))
             except Exception as error:                      # one bad picture must not end the session
                 logger.warning("Recognition failed (%s)", type(error).__name__, exc_info=True)
-                if state is None:                           # undo what the picture may have changed halfway
-                    session.clear()
-                else:
-                    session.restore(pickle.loads(state))
+                _go_on(session, memory)                     # undo what the picture may have changed halfway
                 pipe.send(("failed", type(error).__name__))
     except (EOFError, BrokenPipeError, KeyboardInterrupt):
         pass                                                # the server went away
     finally:
         if session is not None:
             session.reader.close()
+        pipe.close()
+        if own_group and multiprocessing.parent_process() is not None:
+            _end_group(os.getpid())                         # nothing it started may stay behind
 
 
 class ScanEngine:
-    """``status`` is ``stopped``, ``starting``, ``ready`` or ``unavailable``."""
+    """``status`` is ``stopped``, ``starting``, ``ready``, ``paused`` or ``unavailable``.
+
+    While macOS gets its text recognition ready, it stays ``starting`` and ``message`` says so. Pictures of that time
+    are not lost: their cards stay open, and the next picture finds the same helper further on.
+    """
+    GETTING_READY = "Getting text recognition ready. This can take a few minutes the first time."
+    FAILURES, PAUSE = 3, 60.            # after so many unread pictures in a row, one try in so many seconds
+    GRACE = 5.                          # seconds the process has to answer after the limit it was given
 
     def __init__(self, load_cards: Callable[[], Dict[str, Iterable]], images_dir: str, network_dir: str = "",
-                 *, idle_seconds: float = 300., start_timeout: float = 240., timeout: float = 45.,
+                 *, idle_seconds: float = 300., start_timeout: float = 240., timeout: float = PICTURE,
                  on_status: Callable[[str, Optional[str]], None] = lambda status, message: None,
                  make_session: Callable = _default_session,
                  network: Optional[NetworkSetup] = None):
@@ -120,8 +195,12 @@ class ScanEngine:
         self._on_status, self._make_session = on_status, make_session
         self._lock = threading.RLock()
         self._process = self._pipe = self._timer = None
-        self._state: Optional[bytes] = None       # the memory of the session, opened only by the child process
+        self._memory = _Memory()
         self._remembered: List[Known] = []
+        self._forgotten: "deque[str]" = deque()     # waiting for a free moment of the process
+        self._reader_state = "cold"
+        self._new_catalog = False
+        self._failures, self._paused_until = 0, 0.
         self._used = 0.
         self.status, self.message = "stopped", None
         self.reader: Optional[str] = None
@@ -146,14 +225,15 @@ class ScanEngine:
         """
         with self._lock:
             try:
-                return self._ask("add_frame", image, meta)
+                events = self._read("add_frame", image, meta)
             except EngineError as error:
                 logger.warning("Picture not read (%s)", error.code)
                 return self._ask("unread", meta)
+            return events
 
     def read_picture(self, image: np.ndarray) -> Item:
         """One finished picture of one card: named, ready or open. The card on the table is not touched."""
-        return self._ask("read_picture", image)
+        return self._read("read_picture", image)
 
     def picture(self, item_id: str) -> Optional[CardPicture]:
         """The straightened colour picture of the item, for the server to keep. ``None`` if the card was not located."""
@@ -161,17 +241,26 @@ class ScanEngine:
 
     def match_crop(self, crop: np.ndarray, card_id: int, owned=()) -> CropMatch:
         """The exact printing of a saved scan, by the same rules as a live one. The card on the table is not touched."""
-        return self._ask("match_crop", crop, card_id, tuple(owned))
+        return self._read("match_crop", crop, card_id, tuple(owned))
 
     def forget(self, item_id: str) -> None:
-        self._tell("forget", item_id)
+        """Never waits: while a picture is being read, it counts from the next one on."""
+        self._forgotten.append(item_id)
+        if self._lock.acquire(blocking=False):
+            try:
+                if self._process is not None:
+                    self._forget_waiting()
+            except EngineError as error:
+                logger.warning("Forgotten with the next picture (%s)", error.code)
+            finally:
+                self._lock.release()
 
     def confirm_copy(self, item_id: str) -> Optional[Item]:
         """The user says: the repeated card is one more copy. ``None`` if the item is unknown or already settled."""
         return self._tell("confirm_copy", item_id)
 
     def remember(self, items: Sequence[Known]) -> None:
-        """Call once after a start of the server with the last items of the open scan session, oldest first.
+        """Call once after a start of the server with the items of the open scan session, oldest first.
 
         Nothing is started for it. Without it the card still on the table would come back as a new one.
         """
@@ -181,40 +270,96 @@ class ScanEngine:
     def clear(self) -> None:
         with self._lock:
             self._remembered = []
-        self._tell("clear")
+            self._forgotten.clear()
+            self._tell("clear")
 
     def catalog_changed(self) -> None:
-        """Use the new catalogue from the next picture on. The card on the table is kept."""
-        self.stop()
+        """Use the new catalogue from the next picture on. The card on the table is kept. Never waits."""
+        self._new_catalog = True
 
     # -- process ----------------------------------------------------------
 
     def _tell(self, command, *values):
         """Commands about the memory of the session. A stopped one is started for it only if it has any."""
         with self._lock:
-            if self._process is not None or self._state is not None:
+            if self._process is not None or self._memory:
                 return self._ask(command, *values)
             return None
 
+    def _read(self, command, *values):
+        """Commands that need the text reader. After several failures in a row it gets a rest."""
+        with self._lock:
+            if self._failures >= self.FAILURES and time.monotonic() < self._paused_until:
+                raise EngineError("reader_paused", self.message or "")
+            try:
+                answer = self._ask(command, *values)
+                if command == "add_frame" and answer and answer[0].reason == "not_read":
+                    self._failed()
+                    return answer
+            except EngineError as error:
+                if error.code != "recognition_failed":
+                    self._failed()
+                if error.code == "reader_failed" and self._reader_state == "preparing":
+                    raise EngineError("reader_preparing", self.GETTING_READY) from error
+                raise
+            if self._failures:
+                self._failures = 0
+                self._set_status("ready")
+            return answer
+
+    def _failed(self) -> None:
+        if self._reader_state == "preparing":
+            return
+        self._failures += 1
+        if self._failures >= self.FAILURES:
+            self._paused_until = time.monotonic() + self.PAUSE
+            self._set_status("paused", "Text recognition does not answer at the moment. It is tried again every "
+                                       "minute. Cards can still be added by search.")
+
+    def _forget_waiting(self) -> None:
+        while self._forgotten:
+            self._command("forget", self._forgotten[0])
+            self._forgotten.popleft()
+
     def _ask(self, command, *values):
         with self._lock:
+            if self._new_catalog:
+                self._new_catalog = False
+                self.stop()
             self._start()
             if self._new_network:
                 self._new_network = False
-                self.network.found(bool(self._exchange(("use_network", self._network_dir), self._timeout)[1]))
+                self.network.found(bool(self._command("use_network", self._network_dir)))
             if self._remembered:
-                self._state = self._exchange(("remember", self._remembered), self._timeout)[2]
-                self._remembered = []
-            answer = self._exchange((command, *values), self._timeout)
-            self._used = time.monotonic()
-            kind = answer[0]
-            if kind == "ok":
-                if len(answer) == 3:
-                    self._state = answer[2]
-                return answer[1]
-            if kind == "invalid":
-                raise ValueError(answer[1])
-            raise EngineError("recognition_failed", "This picture could not be recognised.")
+                known, self._remembered = self._remembered, []      # once, whatever becomes of it
+                try:
+                    self._command("remember", known)
+                except (EngineError, ValueError) as error:
+                    logger.warning("Earlier items not remembered (%s)", error)
+                    self._start()
+            self._forget_waiting()
+            return self._command(command, *values)
+
+    def _command(self, command, *values):
+        kind, *answer = self._exchange((self._timeout, command, *values), self._timeout + self.GRACE)
+        self._used = time.monotonic()
+        if kind == "ok":
+            value, change, state = answer
+            self._reader_is(state)
+            if change:
+                self._memory.update(change)
+            return value
+        if kind == "invalid":
+            raise ValueError(answer[0])
+        if kind == "not_read":
+            self._reader_is(answer[0])
+            raise EngineError("reader_failed", "Text recognition did not answer.")
+        raise EngineError("recognition_failed", "This picture could not be recognised.")
+
+    def _reader_is(self, state: str) -> None:
+        self._reader_state = state
+        if state == "ready" and self.status == "starting":
+            self._set_status("ready")
 
     def _exchange(self, message, timeout):
         try:
@@ -233,7 +378,8 @@ class ScanEngine:
     def _start(self) -> None:
         if self._process is not None:
             return
-        self._set_status("starting")
+        message = self.message
+        self._set_status("starting", message or self.GETTING_READY)
         try:
             cards = slim(self._load_cards())
             context = multiprocessing.get_context("spawn")
@@ -245,7 +391,7 @@ class ScanEngine:
             try:
                 self._process = context.Process(
                     target=_serve, name="scanner", daemon=True,
-                    args=(child, self._make_session, cards, self._images_dir, self._network_dir, self._state))
+                    args=(child, self._make_session, cards, self._images_dir, self._network_dir, self._memory))
                 self._process.start()
             finally:
                 for name, value in before.items():
@@ -261,10 +407,15 @@ class ScanEngine:
             self._set_status("unavailable", answer[2])
             raise ReaderUnavailable(answer[1], answer[2])
         self._used = time.monotonic()
-        self.reader, self._new_network = answer[1], False
+        self.reader, self._new_network, self._reader_state = answer[1], False, answer[3]
         if self._network_dir:
             self.network.found(answer[2])
-        self._set_status("ready")
+        if self._failures >= self.FAILURES:
+            self._set_status("paused", message)
+        elif self._reader_state == "ready":
+            self._set_status("ready")
+        else:
+            self._set_status("starting", self.GETTING_READY)
         self._watch()
 
     def _watch(self) -> None:
@@ -278,7 +429,7 @@ class ScanEngine:
         with self._lock:
             if self._process is None:
                 return
-            if time.monotonic() - self._used >= self._idle:
+            if time.monotonic() - self._used >= (PREPARING if self._reader_state == "preparing" else self._idle):
                 self.stop()
             else:
                 self._watch()
@@ -289,7 +440,7 @@ class ScanEngine:
             if self._process is None:
                 return
             try:
-                self._pipe.send(("stop",))
+                self._pipe.send((0., "stop"))
                 self._process.join(5.)
             except OSError:
                 pass
@@ -303,11 +454,12 @@ class ScanEngine:
         if pipe:
             pipe.close()
         if process and process.pid:
+            _end_group(process.pid)             # with everything it started, before another one may begin
             if process.is_alive():
                 process.kill()
             process.join(5.)
         if self.status != "stopped":
-            self._set_status("stopped")
+            self._set_status("stopped", self.message if self._failures >= self.FAILURES else None)
 
     def _set_status(self, status: str, message: Optional[str] = None) -> None:
         self.status, self.message = status, message
