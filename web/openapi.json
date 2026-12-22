@@ -11792,6 +11792,285 @@
         }
       }
     },
+    "/api/v1/playtest/duels": {
+      "get": {
+        "tags": [
+          "playtest"
+        ],
+        "summary": "List Duels",
+        "description": "Your running duels, the latest first. They end after a day without a move, and when OpenYuGi restarts.",
+        "operationId": "list_duels_api_v1_playtest_duels_get",
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "items": {
+                    "$ref": "#/components/schemas/DuelInfo"
+                  },
+                  "type": "array",
+                  "title": "Response List Duels Api V1 Playtest Duels Get"
+                }
+              }
+            }
+          },
+          "4XX": {
+            "description": "The request was refused",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "5XX": {
+            "description": "The server failed",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ]
+      },
+      "post": {
+        "tags": [
+          "playtest"
+        ],
+        "summary": "Start Duel",
+        "description": "Shuffles both decks and draws five cards each.",
+        "operationId": "start_duel_api_v1_playtest_duels_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/DuelSetup"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Duel"
+                }
+              }
+            }
+          },
+          "4XX": {
+            "description": "The request was refused",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "5XX": {
+            "description": "The server failed",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ]
+      }
+    },
+    "/api/v1/playtest/duels/{duel_id}": {
+      "get": {
+        "tags": [
+          "playtest"
+        ],
+        "summary": "Get Duel",
+        "operationId": "get_duel_api_v1_playtest_duels__duel_id__get",
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "duel_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Duel Id"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Duel"
+                }
+              }
+            }
+          },
+          "4XX": {
+            "description": "The request was refused",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "5XX": {
+            "description": "The server failed",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          }
+        }
+      },
+      "delete": {
+        "tags": [
+          "playtest"
+        ],
+        "summary": "End Duel",
+        "operationId": "end_duel_api_v1_playtest_duels__duel_id__delete",
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "duel_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Duel Id"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "Successful Response"
+          },
+          "4XX": {
+            "description": "The request was refused",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "5XX": {
+            "description": "The server failed",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/playtest/duels/{duel_id}/actions": {
+      "post": {
+        "tags": [
+          "playtest"
+        ],
+        "summary": "Act",
+        "description": "Do one thing on the board and get the new board. 409 ``not_possible`` says why it cannot be done; nothing changed then.",
+        "operationId": "act_api_v1_playtest_duels__duel_id__actions_post",
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "duel_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Duel Id"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/DuelActionRequest"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Duel"
+                }
+              }
+            }
+          },
+          "4XX": {
+            "description": "The request was refused",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "5XX": {
+            "description": "The server failed",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/v1/prices/points": {
       "post": {
         "tags": [
@@ -16485,6 +16764,84 @@
         ],
         "title": "AccountChangeRequest"
       },
+      "AdjustCounters": {
+        "properties": {
+          "action": {
+            "type": "string",
+            "const": "adjust_counters",
+            "title": "Action"
+          },
+          "card": {
+            "type": "string",
+            "maxLength": 20,
+            "minLength": 1,
+            "title": "Card",
+            "description": "`id` of a card on the board"
+          },
+          "by": {
+            "type": "integer",
+            "maximum": 99.0,
+            "minimum": -99.0,
+            "title": "By",
+            "default": 1
+          },
+          "kind": {
+            "type": "string",
+            "maxLength": 24,
+            "minLength": 1,
+            "title": "Kind",
+            "default": "generic"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "action",
+          "card"
+        ],
+        "title": "AdjustCounters"
+      },
+      "AdjustLp": {
+        "properties": {
+          "action": {
+            "type": "string",
+            "const": "adjust_lp",
+            "title": "Action"
+          },
+          "player": {
+            "type": "string",
+            "enum": [
+              "p1",
+              "p2"
+            ],
+            "title": "Player"
+          },
+          "mode": {
+            "type": "string",
+            "enum": [
+              "delta",
+              "set",
+              "halve"
+            ],
+            "title": "Mode",
+            "default": "delta"
+          },
+          "amount": {
+            "type": "integer",
+            "maximum": 1000000.0,
+            "minimum": -1000000.0,
+            "title": "Amount",
+            "default": 0
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "action",
+          "player"
+        ],
+        "title": "AdjustLp"
+      },
       "ApiCard": {
         "properties": {
           "id": {
@@ -17501,6 +17858,75 @@
         "title": "Assignment",
         "description": "One card to record. Without ``opening_id`` it is assigned only if there is one clear fit."
       },
+      "AttachMaterial": {
+        "properties": {
+          "action": {
+            "type": "string",
+            "const": "attach_material",
+            "title": "Action"
+          },
+          "card": {
+            "type": "string",
+            "maxLength": 20,
+            "minLength": 1,
+            "title": "Card",
+            "description": "`id` of a card on the board"
+          },
+          "to": {
+            "type": "string",
+            "maxLength": 20,
+            "minLength": 1,
+            "title": "To",
+            "description": "`id` of a card on the board"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "action",
+          "card",
+          "to"
+        ],
+        "title": "AttachMaterial"
+      },
+      "Attack": {
+        "properties": {
+          "action": {
+            "type": "string",
+            "const": "attack",
+            "title": "Action"
+          },
+          "card": {
+            "type": "string",
+            "maxLength": 20,
+            "minLength": 1,
+            "title": "Card",
+            "description": "`id` of a card on the board"
+          },
+          "target": {
+            "anyOf": [
+              {
+                "type": "string",
+                "maxLength": 20,
+                "minLength": 1,
+                "description": "`id` of a card on the board"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Target",
+            "description": "Without it: directly"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "action",
+          "card"
+        ],
+        "title": "Attack"
+      },
       "AutomaticBackup": {
         "properties": {
           "file": {
@@ -18333,6 +18759,279 @@
           "op"
         ],
         "title": "BatchSet"
+      },
+      "BoardCard": {
+        "properties": {
+          "id": {
+            "type": "string",
+            "title": "Id"
+          },
+          "card_id": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Card Id",
+            "description": "Passcode; null for a token and for a card that is hidden from this view"
+          },
+          "name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Name",
+            "description": "Null if it is hidden from this view"
+          },
+          "kind": {
+            "type": "string",
+            "enum": [
+              "monster",
+              "extra_monster",
+              "spell",
+              "field_spell",
+              "trap",
+              "token",
+              "hidden"
+            ],
+            "title": "Kind"
+          },
+          "zone": {
+            "type": "string",
+            "enum": [
+              "MAIN_DECK",
+              "EXTRA_DECK",
+              "HAND",
+              "MMZ",
+              "STZ",
+              "FIELD_ZONE",
+              "GY",
+              "BANISHED",
+              "EMZ",
+              "XYZ_MATERIAL"
+            ],
+            "title": "Zone"
+          },
+          "slot": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Slot"
+          },
+          "owner": {
+            "type": "string",
+            "enum": [
+              "p1",
+              "p2"
+            ],
+            "title": "Owner"
+          },
+          "controller": {
+            "type": "string",
+            "enum": [
+              "p1",
+              "p2"
+            ],
+            "title": "Controller"
+          },
+          "face_down": {
+            "type": "boolean",
+            "title": "Face Down"
+          },
+          "defense_position": {
+            "type": "boolean",
+            "title": "Defense Position"
+          },
+          "pendulum": {
+            "type": "boolean",
+            "title": "Pendulum"
+          },
+          "atk": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Atk"
+          },
+          "defense": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Defense"
+          },
+          "counters": {
+            "additionalProperties": {
+              "type": "integer"
+            },
+            "type": "object",
+            "title": "Counters"
+          },
+          "materials": {
+            "items": {
+              "$ref": "#/components/schemas/BoardCard"
+            },
+            "type": "array",
+            "title": "Materials"
+          }
+        },
+        "type": "object",
+        "required": [
+          "id",
+          "card_id",
+          "name",
+          "kind",
+          "zone",
+          "slot",
+          "owner",
+          "controller",
+          "face_down",
+          "defense_position",
+          "pendulum",
+          "atk",
+          "defense",
+          "counters",
+          "materials"
+        ],
+        "title": "BoardCard"
+      },
+      "BoardSide": {
+        "properties": {
+          "deck_name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Deck Name",
+            "description": "Null: this side is empty"
+          },
+          "lp": {
+            "type": "integer",
+            "title": "Lp"
+          },
+          "searched": {
+            "type": "boolean",
+            "title": "Searched",
+            "description": "Somebody looked through the Deck and has not shuffled it since"
+          },
+          "hand": {
+            "items": {
+              "$ref": "#/components/schemas/BoardCard"
+            },
+            "type": "array",
+            "title": "Hand"
+          },
+          "monsters": {
+            "items": {
+              "anyOf": [
+                {
+                  "$ref": "#/components/schemas/BoardCard"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "type": "array",
+            "title": "Monsters",
+            "description": "Five places"
+          },
+          "spells": {
+            "items": {
+              "anyOf": [
+                {
+                  "$ref": "#/components/schemas/BoardCard"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "type": "array",
+            "title": "Spells",
+            "description": "Five places"
+          },
+          "field": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/BoardCard"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "deck": {
+            "items": {
+              "$ref": "#/components/schemas/BoardCard"
+            },
+            "type": "array",
+            "title": "Deck",
+            "description": "Top card first"
+          },
+          "extra": {
+            "items": {
+              "$ref": "#/components/schemas/BoardCard"
+            },
+            "type": "array",
+            "title": "Extra"
+          },
+          "grave": {
+            "items": {
+              "$ref": "#/components/schemas/BoardCard"
+            },
+            "type": "array",
+            "title": "Grave",
+            "description": "Newest first"
+          },
+          "banished": {
+            "items": {
+              "$ref": "#/components/schemas/BoardCard"
+            },
+            "type": "array",
+            "title": "Banished",
+            "description": "Newest first"
+          }
+        },
+        "type": "object",
+        "required": [
+          "deck_name",
+          "lp",
+          "searched",
+          "hand",
+          "monsters",
+          "spells",
+          "field",
+          "deck",
+          "extra",
+          "grave",
+          "banished"
+        ],
+        "title": "BoardSide"
       },
       "CandidateEntryOut": {
         "properties": {
@@ -21509,7 +22208,7 @@
         "properties": {
           "decks": {
             "items": {
-              "$ref": "#/components/schemas/DeckRef"
+              "$ref": "#/components/schemas/src__api__models_decks__DeckRef"
             },
             "type": "array",
             "maxItems": 1000,
@@ -21533,7 +22232,7 @@
         "properties": {
           "decks": {
             "items": {
-              "$ref": "#/components/schemas/DeckRef"
+              "$ref": "#/components/schemas/src__api__models_decks__DeckRef"
             },
             "type": "array",
             "maxItems": 1000,
@@ -21552,7 +22251,7 @@
         "properties": {
           "done": {
             "items": {
-              "$ref": "#/components/schemas/DeckRef"
+              "$ref": "#/components/schemas/src__api__models_decks__DeckRef"
             },
             "type": "array",
             "title": "Done",
@@ -22790,25 +23489,6 @@
         ],
         "title": "DeckProblem"
       },
-      "DeckRef": {
-        "properties": {
-          "folder": {
-            "type": "string",
-            "title": "Folder",
-            "default": "main"
-          },
-          "filename": {
-            "type": "string",
-            "title": "Filename"
-          }
-        },
-        "additionalProperties": false,
-        "type": "object",
-        "required": [
-          "filename"
-        ],
-        "title": "DeckRef"
-      },
       "DeckRenameRequest": {
         "properties": {
           "new_name": {
@@ -23062,6 +23742,45 @@
         "title": "DeckSummaryRequest",
         "description": "Cards that need not be saved."
       },
+      "DetachMaterial": {
+        "properties": {
+          "action": {
+            "type": "string",
+            "const": "detach_material",
+            "title": "Action"
+          },
+          "card": {
+            "type": "string",
+            "maxLength": 20,
+            "minLength": 1,
+            "title": "Card",
+            "description": "The material"
+          },
+          "zone": {
+            "type": "string",
+            "enum": [
+              "MAIN_DECK",
+              "EXTRA_DECK",
+              "HAND",
+              "MMZ",
+              "STZ",
+              "FIELD_ZONE",
+              "GY",
+              "BANISHED",
+              "EMZ"
+            ],
+            "title": "Zone",
+            "default": "GY"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "action",
+          "card"
+        ],
+        "title": "DetachMaterial"
+      },
       "DeviceSession": {
         "properties": {
           "id": {
@@ -23146,6 +23865,395 @@
         "additionalProperties": false,
         "type": "object",
         "title": "DraftChange"
+      },
+      "Duel": {
+        "properties": {
+          "id": {
+            "type": "string",
+            "title": "Id"
+          },
+          "version": {
+            "type": "integer",
+            "title": "Version",
+            "description": "Higher after every action; an answer with a lower one is older"
+          },
+          "setup": {
+            "$ref": "#/components/schemas/DuelSetup"
+          },
+          "seed": {
+            "type": "string",
+            "title": "Seed",
+            "description": "As `seed` of a new duel it gives the same order again"
+          },
+          "view": {
+            "type": "string",
+            "enum": [
+              "both",
+              "p1",
+              "p2"
+            ],
+            "title": "View"
+          },
+          "turn": {
+            "type": "integer",
+            "title": "Turn"
+          },
+          "active": {
+            "type": "string",
+            "enum": [
+              "p1",
+              "p2"
+            ],
+            "title": "Active"
+          },
+          "phase": {
+            "type": "string",
+            "enum": [
+              "DP",
+              "SP",
+              "MP1",
+              "BP",
+              "MP2",
+              "EP"
+            ],
+            "title": "Phase"
+          },
+          "can_undo": {
+            "type": "boolean",
+            "title": "Can Undo"
+          },
+          "can_redo": {
+            "type": "boolean",
+            "title": "Can Redo"
+          },
+          "coin": {
+            "anyOf": [
+              {
+                "type": "string",
+                "enum": [
+                  "HEADS",
+                  "TAILS"
+                ]
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Coin"
+          },
+          "die": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Die"
+          },
+          "extra_zones": {
+            "items": {
+              "anyOf": [
+                {
+                  "$ref": "#/components/schemas/BoardCard"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "type": "array",
+            "title": "Extra Zones",
+            "description": "Two places, for both sides"
+          },
+          "p1": {
+            "$ref": "#/components/schemas/BoardSide"
+          },
+          "p2": {
+            "$ref": "#/components/schemas/BoardSide"
+          },
+          "revealed": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/Revealed"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "log": {
+            "items": {
+              "$ref": "#/components/schemas/DuelLogEntry"
+            },
+            "type": "array",
+            "title": "Log",
+            "description": "Newest first"
+          }
+        },
+        "type": "object",
+        "required": [
+          "id",
+          "version",
+          "setup",
+          "seed",
+          "view",
+          "turn",
+          "active",
+          "phase",
+          "can_undo",
+          "can_redo",
+          "coin",
+          "die",
+          "extra_zones",
+          "p1",
+          "p2",
+          "revealed",
+          "log"
+        ],
+        "title": "Duel"
+      },
+      "DuelActionRequest": {
+        "properties": {
+          "key": {
+            "anyOf": [
+              {
+                "type": "string",
+                "maxLength": 100
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Key",
+            "description": "Send the same key again to repeat a request safely"
+          },
+          "do": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/Play"
+              },
+              {
+                "$ref": "#/components/schemas/Move"
+              },
+              {
+                "$ref": "#/components/schemas/Attack"
+              },
+              {
+                "$ref": "#/components/schemas/OfDeck"
+              },
+              {
+                "$ref": "#/components/schemas/NewHand"
+              },
+              {
+                "$ref": "#/components/schemas/OfSide"
+              },
+              {
+                "$ref": "#/components/schemas/SetPhase"
+              },
+              {
+                "$ref": "#/components/schemas/AdjustLp"
+              },
+              {
+                "$ref": "#/components/schemas/OfCard"
+              },
+              {
+                "$ref": "#/components/schemas/SetPosition"
+              },
+              {
+                "$ref": "#/components/schemas/AttachMaterial"
+              },
+              {
+                "$ref": "#/components/schemas/DetachMaterial"
+              },
+              {
+                "$ref": "#/components/schemas/AdjustCounters"
+              },
+              {
+                "$ref": "#/components/schemas/SpawnToken"
+              },
+              {
+                "$ref": "#/components/schemas/SetView"
+              },
+              {
+                "$ref": "#/components/schemas/Simple"
+              }
+            ],
+            "title": "Do",
+            "discriminator": {
+              "propertyName": "action",
+              "mapping": {
+                "adjust_counters": "#/components/schemas/AdjustCounters",
+                "adjust_lp": "#/components/schemas/AdjustLp",
+                "attach_material": "#/components/schemas/AttachMaterial",
+                "attack": "#/components/schemas/Attack",
+                "clear_log": "#/components/schemas/Simple",
+                "detach_material": "#/components/schemas/DetachMaterial",
+                "draw": "#/components/schemas/OfDeck",
+                "excavate": "#/components/schemas/OfDeck",
+                "flip_coin": "#/components/schemas/Simple",
+                "mark_searched": "#/components/schemas/OfSide",
+                "mill": "#/components/schemas/OfDeck",
+                "move": "#/components/schemas/Move",
+                "new_hand": "#/components/schemas/NewHand",
+                "next_phase": "#/components/schemas/Simple",
+                "next_turn": "#/components/schemas/Simple",
+                "play": "#/components/schemas/Play",
+                "redo": "#/components/schemas/Simple",
+                "remove_token": "#/components/schemas/OfCard",
+                "reset_duel": "#/components/schemas/Simple",
+                "roll_die": "#/components/schemas/Simple",
+                "set_phase": "#/components/schemas/SetPhase",
+                "set_position": "#/components/schemas/SetPosition",
+                "set_view": "#/components/schemas/SetView",
+                "shuffle": "#/components/schemas/OfSide",
+                "spawn_token": "#/components/schemas/SpawnToken",
+                "toggle_battle_position": "#/components/schemas/OfCard",
+                "toggle_face_down": "#/components/schemas/OfCard",
+                "undo": "#/components/schemas/Simple"
+              }
+            }
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "do"
+        ],
+        "title": "DuelActionRequest"
+      },
+      "DuelInfo": {
+        "properties": {
+          "id": {
+            "type": "string",
+            "title": "Id"
+          },
+          "at": {
+            "type": "string",
+            "title": "At",
+            "description": "Last action"
+          },
+          "turn": {
+            "type": "integer",
+            "title": "Turn"
+          },
+          "setup": {
+            "$ref": "#/components/schemas/DuelSetup"
+          }
+        },
+        "type": "object",
+        "required": [
+          "id",
+          "at",
+          "turn",
+          "setup"
+        ],
+        "title": "DuelInfo"
+      },
+      "DuelLogEntry": {
+        "properties": {
+          "turn": {
+            "type": "integer",
+            "title": "Turn"
+          },
+          "phase": {
+            "type": "string",
+            "enum": [
+              "DP",
+              "SP",
+              "MP1",
+              "BP",
+              "MP2",
+              "EP"
+            ],
+            "title": "Phase"
+          },
+          "text": {
+            "type": "string",
+            "title": "Text"
+          },
+          "player": {
+            "anyOf": [
+              {
+                "type": "string",
+                "enum": [
+                  "p1",
+                  "p2"
+                ]
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Player"
+          }
+        },
+        "type": "object",
+        "required": [
+          "turn",
+          "phase",
+          "text",
+          "player"
+        ],
+        "title": "DuelLogEntry"
+      },
+      "DuelSetup": {
+        "properties": {
+          "you": {
+            "$ref": "#/components/schemas/src__api__models_playtest__DeckRef"
+          },
+          "other": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/src__api__models_playtest__DeckRef"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Without it the other side is empty"
+          },
+          "first": {
+            "type": "string",
+            "enum": [
+              "p1",
+              "p2"
+            ],
+            "title": "First",
+            "default": "p1"
+          },
+          "view": {
+            "type": "string",
+            "enum": [
+              "both",
+              "p1",
+              "p2"
+            ],
+            "title": "View",
+            "description": "`p1`, `p2`: the hand, Deck and face-down cards of the other side are not sent",
+            "default": "both"
+          },
+          "seed": {
+            "anyOf": [
+              {
+                "type": "string",
+                "maxLength": 100
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Seed",
+            "description": "The same text gives the same order again"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "you"
+        ],
+        "title": "DuelSetup"
       },
       "DuplicateMergeRequest": {
         "properties": {
@@ -25669,6 +26777,108 @@
         ],
         "title": "MoneyOut"
       },
+      "Move": {
+        "properties": {
+          "action": {
+            "type": "string",
+            "const": "move",
+            "title": "Action"
+          },
+          "card": {
+            "type": "string",
+            "maxLength": 20,
+            "minLength": 1,
+            "title": "Card",
+            "description": "`id` of a card on the board"
+          },
+          "zone": {
+            "type": "string",
+            "enum": [
+              "MAIN_DECK",
+              "EXTRA_DECK",
+              "HAND",
+              "MMZ",
+              "STZ",
+              "FIELD_ZONE",
+              "GY",
+              "BANISHED",
+              "EMZ"
+            ],
+            "title": "Zone"
+          },
+          "slot": {
+            "anyOf": [
+              {
+                "type": "integer",
+                "maximum": 4.0,
+                "minimum": 0.0
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Slot"
+          },
+          "player": {
+            "anyOf": [
+              {
+                "type": "string",
+                "enum": [
+                  "p1",
+                  "p2"
+                ]
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Player",
+            "description": "Without it the owner of the card"
+          },
+          "position": {
+            "anyOf": [
+              {
+                "type": "string",
+                "enum": [
+                  "ATK",
+                  "DEF",
+                  "FACE_DOWN_DEF"
+                ]
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Position"
+          },
+          "face_down": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Face Down"
+          },
+          "bottom": {
+            "type": "boolean",
+            "title": "Bottom",
+            "description": "Under the Deck instead of on it",
+            "default": false
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "action",
+          "card",
+          "zone"
+        ],
+        "title": "Move",
+        "description": "A card to any place, whatever the rules say: what dragging does."
+      },
       "MoveInput": {
         "properties": {
           "cards": {
@@ -25755,6 +26965,37 @@
         ],
         "title": "NamedCopies"
       },
+      "NewHand": {
+        "properties": {
+          "action": {
+            "type": "string",
+            "const": "new_hand",
+            "title": "Action"
+          },
+          "player": {
+            "type": "string",
+            "enum": [
+              "p1",
+              "p2"
+            ],
+            "title": "Player"
+          },
+          "size": {
+            "type": "integer",
+            "maximum": 60.0,
+            "minimum": 0.0,
+            "title": "Size",
+            "default": 5
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "action",
+          "player"
+        ],
+        "title": "NewHand"
+      },
       "NotReceivedOut": {
         "properties": {
           "missing": {
@@ -25801,6 +27042,95 @@
           "refunded"
         ],
         "title": "NotReceivedOut"
+      },
+      "OfCard": {
+        "properties": {
+          "action": {
+            "type": "string",
+            "enum": [
+              "toggle_face_down",
+              "toggle_battle_position",
+              "remove_token"
+            ],
+            "title": "Action"
+          },
+          "card": {
+            "type": "string",
+            "maxLength": 20,
+            "minLength": 1,
+            "title": "Card",
+            "description": "`id` of a card on the board"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "action",
+          "card"
+        ],
+        "title": "OfCard"
+      },
+      "OfDeck": {
+        "properties": {
+          "action": {
+            "type": "string",
+            "enum": [
+              "draw",
+              "mill",
+              "excavate"
+            ],
+            "title": "Action"
+          },
+          "player": {
+            "type": "string",
+            "enum": [
+              "p1",
+              "p2"
+            ],
+            "title": "Player"
+          },
+          "count": {
+            "type": "integer",
+            "maximum": 60.0,
+            "minimum": 1.0,
+            "title": "Count",
+            "default": 1
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "action",
+          "player"
+        ],
+        "title": "OfDeck"
+      },
+      "OfSide": {
+        "properties": {
+          "action": {
+            "type": "string",
+            "enum": [
+              "shuffle",
+              "mark_searched"
+            ],
+            "title": "Action"
+          },
+          "player": {
+            "type": "string",
+            "enum": [
+              "p1",
+              "p2"
+            ],
+            "title": "Player"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "action",
+          "player"
+        ],
+        "title": "OfSide"
       },
       "OpeningChange": {
         "properties": {
@@ -27513,6 +28843,105 @@
           "problem"
         ],
         "title": "PendingOperation"
+      },
+      "Play": {
+        "properties": {
+          "action": {
+            "type": "string",
+            "const": "play",
+            "title": "Action"
+          },
+          "card": {
+            "type": "string",
+            "maxLength": 20,
+            "minLength": 1,
+            "title": "Card",
+            "description": "`id` of a card on the board"
+          },
+          "verb": {
+            "type": "string",
+            "enum": [
+              "normal_summon",
+              "set_monster",
+              "special_summon_atk",
+              "special_summon_def",
+              "activate",
+              "set_st",
+              "flip_summon",
+              "flip_face_up",
+              "flip_face_down",
+              "change_position",
+              "move_zone",
+              "to_gy",
+              "banish",
+              "banish_fd",
+              "to_hand",
+              "deck_top",
+              "deck_bottom",
+              "to_extra"
+            ],
+            "title": "Verb"
+          },
+          "zone": {
+            "anyOf": [
+              {
+                "type": "string",
+                "enum": [
+                  "MAIN_DECK",
+                  "EXTRA_DECK",
+                  "HAND",
+                  "MMZ",
+                  "STZ",
+                  "FIELD_ZONE",
+                  "GY",
+                  "BANISHED",
+                  "EMZ"
+                ]
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Zone"
+          },
+          "slot": {
+            "anyOf": [
+              {
+                "type": "integer",
+                "maximum": 4.0,
+                "minimum": 0.0
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Slot"
+          },
+          "player": {
+            "anyOf": [
+              {
+                "type": "string",
+                "enum": [
+                  "p1",
+                  "p2"
+                ]
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Player"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "action",
+          "card",
+          "verb"
+        ],
+        "title": "Play",
+        "description": "What the menu of a card does. Without a place the first free one is taken."
       },
       "PossibleDeletionsAction": {
         "properties": {
@@ -29649,6 +31078,32 @@
         ],
         "title": "Restored"
       },
+      "Revealed": {
+        "properties": {
+          "player": {
+            "type": "string",
+            "enum": [
+              "p1",
+              "p2"
+            ],
+            "title": "Player"
+          },
+          "cards": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Cards",
+            "description": "Cards on top of the Deck that were turned up; they still lie there"
+          }
+        },
+        "type": "object",
+        "required": [
+          "player",
+          "cards"
+        ],
+        "title": "Revealed"
+      },
       "RowChange": {
         "properties": {
           "printing": {
@@ -31151,6 +32606,92 @@
         ],
         "title": "SetDetailResponse"
       },
+      "SetPhase": {
+        "properties": {
+          "action": {
+            "type": "string",
+            "const": "set_phase",
+            "title": "Action"
+          },
+          "phase": {
+            "type": "string",
+            "enum": [
+              "DP",
+              "SP",
+              "MP1",
+              "BP",
+              "MP2",
+              "EP"
+            ],
+            "title": "Phase"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "action",
+          "phase"
+        ],
+        "title": "SetPhase"
+      },
+      "SetPosition": {
+        "properties": {
+          "action": {
+            "type": "string",
+            "const": "set_position",
+            "title": "Action"
+          },
+          "card": {
+            "type": "string",
+            "maxLength": 20,
+            "minLength": 1,
+            "title": "Card",
+            "description": "`id` of a card on the board"
+          },
+          "position": {
+            "type": "string",
+            "enum": [
+              "ATK",
+              "DEF",
+              "FACE_DOWN_DEF"
+            ],
+            "title": "Position"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "action",
+          "card",
+          "position"
+        ],
+        "title": "SetPosition"
+      },
+      "SetView": {
+        "properties": {
+          "action": {
+            "type": "string",
+            "const": "set_view",
+            "title": "Action"
+          },
+          "view": {
+            "type": "string",
+            "enum": [
+              "both",
+              "p1",
+              "p2"
+            ],
+            "title": "View"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "action",
+          "view"
+        ],
+        "title": "SetView"
+      },
       "SettingsResponse": {
         "properties": {
           "app": {
@@ -31213,6 +32754,30 @@
         ],
         "title": "SignInRequest"
       },
+      "Simple": {
+        "properties": {
+          "action": {
+            "type": "string",
+            "enum": [
+              "next_phase",
+              "next_turn",
+              "flip_coin",
+              "roll_die",
+              "undo",
+              "redo",
+              "reset_duel",
+              "clear_log"
+            ],
+            "title": "Action"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "action"
+        ],
+        "title": "Simple"
+      },
       "SmallerDownload": {
         "properties": {
           "name": {
@@ -31265,6 +32830,64 @@
         ],
         "title": "Source",
         "description": "Copies taken from one lot (``quantity`` 0: only money, for a refund)."
+      },
+      "SpawnToken": {
+        "properties": {
+          "action": {
+            "type": "string",
+            "const": "spawn_token",
+            "title": "Action"
+          },
+          "player": {
+            "type": "string",
+            "enum": [
+              "p1",
+              "p2"
+            ],
+            "title": "Player"
+          },
+          "name": {
+            "type": "string",
+            "maxLength": 60,
+            "minLength": 1,
+            "title": "Name",
+            "default": "Token"
+          },
+          "atk": {
+            "type": "integer",
+            "maximum": 99999.0,
+            "minimum": 0.0,
+            "title": "Atk",
+            "default": 0
+          },
+          "defense": {
+            "type": "integer",
+            "maximum": 99999.0,
+            "minimum": 0.0,
+            "title": "Defense",
+            "default": 0
+          },
+          "slot": {
+            "anyOf": [
+              {
+                "type": "integer",
+                "maximum": 4.0,
+                "minimum": 0.0
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Slot"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "action",
+          "player"
+        ],
+        "title": "SpawnToken"
       },
       "StartOpening": {
         "properties": {
@@ -33609,6 +35232,48 @@
           "quantity"
         ],
         "title": "SourceOut"
+      },
+      "src__api__models_decks__DeckRef": {
+        "properties": {
+          "folder": {
+            "type": "string",
+            "title": "Folder",
+            "default": "main"
+          },
+          "filename": {
+            "type": "string",
+            "title": "Filename"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "filename"
+        ],
+        "title": "DeckRef"
+      },
+      "src__api__models_playtest__DeckRef": {
+        "properties": {
+          "filename": {
+            "type": "string",
+            "maxLength": 300,
+            "minLength": 1,
+            "title": "Filename"
+          },
+          "folder": {
+            "type": "string",
+            "maxLength": 1000,
+            "title": "Folder",
+            "description": "`main` is the root",
+            "default": "main"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "filename"
+        ],
+        "title": "DeckRef"
       },
       "src__api__routes_imports__SourceOut": {
         "properties": {

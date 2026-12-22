@@ -2234,6 +2234,68 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/playtest/duels": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * List Duels
+         * @description Your running duels, the latest first. They end after a day without a move, and when OpenYuGi restarts.
+         */
+        get: operations["list_duels_api_v1_playtest_duels_get"];
+        put?: never;
+        /**
+         * Start Duel
+         * @description Shuffles both decks and draws five cards each.
+         */
+        post: operations["start_duel_api_v1_playtest_duels_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/playtest/duels/{duel_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Get Duel */
+        get: operations["get_duel_api_v1_playtest_duels__duel_id__get"];
+        put?: never;
+        post?: never;
+        /** End Duel */
+        delete: operations["end_duel_api_v1_playtest_duels__duel_id__delete"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/playtest/duels/{duel_id}/actions": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Act
+         * @description Do one thing on the board and get the new board. 409 ``not_possible`` says why it cannot be done; nothing changed then.
+         */
+        post: operations["act_api_v1_playtest_duels__duel_id__actions_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/prices/points": {
         parameters: {
             query?: never;
@@ -3156,6 +3218,53 @@ export interface components {
              */
             new_password?: string | null;
         };
+        /** AdjustCounters */
+        AdjustCounters: {
+            /**
+             * @description discriminator enum property added by openapi-typescript
+             * @enum {string}
+             */
+            action: "adjust_counters";
+            /**
+             * Card
+             * @description `id` of a card on the board
+             */
+            card: string;
+            /**
+             * By
+             * @default 1
+             */
+            by: number;
+            /**
+             * Kind
+             * @default generic
+             */
+            kind: string;
+        };
+        /** AdjustLp */
+        AdjustLp: {
+            /**
+             * @description discriminator enum property added by openapi-typescript
+             * @enum {string}
+             */
+            action: "adjust_lp";
+            /**
+             * Player
+             * @enum {string}
+             */
+            player: "p1" | "p2";
+            /**
+             * Mode
+             * @default delta
+             * @enum {string}
+             */
+            mode: "delta" | "set" | "halve";
+            /**
+             * Amount
+             * @default 0
+             */
+            amount: number;
+        };
         /** ApiCard */
         ApiCard: {
             /** Id */
@@ -3469,6 +3578,42 @@ export interface components {
              */
             value?: string | number | null;
         };
+        /** AttachMaterial */
+        AttachMaterial: {
+            /**
+             * @description discriminator enum property added by openapi-typescript
+             * @enum {string}
+             */
+            action: "attach_material";
+            /**
+             * Card
+             * @description `id` of a card on the board
+             */
+            card: string;
+            /**
+             * To
+             * @description `id` of a card on the board
+             */
+            to: string;
+        };
+        /** Attack */
+        Attack: {
+            /**
+             * @description discriminator enum property added by openapi-typescript
+             * @enum {string}
+             */
+            action: "attack";
+            /**
+             * Card
+             * @description `id` of a card on the board
+             */
+            card: string;
+            /**
+             * Target
+             * @description Without it: directly
+             */
+            target?: string | null;
+        };
         /**
          * AutomaticBackup
          * @description The backup from before the last update of the app (``src/services/automatic_backup.py``).
@@ -3772,6 +3917,104 @@ export interface components {
             purchase_date?: string | null;
             /** Storage Position */
             storage_position?: string | null;
+        };
+        /** BoardCard */
+        BoardCard: {
+            /** Id */
+            id: string;
+            /**
+             * Card Id
+             * @description Passcode; null for a token and for a card that is hidden from this view
+             */
+            card_id: number | null;
+            /**
+             * Name
+             * @description Null if it is hidden from this view
+             */
+            name: string | null;
+            /**
+             * Kind
+             * @enum {string}
+             */
+            kind: "monster" | "extra_monster" | "spell" | "field_spell" | "trap" | "token" | "hidden";
+            /**
+             * Zone
+             * @enum {string}
+             */
+            zone: "MAIN_DECK" | "EXTRA_DECK" | "HAND" | "MMZ" | "STZ" | "FIELD_ZONE" | "GY" | "BANISHED" | "EMZ" | "XYZ_MATERIAL";
+            /** Slot */
+            slot: number | null;
+            /**
+             * Owner
+             * @enum {string}
+             */
+            owner: "p1" | "p2";
+            /**
+             * Controller
+             * @enum {string}
+             */
+            controller: "p1" | "p2";
+            /** Face Down */
+            face_down: boolean;
+            /** Defense Position */
+            defense_position: boolean;
+            /** Pendulum */
+            pendulum: boolean;
+            /** Atk */
+            atk: number | null;
+            /** Defense */
+            defense: number | null;
+            /** Counters */
+            counters: {
+                [key: string]: number;
+            };
+            /** Materials */
+            materials: components["schemas"]["BoardCard"][];
+        };
+        /** BoardSide */
+        BoardSide: {
+            /**
+             * Deck Name
+             * @description Null: this side is empty
+             */
+            deck_name: string | null;
+            /** Lp */
+            lp: number;
+            /**
+             * Searched
+             * @description Somebody looked through the Deck and has not shuffled it since
+             */
+            searched: boolean;
+            /** Hand */
+            hand: components["schemas"]["BoardCard"][];
+            /**
+             * Monsters
+             * @description Five places
+             */
+            monsters: (components["schemas"]["BoardCard"] | null)[];
+            /**
+             * Spells
+             * @description Five places
+             */
+            spells: (components["schemas"]["BoardCard"] | null)[];
+            field: components["schemas"]["BoardCard"] | null;
+            /**
+             * Deck
+             * @description Top card first
+             */
+            deck: components["schemas"]["BoardCard"][];
+            /** Extra */
+            extra: components["schemas"]["BoardCard"][];
+            /**
+             * Grave
+             * @description Newest first
+             */
+            grave: components["schemas"]["BoardCard"][];
+            /**
+             * Banished
+             * @description Newest first
+             */
+            banished: components["schemas"]["BoardCard"][];
         };
         /** CandidateEntryOut */
         CandidateEntryOut: {
@@ -4904,14 +5147,14 @@ export interface components {
         /** DeckBulkMoveRequest */
         DeckBulkMoveRequest: {
             /** Decks */
-            decks: components["schemas"]["DeckRef"][];
+            decks: components["schemas"]["src__api__models_decks__DeckRef"][];
             /** Destination Folder */
             destination_folder: string;
         };
         /** DeckBulkRequest */
         DeckBulkRequest: {
             /** Decks */
-            decks: components["schemas"]["DeckRef"][];
+            decks: components["schemas"]["src__api__models_decks__DeckRef"][];
         };
         /** DeckBulkResult */
         DeckBulkResult: {
@@ -4919,7 +5162,7 @@ export interface components {
              * Done
              * @description Where the decks are now, or were
              */
-            done: components["schemas"]["DeckRef"][];
+            done: components["schemas"]["src__api__models_decks__DeckRef"][];
             /**
              * Errors
              * @description These decks are unchanged
@@ -5414,16 +5657,6 @@ export interface components {
              */
             allowed?: number | null;
         };
-        /** DeckRef */
-        DeckRef: {
-            /**
-             * Folder
-             * @default main
-             */
-            folder: string;
-            /** Filename */
-            filename: string;
-        };
         /** DeckRenameRequest */
         DeckRenameRequest: {
             /** New Name */
@@ -5504,6 +5737,25 @@ export interface components {
             /** Cover Card Id */
             cover_card_id?: number | null;
         };
+        /** DetachMaterial */
+        DetachMaterial: {
+            /**
+             * @description discriminator enum property added by openapi-typescript
+             * @enum {string}
+             */
+            action: "detach_material";
+            /**
+             * Card
+             * @description The material
+             */
+            card: string;
+            /**
+             * Zone
+             * @default GY
+             * @enum {string}
+             */
+            zone: "MAIN_DECK" | "EXTRA_DECK" | "HAND" | "MMZ" | "STZ" | "FIELD_ZONE" | "GY" | "BANISHED" | "EMZ";
+        };
         /** DeviceSession */
         DeviceSession: {
             /** Id */
@@ -5533,6 +5785,121 @@ export interface components {
             options?: components["schemas"]["OptionsInput"] | null;
             order?: components["schemas"]["OrderInput"] | null;
             csv?: components["schemas"]["CsvInput"] | null;
+        };
+        /** Duel */
+        Duel: {
+            /** Id */
+            id: string;
+            /**
+             * Version
+             * @description Higher after every action; an answer with a lower one is older
+             */
+            version: number;
+            setup: components["schemas"]["DuelSetup"];
+            /**
+             * Seed
+             * @description As `seed` of a new duel it gives the same order again
+             */
+            seed: string;
+            /**
+             * View
+             * @enum {string}
+             */
+            view: "both" | "p1" | "p2";
+            /** Turn */
+            turn: number;
+            /**
+             * Active
+             * @enum {string}
+             */
+            active: "p1" | "p2";
+            /**
+             * Phase
+             * @enum {string}
+             */
+            phase: "DP" | "SP" | "MP1" | "BP" | "MP2" | "EP";
+            /** Can Undo */
+            can_undo: boolean;
+            /** Can Redo */
+            can_redo: boolean;
+            /** Coin */
+            coin: ("HEADS" | "TAILS") | null;
+            /** Die */
+            die: number | null;
+            /**
+             * Extra Zones
+             * @description Two places, for both sides
+             */
+            extra_zones: (components["schemas"]["BoardCard"] | null)[];
+            p1: components["schemas"]["BoardSide"];
+            p2: components["schemas"]["BoardSide"];
+            revealed: components["schemas"]["Revealed"] | null;
+            /**
+             * Log
+             * @description Newest first
+             */
+            log: components["schemas"]["DuelLogEntry"][];
+        };
+        /** DuelActionRequest */
+        DuelActionRequest: {
+            /**
+             * Key
+             * @description Send the same key again to repeat a request safely
+             */
+            key?: string | null;
+            /** Do */
+            do: components["schemas"]["Play"] | components["schemas"]["Move"] | components["schemas"]["Attack"] | components["schemas"]["OfDeck"] | components["schemas"]["NewHand"] | components["schemas"]["OfSide"] | components["schemas"]["SetPhase"] | components["schemas"]["AdjustLp"] | components["schemas"]["OfCard"] | components["schemas"]["SetPosition"] | components["schemas"]["AttachMaterial"] | components["schemas"]["DetachMaterial"] | components["schemas"]["AdjustCounters"] | components["schemas"]["SpawnToken"] | components["schemas"]["SetView"] | components["schemas"]["Simple"];
+        };
+        /** DuelInfo */
+        DuelInfo: {
+            /** Id */
+            id: string;
+            /**
+             * At
+             * @description Last action
+             */
+            at: string;
+            /** Turn */
+            turn: number;
+            setup: components["schemas"]["DuelSetup"];
+        };
+        /** DuelLogEntry */
+        DuelLogEntry: {
+            /** Turn */
+            turn: number;
+            /**
+             * Phase
+             * @enum {string}
+             */
+            phase: "DP" | "SP" | "MP1" | "BP" | "MP2" | "EP";
+            /** Text */
+            text: string;
+            /** Player */
+            player: ("p1" | "p2") | null;
+        };
+        /** DuelSetup */
+        DuelSetup: {
+            you: components["schemas"]["src__api__models_playtest__DeckRef"];
+            /** @description Without it the other side is empty */
+            other?: components["schemas"]["src__api__models_playtest__DeckRef"] | null;
+            /**
+             * First
+             * @default p1
+             * @enum {string}
+             */
+            first: "p1" | "p2";
+            /**
+             * View
+             * @description `p1`, `p2`: the hand, Deck and face-down cards of the other side are not sent
+             * @default both
+             * @enum {string}
+             */
+            view: "both" | "p1" | "p2";
+            /**
+             * Seed
+             * @description The same text gives the same order again
+             */
+            seed?: string | null;
         };
         /** DuplicateMergeRequest */
         DuplicateMergeRequest: {
@@ -6529,6 +6896,44 @@ export interface components {
             /** Rows Without Price */
             rows_without_price: number;
         };
+        /**
+         * Move
+         * @description A card to any place, whatever the rules say: what dragging does.
+         */
+        Move: {
+            /**
+             * @description discriminator enum property added by openapi-typescript
+             * @enum {string}
+             */
+            action: "move";
+            /**
+             * Card
+             * @description `id` of a card on the board
+             */
+            card: string;
+            /**
+             * Zone
+             * @enum {string}
+             */
+            zone: "MAIN_DECK" | "EXTRA_DECK" | "HAND" | "MMZ" | "STZ" | "FIELD_ZONE" | "GY" | "BANISHED" | "EMZ";
+            /** Slot */
+            slot?: number | null;
+            /**
+             * Player
+             * @description Without it the owner of the card
+             */
+            player?: ("p1" | "p2") | null;
+            /** Position */
+            position?: ("ATK" | "DEF" | "FACE_DOWN_DEF") | null;
+            /** Face Down */
+            face_down?: boolean | null;
+            /**
+             * Bottom
+             * @description Under the Deck instead of on it
+             * @default false
+             */
+            bottom: boolean;
+        };
         /** MoveInput */
         MoveInput: {
             /**
@@ -6559,6 +6964,24 @@ export interface components {
             /** Copies */
             copies: number;
         };
+        /** NewHand */
+        NewHand: {
+            /**
+             * @description discriminator enum property added by openapi-typescript
+             * @enum {string}
+             */
+            action: "new_hand";
+            /**
+             * Player
+             * @enum {string}
+             */
+            player: "p1" | "p2";
+            /**
+             * Size
+             * @default 5
+             */
+            size: number;
+        };
         /** NotReceivedOut */
         NotReceivedOut: {
             /** Missing */
@@ -6571,6 +6994,50 @@ export interface components {
             suggested_refund: string | null;
             /** Refunded */
             refunded: string | null;
+        };
+        /** OfCard */
+        OfCard: {
+            /**
+             * @description discriminator enum property added by openapi-typescript
+             * @enum {string}
+             */
+            action: "remove_token" | "toggle_battle_position" | "toggle_face_down";
+            /**
+             * Card
+             * @description `id` of a card on the board
+             */
+            card: string;
+        };
+        /** OfDeck */
+        OfDeck: {
+            /**
+             * @description discriminator enum property added by openapi-typescript
+             * @enum {string}
+             */
+            action: "draw" | "excavate" | "mill";
+            /**
+             * Player
+             * @enum {string}
+             */
+            player: "p1" | "p2";
+            /**
+             * Count
+             * @default 1
+             */
+            count: number;
+        };
+        /** OfSide */
+        OfSide: {
+            /**
+             * @description discriminator enum property added by openapi-typescript
+             * @enum {string}
+             */
+            action: "mark_searched" | "shuffle";
+            /**
+             * Player
+             * @enum {string}
+             */
+            player: "p1" | "p2";
         };
         /**
          * OpeningChange
@@ -7091,6 +7558,33 @@ export interface components {
              * @description Why it waits for you; null: it is finished as soon as possible
              */
             problem: string | null;
+        };
+        /**
+         * Play
+         * @description What the menu of a card does. Without a place the first free one is taken.
+         */
+        Play: {
+            /**
+             * @description discriminator enum property added by openapi-typescript
+             * @enum {string}
+             */
+            action: "play";
+            /**
+             * Card
+             * @description `id` of a card on the board
+             */
+            card: string;
+            /**
+             * Verb
+             * @enum {string}
+             */
+            verb: "normal_summon" | "set_monster" | "special_summon_atk" | "special_summon_def" | "activate" | "set_st" | "flip_summon" | "flip_face_up" | "flip_face_down" | "change_position" | "move_zone" | "to_gy" | "banish" | "banish_fd" | "to_hand" | "deck_top" | "deck_bottom" | "to_extra";
+            /** Zone */
+            zone?: ("MAIN_DECK" | "EXTRA_DECK" | "HAND" | "MMZ" | "STZ" | "FIELD_ZONE" | "GY" | "BANISHED" | "EMZ") | null;
+            /** Slot */
+            slot?: number | null;
+            /** Player */
+            player?: ("p1" | "p2") | null;
         };
         /** PossibleDeletionsAction */
         PossibleDeletionsAction: {
@@ -7919,6 +8413,19 @@ export interface components {
              */
             left_over: boolean;
         };
+        /** Revealed */
+        Revealed: {
+            /**
+             * Player
+             * @enum {string}
+             */
+            player: "p1" | "p2";
+            /**
+             * Cards
+             * @description Cards on top of the Deck that were turned up; they still lie there
+             */
+            cards: string[];
+        };
         /**
          * RowChange
          * @description Correct a row. Fields left out stay as they are.
@@ -8368,6 +8875,50 @@ export interface components {
             /** Cards */
             cards: unknown[];
         };
+        /** SetPhase */
+        SetPhase: {
+            /**
+             * @description discriminator enum property added by openapi-typescript
+             * @enum {string}
+             */
+            action: "set_phase";
+            /**
+             * Phase
+             * @enum {string}
+             */
+            phase: "DP" | "SP" | "MP1" | "BP" | "MP2" | "EP";
+        };
+        /** SetPosition */
+        SetPosition: {
+            /**
+             * @description discriminator enum property added by openapi-typescript
+             * @enum {string}
+             */
+            action: "set_position";
+            /**
+             * Card
+             * @description `id` of a card on the board
+             */
+            card: string;
+            /**
+             * Position
+             * @enum {string}
+             */
+            position: "ATK" | "DEF" | "FACE_DOWN_DEF";
+        };
+        /** SetView */
+        SetView: {
+            /**
+             * @description discriminator enum property added by openapi-typescript
+             * @enum {string}
+             */
+            action: "set_view";
+            /**
+             * View
+             * @enum {string}
+             */
+            view: "both" | "p1" | "p2";
+        };
         /** SettingsResponse */
         SettingsResponse: {
             app: components["schemas"]["AppSettings"];
@@ -8398,6 +8949,14 @@ export interface components {
             /** Password */
             password: string;
         };
+        /** Simple */
+        Simple: {
+            /**
+             * @description discriminator enum property added by openapi-typescript
+             * @enum {string}
+             */
+            action: "clear_log" | "flip_coin" | "next_phase" | "next_turn" | "redo" | "reset_duel" | "roll_die" | "undo";
+        };
         /**
          * SmallerDownload
          * @description A file with clearly fewer entries than the last good one. It is believed on the third day with this size.
@@ -8421,6 +8980,36 @@ export interface components {
             lot: string;
             /** Quantity */
             quantity: number;
+        };
+        /** SpawnToken */
+        SpawnToken: {
+            /**
+             * @description discriminator enum property added by openapi-typescript
+             * @enum {string}
+             */
+            action: "spawn_token";
+            /**
+             * Player
+             * @enum {string}
+             */
+            player: "p1" | "p2";
+            /**
+             * Name
+             * @default Token
+             */
+            name: string;
+            /**
+             * Atk
+             * @default 0
+             */
+            atk: number;
+            /**
+             * Defense
+             * @default 0
+             */
+            defense: number;
+            /** Slot */
+            slot?: number | null;
         };
         /** StartOpening */
         StartOpening: {
@@ -9266,6 +9855,27 @@ export interface components {
             lot: string;
             /** Quantity */
             quantity: number;
+        };
+        /** DeckRef */
+        src__api__models_decks__DeckRef: {
+            /**
+             * Folder
+             * @default main
+             */
+            folder: string;
+            /** Filename */
+            filename: string;
+        };
+        /** DeckRef */
+        src__api__models_playtest__DeckRef: {
+            /** Filename */
+            filename: string;
+            /**
+             * Folder
+             * @description `main` is the root
+             * @default main
+             */
+            folder: string;
         };
         /** SourceOut */
         src__api__routes_imports__SourceOut: {
@@ -15718,6 +16328,208 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["OpeningChangeOut"];
+                };
+            };
+            /** @description The request was refused */
+            "4XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description The server failed */
+            "5XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
+    list_duels_api_v1_playtest_duels_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["DuelInfo"][];
+                };
+            };
+            /** @description The request was refused */
+            "4XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description The server failed */
+            "5XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
+    start_duel_api_v1_playtest_duels_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["DuelSetup"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Duel"];
+                };
+            };
+            /** @description The request was refused */
+            "4XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description The server failed */
+            "5XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
+    get_duel_api_v1_playtest_duels__duel_id__get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                duel_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Duel"];
+                };
+            };
+            /** @description The request was refused */
+            "4XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description The server failed */
+            "5XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
+    end_duel_api_v1_playtest_duels__duel_id__delete: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                duel_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description The request was refused */
+            "4XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description The server failed */
+            "5XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
+    act_api_v1_playtest_duels__duel_id__actions_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                duel_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["DuelActionRequest"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Duel"];
                 };
             };
             /** @description The request was refused */
