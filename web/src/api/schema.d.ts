@@ -17558,6 +17558,16 @@ export interface components {
             timeline: components["schemas"]["MonthOut"][];
             /** Notes */
             notes: string[];
+            /**
+             * Prices From
+             * @description Day of the oldest price in the value of what is held; null: nothing held has a price
+             */
+            prices_from: string | null;
+            /**
+             * Prices To
+             * @description Day of the newest one
+             */
+            prices_to: string | null;
         };
         /** Revealed */
         Revealed: {

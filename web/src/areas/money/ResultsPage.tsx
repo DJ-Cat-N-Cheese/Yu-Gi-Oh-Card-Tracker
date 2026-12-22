@@ -6,7 +6,7 @@ import { useMemo, useState } from "react";
 import { useSearchParams } from "react-router";
 
 import { setPicture } from "../../data/addresses";
-import { dayNumber, today } from "../../data/money";
+import { dayNumber, pricesWords, today } from "../../data/money";
 import { collectionName, collectionsQuery } from "../../data/openCollection";
 import { Button, ButtonLink } from "../../ui/Button";
 import { SearchInput } from "../../ui/Field";
@@ -75,7 +75,7 @@ export function Component() {
   );
   const isNothing = data !== undefined && scope === "all" && data.lines.length === 0;
   return (
-    <Page title="Profit and loss" isOld={isPlaceholderData} intro={data && `${collection !== null ? collectionName(collection) : isAll ? "All years" : words}. Prices of ${dayWords(data.as_of)}.`} actions={actions}>
+    <Page title="Profit and loss" isOld={isPlaceholderData} intro={data && `${collection !== null ? collectionName(collection) : isAll ? "All years" : words}. ${pricesWords(data.prices_from, data.prices_to) ?? "No prices for what you hold"}.`} actions={actions}>
       <Banners />
       {error && !data ? !isTold(error) && (
         <Empty icon="warning" title="Profit and loss could not be loaded" action={<Button look="main" onClick={() => void refetch()}>Try again</Button>}>Nothing is lost. {reasonOf(error)}</Empty>

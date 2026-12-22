@@ -729,7 +729,7 @@ test("a sum says what stands only in a total somebody entered, and Show them kee
   await page.goto(`/money/purchases?where=Cardmarket&q=${encodeURIComponent(shop)}`); // one platform, however it is written
   await expect(list(page).getByRole("button")).toHaveCount(1);
   await page.goto("/money?from=2018-12-31&to=2018-01-01"); // the wrong way round in the address
-  await expect(page.getByText(/^2018\. Prices of/)).toBeVisible();
+  await expect(page.getByText(/^2018\. Prices from|^2018\. No prices/)).toBeVisible();
   await page.getByRole("link", { name: "Show them" }).click();
   await expect(page).toHaveURL(/from=2018-01-01&to=2018-12-31/);
   await expect(row(page, shop)).toBeVisible();

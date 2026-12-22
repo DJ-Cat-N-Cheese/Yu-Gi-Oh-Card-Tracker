@@ -791,6 +791,8 @@ class ResultsOut(CountedCollections):
     total: int  # lines that match
     timeline: List[MonthOut]  # not narrowed by `q`
     notes: List[str]
+    prices_from: Optional[str] = Field(description="Day of the oldest price in the value of what is held; null: nothing held has a price")
+    prices_to: Optional[str] = Field(description="Day of the newest one")
 
 
 class AcquiredOut(BaseModel):

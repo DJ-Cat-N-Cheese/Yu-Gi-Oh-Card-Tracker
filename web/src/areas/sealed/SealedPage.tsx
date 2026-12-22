@@ -5,7 +5,7 @@ import { useState } from "react";
 import { useSearchParams } from "react-router";
 
 import { messageOf } from "../../api/errors";
-import { longDate } from "../../data/money";
+import { longDate, pricesWords } from "../../data/money";
 import { centsOf, isRunning, type Opening, openingAddress, openingsQuery, ownPicture, useAsOpened, useOpeningNews } from "../../data/openings";
 import { Button, ButtonLink } from "../../ui/Button";
 import { Flag } from "../../ui/Flag";
@@ -176,8 +176,9 @@ function SealedFigures({ products, running }: { products: readonly Product[]; ru
 
 /** Said once above the list, instead of at every price. */
 function PriceDay({ products }: { products: readonly Product[] }) {
-  const newest = products.flatMap(({ price }) => price?.price_date ?? []).toSorted().at(-1);
-  return newest ? <p className="small">Prices of {longDate(newest)}</p> : null;
+  const days = products.flatMap(({ price }) => price?.price_date ?? []).toSorted();
+  const words = pricesWords(days[0], days.at(-1));
+  return words && <p className="small">{words}</p>;
 }
 
 function StillOpen({ opening }: { opening: Opening }) {

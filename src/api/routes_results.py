@@ -49,7 +49,7 @@ async def get_results(group_by: GroupBy = "total", since: Optional[date_type] = 
     known = [line for line in lines if value(line) is not None]
     known.sort(key=value, reverse=direction == "desc")
     lines = known + [line for line in lines if value(line) is None]  # unknown comes last either way
-    return ResultsOut(as_of=found.day, price_rule=found.price_rule, totals=ResultLineOut.of(found.totals), total=len(lines),
+    return ResultsOut(as_of=found.day, prices_from=found.prices_from, prices_to=found.prices_to, price_rule=found.price_rule, totals=ResultLineOut.of(found.totals), total=len(lines),
                       lines=[ResultLineOut.of(line) for line in lines[offset:offset + limit]], notes=found.notes,
                       collections=found.collections, overlaps=[OverlapOut.of(one) for one in found.overlaps],
                       timeline=[MonthOut(month=m.month, money_in=eur(m.money_in), money_out=eur(m.money_out),

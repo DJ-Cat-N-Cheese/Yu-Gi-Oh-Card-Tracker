@@ -35,6 +35,16 @@ def quotes(world, shown, tmp_path, monkeypatch):  # noqa: F811
     return adapter
 
 
+@pytest.fixture
+def today(monkeypatch):
+    class Today(date):
+        @classmethod
+        def today(cls):
+            return cls.fromisoformat(DAY)
+
+    monkeypatch.setattr(results_service, "date_type", Today)
+
+
 def test_today_is_what_every_list_shows(world, shown, quotes):  # noqa: F811
     run(world)
     for ref in (PLAIN, OPEN):
@@ -55,7 +65,7 @@ def test_a_past_day_has_the_prices_of_that_day_and_before_the_collection_the_old
     assert quotes.quote(item(PLAIN), "2026-08-01").amount is None  # known on neither side
 
 
-def test_the_result_agrees_with_the_collection(world, shown, quotes, tmp_path, monkeypatch):  # noqa: F811
+def test_the_result_agrees_with_the_collection(world, shown, quotes, today, tmp_path):  # noqa: F811
     world.archive.store({**cardmarket(DAY, {**market(), 1005: {"low": 4.0}, 1006: {}}), "published_at": f"{DAY}T23"})
     run(world)
     held = [(3, PLAIN.set_code, PLAIN.rarity, 2), (4, "MIX-EN004", "Secret Rare", 3), (5, "PLN-EN005", "Ultra Rare", 1), (9, "XXX-EN009", "Rare", 4)]
@@ -63,16 +73,21 @@ def test_the_result_agrees_with_the_collection(world, shown, quotes, tmp_path, m
     table = shown.table({9: 250})  # the page shows the price of the card, but does not add it
     counted = [table.of(CardRef(number, code, rarity, None, f"own{number}")) for number, code, rarity, _ in held]
     assert counted[3].of_card
-
-    class Today(date):
-        @classmethod
-        def today(cls):
-            return cls.fromisoformat(DAY)
-
-    monkeypatch.setattr(results_service, "date_type", Today)
     results = results_service.ResultsService(LedgerService(str(tmp_path / "ledger.jsonl")), world.files).results()
     assert results.totals.money["held_value"] == sum(one.cents * copies for one, (*_, copies) in zip(counted, held) if not one.of_card)
     assert results.totals.unknown["value_held"] == 4 and results.price_rule == "combined-3"
+    days = [one.date for one in counted if not one.of_card]
+    assert (results.prices_from, results.prices_to) == (min(days), max(days))
+
+
+def test_prices_that_are_months_old_count_and_say_their_day(world, shown, quotes, today, tmp_path):  # noqa: F811
+    """No prices were collected yet: Home shows the old ones, so Money does too."""
+    world.files.save_collection(collection((PLAIN.card_id, PLAIN.set_code, PLAIN.rarity, 2)), "Main.json")
+    subject = {"kind": "variant", "card_id": str(PLAIN.card_id), "variant_id": f"own{PLAIN.card_id}"}
+    world.history.add_points([{"subject": subject, "source": "cardmarket-priceguide", "currency": "EUR", "price_type": "trend",
+                               "observed_at": BEFORE, "price": 7.0}])
+    results = results_service.ResultsService(LedgerService(str(tmp_path / "ledger.jsonl")), world.files).results()
+    assert (results.totals.money["held_value"], results.prices_from, results.prices_to) == (1400, BEFORE, BEFORE)
 
 
 def test_a_cheapest_offer_says_what_it_is(world, quotes):  # noqa: F811

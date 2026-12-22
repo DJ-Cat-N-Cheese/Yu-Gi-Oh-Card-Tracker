@@ -60139,6 +60139,30 @@
             },
             "type": "array",
             "title": "Notes"
+          },
+          "prices_from": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Prices From",
+            "description": "Day of the oldest price in the value of what is held; null: nothing held has a price"
+          },
+          "prices_to": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Prices To",
+            "description": "Day of the newest one"
           }
         },
         "type": "object",
@@ -60151,7 +60175,9 @@
           "lines",
           "total",
           "timeline",
-          "notes"
+          "notes",
+          "prices_from",
+          "prices_to"
         ],
         "title": "ResultsOut"
       },
