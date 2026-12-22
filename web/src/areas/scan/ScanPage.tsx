@@ -105,7 +105,7 @@ function Scan({ session, items }: { session: ScanSession; items: Item[] }) {
             <NotSavedNote change={edition} />
             {counts.asks_edition > 0 && (
               <Note kind="warn" action={<span className="scan-choice"><Button small busy={edition.busy} onClick={() => edition.run(true)}>1st Edition</Button><Button small busy={edition.busy} onClick={() => edition.run(false)}>Unlimited</Button></span>}>
-                <b>Which edition are these cards?</b> Asked once. A card that looks different goes to Review.
+                <b>Which edition are these cards?</b> Asked once. The answer comes first in Review.
               </Note>
             )}
             {counts.needs_review > 0 && (

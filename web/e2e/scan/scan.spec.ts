@@ -197,11 +197,12 @@ test("what is said about all new cards stands on the page and can be taken back"
   await expectAccessible(page, ".dialog");
   await dialog.getByRole("button", { name: "Done" }).click();
   await expect(page.locator("#content").getByText("Staples Box")).toBeVisible();
-  await scanned(page, { number: 91, shows: "editionUnclear" });
+  await scanned(page, { number: 34, shows: "editionUnclear" });
   expect(await items(page)).toMatchObject([{ state: "ready", first_edition: true, storage: "Staples Box" }]);
   await page.goto("/scan");
+  await expect(page.getByText("Mostly 1st Edition")).toBeVisible();
   await page.getByRole("button", { name: "Clear edition" }).click();
-  await expect(page.getByText("All 1st Edition")).toBeHidden();
+  await expect(page.getByText("Mostly 1st Edition")).toBeHidden();
 });
 
 test("the list: find, filter, change, remove and bring back", async ({ page }) => {
@@ -258,12 +259,12 @@ test("a session that cannot be loaded says so and loads again", async ({ page })
 
 test("the edition is asked once on the scan page, and the answer can be undone", async ({ page }) => {
   await emptySession(page, "One question");
-  await scanned(page, { number: 21, shows: "editionUnclear" }, { number: 22, shows: "editionUnclear" });
+  await scanned(page, { number: 31, shows: "editionUnclear" }, { number: 32, shows: "editionUnclear" });
   await page.goto("/scan");
   await expect(page.getByText("Which edition are these cards?")).toBeVisible();
-  await page.getByRole("button", { name: "Unlimited", exact: true }).click();
+  await page.getByRole("button", { name: "1st Edition", exact: true }).click();
   await expect(page.getByText("Which edition are these cards?")).toHaveCount(0);
-  await expect(page.getByText("All Unlimited")).toBeVisible();
+  await expect(page.getByText("Mostly 1st Edition")).toBeVisible();
   await expect(page.getByRole("button", { name: "Save 2 cards" })).toBeVisible();
   await page.getByRole("region", { name: "Messages" }).getByRole("button", { name: "Undo", exact: true }).first().click();
   await expect(page.getByText("Which edition are these cards?")).toBeVisible();

@@ -9,23 +9,26 @@ import type { Details, Said } from "./answer";
 interface TraitsProps {
   details: Details;
   said: Said;
+  /** The edition that is confirmed together with the printing, if nobody changes it here. */
+  likely: boolean | undefined;
   library: Library | undefined;
   onSay: (said: Said) => void;
 }
 
 /** Language, edition and condition in a line, and fields for all of it after "Change". What is open is asked when it is needed. */
-export function Traits({ details, said, library, onSay }: TraitsProps) {
+export function Traits({ details, said, likely, library, onSay }: TraitsProps) {
   const [changing, setChanging] = useState(false);
   const { vocabulary, storages = [] } = library ?? {};
   const isOpen = (part: "language" | "edition") => details.open.includes(part);
   const language = said.language ?? (isOpen("language") ? undefined : details.language);
-  const edition = said.first_edition ?? (isOpen("edition") ? undefined : details.first_edition);
+  const edition = said.first_edition ?? (isOpen("edition") ? likely : details.first_edition);
+  const toCheck = said.first_edition === undefined && likely !== undefined;
   const condition = said.condition ?? details.condition;
   return (
     <div className="review-traits">
       <p>
         {language && <><Flag language={language} /> {vocabulary?.languages.find(({ id }) => id === language)?.label ?? language}{!said.language && details.derived.includes("language") && <small> from the set code</small>}</>}
-        {typeof edition === "boolean" && <span>{edition ? "1st Edition" : "Unlimited"}</span>}
+        {typeof edition === "boolean" && <span className={toCheck ? "review-check" : ""}>{edition ? "1st Edition" : "Unlimited"}{toCheck && ", please check"}</span>}
         <span>{vocabulary?.conditions.find(({ id }) => id === condition)?.label ?? condition}</span>
         {!changing && <Button look="quiet" small onClick={() => setChanging(true)}>Change</Button>}
       </p>

@@ -57,9 +57,9 @@ export function useAnswer(onDone: (ids: string[], given: Given) => void, onNotSa
     refreshes: REFRESHES,
     onNotSaved: ({ error }) => onNotSaved?.(error),
     onSaved: (saved, given) => {
-      const { items } = given;
+      const { items, answer: { first_edition: first } } = given;
       const answered = saved?.items[0];
-      const what = items.length > 1 ? `${cardsOf(items.length)} answered` : [nameOf(answered ?? items[0]!), answered?.set_code, answered?.rarity].filter(Boolean).join(", ");
+      const what = items.length > 1 ? `${cardsOf(items.length)} answered` : [nameOf(answered ?? items[0]!), answered?.set_code, answered?.rarity, typeof first === "boolean" && (first ? "1st Edition" : "Unlimited")].filter(Boolean).join(", ");
       sayStep(client, what, answered?.undo_id);
       onDone(items.map(({ id }) => id), given);
     },

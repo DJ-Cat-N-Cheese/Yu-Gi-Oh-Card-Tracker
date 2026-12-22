@@ -31,7 +31,7 @@ interface Follow {
 }
 
 export interface EditionForAll {
-  /** Nothing is said for all yet, so the answer about this card can be the one for all. */
+  /** Nothing is said for all yet, so the answer about this card is the first answer for the others. */
   open: boolean;
   /** A mixed pile: every card is asked about on its own. */
   mixed: boolean;
@@ -70,8 +70,11 @@ export function OneQuestion({ details, edition, after, onDone, onDiscard, discar
     if (follow) heading.current?.focus({ preventScroll: true }); // the button that was pressed is gone
   }, [follow]);
 
-  const send = (what: Answer, printing?: Printing, now: Said = said, forAll = false) => {
-    setSaid(now);
+  // Stands on the page to be checked; the press on the printing confirms it too. Equal cards may differ in it.
+  const likely = details.open.includes("edition") && !together ? (suggested.first_edition ?? undefined) : undefined;
+  const send = (what: Answer, printing?: Printing, next: Said = said, forAll = false) => {
+    const now = asksEdition(details, next) && likely !== undefined ? { ...next, first_edition: likely } : next;
+    setSaid(next);
     setChosen({ what, printing });
     if (asksEdition(details, now)) return setFollow({ part: "edition" });
     const { quantity, ...rest } = now;
@@ -87,9 +90,9 @@ export function OneQuestion({ details, edition, after, onDone, onDiscard, discar
   const forAll = edition.open && !edition.mixed && !details.from_import && !skipped;
   const sayMore = (more: Said, all_ = false) => send(chosen?.what ?? {}, chosen?.printing, { ...said, ...more }, all_);
   // A word is enough: these answers have buttons of their own instead of pictures.
-  const words: { label: string; run: () => void }[] = asksCopy
+  const words: { label: string; best?: boolean; run: () => void }[] = asksCopy
     ? [{ label: "Yes, one more copy", run: () => (isPrintingClear(details) ? send({}) : setIsCopy(true)) }, { label: "No, the same card", run: () => onDiscard([details]) }]
-    : part === "edition" ? [true, false].map((first) => ({ label: `${forAll ? "All " : ""}${first ? "1st Edition" : "Unlimited"}`, run: () => sayMore({ first_edition: first }, forAll) }))
+    : part === "edition" ? (likely === false ? [false, true] : [true, false]).map((first) => ({ label: first ? "1st Edition" : "Unlimited", best: first === likely, run: () => sayMore({ first_edition: first }, forAll) }))
     : part === "language" ? languagesFirst(library, [follow?.first, suggested.language, session?.settings.defaults.language]).map(({ id, label }) => ({ label, run: () => sayMore({ language: id }) }))
     : [];
   const artworks = part === "artwork" && chosen?.printing ? artworksOf(library, chosen.printing.card_id) : [];
@@ -127,7 +130,7 @@ export function OneQuestion({ details, edition, after, onDone, onDiscard, discar
         </p>
       </div>
       {follow?.why && <p className="field-error" role="status"><Icon name="warning" />{follow.why}</p>}
-      {!follow && <Traits details={details} said={said} library={library} onSay={(next) => setSaid({ ...said, ...next })} />}
+      {!follow && <Traits details={details} said={said} likely={part === "edition" ? undefined : likely} library={library} onSay={(next) => setSaid({ ...said, ...next })} />}
       {equal && !follow && (pictures || together) && details.question !== "possible_copy" && (
         <CheckBox label={`The same answer for all ${equal.items.length} of this card`} checked={together} onChange={({ target }) => setTogether(target.checked)} />
       )}
@@ -159,13 +162,13 @@ export function OneQuestion({ details, edition, after, onDone, onDiscard, discar
           </ul>
         ) : (
           <div className="review-words">
-            {words.map(({ label, run }, index) => <Button key={label} busy={answer.busy} onClick={run}>{label} {index < 9 && <kbd>{index + 1}</kbd>}</Button>)}
+            {words.map(({ label, best, run }, index) => <Button key={label} {...(best && { look: "main" as const })} busy={answer.busy} onClick={run}>{label} {index < 9 && <kbd>{index + 1}</kbd>}</Button>)}
             {part === "edition" && forAll && (
               <p className="small">
-                Asked once, for all cards here. One that looks different is still asked. <Button look="quiet" small onClick={() => edition.setMixed(true)}>Ask for each card</Button>
+                The other cards here start with this answer. <Button look="quiet" small onClick={() => edition.setMixed(true)}>Only this card</Button>
               </p>
             )}
-            {part === "edition" && edition.open && edition.mixed && <p className="small"><Button look="quiet" small onClick={() => edition.setMixed(false)}>The same for all cards</Button></p>}
+            {part === "edition" && edition.open && edition.mixed && <p className="small"><Button look="quiet" small onClick={() => edition.setMixed(false)}>Start the other cards with this answer</Button></p>}
           </div>
         )}
       </div>

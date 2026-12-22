@@ -41,14 +41,14 @@ Status "page": built and tested in the browser (Es = `web/e2e/scan/scan.spec.ts`
 | `_delete_completed_frames` | `DELETE /review/frames?completed=true`; skipped ones keep theirs | page: menu, asks first | R, not tested in the browser |
 | `handle_keydown_event`, `move_focus` | page | page: J, K, 1 to 9, S, Z, Esc | Er an answer (1); the others by hand |
 
-New: the edition is one question for the whole session (`counts.asks_edition`, `same_for_all.first_edition`), on the scan page and in Review. Es edition asked once, Er one question for the session, a mixed pile.
+New: the edition is asked once per session (`counts.asks_edition`, `same_for_all.first_edition`), on the scan page and in Review. It completes a card only if its picture supports it; otherwise it is the first answer, and one press confirms the whole card. S what is said for all, Es the edition is asked once, Er asked once, one press, a mixed pile.
 
 ## The 21 concepts (design/ux-rules.md) on Scan and Review
 | Concept | Where | Test |
 |---|---|---|
 | 1 Microinteraction | thin frame at once, green or amber frame on the result | `signals.test.ts` |
 | 2 Progressive disclosure | the question first; Change, Search by hand, How this was recognized; scan settings in a fold | Er |
-| 3 Microcopy | "Save 26 cards", "Yes, one more copy", "All Unlimited" | Es, Er |
+| 3 Microcopy | "Save 26 cards", "Yes, one more copy", "Unlimited, please check" | Es, Er |
 | 4 Signifier | "This one" button below every choice, not only the picture | Er |
 | 5 Optimistic UI | settings at once; saving and answering wait for the server, with a busy button | Es, Er lost answer |
 | 6 Skeleton screen | camera area, rows and value in final size | read; no layout shift measured |
@@ -56,7 +56,7 @@ New: the edition is one question for the whole session (`counts.asks_edition`, `
 | 8 Smart defaults | collection, storage, condition from last time; the most likely printing first; never rarity or edition | S defaults, R never preselected |
 | 9 Inline validation | set code and rarity of a missing printing | not tested in the browser |
 | 10 Forgiving format | set codes in lower case, without hyphen | R as people type it |
-| 11 Reversibility | Undo after every step, also after the answer about all editions; a save through its operation | S, R, V, Es, Er |
+| 11 Reversibility | Undo after every step, also after an edition that was said for all; a save through its operation | S, R, V, Es, Er |
 | 12 Direct manipulation | open: swiping a session row needs a shared part; the menu does the same | |
 | 13 Spatial continuity | Review keeps list and filters while answering; address holds card and filter | Er |
 | 14 Haptic feedback | pulse, sound and words, two switches | `signals.test.ts`; not on a phone |

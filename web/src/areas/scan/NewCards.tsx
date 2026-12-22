@@ -32,7 +32,7 @@ export function NewCards({ settings, target, onChange }: NewCardsProps) {
         <Chips label="Said for all cards here">
           {language && <FilterChip label="Language" value={`All ${language}`} onOpen={ask} onClear={() => onChange({ same_for_all: { language: null } })} />}
           {same.first_edition !== null && (
-            <FilterChip label="Edition" value={same.first_edition ? "All 1st Edition" : "All Unlimited"} onOpen={ask} onClear={() => onChange({ same_for_all: { first_edition: null } })} />
+            <FilterChip label="Edition" value={same.first_edition ? "Mostly 1st Edition" : "Mostly Unlimited"} onOpen={ask} onClear={() => onChange({ same_for_all: { first_edition: null } })} />
           )}
         </Chips>
       )}
@@ -61,7 +61,7 @@ function NewCardsForm({ settings: { defaults, same_for_all: same }, target: { fi
         {(vocabulary?.conditions ?? [{ id: defaults.condition, label: defaults.condition }]).map(({ id, label }) => <option key={id} value={id}>{label}</option>)}
       </Select>
       <h3>For all cards here</h3>
-      <p className="small">Only for what the scanner cannot read. If a card shows something else, it goes to Review. Off again after saving.</p>
+      <p className="small">The language counts where the scanner cannot read it. The edition comes first in Review. Off again after saving.</p>
       <Select label="Edition" value={same.first_edition === null ? "" : same.first_edition ? "first" : "unlimited"} onChange={({ target: { value } }) => onChange({ same_for_all: { first_edition: value ? value === "first" : null } })}>
         <option value="">Read from each card</option>
         <option value="first">1st Edition</option>
