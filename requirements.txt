@@ -13,7 +13,8 @@ Pillow
 # The only OpenCV package: docTR asks for this one, and it contains SIFT. Several of them overwrite each other.
 opencv-python>=4.8,<4.10
 pypdf
-# Only to make the small print network once on this computer (docs/ScannerCore.md).
+# The text reader on Windows and Linux. On a Mac, which reads by itself, it only makes the small print network once
+# on this computer (docs/ScannerCore.md); without that far fewer cards are certain.
 python-doctr[torch]
 numpy<2
 orjson

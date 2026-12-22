@@ -28,6 +28,7 @@ A card is ready only if its name, set code, rarity, language and edition are all
 | Many questions about the set code | Go closer, hold still, wait for the focus; move the lamp until the lower edge has no reflection |
 | "Getting text recognition ready" | Wait; it happens once after an update |
 | "The scanner is paused" | Text recognition did not answer three times. It is tried again every minute; no picture is lost |
+| Every card is a question, on Windows or Linux | The text reader there (docTR) is slower, and what it reads of the printing is only proposed. The first scan downloads 165 MB |
 | Fewer sure set codes than before | The small print network may be missing. It is made once in the background and needs `python-doctr[torch]` and an internet connection |
 
 ## From another program
