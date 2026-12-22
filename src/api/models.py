@@ -402,6 +402,7 @@ class FolderDeleteResponse(BaseModel):
     deleted: str
     mode: str
     moved: List[Dict[str, str]]
+    left: List[str] = Field([], description="Other files in the folder. If there are any, the folder stays with them")
 
 
 class OwnershipLineModel(BaseModel):

@@ -427,12 +427,15 @@ async def delete_deck_folder(
     mode: Literal["move_to_main", "delete_contents"] = Query(
         "move_to_main", description="`move_to_main` keeps the decks in the root; `delete_contents` deletes them"),
 ) -> FolderDeleteResponse:
-    """Delete a folder (admin). The history keeps every deleted deck."""
+    """Delete a folder (admin). The history keeps every deleted deck. Other files stay, with their folder."""
     clean = _folder(path)
-    moved = await _call(common.deck_library().delete_folder, clean, mode)
+    library = common.deck_library()
+    moved = await _call(library.delete_folder, clean, mode)
+    left = await _call(library.files_left, clean)
     return FolderDeleteResponse(
         deleted=clean, mode=mode,
         moved=[{"from": f"{old_folder}/{old_name}", "to": f"main/{new_name}"} for old_folder, old_name, new_name in moved],
+        left=left or [],
     )
 
 
