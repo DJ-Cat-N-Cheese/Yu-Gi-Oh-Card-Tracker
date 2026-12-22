@@ -4,19 +4,45 @@ from __future__ import annotations
 
 import os
 import tempfile
-from typing import Any, Dict
+from typing import Any, Dict, Optional
 
 from fastapi import HTTPException, Query, Request, status
 from fastapi.responses import FileResponse
+from pydantic import BaseModel, Field
 from starlette.background import BackgroundTask
 
 from src.api.common import ADMIN, make_router
+from src.api.routes_jobs import JobOut
 from src.core.audit import audit
-from src.services import backup_service
+from src.services import automatic_backup, backup_service
 from src.services.async_utils import io_bound
+from src.services.jobs import jobs
 from src.services.legacy_history import convert_legacy_history
 
 router = make_router("backup")
+
+
+class AutomaticBackup(BaseModel):
+    """The backup from before the last update of the app (``src/services/automatic_backup.py``)."""
+
+    file: Optional[str] = Field(None, description="In the folder `backups` of the data folder. Null: none was needed yet")
+    created_at: Optional[str] = None
+    bytes: Optional[int] = None
+    problem: Optional[str] = Field(None, description="Why there is none from before this update")
+
+
+@router.get("/backup/automatic", dependencies=ADMIN, response_model=AutomaticBackup)
+async def get_automatic_backup() -> AutomaticBackup:
+    def read() -> AutomaticBackup:
+        return AutomaticBackup(**{**automatic_backup.status(), "problem": automatic_backup.problem()})
+
+    return await io_bound(read)
+
+
+@router.post("/backup/automatic", dependencies=ADMIN, response_model=JobOut, status_code=status.HTTP_202_ACCEPTED)
+async def make_automatic_backup() -> JobOut:
+    """Make it now, for example after the one before the update failed. The answer is the job; see `/jobs`."""
+    return JobOut(**(await io_bound(jobs.run_now, "backup")).public())
 
 DATA_DIR = "data"
 MAX_UPLOAD_BYTES = 64 * 1024 ** 3

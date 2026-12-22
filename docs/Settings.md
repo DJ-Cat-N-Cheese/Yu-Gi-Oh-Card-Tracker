@@ -137,6 +137,10 @@ run (`0`: cached answers only); the rest are reported as pending. API and MCP: `
   Collections, their changelogs, purchases, imports and decks are copied at one moment, so a change is in
   the bundle completely or not at all; pictures follow afterwards. A file whose name no restore would accept
   (for example with a backslash) is left out; the page, the CLI, the history and `left_out` in the manifest name it.
+- **Automatic backup**: the first start of a version that changes how data is stored makes a backup before anything
+  is changed: `data/backups/openyugi-before-update-<time>.zip`, without card images. The last three stay; other files
+  in that folder are never touched. If it fails (for example a full disk), OpenYuGi starts all the same and Home says
+  so, with "Try again". API (admin): `GET` and `POST /api/v1/backup/automatic`.
 - **Restore**: choose a bundle; it is fully verified (manifest, sizes, checksums, no unsafe or
   secret paths) and a preview compares counts before anything changes. *Replace everything* swaps
   in the bundle and keeps the old data as `data.pre-restore-<time>/` (local secrets, sessions and,

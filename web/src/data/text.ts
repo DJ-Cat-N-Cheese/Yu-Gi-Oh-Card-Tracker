@@ -13,3 +13,8 @@ export function fold(text: string): string {
     .replaceAll(/[^a-z0-9]+/g, " ")
     .trim();
 }
+
+const moment = new Intl.DateTimeFormat("en-GB", { day: "numeric", month: "short", year: "numeric", hour: "2-digit", minute: "2-digit" });
+
+/** `on 21 Dec 2026, 22:10`, in the time of this device. */
+export const timeWords = (iso: string): string => `on ${moment.format(new Date(iso))}`;

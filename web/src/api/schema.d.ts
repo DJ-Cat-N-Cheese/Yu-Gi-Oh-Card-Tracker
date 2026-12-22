@@ -1612,6 +1612,60 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/jobs": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** List Jobs */
+        get: operations["list_jobs_api_v1_jobs_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/jobs/{job_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Get Job */
+        get: operations["get_job_api_v1_jobs__job_id__get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/jobs/{job_id}/cancel": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Cancel Job
+         * @description Asks the job to end after its present step. What it has saved so far stays. One that has ended stays as it is.
+         */
+        post: operations["cancel_job_api_v1_jobs__job_id__cancel_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/ledger/transactions": {
         parameters: {
             query?: never;
@@ -2366,6 +2420,80 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/recovery": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** List Kept Edits */
+        get: operations["list_kept_edits_api_v1_recovery_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/recovery/{name}/file": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Download Kept Edits */
+        get: operations["download_kept_edits_api_v1_recovery__name__file_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/recovery/{name}/restore": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Restore Kept Edits
+         * @description Saves them on top of the collection as it is now, as one change that can be undone, and removes the recovery file.
+         */
+        post: operations["restore_kept_edits_api_v1_recovery__name__restore_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/recovery/{name}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        /**
+         * Discard Kept Edits
+         * @description Removes them for good. The history keeps what they would have changed.
+         */
+        delete: operations["discard_kept_edits_api_v1_recovery__name__delete"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/scan/status": {
         parameters: {
             query?: never;
@@ -2826,6 +2954,27 @@ export interface paths {
         post?: never;
         /** Revoke Api Key */
         delete: operations["revoke_api_key_api_v1_keys__key_id__delete"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/backup/automatic": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Get Automatic Backup */
+        get: operations["get_automatic_backup_api_v1_backup_automatic_get"];
+        put?: never;
+        /**
+         * Make Automatic Backup
+         * @description Make it now, for example after the one before the update failed. The answer is the job; see `/jobs`.
+         */
+        post: operations["make_automatic_backup_api_v1_backup_automatic_post"];
+        delete?: never;
         options?: never;
         head?: never;
         patch?: never;
@@ -3319,6 +3468,26 @@ export interface components {
              * @description Value of the card on opening day in EUR, if you know better
              */
             value?: string | number | null;
+        };
+        /**
+         * AutomaticBackup
+         * @description The backup from before the last update of the app (``src/services/automatic_backup.py``).
+         */
+        AutomaticBackup: {
+            /**
+             * File
+             * @description In the folder `backups` of the data folder. Null: none was needed yet
+             */
+            file?: string | null;
+            /** Created At */
+            created_at?: string | null;
+            /** Bytes */
+            bytes?: number | null;
+            /**
+             * Problem
+             * @description Why there is none from before this update
+             */
+            problem?: string | null;
         };
         /**
          * BalanceOut
@@ -5354,6 +5523,11 @@ export interface components {
              */
             current: boolean;
         };
+        /** Discarded */
+        Discarded: {
+            /** Name */
+            name: string;
+        };
         /** DraftChange */
         DraftChange: {
             options?: components["schemas"]["OptionsInput"] | null;
@@ -5940,6 +6114,135 @@ export interface components {
             info?: {
                 [key: string]: unknown;
             };
+        };
+        /** JobList */
+        JobList: {
+            /**
+             * Jobs
+             * @description What runs or waits first, then the newest
+             */
+            jobs: components["schemas"]["JobOut"][];
+        };
+        /**
+         * JobOut
+         * @description The last run of one kind of job. The topic `jobs` of the live channel sends the same.
+         */
+        JobOut: {
+            /**
+             * Id
+             * @description Also the `correlation_id` of everything the run changed, for the history
+             */
+            id: string;
+            /** Kind */
+            kind: string;
+            /** Title */
+            title: string;
+            /**
+             * State
+             * @enum {string}
+             */
+            state: "waiting" | "running" | "paused" | "done" | "failed" | "cancelled";
+            /**
+             * Step
+             * @description What it does right now, for people
+             */
+            step?: string | null;
+            /**
+             * Total
+             * @description Null as long as nobody knows
+             */
+            total?: number | null;
+            /** Done */
+            done: number;
+            /**
+             * Counts
+             * @description Results per kind of result; the names belong to the job
+             */
+            counts: {
+                [key: string]: number;
+            };
+            /** Can Cancel */
+            can_cancel: boolean;
+            /** Error */
+            error?: string | null;
+            /** Started At */
+            started_at?: string | null;
+            /** Ended At */
+            ended_at?: string | null;
+        };
+        /** KeptEdits */
+        KeptEdits: {
+            /**
+             * Name
+             * @description Of the recovery file
+             */
+            name: string;
+            /**
+             * Collection
+             * @description Null if the file cannot be read
+             */
+            collection?: string | null;
+            /**
+             * State
+             * @enum {string}
+             */
+            state: "not_saved" | "maybe_saved" | "damaged";
+            /** Kept At */
+            kept_at?: string | null;
+            /**
+             * Stacks
+             * @description At most 200
+             */
+            stacks: components["schemas"]["KeptStack"][];
+            /** Stack Count */
+            stack_count: number;
+            /**
+             * Other Changes
+             * @description Also a storage, or the collection's name or description
+             */
+            other_changes: boolean;
+        };
+        /** KeptEditsList */
+        KeptEditsList: {
+            /** Files */
+            files: components["schemas"]["KeptEdits"][];
+        };
+        /**
+         * KeptStack
+         * @description A stack that the kept edits change.
+         */
+        KeptStack: {
+            /** Card Id */
+            card_id?: number | null;
+            /** Name */
+            name?: string | null;
+            /** Set Code */
+            set_code?: string | null;
+            /** Rarity */
+            rarity?: string | null;
+            /** Condition */
+            condition?: string | null;
+            /** Language */
+            language?: string | null;
+            /** First Edition */
+            first_edition?: boolean | null;
+            /** Storage Location */
+            storage_location?: string | null;
+            /**
+             * Before
+             * @description Copies before the edits
+             */
+            before: number;
+            /**
+             * Edited
+             * @description Copies the edits lead to
+             */
+            edited: number;
+            /**
+             * Now
+             * @description Copies in the collection now
+             */
+            now: number;
         };
         /** KeyCard */
         KeyCard: {
@@ -7591,6 +7894,30 @@ export interface components {
             balance: {
                 [key: string]: string;
             };
+        };
+        /** RestoreRequest */
+        RestoreRequest: {
+            /**
+             * Maybe Saved
+             * @description Save although an earlier attempt may have saved them already
+             * @default false
+             */
+            maybe_saved: boolean;
+            /**
+             * Overwrite
+             * @description `current.answer` of a `save_conflict`: keep the edits where both changed something
+             */
+            overwrite?: string | null;
+        };
+        /** Restored */
+        Restored: {
+            /** Collection */
+            collection: string;
+            /**
+             * Left Over
+             * @description The edits are saved, but their recovery file could not be removed: do not save it again
+             */
+            left_over: boolean;
         };
         /**
          * RowChange
@@ -13672,6 +13999,124 @@ export interface operations {
             };
         };
     };
+    list_jobs_api_v1_jobs_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["JobList"];
+                };
+            };
+            /** @description The request was refused */
+            "4XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description The server failed */
+            "5XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
+    get_job_api_v1_jobs__job_id__get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                job_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["JobOut"];
+                };
+            };
+            /** @description The request was refused */
+            "4XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description The server failed */
+            "5XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
+    cancel_job_api_v1_jobs__job_id__cancel_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                job_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["JobOut"];
+                };
+            };
+            /** @description The request was refused */
+            "4XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description The server failed */
+            "5XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
     list_transactions_api_v1_ledger_transactions_get: {
         parameters: {
             query?: {
@@ -15837,6 +16282,168 @@ export interface operations {
             };
         };
     };
+    list_kept_edits_api_v1_recovery_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["KeptEditsList"];
+                };
+            };
+            /** @description The request was refused */
+            "4XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description The server failed */
+            "5XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
+    download_kept_edits_api_v1_recovery__name__file_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                name: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": unknown;
+                };
+            };
+            /** @description The request was refused */
+            "4XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description The server failed */
+            "5XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
+    restore_kept_edits_api_v1_recovery__name__restore_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                name: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: {
+            content: {
+                "application/json": components["schemas"]["RestoreRequest"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Restored"];
+                };
+            };
+            /** @description The request was refused */
+            "4XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description The server failed */
+            "5XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
+    discard_kept_edits_api_v1_recovery__name__delete: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                name: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Discarded"];
+                };
+            };
+            /** @description The request was refused */
+            "4XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description The server failed */
+            "5XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
     scan_status_api_v1_scan_status_get: {
         parameters: {
             query?: never;
@@ -17278,6 +17885,82 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["ApiKeyInfo"];
+                };
+            };
+            /** @description The request was refused */
+            "4XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description The server failed */
+            "5XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
+    get_automatic_backup_api_v1_backup_automatic_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AutomaticBackup"];
+                };
+            };
+            /** @description The request was refused */
+            "4XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description The server failed */
+            "5XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
+    make_automatic_backup_api_v1_backup_automatic_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            202: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["JobOut"];
                 };
             };
             /** @description The request was refused */

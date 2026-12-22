@@ -9,7 +9,9 @@ Yes. OpenYuGi is a **local-first** application. All your data is stored in JSON 
 Yes, provided you can install Python 3.10+ and the required dependencies (OpenCV, etc.). Performance of the AI scanner might be limited on older models.
 
 ### How do I backup my collection?
-Simply copy the `data/` folder to a safe location (e.g., an external drive or cloud storage folder).
+Download a backup under **System → Settings**, or stop OpenYuGi and copy the `data/` folder to a safe location (e.g.,
+an external drive or cloud storage folder). Before an update changes your data, OpenYuGi makes a backup by itself in
+`data/backups/`; it is on the same disk, so it does not replace a copy elsewhere.
 
 ---
 

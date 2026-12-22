@@ -6,6 +6,7 @@ import { useSearchParams } from "react-router";
 import { api, take } from "../api/client";
 import type { components } from "../api/schema";
 import { messageOf } from "../api/errors";
+import type { Job } from "../data/jobs";
 import { cardAddress, cardPicture } from "../data/addresses";
 import { type CopySummary, copyWords, stacksOfCard, stacksOfPrinting, summarise } from "../data/copies";
 import { type CopyTraits, groupOf, traitsOf } from "../data/library";
@@ -29,6 +30,7 @@ import { AmountField, CheckBox, DateField, PasswordField, RadioList, readAmount,
 import { Figures } from "../ui/Figures";
 import { FileDrop } from "../ui/FileDrop";
 import { Fold } from "../ui/Fold";
+import { JobStatus } from "../ui/JobStatus";
 import { Bone, Loading, LoadingRows, LoadingWall } from "../ui/Loading";
 import { MenuAt, MenuButton, type MenuEntry } from "../ui/Menu";
 import { Note } from "../ui/Note";
@@ -72,6 +74,8 @@ const SEVERAL: CopySummary = {
  * Every part of src/ui once, with invented content, for builders and for the browser tests. Not in the release
  * build. `?part=charts` shows one group alone.
  */
+const JOB: Job = { id: "demo", kind: "demo", title: "Fetching card pictures", state: "running", done: 1200, total: 4000, counts: { downloaded: 1200 }, can_cancel: true, ended_at: "2026-01-02T10:00:00+00:00" };
+
 export function Component() {
   const [params] = useSearchParams();
   const wanted = params.get("part");
@@ -144,6 +148,9 @@ function Basics() {
         <Bone className="input" />
         <Progress label="Demo Set 10" done={34} total={100} />
         <Progress label="Reading the file" done={0} total={undefined} text="Starting" />
+        <JobStatus job={{ ...JOB, state: "running", step: "Card list DE" }} />
+        <JobStatus job={{ ...JOB, state: "done" }} results={({ downloaded }) => [`${downloaded} pictures`]} />
+        <JobStatus job={{ ...JOB, state: "failed", error: "The disk is full" }} />
         <Empty title="No cards yet" action={<Button look="main">Add cards</Button>}>Scan them, import a list or add them by hand.</Empty>
         <Fold title="Details">Only shown when wanted.</Fold>
       </Section>
