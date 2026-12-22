@@ -1,4 +1,4 @@
-"""Purchases ledger API (#573): ``/api/v1/purchases``.
+"""Purchases API (#573): ``/api/v1/purchases``, the ledger's purchases in the form agents know.
 
 Reads need ``read``; creating, editing and deleting orders need ``write``.
 Kept in its own router module (the collection API lives in ``routes.py``).
@@ -6,20 +6,32 @@ Kept in its own router module (the collection API lives in ``routes.py``).
 
 from __future__ import annotations
 
-from typing import Any, Dict, List, Optional
+from typing import Any, Dict, Optional
 
 from fastapi import HTTPException, Query, status
 
 from src.api import common
 from src.api.common import make_router
+from src.api.ledger_common import REFUSALS, IdempotencyKey, change_fields, refusal
+from src.api.routes_undo import guarded
 from src.core.audit import audit
 from src.services.async_utils import io_bound
 from src.services.price_history import PriceValidationError
 from src.services.pricing_service import pricing_service
 from src.services.purchase_import import delete_order_with_cards, price_points
-from src.services.purchases_service import DuplicateOrderError, PurchaseOrderInput, purchases_service
+from src.services.purchases_service import RECORD, DuplicateOrderError, PurchaseOrderInput, purchases_service
 
 router = make_router("purchases")
+
+
+async def _call(func, *args, **kwargs):
+    """In a worker thread; what the ledger refuses becomes an answer."""
+    try:
+        return await io_bound(func, *args, **kwargs)
+    except (DuplicateOrderError, PriceValidationError):
+        raise
+    except REFUSALS as exc:
+        raise refusal(exc) from None
 
 
 def _not_found(order_id: str) -> HTTPException:
@@ -37,30 +49,30 @@ async def list_purchases(
     until: Optional[str] = None, card_id: Optional[int] = None, q: Optional[str] = None,
 ) -> Dict[str, Any]:
     """Orders (newest first) with totals per currency for the same filters."""
-    orders = await io_bound(purchases_service.list_orders, platform=platform, seller=seller, since=since,
+    orders = await _call(purchases_service.list_orders, platform=platform, seller=seller, since=since,
                             until=until, card_id=card_id, query=q)
-    summary = await io_bound(purchases_service.spend_summary, since=since, until=until, platform=platform)
+    summary = await _call(purchases_service.spend_summary, since=since, until=until, platform=platform)
     return {"orders": [o.public() for o in orders], "summary": summary}
 
 
 @router.get("/purchases/summary")
 async def spend_summary(since: Optional[str] = None, until: Optional[str] = None,
                         platform: Optional[str] = None) -> Dict[str, Any]:
-    return await io_bound(purchases_service.spend_summary, since=since, until=until, platform=platform)
+    return await _call(purchases_service.spend_summary, since=since, until=until, platform=platform)
 
 
 @router.get("/purchases/cards/{card_id}")
 async def card_purchases(card_id: int, variant_id: Optional[str] = None) -> Dict[str, Any]:
     """Purchase history and cost basis of a card or one printing."""
-    rows = await io_bound(purchases_service.purchases_for_variant, card_id, variant_id)
-    basis = await io_bound(purchases_service.cost_basis, card_id, variant_id)
+    rows = await _call(purchases_service.purchases_for_variant, card_id, variant_id)
+    basis = await _call(purchases_service.cost_basis, card_id, variant_id)
     return {"purchases": rows, "cost_basis": basis}
 
 
 @router.get("/purchases/{order_id}")
 async def get_purchase(order_id: str) -> Dict[str, Any]:
     try:
-        return (await io_bound(purchases_service.get_order, order_id)).public()
+        return (await _call(purchases_service.get_order, order_id)).public()
     except KeyError:
         raise _not_found(order_id) from None
 
@@ -104,20 +116,24 @@ def _validated(data: PurchaseOrderInput, existing_order_id: Optional[str] = None
     return data
 
 
-def _create(data: PurchaseOrderInput, allow_duplicate: bool) -> Dict[str, Any]:
+def _create(data: PurchaseOrderInput, allow_duplicate: bool, request_id: Optional[str]) -> Dict[str, Any]:
+    sent = [data.model_dump(mode="json", exclude_unset=True), allow_duplicate]
+    if purchases_service.ledger.answered(RECORD, sent, request_id) is None:  # else its collections may be gone by now
+        data = _validated(data)
     with audit.batch("Record purchase order"):
-        order = purchases_service.create_order(data, source="api", allow_duplicate=allow_duplicate)
-        points = price_points(order)
+        order, done = purchases_service.record_order(data, source="api", allow_duplicate=allow_duplicate, request_id=request_id, payload=sent)
+        points = [] if done.replayed else price_points(order)
         if points:
             pricing_service.history.add_points(points, summary="Purchase prices")
-    return order.public()
+    return {**order.public(), **change_fields(done)}
 
 
 @router.post("/purchases", status_code=status.HTTP_201_CREATED)
-async def create_purchase(data: PurchaseOrderInput, allow_duplicate: bool = False) -> Dict[str, Any]:
-    """Record an order. 409 if the platform's order id was already recorded (``allow_duplicate`` overrides)."""
+async def create_purchase(data: PurchaseOrderInput, allow_duplicate: bool = False, key: Optional[str] = IdempotencyKey) -> Dict[str, Any]:
+    """Record an order. 409 if the platform's order id was already recorded (``allow_duplicate`` overrides).
+    Undo it with ``POST /undo`` and the ``operation_id`` of the answer."""
     try:
-        return await io_bound(_create, await io_bound(_validated, data), allow_duplicate)
+        return await _call(_create, data, allow_duplicate, key)
     except DuplicateOrderError as error:
         raise _duplicate(error) from None
     except PriceValidationError as error:
@@ -127,24 +143,24 @@ async def create_purchase(data: PurchaseOrderInput, allow_duplicate: bool = Fals
 @router.put("/purchases/{order_id}")
 async def update_purchase(order_id: str, data: PurchaseOrderInput) -> Dict[str, Any]:
     try:
-        return (await io_bound(purchases_service.update_order, order_id, await io_bound(_validated, data, order_id))).public()
+        return (await _call(purchases_service.update_order, order_id, await _call(_validated, data, order_id))).public()
     except KeyError:
         raise _not_found(order_id) from None
     except DuplicateOrderError as error:
         raise _duplicate(error) from None
 
 
-def _delete(order_id: str, remove_cards: bool) -> Dict[str, Any]:
-    operation = "Delete purchase order and its cards" if remove_cards else "Delete purchase order, keep cards"
-    with audit.batch(operation):
-        return delete_order_with_cards(purchases_service, common.persistence_manager(), order_id,
-                                       remove_cards=remove_cards, history=pricing_service.history)
+def _delete(order_id: str, remove_cards: bool, key: Optional[str]) -> Dict[str, Any]:
+    try:
+        return delete_order_with_cards(purchases_service, order_id, remove_cards=remove_cards, history=pricing_service.history, request_id=key)
+    except KeyError:
+        raise _not_found(order_id) from None
 
 
 @router.delete("/purchases/{order_id}")
-async def delete_purchase(order_id: str, remove_cards: bool = Query(..., description="Also remove the order's cards from their collections")) -> Dict[str, Any]:
-    """Delete an order. ``remove_cards`` is required: true removes the cards it added, false keeps them."""
-    try:
-        return await io_bound(_delete, order_id, remove_cards)
-    except KeyError:
-        raise _not_found(order_id) from None
+async def delete_purchase(order_id: str, remove_cards: bool = Query(..., description="Also remove the order's cards from their collections"),
+                          key: Optional[str] = IdempotencyKey) -> Dict[str, Any]:
+    """Delete an order. ``remove_cards`` is required: true removes the cards it added, false keeps them. Only copies that are
+    certainly of this order are removed; ``warnings`` names the others. ``POST /undo`` with the ``operation_id`` of the answer
+    brings back all of it: order, cards and price points."""
+    return await guarded(_delete, order_id, remove_cards, key)

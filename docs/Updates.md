@@ -8,6 +8,10 @@ hand. Old data stays in use whenever a download fails.
 | Cardmarket prices (EUR) | Cardmarket's public price guide and product files | Once a night: between 04:00 and 04:45 German time (each installation has its own minute), then hourly until the new file is there. The two product lists only together with a new price file | `data/prices/raw/cardmarket/<date>.json.gz` |
 | Exchange rates | European Central Bank, last 90 days | Daily | `data/prices/rates.json` |
 | TCGplayer prices (USD) | TCGCSV, one small file per set | Checked every 6 hours, fetched once a day | `data/prices/raw/tcgplayer/<date>.json.gz` |
+| TCGplayer product list | TCGCSV, one small file per set | Weekly | `data/sources/tcgplayer_products.json.gz` |
+| Set lists, regional codes, release dates | Yugipedia, one listing (about 18 requests) and the pages that changed | Daily; the first time some minutes, about 100 requests | `data/sources/yugipedia_sets.json.gz` |
+| New sets, cards, artworks and rarities | YGOPRODeck, one version question; the set list and one file per card database language only when the version changed. Yugipedia for changed names and stats, ten cards per request | Daily | `data/db/`, see [Catalog.md](Catalog.md) |
+| Values of cards and collections | nobody, works with the files above | After every change, at most once an hour, and once on a new day | `data/prices/`, see [Prices.md](Prices.md) |
 
 After a start the app waits one to five minutes and then catches up on everything that is overdue. Prices are
 collected for **all** products, owned or not, so that a card bought later has its history. A Cardmarket day
@@ -29,7 +33,10 @@ that was missed cannot be fetched again: the files only exist for one day.
 - **One process per data folder.** A second app on the same folder waits (`data/sources/updates.lock`, shown as
   `other_process`) and finds the work done. If the first one crashed, the second takes over after three minutes. An app
   that cannot write to the folder for 90 seconds stops its job.
-  `GET /api/v1/updates` still answers then and names the reason in `problem`.
+  `GET /api/v1/updates` still answers then and names the reason in `problem`. One limit: if a network drive stops
+  answering altogether, the app can hang when it is closed and has to be ended by force.
+- **One name and one spacing.** The first download of a card database, the set list and the pages of precon decks go through the same
+  place as the daily jobs (`src/services/sources.py`), so they share the name, the pauses and a refusal.
 - **Pages fetched on request** (a deck from YGOPRODeck, ban lists, a price page) use the same honest name. A site that
   refuses it is not asked again for a day, and the app says so.
 - **Currencies are never mixed.** Every file has one currency. Rates are kept by day; for a weekend the last rate
@@ -42,17 +49,32 @@ that was missed cannot be fetched again: the files only exist for one day.
 `config.json`, or `PATCH /api/v1/updates`:
 
 ```json
-{"updates": {"enabled": true, "contact": "https://github.com/...", "sources": {"cardmarket": true, "tcgcsv": true, "ecb": true}}}
+{"updates": {"enabled": true, "catalog": true, "contact": "https://github.com/...", "sources": {"cardmarket": true, "tcgcsv": true, "ecb": true, "ygoprodeck": true, "yugipedia": true}, "thin_prices_after_days": 0}}
 ```
 
 `OPENYUGI_AUTO_UPDATES=off` in the environment stops every job, also "run now" (409 with the reason), for example for a
 second copy of the app. Pages that a user asks for (a ban list, a deck, a price page) are still fetched. With
 `"enabled": false` in the settings, "run now" still works.
 
+`catalog`: the two jobs for the card database. Without it, prices still come, and the card database only changes when you
+ask for it.
+
+`thin_prices_after_days`: see "Space" in [Prices.md](Prices.md).
+
+When the app stops, waiting edits are saved first. Then the running job gets a stop signal and ends at its next safe
+point: no file is half written, and the job starts again after the next start.
+
 ## API
 
 `GET /api/v1/updates` (status), `PATCH /api/v1/updates` (switches, admin), `POST /api/v1/updates/run` (admin),
-`GET /api/v1/updates/prices` (collected days, gaps, newest rate). See `/api/docs`.
+`GET /api/v1/updates/prices` (collected days, gaps, space used, newest rate).
+
+The card database: `GET /api/v1/updates/catalog` (summary), `GET` and `POST /updates/catalog/questions` (open questions and
+their answers), `GET /updates/catalog/announced`, `GET /updates/catalog/doubts` (codes whose rarities may be
+incomplete), `GET /updates/catalog/runs`, `GET /updates/catalog/runs/{id}` (what
+changed) and `POST /updates/catalog/runs/{id}/undo`. Corrections of existing entries: `GET /updates/catalog/repair`
+(last result and grouped questions), `POST /updates/catalog/repair/answers`, `GET /updates/catalog/repairs[/{id}]` and
+`POST /updates/catalog/repairs/{id}/undo`. Answers and undo need `admin`. See `/api/docs`.
 
 ## Files
 
@@ -65,5 +87,5 @@ One file per source and day, one list per value; position *n* of every list is t
 
 `null` means "no price published". The exchange rates come from the European Central Bank, which publishes them free
 of charge. `data/sources/` holds the last download of each file and the status; it can be deleted at any time and
-is not part of a backup. `data/prices/` is part of it. Restoring a backup keeps the price days and rates recorded since,
-and still remembers which sites refused the app.
+is not part of a backup. `data/prices/` is part of it. Restoring a backup keeps the price days, rates, collection totals
+and stated product links recorded since, and still remembers which sites refused the app.

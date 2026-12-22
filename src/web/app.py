@@ -30,9 +30,8 @@ from src.services.app_shutdown import save_then_stop
 from src.services.auth_middleware import AuthenticationMiddleware
 from src.services.deck_proposals import finish_interrupted
 from src.services.history_events import history_events
-from src.services.operations import operations
 from src.services.scan_timestamp_migration import migrate_all
-from src.services.updates import update_scheduler
+from src.services.updates import catalog_updates, update_scheduler
 from src.services.ygo_api import ygo_service
 from src.web import live, media, opening_news, pages  # noqa: F401  (opening_news registers itself)
 from src.web.idempotency import IdempotencyMiddleware
@@ -62,7 +61,7 @@ async def _stop() -> None:
 
     await background.run("edits and updates", edits_and_updates)
     await background.stop_all()
-    await background.run("unfinished operations", operations.stop)
+    await background.run("unfinished operations", lambda: catalog_updates.repair.operations.stop())
     await background.run("history retry worker", audit.stop_retry_worker)
 
 
@@ -78,7 +77,8 @@ async def lifespan(_app: FastAPI) -> AsyncIterator[None]:
     # Write history entries that were spooled because a previous write failed, and keep retrying.
     await background.run("history recovery", audit.recover)
     # Finish changes of several files that a crash interrupted, before any request sees them.
-    await background.run("interrupted operations", operations.start)
+    # Through the repair, which has registered its own part of an operation then.
+    await background.run("interrupted operations", lambda: catalog_updates.repair.operations.start())
     await background.run("interrupted deck suggestions", finish_interrupted)
     await background.run("scanner timestamps", _migrate_scanner_timestamps)
     await background.run("history retry worker", audit.start_retry_worker)

@@ -4,7 +4,7 @@ import logging
 from typing import List, Dict, Optional, Any, Tuple
 from dataclasses import dataclass, field
 
-from src.core.constants import RARITY_ABBREVIATIONS
+from src.core import rarities
 
 logger = logging.getLogger(__name__)
 
@@ -212,17 +212,6 @@ class CardmarketParser:
         'PO': 'Poor'
     }
 
-    # Reverse mapping for rarities (Abbr -> Full Name)
-    RARITY_MAP = {v: k for k, v in RARITY_ABBREVIATIONS.items()}
-    RARITY_MAP['QSCR'] = 'Quarter Century Secret Rare'
-
-    # Cardmarket Specific Mappings (Overrides)
-    RARITY_MAP['SUR'] = 'Super Rare'
-    RARITY_MAP['SCR'] = 'Secret Rare'
-    RARITY_MAP['UTR'] = 'Ultimate Rare'
-    RARITY_MAP['PSCR'] = 'Prismatic Secret Rare'
-    RARITY_MAP['SER'] = 'Secret Rare'
-
     # Updated Regex:
     # 1. Number: \d{3} -> [A-Za-z0-9]+
     # 2. Condition: [A-Z]{1,2} to support 1-letter 'M' (Mint) as well as 2-letter codes
@@ -297,6 +286,7 @@ class CardmarketParser:
         qty_str, name, number, lang, cond, prefix, rarity_abbr, first_ed, comment, price = match.groups()
         unit_price, currency = _parse_cm_price(price)
         version = _VERSION.search(name)
+        known = rarities.find(rarity_abbr)
         return ParsedRow(
             quantity=int(qty_str),
             name=_VERSION.sub("", name).strip(),
@@ -306,7 +296,7 @@ class CardmarketParser:
             set_condition=CardmarketParser.CONDITION_MAP.get(cond, "Near Mint"),
             set_prefix=prefix,
             rarity_abbr=rarity_abbr,
-            set_rarity=CardmarketParser.RARITY_MAP.get(rarity_abbr, rarity_abbr),
+            set_rarity=known.name if known else rarity_abbr,
             first_edition=bool(first_ed),
             original_line=line,
             comment=comment.strip() if comment else None,

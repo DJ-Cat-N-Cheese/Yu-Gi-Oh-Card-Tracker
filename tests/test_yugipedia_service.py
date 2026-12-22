@@ -143,7 +143,7 @@ CODE-EN002; Test Set 2; Common, Rare
         # The service calls them concurrently, but we can inspect the params to return correct data
         # However, asyncio.gather runs them.
 
-        def side_effect(url, params=None, headers=None):
+        def side_effect(url, params=None, **_):
             if params['cmtitle'] == "Category:TCG_Structure_Decks":
                 return create_mock_response(cat1_members)
             elif params['cmtitle'] == "Category:TCG_Starter_Decks":

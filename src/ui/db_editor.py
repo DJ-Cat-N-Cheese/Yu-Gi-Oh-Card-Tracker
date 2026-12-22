@@ -110,6 +110,7 @@ class DbEditorPage:
             'main_view': 'cards', # cards, consolidated, sets, set_detail
             'consolidated_items': [],
             'selected_set_code': None,
+            'selected_set_id': None,
             'set_gallery_items': [],
             'sets_search_query': '',
 
@@ -171,7 +172,11 @@ class DbEditorPage:
 
     async def load_set_detail_data(self, set_code):
         logger.info(f"Loading detail for set: {set_code}")
-        cards = await ygo_service.get_set_cards(set_code, self.state['language'])
+        # The set itself, not every set that shares its prefix.
+        set_id = self.state['selected_set_id']
+        set_info = await ygo_service.get_set_info(set_id) if set_id else None
+        matcher = ygo_service.set_matcher() if set_info and set_info.get('code') == set_code else None
+        cards = await ygo_service.get_set_cards(set_id if matcher else set_code, self.state['language'])
         self.state['set_detail_cards'] = cards
 
         all_rows = await run.io_bound(build_db_rows, cards)
@@ -180,7 +185,7 @@ class DbEditorPage:
         def match_set(row):
             parts = row.set_code.split('-')
             p = parts[0] if parts else row.set_code
-            return p == prefix
+            return p == prefix and (matcher is None or matcher.set_id(row.set_code, row.set_name) == set_id)
 
         self.state['set_detail_rows'] = [r for r in all_rows if match_set(r)]
         self.state['page'] = 1
@@ -637,6 +642,7 @@ class DbEditorPage:
 
         async def open_detail():
             self.state['selected_set_code'] = code
+            self.state['selected_set_id'] = set_info.get('id')
             self.state['main_view'] = 'set_detail'
             if hasattr(self, 'load_set_detail_data'):
                 await self.load_set_detail_data(code)
@@ -664,7 +670,9 @@ class DbEditorPage:
         if not code: return
 
         # Find set info
-        info = next((s for s in self.state['set_gallery_items'] if s['code'] == code), None)
+        same_prefix = [s for s in self.state['set_gallery_items'] if s['code'] == code]
+        info = next((s for s in same_prefix if s.get('id') == self.state['selected_set_id']), None) or next(
+            (s for s in same_prefix if s.get('primary', True)), None)
         name = info['name'] if info else "Unknown Set"
 
         def go_back():
@@ -691,6 +699,9 @@ class DbEditorPage:
         # Bulk Operations
         with ui.card().classes('w-full bg-gray-800 p-4 mb-4 gap-4'):
              ui.label('Edit Set Variants').classes('text-h6 text-white')
+             if len(same_prefix) > 1:
+                 ui.label(f"{len(same_prefix)} sets use the prefix {code}; these actions change all of them: "
+                          + ", ".join(s['name'] for s in same_prefix)).classes('text-caption text-grey-5')
 
              with ui.row().classes('items-end gap-4'):
                  # Prefix Edit
@@ -1409,7 +1420,7 @@ class DbEditorPage:
             card = item['card']
             variant = item['variant']
             card_id_str = str(card.id)
-            variant_id = generate_variant_id(card.id, variant.set_code, variant.set_rarity, variant.image_id)
+            variant_id = generate_variant_id(card.id, variant.set_code, variant.set_rarity, variant.image_id, variant.set_name)
 
             display_name = f"{card.name} ({variant.set_code} - {variant.set_rarity})"
             update_ui(f"Checking: {display_name}", idx / total_variants)

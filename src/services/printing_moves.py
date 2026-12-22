@@ -1,0 +1,380 @@
+"""Everything that names a printing follows when the catalog repair corrects its set code or rarity.
+
+A record names a printing by card id and variant id, mostly with code and rarity beside it. Purchases, sales, openings
+and products are in the ledger: they change with the collection as one operation (``operations.py``), and are undone with
+it. Import drafts, the review queue, the last scans, orders of older versions, recorded prices and stated product links
+follow as the last step of that operation; what they said before is kept, so that an undo puts it back. Only these names change: never an amount,
+a date, a number of copies, or who sold it.
+"""
+
+from __future__ import annotations
+
+import copy
+import json
+import logging
+import os
+import re
+import threading
+import weakref
+from contextlib import contextmanager
+from dataclasses import astuple, dataclass, replace
+from typing import Any, Callable, Dict, Iterable, Iterator, List, Mapping, Optional, Tuple
+
+from src.core import rarities
+from src.core.audit import audit
+from src.core.file_locks import lock_for
+from src.core.process_lock import process_lock
+from src.services.ledger.service import Draft, LedgerService, Outcome
+from src.services.sources import Unreadable, read_json, read_original, write_atomic, write_json
+
+logger = logging.getLogger(__name__)
+
+_DRAFT = re.compile(r"^imp-[0-9a-f]{12}$")
+_held = threading.local()
+open_scan_pages: "weakref.WeakSet[Any]" = weakref.WeakSet()  # they hold the last scans in memory
+Place = Dict[str, Any]  # {"at": the way to the object, "old": values, "new": values}
+
+
+@dataclass(frozen=True)
+class Move:
+    """One printing that is called something else now."""
+
+    card_id: int
+    old_id: str
+    new_id: str
+    set_code: str
+    rarity: str
+    old_code: str
+    old_rarity: str
+    others: Tuple[Tuple[str, str], ...] = ()  # code and rarity of other stacks that had the same inner id
+
+    def beside(self, stacks: Iterable[Tuple[str, str]]) -> "Move":
+        """``stacks``: code and rarity of every stack with the old inner id."""
+        def key(code: str, rarity: str) -> Tuple[str, str]:
+            return code.upper(), rarities.key(rarity)
+
+        mine = {key(self.old_code, self.old_rarity), key(self.set_code, self.rarity)}  # what names the right one follows too
+        return replace(self, others=tuple(sorted({key(*stack) for stack in stacks} - mine)))
+
+
+class Moves:
+    def __init__(self, moves: Iterable[Move]):
+        self.all = list(moves)
+        self._ids = {(m.card_id, m.old_id): m for m in self.all}
+        self._codes: Dict[Tuple[int, str], List[Move]] = {}
+        for move in self.all:
+            if move.old_code != move.set_code:
+                self._codes.setdefault((move.card_id, move.old_code.upper()), []).append(move)
+
+    def __bool__(self) -> bool:
+        return bool(self.all)
+
+    def dump(self) -> List[List[Any]]:
+        return [list(astuple(m)) for m in self.all]
+
+    @classmethod
+    def load(cls, rows: Iterable[List[Any]]) -> "Moves":
+        return cls(Move(*row) for row in rows)
+
+    def by_id(self, card_id: Any, variant_id: Any) -> Optional[Move]:
+        try:
+            return self._ids.get((int(card_id), variant_id))
+        except (TypeError, ValueError):
+            return None
+
+    def by_code(self, card_id: Any, code: str, rarity: Optional[str]) -> Optional[Move]:
+        try:
+            found = self._codes.get((int(card_id), code.upper()), [])
+        except (TypeError, ValueError):
+            return None
+        found = [m for m in found if not rarity or m.old_rarity.lower() == rarity.lower()]
+        return found[0] if len({m.set_code for m in found}) == 1 else None
+
+    def by_link(self, key: str) -> Optional[str]:
+        """The new key of a product link (``CardRef.key``). It names card, code, rarity and perhaps picture, no inner id."""
+        try:
+            card_id, code, rarity, image = key.removeprefix("card:").split("|")
+        except ValueError:
+            return None  # a sealed product
+        new = {(m.set_code.upper(), rarities.key(m.rarity)) for m in self.all
+               if (str(m.card_id), m.old_code.upper(), rarities.key(m.old_rarity)) == (card_id, code, rarity)} - {(code, rarity)}
+        return "|".join((f"card:{card_id}", *new.pop(), image)) if len(new) == 1 else None
+
+    def _values(self, node: Mapping[str, Any], card_id: Any) -> Dict[str, Any]:
+        """The fields of one object that are different now."""
+        move, new = _of(self.by_id(card_id, node.get("variant_id")), node), {}
+        if move is None and "card_id" in node and not node.get("variant_id") and "key" not in node and node.get("set_code"):
+            move = self.by_code(card_id, str(node["set_code"]), node.get("rarity"))  # a scan nobody has decided yet
+        if move is not None:
+            new = {"variant_id": move.new_id if node.get("variant_id") else node.get("variant_id"),
+                   "set_code": move.set_code, "rarity": move.rarity, "set_rarity": move.rarity}
+        key = node.get("key")
+        if isinstance(key, str) and "/" in key and (item := _of(self.by_id(*key.split("/", 1)), node)):
+            new["key"] = f"{item.card_id}/{item.new_id}"
+            label, info = node.get("label"), node.get("info") if isinstance(node.get("info"), dict) else {}
+            named = next((c for c in (info.get("set_code"), item.old_code) if c and isinstance(label, str) and label.endswith(c)), None)
+            if named:
+                new["label"] = label[:len(label) - len(named)] + item.set_code
+        return {name: value for name, value in new.items() if node.get(name) and node[name] != value}
+
+    def apply(self, node: Any, places: Optional[List[Place]] = None, card_id: Any = None, at: Tuple[Any, ...] = ()) -> bool:
+        """Change every name in a JSON value in place; ``places`` gets what was there before."""
+        changed = False
+        if isinstance(node, list):
+            for number, item in enumerate(node):
+                step = {"id": item["id"]} if isinstance(item, dict) and item.get("id") else number
+                changed |= self.apply(item, places, card_id, (*at, step))
+        elif isinstance(node, dict):
+            card_id = node.get("card_id", card_id)
+            new = self._values(node, card_id)
+            if new:
+                if places is not None:
+                    places.append({"at": list(at), "old": {name: node[name] for name in new}, "new": new})
+                node.update(new)
+                changed = True
+            for name, item in node.items():
+                changed |= self.apply(item, places, card_id, (*at, name))
+        return changed
+
+
+def _of(move: Optional[Move], node: Mapping[str, Any]) -> Optional[Move]:
+    """What names this inner id follows, whatever code is written beside it. It stays only if that is the code or rarity
+    of another stack with the same inner id."""
+    if move is None or not move.others:
+        return move
+    named = {**node, **node["info"]} if isinstance(node.get("info"), dict) else node
+    code, rarity = str(named.get("set_code") or "").upper(), rarities.key(named.get("rarity") or named.get("set_rarity"))
+    if not rarity and code == move.old_code.upper():
+        return move
+    return None if any(code == other[0] and rarity in ("", other[1]) for other in move.others) else move
+
+
+def put_back(document: Any, places: Iterable[Place]) -> bool:
+    """Only where it still says what the repair wrote."""
+    changed = False
+    for place in places:
+        node = document
+        for step in place["at"]:
+            if isinstance(step, dict):
+                node = next((item for item in node if isinstance(item, dict) and item.get("id") == step["id"]), None) if isinstance(node, list) else None
+            elif isinstance(step, int):
+                node = node[step] if isinstance(node, list) and step < len(node) else None
+            else:
+                node = node.get(step) if isinstance(node, dict) else None
+        if isinstance(node, dict) and all(node.get(name) == value for name, value in place["new"].items()):
+            node.update(place["old"])
+            changed = True
+    return changed
+
+
+# the ledger --------------------------------------------------------------------------------
+
+
+def _bare(node: Any) -> Any:
+    """A record without the names of printings: what must be the same before and after."""
+    if isinstance(node, dict):
+        return {k: _bare(v) for k, v in node.items() if k not in ("variant_id", "set_code", "rarity", "key", "label", "revision")}
+    return [_bare(item) for item in node] if isinstance(node, list) else node
+
+
+def ledger_changes(ledger: LedgerService, moves: Moves) -> Dict[Tuple[str, str], Dict[str, Any]]:
+    """The records of the ledger that name one of these printings, as they will be. Raises if the ledger is damaged,
+    or if its figures would not add up."""
+    if not moves:
+        return {}
+    book = ledger.book()  # raises at a damaged line
+    changes: Dict[Tuple[str, str], Dict[str, Any]] = {}
+    for key, record in ledger.journal.records.items():
+        new = copy.deepcopy(record)
+        if moves.apply(new):
+            if _bare(new) != _bare(record):
+                raise ValueError(f"the ledger entry {key[1]} would change in more than the name of its card")
+            if isinstance(new.get("revision"), int):
+                new["revision"] += 1  # a page that is open notices
+            changes[key] = new
+    if changes:
+        draft = Draft(ledger)
+        draft.changes.update(changes)
+        after = draft.book()
+        if {i: (lot.quantity, lot.cost, lot.remaining, lot.remaining_cost) for i, lot in after.lots.items()} != {
+                i: (lot.quantity, lot.cost, lot.remaining, lot.remaining_cost) for i, lot in book.lots.items()}:
+            raise ValueError("the purchases would not add up any more")
+    return changes
+
+
+def ledger_entry(ledger: LedgerService, changes: Mapping[Tuple[str, str], Dict[str, Any]], name: str) -> Callable[[str], Outcome]:
+    def change(draft: Draft) -> Dict[str, Any]:
+        draft.changes.update(changes)
+        return {}
+
+    return lambda key: ledger.run(name, change, summary=f"{name}: {len(changes)} entries follow their corrected cards", request_id=key)
+
+
+# files -------------------------------------------------------------------------------------
+
+
+@contextmanager
+def drafts_lock(data_dir: str) -> Iterator[None]:
+    """No import draft is written meanwhile. Taken before the lock of a collection."""
+    folder = os.path.join(data_dir, "imports")
+    if not os.path.isdir(folder) or getattr(_held, "drafts", False):
+        yield
+        return
+    path = os.path.join(folder, ".lock")
+    with lock_for(path), process_lock(path):
+        _held.drafts = True
+        try:
+            yield
+        finally:
+            _held.drafts = False
+
+
+def _files(data_dir: str) -> List[str]:
+    imports = os.path.join(data_dir, "imports")
+    drafts = [os.path.join(imports, name, "draft.json") for name in sorted(os.listdir(imports))
+              if _DRAFT.match(name)] if os.path.isdir(imports) else []
+    return [path for path in (os.path.join(data_dir, "purchases", "purchases.json"), os.path.join(data_dir, "review_queue.json"),
+                              os.path.join(data_dir, "scans", "scans_temp.json"), *drafts) if os.path.exists(path)]
+
+
+def _edit(data_dir: str, path: str, edit: Callable[[Any], bool], before_write: Callable[[], None] = lambda: None) -> None:
+    """Change one file under the lock of the code that owns it."""
+    from src.services import purchases_service, review_queue
+
+    name = os.path.relpath(path, data_dir).replace(os.sep, "/")
+    if name == "review_queue.json":
+        review_queue.edit_everywhere(path, edit, before_write)
+        return
+    orders = name == "purchases/purchases.json"
+    with (drafts_lock(data_dir) if name.startswith("imports/") else lock_for(path)):
+        try:
+            with open(path, encoding="utf-8") as handle:
+                document = json.load(handle)
+        except FileNotFoundError:
+            return
+        except ValueError:
+            logger.error("%s cannot be read, so its cards keep their old names", name)
+            return
+        marks = purchases_service.fingerprinted(document) if orders else ()
+        if not edit(document):
+            return
+        if orders:
+            purchases_service.renew_fingerprints(document, marks)
+        if isinstance(document, dict) and isinstance(document.get("revision"), int):
+            document["revision"] += 1
+        before_write()
+        mode = os.stat(path).st_mode & 0o777
+        os.close(os.open(f"{path}.part", os.O_WRONLY | os.O_CREAT, mode))
+        write_atomic(path, json.dumps(document, ensure_ascii=False, indent=1 if orders else None).encode("utf-8"))
+        for page in list(open_scan_pages):  # or its next save would bring the old names back
+            if os.path.abspath(page.temp_scans_path) == os.path.abspath(path):
+                page.load_recent_scans()
+
+
+def _prices(data_dir: str) -> Any:
+    from src.services import price_history as prices
+
+    path = os.path.join(data_dir, "prices", os.path.basename(prices.STORE_PATH))
+    if os.path.abspath(path) == os.path.abspath(prices.price_history.path):
+        return prices.price_history
+    return prices.PriceHistoryStore(path, *(os.path.join(data_dir, "prices", os.path.basename(p)) for p in (
+        prices.LEGACY_DAILY_PATH, prices.LEGACY_OFFERS_PATH)))
+
+
+def _has_prices(store: Any) -> bool:
+    return any(map(os.path.exists, (store.path, store.legacy_daily_path, store.legacy_offers_path)))
+
+
+def _edit_links(data_dir: str, edit: Callable[[Dict[str, Any]], bool]) -> None:
+    path = os.path.join(data_dir, "prices", "recorded_links.json")
+    with lock_for(path):
+        try:
+            document = read_original(path)
+        except Unreadable as exc:
+            logger.error("The stated product links keep the old names of their cards: %s", exc)
+            return
+        if document and edit(document.get("links") or {}):
+            write_json(path, document)
+
+
+def _links_follow(links: Dict[str, Any], moves: Moves, remember: Callable[[Dict[str, Any]], None]) -> bool:
+    """A link that somebody stated for the new name counts; the one of the old name is then only kept for the undo."""
+    stated, kept = set(links), {}
+    for key in sorted(stated, reverse=True):  # with a picture before the one for any picture
+        new_key = moves.by_link(key)
+        if new_key is None:
+            continue
+        link = links.pop(key)
+        there = new_key in links or f"{new_key.rpartition('|')[0]}|" in stated
+        kept[key] = {"link": link, "to": None if there else new_key}
+        if not there:
+            card_id, _, variant_id = str(link.get("item") or "").removeprefix("card:").partition("/")
+            move = moves.by_id(card_id, variant_id)
+            links[new_key] = {**link, "item": f"card:{card_id}/{move.new_id}"} if move else link
+    if kept:
+        remember(kept)
+    return bool(kept)
+
+
+def _links_back(links: Dict[str, Any], kept: Mapping[str, Any]) -> bool:
+    """A link that was stated again since goes along with its card; one that was taken back since stays away."""
+    changed = False
+    for key, old in kept.items():
+        if key in links or (old["to"] and old["to"] not in links):
+            continue
+        now_there = links.pop(old["to"]) if old["to"] else old["link"]
+        links[key] = {**now_there, "item": old["link"].get("item")}
+        changed = True
+    return changed
+
+
+def files_follow(data_dir: str, moves: Moves, kept_at: str) -> None:
+    """Safe to repeat. What each file said is saved in ``kept_at`` before the file is written."""
+    if not moves:
+        return
+    kept: Dict[str, Any] = {"files": {}, "prices": {}, "links": {}, **(read_json(kept_at) or {})}
+    for path in _files(data_dir):
+        name = os.path.relpath(path, data_dir)
+        places: List[Place] = []
+        known = kept["files"].get(name, [])
+
+        def save(name: str = name, places: List[Place] = places, known: List[Place] = known) -> None:
+            kept["files"][name] = known + [place for place in places if place not in known]
+            write_json(kept_at, kept, compact=True)
+
+        _edit(data_dir, path, lambda document, places=places: moves.apply(document, places), save)
+    store = _prices(data_dir)
+    if _has_prices(store):
+        def remember(series: Dict[str, Any]) -> None:
+            kept["prices"].update(series)
+            write_json(kept_at, kept, compact=True)
+
+        store.follow_printings(moves.by_id, remember)
+
+    def remember_links(links: Dict[str, Any]) -> None:
+        kept["links"].update(links)
+        write_json(kept_at, kept, compact=True)
+
+    _edit_links(data_dir, lambda links: _links_follow(links, moves, remember_links))
+    if kept["files"] or kept["prices"] or kept["links"]:
+        audit.record("catalog", "repair", "update", summary="Imports, scans and prices follow their corrected cards",
+                     metadata={"files": sorted(kept["files"]), "price_series": len(kept["prices"]), "product_links": kept["links"]})
+
+
+def files_back(data_dir: str, kept_at: str) -> None:
+    """Safe to repeat. What was changed since stays."""
+    kept = read_json(kept_at)
+    if not kept:
+        return
+    for name, places in kept["files"].items():
+        _edit(data_dir, os.path.join(data_dir, name), lambda document, places=places: put_back(document, places))
+    if kept["prices"]:
+        _prices(data_dir).printings_back(kept["prices"])
+    links = kept.get("links") or {}
+    if links:
+        _edit_links(data_dir, lambda stated: _links_back(stated, links))
+    audit.record("catalog", "repair", "undo", summary="Imports, scans and prices have the names from before the repair",
+                 metadata={"files": sorted(kept["files"]), "price_series": len(kept["prices"]), "product_links": sorted(links)})
+
+
+__all__ = ["Move", "Moves", "drafts_lock", "files_back", "files_follow", "ledger_changes", "ledger_entry", "put_back"]

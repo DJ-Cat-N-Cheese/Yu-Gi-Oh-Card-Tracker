@@ -166,6 +166,19 @@ def test_search_card_db(api_client):
     assert response.json()[0]["id"] == 1
 
 
+def test_cards_with_a_printing_from_one_source_can_be_listed(api_client, monkeypatch):
+    def card(number, source):
+        printing = ApiCardSet(set_name="Test", set_code=f"TST-EN00{number}", set_rarity="Common", one_source=source)
+        return ApiCard(id=number, name=f"Card {number}", type="Spell Card", frameType="spell", desc="", card_sets=[printing])
+
+    async def load(*_, **__):
+        return [card(1, None), card(2, "yugipedia")]
+
+    monkeypatch.setattr("src.api.routes_db.ygo_service.load_card_database", load)
+    found = api_client.get("/api/v1/db/cards", params={"one_source": True}).json()
+    assert [(c["id"], c["card_sets"][0]["one_source"]) for c in found] == [(2, "yugipedia")]
+
+
 def test_import_card_from_yugipedia(api_client, monkeypatch):
     async def get_card_details(url: str):
         return {"name": "Imported Card", "sets": [{"set_code": "IMP-001"}]}

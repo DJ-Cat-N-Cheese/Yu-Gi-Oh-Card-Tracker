@@ -64,10 +64,10 @@ MAX_KEPT_ANSWER = 256 * 1024
 KEPT_HEADERS = ("content-type", "etag", "location", "x-openyugi-correlation-id")
 # Their answers contain a secret that must not be kept, or belong to the browser's session.
 SKIPPED = ("/api/v1/keys", "/api/v1/session")
-OWN_RECORD = re.compile(r"/api/v1/(ledger|sealed|openings|imports|undo)(/|$)")
+OWN_RECORD = re.compile(r"/api/v1/(ledger|sealed|openings|imports|purchases|undo)(/|$)")
 # Below these, but without a record of their own.
 NO_OWN_RECORD = re.compile(r"PUT /api/v1/openings/scan-target|POST /api/v1/openings/suggest|DELETE /api/v1/imports/[^/]+"
-                           r"|POST /api/v1/ledger/(repair|missing/accept)")
+                           r"|PUT /api/v1/purchases/[^/]+|POST /api/v1/ledger/(repair|missing/accept)")
 _KEY = re.compile(r"[\x21-\x7e]{8,128}")
 _BOUNDARY = re.compile(r';\s*boundary=(?:"([^"]+)"|([^;\s]+))', re.IGNORECASE)
 

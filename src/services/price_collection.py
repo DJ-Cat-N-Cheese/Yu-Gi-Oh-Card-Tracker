@@ -15,6 +15,7 @@ written once, checked, and never changed by a later day. One column per value, a
 
 from __future__ import annotations
 
+import glob
 import gzip
 import json
 import logging
@@ -26,7 +27,7 @@ from typing import Any, Callable, Dict, List, Optional, Tuple
 
 from src.core.audit import audit
 from src.core.file_locks import lock_for
-from src.services.offload import io_bound
+from src.services.offload import heavy, io_bound
 from src.services.sources import (BUSY_BACKOFF, MAX_SHRINK, SAME_SIZE, SMALLER_DAYS, Checked, SourceClient, SourceError, iso,
                                   parse_iso, read_json, write_atomic, write_json)
 from src.services.update_scheduler import Job
@@ -79,6 +80,17 @@ def no_prices(columns: Dict[str, List[Any]]) -> Optional[str]:
     return f"only {priced} of {rows} products have a price" if not priced or priced < rows * 0.5 else None
 
 
+def folder_size(folder: str) -> int:
+    size = 0
+    for root, _, names in os.walk(folder):
+        for name in names:
+            try:
+                size += os.path.getsize(os.path.join(root, name))
+            except OSError:  # replaced in this moment
+                pass
+    return size
+
+
 class PriceArchive:
     """The daily files on disk."""
 
@@ -102,6 +114,25 @@ class PriceArchive:
         except OSError:
             return []
         return sorted(n[:10] for n in names if re.fullmatch(r"\d{4}-\d{2}-\d{2}\.json\.gz", n))
+
+    def thinned(self, source: str) -> Dict[str, int]:
+        """Days whose file was removed after its values were checked in the series, with the size it had."""
+        found: Dict[str, int] = {}
+        for path in glob.glob(os.path.join(glob.escape(self.directory), "series", source, "*", "thinned.json")):
+            found.update(read_json(path) or {})
+        return found
+
+    def collected(self, source: str) -> List[str]:
+        """Every day there are prices of, with or without a daily file."""
+        return sorted({*self.days(source), *self.thinned(source)})
+
+    def removable(self, before: str) -> Dict[str, List[str]]:
+        """Daily files that thinning may remove: of the months before the month of ``before`` all but the first."""
+        found: Dict[str, List[str]] = {}
+        for source in ("cardmarket", "tcgplayer"):
+            days = [d for d in self.days(source) if d[:7] < before[:7]]
+            found[source] = [d for i, d in enumerate(days) if i and days[i - 1][:7] == d[:7]]
+        return found
 
     def read(self, source: str, day: str) -> Optional[Dict[str, Any]]:
         return self._read(self.path(source, day))
@@ -135,6 +166,8 @@ class PriceArchive:
         path = self.path(source, day)
         with lock_for(path):
             old = self._read(path)
+            if day in self.thinned(source) and not os.path.exists(path):
+                return False  # it was complete when its file was removed
             if old and str(old.get("published_at") or "") >= str(document["published_at"]):
                 return False
             if old and len(old["columns"]["product"]) * (1 - MAX_SHRINK) > len(document["columns"]["product"]):
@@ -159,8 +192,7 @@ class PriceArchive:
 
     def summary(self, source: str) -> Dict[str, Any]:
         """Collected days, and the days missing between the first and the last or refused since."""
-        days = self.days(source)
-        missing = []
+        days, thinned, missing = self.collected(source), self.thinned(source), []
         if days:
             have, day, last = set(days), date.fromisoformat(days[0]), date.fromisoformat(days[-1])
             while day < last:
@@ -168,9 +200,11 @@ class PriceArchive:
                     missing.append(day.isoformat())
                 day += timedelta(days=1)
         missing = sorted({*missing, *(d for d in self._refused_days(source) if d not in days)})
-        size = sum(os.path.getsize(self.path(source, d)) for d in days)
+        files = self.days(source)
         return {"source": source, "days": len(days), "first_day": days[0] if days else None,
-                "last_day": days[-1] if days else None, "missing_days": missing, "bytes": size}
+                "last_day": days[-1] if days else None, "missing_days": missing,
+                "thinned_days": len(set(thinned) - set(files)), "bytes": sum(os.path.getsize(self.path(source, d)) for d in files),
+                "chart_bytes": folder_size(os.path.join(self.directory, "series", source))}
 
     @property
     def refused(self) -> str:
@@ -243,16 +277,16 @@ class PriceCollection:
         if guide is None:
             guide = await io_bound(self._lost_day)
             if guide is not None:
-                await io_bound(self.archive.store, guide_document(guide, iso(self.client.clock())))
+                await heavy(self.archive.store, guide_document(guide, iso(self.client.clock())))
         else:
-            document = await io_bound(guide_document, guide, iso(self.client.clock()))
+            document = await heavy(guide_document, guide, iso(self.client.clock()))
             day, facts = document["date"], self.client.held(name)
             if facts.get("smaller_than"):
                 document["smaller_than"] = facts["smaller_than"]
-            stored = await io_bound(self.archive.store, document)
+            stored = await heavy(self.archive.store, document)
             await self.client.keep(name, published_at=document["published_at"])
             if facts.get("smaller_than"):
-                await io_bound(self._recover, "cardmarket", facts["smaller_days"], facts["count"], facts["smaller_than"])
+                await heavy(self._recover, "cardmarket", facts["smaller_days"], facts["count"], facts["smaller_than"])
             del document
         guide, problems = None, []  # frees the memory before the next large file
         for product_list, url in CARDMARKET_PRODUCTS.items():
@@ -307,7 +341,7 @@ class PriceCollection:
         if _in_the_future(published, self.client.clock()):
             raise SourceError("tcgcsv", f"the time of the last update ({text}) is in the future")
         day, stamp = published.date().isoformat(), iso(published)
-        old = await io_bound(self.archive.read, "tcgplayer", day)
+        old = await heavy(self.archive.read, "tcgplayer", day)
         if old and old.get("published_at") == stamp:
             await self.client.succeeded("tcgcsv")
             return {"day": day, "new": False}
@@ -340,26 +374,26 @@ class PriceCollection:
                 logger.warning("The unfinished TCGplayer day could not be saved: %s", exc)
         if len(partial["failed"]) > len(ids) * MISSING_GROUPS:
             raise SourceError("tcgcsv", f"{len(partial['failed'])} of {len(ids)} sets have no readable prices")
-        document = await io_bound(tcg_document, partial, day, iso(self.client.clock()))
+        document = await heavy(tcg_document, partial, day, iso(self.client.clock()))
         aside = os.path.join(self.archive.refused, f"tcgplayer-{day}.json.gz")
         problem = await io_bound(no_prices, document["columns"])
         if problem:  # never a day, however often it comes; the sets are asked again
-            await io_bound(self.archive.write_file, aside, document)
+            await heavy(self.archive.write_file, aside, document)
             await io_bound(_remove, partial_path)
             raise SourceError("tcgcsv", problem, self.client.clock() + timedelta(seconds=BUSY_BACKOFF))
-        before, count = await io_bound(self._last_count, "tcgplayer", day), len(document["columns"]["product"])
+        before, count = await heavy(self._last_count, "tcgplayer", day), len(document["columns"]["product"])
         days: List[str] = []
         if before and count < before * (1 - MAX_SHRINK):
             days = await io_bound(self.client.store.smaller, "tcgcsv", "tcgplayer_prices", count, before, day)
             if len(days) < SMALLER_DAYS:
-                await io_bound(self.archive.write_file, aside, document)
+                await heavy(self.archive.write_file, aside, document)
                 raise SourceError("tcgcsv", f"only {count} prices, the last day had {before}",
                                   self.client.clock() + timedelta(seconds=BUSY_BACKOFF))
             document["smaller_than"] = before
-        stored = await io_bound(self.archive.store, document)
+        stored = await heavy(self.archive.store, document)
         await io_bound(_remove, partial_path)
         if days:
-            await io_bound(self._recover, "tcgplayer", days, count, before)
+            await heavy(self._recover, "tcgplayer", days, count, before)
         await io_bound(self.client.store.normal_again, "tcgcsv", "tcgplayer_prices")
         await self.client.succeeded("tcgcsv")
         return {"day": day, "new": stored, "sets": len(partial["groups"]), "without_prices": partial["failed"]}

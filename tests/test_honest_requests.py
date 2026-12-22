@@ -2,6 +2,7 @@
 
 import asyncio
 import re
+import time
 from pathlib import Path
 from types import SimpleNamespace
 
@@ -100,6 +101,23 @@ def test_refused_ban_lists_are_reported_and_not_asked_again(monkeypatch, tmp_pat
     assert len(list((tmp_path / "bans").iterdir())) == 3  # the other lists were saved
 
 
+def test_konami_is_not_asked_while_it_is_switched_off(monkeypatch, tmp_path):
+    calls = []
+
+    def get(url, headers=None, timeout=None):
+        calls.append(url)
+        key = "ban_" + url.split("=")[-1]
+        return SimpleNamespace(status_code=200, headers={}, text="", json=lambda: {"data": [{"id": 1, "banlist_info": {key: "Banned"}}]})
+
+    monkeypatch.setattr(bans, "requests", SimpleNamespace(get=get, head=get))
+    monkeypatch.setattr(bans, "BANLIST_DIR", str(tmp_path / "bans"))
+    monkeypatch.setattr(bans, "source_enabled", lambda source: source != "konami")
+    service = bans.BanlistService()
+    asyncio.run(service.fetch_default_banlists())
+    assert calls and not any("yugioh-card.com" in u for u in calls)
+    assert len(service.problems) == 1 and "switched off" in service.problems[0]
+
+
 def test_an_old_refusal_is_forgotten(monkeypatch):
     until = sources.remember_refusal("https://shop.example/a", 403)
     assert sources.refused_until("https://shop.example/b") == until
@@ -107,3 +125,54 @@ def test_an_old_refusal_is_forgotten(monkeypatch):
     later = sources.parse_iso(until)
     monkeypatch.setattr(sources, "now", lambda: later)
     assert sources.refused_until("https://shop.example/a") is None
+
+
+def _answers(monkeypatch, status=200):
+    seen = []
+
+    def get(url, params=None, headers=None, timeout=None):
+        seen.append((time.monotonic(), url, headers))
+        return SimpleNamespace(status_code=status, json=lambda: {"data": [], "query": {}})
+
+    monkeypatch.setattr("requests.get", get)
+    return seen
+
+
+def test_every_request_to_a_source_has_one_name_and_one_spacing(monkeypatch, real_spacing):
+    from src.services.ygo_api import SETS_API_URL
+    from src.services.yugipedia_service import YugipediaService
+
+    seen, waits = _answers(monkeypatch), []
+    spacing = sources.Spacing()
+    monkeypatch.setattr(sources, "SPACING", spacing)
+    monkeypatch.setattr(sources, "time", SimpleNamespace(monotonic=lambda: 100.0, sleep=waits.append))  # the clock stands still
+    asyncio.run(YugipediaService().get_all_decks())  # three at the same time
+    pause = sources.SOURCES["yugipedia"].pause
+    assert [round(w, 3) for w in sorted(waits)] == [0, pause, 2 * pause]
+    assert sources.SourceClient()._spacing.wait(sources.SOURCES["yugipedia"]) == pytest.approx(3 * pause)  # the daily job waits too
+    sources.fetch(SETS_API_URL)
+    assert waits[-1] == 0 and len(seen) == 4  # another source, its own turn
+    assert {headers["User-Agent"] for *_, headers in seen} == {sources.app_user_agent()}
+
+
+def test_a_source_that_refuses_is_left_alone_by_every_part_of_the_app(monkeypatch):
+    seen = _answers(monkeypatch, 403)
+    assert sources.fetch("https://yugipedia.com/api.php").status_code == 403
+    with pytest.raises(sources.SourceError, match="waiting until"):
+        sources.fetch("https://yugipedia.com/api.php")
+    with pytest.raises(sources.SourceError, match="waiting until"):
+        asyncio.run(sources.SourceClient().get("https://yugipedia.com/api.php"))
+    assert len(seen) == 1
+
+
+def test_having_been_offline_does_not_stop_a_person_from_trying_again(monkeypatch):
+    sources.SourceClient().note_failure("yugipedia", "no answer (ClientConnectorError)")
+    _answers(monkeypatch)
+    assert sources.fetch("https://yugipedia.com/api.php").status_code == 200
+
+
+def test_no_other_module_asks_a_source_directly():
+    allowed = {"sources.py", "banlist_service.py"}  # the ban lists use the same name and leave a refusal alone
+    for path in (REPO / "src" / "services").glob("*.py"):
+        if path.name not in allowed:
+            assert not re.search(r"requests\.(get|post|head|Session)\b", re.sub(r"#.*", "", path.read_text())), path.name

@@ -62,7 +62,7 @@ class StorageDialog:
             # Filter out promo cards
             self.sets_info = [
                 s for s in all_sets
-                if "promo card" not in s['name'].lower() and "promocard" not in s['name'].lower() and "promotional card" not in s['name'].lower() and "prize card" not in s['name'].lower()
+                if s.get('primary', True) and "promo card" not in s['name'].lower() and "promocard" not in s['name'].lower() and "promotional card" not in s['name'].lower() and "prize card" not in s['name'].lower()
             ]
             self.set_options = {s['code']: f"{s['code']} - {s['name']}" for s in self.sets_info}
             # Update select if it exists

@@ -29,7 +29,7 @@ from dataclasses import dataclass, field
 from typing import Dict, Iterable, List, Literal, Optional, Tuple
 
 from src.services.ledger.book import Lot, Progress, opening_progress
-from src.services.ledger.model import OpenInfo, Pull, Transaction
+from src.services.ledger.model import Hold, OpenInfo, Pull, Transaction
 from src.services.sealed.yugioh import CardInput, code_language, same_language, same_printing, set_prefix
 
 Decision = Literal["auto", "choose", "none", "assigned", "from_order"]
@@ -48,13 +48,15 @@ class OpeningState:
     slot_counts: Counter = field(default_factory=Counter)
     languages: Counter = field(default_factory=Counter)
     pulls: List[Pull] = field(default_factory=list)
+    held: Counter = field(default_factory=Counter)  # places kept for cards that are not identified yet, by pack
 
     @classmethod
-    def build(cls, tx: Transaction, pulls: Iterable[Pull]) -> "OpeningState":
-        mine = list(pulls)
+    def build(cls, tx: Transaction, pulls: Iterable[Pull], holds: Iterable[Hold] = ()) -> "OpeningState":
+        mine, waiting = list(pulls), list(holds)
+        held = Counter(h.unit for h in waiting)
         return cls(
             id=tx.id, name=str(tx.open.plan.get("product_name") or tx.lines[0].item.label), info=tx.open,
-            progress=opening_progress(tx.open, mine), last_used=max([tx.seq, *(p.seq for p in mine)]),
+            progress=opening_progress(tx.open, mine, held), last_used=max([tx.seq, *(p.seq for p in mine), *(h.seq for h in waiting)]), held=held,
             slot_counts=Counter(p.slot for p in mine if p.slot is not None),
             languages=Counter(p.item.facets["language"] for p in mine
                               if p.item.facets.get("language") and not p.whole_unit), pulls=mine)
@@ -179,6 +181,10 @@ def _language_check(state: OpeningState, card: CardInput, chosen: bool,
     return None, None, None
 
 
+def language_refusal(state: OpeningState, card: CardInput) -> Optional[str]:
+    return _language_check(state, card, True)[0]
+
+
 def card_language(card: CardInput) -> Optional[str]:
     return code_language(card.set_code) or same_language(card.language)
 
@@ -221,10 +227,11 @@ def suggest(card: CardInput, states: Iterable[OpeningState], orders: Iterable[Or
         weight = 1.0
         progress = state.progress
         started = next((u for u in progress.units if u.unit == unit), None)
-        in_progress = bool(unit and started is not None and started.count)
+        in_progress = bool(unit and started is not None and (started.count or started.held))
         if in_progress:
             size = f" of {started.size}" if started.size else ""
-            reasons.append(f"Pack {unit} is in progress ({started.count}{size} cards).")
+            waiting = f", {started.held} to be decided" if started.held else ""
+            reasons.append(f"Pack {unit} is in progress ({started.count}{size} cards{waiting}).")
             weight += 2
         elif unit:
             total = f" of {progress.units_total}" if progress.units_total else ""
