@@ -19889,6 +19889,25 @@
             }
           },
           {
+            "name": "revision",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string",
+                  "maxLength": 64
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "The revision you looked at; 409 `revision_changed` if the product changed since, with the product as it is now in `current` and as you saw it in `current.seen`",
+              "title": "Revision"
+            },
+            "description": "The revision you looked at; 409 `revision_changed` if the product changed since, with the product as it is now in `current` and as you saw it in `current.seen`"
+          },
+          {
             "name": "allow_incomplete",
             "in": "query",
             "required": false,
@@ -30009,6 +30028,105 @@
         ],
         "title": "ChartSeries"
       },
+      "ClosedPacks": {
+        "properties": {
+          "kept": {
+            "type": "integer",
+            "maximum": 1000.0,
+            "minimum": 0.0,
+            "title": "Kept",
+            "description": "Still closed: they become loose packs in stock",
+            "default": 0
+          },
+          "not_scanned": {
+            "type": "integer",
+            "maximum": 1000.0,
+            "minimum": 0.0,
+            "title": "Not Scanned",
+            "description": "Opened, but nobody recorded their cards",
+            "default": 0
+          },
+          "sold": {
+            "type": "integer",
+            "maximum": 1000.0,
+            "minimum": 0.0,
+            "title": "Sold",
+            "default": 0
+          },
+          "given_away": {
+            "type": "integer",
+            "maximum": 1000.0,
+            "minimum": 0.0,
+            "title": "Given Away",
+            "default": 0
+          },
+          "lost": {
+            "type": "integer",
+            "maximum": 1000.0,
+            "minimum": 0.0,
+            "title": "Lost",
+            "default": 0
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "title": "ClosedPacks",
+        "description": "What became of the packs that were not recorded: a number for each answer. Together they are all of them."
+      },
+      "ClosedPacksOut": {
+        "properties": {
+          "amount": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Amount"
+          },
+          "currency": {
+            "type": "string",
+            "title": "Currency",
+            "default": "EUR"
+          },
+          "price_date": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Price Date"
+          },
+          "confidence": {
+            "type": "string",
+            "enum": [
+              "high",
+              "medium",
+              "low",
+              "none"
+            ],
+            "title": "Confidence"
+          },
+          "by_share": {
+            "type": "boolean",
+            "title": "By Share"
+          }
+        },
+        "type": "object",
+        "required": [
+          "amount",
+          "price_date",
+          "confidence",
+          "by_share"
+        ],
+        "title": "ClosedPacksOut",
+        "description": "What the packs still closed are worth today, all together. ``amount`` null: nobody knows."
+      },
       "ClosedProduct": {
         "properties": {
           "product_id": {
@@ -34794,7 +34912,18 @@
               }
             ],
             "title": "Packs Left",
-            "description": "What became of packs that were not recorded; needed if there are any"
+            "description": "What became of packs that were not recorded; needed if there are any. One answer for all of them"
+          },
+          "packs": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/ClosedPacks"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Instead of `packs_left`: how many were kept, sold, ..."
           },
           "sold_for": {
             "anyOf": [
@@ -34812,7 +34941,7 @@
               }
             ],
             "title": "Sold For",
-            "description": "For 'sold': EUR for all of them together, after fees"
+            "description": "For sold packs: EUR for all of them together, after fees"
           },
           "pack_product_id": {
             "anyOf": [
@@ -40742,6 +40871,16 @@
             },
             "type": "array",
             "title": "Started"
+          },
+          "closed_worth": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/ClosedPacksOut"
+              },
+              {
+                "type": "null"
+              }
+            ]
           }
         },
         "type": "object",
@@ -40752,7 +40891,8 @@
           "unopened",
           "current",
           "cards_per_pack",
-          "started"
+          "started",
+          "closed_worth"
         ],
         "title": "PacksOut"
       },
@@ -42743,6 +42883,10 @@
           "product": {
             "$ref": "#/components/schemas/SealedProduct"
           },
+          "revision": {
+            "type": "string",
+            "title": "Revision"
+          },
           "missing": {
             "items": {
               "type": "string"
@@ -42767,6 +42911,7 @@
         "type": "object",
         "required": [
           "product",
+          "revision",
           "missing",
           "stock",
           "price"

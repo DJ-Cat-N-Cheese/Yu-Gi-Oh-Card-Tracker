@@ -1023,3 +1023,50 @@ def test_a_box_still_on_its_way_is_neither_owned_nor_opened(world):
     world.ledger.receive(bought)
     assert (world.products.stock()[0].sealed, world.products.stock()[0].known_cost) == (2, 666)
     world.start(product_id)
+
+
+def test_each_closed_pack_gets_its_own_answer(world):
+    opening = world.running_box(total="9.00", packs=9, cards=1)
+    world.assign(card(1))
+    def finish(packs, **more):
+        return world.openings.finish(opening, FinishOpening(packs=packs, **more))
+    for packs, more, error in (({"kept": 7}, {}, "8 packs not opened yet, but the answer is for 7"), ({"kept": 9}, {}, "for 9"),
+                               ({"kept": 6, "sold": 2}, {}, "sold for")):
+        with pytest.raises(ValueError, match=error):
+            finish(packs, **more)
+    assert not world.view(opening).transaction.open.finished
+    outcome = finish({"kept": 2, "not_scanned": 1, "sold": 2, "given_away": 1, "lost": 2}, sold_for="3.00")
+    assert costs(world, opening) == (100, 100, 0, 700)
+    (row,) = [row for row in world.products.stock() if row.product.type == "booster_pack"]
+    assert (row.sealed, row.sold, row.gone) == (2, 2, 3)
+    moves = [(m.type, m.quantity, m.result) for m in world.ledger.book().movements]
+    assert sum(quantity for _, quantity, _ in moves) == 5 and sum(result for *_, result in moves) == 100 - 300
+    reasons = sorted((tx.lines[0].reason or tx.type, tx.lines[0].quantity) for tx in world.ledger.list() if tx.id in outcome.result["transaction_ids"])
+    assert reasons == [("given_away", 1), ("lost", 2), ("sell", 2)]
+    world.ledger.undo(outcome.operation_id)  # one step back takes everything back
+    assert world.view(opening).result.progress.units_unopened == 8 and not world.ledger.book().movements
+
+
+@pytest.mark.parametrize("wrong", [{"packs_left": "sold", "packs": {"sold": 1}, "sold_for": "1"}, {"packs": {"kept": 1}, "sold_for": "1"},
+                                   {"packs": {"kept": -1}}, {"packs": {"eaten": 1}}])
+def test_answers_that_contradict_each_other_are_refused(wrong):
+    with pytest.raises(ValueError):
+        FinishOpening(**wrong)
+
+
+def test_closed_packs_have_a_value_today_only_if_there_is_a_price(world, monkeypatch):
+    opening = world.running_box(total="9.00", packs=3, cards=1)
+    world.assign(card(1))
+    closed = world.view(opening).closed
+    assert (closed.value.amount, closed.by_share) == (None, False)  # not known, never 0
+    box = world.view(opening).transaction.open.plan["product_id"]
+    world.prices.cents[box] = 1000
+    closed = world.view(opening).closed
+    assert (closed.value.amount, closed.by_share) == (667, True)
+    world.openings.take_packs(opening, 1)
+    pack = next(row.product for row in world.products.stock() if row.product.type == "booster_pack")
+    world.prices.cents[pack.id] = 450
+    closed = world.view(opening).closed
+    assert (closed.value.amount, closed.by_share) == (450, False)  # one is left; a loose pack has its own price
+    world.openings.finish(opening, FinishOpening(packs={"kept": 1}))
+    assert world.view(opening).closed is None

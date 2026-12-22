@@ -6992,6 +6992,61 @@ export interface components {
             points: components["schemas"]["ChartPoint"][];
         };
         /**
+         * ClosedPacks
+         * @description What became of the packs that were not recorded: a number for each answer. Together they are all of them.
+         */
+        ClosedPacks: {
+            /**
+             * Kept
+             * @description Still closed: they become loose packs in stock
+             * @default 0
+             */
+            kept: number;
+            /**
+             * Not Scanned
+             * @description Opened, but nobody recorded their cards
+             * @default 0
+             */
+            not_scanned: number;
+            /**
+             * Sold
+             * @default 0
+             */
+            sold: number;
+            /**
+             * Given Away
+             * @default 0
+             */
+            given_away: number;
+            /**
+             * Lost
+             * @default 0
+             */
+            lost: number;
+        };
+        /**
+         * ClosedPacksOut
+         * @description What the packs still closed are worth today, all together. ``amount`` null: nobody knows.
+         */
+        ClosedPacksOut: {
+            /** Amount */
+            amount: string | null;
+            /**
+             * Currency
+             * @default EUR
+             */
+            currency: string;
+            /** Price Date */
+            price_date: string | null;
+            /**
+             * Confidence
+             * @enum {string}
+             */
+            confidence: "high" | "medium" | "low" | "none";
+            /** By Share */
+            by_share: boolean;
+        };
+        /**
          * ClosedProduct
          * @description Still marked as sealed, but cards of this list could come out of it. Ask once whether it was opened.
          */
@@ -8808,12 +8863,14 @@ export interface components {
         FinishOpening: {
             /**
              * Packs Left
-             * @description What became of packs that were not recorded; needed if there are any
+             * @description What became of packs that were not recorded; needed if there are any. One answer for all of them
              */
             packs_left?: ("keep_sealed" | "not_scanned" | "sold" | "given_away") | null;
+            /** @description Instead of `packs_left`: how many were kept, sold, ... */
+            packs?: components["schemas"]["ClosedPacks"] | null;
             /**
              * Sold For
-             * @description For 'sold': EUR for all of them together, after fees
+             * @description For sold packs: EUR for all of them together, after fees
              */
             sold_for?: string | number | null;
             /**
@@ -10996,6 +11053,7 @@ export interface components {
             cards_per_pack: number | null;
             /** Started */
             started: components["schemas"]["PackOut"][];
+            closed_worth: components["schemas"]["ClosedPacksOut"] | null;
         };
         /** Part */
         Part: {
@@ -11700,6 +11758,8 @@ export interface components {
         /** ProductOut */
         ProductOut: {
             product: components["schemas"]["SealedProduct"];
+            /** Revision */
+            revision: string;
             /** Missing */
             missing: string[];
             stock: components["schemas"]["StockOut"];
@@ -26871,6 +26931,8 @@ export interface operations {
     update_product_api_v1_sealed_products__product_id__put: {
         parameters: {
             query?: {
+                /** @description The revision you looked at; 409 `revision_changed` if the product changed since, with the product as it is now in `current` and as you saw it in `current.seen` */
+                revision?: string | null;
                 /** @description If the ledger is damaged: answer with what comes before the damaged line. The header X-Ledger-Incomplete then names that line; figures are incomplete. */
                 allow_incomplete?: boolean;
             };

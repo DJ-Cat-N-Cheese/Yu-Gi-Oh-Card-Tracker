@@ -8,6 +8,8 @@ it cannot disagree with purchases, openings and sales.
 
 from __future__ import annotations
 
+import hashlib
+import json
 import re
 from dataclasses import dataclass, field
 from typing import Any, Dict, List, Literal, Optional, Protocol
@@ -103,6 +105,20 @@ class SealedProduct(ProductInput):
     def item(self, language: Optional[str] = None) -> ItemRef:
         return ItemRef(kind="sealed", game=GAME, key=self.id, label=self.name,
                        facets={"language": language} if language else {}, info={"name": self.name, "type": self.type})
+
+
+def revision_of(product: SealedProduct) -> str:
+    """Names what a person can change about a product. The same contents have the same revision."""
+    said = product.model_dump(mode="json", exclude={"id", "origin"})
+    return hashlib.sha256(json.dumps(said, sort_keys=True).encode()).hexdigest()[:16]
+
+
+class ProductChanged(ConflictError):
+    """Someone else changed the product since: what the caller had ``seen`` (None if that is not known) and what it is ``now``."""
+
+    def __init__(self, seen: Optional[SealedProduct], now: SealedProduct) -> None:
+        super().__init__(f"{now.name} was changed meanwhile; look at it again", now.id)
+        self.seen, self.now = seen, now
 
 
 class SealedCatalog(Protocol):
@@ -203,16 +219,30 @@ class ProductService:
         return self.ledger.run("create product", change, summary=f"Added product {data.name}", request_id=request_id,
                                payload=data, entity="sealed_product", action="create")
 
-    def update(self, product_id: str, data: ProductInput, *, request_id: Optional[str] = None) -> Outcome:
-        """Change a product. Openings keep the contents they were started with."""
+    def update(self, product_id: str, data: ProductInput, *, revision: Optional[str] = None,
+               request_id: Optional[str] = None) -> Outcome:
+        """Change a product. Openings keep the contents they were started with.
+
+        With the ``revision`` that was looked at, a change made elsewhere since is not overwritten."""
         def change(draft: Draft) -> Dict[str, Any]:
-            product = self.complete(_with_items(data, draft), draft.get("product", product_id, SealedProduct))
+            now = draft.get("product", product_id, SealedProduct)
+            product = self.complete(_with_items(data, draft), now)
+            if revision not in (None, revision_of(now)) and revision_of(product) != revision_of(now):
+                raise ProductChanged(self._earlier(product_id, revision), now)
             self._check(draft, product)
             draft.put("product", product_id, product)
             return {"id": product_id}
 
         return self.ledger.run("update product", change, summary=f"Changed product {data.name}", request_id=request_id,
-                               payload=[product_id, data], entity="sealed_product")
+                               payload=[product_id, data] if revision is None else [product_id, data, revision], entity="sealed_product")
+
+    def _earlier(self, product_id: str, revision: str) -> Optional[SealedProduct]:
+        """The product as it was with that revision."""
+        for op in reversed(self.ledger.journal.operations):
+            raw = op.changes.get(("product", product_id))
+            if raw is not None and revision_of(product := SealedProduct(**raw)) == revision:
+                return product
+        return None
 
     def delete(self, product_id: str, *, request_id: Optional[str] = None) -> Outcome:
         def change(draft: Draft) -> Dict[str, Any]:
