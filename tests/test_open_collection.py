@@ -18,6 +18,7 @@ def web(server, tmp_path, monkeypatch):  # noqa: F811
     files.rename_listeners.append(preferences.collection_renamed)
     files.delete_listeners.append(preferences.collection_deleted)
     files.merge_listeners.append(preferences.merge_undone)
+    files.back_listeners.append(preferences.collection_back)
     scan = Scanner(tmp_path / "scan").session
     monkeypatch.setattr(scanning, "scan_session", scan)
     files.storage_listeners += [preferences.storages_renamed, scanning._storages_renamed]
@@ -289,3 +290,53 @@ def test_undo_of_an_edit_brings_a_card_back_into_the_renamed_storage(boxes):
     boxes("PATCH", "/collections/beta.json/storage/Old", {"name": "New"})
     scan.undo()
     assert scan.item("ready").storage == "New"
+
+
+def test_new_cards_go_to_the_deleted_collection_again_once_it_is_back(web):
+    choose(web, "Gamma")
+    choose(web, "beta")
+    deleted = web("DELETE", "/collections/beta.json")["deleted_id"]
+    assert target(web) == (None, "beta.json")
+    web("POST", f"/collections/deleted/{deleted}/restore")  # any device or another program
+    assert target(web) == ("beta.json", None) and opened(web) == ("beta.json", None)
+    deleted = web("DELETE", "/collections/beta.json")["deleted_id"]
+    choose(web, "Gamma")
+    web("POST", f"/collections/deleted/{deleted}/restore")
+    assert target(web) == ("Gamma.json", None), "somebody chose this one since"
+
+
+def test_a_new_collection_of_the_same_name_is_not_the_deleted_one(web):
+    choose(web, "beta")
+    web("DELETE", "/collections/beta.json")
+    web("POST", "/collections", {"name": "beta"}, 201)
+    assert target(web) == (None, "beta.json")
+
+
+def test_a_deleted_sample_collection_leaves_no_question_if_one_other_is_left(web):
+    web("POST", "/collections", {"name": "Sample Collection"}, 201)
+    choose(web, "Sample Collection")
+    web("DELETE", "/collections/Alpha.json")
+    deleted = web("DELETE", "/collections/Sample Collection.json")["deleted_id"]
+    assert target(web) == (None, "Sample Collection.json"), "two are left and nobody chose one of them"
+    web("POST", f"/collections/deleted/{deleted}/restore")
+    web("DELETE", "/collections/beta.json")
+    web("DELETE", "/collections/Sample Collection.json")
+    assert target(web) == ("Gamma.json", None)
+
+
+def test_the_storage_for_new_cards_follows_a_merge_and_its_undo(web):
+    for name in ("Alpha", "beta"):
+        web("POST", f"/collections/{name}.json/storage", {"name": "Box", "type": "Box"}, 201)
+    web("PATCH", "/scan/session", {"collection": "beta.json", "defaults": {"storage": "Box"}})
+    with scanning.scan_session.change() as draft:
+        draft.add("a", state="ready", card_id=1, name="Test Dragon", storage="Box")
+        draft.add("b", state="saved", card_id=1, name="Test Dragon", storage="Box", collection="beta.json")
+    made = merge(web, "Alpha", "beta")
+
+    def storages():
+        now = scanning.scan_session
+        return now.state.settings.defaults.storage, now.item("a").storage, now.item("b").storage
+    [other] = [one["name"] for one in web("GET", "/collections/All.json/storage") if one["name"] != "Box"]
+    assert target(web) == ("All.json", None) and storages() == (other, other, "Box")
+    web("POST", f"/collections/merges/{made['merge_id']}/undo")
+    assert target(web) == ("beta.json", None) and storages() == ("Box", "Box", "Box")

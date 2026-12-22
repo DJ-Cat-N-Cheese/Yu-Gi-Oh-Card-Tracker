@@ -368,7 +368,7 @@ class PersistenceManager:
         self.rename_listeners: list = []  # called with (old, new) file name
         self.delete_listeners: list = []  # called with the file name and the history group of the deletion
         self.storage_listeners: list = []  # called with (file name, {old name of a storage: new name, or None if deleted}), once no file is held
-        self.merge_listeners: list = []  # called with (merged file, the files it was made of, whether that was undone)
+        self.merge_listeners: list = []  # called with (merged file, {file it was made of: {storage: its name in the merged one}}, whether that was undone)
         self.back_listeners: list = []  # a deleted one was brought back: (its name then, its name now, history group of the deletion)
 
     @staticmethod

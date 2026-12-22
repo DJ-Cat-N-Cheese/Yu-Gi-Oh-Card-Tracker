@@ -2,6 +2,7 @@ import { useEffect, useState, useSyncExternalStore } from "react";
 
 import { api, take } from "../../api/client";
 import { ApiError } from "../../api/errors";
+import { collectionIsSaved } from "../../data/preferences";
 import type { CaptureMeta } from "./capture";
 import { Outbox } from "./outbox";
 
@@ -10,6 +11,7 @@ let isScanning = false;
 export const setScanning = (scanning: boolean): void => void (isScanning = scanning);
 
 export async function send(picture: Blob, meta: CaptureMeta) {
+  await collectionIsSaved();
   const form = new FormData();
   form.append("frame", picture, "frame.jpg");
   form.append("meta", JSON.stringify({ ...meta, ...(meta.camera && isScanning && { camera: "holds" }) }));

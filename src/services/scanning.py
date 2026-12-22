@@ -52,7 +52,7 @@ def _collection_renamed(old: str, new: str) -> None:
     follow_rename(scan_session, old, new)
 
 
-def _merged(merged: str, sources: List[str], undone: bool) -> None:
+def _merged(merged: str, sources: Dict[str, Dict[str, str]], undone: bool) -> None:
     follow_merge(scan_session, merged, sources, undone)
 
 

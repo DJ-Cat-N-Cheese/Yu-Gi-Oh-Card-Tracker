@@ -1,7 +1,8 @@
 import { useState } from "react";
 
 import { fileNow } from "../../data/renames";
-import { collectionName, isSample, useOpenCollection } from "../../data/openCollection";
+import { collectionName, useOpenCollection } from "../../data/openCollection";
+import { isSample } from "../../data/whichOpen";
 import { Button } from "../../ui/Button";
 import { DeleteCollection } from "../../ui/DeleteCollection";
 import { List, Row } from "../../ui/Row";

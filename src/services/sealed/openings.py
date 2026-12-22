@@ -201,6 +201,10 @@ class OpeningView:
     picture: Optional[str] = None  # the own picture of the product
 
 
+def hold_id(source_ref: str) -> str:
+    return f"h-{fingerprint(source_ref)}"
+
+
 class OpeningService:
     def __init__(self, ledger: LedgerService) -> None:
         self.ledger = ledger
@@ -219,7 +223,8 @@ class OpeningService:
         return tx.model_copy(deep=True)
 
     def _released(self, pulls: Dict[str, Pull]) -> Set[str]:
-        """Scans that were assigned once and are not now: released, or their assignment undone."""
+        """Scans that were assigned once and are not now: released, or their assignment undone. Not those whose answer
+        was taken back: they are assigned with the next one."""
         operations = self.ledger.journal.operations
         count, last = self._refs_op
         if count > len(operations) or (count and operations[count - 1].id != last):
@@ -227,6 +232,7 @@ class OpeningService:
         for op in operations[count:]:
             self._refs.update(value["source_ref"] for (kind, _), value in op.changes.items()
                               if kind == "pull" and value and value.get("source_ref"))
+            self._refs.difference_update(op.result.get("answer_undone") or ())
         self._refs_op = (len(operations), operations[-1].id if operations else "")
         return self._refs - {p.source_ref for p in pulls.values()}
 
@@ -594,7 +600,7 @@ class OpeningService:
                 if opening_id is not None:
                     raise ConflictError("this product is not open (any more)" if state is None else f"every pack of {state.name} is full")
                 return {**row, "status": "needs_choice"}
-            mine = Hold(id=f"h-{fingerprint(source_ref)}", seq=draft.seq, opening_id=state.id, unit=state.progress.current_unit,
+            mine = Hold(id=hold_id(source_ref), seq=draft.seq, opening_id=state.id, unit=state.progress.current_unit,
                         source_ref=source_ref, reason=reason[:300], created_at=draft.now)
             draft.put("hold", mine.id, mine)
             return {**row, "opening_id": state.id, "pack": mine.unit}
@@ -751,14 +757,20 @@ class OpeningService:
                                request_id=request_id, payload=[ids, order_lot_id] if order_lot_id else ids,
                                entity="opening", action="delete")
 
-    def releasing(self, ids: List[str], order_lot_id: Optional[str] = None) -> Callable[[Draft], Dict[str, Any]]:
-        """The change :meth:`release` makes; also a part of a combined operation."""
+    def releasing(self, ids: List[str], order_lot_id: Optional[str] = None, *, undone: bool = False) -> Callable[[Draft], Dict[str, Any]]:
+        """The change :meth:`release` makes; also a part of a combined operation. ``undone``: nobody said that the cards are
+        not from there, only the answer that put them there is taken back. They keep their places until the next one."""
         def change(draft: Draft) -> Dict[str, Any]:
             chosen = self._selected(draft, ids)
             self._release(draft, {p.id: p for p in chosen})
             for pull in chosen if order_lot_id else ():
                 self._arrive(draft, order_lot_id, _card_of(pull), pull.source_ref)
-            return {"id": chosen[0].opening_id if chosen else None, "pull_ids": sorted(p.id for p in chosen)}
+            back = [p for p in chosen if undone and p.source_ref]
+            for pull in back:
+                draft.put("hold", hold_id(pull.source_ref), Hold(id=hold_id(pull.source_ref), seq=draft.seq, opening_id=pull.opening_id, unit=pull.unit,
+                                                                 source_ref=pull.source_ref, created_at=draft.now))
+            return {"id": chosen[0].opening_id if chosen else None, "pull_ids": sorted(p.id for p in chosen),
+                    **({"answer_undone": [p.source_ref for p in back]} if back else {})}
 
         return change
 

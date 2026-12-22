@@ -14,7 +14,7 @@ import os
 import re
 import uuid
 from datetime import datetime, timezone
-from typing import TYPE_CHECKING, Any, Dict, List, Mapping, NamedTuple, Optional, Tuple
+from typing import TYPE_CHECKING, Any, Dict, List, Mapping, NamedTuple, Optional, Set, Tuple
 
 from src.core.audit import audit, new_correlation_id
 from src.core.audit_snapshots import entry_rows
@@ -37,6 +37,13 @@ class Into(NamedTuple):
     revision: Optional[str]
     moved: Dict[str, str]  # stack: the equal one in ``file``
     unclear: List[str]  # their printing is there, but nobody can say in which stack
+
+
+class Merged(NamedTuple):
+    file: str
+    at: str
+    moved: Dict[str, str]  # stack at that moment: the one in ``file``
+    names: Set[str]  # what ``file`` was called since
 
 
 def shown(filename: str) -> str:
@@ -74,14 +81,15 @@ class CollectionMerges:
             raise NotFoundError("This merge is not known any more")
         return record
 
-    def add(self, filename: str, sources: Mapping[str, Mapping[str, str]]) -> str:
-        """``sources``: for each old file where its stacks are in ``filename``. Call it under the locks of all of them."""
+    def add(self, filename: str, sources: Mapping[str, Mapping[str, str]], storages: Mapping[str, Mapping[str, str]] = {}) -> str:
+        """``sources``: for each old file where its stacks are in ``filename``; ``storages``: those of it that have another
+        name there. Call it under the locks of all of them."""
         revision = self.store.collection_revision
         record = {"id": uuid.uuid4().hex, "at": datetime.now(timezone.utc).isoformat(), "file": filename, "revision": revision(filename),
-                  "sources": [{"file": name, "revision": revision(name), "moved": dict(moved), "gone": None, "content": None}
+                  "sources": [{"file": name, "revision": revision(name), "moved": dict(moved), "storages": dict(storages.get(name, {})), "gone": None, "content": None}
                               for name, moved in sources.items()]}
         self._write(record)
-        self.store._tell(self.store.merge_listeners, filename, list(sources), False)
+        self.store._tell(self.store.merge_listeners, filename, {name: dict(storages.get(name, {})) for name in sources}, False)
         return record["id"]
 
     # ----------------------------------------------------------------------- whatever happens to the files
@@ -107,6 +115,15 @@ class CollectionMerges:
                 elif (row["card_id"], row["variant_id"]) in printings:
                     unclear.append(key)
             return Into(record["file"], revision, moved, unclear)
+        return None
+
+    def after(self, filename: str) -> Optional[Merged]:
+        """Where the copies of ``filename`` are that was merged and then deleted, if that one is there."""
+        there = self.store.list_collections()
+        for record in reversed(self._all()):
+            source = next((one for one in record["sources"] if one["file"] == filename and one["gone"]), None)
+            if source is not None and record["file"] in there:
+                return Merged(record["file"], record["at"], dict(source["moved"]), {record["file"], *record.get("names", ())})
         return None
 
     def deleted(self, filename: str, into: Optional[Into], change: Optional[str]) -> None:
@@ -143,6 +160,8 @@ class CollectionMerges:
         for record in self._all():
             places = [record, *(source for source in record["sources"] if not source["gone"])]
             if any(place["file"] == old for place in places):
+                if record["file"] == old:
+                    record["names"] = [*record.get("names", ()), old]
                 for place in places:
                     place["file"] = new if place["file"] == old else place["file"]
                 self._write(record)
@@ -264,5 +283,5 @@ class CollectionMerges:
             return record["file"]
 
     def _undone(self, merged: str, record: Record) -> None:
-        self.store._tell(self.store.merge_listeners, merged, [source["file"] for source in record["sources"]], True)
+        self.store._tell(self.store.merge_listeners, merged, {source["file"]: source.get("storages", {}) for source in record["sources"]}, True)
         os.remove(self._path(record["id"]))
