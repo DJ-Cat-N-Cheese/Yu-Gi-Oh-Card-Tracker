@@ -943,8 +943,9 @@ class DeckLibraryService:
                     clean_folder, ydk = self._existing(folder, fname)
                     key = _deck_key(clean_folder, ydk)
                     restore_id = self.persistence.delete_deck(ydk, group=clean_folder, details=details.get(key))
-                    if restore_id:
-                        undo.append(restore_id)
+                    if restore_id is None:
+                        raise FileNotFoundError("Deck not found")
+                    undo.append(restore_id)
                     if key in meta["decks"]:
                         meta["decks"].pop(key, None)
                         dirty = True
@@ -961,24 +962,39 @@ class DeckLibraryService:
 
         A deck whose name is taken by now is left out and named in ``errors``.
         """
-        with self._lock:
-            meta = copy.deepcopy(self._load_metadata())
+        with self._names_locked():
             restored: List[Tuple[str, str]] = []
             errors: List[Dict[str, str]] = []
+            found: Dict[str, Dict[str, Any]] = {}
             for restore_id in dict.fromkeys(restore_ids):
                 try:
-                    folder, filename, details = self.persistence.restore_deck(restore_id)
-                except FileExistsError as exc:
-                    folder, _, filename = str(exc).rpartition("/")
-                    errors.append({"folder": folder, "filename": filename, "error": "A deck with that name exists by now"})
+                    kept = self.persistence.deleted_deck(restore_id)
+                    if self.persistence.deck_name_is_taken(kept["folder"], kept["filename"]):
+                        errors.append({"folder": kept["folder"], "filename": kept["filename"],
+                                       "error": "A deck with that name exists by now"})
+                    else:
+                        found[restore_id] = kept
                 except (OSError, ValueError) as exc:
                     errors.append({"folder": "", "filename": restore_id, "error": str(exc)})
-                else:
-                    if details:
-                        meta["decks"][_deck_key(folder, filename)] = {**_default_deck_meta(), **details}
-                    restored.append((folder, filename))
-            if restored:
+            if not found:
+                return {"restored": restored, "errors": errors}
+
+            # The details first: if they cannot be saved, no deck comes back without them and Undo can be repeated.
+            meta = self._load_metadata()
+            for kept in found.values():
+                if kept["details"]:
+                    meta["decks"][_deck_key(kept["folder"], kept["filename"])] = {**_default_deck_meta(), **kept["details"]}
+            try:
                 self._save_metadata(meta)
+            except OSError as exc:
+                reason = f"Notes and tags could not be saved ({exc.strerror or exc}), so the deck was not brought back"
+                errors += [{"folder": kept["folder"], "filename": kept["filename"], "error": reason} for kept in found.values()]
+                return {"restored": restored, "errors": errors}
+            for restore_id, kept in found.items():
+                try:
+                    restored.append(self.persistence.restore_deck(restore_id))
+                except (OSError, ValueError) as exc:
+                    errors.append({"folder": kept["folder"], "filename": kept["filename"], "error": str(exc)})
             return {"restored": restored, "errors": errors}
 
     # ------------------------------------------------------------------

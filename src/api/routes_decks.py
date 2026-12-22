@@ -490,7 +490,7 @@ async def delete_deck(filename: str, folder: str = FOLDER_QUERY) -> DeckDeleted:
         raise not_found("Deck not found")
     result = await _call(common.deck_library().bulk_delete_decks, [(folder, filename)])
     if result["errors"]:
-        raise bad_request(result["errors"][0]["error"])
+        raise HTTPException(status_code=status.HTTP_503_SERVICE_UNAVAILABLE, detail=result["errors"][0]["error"])
     return DeckDeleted(message="Deck deleted", undo=result["undo"])
 
 

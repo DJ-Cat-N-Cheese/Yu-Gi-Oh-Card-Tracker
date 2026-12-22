@@ -7,6 +7,7 @@ from types import SimpleNamespace
 import pytest
 
 from src.api import routes_decks
+from src.core.audit import audit
 from src.core.models import (ApiCard, ApiCardImage, ApiCardSet, Collection, CollectionCard, CollectionEntry,
                              CollectionVariant, Deck)
 from src.services import banlist_service, deck_rules, deck_summary
@@ -413,12 +414,59 @@ def test_a_folder_with_other_files_stays_and_says_so(decks, env, mode):
     assert answer["folder_stays"] is False and answer["left"] == [] and not os.path.exists(folder)
 
 
-def test_a_deck_is_not_deleted_without_a_copy(decks, env, monkeypatch):
-    def full(*_):
-        raise OSError("disk full")
+def full_disk(monkeypatch, env, *endings):
+    write = env.pm._atomic_write_text
+
+    def full(path, *args, **kwargs):
+        if path.endswith(endings) or ".deleted" in endings and ".deleted" in path:
+            raise OSError(28, "No space left on device")
+        return write(path, *args, **kwargs)
     monkeypatch.setattr(env.pm, "_atomic_write_text", full)
-    assert decks.delete("/api/v1/decks/Dragons").status_code == 400
-    assert "Dragons.ydk" in env.pm.list_decks("main")
+
+
+def test_a_deck_is_not_deleted_without_a_copy(decks, env, monkeypatch):
+    full_disk(monkeypatch, env, ".deleted")
+    refused = decks.delete("/api/v1/decks/Dragons")
+    assert refused.status_code == 503 and "No space left" in refused.json()["detail"]
+    both = {"decks": [{"filename": "Dragons"}, {"folder": "Casual", "filename": "Magic"}]}
+    answer = decks.post("/api/v1/decks/bulk-delete", json=both).json()
+    assert answer["done"] == answer["undo"] == [] and len(answer["errors"]) == 2
+    folder = decks.delete("/api/v1/deck-folders", params={"path": "Casual", "mode": "delete_contents"}).json()
+    assert folder["folder_stays"] is True and folder["left"] == ["Magic.ydk"] and folder["undo"] == []
+    assert env.pm.list_decks("main") == ["Dragons.ydk"] and env.pm.list_decks("Casual") == ["Magic.ydk"]
+
+
+def test_undo_does_not_need_the_history(decks, env, monkeypatch):
+    def fail(*_, **__):
+        raise OSError(13, "Permission denied")
+    monkeypatch.setattr(type(audit), "_append_line", fail)
+    undo = decks.delete("/api/v1/decks/Dragons").json()["undo"]
+    assert len(undo) == 1 and env.pm.list_decks("main") == []
+    assert decks.post("/api/v1/decks/restore", json={"undo": undo}).json()["errors"] == []
+    assert decks.get("/api/v1/decks/Dragons").json()["main"] == [1, 1001, 2]
+
+
+def test_undo_can_be_repeated_after_a_full_disk(decks, env, monkeypatch):
+    decks.patch("/api/v1/decks/Dragons/metadata", json={"notes": "Mine"})
+    undo = decks.delete("/api/v1/decks/Dragons").json()["undo"]
+    with monkeypatch.context() as patch:
+        full_disk(patch, env, ".deck_library.json")
+        answer = decks.post("/api/v1/decks/restore", json={"undo": undo}).json()
+        assert answer["done"] == [] and "No space left" in answer["errors"][0]["error"]
+        assert env.pm.list_decks("main") == []
+    assert decks.post("/api/v1/decks/restore", json={"undo": undo}).json()["errors"] == []
+    assert decks.get("/api/v1/decks/Dragons").json()["metadata"]["notes"] == "Mine"
+
+
+def test_a_folder_deleted_with_its_decks_comes_back_with_their_details(decks, env):
+    os.rename(env.tmp / "decks" / "Casual", env.tmp / "decks" / "Fun & Games")
+    query = {"folder": "Fun & Games"}
+    decks.patch("/api/v1/decks/Magic/metadata", params=query, json={"notes": "Mine", "favorite": True, "banlist": "TCG"})
+    before = decks.get("/api/v1/decks/Magic", params=query).json()
+    undo = decks.delete("/api/v1/deck-folders", params={"path": "Fun & Games", "mode": "delete_contents"}).json()["undo"]
+    assert not (env.tmp / "decks" / "Fun & Games").exists()
+    assert decks.post("/api/v1/decks/restore", json={"undo": undo}).json()["errors"] == []
+    assert decks.get("/api/v1/decks/Magic", params=query).json() == before
 
 
 def test_bringing_back_never_overwrites_and_takes_only_deleted_decks(decks):

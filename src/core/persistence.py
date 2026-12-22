@@ -604,7 +604,8 @@ class PersistenceManager:
 
     def deck_name_is_taken(self, group: str, filename: str) -> bool:
         """Whether a new deck of this name would be refused in a folder."""
-        return bool(_names_like(self._get_group_dir(group, create=False), filename))
+        folder = self.decks_dir if group == 'main' else self._resolve_safe_deck_path(*group.split('/'))
+        return bool(_names_like(folder, filename))
 
     def new_deck_filename(self, name: str) -> str:
         """The file name for a new deck or a new name, as it was typed; ``ValueError`` if it cannot be one."""
@@ -1057,14 +1058,23 @@ class PersistenceManager:
                           details: Optional[Mapping[str, Any]], summary: str) -> str:
         """Remove a deck file under its lock. First an exact copy is kept in ``.deleted``: the
         history hides key-shaped text and knows no comment lines. No copy, no deletion."""
-        with open(filepath, 'rb') as f:
-            content = f.read()
         copy_id = uuid.uuid4().hex
-        kept = {"folder": group, "filename": filename, "details": dict(details or {}),
-                "mtime_ns": os.stat(filepath).st_mtime_ns, "content": base64.b64encode(content).decode("ascii")}
-        self._atomic_write_text(self._deleted_deck_path(copy_id), lambda f: json.dump(kept, f, ensure_ascii=False))
+        copy_path = self._deleted_deck_path(copy_id)
+        try:
+            with open(filepath, 'rb') as f:
+                content = f.read()
+            kept = {"folder": group, "filename": filename, "details": dict(details or {}),
+                    "mtime_ns": os.stat(filepath).st_mtime_ns, "content": base64.b64encode(content).decode("ascii")}
+            self._atomic_write_text(copy_path, lambda f: json.dump(kept, f))
+        except (OSError, ValueError) as exc:
+            raise OSError(f"Not deleted: no copy for Undo could be saved ({getattr(exc, 'strerror', None) or exc})") from exc
         before = audit_snapshots.read_ydk_sections(filepath)
-        os.remove(filepath)
+        try:
+            os.remove(filepath)
+        except OSError:
+            with contextlib.suppress(OSError):
+                os.remove(copy_path)
+            raise
         audit.record("deck", audit_snapshots.deck_entity_id(group, filename), "delete", before=before, after=None,
                      summary=summary, metadata={"restore_id": copy_id})
         return copy_id
@@ -1074,20 +1084,28 @@ class PersistenceManager:
             raise FileNotFoundError("Not a deck that can be brought back")
         return os.path.join(self.decks_dir, DELETED_DECKS_DIR, f"{copy_id}.json")
 
-    def restore_deck(self, copy_id: str) -> Tuple[str, str, Dict[str, Any]]:
-        """Bring a deleted deck back byte for byte: ``(folder, filename, details)``.
+    def deleted_deck(self, copy_id: str) -> Dict[str, Any]:
+        """The copy of a deleted deck: ``folder``, ``filename``, ``details``, ``mtime_ns`` and ``content``."""
+        try:
+            with open(self._deleted_deck_path(copy_id), encoding="utf-8") as f:
+                return json.load(f)
+        except FileNotFoundError:
+            raise FileNotFoundError("Not a deck that can be brought back") from None
+
+    @_deck_names_locked
+    def restore_deck(self, copy_id: str) -> Tuple[str, str]:
+        """Bring a deleted deck back byte for byte, under exactly the names it had.
 
         Raises ``FileExistsError`` if a deck has that name by now; nothing is overwritten.
         """
-        try:
-            with open(self._deleted_deck_path(copy_id), encoding="utf-8") as f:
-                kept = json.load(f)
-        except FileNotFoundError:
-            raise FileNotFoundError("Not a deck that can be brought back") from None
-        group, filename, filepath = self._resolve_safe_deck_file(kept["folder"], kept["filename"], create_dir=True)
+        kept = self.deleted_deck(copy_id)
+        group, filename = kept["folder"], kept["filename"]
+        folder = self.decks_dir if group == 'main' else self._resolve_safe_deck_path(*group.split('/'))
+        os.makedirs(folder, exist_ok=True)
+        filepath = self._deck_file_path(group, filename)
         with lock_for(filepath):
-            if filename.lower() in {name.lower() for name in os.listdir(os.path.dirname(filepath))}:
-                raise FileExistsError(f"{group}/{filename}")
+            if _names_like(folder, filename):
+                raise FileExistsError("A deck with that name exists by now")
             fd, temp = tempfile.mkstemp(prefix=".openyugi-", suffix=".tmp", dir=os.path.dirname(filepath))
             try:
                 with os.fdopen(fd, 'wb') as f:
@@ -1103,7 +1121,7 @@ class PersistenceManager:
             deck_id = audit_snapshots.deck_entity_id(group, filename)
             audit.record("deck", deck_id, "create", before=None, after=audit_snapshots.read_ydk_sections(filepath),
                          summary=f"Brought back deck {deck_id}")
-        return group, filename, kept["details"]
+        return group, filename
 
     @_deck_names_locked
     def rename_deck(self, old_filename: str, new_filename: str, group: str = 'main') -> str:
