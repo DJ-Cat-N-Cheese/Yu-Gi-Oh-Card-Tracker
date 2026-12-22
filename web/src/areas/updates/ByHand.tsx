@@ -12,18 +12,29 @@ import { counted } from "../../ui/Figures";
 import { Fold } from "../../ui/Fold";
 import { Icon } from "../../ui/Icon";
 import { JobStatus } from "../../ui/JobStatus";
+import { LoadingRows } from "../../ui/Loading";
 import { NotSavedNote } from "../../ui/NotSavedNote";
 import { List, Row } from "../../ui/Row";
 import { say } from "../../ui/say";
+import { useArrived } from "../../ui/useArrived";
 import { catalogQuery, LOOK_FOR_PICTURES, picturesQuery } from "./data";
 import { missingPictures, sourceLines } from "./pictures";
 import { PriceFiles } from "./PriceFiles";
+import { importsQuery, linkedPagesQuery, PAGES } from "./priceImports";
 import { SetPictures } from "./SetPictures";
 
 const LANGUAGES = new Intl.DisplayNames("en", { type: "language" });
 
 export function ByHand() {
-  const languages = useQuery(catalogQuery).data?.languages ?? ["en"];
+  const { data: catalog, isPending } = useQuery(catalogQuery);
+  const languages = catalog?.languages ?? ["en"];
+  // Every part stands above the buttons of the next one.
+  const jobs = useQuery(jobsQuery);
+  const endOf = (kind: string) => jobs.data?.jobs.find((job) => job.kind === kind)?.ended_at;
+  const pages = useQuery({ ...linkedPagesQuery(endOf(PAGES)), enabled: !jobs.isPending });
+  const pictures = useQuery({ ...picturesQuery(endOf("image_sync")), enabled: !jobs.isPending });
+  const arrived = useArrived(isPending, jobs.isPending, pages.isPending, pictures.isPending, useQuery(importsQuery).isPending);
+  if (!arrived) return <LoadingRows label="Loading" />;
   return (
     <div className="updates-by-hand">
       <PriceFiles />

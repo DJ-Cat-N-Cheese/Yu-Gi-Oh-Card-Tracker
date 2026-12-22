@@ -22,7 +22,7 @@ import { say } from "../../ui/say";
 import { Segmented } from "../../ui/Segmented";
 import { fieldsReady, useField } from "../../ui/useField";
 import { useDay } from "../../ui/useReadField";
-import { type ImportResult, importsQuery, linkedPagesQuery, PRICES_IN, prices, sendImport, undoImport, undoLater, undoneWords, type Wanted } from "./priceImports";
+import { type ImportResult, importsQuery, linkedPagesQuery, PAGES, PRICES_IN, prices, sendImport, undoImport, undoLater, undoneWords, type Wanted } from "./priceImports";
 
 type From = Wanted["from"];
 const FROM: readonly { value: From; label: string }[] = [{ value: "file", label: "File" }, { value: "address", label: "Address" }, { value: "cards", label: "YGOPRODeck" }];
@@ -46,7 +46,6 @@ export function PriceFiles() {
   );
 }
 
-const PAGES = "price_pages";
 const pageResults = ({ loaded = 0, fresh = 0, failed = 0 }: Job["counts"]): string[] =>
   Object.entries({ loaded, "still fresh": fresh, failed }).filter(([, count]) => count > 0).map(([word, count]) => `${count.toLocaleString("en-US")} ${word}`);
 

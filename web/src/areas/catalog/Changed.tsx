@@ -18,6 +18,7 @@ import { Empty } from "../../ui/Page";
 import { List, Row, Thumb } from "../../ui/Row";
 import { say } from "../../ui/say";
 import { Segmented } from "../../ui/Segmented";
+import { useArrived } from "../../ui/useArrived";
 import { VirtualList } from "../../ui/Virtual";
 import { alsoGivenUp, deletionsQuery, keptQuery, keptWords, ownQuery, ownWords } from "./data";
 
@@ -70,7 +71,6 @@ export function Changed({ own, error, library, to, selected }: Props) {
 
 /** What the first start of this version took over, and what it could not decide. */
 function OldVersion() {
-  const client = useQueryClient();
   const [open, setOpen] = useState(false);
   const { data: status } = useQuery(migrationQuery);
   const retry = useChange({
@@ -94,9 +94,16 @@ function OldVersion() {
       <Note action={<Button small onClick={() => setOpen(true)}>{waiting > 0 ? "Look" : "Show"}</Button>}>
         {waiting > 0 ? `From the old version: ${waiting.toLocaleString("en-US")} may have been deleted on purpose` : "Taken over from the old version"}
       </Note>
-      <Dialog open={open} onClose={() => setOpen(false)} title="From the old version" wide><Deletions client={client} /><KeptEdits client={client} /></Dialog>
+      <Dialog open={open} onClose={() => setOpen(false)} title="From the old version" wide><FromOldVersion /></Dialog>
     </>
   );
+}
+
+/** The upper part pushes the buttons of the lower one, so both come together. */
+function FromOldVersion() {
+  const client = useQueryClient();
+  const arrived = useArrived(useQuery(deletionsQuery).isPending, useQuery(keptQuery).isPending, useQuery(ownQuery).isPending);
+  return arrived ? <><Deletions client={client} /><KeptEdits client={client} /></> : <LoadingRows label="Loading" />;
 }
 
 const STATES = { pending: "Open", applied: "Hidden", dismissed: "Kept" } as const;

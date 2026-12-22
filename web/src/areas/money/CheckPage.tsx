@@ -15,8 +15,9 @@ import { Note } from "../../ui/Note";
 import { NotSavedNote } from "../../ui/NotSavedNote";
 import { Empty, Page } from "../../ui/Page";
 import { say } from "../../ui/say";
+import { useArrived } from "../../ui/useArrived";
 import { Banners } from "./Banners";
-import { balanceQuery, reasonOf, type RepairChoice, repairQuery, type Schemas, statusQuery } from "./data";
+import { balanceQuery, pendingQuery, reasonOf, type RepairChoice, repairQuery, type Schemas, statusQuery } from "./data";
 import { amount, copies, isZero, some } from "./words";
 
 const EVERYTHING = ["purchases", "sealed", "collections"] as const;
@@ -24,11 +25,12 @@ const EVERYTHING = ["purchases", "sealed", "collections"] as const;
 /** Whether purchases and sales are complete, and how to put them right. */
 export function Component() {
   const { data, error, refetch } = useQuery(statusQuery);
+  const arrived = useArrived(useQuery(pendingQuery).isPending); // the banners stand above the buttons
   return (
     <Page title="Check purchases and sales" intro="Whether every entry is there and every cent is accounted for." actions={<ButtonLink to="/settings">Backup</ButtonLink>}>
       <Banners hasCheck />
       {error && !data ? <Empty icon="warning" title="The check could not be loaded" action={<Button look="main" onClick={() => void refetch()}>Try again</Button>}>Nothing is lost. {reasonOf(error)}</Empty>
-        : !data ? <Loading lines={4} label="Checking" />
+        : !data || !arrived ? <Loading lines={4} label="Checking" />
           : data.state === "damaged" ? <Damaged /> : data.state === "missing_entries" ? <Missing status={data} /> : data.state === "ok" ? <Balance entries={data.entries} /> : null}
     </Page>
   );
@@ -68,11 +70,12 @@ function Missing({ status }: { status: Schemas["LedgerStatus"] }) {
     refreshes: EVERYTHING,
     onSaved: () => say("Left out. The history still has them."),
   });
-  const { data, error } = useQuery(repairQuery({ mode: "restore", include_later: true, choose: [] }));
+  const { data, error, isPending } = useQuery(repairQuery({ mode: "restore", include_later: true, choose: [] }));
   const bring = useRepair(() => {
     say(`${some(status.missing.length, "entry", "entries")} brought back`);
     void client.invalidateQueries({ queryKey: ["purchases"] });
   });
+  if (isPending) return <Loading lines={4} label="Checking" />; // what it finds stands above the buttons
   const canBring = data?.can_save === true && !data.needs_acceptance;
   return (
     <div className="money-check">

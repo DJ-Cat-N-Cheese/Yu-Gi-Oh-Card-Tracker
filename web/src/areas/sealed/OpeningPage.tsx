@@ -20,6 +20,7 @@ import { PackPlaces } from "../../ui/PackPlaces";
 import { Empty, Page } from "../../ui/Page";
 import { Progress } from "../../ui/Progress";
 import { List, Row, Thumb } from "../../ui/Row";
+import { useArrived } from "../../ui/useArrived";
 import { Continue } from "./Continue";
 import { Difference } from "./Difference";
 import { FinishDialog } from "./FinishDialog";
@@ -38,11 +39,12 @@ export function Component() {
   const { openingId = "" } = useParams();
   const { data, error, refetch } = useQuery(openingQuery(openingId));
   useOpeningNews();
+  const arrived = useArrived(useQuery(sessionQuery).isPending); // it says whether "Continue later" stands before the others
   if (error instanceof ApiError && error.status === 404) return <Page title="Opened product"><Empty icon="sealed" title="This product is not open" action={<ButtonLink to="/sealed">Sealed products</ButtonLink>}>Perhaps the opening was taken back.</Empty></Page>;
-  if (data) return <Opened key={data.id} opening={data} />;
+  if (data && arrived) return <Opened key={data.id} opening={data} />;
   return (
     <Page title="Opened product">
-      {error ? <Note kind="bad" action={<Button small onClick={() => void refetch()}>Try again</Button>}>{messageOf(error)}</Note> : <LoadingRows count={5} label="Loading the opened product" />}
+      {error && !data ? <Note kind="bad" action={<Button small onClick={() => void refetch()}>Try again</Button>}>{messageOf(error)}</Note> : <LoadingRows count={5} label="Loading the opened product" />}
     </Page>
   );
 }

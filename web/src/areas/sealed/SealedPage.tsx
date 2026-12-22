@@ -19,6 +19,7 @@ import { Price } from "../../ui/Price";
 import { List, Row } from "../../ui/Row";
 import { Tabs } from "../../ui/Tabs";
 import { useAddressTab } from "../../ui/useAddressTab";
+import { useArrived } from "../../ui/useArrived";
 import { Continue } from "./Continue";
 import { figuresQuery, oldStoragesQuery, productsQuery } from "./data";
 import { Difference } from "./Difference";
@@ -36,7 +37,8 @@ const TABS = ["closed", "open", "opened", "sold"] as const;
 export function Component() {
   const products = useQuery(productsQuery);
   const openings = useQuery(openingsQuery);
-  const old = useQuery(oldStoragesQuery).data ?? [];
+  const { data: old = [], isPending } = useQuery(oldStoragesQuery);
+  const arrived = useArrived(isPending, useQuery(figuresQuery).isPending); // both stand above the products
   const [tab, setTab] = useAddressTab(TABS, "closed");
   const [params, setParams] = useSearchParams();
   // The scan page leads here with a product whose contents nobody has said yet.
@@ -74,15 +76,16 @@ export function Component() {
     ];
   };
   const error = products.error ?? openings.error;
-  const isReady = products.data !== undefined && openings.data !== undefined;
+  const isLoaded = products.data !== undefined && openings.data !== undefined;
+  const isReady = isLoaded && arrived;
   const last = running[0];
   return (
     <Page
       title="Sealed products" intro={isReady && all.length > 0 && <SealedFigures products={all} running={running} />}
       actions={<Button look="main" onClick={() => setOpen({ is: "add" })}><Icon name="plus" />Add product</Button>}
     >
-      {error && !isReady && <Note kind="bad" action={<Button small onClick={() => void Promise.all([products.refetch(), openings.refetch()])}>Try again</Button>}>{messageOf(error)}</Note>}
-      {!isReady && !error && <LoadingRows count={4} label="Loading the sealed products" />}
+      {error && !isLoaded && <Note kind="bad" action={<Button small onClick={() => void Promise.all([products.refetch(), openings.refetch()])}>Try again</Button>}>{messageOf(error)}</Note>}
+      {!isReady && (isLoaded || !error) && <LoadingRows count={4} label="Loading the sealed products" />}
       <NotSavedNote change={remove} />
       {isReady && <OldStorages storages={old} onMove={(id) => setOpen({ is: "old", id })} />}
       {isReady && all.length === 0 && <Empty icon="sealed" title="No sealed products">Displays, packs and decks, with what they cost and what is inside.</Empty>}
