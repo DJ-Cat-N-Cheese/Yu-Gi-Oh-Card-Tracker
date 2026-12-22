@@ -61,6 +61,18 @@ test("what waits and what was spent, with a way to each", async ({ page }) => {
   await expect(page).toHaveURL(/\/review$/);
 });
 
+test("on a phone what waits is on the first screen", async ({ page }) => {
+  test.skip(!isPhone(page), "a phone");
+  await ownCollection(page, "First screen", [DRAGON, KNIGHT]);
+  await page.route("**/api/v1/home", (route) => route.fulfill({ json: WAITING }));
+  await openSignedIn(page, "/");
+  await expect(page.locator(".home-fan img")).toHaveCount(2);
+  await expect(part(page, "Added this week").getByRole("listitem")).toHaveCount(2);
+  const line = (await part(page, "Waiting for you").getByRole("listitem").first().boundingBox())!;
+  const bar = (await page.getByRole("navigation").filter({ visible: true }).last().boundingBox())!;
+  expect(line.y + line.height).toBeLessThan(bar.y);
+});
+
 test("own changes that are missing are named until somebody decides, also on another device", async ({ page }) => {
   await ownCollection(page, "Own changes", [DRAGON]);
   let missing = 3;
