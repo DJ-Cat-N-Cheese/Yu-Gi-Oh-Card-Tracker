@@ -682,3 +682,16 @@ test("the camera is recorded and shared while scanning, with what became of the 
   expect(await (await ended).json()).toMatchObject({ complete: true, reason: "stop", attempts: 1 });
   await page.getByRole("button", { name: "Stop sharing" }).click();
 });
+
+test("after an hour without input the page closes, and Home says why", async ({ page }) => {
+  await emptySession(page, "Idle");
+  await page.clock.install();
+  await page.goto("/scan");
+  await expect(page.getByRole("heading", { name: "Scan", exact: true })).toBeVisible();
+  await page.clock.runFor(30 * 60_000);
+  await page.keyboard.press("Shift");
+  await page.clock.runFor(45 * 60_000);
+  await expect(page).toHaveURL(/\/scan$/); // the key was input
+  await page.clock.runFor(20 * 60_000);
+  await expect(page.getByText("The scan page was closed.")).toBeVisible();
+});

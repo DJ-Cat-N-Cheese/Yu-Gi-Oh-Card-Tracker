@@ -20,6 +20,7 @@ Status "page": built and tested in the browser (Es = `web/e2e/scan/scan.spec.ts`
 | `commit_cards` | `POST /scan/session/commit` | page: Save N cards | V, A, Es saved, lost answer, changed meanwhile |
 | `undo_add_all` | undo of the operation | page: Undo in the message | V, Es saved |
 | `clear_session` | `DELETE /scan/session` | page: Clear in the menu | S clear, not tested in the browser |
+| Home after 60 minutes without input | `areas/scan/useIdleHome.ts`, Home says why | page; not while the camera scans hands-free | Es after an hour |
 | `export_scans` | `GET /scan/session/export` | page: Export in the menu | A, not tested in the browser |
 | Language, condition, storage and edition for new cards | `defaults`, `same_for_all` | page: New cards; remembered | S, A, Es page and slot, new cards |
 | Hands-Free | `hands_free` | page: scan settings, Take picture | A, no browser test for off |
@@ -112,28 +113,42 @@ New: prices keep their currency, and a missing exchange rate is asked for before
 | 21 Scent | "Review 7", "12 more", "Look at 4 cards and save" | Er |
 
 ## Sealed products and openings
-Written before building. The older pages know sealed products only as a type of storage (`src/ui/storage.py`); everything else here is the service (`routes_sealed`, `routes_openings`) and the approved screens sealed, openstart, open, scanopen, scanone, scanbulk, suggest, twolist, twoask, finish, early. Status: planned, built, or why not.
+The older pages know sealed products only as a type of storage (`src/ui/storage.py`); everything else is new. F = `tests/test_scan_filing.py`, LA = `tests/test_ledger_api.py`, O = `tests/test_openings.py`, I = `tests/test_scan_into_opening.py`, Ep = `web/e2e/sealed/`.
 
-| Function | Route | Page | Status |
+| Function | Route | Page | Test |
 |---|---|---|---|
-| Storage type "Sealed Product" with its set and picture | `GET /sealed/old-storages`, `POST .../convert` | Sealed: offered once, one storage at a time, with Undo; nothing is converted unasked | planned |
-| List of products: closed, on the way, being opened, opened, sold, gone; value, paid, difference | `GET /sealed/products`, `GET /openings` | Sealed, tabs with numbers; unknown cost and price are named, never 0 | planned |
-| Add, change, delete a product | `POST`, `PUT`, `DELETE /sealed/products` | dialog; what the catalog does not know is asked once | planned |
-| Add copies with day, price, language, seller | `POST /sealed/products/{id}/stock` | with the new product, and "More copies" | planned |
-| Contents of a deck: proposal, list, ticking off | `GET .../contents-proposal`, `POST /openings/{id}/contents` | product: contents; opening: tick off | planned |
-| Unpack a case into boxes | `POST .../unpack` | "Unpack" instead of "Open it" | planned |
-| Price, its sources and history | `price`, `GET /prices/history` | product: figure, sources, chart | planned |
-| Open one copy; packs, cards per pack, name; which purchase | `POST /openings`, `PATCH /openings/{id}` | dialog: Open and scan, or scan later | planned |
-| The product scanned into is remembered on every device | `GET`, `PUT /openings/scan-target` | Scan: product and pack, Change | planned |
-| Packs left, cards of the pack in progress, a pack that ends early | `packs`, `PUT /openings/{id}/packs/{n}` | opening and Scan: pack with its places, "Pack ends here" | planned |
-| Scanned cards go to product and pack by themselves, each once | `scan_into_opening`, from the scan session | Scan: each row names product and pack | planned |
-| Two products fit, or none is certain | `needs_choice` | asked, in Scan and Review; the card is not saved before | planned |
-| A card nobody has recognised keeps its place in the pack | `hold`, `drop` | opening: "in Review" at that place | planned |
-| The product is still marked closed | `closed_products` | "Did you open it?", once for a session | planned |
-| Not from a product, another product, another pack, several at once | `POST /openings/cards/move`, `/release` | chip of the row; opening: several | planned |
-| Wrong printing or value, scanned twice | `PATCH /openings/cards/{id}`, `/take-out` | Look and change; Remove | planned |
-| Take packs out, put them back | `POST .../packs/take-out`, `/put-back` | opening, menu | planned |
-| Worth it so far, best cards, pack by pack, how the cost is shared | `result`, `pulls`, `cost` | opening | planned |
-| Finish; what became of the other packs; missing cards | `POST .../finish` | Finish: kept, not scanned, sold, given away; one answer for all packs, because the service takes one | planned |
-| Open again; it was not opened after all; prices once more | `/reopen`, `DELETE`, `/prices` | opening, menu | planned |
-| Undo of all of these | `operation_id`, `POST /undo` | message and History | planned |
+| Storage type "Sealed Product" with its set and picture | `GET /sealed/old-storages`, `POST .../convert` | Sealed: offered one storage at a time; nothing is converted unasked | LA, Ep a storage of the old kind |
+| Products: closed, being opened, opened, sold; worth, paid, difference | `GET /sealed/products`, `GET /openings`, `GET /ledger/results` | Sealed, tabs with numbers; unknown cost and price are named, never 0 | LA, Ep long names |
+| Add, change, delete a product | `POST`, `PUT`, `DELETE /sealed/products` | dialog; what the catalog does not know is asked at the opening | LA, Ep from a new product, a second device |
+| Add copies with day, price, language, seller | `POST /sealed/products/{id}/stock` | with the new product, and "Add copies" | LA, Ep answer lost, a second press |
+| Contents of a deck: proposal, list, ticking off | `GET .../contents-proposal`, `POST /openings/{id}/contents` | "Cards in every copy"; opening: tick off. None is ticked beforehand if the set has more cards than a copy holds | LA, Ep the cards in every copy |
+| Unpack a case into displays | `POST .../unpack` | "Unpack" instead of "Open it" | LA, Ep a case |
+| Price and history | `price`, `GET /prices/history` | figure, line, chart under the pressed product | Ep keyboard; line and chart without data only |
+| Open one copy; packs, cards per pack, name; which purchase | `POST /openings`, `PATCH /openings/{id}` | dialog: Open and scan, or scan later | O, Ep from a new product, answer lost |
+| The product scanned into is remembered on every device | `GET`, `PUT /openings/scan-target` | Scan: product and pack, Change | I, Ep |
+| Packs left, cards of the pack in progress, a pack that ends early | `packs`, `PUT /openings/{id}/packs/{n}` | Scan and opening: pack with its places, "Pack ends here" (E) | O, Ep two devices |
+| Scanned cards go to product and pack by themselves, each once | `scan_into_opening`, from the scan session | Scan: each row names product and pack | F, I, Ep |
+| Two products fit, or none is certain | `needs_choice` | asked in Review; the card is not saved before | F, Ep two open boxes |
+| A card nobody has recognised keeps its place in the pack | `hold`, `drop` | Scan and opening: "in Review" | F |
+| The product is still marked closed | `products.still_closed` | Scan: "Did you open it?" | F, Ep |
+| Not from a product, another product, another pack, several at once | `POST /scan/items/product`, `/openings/cards/move`, `/release` | list: "From which product"; opening: several | F, Ep |
+| Wrong printing or value, scanned twice | `PATCH /openings/cards/{id}`, `POST /scan/items/{id}/take-out` | "Wrong printing or value"; Remove | F, LA, Ep; another printing not in the browser |
+| Take packs out, put them back | `POST .../packs/take-out`, `/put-back` | opening, menu | O, Ep closed packs |
+| Worth it so far, best cards, pack by pack, how the cost is shared | `result`, `pulls`, `cost` | opening | O, Ep |
+| Finish; what became of the other packs; missing cards | `POST .../finish` | Finish: a number each for kept, not scanned, sold, given away, lost | O, Ep |
+| Open again; it was not opened after all; prices once more | `/reopen`, `DELETE`, `/prices` | opening, menu | O, Ep; prices once more not in the browser |
+| Undo of all of these | `operation_id`, `POST /undo` | message and History | LA, Ep |
+
+| Concept | Where on Sealed | Test |
+|---|---|---|
+| 1, 14 | light, tone and pulse for a card that is saved by itself, as for a ready one | not on a phone |
+| 2, 17 | contents folded; chart and purchases only under the pressed product; pack by pack | Ep keyboard |
+| 3, 21 | "Pack ends here", "It held only 6", "1 is missing" | Ep |
+| 5, 7 | saving waits for the server with a busy button; other devices follow by themselves | Ep two devices, a second press |
+| 8 | name, purchase, day and language are filled in; "The same for the next cards" | Ep |
+| 9, 10 | amounts and days as people write them; missing contents marked at the field | Ep |
+| 11 | Undo after every step; an opening can be taken back, a finished one opened again | Ep |
+| 13, 20 | product, tab and pack stand in the address | read |
+| 15 | no products, nothing open, no cards yet | Ep |
+| 18, 19 | one main button; picture of the set, card pictures, places of the pack | screenshots |
+| 4, 6, 12, 16 | as in the shared parts; packs are not dragged | read |

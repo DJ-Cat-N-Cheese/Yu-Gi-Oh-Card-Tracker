@@ -5,6 +5,7 @@ from __future__ import annotations
 from datetime import date as date_type
 from typing import List, Optional
 
+from fastapi import Query
 from pydantic import BaseModel, ConfigDict, Field
 
 from src.api import common
@@ -57,9 +58,13 @@ async def get_product(product_id: str) -> ProductOut:
 
 
 @router.put("/sealed/products/{product_id}", response_model=ProductChange)
-async def update_product(product_id: str, data: ProductInput, key: Optional[str] = IdempotencyKey) -> ProductChange:
+async def update_product(
+    product_id: str, data: ProductInput, revision: Optional[str] = Query(None, max_length=64, description=(
+        "The revision you looked at; 409 `revision_changed` if the product changed since, with the product as it is now in `current` and as you saw it in `current.seen`")),
+    key: Optional[str] = IdempotencyKey,
+) -> ProductChange:
     """Replace a product's details. Openings keep the contents they were started with."""
-    outcome = await call(products.product_service.update, product_id, data, request_id=key)
+    outcome = await call(products.product_service.update, product_id, data, revision=revision, request_id=key)
     return ProductChange(**change_fields(outcome), product=await _answer(outcome, product_id))
 
 

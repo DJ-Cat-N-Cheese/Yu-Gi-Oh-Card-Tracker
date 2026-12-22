@@ -19,7 +19,7 @@ from src.core.persistence import PersistenceManager, persistence
 from src.services import operations
 from src.services.ledger.book import Book, Lot, median_low
 from src.services.ledger.model import ESTIMATE, ItemRef, Pull, Transaction, Valuation
-from src.services.ledger.money import BASE_CURRENCY, format_amount, parse_amount, portion, split
+from src.services.ledger.money import BASE_CURRENCY, format_amount, parse_amount, split
 from src.services.ledger.results import (
     Chosen, Extras, Fact, GroupBy, Holding, Key, Month, PackValue, Held, ResultLine, collect, extra_shares, group, held_in, identity, part_of, timeline,
 )
@@ -100,14 +100,7 @@ class State:
 
     def pack_value(self, tx: Transaction, left: int) -> PackValue:
         """What the packs still closed would bring: loose packs if they have a price, else a share of the closed product."""
-        for pack in OpeningService.known_packs(self.products, tx):
-            each = self.quote(pack.item(tx.open.plan.get("language")))
-            if each.amount is not None:
-                return PackValue(_times(each, lambda cents: cents * left), False)
-        whole, total = self.quote(tx.lines[0].item), tx.open.units_total
-        if whole.amount is None or not total:
-            return PackValue(Valuation(as_of=self.day), False)
-        return PackValue(_times(whole, lambda cents: portion(cents, total, 0, left)), True)
+        return OpeningService.pack_value(self.products, tx, left, self.day, self.quote)
 
     def set_of(self, item: ItemRef) -> Tuple[str, str]:
         if item.kind == "card":
@@ -121,11 +114,6 @@ class State:
 
     def facts(self) -> List[Fact]:
         return collect(self.transactions, self.book, quote=self.quote, pack_value=self.pack_value, holdings=self.holdings, held=self.held)
-
-
-def _times(value: Valuation, change: Callable[[int], int]) -> Valuation:
-    return value.model_copy(update={name: None if getattr(value, name) is None else change(getattr(value, name))
-                                    for name in ("amount", "low", "high")})
 
 
 @dataclass

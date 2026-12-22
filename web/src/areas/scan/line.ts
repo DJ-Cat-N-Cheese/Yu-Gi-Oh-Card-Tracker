@@ -60,7 +60,7 @@ export function cameraLine({ camera, capture, session, problem, latest }: Situat
     if (isSameAgain(latest)) return { tone: "warn", text: "Same card again?", action: { label: "Yes, one more", does: "oneMore" } };
     return { tone: "warn", text: latest.name ? `${latest.name}: to Review` : "Not recognized: to Review" };
   }
-  if (latest?.state === "ready") return { tone: "good", text: `Got it: ${latest.name ?? "card"}` };
+  if (latest?.state === "ready" || latest?.state === "saved") return { tone: "good", text: `Got it: ${latest.name ?? "card"}` };
   if (capture.waiting >= BUSY_FROM) return { tone: "good", text: `Sending, ${capture.waiting} waiting` };
   if (waiting >= BUSY_FROM) return { tone: "good", text: `Still reading, ${waiting} waiting` };
   if (capture.reading) return { tone: "good", text: "Reading" };

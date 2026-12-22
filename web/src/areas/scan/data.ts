@@ -129,6 +129,16 @@ export function usePictureStep() {
   });
 }
 
+/** For a card that was saved by itself: out of the collection and its pack. The others only leave the list. */
+export function useTakeOut() {
+  const client = useQueryClient();
+  return useChange({
+    send: ({ id, revision }: Item, once) => take(api.POST("/api/v1/scan/items/{item_id}/take-out", { params: { path: { item_id: id } }, body: { revision }, headers: mine(once) })),
+    refreshes: [...REFRESHES, "sealed", "collections"],
+    onSaved: (saved, { name }) => sayDone(client, `${name ?? "Card"} removed from the collection`, saved && { undo_id: saved.operation_id }),
+  });
+}
+
 export function useClear() {
   const client = useQueryClient();
   return useChange({

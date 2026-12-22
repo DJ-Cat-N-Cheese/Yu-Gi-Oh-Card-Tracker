@@ -15,6 +15,7 @@ from src.services.ledger.journal import JournalError, JournalFault
 from src.services.ledger.repair import RepairRefused
 from src.services.ledger.service import ConflictError, LedgerService, NotFoundError, Outcome
 from src.services.sealed.openings import IncompleteOpening, MissingValues
+from src.services.sealed.products import ProductChanged, SealedProduct, revision_of
 
 T = TypeVar("T")
 
@@ -34,9 +35,15 @@ def nothing_saved(status: int, code: str, message: str, **more: Any) -> HTTPExce
 REFUSALS = (NotFoundError, ConflictError, LedgerError, IncompleteOpening, MissingValues, JournalError, RepairRefused, ValueError, ArithmeticError)
 
 
+def _state(product: SealedProduct) -> dict:
+    return {"product": product.model_dump(mode="json"), "revision": revision_of(product)}
+
+
 def refusal(exc: Exception) -> HTTPException:
     if isinstance(exc, NotFoundError):
         return _error(404, "not_found", str(exc))
+    if isinstance(exc, ProductChanged):
+        return _error(409, "revision_changed", str(exc), existing_id=exc.existing_id, current={**_state(exc.now), "seen": exc.seen and _state(exc.seen)})
     if isinstance(exc, ConflictError):
         return _error(409, "conflict", str(exc), existing_id=exc.existing_id)
     if isinstance(exc, LedgerError):

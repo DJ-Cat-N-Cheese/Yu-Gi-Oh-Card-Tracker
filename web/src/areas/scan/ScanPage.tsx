@@ -18,15 +18,18 @@ import { Empty, Page } from "../../ui/Page";
 import { List, Row } from "../../ui/Row";
 import { useKeys } from "../../ui/useKeys";
 import { CameraView } from "./CameraView";
-import { priceOf, seen, useClear, useSave, useItemsChange, useOneMore, useSameAgain, useSettings } from "./data";
+import { priceOf, seen, type SettingsChange, useClear, useSave, useItemsChange, useOneMore, useSameAgain, useSettings, useTakeOut } from "./data";
 import { exportSession } from "./export";
 import { PAUSE } from "./icons";
+import { FromDialog } from "./FromDialog";
 import { ChangeDialog } from "./ItemDialog";
-import { ItemDoubt, ItemMarks, ItemPrinting, ItemThumb, itemWords } from "./ItemRow";
+import { ItemDoubt, ItemMarks, ItemPrinting, ItemProduct, ItemThumb, itemWords } from "./ItemRow";
 import { isSameAgain } from "./line";
-import { ago, doubtOf, valueOf } from "./list";
+import { ago, canSayFrom, doubtOf, valueOf } from "./list";
 import { NewCards } from "./NewCards";
 import { Pictures } from "./Pictures";
+import { useIdleHome } from "./useIdleHome";
+import { ProductPanel } from "./ProductPanel";
 import { SaveCards } from "./SaveCards";
 import { ScanSettings } from "./ScanSettings";
 import { useNow } from "./useNow";
@@ -83,6 +86,7 @@ function Scan({ session, items }: { session: ScanSession; items: Item[] }) {
   const more = latest && !scanner.unknown ? () => oneMore(latest) : undefined;
   const pause = on ? () => scanner.pause(!settings.paused) : undefined;
   usePauseKey(pause);
+  useIdleHome(on && settings.hands_free && !settings.paused);
   useKeys({ " ": pause, f: more, z: undo });
 
   return (
@@ -114,7 +118,7 @@ function Scan({ session, items }: { session: ScanSession; items: Item[] }) {
             <Pictures session={session} />
           </div>
         </div>
-        <SessionPanel session={session} items={items} target={target} />
+        <SessionPanel session={session} items={items} target={target} onSettings={changeSettings} />
       </div>
       <Dialog open={settingsOpen} onClose={() => setSettingsOpen(false)} title="Scan settings" actions={<Button look="main" onClick={() => setSettingsOpen(false)}>Done</Button>}>
         <ScanSettings session={session} scanner={scanner} onChange={changeSettings} />
@@ -127,20 +131,25 @@ interface PanelProps {
   session: ScanSession;
   items: Item[];
   target: Target;
+  onSettings: (change: SettingsChange) => void;
 }
 
-function SessionPanel({ session, items, target }: PanelProps) {
+function SessionPanel({ session, items, target, onSettings }: PanelProps) {
   const [changing, setChanging] = useState<readonly Item[]>();
   const save = useSave();
   const clear = useClear();
+  const [asking, setAsking] = useState<readonly Item[]>();
   const remove = useItemsChange();
+  const takeOut = useTakeOut();
   const newestFirst = useMemo(() => items.toReversed(), [items]);
   const ready = useMemo(() => items.filter(({ state }) => state === "ready"), [items]);
   const { library } = target;
   const value = useMemo(() => valueOf(ready, (item) => priceOf(library, item)), [ready, library]);
   const more = items.length - RECENT;
+  const cleared = items.filter(({ state }) => state === "ready" || state === "saved").length;
   return (
     <section className="scan-session" aria-labelledby="scan-session">
+      <ProductPanel session={session} items={items} onSettings={onSettings} />
       <div className="scan-session-head">
         <h2 id="scan-session">This session</h2>
         {items.length > 0 && (
@@ -148,7 +157,7 @@ function SessionPanel({ session, items, target }: PanelProps) {
             label="Session" entries={[
               { label: "Find, sort and select", icon: "list", to: "/scan/session" },
               { label: "Export", hint: "A file with all cards", icon: "download", onSelect: () => void exportSession() },
-              { label: "Clear", hint: "Open questions stay in Review", icon: "trash", danger: true, disabled: ready.length === 0, onSelect: () => clear.run({ count: ready.length }) },
+              { label: "Clear", hint: session.products.filed > 0 ? "Saved cards stay in the collection" : "Open questions stay in Review", icon: "trash", danger: true, disabled: cleared === 0, onSelect: () => clear.run({ count: cleared }) },
             ]}
           />
         )}
@@ -156,17 +165,19 @@ function SessionPanel({ session, items, target }: PanelProps) {
       </div>
       <NotSavedNote change={clear} />
       <NotSavedNote change={remove} />
+      <NotSavedNote change={takeOut} />
       {items.length === 0 ? <p className="scan-none">Scanned cards wait here until you save them.</p> : (
-        <Recent items={newestFirst.slice(0, RECENT)} library={library} onChange={(item) => setChanging([item])} onRemove={(item) => remove.run({ action: "remove", items: seen([item]) })} />
+        <Recent items={newestFirst.slice(0, RECENT)} library={library} onChange={(item) => setChanging([item])} onRemove={(item) => (item.filed ? takeOut.run(item) : remove.run({ action: "remove", items: seen([item]) }))} onFrom={(item) => setAsking([item])} />
       )}
       {more > 0 && <ButtonLink look="quiet" small to="/scan/session">{more} more</ButtonLink>}
       <SaveCards save={save} session={session} ready={ready} target={target} />
       <ChangeDialog items={changing} library={library} onClose={() => setChanging(undefined)} />
+      <FromDialog items={asking} onClose={() => setAsking(undefined)} />
     </section>
   );
 }
 
-function Recent({ items, library, onChange, onRemove }: { items: Item[]; library: Library | undefined; onChange: (item: Item) => void; onRemove: (item: Item) => void }) {
+function Recent({ items, library, onChange, onRemove, onFrom }: { items: Item[]; library: Library | undefined; onChange: (item: Item) => void; onRemove: (item: Item) => void; onFrom: (item: Item) => void }) {
   const now = useNow(1000);
   return (
     <div className="scan-recent">
@@ -174,14 +185,15 @@ function Recent({ items, library, onChange, onRemove }: { items: Item[]; library
         {items.map((item) => (
           <Row
             key={item.id} before={<ItemThumb item={item} />} title={item.name ?? "Not recognized"} tip={itemWords(item)} onOpen={() => onChange(item)}
-            detail={<><ItemPrinting item={item} library={library} /> <ItemMarks item={item} library={library} place={item.position !== null} /></>}
+            detail={<><ItemPrinting item={item} library={library} /> <ItemMarks item={item} library={library} place={item.position !== null} /> <ItemProduct item={item} /></>}
             figure={<ItemState item={item} now={now} />}
             actions={
               <MenuButton
                 label={`More for ${item.name ?? "this card"}`} entries={[
                   { label: "Look and change", icon: "edit", onSelect: () => onChange(item) },
                   ...(item.state === "needs_review" ? [{ label: "Answer in Review", icon: "check" as const, to: `/review?card=${item.id}` }] : []),
-                  { label: "Remove", icon: "trash", danger: true, onSelect: () => onRemove(item) },
+                  ...(canSayFrom(item) ? [{ label: "From which product", icon: "sealed" as const, onSelect: () => onFrom(item) }] : []),
+                  { label: "Remove", ...(item.filed && { hint: "From the collection too" }), icon: "trash", danger: true, onSelect: () => onRemove(item) },
                 ]}
               />
             }

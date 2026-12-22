@@ -1078,7 +1078,7 @@ def build_server(api: OpenYuGiApi, *, output_dir: Optional[str] = None) -> MCPSe
         opening_id: str,
         request_id: NEW_ID,
         options: Annotated[Optional[Dict[str, Any]], Field(description=(
-            "The user's answers if the server says that something is not recorded: packs_left (keep_sealed, not_scanned, sold, given_away), "
+            "The user's answers if the server says that something is not recorded: packs ({kept, not_scanned, sold, given_away, lost}, together all closed packs), sold_for, "
             "accept_missing_cards, ... See info_describe_route('POST', '/openings/{opening_id}/finish')"))] = None,
     ) -> Dict[str, Any]:
         """Finish an opened product. Ask the user first if cards are missing or undecided."""
