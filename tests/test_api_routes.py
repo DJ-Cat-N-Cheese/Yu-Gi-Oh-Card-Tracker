@@ -6,6 +6,7 @@ from src.api import common, routes, routes_collections
 from src.api.auth import Principal, get_principal
 from src.core.models import ApiCard, ApiCardImage, ApiCardSet, Collection, StorageDefinition
 from src.core.persistence import PersistenceManager
+from src.services import updates
 
 
 @pytest.fixture
@@ -179,6 +180,10 @@ def test_cards_with_a_printing_from_one_source_can_be_listed(api_client, monkeyp
     assert [(c["id"], c["card_sets"][0]["one_source"]) for c in found] == [(2, "yugipedia")]
 
 
+async def _just_do(language, summary, work):
+    return await work(), None
+
+
 def test_import_card_from_yugipedia(api_client, monkeypatch):
     async def get_card_details(url: str):
         return {"name": "Imported Card", "sets": [{"set_code": "IMP-001"}]}
@@ -189,11 +194,12 @@ def test_import_card_from_yugipedia(api_client, monkeypatch):
 
     monkeypatch.setattr(common.yugipedia_service, "get_card_details", get_card_details)
     monkeypatch.setattr(common.ygo_service, "import_from_yugipedia", import_from_yugipedia)
+    monkeypatch.setattr(updates.catalog_updates.edits, "change", _just_do)
 
     response = api_client.post("/api/v1/db/import/card", json={"url": "https://yugipedia.test/card"})
 
     assert response.status_code == 200
-    assert response.json() == {"success": True, "message": "Imported card"}
+    assert response.json() == {"success": True, "message": "Imported card", "undo_id": None}
 
 
 def test_import_set_from_yugipedia(api_client, monkeypatch):
@@ -206,8 +212,9 @@ def test_import_set_from_yugipedia(api_client, monkeypatch):
 
     monkeypatch.setattr(common.yugipedia_service, "get_set_details", get_set_details)
     monkeypatch.setattr(common.ygo_service, "import_set_from_yugipedia", import_set_from_yugipedia)
+    monkeypatch.setattr(updates.catalog_updates.edits, "change", _just_do)
 
     response = api_client.post("/api/v1/db/import/set", json={"url": "https://yugipedia.test/set"})
 
     assert response.status_code == 200
-    assert response.json() == {"success": True, "message": "Imported set"}
+    assert response.json() == {"success": True, "message": "Imported set", "undo_id": None}

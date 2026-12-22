@@ -8,6 +8,7 @@ from pydantic import BaseModel, ConfigDict, Field
 
 from src.api.models import (DeckContent, DeckDetail, DeckImportRequest, DeckMetadataRequest, DeckSummaryModel,
                             FolderDeleteResponse)
+from src.api.models_app import PriceState
 
 Section = Literal["main", "extra", "side"]
 
@@ -16,12 +17,15 @@ class DeckMoney(BaseModel):
     amount: Optional[str] = Field(..., description="Decimal text; null: no price is known at all")
     currency: str
     unpriced: int = Field(..., description="Copies without a known price. They are not in `amount`")
+    general: bool = Field(..., description="`amount` contains prices that are known only for a card and not for one of its "
+                                           "printings: show it as 'from €8.14', like such a price of a single card")
 
 
 class CardPrice(BaseModel):
     amount: str = Field(..., description="Decimal text: the cheapest printing")
     currency: str
     exact: bool = Field(..., description="False: only a price of the card is known, not of one of its printings")
+    state: PriceState = Field(..., description="How sure the price is, as in every list")
 
 
 class DeckCounts(BaseModel):

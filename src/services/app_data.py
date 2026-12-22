@@ -21,13 +21,14 @@ from src.core.audit_snapshots import entry_rows
 from src.core.models import ApiCard, Collection
 from src.services import ygo_api
 from src.services.async_utils import io_bound
-from src.services.pricing_service import PricingService
+from src.services.market_values import CardRef, references
+from src.services.price_rule import cents
+from src.services.shown_price import STATES, ShownPrices, card_prices
 
 logger = logging.getLogger(__name__)
 
 SERVER_ID = uuid.uuid4().hex
 TEXT_LANGUAGES = ("en", "de", "fr", "it", "pt")
-PRICE_STATES = ("none", "normal", "low", "offer_only")
 SET_LIST_RETRY_SECONDS = 600
 
 T = TypeVar("T")
@@ -58,7 +59,8 @@ class CatalogData:
     cards: bytes
     printings: bytes
     card_ids: Tuple[int, ...]
-    variants: Tuple[Tuple[int, Optional[str]], ...]  # (card id, variant id) of every printing, in order
+    printing_refs: Tuple[CardRef, ...]  # every printing, in order
+    card_prices: Dict[int, int]  # whole cents, in euros
 
 
 @dataclass(frozen=True)
@@ -146,31 +148,21 @@ def build_catalog(cards: List[ApiCard], set_list: List[Dict[str, Any]]) -> Catal
     return CatalogData(
         version=version, cards=to_json({"version": version, **columns}),
         printings=to_json({"version": version, **printings}), card_ids=tuple(card.id for card in cards),
-        variants=tuple((card.id, printing.variant_id) for card in cards for printing in card.card_sets))
+        printing_refs=tuple(references(cards)), card_prices=card_prices(cards))
 
 
-def _cents(price: Any) -> Optional[int]:
-    try:
-        return round(float(price) * 100) or None
-    except (TypeError, ValueError, OverflowError):
-        return None
-
-
-def build_prices(catalog: CatalogData, pricing: PricingService) -> PriceData:
-    """One price per printing. A price that is only known for the card, not for this printing, is ``low``."""
-    dates = Words[str]()
+def build_prices(catalog: CatalogData, prices: ShownPrices) -> PriceData:
+    """One price per printing, in the order of the catalog."""
+    dates, table = Words[str](), prices.table(catalog.card_prices)
     columns: Dict[str, List[Any]] = {name: [] for name in ("cents", "state", "low", "high", "date")}
-    for card_id, variant_id in catalog.variants:
-        info = pricing.market_price_info(card_id, variant_id) or {}
-        cents = _cents(info.get("price"))
-        state = ("none" if cents is None else "low" if info.get("card_level")
-                 else "offer_only" if info.get("source") == "cardmarket-offer" else "normal")
-        columns["cents"].append(cents)
-        columns["state"].append(PRICE_STATES.index(state))
-        columns["low"].append(None)
-        columns["high"].append(None)
-        columns["date"].append(dates.number(str(info["date"])[:10]) if cents is not None else None)
-    content = {"catalog": catalog.version, "currency": "EUR", "states": list(PRICE_STATES), "dates": dates.list, **columns}
+    for ref in catalog.printing_refs:
+        shown = table.of(ref)
+        columns["cents"].append(shown.cents)
+        columns["state"].append(STATES.index(shown.state))
+        columns["low"].append(shown.low)
+        columns["high"].append(shown.high)
+        columns["date"].append(dates.number_or_none(shown.date))
+    content = {"catalog": catalog.version, "currency": "EUR", "states": list(STATES), "dates": dates.list, **columns}
     version = _versioned(content)
     return PriceData(version, to_json({"version": version, **content}))
 
@@ -190,7 +182,7 @@ def collection_columns(filename: str, collection: Collection, revision: str) -> 
             "condition": conditions.number(stack["condition"]),
             "language": languages.number(stack["language"]), "first_edition": stack["first_edition"],
             "storage": storages.number_or_none(stack["storage_location"]), "position": stack["storage_position"],
-            "paid_cents": _cents(stack["purchase_price"]), "bought": stack["purchase_date"],
+            "paid_cents": cents(stack["purchase_price"]), "bought": stack["purchase_date"],
             "added": stack.get("scanned_at"),
         }
         for name, value in row.items():
@@ -208,8 +200,8 @@ def collection_columns(filename: str, collection: Collection, revision: str) -> 
 class AppData:
     """Keeps the built forms until their source changes."""
 
-    def __init__(self, ygo_service: Any, pricing: Any) -> None:
-        self._ygo, self._pricing = ygo_service, pricing
+    def __init__(self, ygo_service: Any, prices: ShownPrices) -> None:
+        self._ygo, self._shown = ygo_service, prices
         self._catalog: _Kept[CatalogData] = _Kept()
         self._prices: _Kept[PriceData] = _Kept()
         self._set_list_failed_at: Optional[float] = None
@@ -245,9 +237,9 @@ class AppData:
     async def prices(self) -> PriceData:
         catalog = await self.catalog()
         async with self._prices.lock:
-            stamp = (catalog.version, _changed_at(self._pricing.history.path))
+            stamp = (catalog.version, catalog.card_prices, *self._shown.stamp())
             if self._prices.value is None or self._prices.stamp != stamp:
-                self._prices.value = await io_bound(build_prices, catalog, self._pricing)
+                self._prices.value = await io_bound(build_prices, catalog, self._shown)
                 self._prices.stamp = stamp
             return self._prices.value
 

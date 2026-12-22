@@ -15,8 +15,9 @@ from pydantic import BaseModel, Field
 from src.api.common import make_router
 from src.api.models_prices import LatestPrice, PriceChart, StoredPriceSeries
 from src.api.routes_values import ITEM_HELP, PriceHistory, chart
+from src.services import updates
 from src.services.async_utils import io_bound
-from src.services.price_chart import price_chart, printing_variant
+from src.services.price_chart import price_chart, printing_ref
 from src.services.pricing_service import pricing_service
 from src.services.ygo_api import ygo_service
 
@@ -115,13 +116,13 @@ async def get_price_chart(
 ) -> Dict[str, Any]:
     """The prices of one printing over time, one value a day, and what was paid. Empty if nothing is known.
 
-    The newest euro price is the one every list shows. A price that is only known for the card, not for this
-    printing, has low confidence.
+    The newest euro price is the one every list shows. While it is not known which version the source means, a
+    line has only a range (`link_confirmed`); without market prices it shows the recorded ones.
     """
     cards = await ygo_service.load_card_database("en")
     card = next((one for one in cards if one.id == card_id), None)
-    variant_id = printing_variant(card, card_id, set_code, rarity, image_id)
-    return await io_bound(price_chart, pricing_service.history, card_id, variant_id,
+    ref = printing_ref(card, card_id, set_code, rarity, image_id)
+    return await io_bound(price_chart, updates.shown_prices, ref,
                           start and start.isoformat(), end and end.isoformat(), max_points)
 
 

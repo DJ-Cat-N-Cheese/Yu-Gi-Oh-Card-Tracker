@@ -272,6 +272,11 @@ function cardPrices({ cards, printings }: Library, passesPrinting: Uint8Array, c
     const cents = printings.cents[printing]!;
     if (cents < 0) return;
     const now = best[card]!;
+    const ofCard = printings.priceState[printing] === "card";
+    if (now >= 0 && ofCard !== (printings.priceState[now] === "card")) {
+      if (!ofCard) best[card] = printing;
+      return;
+    }
     if (now >= 0 && cents !== printings.cents[now]) differ[card] = 1;
     if (now < 0 || cents < printings.cents[now]!) best[card] = printing;
   });
@@ -318,7 +323,8 @@ function totalsOf({ printings }: Library, copiesOfPrinting: Int32Array, listed: 
     const own = copiesOfPrinting[printing]!;
     const price = printings.cents[printing]!;
     copies += own;
-    if (price < 0) copiesWithoutPrice += own;
+    // The price of the card belongs to its cheapest printing: shown, but never part of a sum.
+    if (price < 0 || printings.priceState[printing] === "card") copiesWithoutPrice += own;
     else {
       cents += price * own;
       if (isUncertain(printings.priceState[printing]!)) uncertain += price * own;

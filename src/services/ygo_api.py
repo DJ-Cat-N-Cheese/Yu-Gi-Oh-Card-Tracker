@@ -1150,6 +1150,50 @@ class YugiohService:
         logger.info(f"Updated variant {variant_id} for card {card_id}")
         return True
 
+    @audited("Change artwork of printings")
+    @_catalog_mutation
+    async def set_artwork(self, card_id: int, variant_ids: Iterable[str], image_id: int, as_new: bool = False,
+                          language: str = "en") -> Dict[str, Any]:
+        """Give several printings of a card this artwork, or add a printing with it beside each of them, in one save.
+        Those that would be the same as another printing stay as they are and are named in ``skipped``."""
+        cards = await self.load_card_database(language)
+        card = catalog_duplicates.single_card(cards, card_id)
+        if card is None:
+            raise KeyError(card_id)
+        wanted = set(variant_ids)
+        chosen = [v for v in card.card_sets if v.variant_id in wanted]
+        taken = {catalog_overlay._variant_key(v) for v in card.card_sets}
+        done: List[Tuple[ApiCardSet, ApiCardSet]] = []
+        skipped = []
+        for printing in chosen:
+            changed = printing.model_copy(update={"image_id": image_id, **({"variant_id": str(uuid.uuid4())} if as_new else {})})
+            key = catalog_overlay._variant_key(changed)
+            if key in taken:
+                if printing.image_id != image_id or as_new:
+                    skipped.append(printing)
+                continue
+            taken.add(key)
+            if not as_new:
+                taken.discard(catalog_overlay._variant_key(printing))
+            done.append((printing, changed))
+
+        def record(doc: Dict[str, Any]) -> None:
+            for old, new in done:
+                if as_new:
+                    catalog_overlay.record_variant_add(doc, card_id, new)
+                else:
+                    catalog_overlay.record_variant_edit(doc, card_id, old, new)
+
+        if done:
+            await self._record_overlay(language, record, summary=f"Changed the artwork of {len(done)} printing(s) of {card.name}")
+            for old, new in done:
+                if as_new:
+                    card.card_sets.append(new)
+                else:
+                    old.image_id = image_id
+            await self.save_card_database(cards, language)
+        return {"changed": len(done), "skipped": skipped}
+
     @audited("Delete card variant")
     @_catalog_mutation
     async def delete_card_variant(self, card_id: int, variant_id: str, language: str = "en") -> bool:
@@ -1523,6 +1567,22 @@ class YugiohService:
                                   for cid in touched}}
         return {**counts, "skipped": skipped, "undo": undo}
 
+    async def delete_reviewed_printing(self, card_id: int, variant_id: str, language: str = "en") -> Optional[Dict[str, Any]]:
+        """Delete a printing. Returns what :meth:`undo_reviewed_update` needs to bring it back; ``None``: not there."""
+        async def entry() -> Any:
+            doc = await self._run_off_loop(self.overlay.language, language)
+            return copy.deepcopy((doc.get("cards") or {}).get(str(card_id)))
+
+        card = catalog_duplicates.single_card(await self.load_card_database(language), card_id)
+        if card is None:
+            return None
+        whole, before = card.model_dump(mode="json", by_alias=True, exclude_unset=True), await entry()
+        if not await self.delete_card_variant(card_id, variant_id, language):
+            return None
+        return {"id": str(uuid.uuid4()), "language": language, "summary": f"removed a printing of {card.name}", "added_cards": [],
+                "cards_before": {str(card_id): whole}, "overlay_before": {str(card_id): before},
+                "overlay_after": {str(card_id): await entry()}}
+
     @audited("Undo reviewed catalog update")
     @_catalog_mutation
     async def undo_reviewed_update(self, undo: Dict[str, Any], language: str = "en") -> Dict[str, Any]:
@@ -1558,6 +1618,8 @@ class YugiohService:
             if card.id in wanted and card.id in restore:
                 card = ApiCard(**restore[card.id])
             kept_cards.append(card)
+        there = {card.id for card in cards}  # a card that lost its last printing is gone
+        kept_cards += [ApiCard(**restore[cid]) for cid in sorted(wanted - added - there) if cid in restore]
         cards[:] = kept_cards
         await self._run_off_loop(lambda: self.overlay.update(
             language, record, summary=f"Undo: {undo.get('summary') or 'reviewed catalog update'}"))
