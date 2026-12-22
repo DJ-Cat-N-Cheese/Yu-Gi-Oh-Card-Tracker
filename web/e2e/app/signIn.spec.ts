@@ -1,6 +1,6 @@
 import { expect, type Page, test } from "@playwright/test";
 
-import { ACCOUNT, openSignedIn } from "./helpers";
+import { ACCOUNT, openSignedIn, signIn } from "./helpers";
 
 const name = "User name";
 const password = "Password";
@@ -185,4 +185,13 @@ test("the old sign-in address never leads to another site", async ({ page }) => 
   await openSignedIn(page, "/login?next=//evil.example/x");
   expect(new URL(page.url()).pathname).toBe("/");
   expect(new URL(page.url()).hostname).toBe("127.0.0.1");
+});
+
+test("a tab whose session another tab has replaced goes on without asking", async ({ page, context }) => {
+  await openSignedIn(page, "/more");
+  await page.route("**/api/v1/preferences", (route) => route.fulfill({ status: 401, json: { detail: "Sign in", code: "unauthorized" } }), { times: 1 });
+  await signIn(await context.newPage()); // the cookie is new; the answer to the old one is on its way
+  await page.reload();
+  await expect(page.getByRole("heading", { name: "More" })).toBeVisible();
+  await expect(page.getByRole("dialog", { name: "Sign in again" })).toHaveCount(0);
 });

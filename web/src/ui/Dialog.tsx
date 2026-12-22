@@ -21,7 +21,7 @@ export interface DialogProps {
  */
 export function Dialog({ open, onClose, ...rest }: DialogProps) {
   const [shown, setShown] = useState(open);
-  const [opener, setOpener] = useState<HTMLElement | null>(null);
+  const [opener, setOpener] = useState<HTMLElement | null>(() => (open ? currentOpener() : null));
   if (open && !shown) {
     // It stays in the page until the closing movement is over.
     setShown(true);
