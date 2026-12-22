@@ -14,11 +14,12 @@ from __future__ import annotations
 import logging
 from typing import Any, Callable, Dict, Iterable, List, Mapping, Optional, Tuple
 
+from src.core.audit import audit
 from src.core.audit_snapshots import entry_rows, row_cost
 from src.core.models import Collection, CollectionCard, CollectionEntry, CollectionVariant
 from src.core.stack_cost import Cost, entry_cost, set_cost
 from src.core.utils import transform_set_code
-from src.services import card_scans
+from src.services import scan_journal
 from src.services.collection_editor import CollectionEditor, remove_entry
 
 logger = logging.getLogger(__name__)
@@ -132,7 +133,8 @@ def save_and_log(persistence: Any, manager: Any, collection: Collection, filenam
     to ``save_collection``. Returns the ids of the entries written: none if the
     save changed no card.
     """
-    with persistence.collection_lock(filename):
+    # One history group for both: the changelog then names the save it belongs to.
+    with persistence.collection_lock(filename), audit.batch():
         saved = persistence.save_collection(collection, filename, **options)
         records = change_records((saved.before or {}).get("entries", {}), saved.after["entries"])
         own = [record for _target, method, args in entries or ()
@@ -217,23 +219,13 @@ class UndoService:
             collection = persistence.load_collection(filename)
             original = collection.working_copy()
             UndoService.apply_inverse(collection, last)
-            with card_scans.undoing(*_when(manager, filename, last)):
+            with scan_journal.undoing(last.get("correlation_id")):
                 persistence.save_collection(collection, filename)
             if manager.undo_last_change(filename, expected_id=last.get('id')) is None:
                 original.adopt_base(collection)
                 persistence.save_collection(original, filename)
                 raise UndoError("The undo could not be recorded, so it was not applied.")
             return last, collection
-
-
-def _when(manager: Any, filename: str, change: Mapping[str, Any]) -> Tuple[float, float]:
-    """The time in which a change was made: after the line before it in the log, up to its own."""
-    previous = 0.0
-    for line in manager.load_raw_history(filename):
-        if line.get('id') == change.get('id'):
-            break
-        previous = line.get('timestamp') or previous
-    return previous, change.get('timestamp') or 0.0
 
 
 def _label(data: Mapping[str, Any]) -> str:

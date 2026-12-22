@@ -172,6 +172,27 @@ def test_the_picture_is_private_and_can_be_downloaded(client, store):  # noqa: F
     scan_id = add(client).json()["scan_id"]
     small = client.get(f"{API}/card-scans/{scan_id}/picture?size=small")
     assert small.headers["content-type"] == "image/webp" and small.headers["cache-control"].startswith("private")
+@pytest.mark.parametrize("change", [{"set_code": "LOB-DE001"}, {"language": "JP"}, {"language": "Klingon"}, {"image_id": 424242}])
+def test_an_impossible_printing_is_refused(client, store, start, change):  # noqa: F811
+    printing = {**PRINTING, **change}
+    answer = add(client, printing=printing)
+    assert (answer.status_code, answer.json()["code"], answer.json()["field"]) == (422, "contradiction", "printing")
+    scan = add(client).json()["scan_id"]
+    answer = client.put(f"{API}/card-scans/{scan}/printing", json={"card_id": 1, "printing": printing})
+    assert answer.json()["code"] == "contradiction"
+
+
+@pytest.mark.parametrize("change", [{"set_code": "LOB-DE001", "language": "DE"}, {"set_code": "LOB-G001", "language": "DE"},
+                                    {"set_code": "LOB-AE001"}, {"image_id": 1001}, {"image_id": None}])
+def test_a_printing_that_can_exist_is_not(client, store, change):  # noqa: F811
+    assert add(client, printing={**PRINTING, **change}).status_code == 201
+
+
+def test_a_printing_the_owner_has_entered_is_never_refused(client, store, start):  # noqa: F811
+    start(entry(1, language="JP"))
+    assert add(client, printing={**PRINTING, "language": "JP"}).status_code == 201
+
+
     full = client.get(f"{API}/card-scans/{scan_id}/picture?download=true")
     assert len(full.content) > len(small.content) and full.headers["content-disposition"].endswith('.webp"')
     assert client.get(f"{API}/card-scans/{'0' * 32}/picture").status_code == 404

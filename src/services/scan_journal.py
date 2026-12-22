@@ -1,0 +1,131 @@
+"""The list of what happened to stacks since the scans looked last (``data/scans/moved_copies.jsonl``).
+
+Saving a collection only adds a line here; :class:`src.services.card_scans.CardScans` works through them when scans
+are used next. A line says which stacks moved and which cannot be told (``src/core/stack_origin.py``), and from which
+revision of the file to which. If a line is missing, the revisions do not join up and the scans notice.
+"""
+
+from __future__ import annotations
+
+import json
+import logging
+import os
+import uuid
+from contextlib import contextmanager
+from contextvars import ContextVar
+from typing import Any, Dict, Iterator, List, Optional
+
+from src.core import stack_origin
+from src.core.actor_context import get_current_actor
+from src.core.audit import audit
+from src.core.collection_change import SavedChange
+from src.core.file_locks import lock_for
+
+logger = logging.getLogger(__name__)
+
+JOURNAL = "moved_copies.jsonl"
+_AT_WORK = "moved_copies.now.jsonl"  # the lines being worked through; new ones go to the other file
+_NEEDED = {"id", "file", "from", "to", "change", "actor", "moved", "unclear", "undoes", "back", "renamed_to"}
+
+_undoing: ContextVar[Optional[str]] = ContextVar("undoing_scans", default=None)
+_unwritten: Dict[str, List[str]] = {}  # lines a journal could not take, for the next try
+
+
+@contextmanager
+def undoing(change: Optional[str]) -> Iterator[None]:
+    """Saves in the block take back the change with this history group (``correlation_id``). Links that this change
+    moved go back, if they are still where it left them. ``None``: not known, then none goes back."""
+    token = _undoing.set(change)
+    try:
+        yield
+    finally:
+        _undoing.reset(token)
+
+
+def collection_changed(collections: str, filename: str, collection: Any, base: Optional[dict], saved: SavedChange) -> None:
+    if not _has_scans(collections):
+        return
+    before, after = (saved.before or {}).get("entries", {}), saved.after["entries"]
+    moved, unclear = stack_origin.moves(collection, base and base["entries"], before, after)
+    if saved.revision == saved.previous_revision and not moved and not unclear:
+        return
+    undoes = _undoing.get()
+    back = [key for key, row in after.items() if key not in before or row["quantity"] > before[key]["quantity"]]
+    _note(collections, filename, saved.previous_revision, saved.revision, saved.correlation_id, moved=moved, unclear=unclear,
+          undoes=undoes, back=back if undoes else [])
+
+
+def collection_deleted(collections: str, filename: str, change: Optional[str]) -> None:
+    if _has_scans(collections):
+        _note(collections, filename, None, None, change)
+
+
+def collection_renamed(collections: str, old_name: str, new_name: str, old_revision: Optional[str],
+                       revision: Optional[str]) -> None:
+    if _has_scans(collections):
+        _note(collections, old_name, old_revision, revision, audit.current_correlation_id(), renamed_to=new_name)
+
+
+def _folder(collections: str) -> str:
+    return os.path.join(os.path.dirname(os.path.abspath(collections)), "scans")
+
+
+def _has_scans(collections: str) -> bool:
+    return os.path.isdir(os.path.join(_folder(collections), "cards"))
+
+
+def _note(collections: str, filename: str, old: Optional[str], new: Optional[str], change: Optional[str], **more: Any) -> None:
+    actor = get_current_actor()
+    event = {"id": uuid.uuid4().hex, "file": filename, "from": old, "to": new, "change": change or uuid.uuid4().hex,
+             "actor": {"kind": actor.kind, "name": actor.name, "key_id": actor.key_id, "source": actor.source},
+             "moved": {}, "unclear": [], "undoes": None, "back": [], "renamed_to": None, **more}
+    journal = os.path.join(_folder(collections), JOURNAL)
+    with lock_for(journal):
+        _unwritten.setdefault(journal, []).append(json.dumps(event, ensure_ascii=False, separators=(",", ":")))
+        _write_waiting(journal)
+
+
+def _write_waiting(journal: str) -> None:
+    waiting = _unwritten.get(journal)
+    if waiting:
+        with open(journal, "ab") as file:
+            # The empty line ends one that a crash cut off.
+            file.write(("\n" + "\n".join(waiting) + "\n").encode())
+        waiting.clear()
+
+
+def is_waiting(folder: str) -> bool:
+    journal = os.path.join(folder, JOURNAL)
+    return bool(_unwritten.get(journal)) or os.path.exists(journal) or os.path.exists(os.path.join(folder, _AT_WORK))
+
+
+def take(folder: str) -> List[Dict[str, Any]]:
+    """The next lines to work through; the same ones again until :func:`done` is called. Never waits longer than a
+    save needs to add its line, nor lets one wait."""
+    journal, at_work = os.path.join(folder, JOURNAL), os.path.join(folder, _AT_WORK)
+    with lock_for(journal):
+        _write_waiting(journal)
+        if not os.path.exists(at_work):
+            try:
+                os.replace(journal, at_work)
+            except FileNotFoundError:
+                return []
+    with open(at_work, "rb") as file:
+        lines = file.read().splitlines()
+    events = []
+    for line in filter(None, lines):
+        try:
+            event = json.loads(line)
+            if not _NEEDED <= event.keys():
+                raise ValueError("incomplete")
+            events.append(event)
+        except (ValueError, AttributeError) as error:  # half a line after a crash; the gap is noticed by the revisions
+            logger.error("Skipped an unreadable line about moved copies: %s", error)
+    return events
+
+
+def done(folder: str) -> None:
+    try:
+        os.remove(os.path.join(folder, _AT_WORK))
+    except FileNotFoundError:
+        pass

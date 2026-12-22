@@ -12,7 +12,7 @@ from PIL import Image
 from src.core.audit import audit
 from src.core.audit_snapshots import entry_rows
 from src.core.models import Collection, CollectionCard, CollectionEntry, CollectionVariant, StorageDefinition
-from src.services import backup_service, card_scans as module
+from src.services import backup_service, card_scans as module, scan_journal
 from src.services.card_scans import CardScans, OtherPrinting, ScanError
 from src.services.collection_editor import CollectionEditor
 from src.services.collection_operations import EntryRef, edit_entry, move_entry
@@ -76,7 +76,7 @@ def move(quantity, source="Box", to="Shelf"):
 
 def key_of(store, scan):
     link = store.get(scan["scan_id"])["link"]
-    return None if link["gone_at"] else link["key"]
+    return None if link is None or link["gone_at"] else link["key"]
 
 
 # --------------------------------------------------------------------------- records
@@ -137,6 +137,7 @@ def test_a_damaged_record_hides_no_other_and_is_not_overwritten(store, env):  # 
     good, bad = store.add(picture(), 1), store.add(picture(), 1)
     path = env.tmp / "scans" / "cards" / bad["scan_id"][:2] / f"{bad['scan_id']}.json"
     path.write_text("{")
+    module._folders.clear()
     assert [record["scan_id"] for record in store.all()] == [good["scan_id"]]
     with pytest.raises(ScanError):
         store.add(picture(), 1, scan_id=bad["scan_id"])
@@ -257,17 +258,20 @@ def test_an_unclear_change_loosens_the_link(store, linked, env):  # noqa: F811
         move(1)(collection)
         move(1, to="Binder")(collection)
     change(env.pm, both)
-    assert key_of(store, scan) is None
+    kept = store.get(scan["scan_id"])
+    assert kept["link"] is None and kept["link_unclear"] and kept["printing"]
+    undo(env.pm)  # now it is clear again
+    assert "Box" in key_of(store, scan) and not store.get(scan["scan_id"])["link_unclear"]
 
 
-def test_two_equal_stacks_that_swap_keep_their_scans(store, linked, env):  # noqa: F811
+def test_two_equal_stacks_that_swap_take_their_scans_along(store, linked, env):  # noqa: F811
     scan, box = linked(entry(1), entry(1, "Shelf"))
 
     def swap(collection):
         one, two = collection.cards[0].variants[0].entries
         one.storage_location, two.storage_location = two.storage_location, one.storage_location
     change(env.pm, swap)
-    assert key_of(store, scan) == box
+    assert "Shelf" in key_of(store, scan) and rows(env.pm)[1] == box
 
 
 def test_selling_one_stack_while_another_moves_is_not_guessed(store, linked, env):  # noqa: F811
@@ -297,10 +301,10 @@ def test_a_fault_of_the_scans_never_stops_a_save_and_is_caught_up_later(store, l
     real, broken = open, [True]
 
     def failing(path, *args, **kwargs):
-        if broken[0] and str(path).endswith(module.JOURNAL):
+        if broken[0] and str(path).endswith(scan_journal.JOURNAL):
             raise OSError("disk")
         return real(path, *args, **kwargs)
-    monkeypatch.setattr(module, "open", failing, raising=False)
+    monkeypatch.setattr(scan_journal, "open", failing, raising=False)
     change(env.pm, move(1))
     assert store.all()[0]["link"]["key"] == box
     broken[0] = False
@@ -311,14 +315,14 @@ def test_a_save_does_not_touch_the_records(store, linked, env, monkeypatch):  # 
     linked(entry(1))
     monkeypatch.setattr(CardScans, "_load", lambda self: pytest.fail("a save must not wait for the scans"))
     change(env.pm, move(1))
-    assert (env.tmp / "scans" / module.JOURNAL).exists()
+    assert (env.tmp / "scans" / scan_journal.JOURNAL).exists()
 
 
 def test_a_crash_while_catching_up_does_nothing_twice(store, linked, env, monkeypatch):  # noqa: F811
     scan, box = linked(entry(1))
     change(env.pm, move(1))
     change(env.pm, move(1, "Shelf", "Box"))
-    journal = env.tmp / "scans" / module.JOURNAL
+    journal = env.tmp / "scans" / scan_journal.JOURNAL
     content = journal.read_bytes()
     assert key_of(store, scan) == box and not journal.exists()
     lines = len(history("card_scan", scan["scan_id"]))
@@ -374,6 +378,11 @@ def age(env, scan, days):  # noqa: F811
     return path
 
 
+def later(store, hours):
+    """The app has been running for so many more hours."""
+    module._last_purge[store.records] = module.time.monotonic() - hours * 3600
+
+
 def test_deleted_scans_wait_30_days_and_are_then_removed(store, env):  # noqa: F811
     scan, other = store.add(picture(), 1), store.add(picture(), 1)
     store.delete(scan["scan_id"])
@@ -385,6 +394,8 @@ def test_deleted_scans_wait_30_days_and_are_then_removed(store, env):  # noqa: F
     path = age(env, scan, 31)
     with pytest.raises(ScanError):
         store.bring_back(scan["scan_id"])
+    assert store.all(deleted=True) == [] and path.exists()
+    later(store, 25)
     assert store.all(deleted=True) == [] and list(path.parent.glob(f"{scan['scan_id']}*")) == []
     assert store.picture(other["scan_id"])
     assert history("card_scan", scan["scan_id"])[0]["action"] == "remove"

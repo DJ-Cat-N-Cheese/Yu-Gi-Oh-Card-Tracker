@@ -17,12 +17,12 @@ from pydantic import BaseModel, ConfigDict, Field, ValidationError
 from src.api import common, uploads
 from src.api.common import ADMIN, _io_bound, make_router, not_found
 from src.api.errors import ApiError
-from src.api.models_pictures import (ArtworkAdded, CardPictures, CardScan, CardScanList, ExactPrinting, PictureOverview,
-                                     ScanLink, ScanLinkRequest, ScanPrinting, ScanPrintingRequest, ScanUndoRequest)
+from src.api.models_pictures import (ArtworkAdded, CardPictures, CardScan, CardScanList, CardScansUndone, ExactPrinting,
+                                     PictureOverview, ScanLink, ScanLinkRequest, ScanPrinting, ScanPrintingRequest, ScanUndoRequest)
 from src.core.models import ApiCard
 from src.core.utils import normalize_set_code
 from src.services import card_pictures
-from src.services.card_scans import MAX_PICTURE_BYTES, CardScans, OtherPrinting, ScanError
+from src.services.card_scans import MAX_PICTURE_BYTES, CardScans, OtherPrinting, ScanError, UnknownScan
 from src.services.catalog_duplicates import DuplicatePasscodeError
 from src.services.image_sync import MAX_IMAGE_BYTES
 from src.services.remote_picture import TIMEOUT_SECONDS, PictureNotFetched, fetch_picture
@@ -38,7 +38,7 @@ async def _scans(method: Any, *args: Any, **kwargs: Any) -> Any:
     """Run a method of the store; what it refuses as answers."""
     try:
         return await _io_bound(lambda: method(CardScans(common.persistence_manager()), *args, **kwargs))
-    except KeyError:
+    except UnknownScan:
         raise not_found("This scan does not exist") from None
     except OtherPrinting as error:
         raise ApiError(409, str(error), "other_printing") from error
@@ -101,10 +101,11 @@ async def list_card_scans(
     card_id: Optional[int] = None, state: Optional[Literal["assigned", "open"]] = None,
     set_code: Optional[str] = None, rarity: Optional[str] = None, language: Optional[str] = None,
     first_edition: Optional[bool] = None, image_id: Optional[int] = None,
-    file: Optional[str] = None, key: Optional[str] = None, deleted: bool = False,
+    file: Optional[str] = None, key: Optional[str] = None, unclear: Optional[bool] = None, deleted: bool = False,
     limit: int = Query(50, ge=1, le=500), offset: int = Query(0, ge=0),
 ) -> Any:
-    """Own scans, newest first. ``state=open``: those whose printing somebody has to say."""
+    """Own scans, newest first. ``state=open``: those whose printing somebody has to say. ``unclear=true``: those
+    that lost their copy, because nobody can say any more which one it is."""
     printing = {name: value for name, value in (("set_code", set_code), ("rarity", rarity), ("language", language),
                                                 ("first_edition", first_edition), ("image_id", image_id))
                 if value is not None}
@@ -113,6 +114,7 @@ async def list_card_scans(
         return (card_id in (None, scan["card_id"]) and state in (None, scan["state"])
                 and (not printing or bool(scan["printing"]) and all(
                     str(scan["printing"][name]).casefold() == str(value).casefold() for name, value in printing.items()))
+                and unclear in (None, scan["link_unclear"])
                 and all(value is None or bool(scan["link"]) and scan["link"][name] == value
                         for name, value in (("file", file), ("key", key))))
 
@@ -193,7 +195,7 @@ async def add_card_scan(request: Request) -> Any:
     return await _scans(
         CardScans.add, picture, new.card_id, printing=new.printing and new.printing.model_dump(),
         link=new.link and new.link.model_dump(), captured_at=new.captured_at, quality=new.quality,
-        quality_reason=new.quality_reason, scan_id=new.scan_id)
+        quality_reason=new.quality_reason, scan_id=new.scan_id, strict=True)
 
 
 def _same_line(set_code: str, rarity: str, other_code: str, other_rarity: str) -> bool:
@@ -225,6 +227,9 @@ async def _check_printing(card_id: int, printing: ScanPrinting) -> None:
         raise ApiError(422, "Say the language and the edition too.", "printing_incomplete", field="printing")
 
 
+    doubt = await _scans(CardScans.doubt, card_id, printing.model_dump(), card)
+    if doubt:
+        raise ApiError(422, doubt, "contradiction", field="printing")
 @router.put("/card-scans/{scan_id}/printing", response_model=CardScan)
 async def set_scan_printing(request: ScanPrintingRequest, scan_id: str = SCAN_ID) -> Any:
     """Say which exact printing a scan shows, or that it is not known. The scanner does not change it again."""
@@ -254,13 +259,15 @@ async def bring_back_card_scan(scan_id: str = SCAN_ID) -> Any:
     return await _scans(CardScans.bring_back, scan_id)
 
 
-@router.post("/card-scans/undo", response_model=CardScanList)
+@router.post("/card-scans/undo", response_model=CardScansUndone)
 async def undo_scan_changes(request: ScanUndoRequest) -> Any:
-    """Take back everything one operation changed on scans, for example a run that matched old ones."""
+    """Take back what one operation changed on scans, for example a run that matched old ones. A scan that somebody
+    changed again since stays as it is and is named in `left`; that its copy moved does not count."""
     undone = await _scans(CardScans.undo, request.correlation_id)
     if not undone:
         raise not_found("Nothing to undo")
-    return {"items": undone, "total": len(undone)}
+    return {"items": undone, "total": len(undone),
+            "left": [{"scan_id": scan_id, "reason": reason} for scan_id, reason in undone.left]}
 
 
 # --------------------------------------------------------------------------- a new artwork

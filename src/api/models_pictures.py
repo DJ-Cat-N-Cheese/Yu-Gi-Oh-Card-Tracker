@@ -86,6 +86,8 @@ class CardScan(BaseModel):
     sha256: str = Field(..., description="Equal for doubles")
     captured_at: Optional[str] = None
     date_from: Optional[Literal["scan", "file"]] = Field(None, description="file: only the date of the file is known")
+    link_unclear: bool = Field(False, description="true: it was linked, but nobody can say any more to which copy it "
+                                                  "belongs. Offer to choose one")
     quality: Optional[Literal["ok", "poor"]] = Field(None, description="null: not judged")
     quality_reason: Optional[Literal["blurry", "cut_off", "too_bright"]] = None
     decided_by: Literal["scanner", "person"]
@@ -115,6 +117,15 @@ class ScanPrintingRequest(BaseModel):
     """`printing: null`: not known."""
 
     model_config = ConfigDict(extra="forbid")
+
+class ScanLeft(BaseModel):
+    scan_id: str
+    reason: str
+
+
+class CardScansUndone(CardScanList):
+    left: List[ScanLeft] = Field(..., description="Scans of the same operation that were changed again since, and stay")
+
 
     card_id: int = Field(..., ge=1)
     printing: Optional[ScanPrinting] = Field(...)
