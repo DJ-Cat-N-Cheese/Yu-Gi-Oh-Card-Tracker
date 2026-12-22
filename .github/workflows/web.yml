@@ -51,9 +51,15 @@ jobs:
       - name: Types, build and size limits
         run: npm run build
 
-      # Once the built app is committed for the platform builds, it has to be the one of these sources.
+      # To compare with a build on another computer: src/web/dist has to be the same everywhere.
+      - name: Checksums of the build
+        run: cd ../src/web/dist && find . -type f | LC_ALL=C sort | xargs sha256sum
+
+      # Once the built app is committed for the platform builds, it has to be the one of these sources: no file changed, missing or new.
       - name: The committed build is current
-        run: git diff --exit-code --stat -- ../src/web/dist
+        run: |
+          git status --short -- ../src/web/dist
+          test -z "$(git status --porcelain -- ../src/web/dist)"
 
   # Each part has a computer and a server of its own.
   browser-part:
