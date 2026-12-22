@@ -12245,6 +12245,37 @@ export interface components {
             /** Created At */
             created_at: string;
         };
+        /** PurchaseDeleted */
+        PurchaseDeleted: {
+            /** Operation Id */
+            operation_id: string | null;
+            /**
+             * Replayed
+             * @default false
+             */
+            replayed: boolean;
+            /**
+             * Warnings
+             * @default []
+             */
+            warnings: string[];
+            /**
+             * Deleted
+             * @description Id of the order
+             */
+            deleted: string;
+            /**
+             * Cards Removed
+             * @description Copies per collection file
+             */
+            cards_removed: {
+                [key: string]: number;
+            };
+            /** Kept Cards */
+            kept_cards: boolean;
+            /** Price Points Removed */
+            price_points_removed: number;
+        };
         /** PurchaseItem */
         PurchaseItem: {
             /**
@@ -25527,9 +25558,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": {
-                        [key: string]: unknown;
-                    };
+                    "application/json": components["schemas"]["PurchaseDeleted"];
                 };
             };
             /** @description The request was refused */

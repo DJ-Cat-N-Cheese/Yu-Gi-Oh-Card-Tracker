@@ -14,6 +14,7 @@ from pydantic import BaseModel, Field
 from src.api import common
 from src.api.common import make_router
 from src.api.ledger_common import REFUSALS, IdempotencyKey, change_fields, refusal
+from src.api.ledger_views import ChangeOut
 from src.api.routes_undo import guarded
 from src.core.audit import audit
 from src.services.async_utils import io_bound
@@ -179,7 +180,14 @@ def _delete(order_id: str, remove_cards: bool, release_sales: bool, key: Optiona
         raise _not_found(order_id) from None
 
 
-@router.delete("/purchases/{order_id}")
+class PurchaseDeleted(ChangeOut):
+    deleted: str = Field(description="Id of the order")
+    cards_removed: Dict[str, int] = Field(description="Copies per collection file")
+    kept_cards: bool
+    price_points_removed: int
+
+
+@router.delete("/purchases/{order_id}", response_model=PurchaseDeleted)
 async def delete_purchase(order_id: str, remove_cards: bool = Query(..., description="Also remove the order's cards from their collections"),
                           release_sales: bool = Query(False, description="Also if copies were sold or lost: those sales stay, their cost becomes "
                                                                          "unknown, and losses reported for this order go. Default: 409"),

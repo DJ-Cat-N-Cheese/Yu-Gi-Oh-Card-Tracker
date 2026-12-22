@@ -16765,9 +16765,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "type": "object",
-                  "additionalProperties": true,
-                  "title": "Response Delete Purchase Api V1 Purchases  Order Id  Delete"
+                  "$ref": "#/components/schemas/PurchaseDeleted"
                 }
               }
             }
@@ -44482,6 +44480,64 @@
           "created_at"
         ],
         "title": "PullOut"
+      },
+      "PurchaseDeleted": {
+        "properties": {
+          "operation_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Operation Id"
+          },
+          "replayed": {
+            "type": "boolean",
+            "title": "Replayed",
+            "default": false
+          },
+          "warnings": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Warnings",
+            "default": []
+          },
+          "deleted": {
+            "type": "string",
+            "title": "Deleted",
+            "description": "Id of the order"
+          },
+          "cards_removed": {
+            "additionalProperties": {
+              "type": "integer"
+            },
+            "type": "object",
+            "title": "Cards Removed",
+            "description": "Copies per collection file"
+          },
+          "kept_cards": {
+            "type": "boolean",
+            "title": "Kept Cards"
+          },
+          "price_points_removed": {
+            "type": "integer",
+            "title": "Price Points Removed"
+          }
+        },
+        "type": "object",
+        "required": [
+          "operation_id",
+          "deleted",
+          "cards_removed",
+          "kept_cards",
+          "price_points_removed"
+        ],
+        "title": "PurchaseDeleted"
       },
       "PurchaseItem": {
         "properties": {
