@@ -13,8 +13,23 @@ test("a window takes the focus, keeps it, and gives it back", async ({ page }) =
   await page.keyboard.press("Enter");
   const dialog = page.getByRole("dialog", { name: "Move 3 cards" });
   await expect(dialog.getByLabel("Storage")).toBeFocused();
-  for (let step = 0; step < 9; step += 1) await page.keyboard.press("Tab");
-  expect(await dialog.evaluate((element) => element.contains(document.activeElement))).toBe(true);
+  // Every place the focus was at, not only the last one. The keys come as fast as the browser takes them.
+  await page.evaluate(() => {
+    document.addEventListener("focusin", ({ target }) => {
+      const inside = (target as Element).closest("[role=dialog], [data-base-ui-focus-guard]");
+      if (!inside) document.body.dataset.left = (target as Element).outerHTML;
+    });
+  });
+  const inside = () => dialog.evaluate((element) => element.contains(document.activeElement));
+  for (const key of ["Tab", "Shift+Tab"]) {
+    for (let step = 0; step < 15; step += 1) {
+      await page.keyboard.press(key);
+      expect(await inside(), `${key}, ${step + 1}`).toBe(true);
+    }
+    for (let step = 0; step < 15; step += 1) await page.keyboard.press(key);
+    expect(await inside()).toBe(true);
+  }
+  await expect(page.locator("body")).not.toHaveAttribute("data-left");
   await expectAccessible(page);
   await page.keyboard.press("Escape");
   await expect(dialog).toBeHidden();

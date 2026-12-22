@@ -3,6 +3,7 @@ import { Drawer } from "@base-ui/react/drawer";
 import { type ReactNode, type RefObject, useRef, useState } from "react";
 
 import { Icon } from "../Icon";
+import { useKeepFocus } from "./keepFocus";
 import { focusAfter } from "./opener";
 
 export interface WindowProps {
@@ -27,6 +28,7 @@ const FIELD = "input:not([type=hidden], [type=file], :disabled), select:not(:dis
 export function Window(props: WindowProps) {
   const [sheet] = useState(() => window.matchMedia(PHONE).matches);
   const popup = useRef<HTMLDivElement>(null);
+  useKeepFocus(popup);
   const Parts = sheet ? Drawer : Dialog;
   const { open, onClose, onClosed, wide, opener } = props;
 
