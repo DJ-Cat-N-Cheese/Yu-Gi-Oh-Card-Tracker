@@ -102,6 +102,8 @@ test("several are moved to a new storage and removed, each with one Undo and wit
   await move.getByRole("button", { name: "Create and move here" }).click();
   await expect(page.getByText("Moved 3 copies to Trade box").first()).toBeVisible();
   await expect(bar).toContainText("Tap cards to select them");
+  const [message, below] = [await page.locator(".toast").first().boundingBox(), await bar.boundingBox()];
+  expect(message!.y + message!.height).toBeLessThanOrEqual(below!.y); // the message does not cover the bar
   await choose(page, "What is shown", "List");
   await expect(lines(page).filter({ hasText: "Trade box" })).toHaveCount(2);
   await page.getByRole("button", { name: "Undo", exact: true }).click();

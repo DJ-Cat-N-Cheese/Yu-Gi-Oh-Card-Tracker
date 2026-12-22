@@ -45,7 +45,7 @@ export function CopyRow({ library, stack, file, gone, onUse, scans, onOpen, onEd
     <>
       <Row
         title={<>{code} <RarityStamp rarity={rarities[printings.rarity[printing]!]!} /></>}
-        detail={<span className="card-copy-lines"><CopyMarks traits={traits} scans={scans} /><StoragePlace traits={traits} />{printing >= printings.listed && <span>{NOT_LISTED}</span>}</span>}
+        detail={<span className="card-copy-lines"><CopyMarks traits={traits} scans={scans} /><StoragePlace traits={traits} link />{printing >= printings.listed && <span>{NOT_LISTED}</span>}</span>}
         tip={words}
         before={<Thumb picture={image === undefined ? undefined : cardPicture(image)} />}
         onOpen={onOpen}

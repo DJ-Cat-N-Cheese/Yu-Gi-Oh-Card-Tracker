@@ -14,10 +14,10 @@ import { say } from "../../ui/say";
 import { fieldsReady, useField } from "../../ui/useField";
 import { fullCardQuery, printingWords, type Schemas, variantOf } from "./queries";
 
-/** An own price for a printing that no source knows, or knows wrong. */
 /** Until the shared field no longer reads "12€50" as 1,250 euro, only amounts that can mean one thing. */
 const PLAIN = /^\s*€?\s*\d+([.,]\d{1,2})?\s*€?\s*$/;
 
+/** An own price for a printing that no source knows, or knows wrong. */
 export function EnterPriceDialog({ open, onClose, ...rest }: { open: boolean; onClose: () => void; library: Library; card: number; printing: number }) {
   return <Dialog open={open} onClose={onClose} title="Enter a price"><PriceForm {...rest} onClose={onClose} /></Dialog>;
 }
