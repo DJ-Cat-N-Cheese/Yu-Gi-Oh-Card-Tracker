@@ -4,10 +4,13 @@ import type { Change } from "../data/change";
 import { Button } from "./Button";
 import { lostFocus } from "./lostFocus";
 import { Note } from "./Note";
+import { useInSight } from "./useInSight";
 
 /** Says that a change failed, whether it may have been saved all the same, and offers to try again. Stands at the form. */
 export function NotSavedNote({ change }: { change: Change }) {
   const note = useRef<HTMLDivElement>(null);
+  // On a page the note stands beside what was pressed. In a window the end of the form may be out of sight.
+  useInSight(note, change.problem, { only: ".dialog" });
   const isLocked = change.problem?.saved === "unknown";
   useEffect(() => {
     if (!isLocked) return;
