@@ -61,7 +61,7 @@ export function useQuantity(file: string, entry: Schemas["EntryRefModel"], name:
 
   const change = useCollectionChange<Schemas["EntryEditRequest"]>({
     send: (body, once) =>
-      takeChange(take(api.PATCH("/api/v1/collections/{filename}/entries", { params: { path: { filename: file }, query: { response: "summary" } }, body, headers: once }))),
+      takeChange(take(api.PATCH("/api/v1/collections/{filename}/entries", { params: { path: { filename: file }, query: { response: "summary" } }, body, headers: once, keepalive: true }))),
     onSaved: (saved, { changes }) => {
       remember(saved?.undo_id);
       if (changes.quantity === 0) sayDone(client, `${name} removed`, saved, { kind: "removed", count: 1, all: (count) => `${count} removed` });
@@ -101,10 +101,15 @@ export function useQuantity(file: string, entry: Schemas["EntryRefModel"], name:
   }, [wanted, change.busy, unknown]);
   useEffect(() => {
     left.current = false;
-    return () => {
-      left.current = true;
+    const saveLast = () => {
       const last = latest.current;
       if (last && last !== sent.current) saveNow(last);
+    };
+    window.addEventListener("pagehide", saveLast); // the tab is closed: the browser still sends it (`keepalive`)
+    return () => {
+      window.removeEventListener("pagehide", saveLast);
+      left.current = true;
+      saveLast();
     };
   }, []);
 

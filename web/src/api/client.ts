@@ -29,6 +29,8 @@ interface Call {
   body?: unknown;
   headers?: HeadersInit;
   signal?: AbortSignal | null;
+  /** The browser sends it also when the page is closed. Only for small bodies. */
+  keepalive?: boolean;
 }
 
 /** `/decks/{name}` with its values. Exported for its test. */
@@ -41,14 +43,14 @@ export function addressOf(template: string, { path = {}, query = {} }: { path?: 
   return search.size > 0 ? `${address}?${search}` : address;
 }
 
-const send = (method: string) => async (template: string, { params, body, headers, signal = null }: Call = {}): Promise<Answer<unknown>> => {
+const send = (method: string) => async (template: string, { params, body, headers, signal = null, keepalive = false }: Call = {}): Promise<Answer<unknown>> => {
   const all = new Headers({ ...CLIENT_HEADERS, ...(params?.header as Record<string, string> | undefined) });
   new Headers(headers).forEach((value, name) => all.set(name, value));
   const isForm = body instanceof FormData; // the browser says itself what it is
   if (body !== undefined && !isForm) all.set("Content-Type", "application/json");
   const response = await trackedFetch(
     new Request(new URL(addressOf(template, params), location.origin), {
-      method, headers: all, signal, body: body === undefined ? null : isForm ? body : JSON.stringify(body),
+      method, headers: all, signal, keepalive, body: body === undefined ? null : isForm ? body : JSON.stringify(body),
     }),
   );
   const text = await response.text();

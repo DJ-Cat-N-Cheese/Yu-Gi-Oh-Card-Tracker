@@ -27,6 +27,18 @@ test("a lost answer and a failing server leave it open", () => {
   }
 });
 
+const full = (headers: Record<string, string>) => new ApiError(507, { code: "not_saved", detail: "There is no space left on the disk" }, new Headers(headers));
+
+test("a full disk or a busy server: not saved, but nothing is known about an earlier try", () => {
+  const result = full({ "Idempotency-Replayed": "false" });
+  const own = full({ "X-OpenYuGi-Nothing-Saved": "true" });
+  for (const error of [result, own]) expect(failOnce(error).problem).toMatchObject({ saved: "no", text: "Not saved. There is no space left on the disk" });
+  expect(failOnce(full({})).problem.saved).toBe("unknown");
+  const { tries } = failOnce(new ConnectionError());
+  expect(tries.failed(tries.attempt("A", undefined), own).saved).toBe("unknown");
+  expect(tries.failed(tries.attempt("A", undefined), result).saved).toBe("no"); // the server has looked for the key
+});
+
 test("a refusal on the way says nothing about the earlier try", () => {
   const { tries, key } = failOnce(new ConnectionError());
   for (const status of [401, 403, 408, 413, 429]) {

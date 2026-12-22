@@ -140,8 +140,8 @@ correlation_id}`. `complete: false` means that too much changed to list it; load
 every change). If the connection breaks before the answer, send the same request with the same key: it is made once, and
 you get the first answer with the header `Idempotency-Replayed: true`. Keys count per user or API key, for 24 hours, also
 after a restart. Every answer with this header, `true` or `false`, is the result for the key; one without it (401, 413,
-429 ...) was refused before and says nothing about an earlier try, so keep the key. `If-Match` may be a newer one. A refused change (4xx, 502, 503) frees its
-key. The whole body counts, whatever its size, but not the boundary of a form. Special answers:
+429 ...) was refused before and says nothing about an earlier try, so keep the key. `If-Match` may be a newer one. A refused change (4xx, 502, 503, 507) frees its
+key. A 5xx with `X-OpenYuGi-Nothing-Saved: true` changed nothing itself, but says nothing about an earlier try. 507 `not_saved`: the disk is full. The whole body counts, whatever its size, but not the boundary of a form. Special answers:
 
 | Status, `code` | Meaning |
 | --- | --- |

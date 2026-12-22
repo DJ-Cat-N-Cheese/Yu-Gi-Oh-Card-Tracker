@@ -11,7 +11,9 @@ const PLACES = [
 
 test("every place opens at its address, without errors or requests to other sites", async ({ page, baseURL }) => {
   const problems: string[] = [];
-  page.on("console", (message) => message.type() === "error" && problems.push(message.text()));
+  // WebKit says this of a request that the next page cut off. Requests to other sites are seen below.
+  const cutOff = /^Fetch API cannot load .* due to access control checks/;
+  page.on("console", (message) => message.type() === "error" && !cutOff.test(message.text()) && problems.push(message.text()));
   page.on("pageerror", (error) => problems.push(String(error)));
   page.on("request", (request) => !/^(data|blob):/.test(request.url()) && !request.url().startsWith(baseURL ?? "?") && problems.push(request.url()));
   await openSignedIn(page, "/");
@@ -116,4 +118,24 @@ test("access: sign-in, a page, More", async ({ page }) => {
     await expectAccessible(page);
     await expectNoSidewaysScroll(page);
   }
+});
+
+test("on a phone the title stands once, in the bar, and a page below the menu has a way back", async ({ page }) => {
+  test.skip(!isPhone(page), "Only there the bar has the title");
+  await openSignedIn(page, "/decks");
+  const title = page.locator(".top-title");
+  await expect(title).toHaveText("Decks");
+  const heading = page.getByRole("heading", { level: 1 });
+  await expect.poll(async () => (await heading.boundingBox())?.width).toBeLessThan(2);
+  await expect(page.locator(".subtabs, .chooser").filter({ visible: true })).toHaveCount(2);
+
+  await page.goto("/decks/Demo");
+  await expect(page.locator(".subtabs, .chooser").filter({ visible: true })).toHaveCount(0);
+  await expect(title).toHaveText(await heading.innerText());
+  await page.getByRole("button", { name: "Back" }).click(); // nothing before it: to its list
+  await expect(page).toHaveURL(/\/decks$/);
+  await expect(heading).toBeFocused();
+
+  await page.goto("/cards/1001"); // the picture comes first, so its name stands below it too
+  await expect.poll(async () => (await heading.boundingBox())?.width).toBeGreaterThan(50);
 });

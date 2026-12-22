@@ -1,5 +1,6 @@
 """A change sent twice with the same key is made once."""
 
+import errno
 import json
 import stat
 import threading
@@ -9,6 +10,7 @@ import pytest
 from fastapi import APIRouter, HTTPException, Request, Response
 from pydantic import BaseModel
 
+from src.core import work_done
 from src.core.audit import AuditLog
 from src.services.backup_service import is_excluded
 from src.web import idempotency
@@ -46,6 +48,14 @@ def made(server):
     def broken():
         made.append("half")
         raise RuntimeError("in the middle")
+
+    @router.post("/api/v1/test/full")
+    @router.post("/api/v1/undo/test-full")
+    def full(half: bool = False):
+        made.append("full")
+        if half:
+            work_done.note_saved()
+        raise OSError(errno.ENOSPC, "No space left on device")
 
     @router.post("/api/v1/test/large")
     def large():
@@ -329,3 +339,26 @@ def test_their_answers_say_that_they_are_the_result_for_the_key(server):
     refused = client.post("/api/v1/undo", json={"operation_id": "unknown"}, headers=KEY)
     assert refused.status_code == 404 and refused.headers[idempotency.REPLAYED_HEADER] == "false"
     assert not idempotency.idempotency_store.folder.exists()
+
+
+def test_a_full_disk_says_that_nothing_was_saved(server, made, monkeypatch):
+    client = server.browser()
+    for _ in range(2):  # the key is free again
+        answer = client.post("/api/v1/test/full", headers=KEY)
+        assert (answer.status_code, answer.json()["code"], answer.json()["detail"]) == (507, "not_saved", "There is no space left on the disk")
+        assert answer.headers["Idempotency-Replayed"] == "false"
+    assert made == ["full", "full"]
+    assert client.post("/api/v1/test/full?half=true", headers=KEY).json()["code"] == "outcome_unknown"
+
+    # A route with a record of its own: only about this request, and only if it is true.
+    own = client.post("/api/v1/undo/test-full", headers=KEY)
+    assert own.status_code == 507 and own.headers["X-OpenYuGi-Nothing-Saved"] == "true" and "Idempotency-Replayed" not in own.headers
+    assert "X-OpenYuGi-Nothing-Saved" not in client.post("/api/v1/undo/test-full?half=true", headers=KEY).headers
+
+    # Not even the note that a change begins can be written: then it does not begin.
+    def no_space(*_args):
+        raise OSError(errno.ENOSPC, "No space left on device")
+    monkeypatch.setattr(idempotency.idempotency_store, "write", no_space)
+    made.clear()
+    answer = client.post(ADD, json={"name": "A"}, headers={**KEY, "Idempotency-Key": "key-00002"})
+    assert (answer.status_code, answer.json()["code"], answer.headers["Idempotency-Replayed"], made) == (507, "not_saved", "false", [])

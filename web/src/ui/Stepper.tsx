@@ -31,7 +31,14 @@ export function Stepper({ label, value, min = 0, max = 9999, disabled = false, o
   const leave = useEffectEvent(() => {
     if (!disabled) commit();
   });
-  useLayoutEffect(() => () => leave(), []);
+  useLayoutEffect(() => {
+    const onLeave = () => leave();
+    window.addEventListener("pagehide", onLeave); // the app is closed; `useQuantity` listens after this
+    return () => {
+      window.removeEventListener("pagehide", onLeave);
+      leave();
+    };
+  }, []);
   return (
     <span className="stepper" role="group" aria-label={label}>
       <IconButton icon="minus" label="One less" disabled={disabled || value <= min} onClick={() => set(value - 1)} />
