@@ -256,6 +256,62 @@ test("a sale names its copy, takes it out of the collection, and Undo brings bot
   expect((await entriesOf(page, buyer)).total).toBe(0);
 });
 
+/** The only copy, in a new sale that is ready to be saved, and what sells it on another device. */
+async function onlyCopy(page: Page) {
+  const [seller, buyer] = [ownName("Seller"), ownName("Buyer")];
+  const file = await withCopies(page, 1);
+  const bought = await record(page, { type: "buy", date: "2026-02-12", counterparty: seller, lines: [line(2, 1, "26.00")] });
+  const lot = `${bought}:${(await entryOf(page, bought)).line_list[0]!.id}`;
+  await open(page, buyer);
+  await button(page, "Add entry").click();
+  const window = dialog(page, "Add entry");
+  await kind(window, "Sold");
+  await chooseCard(window, page, "Silent Dragon 2", "DS12-EN002, Super Rare");
+  await window.getByLabel("Received", { exact: true }).fill("44");
+  await window.getByLabel("Buyer", { exact: true }).fill(buyer);
+  await window.getByRole("radio", { name: new RegExp(`from ${seller}`) }).check(); // other tests bought this card too
+  await expect(window.getByRole("checkbox", { name: /^Take the card out of Sale/ })).toBeChecked();
+  /** `lot` null: nobody says which purchase, so that one stays. */
+  const sellElsewhere = (from: string | null = lot) => record(page, {
+    type: "sell", counterparty: buyer, lines: [line(2, 1, "44.00", from === null ? { unknown_quantity: 1 } : { sources: [{ lot: from, quantity: 1 }] })],
+    apply_to: { collection: file, entries: [{ line: 0, quantity: 1, condition: "Near Mint", language: "EN", first_edition: false, storage: "Blue Binder", position: null }] },
+  } as Parameters<typeof record>[1]);
+  return { file, buyer, window, sellElsewhere };
+}
+
+test("the only copy is sold on another device: the open sale asks before it is saved, and keeps what was typed", async ({ page }) => {
+  const { file, buyer, window, sellElsewhere } = await onlyCopy(page);
+  await sellElsewhere();
+  expect(await copiesIn(page, file)).toBe(0);
+  const question = window.getByRole("alert").filter({ hasText: "This copy was sold or changed on another device." });
+  await expect(question).toBeVisible();
+  await expect(window).toContainText("None of it is in Sale");
+  await button(window, "Save sale").click();
+  await expect(question).toBeFocused();
+  await expectAccessible(page, "[role=dialog]");
+  await expectNoSidewaysScroll(page);
+  expect((await entriesOf(page, buyer)).total).toBe(1);
+  await expect(window.getByLabel("Received", { exact: true })).toHaveValue("44.00");
+  await expect(window.getByLabel("Buyer", { exact: true })).toHaveValue(buyer);
+  await button(question, "Go on with this").click();
+  await expect(question).toBeHidden();
+  await button(window, "Save sale").click();
+  await expect(window).toBeHidden();
+  expect((await entriesOf(page, buyer)).total).toBe(2);
+});
+
+test("a line of a sale that was closed asks too when it is opened again", async ({ page }) => {
+  const { buyer, window, sellElsewhere } = await onlyCopy(page);
+  await button(window, "Add another item").click();
+  await sellElsewhere(null); // only the card is gone
+  await button(window, "Remove").click(); // the second one, still empty
+  await button(window, "Change Silent Dragon 2").click();
+  await expect(window.getByRole("alert").filter({ hasText: "This copy was sold or changed on another device." })).toBeVisible();
+  await button(window, "Save sale").click();
+  await expect(window).toBeVisible();
+  expect((await entriesOf(page, buyer)).total).toBe(1);
+});
+
 test("copies in two places: the one that is chosen leaves the collection", async ({ page }) => {
   const file = await withCopies(page, 2);
   await send(page, "POST", `/collections/${encodeURIComponent(file)}/batch`, { operations: [{ op: "add", card_id: 1002, variant_id: "v2-0", set_code: "DS12-EN002", rarity: "Super Rare", quantity: 1 }] });
@@ -589,7 +645,7 @@ test("older links and the card page lead to the order", async ({ page }) => {
   const paid = page.getByRole("region", { name: "What you paid" });
   await expect(paid).toContainText("€4.00");
   await expect(paid).toContainText("€2.00 each");
-  await paid.getByRole("link").first().click();
+  await paid.locator(`a[href$="${id}"]`).click(); // other browsers bought this card too, on the same server
   await expect(page.locator("h1")).toHaveText(shop);
   await page.goto("/money/purchases/nothing-here");
   await expect(page.getByRole("heading", { name: "This entry does not exist any more" })).toBeVisible();

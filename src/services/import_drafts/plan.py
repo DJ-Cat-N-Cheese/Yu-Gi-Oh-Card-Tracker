@@ -10,7 +10,7 @@ import hashlib
 import json
 import re
 from collections import Counter, defaultdict
-from dataclasses import asdict, dataclass, field
+from dataclasses import dataclass, field
 from typing import Any, Dict, Iterable, List, Literal, Optional, Tuple
 
 from src.core.models import Collection, CollectionEntry, StorageDefinition
@@ -567,7 +567,7 @@ def make_plan(draft: Draft, state: State) -> Plan:
     digest = hashlib.sha256(json.dumps(
         [[p.row.id, p.status, p.reason, p.before, p.after, p.storage, p.product.model_dump(mode="json") if p.product else None]
          for p in rows]
-        + [planner.touched(), total_before, after, block, state.duplicate_of, storages, [asdict(one) for one in saves.rates]]).encode()).hexdigest()[:20]
+        + [planner.touched(), total_before, after, block, state.duplicate_of, storages, [[p.row.id, p.rates] for p in _priced(draft, rows) if p.rates]]).encode()).hexdigest()[:20]
     return Plan(rows, counts, kinds, saves, money, total_before, after, storages, warnings, block, state.duplicate_of, digest, removals,
                 planner.after)
 

@@ -185,9 +185,9 @@ class CollectionMerges:
         return self._get(record["id"]), back
 
     def _locked(self, record: Record) -> Any:
-        from src.core.persistence import exclusive_files
+        from src.core.persistence import moving_files
 
-        return exclusive_files(*(os.path.join(self.store.data_dir, place["file"]) for place in (record, *record["sources"]) if place["file"]))
+        return moving_files(*(os.path.join(self.store.data_dir, place["file"]) for place in (record, *record["sources"]) if place["file"]))
 
     def delete_sources(self, merge_id: str) -> List[str]:
         """Delete the old collections, both or none. Refuses if one of them holds something that was not merged."""

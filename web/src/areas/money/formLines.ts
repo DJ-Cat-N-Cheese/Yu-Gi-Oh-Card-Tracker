@@ -25,6 +25,8 @@ export interface FormLine {
   unknown: number | undefined;
   /** Of a new sale: the stacks its cards leave. */
   takes: (Omit<Stack, "quantity"> & { quantity: number })[];
+  /** Of a new sale: the question that `sources` and `takes` answer, see `useSale`. */
+  asked?: string;
 }
 
 let made = 0;

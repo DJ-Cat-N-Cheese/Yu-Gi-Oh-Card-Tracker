@@ -30,8 +30,8 @@ export function Component() {
   const navigate = useNavigate();
   const [pasting, setPasting] = useState(false);
   const [tooLarge, setTooLarge] = useState<string>();
-  const { file: shown, replaced } = useOpenCollection();
-  const open = replaced ? null : shown; // the one it was meant for is gone, so it asks
+  const { file: shown, asks } = useOpenCollection();
+  const open = asks ? null : shown; // the one it was meant for is gone, or nobody ever chose one, so it asks
   const create = useCreate(open, (id) => {
     setPasting(false);
     void navigate(`/import/${id}`);

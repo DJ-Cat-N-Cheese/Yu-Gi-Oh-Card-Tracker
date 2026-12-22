@@ -10,13 +10,15 @@ several threads (API requests, UI handlers) write the same file.
 1. ``db/.catalog.lock`` (processes): a catalog update, its repair or their undo as a whole; a backup while it copies
 2. ``operations/.lock`` (processes): one change of several stores (``services/operations.py``)
 3. ``imports/.lock`` (processes): import drafts
-4. collection files (processes), several of them sorted by path (``persistence.exclusive_files``)
-5. ``db/overlay.json``, then the card databases
-6. ``ledger/journal.jsonl`` (processes)
-7. the decks folder, then its details file and single decks
-8. every other file (prices, decisions about the catalog, history): nothing of 1 to 7 is taken while one of them is held
+4. the scan session (``ScanSession.lock``, threads only)
+5. collection files (processes), several of them sorted by path (``persistence.exclusive_files``)
+6. ``db/overlay.json``, then the card databases
+7. ``ledger/journal.jsonl`` (processes)
+8. the decks folder, then its details file and single decks
+9. every other file (prices, choices, decisions about the catalog, history): nothing of 1 to 8 is taken while one of them is held
 
-A single change takes only what it needs. A backup takes 1 to 4, 6, 7 and the price history.
+A single change takes only what it needs. A backup takes 1 to 3, 5, 7, 8 and the price history. A collection that is
+renamed or merged takes the scan session along, so it needs 4 before 5: ``persistence.moving_files``.
 """
 
 from __future__ import annotations

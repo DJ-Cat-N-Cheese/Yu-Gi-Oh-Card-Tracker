@@ -35,11 +35,15 @@ export type OwnedFrom = "open" | "all" | "none";
 export interface OpenCollection {
   /** undefined: not known yet. null: there is no collection. */
   file: string | null | undefined;
+  /** The open one, also while this page is about another one. */
+  own: string | null | undefined;
   /** All of them; undefined until they are loaded. */
   files: string[] | undefined;
   error: Error | null;
   /** It was open and is gone, and nobody has chosen another one since. What nobody named a collection for has to ask. */
   replaced: string | undefined;
+  /** The same, also if there are several and nobody ever chose one. */
+  asks: boolean;
   /** For pages that count what is owned; the others work with `file`. */
   from: OwnedFrom;
   choose: (file: string) => void;
@@ -91,7 +95,7 @@ export const openNow = (client: QueryClient): string | null | undefined =>
 
 /** Once for the whole app: `say` when the open collection is gone and another one is open instead, whoever deleted it. */
 export function useCollectionGone(say: (gone: string, next: string | null, isDeleted: boolean) => void): void {
-  const { file, files, replaced } = useOpenCollection();
+  const { own: file, files, replaced } = useOpenCollection(); // a look at a card of another one leaves nothing behind
   const tell = useEffectEvent(say);
   useEffect(() => {
     if (file === undefined || !files) return;
@@ -118,11 +122,14 @@ export function useOpenCollection(): OpenCollection {
   const ofPage = useSyncExternalStore(listen, () => (here?.page === page ? here.file : undefined));
   const known = preferences.data !== undefined || preferences.isError; // without the last choice, the first one is open
   const opened = known ? openHere(preferences.data, list.data, lastShown()) : undefined;
+  const replaced = opened === openFile(preferences.data, list.data, lastShown()) ? replacedBy(preferences.data, list.data) : undefined;
   return {
     file: ofPage && list.data?.includes(ofPage) ? ofPage : opened,
+    own: opened,
     files: list.data,
     error: list.data ? null : list.error,
-    replaced: opened === openFile(preferences.data, list.data, lastShown()) ? replacedBy(preferences.data, list.data) : undefined,
+    replaced,
+    asks: replaced !== undefined || (!preferences.data?.collection && !preferences.data?.former_collections?.length && (list.data?.length ?? 0) > 1),
     from: preferences.data?.owned_from ?? "open",
     choose: (collection) => {
       setHere(undefined);
