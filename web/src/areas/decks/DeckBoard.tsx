@@ -1,9 +1,11 @@
-import { type KeyboardEvent, type MouseEvent, useRef } from "react";
+import { type KeyboardEvent, type MouseEvent, type PointerEvent, type ReactNode, useRef } from "react";
 
 import { cardPicture } from "../../data/addresses";
-import { Button } from "../../ui/Button";
+import { Button, IconButton } from "../../ui/Button";
 import { BoardArea, BoardCard } from "../../ui/dnd/Board";
 import { Icon } from "../../ui/Icon";
+import { Segmented } from "../../ui/Segmented";
+import { SwipeRow } from "../../ui/SwipeRow";
 import { type Cards, LIMITS, type Look, type Section, SECTIONS, stacks } from "./deck";
 import { type Limits, limitWord } from "./rules";
 
@@ -22,35 +24,55 @@ export interface Moving {
   picked: string | undefined;
 }
 
+export const VIEWS = ["tiles", "list"] as const;
+export type View = (typeof VIEWS)[number];
+
 interface DeckBoardProps {
   cards: Cards;
+  /** Beside the heading of the Main Deck. */
+  kinds: ReactNode;
   look: Look;
   limits: Limits;
   missing: Record<Section, number[]> | undefined;
   locked: boolean;
   moving: Moving | undefined;
+  view: View;
+  onView: (view: View) => void;
   onOpen: (id: string) => void;
   /** One copy more or less. */
   onCount: (id: string, by: 1 | -1) => void;
+  /** All copies of the stack leave the deck. */
+  onRemove: (id: string) => void;
   onPlace: (section: Section) => void;
 }
 
-export function DeckBoard({ cards, look, limits, missing, locked, moving, onOpen, onCount, onPlace }: DeckBoardProps) {
+export function DeckBoard({ cards, kinds, look, limits, missing, locked, moving, view, onView, onOpen, onCount, onRemove, onPlace }: DeckBoardProps) {
   return (
     <div className="decks-board">
       {SECTIONS.map((section) => {
         const number = cards[section].length;
+        const Stack = view === "list" ? StackRow : StackTile;
         const over = number > LIMITS[section];
         return (
           <section key={section} className={`decks-area decks-area--${section}`} aria-label={SECTION_NAMES[section]}>
-            <h2>
+            <div className="decks-area-head"><h2>
               {SHORT[section]} <span className={over ? "decks-over" : undefined}>{number}</span>
+              {section === "main" && number > 0 && kinds}
               {over && <small className="decks-over">{LIMITS[section]} at most</small>}
               {moving?.picked && <Button small onClick={() => onPlace(section)}>Put it here</Button>}
             </h2>
-            <BoardArea area={section} className="decks-stacks" aria-label={SECTION_NAMES[section]}>
+              {section === "main" && (
+                <Segmented
+                  label="Show the deck as"
+                  value={view}
+                  onChange={onView}
+                  options={[{ value: "tiles", label: <><Icon name="tiles" /><span className="sr">Pictures</span></> }, { value: "list", label: <><Icon name="list" /><span className="sr">List</span></> }]}
+                />
+              )}
+            </div>
+            <BoardArea area={section} className={view === "list" ? "decks-lines" : "decks-stacks"} aria-label={SECTION_NAMES[section]}>
               {stacks(cards[section], look).map(({ passcode, count }, at) => (
-                <StackTile
+                <Stack
                   key={passcode}
                   id={stackId(section, passcode)}
                   section={section}
@@ -65,6 +87,7 @@ export function DeckBoard({ cards, look, limits, missing, locked, moving, onOpen
                   locked={locked}
                   onOpen={onOpen}
                   onCount={onCount}
+                  onRemove={onRemove}
                 />
               ))}
               {number === 0 && <li className="decks-empty">{section === "main" ? "40 to 60 cards. Add some, or drag them here." : "Empty"}</li>}
@@ -90,9 +113,11 @@ interface StackTileProps {
   locked: boolean;
   onOpen: (id: string) => void;
   onCount: (id: string, by: 1 | -1) => void;
+  onRemove: (id: string) => void;
 }
 
-function StackTile({ id, section, passcode, name, count, allowed, points, missing, picked, moving, locked, onOpen, onCount }: StackTileProps) {
+/** What the picture and the line of a stack have in common: its words, keys and the right mouse button. */
+function useStack({ id, name, count, allowed, points, missing, locked, moving, picked, onOpen, onCount }: StackTileProps) {
   const mouse = useRef(false);
   const word = limitWord(allowed);
   const words = [name, `${count} ${count === 1 ? "copy" : "copies"}`, word, points ? `${points} points each` : "", missing > 0 ? `${missing} missing` : ""].filter(Boolean);
@@ -109,6 +134,56 @@ function StackTile({ id, section, passcode, name, count, allowed, points, missin
     event.preventDefault();
     onCount(id, -1);
   };
+  return {
+    word,
+    words: words.join(", "),
+    button: {
+      type: "button", "aria-pressed": moving ? picked : undefined,
+      onPointerDownCapture: (event: PointerEvent) => { mouse.current = event.pointerType === "mouse"; },
+      onKeyDownCapture: keys, onContextMenu: takeOut, onClick: () => onOpen(id),
+    } as const,
+  };
+}
+
+/** One line for each stack. A finger can swipe it out of the deck. */
+function StackRow(props: StackTileProps) {
+  const { id, section, passcode, name, count, points, missing, picked, moving, locked, onCount, onRemove } = props;
+  const { word, words, button } = useStack(props);
+  const picture = <CardPicture passcode={passcode} name={name} />;
+  return (
+    <BoardCard id={id} area={section} name={name} picture={picture} className={picked ? "decks-lined decks-lined--picked" : "decks-lined"}>
+      {(lift) => (
+        <SwipeRow action="Remove from deck" disabled={locked || moving} onSwipe={() => onRemove(id)}>
+          <div className="decks-line-in">
+            <button {...(locked || moving ? {} : lift)} {...button} className="decks-line-open">
+              <span className="sr">{words}</span>
+              <span aria-hidden="true" className="decks-line-picture">{picture}</span>
+              <span aria-hidden="true" className="decks-line-text">
+                <b>{name}</b>
+                <small>
+                  {missing > 0 && <span className="decks-word">{missing} missing</span>}
+                  {word && <span className="decks-word">{word}</span>}
+                  {!!points && <span>{points} points each</span>}
+                </small>
+              </span>
+            </button>
+            {moving ? <b aria-hidden="true">{count}</b> : (
+              <span className="decks-line-count">
+                <IconButton icon="minus" label={`One ${name} less`} disabled={locked} onClick={() => onCount(id, -1)} />
+                <b aria-hidden="true">{count}</b>
+                <IconButton icon="plus" label={`One ${name} more`} disabled={locked} onClick={() => onCount(id, 1)} />
+              </span>
+            )}
+          </div>
+        </SwipeRow>
+      )}
+    </BoardCard>
+  );
+}
+
+function StackTile(props: StackTileProps) {
+  const { id, section, passcode, name, count, allowed, points, missing, picked, moving, locked, onCount } = props;
+  const { word, words, button } = useStack(props);
   const picture = <CardPicture passcode={passcode} name={name} />;
   return (
     <BoardCard id={id} area={section} name={name} picture={picture} className={picked ? "decks-stack decks-stack--picked" : "decks-stack"}>
@@ -116,16 +191,11 @@ function StackTile({ id, section, passcode, name, count, allowed, points, missin
         <>
           <button
             {...(locked || moving ? {} : lift)}
-            type="button"
+            {...button}
             className="decks-stack-open"
-            aria-pressed={moving ? picked : undefined}
             data-tip={name}
-            onPointerDownCapture={(event) => { mouse.current = event.pointerType === "mouse"; }}
-            onKeyDownCapture={keys}
-            onContextMenu={takeOut}
-            onClick={() => onOpen(id)}
           >
-            <span className="sr">{words.join(", ")}</span>
+            <span className="sr">{words}</span>
             <span aria-hidden="true" className={missing > 0 ? "decks-face decks-face--missing" : "decks-face"}>{picture}</span>
             {missing > 0 && <span aria-hidden="true" className="decks-missing">{missing} missing</span>}
             {word && <span aria-hidden="true" className="decks-limit" data-tip={word}>{allowed}</span>}

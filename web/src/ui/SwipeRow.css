@@ -1,0 +1,6 @@
+.swipe { position: relative; overflow: hidden; }
+.swipe-content { position: relative; background: var(--swipe-ground, var(--bg)); touch-action: pan-y; transition: transform var(--d-move) var(--e-out); }
+.swipe-action { position: absolute; inset: 0; display: flex; align-items: center; justify-content: flex-end; padding-right: 18px; background: var(--up3); color: var(--soft); font-size: var(--t-small); font-weight: 600; visibility: hidden; }
+.swipe[data-swipe] .swipe-content { transition: none; }
+.swipe[data-swipe="shown"] .swipe-action, .swipe[data-swipe="ready"] .swipe-action { visibility: visible; }
+.swipe[data-swipe="ready"] .swipe-action { background: var(--bad); color: var(--on-status); }

@@ -149,6 +149,25 @@ can only check that copies it takes out are there. Undo
 works on the current file under its lock (`UndoService.undo_last`), so two pages cannot undo the
 same change twice.
 
+A changelog entry and the history of the same save share one `correlation_id`, so an event of the history
+finds the change to undo. Entries written before that have none; they are undone from "Undo last" only.
+
+### Undo of decks
+
+`src/services/deck_undo.py`: every action of `DeckLibraryService` that changes decks or their folders writes one record into
+`data/decks/.undo/` (the newest 3,000 are kept, the backup contains them). It holds the parts of the action with what was there
+before and after. Its id starts with `deck-` and contains the correlation id, so its event in the history has the same undo.
+
+- Undo is a change like any other, made with the same functions. It takes back every part or none.
+- Files, notes, tags, stars and styles come back exactly. If other cards of the deck changed since, only the cards of this action
+  are taken back. Everything else must be as the action left it; if not, the answer says what changed.
+- Later names of decks and folders are followed.
+- New code that changes decks has to go through `DeckLibraryService`; several calls inside `library.undo.operation("...")` are
+  one action. If a record cannot be written, the change is saved and has no undo.
+
+An event with several changes that were made one after the other (one program, one correlation id) is not undone in part: the
+answer names how many changes it has. A renamed collection keeps its events.
+
 ## Legacy changelogs
 
 Changes made before the audit log exist only in `data/changelogs/*.log` and
@@ -180,13 +199,31 @@ superseded, blank, unreadable with reason). The original files stay.
   `/history?entity_type=deck&q=Blue-Eyes`.
 - **API:** `GET /api/v1/history` with `entity_type`, `entity_id`, `actor`, `source`,
   `action`, `since`, `until` (inclusive ISO date or date-time; a bare date for `until` covers
-  the whole day), `q` (text), `correlation_id`, `limit` (1-500, default 50), `offset`.
+  the whole day),
+  `q` (text), `correlation_id`, `limit` (1-500, default 50), `offset`.
   Also `via`, and `with_total=true` to count every match. Returns
   `{items, total, limit, offset, has_more}`; `total` is `null` when the search stopped
   early, so use `has_more` for paging. Reading needs the `read` scope.
+  `entity_id` also matches everything below it, and may leave out `.json` or `.ydk`.
   `GET /api/v1/history/{id}` returns one entry, `GET /api/v1/history/{id}/full` its full
   before/after, and `GET /api/v1/history/status` the spool state and the disk space used
   (`storage`: log and blob files and bytes, also shown on the History page).
+
+### Events
+
+`GET /history/events` tells the same log as a person would: everything written under one correlation id is one
+event ("3 cards added", "Bought from a shop"), newest first, with its kind, copies added, removed and moved, the
+first pictures, purchase or sale, and whether it was undone. Filters: `kind` (`added`, `removed`, `moved`, `bought`,
+`sold`, `opened`, `decks`, `updates`) and `collection`, which leaves out what only concerns other collections.
+Events of decks name them in `decks` and `folders`; `deck_pictures` has the cover or key cards of each deck.
+Pages go on with `before=<next>`, so new events do not shift them. `GET /history/events/{id}` adds up to 500 cards and
+`undo`: an `operation_id` for `POST /undo`, `decks` for `POST /decks/restore`, or the reason why not.
+`GET /history/totals?start=...&start=...` counts the copies added and removed in each period.
+
+`src/services/history_events.py` keeps the events in memory and reads only what was appended to the log since. The
+first reading takes about 1.4 seconds for 100,000 entries (110 MB) and is done in the background when the app starts;
+after that a page takes a few milliseconds. The kind of an event comes from entity type, action and the ledger's
+operation, so a new entity type needs a line there, else it is shown as "other".
 
 ## For developers: recording changes
 

@@ -1483,6 +1483,193 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/decks/{filename}/suggestions": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * List Deck Suggestions
+         * @description What an assistant suggested for a deck. Nothing of it is in the deck before a person applies it.
+         */
+        get: operations["list_deck_suggestions_api_v1_decks__filename__suggestions_get"];
+        put?: never;
+        /**
+         * Add Deck Suggestions
+         * @description Suggest changes to a deck. The deck stays as it is; a person sees each suggestion with its reason and decides.
+         *
+         *     All of them are stored, or none. At most 30 may be open for one deck.
+         */
+        post: operations["add_deck_suggestions_api_v1_decks__filename__suggestions_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/decks/{filename}/suggestions/{suggestion_id}/apply": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Apply Deck Suggestion
+         * @description Change the deck as suggested, for the person who decided it. 409 `deck_changed`: the deck is another one than the
+         *     suggestion was made for; say so, and send `although_changed` if it is still wanted.
+         */
+        post: operations["apply_deck_suggestion_api_v1_decks__filename__suggestions__suggestion_id__apply_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/decks/{filename}/suggestions/{suggestion_id}/dismiss": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Dismiss Deck Suggestion */
+        post: operations["dismiss_deck_suggestion_api_v1_decks__filename__suggestions__suggestion_id__dismiss_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/decks/{filename}/suggestions/{suggestion_id}/undo": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Undo Deck Suggestion
+         * @description The suggestion is open again. If it was applied, the deck gets the cards it had before; 409 if it was changed since.
+         */
+        post: operations["undo_deck_suggestion_api_v1_decks__filename__suggestions__suggestion_id__undo_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/deck-proposals": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * List Deck Proposals
+         * @description New decks an assistant proposed. None of them is a deck before a person applies it.
+         */
+        get: operations["list_deck_proposals_api_v1_deck_proposals_get"];
+        put?: never;
+        /**
+         * Propose Deck
+         * @description Propose a whole new deck. Nothing is saved among the decks; a person sees it with its reason and decides.
+         *
+         *     At most 10 may be open. 400 names every card that is unknown, in the wrong part or there more than three times.
+         */
+        post: operations["propose_deck_api_v1_deck_proposals_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/deck-proposals/{proposal_id}/apply": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Apply Deck Proposal
+         * @description Make a deck of it, for the person who decided it. It never replaces a deck.
+         */
+        post: operations["apply_deck_proposal_api_v1_deck_proposals__proposal_id__apply_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/deck-proposals/{proposal_id}/dismiss": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Dismiss Deck Proposal */
+        post: operations["dismiss_deck_proposal_api_v1_deck_proposals__proposal_id__dismiss_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/deck-proposals/{proposal_id}/undo": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Undo Deck Proposal
+         * @description The proposal is open again. The deck that was made of it is removed; 409 if anything about it was changed since.
+         */
+        post: operations["undo_deck_proposal_api_v1_deck_proposals__proposal_id__undo_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/deck-copies": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * List Card Copies
+         * @description The cards of a collection with the copies that no other deck uses.
+         */
+        get: operations["list_card_copies_api_v1_deck_copies_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/decks/{filename}/ownership": {
         parameters: {
             query?: never;
@@ -1568,7 +1755,7 @@ export interface paths {
         put?: never;
         /**
          * Rename Deck Folder
-         * @description Rename or move a folder with its decks and subfolders (``new_path`` may change the parent).
+         * @description Rename or move a folder with its decks and subfolders (``new_path`` may change the parent), together with its look.
          */
         post: operations["rename_deck_folder_api_v1_deck_folders_rename_post"];
         delete?: never;
@@ -1592,6 +1779,66 @@ export interface paths {
          *     ``has_more`` for paging or ``with_total=true`` for an exact count.
          */
         get: operations["list_history_api_v1_history_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/history/events": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * List Events
+         * @description What happened, newest first: one event for everything that was done together.
+         */
+        get: operations["list_events_api_v1_history_events_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/history/events/{event_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Get Event
+         * @description One event with up to 500 of its cards, and whether it can be undone.
+         */
+        get: operations["get_event_api_v1_history_events__event_id__get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/history/totals": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * List Totals
+         * @description Copies added and removed per period.
+         */
+        get: operations["list_totals_api_v1_history_totals_get"];
         put?: never;
         post?: never;
         delete?: never;
@@ -2887,6 +3134,68 @@ export interface paths {
          * @description Add an artwork from a file or a link (JPEG, PNG, WebP or GIF, at most 15 MB) and give it to a printing.
          */
         post: operations["add_artwork_api_v1_db_cards__card_id__artworks_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/playtest/duels": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * List Duels
+         * @description Your running duels, the latest first. They end after a day without a move, and when OpenYuGi restarts.
+         */
+        get: operations["list_duels_api_v1_playtest_duels_get"];
+        put?: never;
+        /**
+         * Start Duel
+         * @description Shuffles both decks and draws five cards each.
+         */
+        post: operations["start_duel_api_v1_playtest_duels_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/playtest/duels/{duel_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Get Duel */
+        get: operations["get_duel_api_v1_playtest_duels__duel_id__get"];
+        put?: never;
+        post?: never;
+        /** End Duel */
+        delete: operations["end_duel_api_v1_playtest_duels__duel_id__delete"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/playtest/duels/{duel_id}/actions": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Act
+         * @description Do one thing on the board and get the new board. 409 ``not_possible`` says why it cannot be done; nothing changed then.
+         */
+        post: operations["act_api_v1_playtest_duels__duel_id__actions_post"];
         delete?: never;
         options?: never;
         head?: never;
@@ -5242,6 +5551,53 @@ export interface components {
              */
             at: number;
         };
+        /** AdjustCounters */
+        AdjustCounters: {
+            /**
+             * @description discriminator enum property added by openapi-typescript
+             * @enum {string}
+             */
+            action: "adjust_counters";
+            /**
+             * Card
+             * @description `id` of a card on the board
+             */
+            card: string;
+            /**
+             * By
+             * @default 1
+             */
+            by: number;
+            /**
+             * Kind
+             * @default generic
+             */
+            kind: string;
+        };
+        /** AdjustLp */
+        AdjustLp: {
+            /**
+             * @description discriminator enum property added by openapi-typescript
+             * @enum {string}
+             */
+            action: "adjust_lp";
+            /**
+             * Player
+             * @enum {string}
+             */
+            player: "p1" | "p2";
+            /**
+             * Mode
+             * @default delta
+             * @enum {string}
+             */
+            mode: "delta" | "set" | "halve";
+            /**
+             * Amount
+             * @default 0
+             */
+            amount: number;
+        };
         /** Announced */
         Announced: {
             /** Name */
@@ -5685,6 +6041,42 @@ export interface components {
              */
             value?: string | number | null;
         };
+        /** AttachMaterial */
+        AttachMaterial: {
+            /**
+             * @description discriminator enum property added by openapi-typescript
+             * @enum {string}
+             */
+            action: "attach_material";
+            /**
+             * Card
+             * @description `id` of a card on the board
+             */
+            card: string;
+            /**
+             * To
+             * @description `id` of a card on the board
+             */
+            to: string;
+        };
+        /** Attack */
+        Attack: {
+            /**
+             * @description discriminator enum property added by openapi-typescript
+             * @enum {string}
+             */
+            action: "attack";
+            /**
+             * Card
+             * @description `id` of a card on the board
+             */
+            card: string;
+            /**
+             * Target
+             * @description Without it: directly
+             */
+            target?: string | null;
+        };
         /**
          * AutomaticBackup
          * @description The backup from before the last update of the app (``src/services/automatic_backup.py``).
@@ -6034,6 +6426,104 @@ export interface components {
             /** Storage Position */
             storage_position?: string | null;
         };
+        /** BoardCard */
+        BoardCard: {
+            /** Id */
+            id: string;
+            /**
+             * Card Id
+             * @description Passcode; null for a token and for a card that is hidden from this view
+             */
+            card_id: number | null;
+            /**
+             * Name
+             * @description Null if it is hidden from this view
+             */
+            name: string | null;
+            /**
+             * Kind
+             * @enum {string}
+             */
+            kind: "monster" | "extra_monster" | "spell" | "field_spell" | "trap" | "token" | "hidden";
+            /**
+             * Zone
+             * @enum {string}
+             */
+            zone: "MAIN_DECK" | "EXTRA_DECK" | "HAND" | "MMZ" | "STZ" | "FIELD_ZONE" | "GY" | "BANISHED" | "EMZ" | "XYZ_MATERIAL";
+            /** Slot */
+            slot: number | null;
+            /**
+             * Owner
+             * @enum {string}
+             */
+            owner: "p1" | "p2";
+            /**
+             * Controller
+             * @enum {string}
+             */
+            controller: "p1" | "p2";
+            /** Face Down */
+            face_down: boolean;
+            /** Defense Position */
+            defense_position: boolean;
+            /** Pendulum */
+            pendulum: boolean;
+            /** Atk */
+            atk: number | null;
+            /** Defense */
+            defense: number | null;
+            /** Counters */
+            counters: {
+                [key: string]: number;
+            };
+            /** Materials */
+            materials: components["schemas"]["BoardCard"][];
+        };
+        /** BoardSide */
+        BoardSide: {
+            /**
+             * Deck Name
+             * @description Null: this side is empty
+             */
+            deck_name: string | null;
+            /** Lp */
+            lp: number;
+            /**
+             * Searched
+             * @description Somebody looked through the Deck and has not shuffled it since
+             */
+            searched: boolean;
+            /** Hand */
+            hand: components["schemas"]["BoardCard"][];
+            /**
+             * Monsters
+             * @description Five places
+             */
+            monsters: (components["schemas"]["BoardCard"] | null)[];
+            /**
+             * Spells
+             * @description Five places
+             */
+            spells: (components["schemas"]["BoardCard"] | null)[];
+            field: components["schemas"]["BoardCard"] | null;
+            /**
+             * Deck
+             * @description Top card first
+             */
+            deck: components["schemas"]["BoardCard"][];
+            /** Extra */
+            extra: components["schemas"]["BoardCard"][];
+            /**
+             * Grave
+             * @description Newest first
+             */
+            grave: components["schemas"]["BoardCard"][];
+            /**
+             * Banished
+             * @description Newest first
+             */
+            banished: components["schemas"]["BoardCard"][];
+        };
         /** CameraRequest */
         CameraRequest: {
             /**
@@ -6183,6 +6673,47 @@ export interface components {
              * @description Copies you saw in this stack, 0 for none. If there is another number now, nothing is changed, and the answer is 409 with `code: stack_changed` and the stack in `current` (null: it is gone)
              */
             expected_quantity?: number | null;
+        };
+        /** CardCopies */
+        CardCopies: {
+            /** Card Id */
+            card_id: number;
+            /**
+             * Name
+             * @description null: the card catalog does not know this card
+             */
+            name: string | null;
+            /** Type */
+            type: string | null;
+            /** Archetype */
+            archetype: string | null;
+            /** Owned */
+            owned: number;
+            /**
+             * In Decks
+             * @description Copies in all saved decks, as if every one of them were built
+             */
+            in_decks: number;
+            /**
+             * Free
+             * @description Owned copies no other deck needs
+             */
+            free: number;
+        };
+        /** CardCopiesPage */
+        CardCopiesPage: {
+            /**
+             * Total
+             * @description Different cards that match, not only those in `cards`
+             */
+            total: number;
+            /**
+             * Unreadable Decks
+             * @description Decks whose file could not be read; their cards count as free
+             */
+            unreadable_decks: number;
+            /** Cards */
+            cards: components["schemas"]["CardCopies"][];
         };
         /** CardCountOut */
         CardCountOut: {
@@ -7980,14 +8511,14 @@ export interface components {
         /** DeckBulkMoveRequest */
         DeckBulkMoveRequest: {
             /** Decks */
-            decks: components["schemas"]["DeckRef"][];
+            decks: components["schemas"]["src__api__models_decks__DeckRef"][];
             /** Destination Folder */
             destination_folder: string;
         };
         /** DeckBulkRequest */
         DeckBulkRequest: {
             /** Decks */
-            decks: components["schemas"]["DeckRef"][];
+            decks: components["schemas"]["src__api__models_decks__DeckRef"][];
         };
         /** DeckBulkResult */
         DeckBulkResult: {
@@ -7995,7 +8526,7 @@ export interface components {
              * Done
              * @description Where the decks are now, or were
              */
-            done: components["schemas"]["DeckRef"][];
+            done: components["schemas"]["src__api__models_decks__DeckRef"][];
             /**
              * Errors
              * @description These decks are unchanged
@@ -8007,6 +8538,11 @@ export interface components {
              * @default []
              */
             undo: string[];
+            /**
+             * Undo Id
+             * @description `operation_id` for `POST /undo`; null: nothing was changed, or it cannot be undone
+             */
+            undo_id?: string | null;
         };
         /**
          * DeckCard
@@ -8041,6 +8577,23 @@ export interface components {
              */
             points: number | null;
             price: components["schemas"]["CardPrice"] | null;
+        };
+        /**
+         * DeckChange
+         * @description Copies of one card that come, go or change their place.
+         */
+        DeckChange: {
+            /** Card Id */
+            card_id: number;
+            /**
+             * Copies
+             * @default 1
+             */
+            copies: number;
+            /** From Section */
+            from_section?: ("main" | "extra" | "side") | null;
+            /** To Section */
+            to_section?: ("main" | "extra" | "side") | null;
         };
         /** DeckChoices */
         DeckChoices: {
@@ -8116,6 +8669,11 @@ export interface components {
              * @description What `POST /decks/restore` takes to bring the deck back
              */
             undo: string[];
+            /**
+             * Undo Id
+             * @description `operation_id` for `POST /undo`; null: nothing was changed, or it cannot be undone
+             */
+            undo_id?: string | null;
         };
         /** DeckDetailsRequest */
         DeckDetailsRequest: {
@@ -8144,6 +8702,46 @@ export interface components {
             new_name?: string | null;
             /** Target Folder */
             target_folder?: string | null;
+        };
+        /** DeckFolderChanged */
+        DeckFolderChanged: {
+            /** Path */
+            path: string;
+            /** Name */
+            name: string;
+            /** Depth */
+            depth: number;
+            /** Direct Count */
+            direct_count: number;
+            /** Total Count */
+            total_count: number;
+            /**
+             * Color
+             * @default
+             */
+            color: string;
+            /**
+             * Icon
+             * @default folder
+             */
+            icon: string;
+            /**
+             * Description
+             * @default
+             */
+            description: string;
+            /**
+             * Problem
+             * @description Only on `main`: why notes, tags and folder colours are missing right now
+             */
+            problem?: string | null;
+            /** Children */
+            children?: components["schemas"]["FolderNodeModel"][];
+            /**
+             * Undo Id
+             * @description `operation_id` for `POST /undo`; null: nothing was changed, or it cannot be undone
+             */
+            undo_id?: string | null;
         };
         /** DeckFolderDeleted */
         DeckFolderDeleted: {
@@ -8178,6 +8776,24 @@ export interface components {
              * @description What `POST /decks/restore` takes to bring the deleted decks and their folders back
              */
             undo: string[];
+            /**
+             * Undo Id
+             * @description `operation_id` for `POST /undo`; null: nothing was changed, or it cannot be undone
+             */
+            undo_id?: string | null;
+        };
+        /** DeckFolderRename */
+        DeckFolderRename: {
+            /** Path */
+            path: string;
+            /** New Path */
+            new_path: string;
+            /** Color */
+            color?: string | null;
+            /** Icon */
+            icon?: string | null;
+            /** Description */
+            description?: string | null;
         };
         /** DeckImportOptions */
         DeckImportOptions: {
@@ -8305,6 +8921,95 @@ export interface components {
              * @description List this deck is checked with, a file name or a family such as `TCG` (its newest list). Empty: no list. null: never chosen for this deck
              */
             banlist?: string | null;
+            /**
+             * Open Suggestions
+             * @description Suggestions of an assistant that wait for a decision
+             * @default 0
+             */
+            open_suggestions: number;
+        };
+        /** DeckInfoChanged */
+        DeckInfoChanged: {
+            /** Key */
+            key: string;
+            /** Folder */
+            folder: string;
+            /** Filename */
+            filename: string;
+            /** Display Name */
+            display_name: string;
+            /** Main Count */
+            main_count: number;
+            /** Extra Count */
+            extra_count: number;
+            /** Side Count */
+            side_count: number;
+            /** Total Count */
+            total_count: number;
+            /** Owned Count */
+            owned_count: number;
+            /** Ownership Pct */
+            ownership_pct: number;
+            /** Cover Card Id */
+            cover_card_id?: number | null;
+            /**
+             * Favorite
+             * @default false
+             */
+            favorite: boolean;
+            /** Tags */
+            tags?: string[];
+            /**
+             * Notes
+             * @default
+             */
+            notes: string;
+            /**
+             * Format Label
+             * @default
+             */
+            format_label: string;
+            /**
+             * Updated At
+             * @default 0
+             */
+            updated_at: number;
+            /**
+             * Chosen Cover Id
+             * @description null: `cover_card_id` is only the default
+             */
+            chosen_cover_id?: number | null;
+            /**
+             * Banlist
+             * @description List this deck is checked with, a file name or a family such as `TCG` (its newest list). Empty: no list. null: never chosen for this deck
+             */
+            banlist?: string | null;
+            /**
+             * Open Suggestions
+             * @description Suggestions of an assistant that wait for a decision
+             * @default 0
+             */
+            open_suggestions: number;
+            /**
+             * Undo Id
+             * @description `operation_id` for `POST /undo`; null: nothing was changed, or it cannot be undone
+             */
+            undo_id?: string | null;
+        };
+        /** DeckLastChange */
+        DeckLastChange: {
+            /**
+             * Undo Id
+             * @description `operation_id` for `POST /undo`
+             */
+            undo_id: string;
+            /** Summary */
+            summary: string;
+            /**
+             * Reason
+             * @description Why it cannot be undone
+             */
+            reason: string | null;
         };
         /** DeckLegality */
         DeckLegality: {
@@ -8402,6 +9107,12 @@ export interface components {
              * @description List this deck is checked with, a file name or a family such as `TCG` (its newest list). Empty: no list. null: never chosen for this deck
              */
             banlist?: string | null;
+            /**
+             * Open Suggestions
+             * @description Suggestions of an assistant that wait for a decision
+             * @default 0
+             */
+            open_suggestions: number;
             /** @description null: see `unreadable` */
             summary: components["schemas"]["DeckSummary"] | null;
             /**
@@ -8473,6 +9184,13 @@ export interface components {
             warnings?: string[];
             /** Unknown Card Ids */
             unknown_card_ids?: number[];
+            /**
+             * Undo Id
+             * @description `operation_id` for `POST /undo`; null: nothing was changed, or it cannot be undone
+             */
+            undo_id?: string | null;
+            /** @description The latest change of its cards that is not undone, also of an earlier visit */
+            last_change?: components["schemas"]["DeckLastChange"] | null;
         };
         /** DeckProblem */
         DeckProblem: {
@@ -8495,15 +9213,93 @@ export interface components {
              */
             allowed?: number | null;
         };
-        /** DeckRef */
-        DeckRef: {
+        /**
+         * DeckProposal
+         * @description `name`, `asked`, `reason` and `by` are words of an assistant or a person: show them as plain text only.
+         */
+        DeckProposal: {
+            /** Main */
+            main?: number[];
+            /** Extra */
+            extra?: number[];
+            /** Side */
+            side?: number[];
+            /** Id */
+            id: string;
+            /** Name */
+            name: string;
+            /** Asked */
+            asked: string;
+            /** Reason */
+            reason: string;
             /**
-             * Folder
-             * @default main
+             * By
+             * @description Name of the user or API key that added it
              */
-            folder: string;
-            /** Filename */
-            filename: string;
+            by: string;
+            /** By Key */
+            by_key: boolean;
+            /** At */
+            at: number;
+            /**
+             * State
+             * @enum {string}
+             */
+            state: "open" | "applied" | "dismissed";
+            /** Decided At */
+            decided_at: number | null;
+            /** @description The deck that was made of it, under its name of today */
+            deck: components["schemas"]["src__api__models_decks__DeckRef"] | null;
+            /**
+             * Problem
+             * @description Why it cannot be undone (applied)
+             */
+            problem: string | null;
+        };
+        /** DeckProposalDone */
+        DeckProposalDone: {
+            /**
+             * Proposals
+             * @description Open ones first, then the latest decisions
+             */
+            proposals: components["schemas"]["DeckProposal"][];
+            deck: components["schemas"]["DeckPage"];
+        };
+        /**
+         * DeckProposalInput
+         * @description A whole new deck. It may still have too few cards, but none that no deck may have.
+         */
+        DeckProposalInput: {
+            /** Main */
+            main?: number[];
+            /** Extra */
+            extra?: number[];
+            /** Side */
+            side?: number[];
+            /**
+             * Name
+             * @description Plain text
+             */
+            name: string;
+            /**
+             * Asked
+             * @description What the person asked for. Plain text
+             * @default
+             */
+            asked: string;
+            /**
+             * Reason
+             * @description How the deck works, for a person. Plain text
+             */
+            reason: string;
+        };
+        /** DeckProposalList */
+        DeckProposalList: {
+            /**
+             * Proposals
+             * @description Open ones first, then the latest decisions
+             */
+            proposals: components["schemas"]["DeckProposal"][];
         };
         /** DeckRenameRequest */
         DeckRenameRequest: {
@@ -8517,6 +9313,102 @@ export interface components {
              * @description `undo` of the answer to the deletion
              */
             undo: string[];
+        };
+        /**
+         * DeckSuggestion
+         * @description `asked`, `reason` and `by` are words of an assistant or a person: show them as plain text only.
+         */
+        DeckSuggestion: {
+            /** Id */
+            id: string;
+            /** Asked */
+            asked: string;
+            /** Reason */
+            reason: string;
+            /**
+             * By
+             * @description Name of the user or API key that added it
+             */
+            by: string;
+            /** By Key */
+            by_key: boolean;
+            /** At */
+            at: number;
+            /**
+             * State
+             * @enum {string}
+             */
+            state: "open" | "applied" | "dismissed";
+            /** Decided At */
+            decided_at: number | null;
+            /** Changes */
+            changes: components["schemas"]["SuggestedChange"][];
+            /**
+             * Deck Changed
+             * @description Open, and the deck is another one than it was made for
+             */
+            deck_changed: boolean;
+            /**
+             * Problem
+             * @description Why it cannot be applied (open), or not be undone (applied)
+             */
+            problem: string | null;
+        };
+        /** DeckSuggestionDone */
+        DeckSuggestionDone: {
+            /**
+             * Revision
+             * @description Of the deck as it is now
+             */
+            revision: string;
+            /**
+             * Suggestions
+             * @description Open ones first, then the latest decisions
+             */
+            suggestions: components["schemas"]["DeckSuggestion"][];
+            deck: components["schemas"]["DeckPage"];
+        };
+        /** DeckSuggestionInput */
+        DeckSuggestionInput: {
+            /**
+             * Reason
+             * @description Why, for a person. Plain text
+             */
+            reason: string;
+            /**
+             * Changes
+             * @description Applied together. Only `to_section`: copies are added; only `from_section`: removed; both: moved
+             */
+            changes: components["schemas"]["DeckChange"][];
+        };
+        /** DeckSuggestionList */
+        DeckSuggestionList: {
+            /**
+             * Revision
+             * @description Of the deck as it is now
+             */
+            revision: string;
+            /**
+             * Suggestions
+             * @description Open ones first, then the latest decisions
+             */
+            suggestions: components["schemas"]["DeckSuggestion"][];
+        };
+        /** DeckSuggestionsRequest */
+        DeckSuggestionsRequest: {
+            /**
+             * Asked
+             * @description What the person asked for. Plain text
+             * @default
+             */
+            asked: string;
+            /**
+             * Revision
+             * @description `revision` of the deck they are made for. If it was changed since: 412
+             */
+            revision?: string | null;
+            /** Suggestions */
+            suggestions: components["schemas"]["DeckSuggestionInput"][];
         };
         /**
          * DeckSummary
@@ -8597,6 +9489,25 @@ export interface components {
             /** Ids */
             ids: string[];
         };
+        /** DetachMaterial */
+        DetachMaterial: {
+            /**
+             * @description discriminator enum property added by openapi-typescript
+             * @enum {string}
+             */
+            action: "detach_material";
+            /**
+             * Card
+             * @description The material
+             */
+            card: string;
+            /**
+             * Zone
+             * @default GY
+             * @enum {string}
+             */
+            zone: "MAIN_DECK" | "EXTRA_DECK" | "HAND" | "MMZ" | "STZ" | "FIELD_ZONE" | "GY" | "BANISHED" | "EMZ";
+        };
         /** DeviceSession */
         DeviceSession: {
             /** Id */
@@ -8673,6 +9584,131 @@ export interface components {
         DropInput: {
             /** Source Refs */
             source_refs: string[];
+        };
+        /** Duel */
+        Duel: {
+            /** Id */
+            id: string;
+            /**
+             * Version
+             * @description Higher after every action; an answer with a lower one is older
+             */
+            version: number;
+            setup: components["schemas"]["DuelSetup"];
+            /**
+             * Seed
+             * @description As `seed` of a new duel it gives the same order again
+             */
+            seed: string;
+            /**
+             * View
+             * @enum {string}
+             */
+            view: "both" | "p1" | "p2";
+            /** Turn */
+            turn: number;
+            /**
+             * Active
+             * @enum {string}
+             */
+            active: "p1" | "p2";
+            /**
+             * Phase
+             * @enum {string}
+             */
+            phase: "DP" | "SP" | "MP1" | "BP" | "MP2" | "EP";
+            /** Can Undo */
+            can_undo: boolean;
+            /** Can Redo */
+            can_redo: boolean;
+            /** Coin */
+            coin: ("HEADS" | "TAILS") | null;
+            /** Die */
+            die: number | null;
+            /**
+             * Extra Zones
+             * @description Two places, for both sides
+             */
+            extra_zones: (components["schemas"]["BoardCard"] | null)[];
+            p1: components["schemas"]["BoardSide"];
+            p2: components["schemas"]["BoardSide"];
+            revealed: components["schemas"]["Revealed"] | null;
+            /**
+             * Log
+             * @description Newest first
+             */
+            log: components["schemas"]["DuelLogEntry"][];
+        };
+        /** DuelActionRequest */
+        DuelActionRequest: {
+            /**
+             * Key
+             * @description Send the same key again to repeat a request safely
+             */
+            key?: string | null;
+            /**
+             * Page
+             * @description Which page asks. Undo and Redo then only take a step that it made; 409 `not_your_step` with the board as `current` if the last one came from elsewhere
+             */
+            page?: string | null;
+            /**
+             * Seen
+             * @description For Undo and Redo of a step from elsewhere: the `version` in which it was seen
+             */
+            seen?: number | null;
+            /** Do */
+            do: components["schemas"]["Play"] | components["schemas"]["Move"] | components["schemas"]["Attack"] | components["schemas"]["OfDeck"] | components["schemas"]["NewHand"] | components["schemas"]["OfSide"] | components["schemas"]["SetPhase"] | components["schemas"]["AdjustLp"] | components["schemas"]["OfCard"] | components["schemas"]["SetPosition"] | components["schemas"]["AttachMaterial"] | components["schemas"]["DetachMaterial"] | components["schemas"]["AdjustCounters"] | components["schemas"]["SpawnToken"] | components["schemas"]["SetView"] | components["schemas"]["Simple"];
+        };
+        /** DuelInfo */
+        DuelInfo: {
+            /** Id */
+            id: string;
+            /**
+             * At
+             * @description Last action
+             */
+            at: string;
+            /** Turn */
+            turn: number;
+            setup: components["schemas"]["DuelSetup"];
+        };
+        /** DuelLogEntry */
+        DuelLogEntry: {
+            /** Turn */
+            turn: number;
+            /**
+             * Phase
+             * @enum {string}
+             */
+            phase: "DP" | "SP" | "MP1" | "BP" | "MP2" | "EP";
+            /** Text */
+            text: string;
+            /** Player */
+            player: ("p1" | "p2") | null;
+        };
+        /** DuelSetup */
+        DuelSetup: {
+            you: components["schemas"]["src__api__models_playtest__DeckRef"];
+            /** @description Without it the other side is empty */
+            other?: components["schemas"]["src__api__models_playtest__DeckRef"] | null;
+            /**
+             * First
+             * @default p1
+             * @enum {string}
+             */
+            first: "p1" | "p2";
+            /**
+             * View
+             * @description `p1`, `p2`: the hand, Deck and face-down cards of the other side are not sent
+             * @default both
+             * @enum {string}
+             */
+            view: "both" | "p1" | "p2";
+            /**
+             * Seed
+             * @description The same text gives the same order again
+             */
+            seed?: string | null;
         };
         /** DuplicateMergeRequest */
         DuplicateMergeRequest: {
@@ -8902,6 +9938,52 @@ export interface components {
              */
             current?: unknown | null;
         };
+        /** EventCard */
+        EventCard: {
+            /** Card Id */
+            card_id: number;
+            /** Image Id */
+            image_id?: number | null;
+            /** Name */
+            name: string;
+            /**
+             * Change
+             * @description Copies more or less; 0: moved or edited
+             */
+            change: number;
+            /**
+             * Copies
+             * @description Copies that were touched
+             */
+            copies: number;
+        };
+        /**
+         * EventDeal
+         * @description The purchase or sale of the event.
+         */
+        EventDeal: {
+            /** Partner */
+            partner: string;
+            /** Copies */
+            copies: number;
+            /**
+             * Total
+             * @description Cents with shipping and fees; null: a price is not known
+             */
+            total: number | null;
+            /** Currency */
+            currency: string;
+        };
+        /** EventDeck */
+        EventDeck: {
+            /** Deck */
+            deck: string;
+            /**
+             * Pictures
+             * @description The cards that stand for it as it was then, its cover first
+             */
+            pictures: number[];
+        };
         /** EventOperation */
         EventOperation: {
             /** Id */
@@ -8916,6 +9998,41 @@ export interface components {
             actor: string;
             /** At */
             at: string;
+        };
+        /** EventSuggestion */
+        EventSuggestion: {
+            /** Folder */
+            folder: string;
+            /** Filename */
+            filename: string;
+            /** Id */
+            id: string;
+        };
+        /** EventUndo */
+        EventUndo: {
+            /**
+             * Possible
+             * @description Whether it can be tried
+             */
+            possible: boolean;
+            /**
+             * Reason
+             * @description Why not
+             * @default
+             */
+            reason: string;
+            /**
+             * Operation Id
+             * @description For POST /undo
+             */
+            operation_id?: string | null;
+            /**
+             * Decks
+             * @description For POST /decks/restore
+             */
+            decks?: string[];
+            /** @description For POST /decks/{filename}/suggestions/{id}/undo */
+            suggestion?: components["schemas"]["EventSuggestion"] | null;
         };
         /**
          * ExactPrinting
@@ -9113,13 +10230,6 @@ export interface components {
             /** Children */
             children?: components["schemas"]["FolderNodeModel"][];
         };
-        /** FolderRenameRequest */
-        FolderRenameRequest: {
-            /** Path */
-            path: string;
-            /** New Path */
-            new_path: string;
-        };
         /** FolderStyleRequest */
         FolderStyleRequest: {
             /** Path */
@@ -9145,6 +10255,276 @@ export interface components {
             /** Cards */
             cards: components["schemas"]["NamedCopies"][];
         };
+        /** HistoryActor */
+        HistoryActor: {
+            /**
+             * Kind
+             * @description user, api_key or system
+             */
+            kind?: string | null;
+            /** Name */
+            name?: string | null;
+            /** Key Id */
+            key_id?: string | null;
+        } & {
+            [key: string]: unknown;
+        };
+        /**
+         * HistoryEntry
+         * @description One line of the log, as it was written (docs/History.md).
+         */
+        HistoryEntry: {
+            /**
+             * Schema Version
+             * @default 1
+             */
+            schema_version: number;
+            /** Id */
+            id: string;
+            /**
+             * Timestamp
+             * @description UTC
+             */
+            timestamp: string;
+            actor?: components["schemas"]["HistoryActor"];
+            /** Source */
+            source?: string | null;
+            /** Via */
+            via?: string | null;
+            /** Entity Type */
+            entity_type?: string | null;
+            /** Entity Id */
+            entity_id?: string | null;
+            /** Action */
+            action?: string | null;
+            /** Summary */
+            summary?: string | null;
+            /** Reason */
+            reason?: string | null;
+            /** Operation */
+            operation?: string | null;
+            /** Correlation Id */
+            correlation_id?: string | null;
+            /** Before */
+            before?: unknown;
+            /** After */
+            after?: unknown;
+            /** Metadata */
+            metadata?: {
+                [key: string]: unknown;
+            };
+        } & {
+            [key: string]: unknown;
+        };
+        /**
+         * HistoryEvent
+         * @description Everything that was written under one correlation id.
+         */
+        HistoryEvent: {
+            /** Id */
+            id: string;
+            /** At */
+            at: string;
+            /**
+             * Until
+             * @description When its last entry was written
+             */
+            until: string;
+            /**
+             * Kind
+             * @enum {string}
+             */
+            kind: "undo" | "opened" | "bought" | "sold" | "collection" | "added" | "removed" | "moved" | "edited" | "storage" | "deck" | "money" | "update" | "settings" | "other";
+            /** Source */
+            source: string;
+            /** Via */
+            via: string;
+            /** Actor */
+            actor: string;
+            /**
+             * By Key
+             * @description Done with an API key; actor is its name
+             */
+            by_key: boolean;
+            /** Collections */
+            collections: string[];
+            /**
+             * Storages
+             * @description Where copies went
+             */
+            storages: string[];
+            /**
+             * Storage Gone
+             * @description The storage that was deleted with it
+             */
+            storage_gone: string;
+            /** Decks */
+            decks: string[];
+            /**
+             * Deck Pictures
+             * @description Of the decks whose cards are known
+             */
+            deck_pictures: components["schemas"]["EventDeck"][];
+            /**
+             * Folders
+             * @description Folders of decks
+             */
+            folders: string[];
+            /**
+             * Product
+             * @description The sealed product that was opened
+             */
+            product: string;
+            deal: components["schemas"]["EventDeal"] | null;
+            /** Added */
+            added: number;
+            /** Removed */
+            removed: number;
+            /** Moved */
+            moved: number;
+            /**
+             * Cards
+             * @description The first ones; all in GET /history/events/{id}
+             */
+            cards: components["schemas"]["EventCard"][];
+            /**
+             * Card Count
+             * @description Different cards
+             */
+            card_count: number;
+            /** Summary */
+            summary: string;
+            /** Operation */
+            operation: string | null;
+            /**
+             * Entries
+             * @description Entries in the log
+             */
+            entries: number;
+            /** Undone */
+            undone: boolean;
+        };
+        /** HistoryEventDetail */
+        HistoryEventDetail: {
+            /** Id */
+            id: string;
+            /** At */
+            at: string;
+            /**
+             * Until
+             * @description When its last entry was written
+             */
+            until: string;
+            /**
+             * Kind
+             * @enum {string}
+             */
+            kind: "undo" | "opened" | "bought" | "sold" | "collection" | "added" | "removed" | "moved" | "edited" | "storage" | "deck" | "money" | "update" | "settings" | "other";
+            /** Source */
+            source: string;
+            /** Via */
+            via: string;
+            /** Actor */
+            actor: string;
+            /**
+             * By Key
+             * @description Done with an API key; actor is its name
+             */
+            by_key: boolean;
+            /** Collections */
+            collections: string[];
+            /**
+             * Storages
+             * @description Where copies went
+             */
+            storages: string[];
+            /**
+             * Storage Gone
+             * @description The storage that was deleted with it
+             */
+            storage_gone: string;
+            /** Decks */
+            decks: string[];
+            /**
+             * Deck Pictures
+             * @description Of the decks whose cards are known
+             */
+            deck_pictures: components["schemas"]["EventDeck"][];
+            /**
+             * Folders
+             * @description Folders of decks
+             */
+            folders: string[];
+            /**
+             * Product
+             * @description The sealed product that was opened
+             */
+            product: string;
+            deal: components["schemas"]["EventDeal"] | null;
+            /** Added */
+            added: number;
+            /** Removed */
+            removed: number;
+            /** Moved */
+            moved: number;
+            /**
+             * Cards
+             * @description The first ones; all in GET /history/events/{id}
+             */
+            cards: components["schemas"]["EventCard"][];
+            /**
+             * Card Count
+             * @description Different cards
+             */
+            card_count: number;
+            /** Summary */
+            summary: string;
+            /** Operation */
+            operation: string | null;
+            /**
+             * Entries
+             * @description Entries in the log
+             */
+            entries: number;
+            /** Undone */
+            undone: boolean;
+            undo: components["schemas"]["EventUndo"];
+        };
+        /** HistoryEvents */
+        HistoryEvents: {
+            /** Events */
+            events: components["schemas"]["HistoryEvent"][];
+            /**
+             * Next
+             * @description ``before`` for the next page; null: that was all
+             */
+            next: string | null;
+        };
+        /** HistoryFull */
+        HistoryFull: {
+            /** Before */
+            before?: unknown;
+            /** After */
+            after?: unknown;
+        } & {
+            [key: string]: unknown;
+        };
+        /** HistoryPage */
+        HistoryPage: {
+            /** Items */
+            items: components["schemas"]["HistoryEntry"][];
+            /**
+             * Total
+             * @description null: the search stopped after this page, see has_more
+             */
+            total: number | null;
+            /** Limit */
+            limit: number;
+            /** Offset */
+            offset: number;
+            /** Has More */
+            has_more: boolean;
+        };
         /** HistoryStatus */
         HistoryStatus: {
             /** Healthy */
@@ -9169,6 +10549,15 @@ export interface components {
             storage: {
                 [key: string]: unknown;
             };
+        };
+        /** HistoryTotal */
+        HistoryTotal: {
+            /** Start */
+            start: string;
+            /** Added */
+            added: number;
+            /** Removed */
+            removed: number;
         };
         /** HoldInput */
         HoldInput: {
@@ -10608,6 +11997,44 @@ export interface components {
             /** Net So Far */
             net_so_far: string | null;
         };
+        /**
+         * Move
+         * @description A card to any place, whatever the rules say: what dragging does.
+         */
+        Move: {
+            /**
+             * @description discriminator enum property added by openapi-typescript
+             * @enum {string}
+             */
+            action: "move";
+            /**
+             * Card
+             * @description `id` of a card on the board
+             */
+            card: string;
+            /**
+             * Zone
+             * @enum {string}
+             */
+            zone: "MAIN_DECK" | "EXTRA_DECK" | "HAND" | "MMZ" | "STZ" | "FIELD_ZONE" | "GY" | "BANISHED" | "EMZ";
+            /** Slot */
+            slot?: number | null;
+            /**
+             * Player
+             * @description Without it the owner of the card
+             */
+            player?: ("p1" | "p2") | null;
+            /** Position */
+            position?: ("ATK" | "DEF" | "FACE_DOWN_DEF") | null;
+            /** Face Down */
+            face_down?: boolean | null;
+            /**
+             * Bottom
+             * @description Under the Deck instead of on it
+             * @default false
+             */
+            bottom: boolean;
+        };
         /** Moved */
         Moved: {
             /**
@@ -10651,6 +12078,24 @@ export interface components {
             /** Picture Id */
             picture_id: number;
         };
+        /** NewHand */
+        NewHand: {
+            /**
+             * @description discriminator enum property added by openapi-typescript
+             * @enum {string}
+             */
+            action: "new_hand";
+            /**
+             * Player
+             * @enum {string}
+             */
+            player: "p1" | "p2";
+            /**
+             * Size
+             * @default 5
+             */
+            size: number;
+        };
         /** NotOwnedOut */
         NotOwnedOut: {
             /** Item */
@@ -10675,6 +12120,50 @@ export interface components {
             suggested_refund: string | null;
             /** Refunded */
             refunded: string | null;
+        };
+        /** OfCard */
+        OfCard: {
+            /**
+             * @description discriminator enum property added by openapi-typescript
+             * @enum {string}
+             */
+            action: "remove_token" | "toggle_battle_position" | "toggle_face_down";
+            /**
+             * Card
+             * @description `id` of a card on the board
+             */
+            card: string;
+        };
+        /** OfDeck */
+        OfDeck: {
+            /**
+             * @description discriminator enum property added by openapi-typescript
+             * @enum {string}
+             */
+            action: "draw" | "excavate" | "mill";
+            /**
+             * Player
+             * @enum {string}
+             */
+            player: "p1" | "p2";
+            /**
+             * Count
+             * @default 1
+             */
+            count: number;
+        };
+        /** OfSide */
+        OfSide: {
+            /**
+             * @description discriminator enum property added by openapi-typescript
+             * @enum {string}
+             */
+            action: "mark_searched" | "shuffle";
+            /**
+             * Player
+             * @enum {string}
+             */
+            player: "p1" | "p2";
         };
         /** OldOrderOut */
         OldOrderOut: {
@@ -11522,6 +13011,33 @@ export interface components {
              */
             image_id: number;
         };
+        /**
+         * Play
+         * @description What the menu of a card does. Without a place the first free one is taken.
+         */
+        Play: {
+            /**
+             * @description discriminator enum property added by openapi-typescript
+             * @enum {string}
+             */
+            action: "play";
+            /**
+             * Card
+             * @description `id` of a card on the board
+             */
+            card: string;
+            /**
+             * Verb
+             * @enum {string}
+             */
+            verb: "normal_summon" | "set_monster" | "special_summon_atk" | "special_summon_def" | "activate" | "set_st" | "flip_summon" | "flip_face_up" | "flip_face_down" | "change_position" | "move_zone" | "to_gy" | "banish" | "banish_fd" | "to_hand" | "deck_top" | "deck_bottom" | "to_extra";
+            /** Zone */
+            zone?: ("MAIN_DECK" | "EXTRA_DECK" | "HAND" | "MMZ" | "STZ" | "FIELD_ZONE" | "GY" | "BANISHED" | "EMZ") | null;
+            /** Slot */
+            slot?: number | null;
+            /** Player */
+            player?: ("p1" | "p2") | null;
+        };
         /** PossibleDeletion */
         PossibleDeletion: {
             /** Set Code */
@@ -12238,6 +13754,19 @@ export interface components {
             missing: string[];
             stock: components["schemas"]["StockOut"];
             price: components["schemas"]["PriceOut"] | null;
+        };
+        /** ProposalApplyRequest */
+        ProposalApplyRequest: {
+            /**
+             * Name
+             * @description 409 if a deck has it. Left out: the proposed name, with a number if a deck has it
+             */
+            name?: string | null;
+            /**
+             * Folder
+             * @default main
+             */
+            folder: string;
         };
         /** PullEntry */
         PullEntry: {
@@ -13274,6 +14803,19 @@ export interface components {
             timeline: components["schemas"]["MonthOut"][];
             /** Notes */
             notes: string[];
+        };
+        /** Revealed */
+        Revealed: {
+            /**
+             * Player
+             * @enum {string}
+             */
+            player: "p1" | "p2";
+            /**
+             * Cards
+             * @description Cards on top of the Deck that were turned up; they still lie there
+             */
+            cards: string[];
         };
         /**
          * ReviewAnswer
@@ -15150,6 +16692,19 @@ export interface components {
              */
             sort?: string | null;
         };
+        /** SetPhase */
+        SetPhase: {
+            /**
+             * @description discriminator enum property added by openapi-typescript
+             * @enum {string}
+             */
+            action: "set_phase";
+            /**
+             * Phase
+             * @enum {string}
+             */
+            phase: "DP" | "SP" | "MP1" | "BP" | "MP2" | "EP";
+        };
         /** SetPicturesRequest */
         SetPicturesRequest: {
             /**
@@ -15158,6 +16713,24 @@ export interface components {
              * @enum {string}
              */
             source: "ygoprodeck" | "yugipedia";
+        };
+        /** SetPosition */
+        SetPosition: {
+            /**
+             * @description discriminator enum property added by openapi-typescript
+             * @enum {string}
+             */
+            action: "set_position";
+            /**
+             * Card
+             * @description `id` of a card on the board
+             */
+            card: string;
+            /**
+             * Position
+             * @enum {string}
+             */
+            position: "ATK" | "DEF" | "FACE_DOWN_DEF";
         };
         /** SetPreview */
         SetPreview: {
@@ -15182,6 +16755,19 @@ export interface components {
             is_new_card: boolean;
             /** Is Known */
             is_known: boolean;
+        };
+        /** SetView */
+        SetView: {
+            /**
+             * @description discriminator enum property added by openapi-typescript
+             * @enum {string}
+             */
+            action: "set_view";
+            /**
+             * View
+             * @enum {string}
+             */
+            view: "both" | "p1" | "p2";
         };
         /** SettingsResponse */
         SettingsResponse: {
@@ -15224,6 +16810,14 @@ export interface components {
             username: string;
             /** Password */
             password: string;
+        };
+        /** Simple */
+        Simple: {
+            /**
+             * @description discriminator enum property added by openapi-typescript
+             * @enum {string}
+             */
+            action: "clear_log" | "flip_coin" | "next_phase" | "next_turn" | "redo" | "reset_duel" | "roll_die" | "undo";
         };
         /** SkippedAnswer */
         SkippedAnswer: {
@@ -15270,6 +16864,36 @@ export interface components {
             lot: string;
             /** Quantity */
             quantity: number;
+        };
+        /** SpawnToken */
+        SpawnToken: {
+            /**
+             * @description discriminator enum property added by openapi-typescript
+             * @enum {string}
+             */
+            action: "spawn_token";
+            /**
+             * Player
+             * @enum {string}
+             */
+            player: "p1" | "p2";
+            /**
+             * Name
+             * @default Token
+             */
+            name: string;
+            /**
+             * Atk
+             * @default 0
+             */
+            atk: number;
+            /**
+             * Defense
+             * @default 0
+             */
+            defense: number;
+            /** Slot */
+            slot?: number | null;
         };
         /**
          * StackChoice
@@ -15608,6 +17232,39 @@ export interface components {
              * @description Overrides the remembered product to scan into
              */
             preferred_opening_id?: string | null;
+        };
+        /** SuggestedChange */
+        SuggestedChange: {
+            /** Card Id */
+            card_id: number;
+            /**
+             * Copies
+             * @default 1
+             */
+            copies: number;
+            /** From Section */
+            from_section?: ("main" | "extra" | "side") | null;
+            /** To Section */
+            to_section?: ("main" | "extra" | "side") | null;
+            /**
+             * Name
+             * @description null: the card catalog does not know this card
+             */
+            name: string | null;
+        };
+        /** SuggestionApplyRequest */
+        SuggestionApplyRequest: {
+            /**
+             * Revision
+             * @description `revision` of the deck the person sees
+             */
+            revision: string;
+            /**
+             * Although Changed
+             * @description The person was told that the deck changed since the suggestion
+             * @default false
+             */
+            although_changed: boolean;
         };
         /** SuggestionList */
         SuggestionList: {
@@ -16014,7 +17671,7 @@ export interface components {
             /** Summary */
             summary: string;
             /** Affects */
-            affects: ("collection" | "ledger" | "import")[];
+            affects: ("collection" | "ledger" | "import" | "decks")[];
             /**
              * Possible
              * @description Whether it can be tried. Later changes that build on it can still refuse it
@@ -16070,7 +17727,7 @@ export interface components {
             operation_id?: string | null;
             /**
              * Scope
-             * @description collection:<file> or ledger
+             * @description collection:<file>, deck:<folder/name> or ledger
              */
             scope?: string | null;
         };
@@ -16485,10 +18142,31 @@ export interface components {
              */
             currency: "EUR";
         };
+        /** DeckRef */
+        src__api__models_decks__DeckRef: {
+            /**
+             * Folder
+             * @default main
+             */
+            folder: string;
+            /** Filename */
+            filename: string;
+        };
         /** ScanUndoRequest */
         src__api__models_pictures__ScanUndoRequest: {
             /** Correlation Id */
             correlation_id: string;
+        };
+        /** DeckRef */
+        src__api__models_playtest__DeckRef: {
+            /** Filename */
+            filename: string;
+            /**
+             * Folder
+             * @description `main` is the root
+             * @default main
+             */
+            folder: string;
         };
         /** PricePoint */
         src__api__models_prices__PricePoint: {
@@ -19990,7 +21668,7 @@ export interface operations {
     get_deck_summary_api_v1_decks__filename__summary_get: {
         parameters: {
             query?: {
-                /** @description Collection file to count owned and missing copies from */
+                /** @description Collection file to count owned and missing copies from; `*`: all of them together */
                 collection?: string | null;
                 /** @description Only count copies in this storage (`__UNASSIGNED__` = none) */
                 storage?: string | null;
@@ -20092,7 +21770,7 @@ export interface operations {
                 tag?: string | null;
                 favorites_only?: boolean;
                 sort?: "favorites_updated" | "name" | "name_desc" | "updated" | "ownership" | "size";
-                /** @description Collection file to compute ownership_pct against */
+                /** @description Collection file to count owned and missing copies from; `*`: all of them together */
                 collection?: string | null;
                 /** @description Only count copies in this storage (`__UNASSIGNED__` = none) */
                 storage?: string | null;
@@ -20556,7 +22234,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["DeckInfo"];
+                    "application/json": components["schemas"]["DeckInfoChanged"];
                 };
             };
             /** @description The request was refused */
@@ -20698,6 +22376,492 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["DeckPage"];
+                };
+            };
+            /** @description The request was refused */
+            "4XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description The server failed */
+            "5XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
+    list_deck_suggestions_api_v1_decks__filename__suggestions_get: {
+        parameters: {
+            query?: {
+                /** @description Folder path; `main` is the root, nested as `Tournament/2026` */
+                folder?: string;
+            };
+            header?: never;
+            path: {
+                filename: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["DeckSuggestionList"];
+                };
+            };
+            /** @description The request was refused */
+            "4XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description The server failed */
+            "5XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
+    add_deck_suggestions_api_v1_decks__filename__suggestions_post: {
+        parameters: {
+            query?: {
+                /** @description Folder path; `main` is the root, nested as `Tournament/2026` */
+                folder?: string;
+            };
+            header?: never;
+            path: {
+                filename: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["DeckSuggestionsRequest"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["DeckSuggestionList"];
+                };
+            };
+            /** @description The request was refused */
+            "4XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description The server failed */
+            "5XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
+    apply_deck_suggestion_api_v1_decks__filename__suggestions__suggestion_id__apply_post: {
+        parameters: {
+            query?: {
+                /** @description Folder path; `main` is the root, nested as `Tournament/2026` */
+                folder?: string;
+            };
+            header?: never;
+            path: {
+                filename: string;
+                suggestion_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["SuggestionApplyRequest"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["DeckSuggestionDone"];
+                };
+            };
+            /** @description The request was refused */
+            "4XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description The server failed */
+            "5XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
+    dismiss_deck_suggestion_api_v1_decks__filename__suggestions__suggestion_id__dismiss_post: {
+        parameters: {
+            query?: {
+                /** @description Folder path; `main` is the root, nested as `Tournament/2026` */
+                folder?: string;
+            };
+            header?: never;
+            path: {
+                filename: string;
+                suggestion_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["DeckSuggestionList"];
+                };
+            };
+            /** @description The request was refused */
+            "4XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description The server failed */
+            "5XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
+    undo_deck_suggestion_api_v1_decks__filename__suggestions__suggestion_id__undo_post: {
+        parameters: {
+            query?: {
+                /** @description Folder path; `main` is the root, nested as `Tournament/2026` */
+                folder?: string;
+            };
+            header?: never;
+            path: {
+                filename: string;
+                suggestion_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["DeckSuggestionDone"];
+                };
+            };
+            /** @description The request was refused */
+            "4XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description The server failed */
+            "5XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
+    list_deck_proposals_api_v1_deck_proposals_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["DeckProposalList"];
+                };
+            };
+            /** @description The request was refused */
+            "4XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description The server failed */
+            "5XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
+    propose_deck_api_v1_deck_proposals_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["DeckProposalInput"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["DeckProposalList"];
+                };
+            };
+            /** @description The request was refused */
+            "4XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description The server failed */
+            "5XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
+    apply_deck_proposal_api_v1_deck_proposals__proposal_id__apply_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                proposal_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ProposalApplyRequest"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["DeckProposalDone"];
+                };
+            };
+            /** @description The request was refused */
+            "4XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description The server failed */
+            "5XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
+    dismiss_deck_proposal_api_v1_deck_proposals__proposal_id__dismiss_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                proposal_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["DeckProposalList"];
+                };
+            };
+            /** @description The request was refused */
+            "4XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description The server failed */
+            "5XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
+    undo_deck_proposal_api_v1_deck_proposals__proposal_id__undo_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                proposal_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["DeckProposalList"];
+                };
+            };
+            /** @description The request was refused */
+            "4XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description The server failed */
+            "5XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
+    list_card_copies_api_v1_deck_copies_get: {
+        parameters: {
+            query: {
+                /** @description Collection file, e.g. `main.json` */
+                collection: string;
+                /** @description Copies in this deck count as free: for changing it */
+                deck?: string | null;
+                /** @description Folder path; `main` is the root, nested as `Tournament/2026` */
+                folder?: string;
+                /** @description Part of the card name */
+                q?: string;
+                archetype?: string;
+                /** @description Part of the card type, e.g. `Trap` or `Synchro` */
+                type?: string;
+                /** @description Only these cards, also those not owned */
+                card_id?: number[];
+                /** @description Leave out cards without a free copy */
+                only_free?: boolean;
+                limit?: number;
+                offset?: number;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CardCopiesPage"];
                 };
             };
             /** @description The request was refused */
@@ -20874,7 +23038,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["FolderNodeModel"];
+                    "application/json": components["schemas"]["DeckFolderChanged"];
                 };
             };
             /** @description The request was refused */
@@ -20958,7 +23122,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["FolderNodeModel"];
+                    "application/json": components["schemas"]["DeckFolderChanged"];
                 };
             };
             /** @description The request was refused */
@@ -20990,7 +23154,7 @@ export interface operations {
         };
         requestBody: {
             content: {
-                "application/json": components["schemas"]["FolderRenameRequest"];
+                "application/json": components["schemas"]["DeckFolderRename"];
             };
         };
         responses: {
@@ -21000,7 +23164,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["FolderNodeModel"];
+                    "application/json": components["schemas"]["DeckFolderChanged"];
                 };
             };
             /** @description The request was refused */
@@ -21058,9 +23222,134 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": {
-                        [key: string]: unknown;
-                    };
+                    "application/json": components["schemas"]["HistoryPage"];
+                };
+            };
+            /** @description The request was refused */
+            "4XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description The server failed */
+            "5XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
+    list_events_api_v1_history_events_get: {
+        parameters: {
+            query?: {
+                kind?: ("added" | "removed" | "moved" | "bought" | "sold" | "opened" | "decks" | "updates") | null;
+                /** @description Leaves out what only concerns other collections */
+                collection?: string | null;
+                /** @description ``next`` of the page before */
+                before?: string | null;
+                limit?: number;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HistoryEvents"];
+                };
+            };
+            /** @description The request was refused */
+            "4XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description The server failed */
+            "5XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
+    get_event_api_v1_history_events__event_id__get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                event_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HistoryEventDetail"];
+                };
+            };
+            /** @description The request was refused */
+            "4XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description The server failed */
+            "5XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
+    list_totals_api_v1_history_totals_get: {
+        parameters: {
+            query: {
+                /** @description Beginning of each period, ascending, with offset; the last one ends now */
+                start: string[];
+                collection?: string | null;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HistoryTotal"][];
                 };
             };
             /** @description The request was refused */
@@ -21138,9 +23427,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": {
-                        [key: string]: unknown;
-                    };
+                    "application/json": components["schemas"]["HistoryFull"];
                 };
             };
             /** @description The request was refused */
@@ -21180,9 +23467,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": {
-                        [key: string]: unknown;
-                    };
+                    "application/json": components["schemas"]["HistoryEntry"];
                 };
             };
             /** @description The request was refused */
@@ -24543,6 +26828,208 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["ArtworkAdded"];
+                };
+            };
+            /** @description The request was refused */
+            "4XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description The server failed */
+            "5XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
+    list_duels_api_v1_playtest_duels_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["DuelInfo"][];
+                };
+            };
+            /** @description The request was refused */
+            "4XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description The server failed */
+            "5XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
+    start_duel_api_v1_playtest_duels_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["DuelSetup"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Duel"];
+                };
+            };
+            /** @description The request was refused */
+            "4XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description The server failed */
+            "5XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
+    get_duel_api_v1_playtest_duels__duel_id__get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                duel_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Duel"];
+                };
+            };
+            /** @description The request was refused */
+            "4XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description The server failed */
+            "5XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
+    end_duel_api_v1_playtest_duels__duel_id__delete: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                duel_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description The request was refused */
+            "4XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description The server failed */
+            "5XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
+    act_api_v1_playtest_duels__duel_id__actions_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                duel_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["DuelActionRequest"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Duel"];
                 };
             };
             /** @description The request was refused */
@@ -28677,7 +31164,7 @@ export interface operations {
     list_undo_api_v1_undo_get: {
         parameters: {
             query: {
-                /** @description collection:<file> or ledger */
+                /** @description collection:<file>, deck:<folder/name> or ledger */
                 scope: string;
                 limit?: number;
                 /** @description If the ledger is damaged: answer with what comes before the damaged line. The header X-Ledger-Incomplete then names that line; figures are incomplete. */

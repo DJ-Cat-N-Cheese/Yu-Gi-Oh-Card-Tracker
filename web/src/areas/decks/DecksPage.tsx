@@ -1,14 +1,15 @@
 import "./decks.css";
 
 import { useQuery, useQueryClient } from "@tanstack/react-query";
-import { useDeferredValue, useMemo, useState } from "react";
+import { useDeferredValue, useEffect, useEffectEvent, useMemo, useState } from "react";
 import { useSearchParams } from "react-router";
 
 import { api, take } from "../../api/client";
 import { messageOf } from "../../api/errors";
 import { useChange } from "../../data/change";
 import { useUndoEntry } from "../../data/lastUndo";
-import { useOpenLibrary } from "../../data/openLibrary";
+import { rememberDone, sayDone } from "../../data/undo";
+import { useOwnedLibrary } from "../../data/openLibrary";
 import { Button } from "../../ui/Button";
 import { Chip, Chips } from "../../ui/Chip";
 import { CheckBox, SearchInput } from "../../ui/Field";
@@ -23,11 +24,12 @@ import { Segmented } from "../../ui/Segmented";
 import { SelectionBar } from "../../ui/SelectionBar";
 import { useAddressText } from "../../ui/useAddressText";
 import { useDeckChoices } from "./choices";
-import { deckAddress, deckName, decksCounted, decksQuery, folderName, foldersQuery, type Place, sayDeleted } from "./data";
+import { deckAddress, playAddress, deckName, decksCounted, decksQuery, folderBefore, folderName, foldersQuery, oneOf, type Place, sayDeleted } from "./data";
 import { DetailsDialog, ExportDialog, failedText, MoveDecksDialog, NewDeckDialog, RenameDeckDialog } from "./DeckDialogs";
 import { DeckRow, STAR } from "./DeckRow";
 import { allTags, type DeckFilter, type DeckItem, flatFolders, folderColor, type FolderNode, NO_FOLDER, selectDecks, type Sort, SORTS } from "./deckList";
-import { DeleteFolderDialog, FolderDialog } from "./FolderDialogs";
+import { Proposals } from "./Proposals";
+import { DeleteFolderDialog, FolderDialog, useDeleteFolder } from "./FolderDialogs";
 
 type Open =
   | { what: "new"; from: "empty" | "file" | "link" }
@@ -62,7 +64,7 @@ function useDeckFilter() {
   return {
     filter,
     typed,
-    tiles: look ? look === "tiles" : window.matchMedia("(max-width: 699px)").matches,
+    tiles: look === "tiles",
     setLook: (next: "tiles" | "list") => put((address) => address.set("look", next)),
     search: setTyped,
     showAll: () => {
@@ -88,10 +90,10 @@ function useDeckFilter() {
 
 export function Component() {
   const client = useQueryClient();
-  const { library } = useOpenLibrary();
+  const { library } = useOwnedLibrary();
   const { from, banlist, ready } = useDeckChoices();
   const { data: decks, error, refetch } = useQuery({ ...decksQuery(from, banlist), enabled: ready });
-  const { data: tree } = useQuery(foldersQuery);
+  const { data: tree, isFetching: isTreeLoading } = useQuery(foldersQuery);
   const { filter, typed, tiles, showAll, setLook, search, setSort, setInside, show, setTags } = useDeckFilter();
   const [open, setOpen] = useState<Open>();
   const [chosen, setChosen] = useState<ReadonlySet<string>>();
@@ -102,11 +104,12 @@ export function Component() {
     send: ({ folder, filename, on }: Place & { on: boolean }, once) =>
       take(api.PATCH("/api/v1/decks/{filename}/metadata", { params: { path: { filename }, query: { folder } }, body: { favorite: on }, headers: once })),
     refreshes: ["decks"],
+    onSaved: (deck) => deck?.undo_id && rememberDone(client, [deck.undo_id]),
   });
   const duplicate = useChange({
     send: ({ folder, filename }: Place, once) => take(api.POST("/api/v1/decks/{filename}/duplicate", { params: { path: { filename }, query: { folder } }, body: {}, headers: once })),
     refreshes: ["decks"],
-    onSaved: (made) => say(made ? `${deckName(made.filename)} created` : "Duplicated"),
+    onSaved: (made) => sayDone(client, made ? `${deckName(made.filename)} created` : "Duplicated", made),
   });
   const remove = useChange({
     send: (places: readonly Place[], once) => take(api.POST("/api/v1/decks/bulk-delete", { body: { decks: places.map(({ folder, filename }) => ({ folder, filename })) }, headers: once })),
@@ -115,9 +118,19 @@ export function Component() {
       setChosen(undefined);
       const done = result?.done ?? places;
       if (result && result.errors.length > 0) say(failedText(result.errors, "deleted"), { bad: true });
-      if (done.length > 0) sayDeleted(client, `${done.length === 1 ? deckName(done[0]!.filename) : decksCounted(done.length)} deleted`, result?.undo ?? []);
+      if (done.length > 0) sayDeleted(client, `${done.length === 1 ? deckName(done[0]!.filename) : decksCounted(done.length)} deleted`, oneOf(done), result?.undo_id);
     },
   });
+
+  const viewed = typeof filter.view === "object" ? filter.view.folder : undefined;
+  const showFolder = useEffectEvent((folder: string) => show({ folder }));
+  useEffect(() => {
+    if (viewed === undefined || isTreeLoading || !tree || flatFolders(tree).some(({ path }) => path === viewed)) return;
+    const old = folderBefore(viewed);
+    if (old !== undefined) showFolder(old); // its new name was undone
+  }, [viewed, isTreeLoading, tree]);
+
+  const emptyFolder = useDeleteFolder(() => show("all"));
 
   const shown = useMemo(() => {
     const nameOf = (id: number) => {
@@ -153,6 +166,7 @@ export function Component() {
 
   const entries = (deck: DeckItem): MenuEntry[] => [
     { label: "Open", icon: "edit", to: deckAddress(deck) },
+    { label: "Playtest", icon: "play", to: playAddress(deck) },
     { label: "Tags, cover, notes", icon: "tag", onSelect: () => setOpen({ what: "details", deck }) },
     { label: "Rename", icon: "edit", onSelect: () => setOpen({ what: "rename", deck }) },
     { label: "Duplicate", icon: "copies", onSelect: () => duplicate.run(deck) },
@@ -161,7 +175,7 @@ export function Component() {
     "line",
     { label: "Delete", icon: "trash", danger: true, onSelect: () => remove.run([deck]) },
   ];
-  const removeFolder = (folder: FolderNode) => setOpen({ what: "delete-folder", folder });
+  const removeFolder = (folder: FolderNode) => (folder.total_count === 0 ? emptyFolder.remove.run({ folder, mode: "move_to_main" }) : setOpen({ what: "delete-folder", folder }));
   const filtered = filter.text !== "" || filter.view !== "all" || filter.tags.length > 0;
 
   return (
@@ -181,6 +195,7 @@ export function Component() {
         <NotSavedNote change={favorite} />
         <NotSavedNote change={duplicate} />
         <NotSavedNote change={remove} />
+        <NotSavedNote change={emptyFolder.remove} />
       </div>
       <div className="decks-top">
         <SearchInput label="Search decks" value={typed} onChange={search} />
@@ -233,6 +248,7 @@ export function Component() {
         </Chips>
       )}
       <span className="sr" role="status">{filtered && `${decksCounted(shown.length)} shown`}</span>
+      {shown.length > 0 && !tiles && <div className="decks-head" aria-hidden="true"><span>Deck</span><span>What is in it</span><span>Key cards</span><span>Rules</span><span>Yours</span></div>}
       {shown.length > 0 ? (
         <ul className={tiles ? "decks decks--tiles" : "decks"} aria-label="Decks">
           {shown.map((deck) => (
@@ -258,6 +274,7 @@ export function Component() {
           }
         />
       )}
+      <Proposals library={library} folder={here} />
       {marked && (
         <SelectionBar count={marked.length} unit="deck" onClear={() => setChosen(new Set())}>
           {marked.length < shown.length && <Button look="quiet" onClick={() => setChosen(new Set(shown.map(({ key }) => key)))}>Select all {shown.length} shown</Button>}
@@ -276,7 +293,7 @@ export function Component() {
   );
 }
 
-function detailsOf(deck: DeckItem, library: ReturnType<typeof useOpenLibrary>["library"]) {
+function detailsOf(deck: DeckItem, library: ReturnType<typeof useOwnedLibrary>["library"]) {
   const covers = (deck.summary?.card_ids ?? []).map((image) => {
     const card = library?.cardOf.get(image);
     return { image, name: (card === undefined ? undefined : library!.cards.name[card]) ?? `Card ${image}` };

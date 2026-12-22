@@ -1,9 +1,9 @@
 # Nothing lost: decks (screen group G3)
 
-Function of the old page, where it is now, and its test. "Server" and "logic" are built and tested; "screen" says which screen will hold it.
-State: only the server part and the logic exist; no screen has been built yet, so no line is finished.
+Function of the old page, where it is now, and its test. "Server" and "logic" are built and tested; "screen" says which screen holds it.
+State: deck list, editor, test hand, pull list and stats are built. "Screen" without a test means it was only looked at.
 
-Tests: S = `tests/test_deck_summary.py`, C = `tests/test_api_decks_coverage.py`, D = `deck.test.ts`, L = `deckList.test.ts`, H = `testHand.test.ts` (in `web/src/areas/decks`).
+Tests: S = `tests/test_deck_summary.py`, C = `tests/test_api_decks_coverage.py`, D = `deck.test.ts`, L = `deckList.test.ts`, H = `testHand.test.ts` (in `web/src/areas/decks`); in the browser: `web/e2e/decks/list.spec.ts` and `editor.spec.ts`.
 
 ## Deck library (`src/ui/components/deck_library_view.py`)
 | Old function | Screen | Server or logic, test |
@@ -13,7 +13,7 @@ Tests: S = `tests/test_deck_summary.py`, C = `tests/test_api_decks_coverage.py`,
 | Include subfolders | Find decks | `inside` L |
 | New folder: name, parent, description, colour; new subfolder | Folder dialog | `POST /deck-folders` C; `folderPath` L |
 | Rename a folder, change its colour | Folder menu | `POST /deck-folders/rename`, `PATCH /deck-folders` C; `renamedPath`, `folderColor` L |
-| Delete a folder, keep the decks or delete them | Folder dialog; a folder with other files stays and the message says so | `DELETE /deck-folders?mode=` C, `test_a_folder_with_other_files_stays_and_says_so` |
+| Delete a folder, keep the decks or delete them | Folder dialog; a folder with other files stays and the message says so. An empty one goes at once, with Undo | `DELETE /deck-folders?mode=` C, `test_a_folder_with_other_files_stays_and_says_so` |
 | Search in name, folder, notes, format, tags | Decks, search | `selectDecks` L; new: also card names |
 | Filter by tag, clear it | Find decks, tag on the deck | L |
 | Sort: favourites and recent, name, changed, most owned, Main Deck size | Decks, sort | `SORTS` L |
@@ -39,7 +39,7 @@ Tests: S = `tests/test_deck_summary.py`, C = `tests/test_api_decks_coverage.py`,
 | Save ban list as | Save ban list as | `PUT /banlists/{name}` S |
 | Forbidden, limited, semi-limited and points on each card, also in the search | Editor, search | `cards[].allowed, points` S, `GET /banlists/{name}` S |
 | Points of the deck and the limit | Editor | S |
-| Undo of the last change, also of an earlier visit | Editor | this visit: `undo` D; earlier: waits for `/undo` |
+| Undo of the last change, also of an earlier visit | Editor | `last_change` of the deck, `POST /undo`; e2e `decks/undo.spec.ts` |
 | Save, save as | Saved by itself; menu | `PUT /decks/{name}`, `POST .../duplicate` C |
 | Move, new folder, delete | Menu | C |
 | Export full or missing as YDK, CSV, JSON, Cardmarket wants to copy | Export dialog | `GET /decks/{name}/export` C |
@@ -49,13 +49,13 @@ Tests: S = `tests/test_deck_summary.py`, C = `tests/test_api_decks_coverage.py`,
 | Wrong area: Extra Deck card in the Main Deck and the other way round | Note with undo | `sectionFor` D; rule S |
 | More than 3 copies, or more than the list allows; full areas | Note, mark | D, S |
 | Sort Main, Extra or Side Deck | Menu | `sorted` D |
-| -1, info, +1 on a card; card window with printings, places and quantity | Bar of the chosen card, card page | D; screen |
+| -1, info, +1 on a card; card window with printings, places and quantity | + and − on the stack (mouse, keyboard) and in the card window; card page | D; screen |
 | Which copies are missing, per copy | Mark on the stack | `missingPerStack` D |
-| Large card on hover: text, values, prices, storage | Editor | screen |
+| Large card on hover: text, values, prices, storage | Card window (tap or click); prices on the card page | screen |
 | Totals, ratio, types, hand traps, curve, top archetype | Stats | S |
 | Test hand: new, draw one more, mulligan, what each card is, three chances with their counts, number of the shuffle, mulligans | Test hand | H; S |
 | Pull list: by storage and place, tick off, open the storage or the place, missing with need and own | Pull list | `GET /decks/{name}/pull-list` S |
-| Deck changed elsewhere while open | Take theirs, keep mine | server C; the page waits for R4-01 |
+| Deck changed elsewhere while open | Take theirs, keep mine | own step on the newer deck with `If-Match`; asks only if it does not fit |
 | Send unsaved changes before leaving or playing | Editor | screen |
 
 ## Differences on purpose
@@ -65,6 +65,11 @@ Tests: S = `tests/test_deck_summary.py`, C = `tests/test_api_decks_coverage.py`,
 - A new deck never replaces one of the same name, also not one that differs only in case or in how accents are stored.
 - A card dropped in the wrong area goes to the right one with a note and undo. The old page put it back.
 - The archetype count leaves out the Side Deck, as in the approved design; the old page counted it.
+
+- Dragging inside an area moves the whole stack; to another area it moves one copy.
+
+## Drawn but not built
+- The bar of the chosen card under the Main Deck: a tap opens the card window, which has the same buttons.
 
 ## The 21 concepts for behaviour, decks
 What applies on the deck screens. Shared behaviour (undo note, placeholders, saving, field checks, haptics, transitions) comes from the foundation. "Ready" means the logic or server part exists; every line is still to be checked on the screen.
@@ -81,7 +86,7 @@ What applies on the deck screens. Shared behaviour (undo note, placeholders, sav
 | 8 | Smart defaults | Last collection, storage, ban list, sort and view; the open folder for a new deck | second visit; ban list and storage need a place in `Preferences` |
 | 9 | Inline validation | Deck and folder names: taken, or a character that is not allowed | screen |
 | 10 | Forgiving format | Deck link with or without `https://` and `www`; deck text pasted with empty lines and comments | text ready: `parse_ydk`; link open |
-| 11 | Reversibility | Undo for every deck change. Deleting a deck asks nothing: "Blue-Eyes deleted" with Undo for 8 s (several deletions: one message, one Undo), which brings it back with folder, tags, notes, cover, favourite and ban list, byte for byte. A question only for a folder with decks in it (keep or delete them) | server ready: `test_a_deleted_deck_comes_back_whole`; cards: `undo`; message: screen |
+| 11 | Reversibility | Undo for every deck change. Deleting a deck asks nothing: "Blue-Eyes deleted" with Undo for 8 s (several deletions: one message, one Undo), which brings it back with folder, tags, notes, cover, favourite and ban list, byte for byte. A question only for a folder with decks in it (keep or delete them) | `tests/test_deck_undo.py` for every kind; message, editor, History and later visits; e2e `decks/undo.spec.ts` |
 | 12 | Direct manipulation | Drag from the search, between and inside the areas, out of the deck; the same with buttons and by keyboard. By finger: hold a card 250 ms to lift it. A tap always opens the card; "Move" starts selecting (card, then place). In the list view swipe left removes, with Undo | ready: `add`, `move`, `takeOut` |
 | 13 | Spatial continuity | Back from a deck: same place, search and filters. The phone's back button closes an open card or dialog first | back button |
 | 14 | Haptic feedback | Dropping a card | real phone |
@@ -92,3 +97,41 @@ What applies on the deck screens. Shared behaviour (undo note, placeholders, sav
 | 19 | Recognition over recall | Cover chosen from the pictures of the deck; tags already used are offered | ready: `allTags` |
 | 20 | Wayfinding | Address for deck, folder and tab | reload |
 | 21 | Scent of information | "Pull list 52", "11 missing, €36.30" | ready: summary |
+
+# Nothing lost: playtest
+
+Old page: `src/ui/playtest.py` with `playtest_board_assets.py`. Tests: P = `tests/test_playtest_api.py` (every action of the old page over HTTP), X = `expect.test.ts` (what the page shows before the answer equals what the engine does), B = `web/e2e/playtest/playtest.spec.ts`.
+
+| Old function | Now | Test |
+|---|---|---|
+| Two decks or alone, who goes first, seed, start | "New game" or "Change"; Play in the deck list starts at once | P, B |
+| See both hands, play as player 1 or 2 (board turned) | View in the setup and under "Setup and keys" | P, B |
+| No deck yet, leads to the decks | Empty page with a button | B |
+| Click a card: its actions; large picture and text on hover | Beside the board; below 1100 px a window | B |
+| Summon, set, activate, flip, attack, change position, face-down, to hand, graveyard, banished (also face-down), deck top or bottom, Extra Deck | Actions of the card. "Set" and summons ask for the place, one free place is taken at once | P, X, B |
+| Drag a card to any place | the same, with the mouse; by finger hold it first | B, P |
+| Materials: attach, detach; counters; tokens | Actions of the card, Token | P, X |
+| Draw, send from the top, shuffle, new hand, reveal the top, look through it and the reminder to shuffle | Menu of the deck; the reminder is a window with "Shuffle" and "Later" | P, B |
+| Graveyard, banished, Extra Deck as a list | Tap the pile; search from six cards on | B |
+| Phases, next phase, end turn, life points (+, −, half), coin, die | Beside the board; on a phone Next phase, Draw, Undo in the bar, the rest under "More" | P, B |
+| Undo, redo, start over, log, clear the log | the same; starting over asks nothing and has Undo | P, B |
+| Keys D, Z, Y, Space, F, P, G, B, H | the same, and Esc | B |
+| Saved decks are never changed | the same | P |
+
+New: a game goes on after reloading and on another device, for a day without a move or until OpenYuGi starts again. Up to three games per person.
+
+# Nothing lost: history
+
+Old page: `src/ui/history.py`. Tests: E = `tests/test_history_events.py`, W = `words.test.ts`, B = `web/e2e/history/history.spec.ts`.
+
+| Old function | Now | Test |
+|---|---|---|
+| Every entry, newest first, 50 per page | History, Full log | B |
+| Filters: entity type (also others than offered), entity id by its beginning, actor, source, action, from, until, text | the same under "Filters" and as chips. Days are days here, no longer UTC | B |
+| Filters in the address, old links | `/history?entity_type=...` leads to the full log with the same filters | B |
+| Before, after, id, group, reason, metadata, full change as JSON | Open an entry | B |
+| Show related changes | "Everything done together" | B |
+| Number of entries, size of the log, "of more" while counting | above the entries | B |
+| Warning while entries wait to be written | on every page | shell |
+
+New: the timeline with cards, twelve weeks, and Undo from an entry. Undo adds an entry and removes none. An entry made before this version has no link to its undo step and says so.

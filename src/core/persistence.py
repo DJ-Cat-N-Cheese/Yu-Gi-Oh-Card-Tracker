@@ -15,7 +15,7 @@ import unicodedata
 from urllib.parse import unquote
 from contextlib import ExitStack, contextmanager
 from pydantic import AfterValidator
-from typing import Annotated, Any, Callable, Dict, Iterable, Iterator, List, Mapping, NamedTuple, Optional, Tuple
+from typing import Annotated, Any, Callable, Dict, Iterable, Iterator, List, Mapping, NamedTuple, Optional, Tuple, Union
 from src.core.models import Collection, Deck
 from src.core.audit import audit
 from src.core import audit_snapshots, collection_change, live, stack_origin, ydk
@@ -991,8 +991,8 @@ class PersistenceManager:
             audit.record("deck_folder", clean_group, "update" if stays else "delete",
                          before={"folder": clean_group, "mode": mode},
                          after={"folder": clean_group, "other_files": len(left) - len(errors)} if left is not None else None,
-                         summary=(f"Took the decks out of folder {clean_group} ({mode}); it stays: {reason}"
-                                  if stays else f"Deleted deck folder {clean_group} ({mode})"),
+                         summary=(f"{'Deleted the decks in' if mode == 'delete_contents' else 'Moved the decks to the main folder out of'} deck folder {clean_group}; it stays: {reason}"
+                                  if stays else f"Deleted deck folder {clean_group}{' with its decks' if mode == 'delete_contents' else ', its decks moved to the main folder'}"),
                          metadata={"moved": len(moved), "deleted_decks": len(restore_ids), **({"errors": errors} if errors else {})})
         return moved
 
@@ -1156,8 +1156,8 @@ class PersistenceManager:
         return deck
 
     @_deck_names_locked_if_new
-    def save_deck_content(self, content: str, filename: str, group: str = 'main', *, create: bool = False):
-        """Atomically saves raw .ydk content to a deck file in a specific group.
+    def save_deck_content(self, content: Union[str, bytes], filename: str, group: str = 'main', *, create: bool = False):
+        """Atomically saves raw .ydk content to a deck file in a specific group; bytes are written as they are.
 
         ``create=True`` is for a new deck: ``FileExistsError`` if one of that name is there.
         """
@@ -1169,7 +1169,7 @@ class PersistenceManager:
         with lock_for(filepath):
             before = audit_snapshots.read_ydk_sections(filepath)
             try:
-                self._atomic_write_text(filepath, lambda f: f.write(content))
+                self._atomic_write_text(filepath, lambda f: f.write(content) if isinstance(content, str) else f.buffer.write(content))
             except Exception as e:
                 logger.error(f"Error saving deck content {filename}: {e}")
                 raise

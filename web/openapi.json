@@ -5850,10 +5850,10 @@
                   "type": "null"
                 }
               ],
-              "description": "Collection file to count owned and missing copies from",
+              "description": "Collection file to count owned and missing copies from; `*`: all of them together",
               "title": "Collection"
             },
-            "description": "Collection file to count owned and missing copies from"
+            "description": "Collection file to count owned and missing copies from; `*`: all of them together"
           },
           {
             "name": "storage",
@@ -6130,10 +6130,10 @@
                   "type": "null"
                 }
               ],
-              "description": "Collection file to compute ownership_pct against",
+              "description": "Collection file to count owned and missing copies from; `*`: all of them together",
               "title": "Collection"
             },
-            "description": "Collection file to compute ownership_pct against"
+            "description": "Collection file to count owned and missing copies from; `*`: all of them together"
           },
           {
             "name": "storage",
@@ -6883,7 +6883,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/DeckInfo"
+                  "$ref": "#/components/schemas/DeckInfoChanged"
                 }
               }
             }
@@ -7121,6 +7121,863 @@
               "application/json": {
                 "schema": {
                   "$ref": "#/components/schemas/DeckPage"
+                }
+              }
+            }
+          },
+          "4XX": {
+            "description": "The request was refused",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "5XX": {
+            "description": "The server failed",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/decks/{filename}/suggestions": {
+      "get": {
+        "tags": [
+          "decks"
+        ],
+        "summary": "List Deck Suggestions",
+        "description": "What an assistant suggested for a deck. Nothing of it is in the deck before a person applies it.",
+        "operationId": "list_deck_suggestions_api_v1_decks__filename__suggestions_get",
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "filename",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Filename"
+            }
+          },
+          {
+            "name": "folder",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "description": "Folder path; `main` is the root, nested as `Tournament/2026`",
+              "default": "main",
+              "title": "Folder"
+            },
+            "description": "Folder path; `main` is the root, nested as `Tournament/2026`"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DeckSuggestionList"
+                }
+              }
+            }
+          },
+          "4XX": {
+            "description": "The request was refused",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "5XX": {
+            "description": "The server failed",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          }
+        }
+      },
+      "post": {
+        "tags": [
+          "decks"
+        ],
+        "summary": "Add Deck Suggestions",
+        "description": "Suggest changes to a deck. The deck stays as it is; a person sees each suggestion with its reason and decides.\n\nAll of them are stored, or none. At most 30 may be open for one deck.",
+        "operationId": "add_deck_suggestions_api_v1_decks__filename__suggestions_post",
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "filename",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Filename"
+            }
+          },
+          {
+            "name": "folder",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "description": "Folder path; `main` is the root, nested as `Tournament/2026`",
+              "default": "main",
+              "title": "Folder"
+            },
+            "description": "Folder path; `main` is the root, nested as `Tournament/2026`"
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/DeckSuggestionsRequest"
+              }
+            }
+          }
+        },
+        "responses": {
+          "201": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DeckSuggestionList"
+                }
+              }
+            }
+          },
+          "4XX": {
+            "description": "The request was refused",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "5XX": {
+            "description": "The server failed",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/decks/{filename}/suggestions/{suggestion_id}/apply": {
+      "post": {
+        "tags": [
+          "decks"
+        ],
+        "summary": "Apply Deck Suggestion",
+        "description": "Change the deck as suggested, for the person who decided it. 409 `deck_changed`: the deck is another one than the\nsuggestion was made for; say so, and send `although_changed` if it is still wanted.",
+        "operationId": "apply_deck_suggestion_api_v1_decks__filename__suggestions__suggestion_id__apply_post",
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "filename",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Filename"
+            }
+          },
+          {
+            "name": "suggestion_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Suggestion Id"
+            }
+          },
+          {
+            "name": "folder",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "description": "Folder path; `main` is the root, nested as `Tournament/2026`",
+              "default": "main",
+              "title": "Folder"
+            },
+            "description": "Folder path; `main` is the root, nested as `Tournament/2026`"
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/SuggestionApplyRequest"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DeckSuggestionDone"
+                }
+              }
+            }
+          },
+          "4XX": {
+            "description": "The request was refused",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "5XX": {
+            "description": "The server failed",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/decks/{filename}/suggestions/{suggestion_id}/dismiss": {
+      "post": {
+        "tags": [
+          "decks"
+        ],
+        "summary": "Dismiss Deck Suggestion",
+        "operationId": "dismiss_deck_suggestion_api_v1_decks__filename__suggestions__suggestion_id__dismiss_post",
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "filename",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Filename"
+            }
+          },
+          {
+            "name": "suggestion_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Suggestion Id"
+            }
+          },
+          {
+            "name": "folder",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "description": "Folder path; `main` is the root, nested as `Tournament/2026`",
+              "default": "main",
+              "title": "Folder"
+            },
+            "description": "Folder path; `main` is the root, nested as `Tournament/2026`"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DeckSuggestionList"
+                }
+              }
+            }
+          },
+          "4XX": {
+            "description": "The request was refused",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "5XX": {
+            "description": "The server failed",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/decks/{filename}/suggestions/{suggestion_id}/undo": {
+      "post": {
+        "tags": [
+          "decks"
+        ],
+        "summary": "Undo Deck Suggestion",
+        "description": "The suggestion is open again. If it was applied, the deck gets the cards it had before; 409 if it was changed since.",
+        "operationId": "undo_deck_suggestion_api_v1_decks__filename__suggestions__suggestion_id__undo_post",
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "filename",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Filename"
+            }
+          },
+          {
+            "name": "suggestion_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Suggestion Id"
+            }
+          },
+          {
+            "name": "folder",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "description": "Folder path; `main` is the root, nested as `Tournament/2026`",
+              "default": "main",
+              "title": "Folder"
+            },
+            "description": "Folder path; `main` is the root, nested as `Tournament/2026`"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DeckSuggestionDone"
+                }
+              }
+            }
+          },
+          "4XX": {
+            "description": "The request was refused",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "5XX": {
+            "description": "The server failed",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/deck-proposals": {
+      "get": {
+        "tags": [
+          "decks"
+        ],
+        "summary": "List Deck Proposals",
+        "description": "New decks an assistant proposed. None of them is a deck before a person applies it.",
+        "operationId": "list_deck_proposals_api_v1_deck_proposals_get",
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DeckProposalList"
+                }
+              }
+            }
+          },
+          "4XX": {
+            "description": "The request was refused",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "5XX": {
+            "description": "The server failed",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ]
+      },
+      "post": {
+        "tags": [
+          "decks"
+        ],
+        "summary": "Propose Deck",
+        "description": "Propose a whole new deck. Nothing is saved among the decks; a person sees it with its reason and decides.\n\nAt most 10 may be open. 400 names every card that is unknown, in the wrong part or there more than three times.",
+        "operationId": "propose_deck_api_v1_deck_proposals_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/DeckProposalInput"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DeckProposalList"
+                }
+              }
+            }
+          },
+          "4XX": {
+            "description": "The request was refused",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "5XX": {
+            "description": "The server failed",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ]
+      }
+    },
+    "/api/v1/deck-proposals/{proposal_id}/apply": {
+      "post": {
+        "tags": [
+          "decks"
+        ],
+        "summary": "Apply Deck Proposal",
+        "description": "Make a deck of it, for the person who decided it. It never replaces a deck.",
+        "operationId": "apply_deck_proposal_api_v1_deck_proposals__proposal_id__apply_post",
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "proposal_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Proposal Id"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ProposalApplyRequest"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DeckProposalDone"
+                }
+              }
+            }
+          },
+          "4XX": {
+            "description": "The request was refused",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "5XX": {
+            "description": "The server failed",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/deck-proposals/{proposal_id}/dismiss": {
+      "post": {
+        "tags": [
+          "decks"
+        ],
+        "summary": "Dismiss Deck Proposal",
+        "operationId": "dismiss_deck_proposal_api_v1_deck_proposals__proposal_id__dismiss_post",
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "proposal_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Proposal Id"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DeckProposalList"
+                }
+              }
+            }
+          },
+          "4XX": {
+            "description": "The request was refused",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "5XX": {
+            "description": "The server failed",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/deck-proposals/{proposal_id}/undo": {
+      "post": {
+        "tags": [
+          "decks"
+        ],
+        "summary": "Undo Deck Proposal",
+        "description": "The proposal is open again. The deck that was made of it is removed; 409 if anything about it was changed since.",
+        "operationId": "undo_deck_proposal_api_v1_deck_proposals__proposal_id__undo_post",
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "proposal_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Proposal Id"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DeckProposalList"
+                }
+              }
+            }
+          },
+          "4XX": {
+            "description": "The request was refused",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "5XX": {
+            "description": "The server failed",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/deck-copies": {
+      "get": {
+        "tags": [
+          "decks"
+        ],
+        "summary": "List Card Copies",
+        "description": "The cards of a collection with the copies that no other deck uses.",
+        "operationId": "list_card_copies_api_v1_deck_copies_get",
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "collection",
+            "in": "query",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "description": "Collection file, e.g. `main.json`",
+              "title": "Collection"
+            },
+            "description": "Collection file, e.g. `main.json`"
+          },
+          {
+            "name": "deck",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Copies in this deck count as free: for changing it",
+              "title": "Deck"
+            },
+            "description": "Copies in this deck count as free: for changing it"
+          },
+          {
+            "name": "folder",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "description": "Folder path; `main` is the root, nested as `Tournament/2026`",
+              "default": "main",
+              "title": "Folder"
+            },
+            "description": "Folder path; `main` is the root, nested as `Tournament/2026`"
+          },
+          {
+            "name": "q",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "maxLength": 200,
+              "description": "Part of the card name",
+              "default": "",
+              "title": "Q"
+            },
+            "description": "Part of the card name"
+          },
+          {
+            "name": "archetype",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "maxLength": 200,
+              "default": "",
+              "title": "Archetype"
+            }
+          },
+          {
+            "name": "type",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "maxLength": 100,
+              "description": "Part of the card type, e.g. `Trap` or `Synchro`",
+              "default": "",
+              "title": "Type"
+            },
+            "description": "Part of the card type, e.g. `Trap` or `Synchro`"
+          },
+          {
+            "name": "card_id",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "array",
+              "items": {
+                "type": "integer"
+              },
+              "maxItems": 200,
+              "description": "Only these cards, also those not owned",
+              "default": [],
+              "title": "Card Id"
+            },
+            "description": "Only these cards, also those not owned"
+          },
+          {
+            "name": "only_free",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "boolean",
+              "description": "Leave out cards without a free copy",
+              "default": false,
+              "title": "Only Free"
+            },
+            "description": "Leave out cards without a free copy"
+          },
+          {
+            "name": "limit",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "maximum": 1000,
+              "minimum": 1,
+              "default": 200,
+              "title": "Limit"
+            }
+          },
+          {
+            "name": "offset",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "minimum": 0,
+              "default": 0,
+              "title": "Offset"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CardCopiesPage"
                 }
               }
             }
@@ -7457,7 +8314,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/FolderNodeModel"
+                  "$ref": "#/components/schemas/DeckFolderChanged"
                 }
               }
             }
@@ -7512,7 +8369,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/FolderNodeModel"
+                  "$ref": "#/components/schemas/DeckFolderChanged"
                 }
               }
             }
@@ -7618,13 +8475,13 @@
           "decks"
         ],
         "summary": "Rename Deck Folder",
-        "description": "Rename or move a folder with its decks and subfolders (``new_path`` may change the parent).",
+        "description": "Rename or move a folder with its decks and subfolders (``new_path`` may change the parent), together with its look.",
         "operationId": "rename_deck_folder_api_v1_deck_folders_rename_post",
         "requestBody": {
           "content": {
             "application/json": {
               "schema": {
-                "$ref": "#/components/schemas/FolderRenameRequest"
+                "$ref": "#/components/schemas/DeckFolderRename"
               }
             }
           },
@@ -7636,7 +8493,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/FolderNodeModel"
+                  "$ref": "#/components/schemas/DeckFolderChanged"
                 }
               }
             }
@@ -7895,9 +8752,273 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "type": "object",
-                  "additionalProperties": true,
-                  "title": "Response List History Api V1 History Get"
+                  "$ref": "#/components/schemas/HistoryPage"
+                }
+              }
+            }
+          },
+          "4XX": {
+            "description": "The request was refused",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "5XX": {
+            "description": "The server failed",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/history/events": {
+      "get": {
+        "tags": [
+          "history"
+        ],
+        "summary": "List Events",
+        "description": "What happened, newest first: one event for everything that was done together.",
+        "operationId": "list_events_api_v1_history_events_get",
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "kind",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "enum": [
+                    "added",
+                    "removed",
+                    "moved",
+                    "bought",
+                    "sold",
+                    "opened",
+                    "decks",
+                    "updates"
+                  ],
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Kind"
+            }
+          },
+          {
+            "name": "collection",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Leaves out what only concerns other collections",
+              "title": "Collection"
+            },
+            "description": "Leaves out what only concerns other collections"
+          },
+          {
+            "name": "before",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "``next`` of the page before",
+              "title": "Before"
+            },
+            "description": "``next`` of the page before"
+          },
+          {
+            "name": "limit",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "maximum": 200,
+              "minimum": 1,
+              "default": 40,
+              "title": "Limit"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HistoryEvents"
+                }
+              }
+            }
+          },
+          "4XX": {
+            "description": "The request was refused",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "5XX": {
+            "description": "The server failed",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/history/events/{event_id}": {
+      "get": {
+        "tags": [
+          "history"
+        ],
+        "summary": "Get Event",
+        "description": "One event with up to 500 of its cards, and whether it can be undone.",
+        "operationId": "get_event_api_v1_history_events__event_id__get",
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "event_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Event Id"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HistoryEventDetail"
+                }
+              }
+            }
+          },
+          "4XX": {
+            "description": "The request was refused",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "5XX": {
+            "description": "The server failed",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/history/totals": {
+      "get": {
+        "tags": [
+          "history"
+        ],
+        "summary": "List Totals",
+        "description": "Copies added and removed per period.",
+        "operationId": "list_totals_api_v1_history_totals_get",
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "start",
+            "in": "query",
+            "required": true,
+            "schema": {
+              "type": "array",
+              "items": {
+                "type": "string",
+                "format": "date-time"
+              },
+              "maxItems": 100,
+              "description": "Beginning of each period, ascending, with offset; the last one ends now",
+              "title": "Start"
+            },
+            "description": "Beginning of each period, ascending, with offset; the last one ends now"
+          },
+          {
+            "name": "collection",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Collection"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/components/schemas/HistoryTotal"
+                  },
+                  "title": "Response List Totals Api V1 History Totals Get"
                 }
               }
             }
@@ -8002,9 +9123,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "type": "object",
-                  "additionalProperties": true,
-                  "title": "Response Get History Entry Full Api V1 History  Entry Id  Full Get"
+                  "$ref": "#/components/schemas/HistoryFull"
                 }
               }
             }
@@ -8061,9 +9180,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "type": "object",
-                  "additionalProperties": true,
-                  "title": "Response Get History Entry Api V1 History  Entry Id  Get"
+                  "$ref": "#/components/schemas/HistoryEntry"
                 }
               }
             }
@@ -14357,6 +15474,285 @@
                     "type": "boolean",
                     "description": "true: this printing gets the artwork. Otherwise it becomes a printing of its own, with the same code and rarity"
                   }
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/playtest/duels": {
+      "get": {
+        "tags": [
+          "playtest"
+        ],
+        "summary": "List Duels",
+        "description": "Your running duels, the latest first. They end after a day without a move, and when OpenYuGi restarts.",
+        "operationId": "list_duels_api_v1_playtest_duels_get",
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "items": {
+                    "$ref": "#/components/schemas/DuelInfo"
+                  },
+                  "type": "array",
+                  "title": "Response List Duels Api V1 Playtest Duels Get"
+                }
+              }
+            }
+          },
+          "4XX": {
+            "description": "The request was refused",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "5XX": {
+            "description": "The server failed",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ]
+      },
+      "post": {
+        "tags": [
+          "playtest"
+        ],
+        "summary": "Start Duel",
+        "description": "Shuffles both decks and draws five cards each.",
+        "operationId": "start_duel_api_v1_playtest_duels_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/DuelSetup"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Duel"
+                }
+              }
+            }
+          },
+          "4XX": {
+            "description": "The request was refused",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "5XX": {
+            "description": "The server failed",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ]
+      }
+    },
+    "/api/v1/playtest/duels/{duel_id}": {
+      "get": {
+        "tags": [
+          "playtest"
+        ],
+        "summary": "Get Duel",
+        "operationId": "get_duel_api_v1_playtest_duels__duel_id__get",
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "duel_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Duel Id"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Duel"
+                }
+              }
+            }
+          },
+          "4XX": {
+            "description": "The request was refused",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "5XX": {
+            "description": "The server failed",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          }
+        }
+      },
+      "delete": {
+        "tags": [
+          "playtest"
+        ],
+        "summary": "End Duel",
+        "operationId": "end_duel_api_v1_playtest_duels__duel_id__delete",
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "duel_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Duel Id"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "Successful Response"
+          },
+          "4XX": {
+            "description": "The request was refused",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "5XX": {
+            "description": "The server failed",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/playtest/duels/{duel_id}/actions": {
+      "post": {
+        "tags": [
+          "playtest"
+        ],
+        "summary": "Act",
+        "description": "Do one thing on the board and get the new board. 409 ``not_possible`` says why it cannot be done; nothing changed then.",
+        "operationId": "act_api_v1_playtest_duels__duel_id__actions_post",
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "duel_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Duel Id"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/DuelActionRequest"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Duel"
+                }
+              }
+            }
+          },
+          "4XX": {
+            "description": "The request was refused",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "5XX": {
+            "description": "The server failed",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
                 }
               }
             }
@@ -22102,10 +23498,10 @@
             "required": true,
             "schema": {
               "type": "string",
-              "description": "collection:<file> or ledger",
+              "description": "collection:<file>, deck:<folder/name> or ledger",
               "title": "Scope"
             },
-            "description": "collection:<file> or ledger"
+            "description": "collection:<file>, deck:<folder/name> or ledger"
           },
           {
             "name": "limit",
@@ -25032,6 +26428,84 @@
         ],
         "title": "AddedPrinting"
       },
+      "AdjustCounters": {
+        "properties": {
+          "action": {
+            "type": "string",
+            "const": "adjust_counters",
+            "title": "Action"
+          },
+          "card": {
+            "type": "string",
+            "maxLength": 20,
+            "minLength": 1,
+            "title": "Card",
+            "description": "`id` of a card on the board"
+          },
+          "by": {
+            "type": "integer",
+            "maximum": 99.0,
+            "minimum": -99.0,
+            "title": "By",
+            "default": 1
+          },
+          "kind": {
+            "type": "string",
+            "maxLength": 24,
+            "minLength": 1,
+            "title": "Kind",
+            "default": "generic"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "action",
+          "card"
+        ],
+        "title": "AdjustCounters"
+      },
+      "AdjustLp": {
+        "properties": {
+          "action": {
+            "type": "string",
+            "const": "adjust_lp",
+            "title": "Action"
+          },
+          "player": {
+            "type": "string",
+            "enum": [
+              "p1",
+              "p2"
+            ],
+            "title": "Player"
+          },
+          "mode": {
+            "type": "string",
+            "enum": [
+              "delta",
+              "set",
+              "halve"
+            ],
+            "title": "Mode",
+            "default": "delta"
+          },
+          "amount": {
+            "type": "integer",
+            "maximum": 1000000.0,
+            "minimum": -1000000.0,
+            "title": "Amount",
+            "default": 0
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "action",
+          "player"
+        ],
+        "title": "AdjustLp"
+      },
       "Announced": {
         "properties": {
           "name": {
@@ -26379,6 +27853,75 @@
         "title": "Assignment",
         "description": "One card to record. Without ``opening_id`` it is assigned only if there is one clear fit."
       },
+      "AttachMaterial": {
+        "properties": {
+          "action": {
+            "type": "string",
+            "const": "attach_material",
+            "title": "Action"
+          },
+          "card": {
+            "type": "string",
+            "maxLength": 20,
+            "minLength": 1,
+            "title": "Card",
+            "description": "`id` of a card on the board"
+          },
+          "to": {
+            "type": "string",
+            "maxLength": 20,
+            "minLength": 1,
+            "title": "To",
+            "description": "`id` of a card on the board"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "action",
+          "card",
+          "to"
+        ],
+        "title": "AttachMaterial"
+      },
+      "Attack": {
+        "properties": {
+          "action": {
+            "type": "string",
+            "const": "attack",
+            "title": "Action"
+          },
+          "card": {
+            "type": "string",
+            "maxLength": 20,
+            "minLength": 1,
+            "title": "Card",
+            "description": "`id` of a card on the board"
+          },
+          "target": {
+            "anyOf": [
+              {
+                "type": "string",
+                "maxLength": 20,
+                "minLength": 1,
+                "description": "`id` of a card on the board"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Target",
+            "description": "Without it: directly"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "action",
+          "card"
+        ],
+        "title": "Attack"
+      },
       "AutomaticBackup": {
         "properties": {
           "file": {
@@ -27344,6 +28887,279 @@
         ],
         "title": "BatchSet"
       },
+      "BoardCard": {
+        "properties": {
+          "id": {
+            "type": "string",
+            "title": "Id"
+          },
+          "card_id": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Card Id",
+            "description": "Passcode; null for a token and for a card that is hidden from this view"
+          },
+          "name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Name",
+            "description": "Null if it is hidden from this view"
+          },
+          "kind": {
+            "type": "string",
+            "enum": [
+              "monster",
+              "extra_monster",
+              "spell",
+              "field_spell",
+              "trap",
+              "token",
+              "hidden"
+            ],
+            "title": "Kind"
+          },
+          "zone": {
+            "type": "string",
+            "enum": [
+              "MAIN_DECK",
+              "EXTRA_DECK",
+              "HAND",
+              "MMZ",
+              "STZ",
+              "FIELD_ZONE",
+              "GY",
+              "BANISHED",
+              "EMZ",
+              "XYZ_MATERIAL"
+            ],
+            "title": "Zone"
+          },
+          "slot": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Slot"
+          },
+          "owner": {
+            "type": "string",
+            "enum": [
+              "p1",
+              "p2"
+            ],
+            "title": "Owner"
+          },
+          "controller": {
+            "type": "string",
+            "enum": [
+              "p1",
+              "p2"
+            ],
+            "title": "Controller"
+          },
+          "face_down": {
+            "type": "boolean",
+            "title": "Face Down"
+          },
+          "defense_position": {
+            "type": "boolean",
+            "title": "Defense Position"
+          },
+          "pendulum": {
+            "type": "boolean",
+            "title": "Pendulum"
+          },
+          "atk": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Atk"
+          },
+          "defense": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Defense"
+          },
+          "counters": {
+            "additionalProperties": {
+              "type": "integer"
+            },
+            "type": "object",
+            "title": "Counters"
+          },
+          "materials": {
+            "items": {
+              "$ref": "#/components/schemas/BoardCard"
+            },
+            "type": "array",
+            "title": "Materials"
+          }
+        },
+        "type": "object",
+        "required": [
+          "id",
+          "card_id",
+          "name",
+          "kind",
+          "zone",
+          "slot",
+          "owner",
+          "controller",
+          "face_down",
+          "defense_position",
+          "pendulum",
+          "atk",
+          "defense",
+          "counters",
+          "materials"
+        ],
+        "title": "BoardCard"
+      },
+      "BoardSide": {
+        "properties": {
+          "deck_name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Deck Name",
+            "description": "Null: this side is empty"
+          },
+          "lp": {
+            "type": "integer",
+            "title": "Lp"
+          },
+          "searched": {
+            "type": "boolean",
+            "title": "Searched",
+            "description": "Somebody looked through the Deck and has not shuffled it since"
+          },
+          "hand": {
+            "items": {
+              "$ref": "#/components/schemas/BoardCard"
+            },
+            "type": "array",
+            "title": "Hand"
+          },
+          "monsters": {
+            "items": {
+              "anyOf": [
+                {
+                  "$ref": "#/components/schemas/BoardCard"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "type": "array",
+            "title": "Monsters",
+            "description": "Five places"
+          },
+          "spells": {
+            "items": {
+              "anyOf": [
+                {
+                  "$ref": "#/components/schemas/BoardCard"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "type": "array",
+            "title": "Spells",
+            "description": "Five places"
+          },
+          "field": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/BoardCard"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "deck": {
+            "items": {
+              "$ref": "#/components/schemas/BoardCard"
+            },
+            "type": "array",
+            "title": "Deck",
+            "description": "Top card first"
+          },
+          "extra": {
+            "items": {
+              "$ref": "#/components/schemas/BoardCard"
+            },
+            "type": "array",
+            "title": "Extra"
+          },
+          "grave": {
+            "items": {
+              "$ref": "#/components/schemas/BoardCard"
+            },
+            "type": "array",
+            "title": "Grave",
+            "description": "Newest first"
+          },
+          "banished": {
+            "items": {
+              "$ref": "#/components/schemas/BoardCard"
+            },
+            "type": "array",
+            "title": "Banished",
+            "description": "Newest first"
+          }
+        },
+        "type": "object",
+        "required": [
+          "deck_name",
+          "lp",
+          "searched",
+          "hand",
+          "monsters",
+          "spells",
+          "field",
+          "deck",
+          "extra",
+          "grave",
+          "banished"
+        ],
+        "title": "BoardSide"
+      },
       "CameraRequest": {
         "properties": {
           "device_id": {
@@ -27695,6 +29511,101 @@
           "quantity"
         ],
         "title": "CardAddRequest"
+      },
+      "CardCopies": {
+        "properties": {
+          "card_id": {
+            "type": "integer",
+            "title": "Card Id"
+          },
+          "name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Name",
+            "description": "null: the card catalog does not know this card"
+          },
+          "type": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Type"
+          },
+          "archetype": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Archetype"
+          },
+          "owned": {
+            "type": "integer",
+            "title": "Owned"
+          },
+          "in_decks": {
+            "type": "integer",
+            "title": "In Decks",
+            "description": "Copies in all saved decks, as if every one of them were built"
+          },
+          "free": {
+            "type": "integer",
+            "title": "Free",
+            "description": "Owned copies no other deck needs"
+          }
+        },
+        "type": "object",
+        "required": [
+          "card_id",
+          "name",
+          "type",
+          "archetype",
+          "owned",
+          "in_decks",
+          "free"
+        ],
+        "title": "CardCopies"
+      },
+      "CardCopiesPage": {
+        "properties": {
+          "total": {
+            "type": "integer",
+            "title": "Total",
+            "description": "Different cards that match, not only those in `cards`"
+          },
+          "unreadable_decks": {
+            "type": "integer",
+            "title": "Unreadable Decks",
+            "description": "Decks whose file could not be read; their cards count as free"
+          },
+          "cards": {
+            "items": {
+              "$ref": "#/components/schemas/CardCopies"
+            },
+            "type": "array",
+            "title": "Cards"
+          }
+        },
+        "type": "object",
+        "required": [
+          "total",
+          "unreadable_decks",
+          "cards"
+        ],
+        "title": "CardCopiesPage"
       },
       "CardCountOut": {
         "properties": {
@@ -32744,7 +34655,7 @@
         "properties": {
           "decks": {
             "items": {
-              "$ref": "#/components/schemas/DeckRef"
+              "$ref": "#/components/schemas/src__api__models_decks__DeckRef"
             },
             "type": "array",
             "maxItems": 1000,
@@ -32768,7 +34679,7 @@
         "properties": {
           "decks": {
             "items": {
-              "$ref": "#/components/schemas/DeckRef"
+              "$ref": "#/components/schemas/src__api__models_decks__DeckRef"
             },
             "type": "array",
             "maxItems": 1000,
@@ -32787,7 +34698,7 @@
         "properties": {
           "done": {
             "items": {
-              "$ref": "#/components/schemas/DeckRef"
+              "$ref": "#/components/schemas/src__api__models_decks__DeckRef"
             },
             "type": "array",
             "title": "Done",
@@ -32809,6 +34720,18 @@
             "title": "Undo",
             "description": "After deleting: what `POST /decks/restore` takes to bring the decks back",
             "default": []
+          },
+          "undo_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Undo Id",
+            "description": "`operation_id` for `POST /undo`; null: nothing was changed, or it cannot be undone"
           }
         },
         "type": "object",
@@ -32913,6 +34836,61 @@
         ],
         "title": "DeckCard",
         "description": "One card of the deck. Alternate artworks count as their card."
+      },
+      "DeckChange": {
+        "properties": {
+          "card_id": {
+            "type": "integer",
+            "maximum": 2147483648.0,
+            "minimum": 1.0,
+            "title": "Card Id"
+          },
+          "copies": {
+            "type": "integer",
+            "maximum": 3.0,
+            "minimum": 1.0,
+            "title": "Copies",
+            "default": 1
+          },
+          "from_section": {
+            "anyOf": [
+              {
+                "type": "string",
+                "enum": [
+                  "main",
+                  "extra",
+                  "side"
+                ]
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "From Section"
+          },
+          "to_section": {
+            "anyOf": [
+              {
+                "type": "string",
+                "enum": [
+                  "main",
+                  "extra",
+                  "side"
+                ]
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "To Section"
+          }
+        },
+        "type": "object",
+        "required": [
+          "card_id"
+        ],
+        "title": "DeckChange",
+        "description": "Copies of one card that come, go or change their place."
       },
       "DeckChoices": {
         "properties": {
@@ -33093,6 +35071,18 @@
             "type": "array",
             "title": "Undo",
             "description": "What `POST /decks/restore` takes to bring the deck back"
+          },
+          "undo_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Undo Id",
+            "description": "`operation_id` for `POST /undo`; null: nothing was changed, or it cannot be undone"
           }
         },
         "type": "object",
@@ -33212,6 +35202,85 @@
         "type": "object",
         "title": "DeckDuplicateRequest"
       },
+      "DeckFolderChanged": {
+        "properties": {
+          "path": {
+            "type": "string",
+            "title": "Path"
+          },
+          "name": {
+            "type": "string",
+            "title": "Name"
+          },
+          "depth": {
+            "type": "integer",
+            "title": "Depth"
+          },
+          "direct_count": {
+            "type": "integer",
+            "title": "Direct Count"
+          },
+          "total_count": {
+            "type": "integer",
+            "title": "Total Count"
+          },
+          "color": {
+            "type": "string",
+            "title": "Color",
+            "default": ""
+          },
+          "icon": {
+            "type": "string",
+            "title": "Icon",
+            "default": "folder"
+          },
+          "description": {
+            "type": "string",
+            "title": "Description",
+            "default": ""
+          },
+          "problem": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Problem",
+            "description": "Only on `main`: why notes, tags and folder colours are missing right now"
+          },
+          "children": {
+            "items": {
+              "$ref": "#/components/schemas/FolderNodeModel"
+            },
+            "type": "array",
+            "title": "Children"
+          },
+          "undo_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Undo Id",
+            "description": "`operation_id` for `POST /undo`; null: nothing was changed, or it cannot be undone"
+          }
+        },
+        "type": "object",
+        "required": [
+          "path",
+          "name",
+          "depth",
+          "direct_count",
+          "total_count"
+        ],
+        "title": "DeckFolderChanged"
+      },
       "DeckFolderDeleted": {
         "properties": {
           "deleted": {
@@ -33264,6 +35333,18 @@
             "type": "array",
             "title": "Undo",
             "description": "What `POST /decks/restore` takes to bring the deleted decks and their folders back"
+          },
+          "undo_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Undo Id",
+            "description": "`operation_id` for `POST /undo`; null: nothing was changed, or it cannot be undone"
           }
         },
         "type": "object",
@@ -33276,6 +35357,59 @@
           "undo"
         ],
         "title": "DeckFolderDeleted"
+      },
+      "DeckFolderRename": {
+        "properties": {
+          "path": {
+            "type": "string",
+            "minLength": 1,
+            "title": "Path"
+          },
+          "new_path": {
+            "type": "string",
+            "minLength": 1,
+            "title": "New Path"
+          },
+          "color": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Color"
+          },
+          "icon": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Icon"
+          },
+          "description": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Description"
+          }
+        },
+        "type": "object",
+        "required": [
+          "path",
+          "new_path"
+        ],
+        "title": "DeckFolderRename"
       },
       "DeckImportOptions": {
         "properties": {
@@ -33520,6 +35654,12 @@
             ],
             "title": "Banlist",
             "description": "List this deck is checked with, a file name or a family such as `TCG` (its newest list). Empty: no list. null: never chosen for this deck"
+          },
+          "open_suggestions": {
+            "type": "integer",
+            "title": "Open Suggestions",
+            "description": "Suggestions of an assistant that wait for a decision",
+            "default": 0
           }
         },
         "type": "object",
@@ -33536,6 +35676,176 @@
           "ownership_pct"
         ],
         "title": "DeckInfo"
+      },
+      "DeckInfoChanged": {
+        "properties": {
+          "key": {
+            "type": "string",
+            "title": "Key"
+          },
+          "folder": {
+            "type": "string",
+            "title": "Folder"
+          },
+          "filename": {
+            "type": "string",
+            "title": "Filename"
+          },
+          "display_name": {
+            "type": "string",
+            "title": "Display Name"
+          },
+          "main_count": {
+            "type": "integer",
+            "title": "Main Count"
+          },
+          "extra_count": {
+            "type": "integer",
+            "title": "Extra Count"
+          },
+          "side_count": {
+            "type": "integer",
+            "title": "Side Count"
+          },
+          "total_count": {
+            "type": "integer",
+            "title": "Total Count"
+          },
+          "owned_count": {
+            "type": "integer",
+            "title": "Owned Count"
+          },
+          "ownership_pct": {
+            "type": "number",
+            "title": "Ownership Pct"
+          },
+          "cover_card_id": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Cover Card Id"
+          },
+          "favorite": {
+            "type": "boolean",
+            "title": "Favorite",
+            "default": false
+          },
+          "tags": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Tags"
+          },
+          "notes": {
+            "type": "string",
+            "title": "Notes",
+            "default": ""
+          },
+          "format_label": {
+            "type": "string",
+            "title": "Format Label",
+            "default": ""
+          },
+          "updated_at": {
+            "type": "number",
+            "title": "Updated At",
+            "default": 0.0
+          },
+          "chosen_cover_id": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Chosen Cover Id",
+            "description": "null: `cover_card_id` is only the default"
+          },
+          "banlist": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Banlist",
+            "description": "List this deck is checked with, a file name or a family such as `TCG` (its newest list). Empty: no list. null: never chosen for this deck"
+          },
+          "open_suggestions": {
+            "type": "integer",
+            "title": "Open Suggestions",
+            "description": "Suggestions of an assistant that wait for a decision",
+            "default": 0
+          },
+          "undo_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Undo Id",
+            "description": "`operation_id` for `POST /undo`; null: nothing was changed, or it cannot be undone"
+          }
+        },
+        "type": "object",
+        "required": [
+          "key",
+          "folder",
+          "filename",
+          "display_name",
+          "main_count",
+          "extra_count",
+          "side_count",
+          "total_count",
+          "owned_count",
+          "ownership_pct"
+        ],
+        "title": "DeckInfoChanged"
+      },
+      "DeckLastChange": {
+        "properties": {
+          "undo_id": {
+            "type": "string",
+            "title": "Undo Id",
+            "description": "`operation_id` for `POST /undo`"
+          },
+          "summary": {
+            "type": "string",
+            "title": "Summary"
+          },
+          "reason": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Reason",
+            "description": "Why it cannot be undone"
+          }
+        },
+        "type": "object",
+        "required": [
+          "undo_id",
+          "summary",
+          "reason"
+        ],
+        "title": "DeckLastChange"
       },
       "DeckLegality": {
         "properties": {
@@ -33743,6 +36053,12 @@
             "title": "Banlist",
             "description": "List this deck is checked with, a file name or a family such as `TCG` (its newest list). Empty: no list. null: never chosen for this deck"
           },
+          "open_suggestions": {
+            "type": "integer",
+            "title": "Open Suggestions",
+            "description": "Suggestions of an assistant that wait for a decision",
+            "default": 0
+          },
           "summary": {
             "anyOf": [
               {
@@ -33942,6 +36258,29 @@
             },
             "type": "array",
             "title": "Unknown Card Ids"
+          },
+          "undo_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Undo Id",
+            "description": "`operation_id` for `POST /undo`; null: nothing was changed, or it cannot be undone"
+          },
+          "last_change": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/DeckLastChange"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The latest change of its cards that is not undone, also of an earlier visit"
           }
         },
         "type": "object",
@@ -34031,24 +36370,228 @@
         ],
         "title": "DeckProblem"
       },
-      "DeckRef": {
+      "DeckProposal": {
         "properties": {
-          "folder": {
-            "type": "string",
-            "title": "Folder",
-            "default": "main"
+          "main": {
+            "items": {
+              "type": "integer",
+              "maximum": 2147483648.0,
+              "minimum": 1.0
+            },
+            "type": "array",
+            "maxItems": 200,
+            "title": "Main"
           },
-          "filename": {
+          "extra": {
+            "items": {
+              "type": "integer",
+              "maximum": 2147483648.0,
+              "minimum": 1.0
+            },
+            "type": "array",
+            "maxItems": 200,
+            "title": "Extra"
+          },
+          "side": {
+            "items": {
+              "type": "integer",
+              "maximum": 2147483648.0,
+              "minimum": 1.0
+            },
+            "type": "array",
+            "maxItems": 200,
+            "title": "Side"
+          },
+          "id": {
             "type": "string",
-            "title": "Filename"
+            "title": "Id"
+          },
+          "name": {
+            "type": "string",
+            "title": "Name"
+          },
+          "asked": {
+            "type": "string",
+            "title": "Asked"
+          },
+          "reason": {
+            "type": "string",
+            "title": "Reason"
+          },
+          "by": {
+            "type": "string",
+            "title": "By",
+            "description": "Name of the user or API key that added it"
+          },
+          "by_key": {
+            "type": "boolean",
+            "title": "By Key"
+          },
+          "at": {
+            "type": "number",
+            "title": "At"
+          },
+          "state": {
+            "type": "string",
+            "enum": [
+              "open",
+              "applied",
+              "dismissed"
+            ],
+            "title": "State"
+          },
+          "decided_at": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Decided At"
+          },
+          "deck": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/src__api__models_decks__DeckRef"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The deck that was made of it, under its name of today"
+          },
+          "problem": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Problem",
+            "description": "Why it cannot be undone (applied)"
+          }
+        },
+        "type": "object",
+        "required": [
+          "id",
+          "name",
+          "asked",
+          "reason",
+          "by",
+          "by_key",
+          "at",
+          "state",
+          "decided_at",
+          "deck",
+          "problem"
+        ],
+        "title": "DeckProposal",
+        "description": "`name`, `asked`, `reason` and `by` are words of an assistant or a person: show them as plain text only."
+      },
+      "DeckProposalDone": {
+        "properties": {
+          "proposals": {
+            "items": {
+              "$ref": "#/components/schemas/DeckProposal"
+            },
+            "type": "array",
+            "title": "Proposals",
+            "description": "Open ones first, then the latest decisions"
+          },
+          "deck": {
+            "$ref": "#/components/schemas/DeckPage"
+          }
+        },
+        "type": "object",
+        "required": [
+          "proposals",
+          "deck"
+        ],
+        "title": "DeckProposalDone"
+      },
+      "DeckProposalInput": {
+        "properties": {
+          "main": {
+            "items": {
+              "type": "integer",
+              "maximum": 2147483648.0,
+              "minimum": 1.0
+            },
+            "type": "array",
+            "maxItems": 200,
+            "title": "Main"
+          },
+          "extra": {
+            "items": {
+              "type": "integer",
+              "maximum": 2147483648.0,
+              "minimum": 1.0
+            },
+            "type": "array",
+            "maxItems": 200,
+            "title": "Extra"
+          },
+          "side": {
+            "items": {
+              "type": "integer",
+              "maximum": 2147483648.0,
+              "minimum": 1.0
+            },
+            "type": "array",
+            "maxItems": 200,
+            "title": "Side"
+          },
+          "name": {
+            "type": "string",
+            "maxLength": 120,
+            "minLength": 1,
+            "title": "Name",
+            "description": "Plain text"
+          },
+          "asked": {
+            "type": "string",
+            "maxLength": 400,
+            "title": "Asked",
+            "description": "What the person asked for. Plain text",
+            "default": ""
+          },
+          "reason": {
+            "type": "string",
+            "maxLength": 400,
+            "minLength": 1,
+            "title": "Reason",
+            "description": "How the deck works, for a person. Plain text"
           }
         },
         "additionalProperties": false,
         "type": "object",
         "required": [
-          "filename"
+          "name",
+          "reason"
         ],
-        "title": "DeckRef"
+        "title": "DeckProposalInput",
+        "description": "A whole new deck. It may still have too few cards, but none that no deck may have."
+      },
+      "DeckProposalList": {
+        "properties": {
+          "proposals": {
+            "items": {
+              "$ref": "#/components/schemas/DeckProposal"
+            },
+            "type": "array",
+            "title": "Proposals",
+            "description": "Open ones first, then the latest decisions"
+          }
+        },
+        "type": "object",
+        "required": [
+          "proposals"
+        ],
+        "title": "DeckProposalList"
       },
       "DeckRenameRequest": {
         "properties": {
@@ -34084,6 +36627,211 @@
           "undo"
         ],
         "title": "DeckRestoreRequest"
+      },
+      "DeckSuggestion": {
+        "properties": {
+          "id": {
+            "type": "string",
+            "title": "Id"
+          },
+          "asked": {
+            "type": "string",
+            "title": "Asked"
+          },
+          "reason": {
+            "type": "string",
+            "title": "Reason"
+          },
+          "by": {
+            "type": "string",
+            "title": "By",
+            "description": "Name of the user or API key that added it"
+          },
+          "by_key": {
+            "type": "boolean",
+            "title": "By Key"
+          },
+          "at": {
+            "type": "number",
+            "title": "At"
+          },
+          "state": {
+            "type": "string",
+            "enum": [
+              "open",
+              "applied",
+              "dismissed"
+            ],
+            "title": "State"
+          },
+          "decided_at": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Decided At"
+          },
+          "changes": {
+            "items": {
+              "$ref": "#/components/schemas/SuggestedChange"
+            },
+            "type": "array",
+            "title": "Changes"
+          },
+          "deck_changed": {
+            "type": "boolean",
+            "title": "Deck Changed",
+            "description": "Open, and the deck is another one than it was made for"
+          },
+          "problem": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Problem",
+            "description": "Why it cannot be applied (open), or not be undone (applied)"
+          }
+        },
+        "type": "object",
+        "required": [
+          "id",
+          "asked",
+          "reason",
+          "by",
+          "by_key",
+          "at",
+          "state",
+          "decided_at",
+          "changes",
+          "deck_changed",
+          "problem"
+        ],
+        "title": "DeckSuggestion",
+        "description": "`asked`, `reason` and `by` are words of an assistant or a person: show them as plain text only."
+      },
+      "DeckSuggestionDone": {
+        "properties": {
+          "revision": {
+            "type": "string",
+            "title": "Revision",
+            "description": "Of the deck as it is now"
+          },
+          "suggestions": {
+            "items": {
+              "$ref": "#/components/schemas/DeckSuggestion"
+            },
+            "type": "array",
+            "title": "Suggestions",
+            "description": "Open ones first, then the latest decisions"
+          },
+          "deck": {
+            "$ref": "#/components/schemas/DeckPage"
+          }
+        },
+        "type": "object",
+        "required": [
+          "revision",
+          "suggestions",
+          "deck"
+        ],
+        "title": "DeckSuggestionDone"
+      },
+      "DeckSuggestionInput": {
+        "properties": {
+          "reason": {
+            "type": "string",
+            "maxLength": 400,
+            "minLength": 1,
+            "title": "Reason",
+            "description": "Why, for a person. Plain text"
+          },
+          "changes": {
+            "items": {
+              "$ref": "#/components/schemas/DeckChange"
+            },
+            "type": "array",
+            "maxItems": 20,
+            "minItems": 1,
+            "title": "Changes",
+            "description": "Applied together. Only `to_section`: copies are added; only `from_section`: removed; both: moved"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "reason",
+          "changes"
+        ],
+        "title": "DeckSuggestionInput"
+      },
+      "DeckSuggestionList": {
+        "properties": {
+          "revision": {
+            "type": "string",
+            "title": "Revision",
+            "description": "Of the deck as it is now"
+          },
+          "suggestions": {
+            "items": {
+              "$ref": "#/components/schemas/DeckSuggestion"
+            },
+            "type": "array",
+            "title": "Suggestions",
+            "description": "Open ones first, then the latest decisions"
+          }
+        },
+        "type": "object",
+        "required": [
+          "revision",
+          "suggestions"
+        ],
+        "title": "DeckSuggestionList"
+      },
+      "DeckSuggestionsRequest": {
+        "properties": {
+          "asked": {
+            "type": "string",
+            "maxLength": 400,
+            "title": "Asked",
+            "description": "What the person asked for. Plain text",
+            "default": ""
+          },
+          "revision": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Revision",
+            "description": "`revision` of the deck they are made for. If it was changed since: 412"
+          },
+          "suggestions": {
+            "items": {
+              "$ref": "#/components/schemas/DeckSuggestionInput"
+            },
+            "type": "array",
+            "maxItems": 10,
+            "minItems": 1,
+            "title": "Suggestions"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "suggestions"
+        ],
+        "title": "DeckSuggestionsRequest"
       },
       "DeckSummary": {
         "properties": {
@@ -34334,6 +37082,45 @@
         ],
         "title": "DeletionsChanged"
       },
+      "DetachMaterial": {
+        "properties": {
+          "action": {
+            "type": "string",
+            "const": "detach_material",
+            "title": "Action"
+          },
+          "card": {
+            "type": "string",
+            "maxLength": 20,
+            "minLength": 1,
+            "title": "Card",
+            "description": "The material"
+          },
+          "zone": {
+            "type": "string",
+            "enum": [
+              "MAIN_DECK",
+              "EXTRA_DECK",
+              "HAND",
+              "MMZ",
+              "STZ",
+              "FIELD_ZONE",
+              "GY",
+              "BANISHED",
+              "EMZ"
+            ],
+            "title": "Zone",
+            "default": "GY"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "action",
+          "card"
+        ],
+        "title": "DetachMaterial"
+      },
       "DeviceSession": {
         "properties": {
           "id": {
@@ -34544,6 +37331,420 @@
           "source_refs"
         ],
         "title": "DropInput"
+      },
+      "Duel": {
+        "properties": {
+          "id": {
+            "type": "string",
+            "title": "Id"
+          },
+          "version": {
+            "type": "integer",
+            "title": "Version",
+            "description": "Higher after every action; an answer with a lower one is older"
+          },
+          "setup": {
+            "$ref": "#/components/schemas/DuelSetup"
+          },
+          "seed": {
+            "type": "string",
+            "title": "Seed",
+            "description": "As `seed` of a new duel it gives the same order again"
+          },
+          "view": {
+            "type": "string",
+            "enum": [
+              "both",
+              "p1",
+              "p2"
+            ],
+            "title": "View"
+          },
+          "turn": {
+            "type": "integer",
+            "title": "Turn"
+          },
+          "active": {
+            "type": "string",
+            "enum": [
+              "p1",
+              "p2"
+            ],
+            "title": "Active"
+          },
+          "phase": {
+            "type": "string",
+            "enum": [
+              "DP",
+              "SP",
+              "MP1",
+              "BP",
+              "MP2",
+              "EP"
+            ],
+            "title": "Phase"
+          },
+          "can_undo": {
+            "type": "boolean",
+            "title": "Can Undo"
+          },
+          "can_redo": {
+            "type": "boolean",
+            "title": "Can Redo"
+          },
+          "coin": {
+            "anyOf": [
+              {
+                "type": "string",
+                "enum": [
+                  "HEADS",
+                  "TAILS"
+                ]
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Coin"
+          },
+          "die": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Die"
+          },
+          "extra_zones": {
+            "items": {
+              "anyOf": [
+                {
+                  "$ref": "#/components/schemas/BoardCard"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "type": "array",
+            "title": "Extra Zones",
+            "description": "Two places, for both sides"
+          },
+          "p1": {
+            "$ref": "#/components/schemas/BoardSide"
+          },
+          "p2": {
+            "$ref": "#/components/schemas/BoardSide"
+          },
+          "revealed": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/Revealed"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "log": {
+            "items": {
+              "$ref": "#/components/schemas/DuelLogEntry"
+            },
+            "type": "array",
+            "title": "Log",
+            "description": "Newest first"
+          }
+        },
+        "type": "object",
+        "required": [
+          "id",
+          "version",
+          "setup",
+          "seed",
+          "view",
+          "turn",
+          "active",
+          "phase",
+          "can_undo",
+          "can_redo",
+          "coin",
+          "die",
+          "extra_zones",
+          "p1",
+          "p2",
+          "revealed",
+          "log"
+        ],
+        "title": "Duel"
+      },
+      "DuelActionRequest": {
+        "properties": {
+          "key": {
+            "anyOf": [
+              {
+                "type": "string",
+                "maxLength": 100
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Key",
+            "description": "Send the same key again to repeat a request safely"
+          },
+          "page": {
+            "anyOf": [
+              {
+                "type": "string",
+                "maxLength": 100
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Page",
+            "description": "Which page asks. Undo and Redo then only take a step that it made; 409 `not_your_step` with the board as `current` if the last one came from elsewhere"
+          },
+          "seen": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Seen",
+            "description": "For Undo and Redo of a step from elsewhere: the `version` in which it was seen"
+          },
+          "do": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/Play"
+              },
+              {
+                "$ref": "#/components/schemas/Move"
+              },
+              {
+                "$ref": "#/components/schemas/Attack"
+              },
+              {
+                "$ref": "#/components/schemas/OfDeck"
+              },
+              {
+                "$ref": "#/components/schemas/NewHand"
+              },
+              {
+                "$ref": "#/components/schemas/OfSide"
+              },
+              {
+                "$ref": "#/components/schemas/SetPhase"
+              },
+              {
+                "$ref": "#/components/schemas/AdjustLp"
+              },
+              {
+                "$ref": "#/components/schemas/OfCard"
+              },
+              {
+                "$ref": "#/components/schemas/SetPosition"
+              },
+              {
+                "$ref": "#/components/schemas/AttachMaterial"
+              },
+              {
+                "$ref": "#/components/schemas/DetachMaterial"
+              },
+              {
+                "$ref": "#/components/schemas/AdjustCounters"
+              },
+              {
+                "$ref": "#/components/schemas/SpawnToken"
+              },
+              {
+                "$ref": "#/components/schemas/SetView"
+              },
+              {
+                "$ref": "#/components/schemas/Simple"
+              }
+            ],
+            "title": "Do",
+            "discriminator": {
+              "propertyName": "action",
+              "mapping": {
+                "adjust_counters": "#/components/schemas/AdjustCounters",
+                "adjust_lp": "#/components/schemas/AdjustLp",
+                "attach_material": "#/components/schemas/AttachMaterial",
+                "attack": "#/components/schemas/Attack",
+                "clear_log": "#/components/schemas/Simple",
+                "detach_material": "#/components/schemas/DetachMaterial",
+                "draw": "#/components/schemas/OfDeck",
+                "excavate": "#/components/schemas/OfDeck",
+                "flip_coin": "#/components/schemas/Simple",
+                "mark_searched": "#/components/schemas/OfSide",
+                "mill": "#/components/schemas/OfDeck",
+                "move": "#/components/schemas/Move",
+                "new_hand": "#/components/schemas/NewHand",
+                "next_phase": "#/components/schemas/Simple",
+                "next_turn": "#/components/schemas/Simple",
+                "play": "#/components/schemas/Play",
+                "redo": "#/components/schemas/Simple",
+                "remove_token": "#/components/schemas/OfCard",
+                "reset_duel": "#/components/schemas/Simple",
+                "roll_die": "#/components/schemas/Simple",
+                "set_phase": "#/components/schemas/SetPhase",
+                "set_position": "#/components/schemas/SetPosition",
+                "set_view": "#/components/schemas/SetView",
+                "shuffle": "#/components/schemas/OfSide",
+                "spawn_token": "#/components/schemas/SpawnToken",
+                "toggle_battle_position": "#/components/schemas/OfCard",
+                "toggle_face_down": "#/components/schemas/OfCard",
+                "undo": "#/components/schemas/Simple"
+              }
+            }
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "do"
+        ],
+        "title": "DuelActionRequest"
+      },
+      "DuelInfo": {
+        "properties": {
+          "id": {
+            "type": "string",
+            "title": "Id"
+          },
+          "at": {
+            "type": "string",
+            "title": "At",
+            "description": "Last action"
+          },
+          "turn": {
+            "type": "integer",
+            "title": "Turn"
+          },
+          "setup": {
+            "$ref": "#/components/schemas/DuelSetup"
+          }
+        },
+        "type": "object",
+        "required": [
+          "id",
+          "at",
+          "turn",
+          "setup"
+        ],
+        "title": "DuelInfo"
+      },
+      "DuelLogEntry": {
+        "properties": {
+          "turn": {
+            "type": "integer",
+            "title": "Turn"
+          },
+          "phase": {
+            "type": "string",
+            "enum": [
+              "DP",
+              "SP",
+              "MP1",
+              "BP",
+              "MP2",
+              "EP"
+            ],
+            "title": "Phase"
+          },
+          "text": {
+            "type": "string",
+            "title": "Text"
+          },
+          "player": {
+            "anyOf": [
+              {
+                "type": "string",
+                "enum": [
+                  "p1",
+                  "p2"
+                ]
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Player"
+          }
+        },
+        "type": "object",
+        "required": [
+          "turn",
+          "phase",
+          "text",
+          "player"
+        ],
+        "title": "DuelLogEntry"
+      },
+      "DuelSetup": {
+        "properties": {
+          "you": {
+            "$ref": "#/components/schemas/src__api__models_playtest__DeckRef"
+          },
+          "other": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/src__api__models_playtest__DeckRef"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Without it the other side is empty"
+          },
+          "first": {
+            "type": "string",
+            "enum": [
+              "p1",
+              "p2"
+            ],
+            "title": "First",
+            "default": "p1"
+          },
+          "view": {
+            "type": "string",
+            "enum": [
+              "both",
+              "p1",
+              "p2"
+            ],
+            "title": "View",
+            "description": "`p1`, `p2`: the hand, Deck and face-down cards of the other side are not sent",
+            "default": "both"
+          },
+          "seed": {
+            "anyOf": [
+              {
+                "type": "string",
+                "maxLength": 100
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Seed",
+            "description": "The same text gives the same order again"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "you"
+        ],
+        "title": "DuelSetup"
       },
       "DuplicateMergeRequest": {
         "properties": {
@@ -35226,6 +38427,106 @@
         ],
         "title": "ErrorResponse"
       },
+      "EventCard": {
+        "properties": {
+          "card_id": {
+            "type": "integer",
+            "title": "Card Id"
+          },
+          "image_id": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Image Id"
+          },
+          "name": {
+            "type": "string",
+            "title": "Name"
+          },
+          "change": {
+            "type": "integer",
+            "title": "Change",
+            "description": "Copies more or less; 0: moved or edited"
+          },
+          "copies": {
+            "type": "integer",
+            "title": "Copies",
+            "description": "Copies that were touched"
+          }
+        },
+        "type": "object",
+        "required": [
+          "card_id",
+          "name",
+          "change",
+          "copies"
+        ],
+        "title": "EventCard"
+      },
+      "EventDeal": {
+        "properties": {
+          "partner": {
+            "type": "string",
+            "title": "Partner"
+          },
+          "copies": {
+            "type": "integer",
+            "title": "Copies"
+          },
+          "total": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Total",
+            "description": "Cents with shipping and fees; null: a price is not known"
+          },
+          "currency": {
+            "type": "string",
+            "title": "Currency"
+          }
+        },
+        "type": "object",
+        "required": [
+          "partner",
+          "copies",
+          "total",
+          "currency"
+        ],
+        "title": "EventDeal",
+        "description": "The purchase or sale of the event."
+      },
+      "EventDeck": {
+        "properties": {
+          "deck": {
+            "type": "string",
+            "title": "Deck"
+          },
+          "pictures": {
+            "items": {
+              "type": "integer"
+            },
+            "type": "array",
+            "title": "Pictures",
+            "description": "The cards that stand for it as it was then, its cover first"
+          }
+        },
+        "type": "object",
+        "required": [
+          "deck",
+          "pictures"
+        ],
+        "title": "EventDeck"
+      },
       "EventOperation": {
         "properties": {
           "id": {
@@ -35270,6 +38571,80 @@
           "at"
         ],
         "title": "EventOperation"
+      },
+      "EventSuggestion": {
+        "properties": {
+          "folder": {
+            "type": "string",
+            "title": "Folder"
+          },
+          "filename": {
+            "type": "string",
+            "title": "Filename"
+          },
+          "id": {
+            "type": "string",
+            "title": "Id"
+          }
+        },
+        "type": "object",
+        "required": [
+          "folder",
+          "filename",
+          "id"
+        ],
+        "title": "EventSuggestion"
+      },
+      "EventUndo": {
+        "properties": {
+          "possible": {
+            "type": "boolean",
+            "title": "Possible",
+            "description": "Whether it can be tried"
+          },
+          "reason": {
+            "type": "string",
+            "title": "Reason",
+            "description": "Why not",
+            "default": ""
+          },
+          "operation_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Operation Id",
+            "description": "For POST /undo"
+          },
+          "decks": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Decks",
+            "description": "For POST /decks/restore"
+          },
+          "suggestion": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/EventSuggestion"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "For POST /decks/{filename}/suggestions/{id}/undo"
+          }
+        },
+        "type": "object",
+        "required": [
+          "possible"
+        ],
+        "title": "EventUndo"
       },
       "ExactPrinting": {
         "properties": {
@@ -35678,26 +39053,6 @@
         ],
         "title": "FolderNodeModel"
       },
-      "FolderRenameRequest": {
-        "properties": {
-          "path": {
-            "type": "string",
-            "minLength": 1,
-            "title": "Path"
-          },
-          "new_path": {
-            "type": "string",
-            "minLength": 1,
-            "title": "New Path"
-          }
-        },
-        "type": "object",
-        "required": [
-          "path",
-          "new_path"
-        ],
-        "title": "FolderRenameRequest"
-      },
       "FolderStyleRequest": {
         "properties": {
           "path": {
@@ -35791,6 +39146,659 @@
         ],
         "title": "HandTraps"
       },
+      "HistoryActor": {
+        "properties": {
+          "kind": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Kind",
+            "description": "user, api_key or system"
+          },
+          "name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Name"
+          },
+          "key_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Key Id"
+          }
+        },
+        "additionalProperties": true,
+        "type": "object",
+        "title": "HistoryActor"
+      },
+      "HistoryEntry": {
+        "properties": {
+          "schema_version": {
+            "type": "integer",
+            "title": "Schema Version",
+            "default": 1
+          },
+          "id": {
+            "type": "string",
+            "title": "Id"
+          },
+          "timestamp": {
+            "type": "string",
+            "title": "Timestamp",
+            "description": "UTC"
+          },
+          "actor": {
+            "$ref": "#/components/schemas/HistoryActor"
+          },
+          "source": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Source"
+          },
+          "via": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Via"
+          },
+          "entity_type": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Entity Type"
+          },
+          "entity_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Entity Id"
+          },
+          "action": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Action"
+          },
+          "summary": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Summary"
+          },
+          "reason": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Reason"
+          },
+          "operation": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Operation"
+          },
+          "correlation_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Correlation Id"
+          },
+          "before": {
+            "title": "Before"
+          },
+          "after": {
+            "title": "After"
+          },
+          "metadata": {
+            "additionalProperties": true,
+            "type": "object",
+            "title": "Metadata"
+          }
+        },
+        "additionalProperties": true,
+        "type": "object",
+        "required": [
+          "id",
+          "timestamp"
+        ],
+        "title": "HistoryEntry",
+        "description": "One line of the log, as it was written (docs/History.md)."
+      },
+      "HistoryEvent": {
+        "properties": {
+          "id": {
+            "type": "string",
+            "title": "Id"
+          },
+          "at": {
+            "type": "string",
+            "title": "At"
+          },
+          "until": {
+            "type": "string",
+            "title": "Until",
+            "description": "When its last entry was written"
+          },
+          "kind": {
+            "type": "string",
+            "enum": [
+              "undo",
+              "opened",
+              "bought",
+              "sold",
+              "collection",
+              "added",
+              "removed",
+              "moved",
+              "edited",
+              "storage",
+              "deck",
+              "money",
+              "update",
+              "settings",
+              "other"
+            ],
+            "title": "Kind"
+          },
+          "source": {
+            "type": "string",
+            "title": "Source"
+          },
+          "via": {
+            "type": "string",
+            "title": "Via"
+          },
+          "actor": {
+            "type": "string",
+            "title": "Actor"
+          },
+          "by_key": {
+            "type": "boolean",
+            "title": "By Key",
+            "description": "Done with an API key; actor is its name"
+          },
+          "collections": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Collections"
+          },
+          "storages": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Storages",
+            "description": "Where copies went"
+          },
+          "storage_gone": {
+            "type": "string",
+            "title": "Storage Gone",
+            "description": "The storage that was deleted with it"
+          },
+          "decks": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Decks"
+          },
+          "deck_pictures": {
+            "items": {
+              "$ref": "#/components/schemas/EventDeck"
+            },
+            "type": "array",
+            "title": "Deck Pictures",
+            "description": "Of the decks whose cards are known"
+          },
+          "folders": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Folders",
+            "description": "Folders of decks"
+          },
+          "product": {
+            "type": "string",
+            "title": "Product",
+            "description": "The sealed product that was opened"
+          },
+          "deal": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/EventDeal"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "added": {
+            "type": "integer",
+            "title": "Added"
+          },
+          "removed": {
+            "type": "integer",
+            "title": "Removed"
+          },
+          "moved": {
+            "type": "integer",
+            "title": "Moved"
+          },
+          "cards": {
+            "items": {
+              "$ref": "#/components/schemas/EventCard"
+            },
+            "type": "array",
+            "title": "Cards",
+            "description": "The first ones; all in GET /history/events/{id}"
+          },
+          "card_count": {
+            "type": "integer",
+            "title": "Card Count",
+            "description": "Different cards"
+          },
+          "summary": {
+            "type": "string",
+            "title": "Summary"
+          },
+          "operation": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Operation"
+          },
+          "entries": {
+            "type": "integer",
+            "title": "Entries",
+            "description": "Entries in the log"
+          },
+          "undone": {
+            "type": "boolean",
+            "title": "Undone"
+          }
+        },
+        "type": "object",
+        "required": [
+          "id",
+          "at",
+          "until",
+          "kind",
+          "source",
+          "via",
+          "actor",
+          "by_key",
+          "collections",
+          "storages",
+          "storage_gone",
+          "decks",
+          "deck_pictures",
+          "folders",
+          "product",
+          "deal",
+          "added",
+          "removed",
+          "moved",
+          "cards",
+          "card_count",
+          "summary",
+          "operation",
+          "entries",
+          "undone"
+        ],
+        "title": "HistoryEvent",
+        "description": "Everything that was written under one correlation id."
+      },
+      "HistoryEventDetail": {
+        "properties": {
+          "id": {
+            "type": "string",
+            "title": "Id"
+          },
+          "at": {
+            "type": "string",
+            "title": "At"
+          },
+          "until": {
+            "type": "string",
+            "title": "Until",
+            "description": "When its last entry was written"
+          },
+          "kind": {
+            "type": "string",
+            "enum": [
+              "undo",
+              "opened",
+              "bought",
+              "sold",
+              "collection",
+              "added",
+              "removed",
+              "moved",
+              "edited",
+              "storage",
+              "deck",
+              "money",
+              "update",
+              "settings",
+              "other"
+            ],
+            "title": "Kind"
+          },
+          "source": {
+            "type": "string",
+            "title": "Source"
+          },
+          "via": {
+            "type": "string",
+            "title": "Via"
+          },
+          "actor": {
+            "type": "string",
+            "title": "Actor"
+          },
+          "by_key": {
+            "type": "boolean",
+            "title": "By Key",
+            "description": "Done with an API key; actor is its name"
+          },
+          "collections": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Collections"
+          },
+          "storages": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Storages",
+            "description": "Where copies went"
+          },
+          "storage_gone": {
+            "type": "string",
+            "title": "Storage Gone",
+            "description": "The storage that was deleted with it"
+          },
+          "decks": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Decks"
+          },
+          "deck_pictures": {
+            "items": {
+              "$ref": "#/components/schemas/EventDeck"
+            },
+            "type": "array",
+            "title": "Deck Pictures",
+            "description": "Of the decks whose cards are known"
+          },
+          "folders": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Folders",
+            "description": "Folders of decks"
+          },
+          "product": {
+            "type": "string",
+            "title": "Product",
+            "description": "The sealed product that was opened"
+          },
+          "deal": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/EventDeal"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "added": {
+            "type": "integer",
+            "title": "Added"
+          },
+          "removed": {
+            "type": "integer",
+            "title": "Removed"
+          },
+          "moved": {
+            "type": "integer",
+            "title": "Moved"
+          },
+          "cards": {
+            "items": {
+              "$ref": "#/components/schemas/EventCard"
+            },
+            "type": "array",
+            "title": "Cards",
+            "description": "The first ones; all in GET /history/events/{id}"
+          },
+          "card_count": {
+            "type": "integer",
+            "title": "Card Count",
+            "description": "Different cards"
+          },
+          "summary": {
+            "type": "string",
+            "title": "Summary"
+          },
+          "operation": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Operation"
+          },
+          "entries": {
+            "type": "integer",
+            "title": "Entries",
+            "description": "Entries in the log"
+          },
+          "undone": {
+            "type": "boolean",
+            "title": "Undone"
+          },
+          "undo": {
+            "$ref": "#/components/schemas/EventUndo"
+          }
+        },
+        "type": "object",
+        "required": [
+          "id",
+          "at",
+          "until",
+          "kind",
+          "source",
+          "via",
+          "actor",
+          "by_key",
+          "collections",
+          "storages",
+          "storage_gone",
+          "decks",
+          "deck_pictures",
+          "folders",
+          "product",
+          "deal",
+          "added",
+          "removed",
+          "moved",
+          "cards",
+          "card_count",
+          "summary",
+          "operation",
+          "entries",
+          "undone",
+          "undo"
+        ],
+        "title": "HistoryEventDetail"
+      },
+      "HistoryEvents": {
+        "properties": {
+          "events": {
+            "items": {
+              "$ref": "#/components/schemas/HistoryEvent"
+            },
+            "type": "array",
+            "title": "Events"
+          },
+          "next": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Next",
+            "description": "``before`` for the next page; null: that was all"
+          }
+        },
+        "type": "object",
+        "required": [
+          "events",
+          "next"
+        ],
+        "title": "HistoryEvents"
+      },
+      "HistoryFull": {
+        "properties": {
+          "before": {
+            "title": "Before"
+          },
+          "after": {
+            "title": "After"
+          }
+        },
+        "additionalProperties": true,
+        "type": "object",
+        "title": "HistoryFull"
+      },
+      "HistoryPage": {
+        "properties": {
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/HistoryEntry"
+            },
+            "type": "array",
+            "title": "Items"
+          },
+          "total": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Total",
+            "description": "null: the search stopped after this page, see has_more"
+          },
+          "limit": {
+            "type": "integer",
+            "title": "Limit"
+          },
+          "offset": {
+            "type": "integer",
+            "title": "Offset"
+          },
+          "has_more": {
+            "type": "boolean",
+            "title": "Has More"
+          }
+        },
+        "type": "object",
+        "required": [
+          "items",
+          "total",
+          "limit",
+          "offset",
+          "has_more"
+        ],
+        "title": "HistoryPage"
+      },
       "HistoryStatus": {
         "properties": {
           "healthy": {
@@ -35854,6 +39862,29 @@
           "storage"
         ],
         "title": "HistoryStatus"
+      },
+      "HistoryTotal": {
+        "properties": {
+          "start": {
+            "type": "string",
+            "title": "Start"
+          },
+          "added": {
+            "type": "integer",
+            "title": "Added"
+          },
+          "removed": {
+            "type": "integer",
+            "title": "Removed"
+          }
+        },
+        "type": "object",
+        "required": [
+          "start",
+          "added",
+          "removed"
+        ],
+        "title": "HistoryTotal"
       },
       "HoldInput": {
         "properties": {
@@ -39625,6 +43656,108 @@
         ],
         "title": "MonthOut"
       },
+      "Move": {
+        "properties": {
+          "action": {
+            "type": "string",
+            "const": "move",
+            "title": "Action"
+          },
+          "card": {
+            "type": "string",
+            "maxLength": 20,
+            "minLength": 1,
+            "title": "Card",
+            "description": "`id` of a card on the board"
+          },
+          "zone": {
+            "type": "string",
+            "enum": [
+              "MAIN_DECK",
+              "EXTRA_DECK",
+              "HAND",
+              "MMZ",
+              "STZ",
+              "FIELD_ZONE",
+              "GY",
+              "BANISHED",
+              "EMZ"
+            ],
+            "title": "Zone"
+          },
+          "slot": {
+            "anyOf": [
+              {
+                "type": "integer",
+                "maximum": 4.0,
+                "minimum": 0.0
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Slot"
+          },
+          "player": {
+            "anyOf": [
+              {
+                "type": "string",
+                "enum": [
+                  "p1",
+                  "p2"
+                ]
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Player",
+            "description": "Without it the owner of the card"
+          },
+          "position": {
+            "anyOf": [
+              {
+                "type": "string",
+                "enum": [
+                  "ATK",
+                  "DEF",
+                  "FACE_DOWN_DEF"
+                ]
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Position"
+          },
+          "face_down": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Face Down"
+          },
+          "bottom": {
+            "type": "boolean",
+            "title": "Bottom",
+            "description": "Under the Deck instead of on it",
+            "default": false
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "action",
+          "card",
+          "zone"
+        ],
+        "title": "Move",
+        "description": "A card to any place, whatever the rules say: what dragging does."
+      },
       "Moved": {
         "properties": {
           "operation_id": {
@@ -39740,6 +43873,37 @@
         ],
         "title": "NeutralPicture"
       },
+      "NewHand": {
+        "properties": {
+          "action": {
+            "type": "string",
+            "const": "new_hand",
+            "title": "Action"
+          },
+          "player": {
+            "type": "string",
+            "enum": [
+              "p1",
+              "p2"
+            ],
+            "title": "Player"
+          },
+          "size": {
+            "type": "integer",
+            "maximum": 60.0,
+            "minimum": 0.0,
+            "title": "Size",
+            "default": 5
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "action",
+          "player"
+        ],
+        "title": "NewHand"
+      },
       "NotOwnedOut": {
         "properties": {
           "item": {
@@ -39810,6 +43974,95 @@
           "refunded"
         ],
         "title": "NotReceivedOut"
+      },
+      "OfCard": {
+        "properties": {
+          "action": {
+            "type": "string",
+            "enum": [
+              "toggle_face_down",
+              "toggle_battle_position",
+              "remove_token"
+            ],
+            "title": "Action"
+          },
+          "card": {
+            "type": "string",
+            "maxLength": 20,
+            "minLength": 1,
+            "title": "Card",
+            "description": "`id` of a card on the board"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "action",
+          "card"
+        ],
+        "title": "OfCard"
+      },
+      "OfDeck": {
+        "properties": {
+          "action": {
+            "type": "string",
+            "enum": [
+              "draw",
+              "mill",
+              "excavate"
+            ],
+            "title": "Action"
+          },
+          "player": {
+            "type": "string",
+            "enum": [
+              "p1",
+              "p2"
+            ],
+            "title": "Player"
+          },
+          "count": {
+            "type": "integer",
+            "maximum": 60.0,
+            "minimum": 1.0,
+            "title": "Count",
+            "default": 1
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "action",
+          "player"
+        ],
+        "title": "OfDeck"
+      },
+      "OfSide": {
+        "properties": {
+          "action": {
+            "type": "string",
+            "enum": [
+              "shuffle",
+              "mark_searched"
+            ],
+            "title": "Action"
+          },
+          "player": {
+            "type": "string",
+            "enum": [
+              "p1",
+              "p2"
+            ],
+            "title": "Player"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "action",
+          "player"
+        ],
+        "title": "OfSide"
       },
       "OldOrderOut": {
         "properties": {
@@ -42277,6 +46530,105 @@
         ],
         "title": "PictureStored"
       },
+      "Play": {
+        "properties": {
+          "action": {
+            "type": "string",
+            "const": "play",
+            "title": "Action"
+          },
+          "card": {
+            "type": "string",
+            "maxLength": 20,
+            "minLength": 1,
+            "title": "Card",
+            "description": "`id` of a card on the board"
+          },
+          "verb": {
+            "type": "string",
+            "enum": [
+              "normal_summon",
+              "set_monster",
+              "special_summon_atk",
+              "special_summon_def",
+              "activate",
+              "set_st",
+              "flip_summon",
+              "flip_face_up",
+              "flip_face_down",
+              "change_position",
+              "move_zone",
+              "to_gy",
+              "banish",
+              "banish_fd",
+              "to_hand",
+              "deck_top",
+              "deck_bottom",
+              "to_extra"
+            ],
+            "title": "Verb"
+          },
+          "zone": {
+            "anyOf": [
+              {
+                "type": "string",
+                "enum": [
+                  "MAIN_DECK",
+                  "EXTRA_DECK",
+                  "HAND",
+                  "MMZ",
+                  "STZ",
+                  "FIELD_ZONE",
+                  "GY",
+                  "BANISHED",
+                  "EMZ"
+                ]
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Zone"
+          },
+          "slot": {
+            "anyOf": [
+              {
+                "type": "integer",
+                "maximum": 4.0,
+                "minimum": 0.0
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Slot"
+          },
+          "player": {
+            "anyOf": [
+              {
+                "type": "string",
+                "enum": [
+                  "p1",
+                  "p2"
+                ]
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Player"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "action",
+          "card",
+          "verb"
+        ],
+        "title": "Play",
+        "description": "What the menu of a card does. Without a place the first free one is taken."
+      },
       "PossibleDeletion": {
         "properties": {
           "set_code": {
@@ -44264,6 +48616,32 @@
           "price"
         ],
         "title": "ProductOut"
+      },
+      "ProposalApplyRequest": {
+        "properties": {
+          "name": {
+            "anyOf": [
+              {
+                "type": "string",
+                "maxLength": 120,
+                "minLength": 1
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Name",
+            "description": "409 if a deck has it. Left out: the proposed name, with a number if a deck has it"
+          },
+          "folder": {
+            "type": "string",
+            "title": "Folder",
+            "default": "main"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "title": "ProposalApplyRequest"
       },
       "PullEntry": {
         "properties": {
@@ -47116,6 +51494,32 @@
           "notes"
         ],
         "title": "ResultsOut"
+      },
+      "Revealed": {
+        "properties": {
+          "player": {
+            "type": "string",
+            "enum": [
+              "p1",
+              "p2"
+            ],
+            "title": "Player"
+          },
+          "cards": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Cards",
+            "description": "Cards on top of the Deck that were turned up; they still lie there"
+          }
+        },
+        "type": "object",
+        "required": [
+          "player",
+          "cards"
+        ],
+        "title": "Revealed"
       },
       "ReviewAnswer": {
         "properties": {
@@ -52700,6 +57104,34 @@
         "type": "object",
         "title": "SetListChoices"
       },
+      "SetPhase": {
+        "properties": {
+          "action": {
+            "type": "string",
+            "const": "set_phase",
+            "title": "Action"
+          },
+          "phase": {
+            "type": "string",
+            "enum": [
+              "DP",
+              "SP",
+              "MP1",
+              "BP",
+              "MP2",
+              "EP"
+            ],
+            "title": "Phase"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "action",
+          "phase"
+        ],
+        "title": "SetPhase"
+      },
       "SetPicturesRequest": {
         "properties": {
           "source": {
@@ -52718,6 +57150,39 @@
           "source"
         ],
         "title": "SetPicturesRequest"
+      },
+      "SetPosition": {
+        "properties": {
+          "action": {
+            "type": "string",
+            "const": "set_position",
+            "title": "Action"
+          },
+          "card": {
+            "type": "string",
+            "maxLength": 20,
+            "minLength": 1,
+            "title": "Card",
+            "description": "`id` of a card on the board"
+          },
+          "position": {
+            "type": "string",
+            "enum": [
+              "ATK",
+              "DEF",
+              "FACE_DOWN_DEF"
+            ],
+            "title": "Position"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "action",
+          "card",
+          "position"
+        ],
+        "title": "SetPosition"
       },
       "SetPreview": {
         "properties": {
@@ -52796,6 +57261,31 @@
           "is_known"
         ],
         "title": "SetPreviewCard"
+      },
+      "SetView": {
+        "properties": {
+          "action": {
+            "type": "string",
+            "const": "set_view",
+            "title": "Action"
+          },
+          "view": {
+            "type": "string",
+            "enum": [
+              "both",
+              "p1",
+              "p2"
+            ],
+            "title": "View"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "action",
+          "view"
+        ],
+        "title": "SetView"
       },
       "SettingsResponse": {
         "properties": {
@@ -52904,6 +57394,30 @@
           "password"
         ],
         "title": "SignInRequest"
+      },
+      "Simple": {
+        "properties": {
+          "action": {
+            "type": "string",
+            "enum": [
+              "next_phase",
+              "next_turn",
+              "flip_coin",
+              "roll_die",
+              "undo",
+              "redo",
+              "reset_duel",
+              "clear_log"
+            ],
+            "title": "Action"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "action"
+        ],
+        "title": "Simple"
       },
       "SkippedAnswer": {
         "properties": {
@@ -53043,6 +57557,64 @@
         ],
         "title": "Source",
         "description": "Copies taken from one lot (``quantity`` 0: only money, for a refund)."
+      },
+      "SpawnToken": {
+        "properties": {
+          "action": {
+            "type": "string",
+            "const": "spawn_token",
+            "title": "Action"
+          },
+          "player": {
+            "type": "string",
+            "enum": [
+              "p1",
+              "p2"
+            ],
+            "title": "Player"
+          },
+          "name": {
+            "type": "string",
+            "maxLength": 60,
+            "minLength": 1,
+            "title": "Name",
+            "default": "Token"
+          },
+          "atk": {
+            "type": "integer",
+            "maximum": 99999.0,
+            "minimum": 0.0,
+            "title": "Atk",
+            "default": 0
+          },
+          "defense": {
+            "type": "integer",
+            "maximum": 99999.0,
+            "minimum": 0.0,
+            "title": "Defense",
+            "default": 0
+          },
+          "slot": {
+            "anyOf": [
+              {
+                "type": "integer",
+                "maximum": 4.0,
+                "minimum": 0.0
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Slot"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "action",
+          "player"
+        ],
+        "title": "SpawnToken"
       },
       "StackChoice": {
         "properties": {
@@ -54069,6 +58641,94 @@
           "cards"
         ],
         "title": "SuggestInput"
+      },
+      "SuggestedChange": {
+        "properties": {
+          "card_id": {
+            "type": "integer",
+            "maximum": 2147483648.0,
+            "minimum": 1.0,
+            "title": "Card Id"
+          },
+          "copies": {
+            "type": "integer",
+            "maximum": 3.0,
+            "minimum": 1.0,
+            "title": "Copies",
+            "default": 1
+          },
+          "from_section": {
+            "anyOf": [
+              {
+                "type": "string",
+                "enum": [
+                  "main",
+                  "extra",
+                  "side"
+                ]
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "From Section"
+          },
+          "to_section": {
+            "anyOf": [
+              {
+                "type": "string",
+                "enum": [
+                  "main",
+                  "extra",
+                  "side"
+                ]
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "To Section"
+          },
+          "name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Name",
+            "description": "null: the card catalog does not know this card"
+          }
+        },
+        "type": "object",
+        "required": [
+          "card_id",
+          "name"
+        ],
+        "title": "SuggestedChange"
+      },
+      "SuggestionApplyRequest": {
+        "properties": {
+          "revision": {
+            "type": "string",
+            "title": "Revision",
+            "description": "`revision` of the deck the person sees"
+          },
+          "although_changed": {
+            "type": "boolean",
+            "title": "Although Changed",
+            "description": "The person was told that the deck changed since the suggestion",
+            "default": false
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "revision"
+        ],
+        "title": "SuggestionApplyRequest"
       },
       "SuggestionList": {
         "properties": {
@@ -55107,7 +59767,8 @@
               "enum": [
                 "collection",
                 "ledger",
-                "import"
+                "import",
+                "decks"
               ]
             },
             "type": "array",
@@ -55249,7 +59910,7 @@
               }
             ],
             "title": "Scope",
-            "description": "collection:<file> or ledger"
+            "description": "collection:<file>, deck:<folder/name> or ledger"
           }
         },
         "additionalProperties": false,
@@ -56300,6 +60961,25 @@
         ],
         "title": "PriceVersion"
       },
+      "src__api__models_decks__DeckRef": {
+        "properties": {
+          "folder": {
+            "type": "string",
+            "title": "Folder",
+            "default": "main"
+          },
+          "filename": {
+            "type": "string",
+            "title": "Filename"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "filename"
+        ],
+        "title": "DeckRef"
+      },
       "src__api__models_pictures__ScanUndoRequest": {
         "properties": {
           "correlation_id": {
@@ -56315,6 +60995,29 @@
           "correlation_id"
         ],
         "title": "ScanUndoRequest"
+      },
+      "src__api__models_playtest__DeckRef": {
+        "properties": {
+          "filename": {
+            "type": "string",
+            "maxLength": 300,
+            "minLength": 1,
+            "title": "Filename"
+          },
+          "folder": {
+            "type": "string",
+            "maxLength": 1000,
+            "title": "Folder",
+            "description": "`main` is the root",
+            "default": "main"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "filename"
+        ],
+        "title": "DeckRef"
       },
       "src__api__models_prices__PricePoint": {
         "properties": {

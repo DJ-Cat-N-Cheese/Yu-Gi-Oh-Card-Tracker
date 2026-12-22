@@ -11,9 +11,13 @@ import zipfile
 import pytest
 
 from src.core import persistence as module, process_lock
-from src.core.models import Collection, StorageDefinition
+from src.core.audit import audit
+from src.core.models import ApiCard, Collection, Deck, StorageDefinition
 from src.core.persistence import CollectionBusyError, PersistenceManager
-from src.services import backup_service
+from src.services import backup_service, deck_summary
+from src.services.deck_library import DeckLibraryService
+from src.services.deck_proposals import DeckProposals
+from src.services.deck_suggestions import DeckChange, DeckSuggestions
 from tests.test_ledger_api import api  # noqa: F401
 from tests.ledger_helpers import world  # noqa: F401
 
@@ -125,6 +129,28 @@ def test_a_drive_that_refuses_locks_saves_and_backs_up_at_once(store, tmp_path, 
     out = tmp_path / "out" / "b.zip"
     backup_service.export_bundle(str(out), str(tmp_path), check_overlay=False)
     assert "data/collections/main.json" in zipfile.ZipFile(out).namelist()
+
+
+@pytest.mark.skipif(process_lock.fcntl is None, reason="locks of Linux and macOS")
+@pytest.mark.parametrize("number", REFUSALS, ids=lambda n: errno.errorcode[n])
+def test_decks_are_changed_undone_and_backed_up_on_such_a_drive(tmp_path, monkeypatch, number):
+    _refusing(monkeypatch, number)
+    library = DeckLibraryService(_manager(tmp_path))
+    library.add_deck(Deck(name="Tide", main=[1]), "Tide.ydk", "main")
+    with library.undo.operation() as change:
+        library.save_cards(Deck(name="Tide", main=[1, 2]), "Tide.ydk", "main")
+    library.undo.undo(change.id)
+    deck = library.persistence.load_deck("Tide.ydk", "main")
+    assert deck.main == [1]
+    suggestions, proposals = DeckSuggestions(library), DeckProposals(library)
+    catalog = deck_summary.catalog_of([ApiCard(id=1, name="Wave", type="Spell Card", frameType="spell", desc="", race="Normal")])
+    suggestions.add("main", "Tide.ydk", "", [("more", [DeckChange(card_id=1, copies=1, to_section="main")])], catalog)
+    proposals.add("New", "", "all new", {"main": [1], "extra": [], "side": []}, catalog)
+    proposals.apply(proposals.all()[0].id, "New.ydk", "main")
+    assert not audit._pending and audit.query(entity_type="deck"), "the history is on the drive too"
+    out = tmp_path / "out" / "b.zip"
+    backup_service.export_bundle(str(out), str(tmp_path), check_overlay=False)
+    assert {"data/decks/Tide.ydk", "data/decks/New.ydk"} <= set(zipfile.ZipFile(out).namelist())
 
 
 @pytest.mark.skipif(process_lock.fcntl is None, reason="locks of Linux and macOS")

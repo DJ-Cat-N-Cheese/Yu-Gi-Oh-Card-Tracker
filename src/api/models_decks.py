@@ -7,8 +7,10 @@ from typing import Dict, List, Literal, Optional
 from pydantic import BaseModel, ConfigDict, Field
 
 from src.api.models import (DeckContent, DeckDetail, DeckImportRequest, DeckMetadataRequest, DeckSummaryModel,
-                            FolderDeleteResponse)
+                            FolderDeleteResponse, FolderNodeModel, FolderRenameRequest)
 from src.api.models_app import PriceState
+from src.services.deck_proposals import MAX_NAME as MAX_PROPOSED_NAME
+from src.services.deck_suggestions import MAX_AT_ONCE, MAX_CHANGES, MAX_TEXT, DeckChange
 
 Section = Literal["main", "extra", "side"]
 
@@ -161,6 +163,11 @@ class DeckInfo(DeckSummaryModel):
     banlist: Optional[str] = Field(None, description=(
         "List this deck is checked with, a file name or a family such as `TCG` (its newest list). "
         "Empty: no list. null: never chosen for this deck"))
+    open_suggestions: int = Field(0, description="Suggestions of an assistant that wait for a decision")
+
+
+class DeckInfoChanged(DeckInfo):
+    undo_id: Optional[str] = Field(None, description="`operation_id` for `POST /undo`; null: nothing was changed, or it cannot be undone")
 
 
 class DeckListItem(DeckInfo):
@@ -168,8 +175,16 @@ class DeckListItem(DeckInfo):
     unreadable: Optional[str] = Field(None, description="Why the file of this deck cannot be read")
 
 
+class DeckLastChange(BaseModel):
+    undo_id: str = Field(..., description="`operation_id` for `POST /undo`")
+    summary: str
+    reason: Optional[str] = Field(..., description="Why it cannot be undone")
+
+
 class DeckPage(DeckDetail):
     metadata: Optional[DeckInfo] = None
+    undo_id: Optional[str] = Field(None, description="`operation_id` for `POST /undo`; null: nothing was changed, or it cannot be undone")
+    last_change: Optional[DeckLastChange] = Field(None, description="The latest change of its cards that is not undone, also of an earlier visit")
 
 
 class DeckDetailsRequest(DeckMetadataRequest):
@@ -227,11 +242,13 @@ class DeckBulkResult(BaseModel):
     done: List[DeckRef] = Field(..., description="Where the decks are now, or were")
     errors: List[DeckBulkError] = Field(..., description="These decks are unchanged")
     undo: List[str] = Field([], description="After deleting: what `POST /decks/restore` takes to bring the decks back")
+    undo_id: Optional[str] = Field(None, description="`operation_id` for `POST /undo`; null: nothing was changed, or it cannot be undone")
 
 
 class DeckDeleted(BaseModel):
     message: str
     undo: List[str] = Field(..., description="What `POST /decks/restore` takes to bring the deck back")
+    undo_id: Optional[str] = Field(None, description="`operation_id` for `POST /undo`; null: nothing was changed, or it cannot be undone")
 
 
 class DeckFolderDeleted(FolderDeleteResponse):
@@ -239,12 +256,133 @@ class DeckFolderDeleted(FolderDeleteResponse):
                                                 "Nothing of that was deleted")
     left: List[str] = Field(..., description="What is still in the folder, as paths inside it")
     undo: List[str] = Field(..., description="What `POST /decks/restore` takes to bring the deleted decks and their folders back")
+    undo_id: Optional[str] = Field(None, description="`operation_id` for `POST /undo`; null: nothing was changed, or it cannot be undone")
+
+
+class DeckFolderRename(FolderRenameRequest):
+    color: Optional[str] = None
+    icon: Optional[str] = None
+    description: Optional[str] = None
+
+
+class DeckFolderChanged(FolderNodeModel):
+    undo_id: Optional[str] = Field(None, description="`operation_id` for `POST /undo`; null: nothing was changed, or it cannot be undone")
 
 
 class DeckRestoreRequest(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
     undo: List[str] = Field(..., min_length=1, max_length=1000, description="`undo` of the answer to the deletion")
+
+
+class DeckSuggestionInput(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    reason: str = Field(..., min_length=1, max_length=MAX_TEXT, description="Why, for a person. Plain text")
+    changes: List[DeckChange] = Field(..., min_length=1, max_length=MAX_CHANGES, description=(
+        "Applied together. Only `to_section`: copies are added; only `from_section`: removed; both: moved"))
+
+
+class DeckSuggestionsRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    asked: str = Field("", max_length=MAX_TEXT, description="What the person asked for. Plain text")
+    revision: Optional[str] = Field(None, description="`revision` of the deck they are made for. If it was changed since: 412")
+    suggestions: List[DeckSuggestionInput] = Field(..., min_length=1, max_length=MAX_AT_ONCE)
+
+
+class SuggestedChange(DeckChange):
+    name: Optional[str] = Field(..., description="null: the card catalog does not know this card")
+
+
+class DeckSuggestion(BaseModel):
+    """`asked`, `reason` and `by` are words of an assistant or a person: show them as plain text only."""
+
+    id: str
+    asked: str
+    reason: str
+    by: str = Field(..., description="Name of the user or API key that added it")
+    by_key: bool
+    at: float
+    state: Literal["open", "applied", "dismissed"]
+    decided_at: Optional[float]
+    changes: List[SuggestedChange]
+    deck_changed: bool = Field(..., description="Open, and the deck is another one than it was made for")
+    problem: Optional[str] = Field(..., description="Why it cannot be applied (open), or not be undone (applied)")
+
+
+class DeckSuggestionList(BaseModel):
+    revision: str = Field(..., description="Of the deck as it is now")
+    suggestions: List[DeckSuggestion] = Field(..., description="Open ones first, then the latest decisions")
+
+
+class SuggestionApplyRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    revision: str = Field(..., description="`revision` of the deck the person sees")
+    although_changed: bool = Field(False, description="The person was told that the deck changed since the suggestion")
+
+
+class DeckSuggestionDone(DeckSuggestionList):
+    deck: DeckPage
+
+
+class DeckProposalInput(DeckContent):
+    """A whole new deck. It may still have too few cards, but none that no deck may have."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    name: str = Field(..., min_length=1, max_length=MAX_PROPOSED_NAME, description="Plain text")
+    asked: str = Field("", max_length=MAX_TEXT, description="What the person asked for. Plain text")
+    reason: str = Field(..., min_length=1, max_length=MAX_TEXT, description="How the deck works, for a person. Plain text")
+
+
+class DeckProposal(DeckContent):
+    """`name`, `asked`, `reason` and `by` are words of an assistant or a person: show them as plain text only."""
+
+    id: str
+    name: str
+    asked: str
+    reason: str
+    by: str = Field(..., description="Name of the user or API key that added it")
+    by_key: bool
+    at: float
+    state: Literal["open", "applied", "dismissed"]
+    decided_at: Optional[float]
+    deck: Optional[DeckRef] = Field(..., description="The deck that was made of it, under its name of today")
+    problem: Optional[str] = Field(..., description="Why it cannot be undone (applied)")
+
+
+class DeckProposalList(BaseModel):
+    proposals: List[DeckProposal] = Field(..., description="Open ones first, then the latest decisions")
+
+
+class ProposalApplyRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    name: Optional[str] = Field(None, min_length=1, max_length=120, description=(
+        "409 if a deck has it. Left out: the proposed name, with a number if a deck has it"))
+    folder: str = "main"
+
+
+class DeckProposalDone(DeckProposalList):
+    deck: DeckPage
+
+
+class CardCopies(BaseModel):
+    card_id: int
+    name: Optional[str] = Field(..., description="null: the card catalog does not know this card")
+    type: Optional[str]
+    archetype: Optional[str]
+    owned: int
+    in_decks: int = Field(..., description="Copies in all saved decks, as if every one of them were built")
+    free: int = Field(..., description="Owned copies no other deck needs")
+
+
+class CardCopiesPage(BaseModel):
+    total: int = Field(..., description="Different cards that match, not only those in `cards`")
+    unreadable_decks: int = Field(..., description="Decks whose file could not be read; their cards count as free")
+    cards: List[CardCopies]
 
 
 class PullEntry(BaseModel):

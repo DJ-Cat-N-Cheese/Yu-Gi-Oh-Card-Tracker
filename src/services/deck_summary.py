@@ -148,6 +148,18 @@ def _key_cards(sections: Mapping[str, List[int]], passcodes: Mapping[int, int], 
     } for card_id in ordered[:KEY_CARDS]]
 
 
+def key_passcodes(main: Iterable[int], extra: Iterable[int], catalog: Catalog, cover: Optional[int] = None) -> List[int]:
+    """The artworks that stand for a deck, the same as in ``key_cards`` of its summary."""
+    played = {"main": list(main), "extra": list(extra)}
+    sections = {name: [catalog.card_id(passcode) for passcode in ids] for name, ids in played.items()}
+    passcodes: Dict[int, int] = {}
+    for name, ids in played.items():
+        for passcode, card_id in zip(ids, sections[name]):
+            passcodes.setdefault(card_id, passcode)
+    archetypes = _archetypes(sections["main"], sections["extra"], catalog)
+    return [card["image_id"] for card in _key_cards(sections, passcodes, archetypes, cover, catalog)]
+
+
 def _automatic_text(sections: Mapping[str, List[int]], counts: Mapping[str, int], archetypes: List[Dict[str, Any]],
                     catalog: Catalog) -> str:
     """At most two sentences, built from the numbers only. Empty as long as there is too little to count."""
@@ -157,8 +169,8 @@ def _automatic_text(sections: Mapping[str, List[int]], counts: Mapping[str, int]
     races = Counter(card.race for card in monsters if card.race).most_common(1)
     if races and len(monsters) >= 5 and races[0][1] * 2 > len(monsters):
         sentences.append(f"Mostly {races[0][0]} monsters, {races[0][1]} of {len(monsters)}.")
-    elif counts["spells"] > counts["monsters"]:
-        sentences.append(f"More spells than monsters, {counts['spells']} to {counts['monsters']}.")
+    elif counts["main"] >= 5 and counts["spells"] > counts["monsters"]:
+        sentences.append("More spells than monsters.")
     elif counts["main"] and (not archetypes or archetypes[0]["copies"] < MAIN_ARCHETYPE_FROM):
         sentences.append(f"No archetype has more than {MAIN_ARCHETYPE_FROM - 1} cards.")
 

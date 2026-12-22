@@ -133,7 +133,9 @@ run (`0`: cached answers only); the rest are reported as pending. API and MCP: `
   instance then runs the migration itself.
   The card database, collections, their changelogs, purchases, imports, stored prices and decks are copied at one moment, so a change is in
   the bundle completely or not at all. An automatic catalog update, the repair of old entries and their undo are finished
-  first (the backup waits up to two minutes) and wait while a backup copies; pictures follow afterwards. A file whose name no restore would accept
+  first (the backup waits up to two minutes) and wait while a backup copies; pictures follow afterwards. Decks that another
+  OpenYuGi process changes meanwhile (a backup from the command line while the server runs) are copied again until nothing
+  has changed; if that never happens, no backup is made and the message says so. A file whose name no restore would accept
   (for example with a backslash) is left out; the page, the CLI, the history and `left_out` in the manifest name it.
 - **Automatic backup**: the first start of a version that changes how data is stored makes a backup before anything
   is changed: `data/backups/openyugi-before-update-v2-<time>.zip` (`v2`: the version of the data), without card images.

@@ -301,9 +301,10 @@ def _locked_apply(
             raise ApiError(exc.status, str(exc), STATUS_CODES[exc.status], field=exc.field) from exc
         if not result.changed:
             raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail="Collection was not changed")
-        common.note_saved(safe_name, pm.save_collection(collection, safe_name))
-        common.note_undo(safe_name, log_records(changelog_manager, safe_name, result.records, description or "API change",
-                                                  storage_changes(storages, collection.storage_definitions)))
+        with audit.batch():  # the history finds the entry to undo by their common id
+            common.note_saved(safe_name, pm.save_collection(collection, safe_name))
+            common.note_undo(safe_name, log_records(changelog_manager, safe_name, result.records, description or "API change",
+                                                      storage_changes(storages, collection.storage_definitions)))
         return collection
 
 

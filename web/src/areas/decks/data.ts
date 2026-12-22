@@ -3,7 +3,7 @@ import { keepPreviousData, type QueryClient, queryOptions } from "@tanstack/reac
 import { api, take } from "../../api/client";
 import { ApiError } from "../../api/errors";
 import type { components } from "../../api/schema";
-import { setLastUndo } from "../../data/lastUndo";
+import { forgetUndo, setLastUndo } from "../../data/lastUndo";
 import { dayNumber, shortDate, today } from "../../data/money";
 import { refresh } from "../../data/refresh";
 import { Tries } from "../../data/tries";
@@ -18,6 +18,9 @@ export type BanListInfo = Schemas["BanListInfo"];
 
 /** What the server calls "in no storage". */
 export const NO_STORAGE = "__UNASSIGNED__";
+
+/** What the server calls all collections together. */
+export const ALL_COLLECTIONS = "*";
 
 /** Where owned copies are counted. Without a file nothing is counted. */
 export interface CountFrom {
@@ -37,10 +40,34 @@ export const folderName = (folder: string): string => (folder === NO_FOLDER ? "N
 export function deckAddress({ folder, filename }: Place): string {
   return ["/decks", ...(folder === NO_FOLDER ? [] : folder.split("/")).map(encodeURIComponent), encodeURIComponent(deckName(filename))].join("/");
 }
+export const playAddress = ({ folder, filename }: Place): string => `/playtest?deck=${encodeURIComponent(folder === NO_FOLDER ? filename : `${folder}/${filename}`)}`;
 export function placeOf(path: string): Place {
   const parts = path.split("/").filter(Boolean);
   const name = parts.pop() ?? "";
   return { folder: parts.join("/") || NO_FOLDER, filename: /\.ydk$/i.test(name) ? name : `${name}.ydk` };
+}
+
+/** Where the open deck was before it got another name or folder on this device. After an Undo it is there again. */
+const before = new Map<string, Place>();
+export function rememberPlace(from: Place, to: Place): void {
+  before.set(deckAddress(to), from);
+}
+/** Each time only once, as that deck may be gone as well. */
+export function placeBefore(place: Place): Place | undefined {
+  const from = before.get(deckAddress(place));
+  before.delete(deckAddress(place));
+  return from;
+}
+
+/** The same for folders, by their paths. */
+const foldersBefore = new Map<string, string>();
+export function rememberFolder(from: string, to: string): void {
+  if (from !== to) foldersBefore.set(to, from);
+}
+export function folderBefore(path: string): string | undefined {
+  const from = foldersBefore.get(path);
+  foldersBefore.delete(path);
+  return from;
 }
 
 export const decksQuery = (count: CountFrom, banlist: string | undefined) =>
@@ -75,6 +102,16 @@ export const summaryQuery = (cards: Cards, count: CountFrom, banlist: string | u
     placeholderData: keepPreviousData,
   });
 
+export const suggestionsQuery = ({ folder, filename }: Place) =>
+  queryOptions({
+    queryKey: ["decks", "suggestions", folder, filename],
+    queryFn: ({ signal }) => take(api.GET("/api/v1/decks/{filename}/suggestions", { params: { path: { filename }, query: { folder } }, signal })),
+  });
+export const proposalsQuery = queryOptions({
+  queryKey: ["decks", "proposals"],
+  queryFn: ({ signal }) => take(api.GET("/api/v1/deck-proposals", { signal })),
+});
+
 export const pullListQuery = ({ folder, filename }: Place, collection: string) =>
   queryOptions({
     queryKey: ["decks", "pull-list", folder, filename, collection],
@@ -104,31 +141,63 @@ export function changedDay(seconds: number): string {
 export const decksCounted = (number: number): string => `${number.toLocaleString("en-US")} ${number === 1 ? "deck" : "decks"}`;
 export const cardsCounted = (number: number): string => `${number.toLocaleString("en-US")} ${number === 1 ? "card" : "cards"}`;
 
-/** Says that decks were deleted and offers to bring them back, also after the page was left. `after` runs when they are back. */
-export function sayDeleted(client: QueryClient, text: string, ids: readonly string[], after?: () => Promise<unknown>): void {
-  if (ids.length === 0) {
+/**
+ * Changes the loaded lists of decks at once; the server's own list follows. It can be slow, and it starts again with
+ * every change made elsewhere, so nobody should have to wait for it to see what was just done.
+ */
+async function changeLists(client: QueryClient, change: (decks: DeckItem[], key: string) => DeckItem[]): Promise<void> {
+  const lists = { queryKey: ["decks", "list"] as const };
+  await client.cancelQueries(lists); // also puts back what was there before, so first
+  for (const [key, decks] of client.getQueriesData<DeckItem[]>(lists)) if (decks) client.setQueryData(key, change(decks, JSON.stringify(key)));
+  await refresh(client, ["decks"]);
+}
+
+/**
+ * Says that decks were deleted, takes them out of the lists and offers to bring them back, also after the page was left.
+ * `isGone` names them.
+ */
+export function sayDeleted(client: QueryClient, text: string, isGone: (deck: Place) => boolean, undoId: string | null | undefined): void {
+  const gone = new Map<string, DeckItem[]>();
+  void changeLists(client, (decks, key) => {
+    gone.set(key, decks.filter((deck) => isGone(deck)));
+    return decks.filter((deck) => !isGone(deck));
+  });
+  if (!undoId) {
     say(text);
     return;
   }
-  const tries = new Tries<readonly string[]>();
+  const tries = new Tries<string>();
   let running = false;
+  const isUndone = () => {
+    say("Undone", { brief: true });
+    void changeLists(client, (decks, key) => {
+      const there = new Set(decks.map((deck) => `${deck.folder}/${deck.filename}`));
+      return [...decks, ...(gone.get(key) ?? []).filter((deck) => !there.has(`${deck.folder}/${deck.filename}`))];
+    });
+  };
   const undo = async () => {
     if (running) return;
     running = true;
-    const attempt = tries.attempt(ids, undefined);
+    forgetUndo(run);
+    const attempt = tries.attempt(undoId, undefined);
     try {
-      const { errors } = await take(api.POST("/api/v1/decks/restore", { body: { undo: [...ids] }, headers: { "Idempotency-Key": attempt.key } }));
-      await after?.();
-      if (errors.length === 0) say("Undone");
-      else say(`${errors.map(({ filename }) => deckName(filename)).join(", ")} cannot be brought back. ${errors[0]!.error}.`, { bad: true });
+      await take(api.POST("/api/v1/undo", { body: { operation_id: undoId }, headers: { "Idempotency-Key": attempt.key } }));
+      isUndone();
+      return;
     } catch (error) {
-      if (error instanceof ApiError && error.code === "already_done") say("Undone");
-      else say(tries.failed(attempt, error).text.replace("Not saved", "Not undone"), { bad: true, action: { label: "Try again", run: () => void undo() } });
+      const code = error instanceof ApiError ? error.code : undefined;
+      if (code === "already_done" || code === "already_undone") return isUndone();
+      if (code === "conflict") say(`Cannot be undone: ${(error as ApiError).message}`, { bad: true });
+      else say(tries.failed(attempt, error).text.replace("Not saved", "Not undone"), { bad: true, action: { label: "Try again", run } });
     } finally {
       running = false;
-      void refresh(client, ["decks"]);
     }
+    void refresh(client, ["decks"]);
   };
-  setLastUndo(() => void undo());
-  say(text, { undo: () => void undo() });
+  const run = () => void undo();
+  setLastUndo(run);
+  say(text, { undo: run });
 }
+
+/** For `sayDeleted`: exactly these decks. */
+export const oneOf = (places: readonly Place[]) => (deck: Place): boolean => places.some(({ folder, filename }) => folder === deck.folder && filename === deck.filename);

@@ -602,6 +602,87 @@ def build_server(api: OpenYuGiApi, *, output_dir: Optional[str] = None) -> MCPSe
         """Which cards of a deck the collection owns and which are missing."""
         return (await call("GET", f"/decks/{seg(name)}/ownership", params={"collection": collection, "folder": folder})).data
 
+    @tool(read_only=True, needs=("GET", "/decks/{filename}/suggestions", "deck suggestions"))
+    async def deck_suggestions(name: str, folder: FOLDER = "main") -> Dict[str, Any]:
+        """Suggestions stored for a deck, and whether the person applied or dismissed them."""
+        return (await call("GET", f"/decks/{seg(name)}/suggestions", params={"folder": folder})).data
+
+    @tool(needs=("POST", "/decks/{filename}/suggestions", "deck suggestions"))
+    async def deck_suggest(
+        name: str,
+        suggestions: Annotated[List[Dict[str, Any]], Field(description=(
+            "1 to 10 of {reason, changes: [{card_id, copies, from_section, to_section}]}. Sections: main, extra, side. Only "
+            "to_section adds copies, only from_section removes them, both move them. One suggestion is applied as a whole"))],
+        asked: Annotated[str, Field(description="What the person asked for, in their words")] = "",
+        revision: Annotated[Optional[str], Field(description="revision from deck_get, so nothing is suggested for an older deck")] = None,
+        folder: FOLDER = "main",
+    ) -> Dict[str, Any]:
+        """Suggest changes to a deck. Prefer this to deck_save: the deck stays as it is, and the person sees every
+        suggestion with its reason in the app and applies or dismisses it. Plain text, short reasons."""
+        body = {"asked": asked, "suggestions": suggestions, "revision": revision}
+        r = await call("POST", f"/decks/{seg(name)}/suggestions", json={k: v for k, v in body.items() if v is not None},
+                       params={"folder": folder})
+        return _changed(r, f"Added suggestions for deck {name}. The deck itself is unchanged", suggestions=r.data)
+
+    @tool(read_only=True, needs=("GET", "/deck-copies", "free copies"))
+    async def deck_free_copies(
+        collection: COLLECTION,
+        query: Annotated[str, Field(description="Part of the card name")] = "",
+        archetype: str = "",
+        type: Annotated[str, Field(description="Part of the card type, e.g. Trap or Synchro")] = "",
+        card_ids: Annotated[List[int], Field(description="Only these cards, also those not owned")] = [],
+        for_deck: Annotated[Optional[str], Field(description="A deck you want to change: its own copies count as free")] = None,
+        folder: FOLDER = "main",
+        only_free: bool = False,
+        limit: Annotated[int, Field(ge=1, le=1000)] = 200,
+        offset: Annotated[int, Field(ge=0)] = 0,
+    ) -> Dict[str, Any]:
+        """Which cards a collection owns, and how many copies no other deck uses (every saved deck counts as built).
+        Use it to build with cards the person has."""
+        return (await call("GET", "/deck-copies", params={
+            "collection": collection, "q": query or None, "archetype": archetype or None, "type": type or None, "card_id": card_ids or None,
+            "deck": for_deck, "folder": folder, "only_free": str(only_free).lower(), "limit": limit, "offset": offset})).data
+
+    @tool(read_only=True, needs=("POST", "/decks/summary", "deck check"))
+    async def deck_check(
+        name: Annotated[Optional[str], Field(description="A saved deck; or give the cards instead")] = None,
+        main: List[int] = [],
+        extra: List[int] = [],
+        side: List[int] = [],
+        folder: FOLDER = "main",
+        banlist: Annotated[Optional[str], Field(description="A list, or a family such as TCG for its newest one. Default: the deck's own")] = None,
+        collection: Annotated[Optional[str], Field(description="Also count owned and missing copies in this collection")] = None,
+    ) -> Dict[str, Any]:
+        """Check a deck, or cards that are not saved: sizes, parts, copies, ban list, opening hand, archetypes, and what is
+        missing. Lists every card with its name. Saves nothing; use it before deck_suggest and deck_propose."""
+        cards = {"main": main, "extra": extra, "side": side}
+        if (name is None) == (not any(cards.values())):
+            raise ToolError("Give either name or cards")
+        more = {k: v for k, v in {"banlist": banlist, "collection": collection}.items() if v is not None}
+        if name is not None:
+            return (await call("GET", f"/decks/{seg(name)}/summary", params={"folder": folder, **more})).data
+        return (await call("POST", "/decks/summary", json={**cards, **more})).data
+
+    @tool(read_only=True, needs=("GET", "/deck-proposals", "proposed decks"))
+    async def deck_proposals() -> Dict[str, Any]:
+        """New decks that were proposed, and whether the person made a deck of them or dismissed them."""
+        return (await call("GET", "/deck-proposals")).data
+
+    @tool(needs=("POST", "/deck-proposals", "proposed decks"))
+    async def deck_propose(
+        name: str,
+        reason: Annotated[str, Field(description="How the deck works, for the person. Plain text, at most 400 characters")],
+        main: Annotated[List[int], Field(description="One card id per copy")],
+        extra: List[int] = [],
+        side: List[int] = [],
+        asked: Annotated[str, Field(description="What the person asked for, in their words")] = "",
+    ) -> Dict[str, Any]:
+        """Propose a whole new deck. Prefer this to deck_create: it is a draft that the person sees in the app and makes a
+        deck of, or dismisses."""
+        r = await call("POST", "/deck-proposals", json={"name": name, "reason": reason, "asked": asked, "main": main, "extra": extra, "side": side})
+        return _changed(r, f"Proposed the deck {name}. It is a draft until the person takes it", proposals=[
+            {k: one[k] for k in ("id", "name", "state")} for one in r.data["proposals"]])
+
     # ------------------------------------------------------------------ history
 
     @tool(read_only=True)

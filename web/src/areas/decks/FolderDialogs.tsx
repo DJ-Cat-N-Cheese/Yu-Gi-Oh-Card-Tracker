@@ -5,8 +5,9 @@ import { api, take } from "../../api/client";
 import { useChange } from "../../data/change";
 import { RadioList, TextField } from "../../ui/Field";
 import { NotSavedNote } from "../../ui/NotSavedNote";
+import { sayDone } from "../../data/undo";
 import { say } from "../../ui/say";
-import { decksCounted, folderName, sayDeleted } from "./data";
+import { deckName, decksCounted, folderName, type Place, rememberFolder, sayDeleted } from "./data";
 import { FolderSelect, FormDialog } from "./DeckDialogs";
 import { folderColor, type FolderNode, folderPath, isInside, NO_FOLDER } from "./deckList";
 
@@ -19,6 +20,7 @@ const NAME = /^[\p{L}\p{N} _-]+$/u;
 
 /** A new folder, or one that is changed. `parent`: where a new one lies. */
 export function FolderDialog({ folder, parent = NO_FOLDER, onClose, onSaved }: { folder?: FolderNode | undefined; parent?: string; onClose: () => void; onSaved: (path: string) => void }) {
+  const client = useQueryClient();
   const [name, setName] = useState(folder?.name ?? "");
   const [above, setAbove] = useState(folder ? (folder.path.includes("/") ? folder.path.slice(0, folder.path.lastIndexOf("/")) : NO_FOLDER) : parent);
   const [color, setColor] = useState(folderColor(folder?.color) ?? "");
@@ -27,14 +29,17 @@ export function FolderDialog({ folder, parent = NO_FOLDER, onClose, onSaved }: {
   const save = useChange({
     send: async (to: { path: string; color: string; description: string }, once) => {
       if (!folder) return take(api.POST("/api/v1/deck-folders", { body: { ...to, icon: "folder" }, headers: once }));
-      if (to.path !== folder.path) await take(api.POST("/api/v1/deck-folders/rename", { body: { path: folder.path, new_path: to.path }, headers: once }));
-      // Another key, as it is another change; setting the same look twice does no harm.
-      return take(api.PATCH("/api/v1/deck-folders", { body: to, headers: { "Idempotency-Key": `${once["Idempotency-Key"]}-look` } }));
+      if (to.path === folder.path) return take(api.PATCH("/api/v1/deck-folders", { body: to, headers: once }));
+      return take(api.POST("/api/v1/deck-folders/rename", { body: { path: folder.path, new_path: to.path, color: to.color, description: to.description }, headers: once }));
     },
     refreshes: ["decks"],
     onSaved: (saved, to) => {
+      const path = saved?.path ?? to.path;
+      const called = path.split("/").at(-1)!;
       onClose();
-      onSaved(saved?.path ?? to.path);
+      if (saved?.undo_id) sayDone(client, !folder ? `${called} created` : folder.path === path ? `${called} changed` : `${folder.name} is now ${path}`, saved);
+      if (folder) rememberFolder(folder.path, path);
+      onSaved(path);
     },
   });
   const submit = () => {
@@ -71,39 +76,52 @@ export function FolderDialog({ folder, parent = NO_FOLDER, onClose, onSaved }: {
   );
 }
 
-/** Asks because there is a choice: what happens to the decks in it. An empty folder is deleted without a question. */
-export function DeleteFolderDialog({ folder, onClose, onDeleted }: { folder: FolderNode; onClose: () => void; onDeleted: () => void }) {
+type Mode = "move_to_main" | "delete_contents";
+
+/** Deletes a folder. */
+export function useDeleteFolder(onDeleted: () => void) {
   const client = useQueryClient();
-  const [mode, setMode] = useState<"move_to_main" | "delete_contents">("move_to_main");
-  const count = folder.total_count;
   const remove = useChange({
-    send: (chosen: typeof mode, once) => take(api.DELETE("/api/v1/deck-folders", { params: { query: { path: folder.path, mode: chosen } }, headers: once })),
+    send: ({ folder, mode }: { folder: FolderNode; mode: Mode }, once) => take(api.DELETE("/api/v1/deck-folders", { params: { query: { path: folder.path, mode } }, headers: once })),
     refreshes: ["decks"],
-    onSaved: (result) => {
-      onClose();
-      if (result?.folder_stays) say(`${folder.name} stays: ${result.left.slice(0, 3).join(", ")} ${result.left.length === 1 ? "is" : "are"} still in it`, { bad: true });
-      else onDeleted();
+    onSaved: (result, { folder }) => {
+      const stays = result?.folder_stays;
+      const count = folder.total_count;
+      if (stays) {
+        const [first] = result.errors;
+        say(first ? `${folder.name} stays. ${deckName(first["filename"]!)} could not be ${result.undo.length > 0 ? "deleted" : "moved or deleted"}: ${first["error"]}`
+          : `${folder.name} stays: ${result.left.slice(0, 3).join(", ")} ${result.left.length === 1 ? "is" : "are"} still in it`, { bad: true });
+      } else onDeleted();
       const deleted = result?.undo.length ?? 0;
-      if (deleted > 0) sayDeleted(client, `${folder.name} and ${decksCounted(deleted)} deleted`, result!.undo);
-      else if (!result?.folder_stays) say(count > 0 ? `${folder.name} deleted. ${decksCounted(count)} moved to ${folderName(NO_FOLDER)}` : `${folder.name} deleted`);
+      const isGone = (deck: Place) => `${deck.folder}/`.startsWith(`${folder.path}/`) && !result!.errors.some((left) => left["folder"] === deck.folder && left["filename"] === deck.filename);
+      if (deleted > 0) sayDeleted(client, stays ? `${decksCounted(deleted)} deleted` : `${folder.name} and ${decksCounted(deleted)} deleted`, isGone, result!.undo_id);
+      else if (!stays && count > 0) sayDone(client, `${folder.name} deleted. ${decksCounted(count)} moved to ${folderName(NO_FOLDER)}`, result);
+      else if (!stays) sayDone(client, `${folder.name} deleted`, result);
     },
   });
+  return { remove };
+}
+
+/** Asks because there is a choice: what happens to the decks in it. */
+export function DeleteFolderDialog({ folder, onClose, onDeleted }: { folder: FolderNode; onClose: () => void; onDeleted: () => void }) {
+  const [mode, setMode] = useState<Mode>("move_to_main");
+  const count = folder.total_count;
+  const { remove } = useDeleteFolder(() => {
+    onClose();
+    onDeleted();
+  });
   return (
-    <FormDialog open title={`Delete the folder “${folder.name}”?`} onClose={onClose} onSubmit={() => remove.run(mode)} submit="Delete folder" busy={remove.busy} danger>
-      {count === 0 ? <p>It is empty.</p> : (
-        <>
-          <p>It holds {decksCounted(count)}, folders inside it included.</p>
-          <RadioList
-            label="What happens to the decks"
-            value={mode}
-            onChange={setMode}
-            options={[
-              { value: "move_to_main", label: <>Keep the decks<small>They move to “{folderName(NO_FOLDER)}”</small></> },
-              { value: "delete_contents", label: <>Delete the folder and {count === 1 ? "its deck" : `all ${count} decks`}<small>You can undo it. Your cards are not touched</small></> },
-            ]}
-          />
-        </>
-      )}
+    <FormDialog open title={`Delete the folder “${folder.name}”?`} onClose={onClose} onSubmit={() => remove.run({ folder, mode })} submit="Delete folder" busy={remove.busy} danger>
+      <p>It holds {decksCounted(count)}, folders inside it included.</p>
+      <RadioList
+        label="What happens to the decks"
+        value={mode}
+        onChange={setMode}
+        options={[
+          { value: "move_to_main", label: <>Keep the decks{" "}<small>They move to “{folderName(NO_FOLDER)}”</small></> },
+          { value: "delete_contents", label: <>Delete the folder and {count === 1 ? "its deck" : `all ${count} decks`}{" "}<small>You can undo it. Your cards are not touched</small></> },
+        ]}
+      />
       <NotSavedNote change={remove} />
     </FormDialog>
   );

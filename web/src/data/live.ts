@@ -10,7 +10,7 @@ type Listener = (event: LiveEvent) => void;
 const listeners = new Map<string, Set<Listener>>();
 
 /** For pages that show something running, e.g. `useLive("scan", ({ type, data }) => ...)`. What is saved needs no listener. */
-export function useLive(topic: "jobs" | "scan" | "openings", listener: Listener): void {
+export function useLive(topic: "jobs" | "scan" | "openings" | "playtest", listener: Listener): void {
   const latest = useEffectEvent(listener);
   useEffect(() => {
     const own: Listener = (event) => latest(event);

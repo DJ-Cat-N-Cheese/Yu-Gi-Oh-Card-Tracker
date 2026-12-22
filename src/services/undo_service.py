@@ -146,8 +146,7 @@ def save_and_log(persistence: Any, manager: Any, collection: Collection, filenam
     to ``save_collection``. Returns the ids of the entries written: none if the
     save changed no card.
     """
-    # One history group for both: the changelog then names the save it belongs to.
-    with persistence.collection_lock(filename), audit.batch():
+    with persistence.collection_lock(filename), audit.batch():  # the history finds the entry to undo by their common id
         saved = persistence.save_collection(collection, filename, **options)
         records = change_records((saved.before or {}).get("entries", {}), saved.after["entries"])
         own = [record for _target, method, args in entries or ()
@@ -275,13 +274,14 @@ class UndoService:
         collection = persistence.load_collection(filename)
         original = collection.working_copy()
         UndoService.apply_inverse(collection, change)
-        with scan_journal.undoing(change.get("correlation_id")) as undo:
-            persistence.save_collection(collection, filename)
-        if manager.undo_change(filename, change.get('id')) is None:
-            original.adopt_base(collection)
-            with scan_journal.undoing(None, failed=undo):
-                persistence.save_collection(original, filename)
-            raise UndoError("The undo could not be recorded, so it was not applied.")
+        with audit.batch("Undo last change"):
+            with scan_journal.undoing(change.get("correlation_id")) as undo:
+                persistence.save_collection(collection, filename)
+            if manager.undo_change(filename, change.get('id')) is None:
+                original.adopt_base(collection)
+                with scan_journal.undoing(None, failed=undo):
+                    persistence.save_collection(original, filename)
+                raise UndoError("The undo could not be recorded, so it was not applied.")
         return change, collection
 
 

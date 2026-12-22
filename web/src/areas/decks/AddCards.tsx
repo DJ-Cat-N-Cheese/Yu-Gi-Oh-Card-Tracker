@@ -33,6 +33,8 @@ interface AddCardsProps {
   look: Look;
   limits: Limits;
   locked: boolean;
+  /** Off: nothing counts as owned, so nothing says so. */
+  counting: boolean;
   search: AddSearch;
   onSearch: (search: AddSearch) => void;
   onAdd: (passcode: number, section: Section) => void;
@@ -41,7 +43,8 @@ interface AddCardsProps {
 }
 
 /** Finds cards and puts them into the deck. Enter takes the first one. */
-export function AddCards({ library, cards, look, limits, locked, search, onSearch, onAdd, drag }: AddCardsProps) {
+export function AddCards({ library, cards, look, limits, locked, counting, search: asked, onSearch, onAdd, drag }: AddCardsProps) {
+  const search = useMemo<AddSearch>(() => (counting ? asked : { ...asked, filter: { ...asked.filter, owned: "all" } }), [asked, counting]);
   const { filter, sort } = search;
   const [more, setMore] = useState({ for: filter, count: FIRST });
   const [choosing, setChoosing] = useState(false);
@@ -67,7 +70,7 @@ export function AddCards({ library, cards, look, limits, locked, search, onSearc
         <SearchInput label="Find a card" value={filter.text} onChange={(next) => change({ text: next })} />
       </form>
       <Chips label="Filters">
-        <Chip on={filter.owned === "owned"} onChange={(on) => change({ owned: on ? "owned" : "all" })}>Owned</Chip>
+        {counting && <Chip on={filter.owned === "owned"} onChange={(on) => change({ owned: on ? "owned" : "all" })}>Owned</Chip>}
         <Chip on={set > 0} icon="filter" onChange={() => setChoosing(true)}>{set > 0 ? `Filters ${set}` : "Filters"}</Chip>
         <MenuChip
           label="Sort"
@@ -95,7 +98,7 @@ export function AddCards({ library, cards, look, limits, locked, search, onSearc
               <span className="decks-found-text">
                 <Link to={cardAddress(library.cards.id[card]!)}>{name}</Link>
                 <small>
-                  <Icon name="copies" /><span className="sr">Owned: </span>{result.copies[row]} <Price price={rowPrice(library, result, row)} narrow />
+                  {counting && <><Icon name="copies" /><span className="sr">Owned: </span>{result.copies[row]} </>}<Price price={rowPrice(library, result, row)} narrow />
                   {inDeck > 0 && <span className="decks-in">{inDeck} in the deck</span>}
                   {word && <span className="decks-word">{word}</span>}
                   {!!points && <span className="decks-word">{points} points</span>}
@@ -106,8 +109,8 @@ export function AddCards({ library, cards, look, limits, locked, search, onSearc
             </>
           );
           return drag
-            ? <BoardCard key={card} id={`add:${image}`} name={name} picture={<img className="decks-lifted" src={cardPicture(image)} alt="" />}>{inside}</BoardCard>
-            : <li key={card}>{inside({})}</li>;
+            ? <BoardCard key={image} id={`add:${image}`} name={name} picture={<img className="decks-lifted" src={cardPicture(image)} alt="" />}>{inside}</BoardCard>
+            : <li key={image}>{inside({})}</li>;
         })}
       </ul>
       {shown < total && <Button wide onClick={() => setMore({ for: filter, count: shown + FIRST })}>Show more, {(total - shown).toLocaleString("en-US")} left</Button>}
@@ -133,15 +136,31 @@ const FIRST_FILTERS = 5;
 
 function Filters({ open, library, filter, found, onChange, onClose }: { open: boolean; library: Library; filter: Filter; found: number; onChange: (filter: Filter) => void; onClose: () => void }) {
   const options = useMemo(() => (open ? filterOptions(library) : undefined), [open, library]);
-  const field = (name: (typeof LISTS)[number]) => options && (
-    <Combobox
-      key={name}
-      label={FILTER_LABELS[name]}
-      options={options[name].map(({ value, label, hint }) => ({ value, label, ...(hint && { detail: hint }) }))}
-      value={filter[name][0] ?? null}
-      onChange={(value) => onChange({ ...filter, [name]: value === null ? [] : [value] })}
-    />
-  );
+  const field = (name: (typeof LISTS)[number]) => {
+    if (!options) return null;
+    const chosen: readonly string[] = filter[name];
+    const set = (values: readonly string[]) => onChange({ ...filter, [name]: values });
+    return (
+      <div key={name} className="decks-filter">
+        <Combobox
+          key={chosen.length}
+          label={FILTER_LABELS[name]}
+          placeholder={chosen.length > 0 ? "Or another one" : "Any"}
+          options={options[name].filter(({ value }) => !chosen.includes(value)).map(({ value, label, hint }) => ({ value, label, ...(hint && { detail: hint }) }))}
+          value={null}
+          onChange={(value) => value !== null && set([...chosen, value])}
+        />
+        {chosen.length > 0 && (
+          <div className="decks-tags" role="group" aria-label={`${FILTER_LABELS[name]}, chosen`}>
+            {chosen.map((value) => {
+              const label = options[name].find((option) => option.value === value)?.label ?? value;
+              return <button key={value} type="button" className="chip chip--on" aria-label={`Remove ${label}`} onClick={() => set(chosen.filter((one) => one !== value))}><span>{label}</span><Icon name="close" /></button>;
+            })}
+          </div>
+        )}
+      </div>
+    );
+  };
   return (
     <Dialog
       open={open}

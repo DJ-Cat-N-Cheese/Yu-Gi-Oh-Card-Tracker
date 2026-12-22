@@ -1,7 +1,7 @@
-import type { Page } from "@playwright/test";
+import { expect, type Locator, type Page } from "@playwright/test";
 
-import { test } from "../quiet";
 import { change, openSignedIn, ownCollection, type TestCopy } from "../app/helpers";
+import { test } from "../quiet";
 
 declare const process: { pid: number; env: Record<string, string | undefined> }; // no Node types are installed
 
@@ -31,7 +31,16 @@ export async function savedDeck(page: Page, folder: string, name: string): Promi
   return { main, extra, side };
 }
 
+/** The label lies over the radio button, so the click is forced; then it does not wait until the page stands still. */
+export async function choose(radio: Locator): Promise<void> {
+  await expect(async () => {
+    await radio.click({ force: true });
+    await expect(radio).toBeChecked({ timeout: 500 });
+  }).toPass();
+}
+
 /** For looking at the pages: SHOTS=folder npm run e2e */
 export async function shot(page: Page, name: string, fullPage = false): Promise<void> {
+  if (fullPage) await page.evaluate(() => window.scrollTo(0, 0));
   if (process.env.SHOTS) await page.screenshot({ path: `${process.env.SHOTS}/${name}-${test.info().project.name}.png`, fullPage });
 }

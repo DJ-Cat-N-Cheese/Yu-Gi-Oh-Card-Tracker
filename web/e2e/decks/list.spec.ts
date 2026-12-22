@@ -2,7 +2,7 @@ import { expect, type Page } from "@playwright/test";
 
 import { test } from "../quiet";
 import { change, expectAccessible, expectNoSidewaysScroll, isPhone, openSignedIn, ownPreferences } from "../app/helpers";
-import { ownDecks, shot } from "./decks";
+import { choose, ownDecks, shot } from "./decks";
 
 
 declare const Buffer: { from: (text: string) => never };
@@ -18,11 +18,12 @@ test("says what is in a deck, and passes the checks", async ({ page }) => {
   await expect(row(page, "Lantern")).toContainText("2 / 41");
   await expectNoSidewaysScroll(page);
   await expectAccessible(page);
-  await shot(page, "decks");
-  if (isPhone(page)) await page.getByRole("radio", { name: "List" }).click({ force: true });
   await expect(row(page, "Lantern")).toContainText("Try a third Oracle.");
+  await shot(page, "decks");
+  await choose(page.getByRole("radio", { name: "Tiles" }));
+  await expect(row(page, "Lantern")).not.toContainText("Try a third Oracle.");
   await expectNoSidewaysScroll(page);
-  await shot(page, "decks-list");
+  await shot(page, "decks-tiles");
 });
 
 test("a new deck opens; a name that is taken is refused with the reason", async ({ page }) => {
@@ -64,6 +65,30 @@ test("deletes without a question, and Undo brings the deck back with its notes",
   await expect(row(page, "Lantern")).toHaveCount(0);
   await page.getByRole("button", { name: "Undo", exact: true }).click();
   await expect(row(page, "Lantern")).toContainText("Local");
+});
+
+test("deleting and Undo show at once, also when the list is slow and things keep changing", async ({ page, browser }) => {
+  const folder = await ownDecks(page, ["Lantern", "Harbour"]);
+  await open(page, folder);
+  await expect(row(page, "Lantern")).toHaveCount(1);
+  await page.route("**/api/v1/decks?**", async (route) => {
+    await new Promise((done) => setTimeout(done, 2500));
+    await route.continue().catch(() => undefined); // stopped by the page
+  });
+  const elsewhere = await (await browser.newContext()).newPage();
+  await openSignedIn(elsewhere, "/history");
+  let made = 0;
+  const changes = setInterval(() => void change(elsewhere, "PATCH", `/decks/Harbour.ydk/metadata?folder=${encodeURIComponent(folder)}`, { notes: `Note ${made++}` }).catch(() => undefined), 400);
+  try {
+    await page.getByRole("button", { name: "More for Lantern" }).click();
+    await page.getByRole("menuitem", { name: "Delete" }).click();
+    await expect(row(page, "Lantern")).toHaveCount(0, { timeout: 2000 });
+    await page.getByRole("button", { name: "Undo", exact: true }).click();
+    await expect(row(page, "Lantern")).toHaveCount(1, { timeout: 2000 });
+    await expect(row(page, "Harbour")).toContainText("Note ", { timeout: 9000 }); // and the news arrive too
+  } finally {
+    clearInterval(changes);
+  }
 });
 
 test("several decks are moved and deleted together", async ({ page }) => {
@@ -114,12 +139,29 @@ test("a folder is made, changed and deleted; its decks stay unless that is chose
   await expect(page.getByRole("button", { name: `${folder} 1` })).toBeVisible();
 });
 
+test("an empty folder is deleted without a question and comes back with Undo", async ({ page }) => {
+  const folder = await ownDecks(page, []);
+  await open(page, folder);
+  await page.getByRole("button", { name: `Folder ${folder}` }).click();
+  await page.getByRole("menuitem", { name: "Delete folder" }).click();
+  await expect(page.getByText(`${folder} deleted`, { exact: true })).toBeVisible();
+  await expect(page.getByRole("dialog", { name: /Delete the folder/ })).toHaveCount(0);
+  await expect(page.getByRole("button", { name: `${folder} 0` })).toHaveCount(0);
+  await page.getByRole("button", { name: "Undo", exact: true }).click();
+  await page.getByRole("button", { name: `${folder} 0` }).click();
+  await expect(page.getByText("For the store")).toBeVisible();
+});
+
 test("a list that cannot be loaded says so and can be tried again", async ({ page }) => {
   await ownPreferences(page, {});
   await page.route("**/api/v1/decks?**", (route) => route.fulfill({ status: 500, json: { detail: "broken" } }));
   await openSignedIn(page, "/decks");
   await expect(page.getByText("Your decks could not be loaded")).toBeVisible({ timeout: 20_000 });
   await page.unroute("**/api/v1/decks?**");
-  await page.getByRole("button", { name: "Try again" }).click();
-  await expect(page.getByRole("button", { name: "New deck" }).first()).toBeVisible();
+  // Changes of other tests make the page load again by itself, and then the button is gone.
+  await expect(async () => {
+    const list = page.getByRole("button", { name: "New deck" }).first();
+    if (!(await list.isVisible())) await page.getByRole("button", { name: "Try again" }).click({ timeout: 500 });
+    await expect(list).toBeVisible({ timeout: 1000 });
+  }).toPass();
 });

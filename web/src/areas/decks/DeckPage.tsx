@@ -9,8 +9,8 @@ import { ApiError, messageOf } from "../../api/errors";
 import { useChange } from "../../data/change";
 import { stacksOfCard } from "../../data/copies";
 import type { Library } from "../../data/library";
-import { money } from "../../data/money";
-import { useOpenLibrary } from "../../data/openLibrary";
+import { sayDone } from "../../data/undo";
+import { useOwnedLibrary } from "../../data/openLibrary";
 import { Button, ButtonLink, IconButton } from "../../ui/Button";
 import { Dialog } from "../../ui/Dialog";
 import { Board, type Drop } from "../../ui/dnd/Board";
@@ -20,34 +20,43 @@ import { MenuButton } from "../../ui/Menu";
 import { Note } from "../../ui/Note";
 import { NotSavedNote } from "../../ui/NotSavedNote";
 import { Empty, Page } from "../../ui/Page";
-import { isOpen, say, sayInstead } from "../../ui/say";
+import { say } from "../../ui/say";
 import { Tabs } from "../../ui/Tabs";
+import { useAddressTab } from "../../ui/useAddressTab";
 import { AddCards, type AddSearch, FIRST_SEARCH } from "./AddCards";
 import { CardWindow, type OpenCard } from "./CardWindow";
 import { useDeckChoices } from "./choices";
-import { banListQuery, changedDay, type CountFrom, type Deck, deckAddress, deckName, deckQuery, decksQuery, folderName, NO_STORAGE, type Place, placeOf, sayDeleted, type Summary, summaryQuery } from "./data";
-import { add, type Changed, lookIn, missingPerStack, move, reorder, type Section, setCopies, sorted, stacks } from "./deck";
-import { DeckBoard, type Moving, readStack, SECTION_NAMES } from "./DeckBoard";
+import { ALL_COLLECTIONS, banListQuery, changedDay, type CountFrom, type Deck, deckAddress, deckName, deckQuery, decksQuery, folderName, NO_STORAGE, oneOf, type Place, placeBefore, placeOf, playAddress, sayDeleted, type Summary, summaryQuery } from "./data";
+import { add, type Changed, lookIn, missingPerStack, move, reorder, type Section, SECTIONS, setCopies, sorted, stacks } from "./deck";
+import { DeckBoard, type Moving, readStack, SECTION_NAMES, type View, VIEWS } from "./DeckBoard";
 import { DetailsDialog, ExportDialog, MoveDecksDialog, RenameDeckDialog } from "./DeckDialogs";
 import { allTags } from "./deckList";
 import { Kinds } from "./DeckRow";
 import { PullListTab, StatsTab, TestHandTab } from "./DeckTabs";
 import { BanListDialog, CountDialog, SaveListDialog } from "./DeckTools";
-import { limitsOf, NO_LIMITS, problemText, verdict } from "./rules";
+import { limitsOf, missingCost, NO_LIMITS, problemText, verdict, worth } from "./rules";
+import { SuggestionsTab } from "./Suggestions";
 import type { TestHand } from "./testHand";
 import { useDeckCards } from "./useDeckCards";
 
 export function Component() {
   const path = useParams()["*"] ?? "";
   const place = useMemo(() => placeOf(path), [path]);
+  const go = useNavigate();
   const { data: deck, error, refetch } = useQuery(deckQuery(place));
-  const { library, error: noLibrary, retry } = useOpenLibrary();
+  const { library, error: noLibrary, retry } = useOwnedLibrary();
   const name = deckName(place.filename);
-  if (error instanceof ApiError && error.status === 404) {
+  const isGone = error instanceof ApiError && error.status === 404;
+  useEffect(() => {
+    const from = isGone && placeBefore(place);
+    if (from) void go(deckAddress(from), { replace: true }); // its new name was undone
+  }, [isGone, place, go]);
+  if (isGone) {
     return <Page title={name}><Empty icon="decks" title="There is no such deck" action={<ButtonLink look="main" to="/decks">All decks</ButtonLink>}>It was deleted, moved or renamed.</Empty></Page>;
   }
-  const failed = deck ? noLibrary : (error ?? noLibrary);
-  if (failed) {
+  const failed = error ?? noLibrary;
+  // What is there stays: it may have changes that are not saved yet.
+  if (failed && !(deck && library)) {
     const again = () => {
       retry();
       void refetch();
@@ -67,27 +76,35 @@ const watchWide = (listener: () => void) => {
   return () => query.removeEventListener("change", listener);
 };
 
-const TABS = ["deck", "hand", "pull", "stats"] as const;
-type Tab = (typeof TABS)[number];
+const copiesIn = (cards: readonly number[], passcode: number) => cards.filter((other) => other === passcode).length;
+
+const TABS = ["deck", "hand", "pull", "stats", "suggestions"] as const;
 type Open = "adding" | "rename" | "move" | "details" | "export" | "list" | "save-list" | "count";
 
 function Editor({ place, deck, library }: { place: Place; deck: Deck; library: Library }) {
   const client = useQueryClient();
   const go = useNavigate();
   const wide = useSyncExternalStore(watchWide, () => media().matches);
+  const [tab, setTab] = useAddressTab(TABS, "deck");
   const [params, setParams] = useSearchParams();
-  const tab = TABS.find((one) => one === params.get("tab")) ?? "deck";
+  const view = VIEWS.find((one) => one === params.get("look")) ?? "tiles";
+  const setView = (next: View) =>
+    setParams((before) => {
+      const address = new URLSearchParams(before);
+      if (next === "tiles") address.delete("look");
+      else address.set("look", next);
+      return address;
+    }, { replace: true, preventScrollReset: true });
   const choices = useDeckChoices();
   const { from } = choices;
   const { collection, storage } = from;
   const state = useDeckCards(place, deck);
-  const { cards, locked, unsaved, change } = state;
+  const { cards, locked, unsaved, change, session } = state;
   const [open, setOpen] = useState<Open>();
   const [card, setCard] = useState<OpenCard>();
   const [moving, setMoving] = useState<Moving>();
   const [search, setSearch] = useState<AddSearch>(FIRST_SEARCH);
   const [hand, setHand] = useState<{ main: readonly number[]; hand: TestHand }>();
-  const [message, setMessage] = useState<number>();
 
   const look = useMemo(() => lookIn(library), [library]);
   const about = deck.metadata;
@@ -107,37 +124,32 @@ function Editor({ place, deck, library }: { place: Place; deck: Deck; library: L
   }, [moving]);
 
   const nameOf = (passcode: number) => look(passcode)?.name ?? `Card ${passcode}`;
-  /** One message at a time; its Undo takes the newest step back. */
-  const tell = (text: string) => {
-    if (message !== undefined && isOpen(message)) sayInstead(message, text, state.back);
-    else setMessage(say(text, { undo: state.back }));
-  };
-  const apply = (changed: Changed | undefined, passcode: number, done?: string) => {
+  /** `kind`: presses with the same one, shortly after each other, are one step. `done`: what happened to how many copies. */
+  const apply = (changed: Changed | undefined, passcode: number, kind: string, done?: (copies: string) => string) => {
     if (locked) return;
-    if (!changed) return tell("This area holds no more cards");
-    state.set(changed.deck);
+    if (!changed) return void say("This area holds no more cards");
+    const step = session.step(changed.deck, kind);
+    if (!step) return;
     const notes = changed.notes.map((note) =>
       note.code === "moved" ? `${nameOf(passcode)} belongs in the ${SECTION_NAMES[note.to]}. It was put there`
         : note.code === "copies" ? `${nameOf(passcode)}: ${note.now} copies, ${note.allowed} allowed`
           : `The ${SECTION_NAMES[note.section]} has ${note.now} cards, more than allowed`);
-    if (notes.length > 0) tell(notes.join(". "));
-    else if (done) tell(done);
+    const copies = Math.max(...SECTIONS.map((section) => Math.abs(copiesIn(step.to[section], passcode) - copiesIn(step.from[section], passcode))));
+    if (notes.length > 0) session.tell(step, notes.join(". "));
+    else if (done) session.tell(step, done(copies > 1 ? `${copies} ${nameOf(passcode)}` : nameOf(passcode)));
   };
-  const addCard = (passcode: number, section: Section, at?: number) => apply(add(cards, passcode, section, look, limits.allowed(passcode), at), passcode, `${nameOf(passcode)} added`);
-  const countOf = ({ section, passcode }: OpenCard) => cards[section].filter((other) => other === passcode).length;
+  const addCard = (passcode: number, section: Section, at?: number) => apply(add(cards, passcode, section, look, limits.allowed(passcode), at), passcode, `add ${passcode}`, (copies) => `${copies} added`);
+  const countOf = ({ section, passcode }: OpenCard) => copiesIn(cards[section], passcode);
   const setCount = (at: OpenCard, to: number) =>
-    apply(setCopies(cards, at.passcode, at.section, to, look, limits.allowed(at.passcode)), at.passcode, to < countOf(at) ? `${nameOf(at.passcode)} taken out` : undefined);
+    apply(setCopies(cards, at.passcode, at.section, to, look, limits.allowed(at.passcode)), at.passcode, `count ${at.section} ${at.passcode}`, to < countOf(at) ? (copies) => `${copies} taken out` : undefined);
   const placeCard = (id: string, to: Section, before?: string) => {
     const taken = readStack(id);
     const next = before === undefined ? undefined : readStack(before)?.passcode;
     if (!taken) return addCard(Number(id.split(":")[1]), to, next === undefined ? undefined : cards[to].indexOf(next));
     const { section, passcode } = taken;
-    if (section === to) {
-      if (!locked) state.set(reorder(cards, passcode, section, next));
-      return;
-    }
+    if (section === to) return void session.step(reorder(cards, passcode, section, next), `order ${section} ${passcode}`);
     const at = next === undefined ? -1 : cards[to].indexOf(next);
-    apply(move(cards, section, cards[section].lastIndexOf(passcode), to, look, at < 0 ? undefined : at), passcode, `${nameOf(passcode)} moved to the ${SECTION_NAMES[to]}`);
+    apply(move(cards, section, cards[section].lastIndexOf(passcode), to, look, at < 0 ? undefined : at), passcode, `move ${passcode} to ${to}`, (copies) => `${copies} moved to the ${SECTION_NAMES[to]}`);
   };
   const onDrop = (id: string, to: Drop | undefined) => {
     if (to) return placeCard(id, to.area as Section, to.before);
@@ -156,7 +168,7 @@ function Editor({ place, deck, library }: { place: Place; deck: Deck; library: L
     refreshes: ["decks"],
     onSaved: (made) => {
       if (!made) return;
-      say(`This is the copy, ${deckName(made.filename)}`);
+      sayDone(client, `This is the copy, ${deckName(made.filename)}`, made);
       void go(deckAddress(made));
     },
   });
@@ -166,7 +178,7 @@ function Editor({ place, deck, library }: { place: Place; deck: Deck; library: L
     onSaved: (result) => {
       if (result && result.errors.length > 0) return void say(`${deckName(place.filename)} not deleted. ${result.errors[0]!.error}`, { bad: true });
       void go("/decks");
-      sayDeleted(client, `${deckName(place.filename)} deleted`, result?.undo ?? []);
+      sayDeleted(client, `${deckName(place.filename)} deleted`, oneOf([place]), result?.undo_id);
     },
   });
 
@@ -176,14 +188,9 @@ function Editor({ place, deck, library }: { place: Place; deck: Deck; library: L
   const rules = summary && verdict(summary.legality);
   const listChosen = summary?.legality.banlist ?? undefined;
   const close = () => setOpen(undefined);
-  const setTab = (next: Tab) =>
-    setParams((before) => {
-      const address = new URLSearchParams(before);
-      if (next === "deck") address.delete("tab");
-      else address.set("tab", next);
-      return address;
-    }, { replace: true, preventScrollReset: true });
-  const panel = <AddCards library={library} cards={cards} look={look} limits={limits} locked={locked} search={search} onSearch={setSearch} onAdd={(passcode, section) => addCard(passcode, section)} drag={wide} />;
+  const panel = <AddCards library={library} cards={cards} look={look} limits={limits} locked={locked} counting={from.collection !== undefined} search={search} onSearch={setSearch} onAdd={(passcode, section) => addCard(passcode, section)} drag={wide} />;
+  /** Beside the deck there is room to look for cards; the other tabs use the whole width. */
+  const beside = wide && tab === "deck";
   const total = cards.main.length + cards.extra.length + cards.side.length;
 
   return (
@@ -198,17 +205,17 @@ function Editor({ place, deck, library }: { place: Place; deck: Deck; library: L
       }
       actions={
         <>
-          <IconButton icon="undo" label="Undo" disabled={!state.undo || locked} onClick={() => state.undo?.()} />
+          <IconButton icon="undo" label="Undo" disabled={!state.canUndo || locked} onClick={session.undo} />
           {!wide && <Button look="main" onClick={() => setOpen("adding")}><Icon name="plus" />Add cards</Button>}
-          <ButtonLink to={`/playtest?deck=${encodeURIComponent(place.folder === "main" ? place.filename : `${place.folder}/${place.filename}`)}`}><Icon name="play" />Playtest</ButtonLink>
+          <ButtonLink to={playAddress(place)}><Icon name="play" />Playtest</ButtonLink>
           <MenuButton
             label="More"
             entries={[
-              { label: "Redo", icon: "refresh", disabled: !state.redo || locked, onSelect: () => state.redo?.() },
+              { label: "Redo", icon: "refresh", disabled: !state.canRedo || locked, onSelect: session.redo },
               { label: "Move cards", icon: "forward", disabled: locked, onSelect: () => { setTab("deck"); setMoving({ picked: undefined }); } },
               ...(["main", "extra", "side"] as const).map((section) => ({
                 label: `Sort ${SECTION_NAMES[section]}`, icon: "sort" as const, disabled: locked || cards[section].length < 2,
-                onSelect: () => apply({ deck: sorted(cards, section, look), notes: [] }, 0, `${SECTION_NAMES[section]} sorted`),
+                onSelect: () => apply({ deck: sorted(cards, section, look), notes: [] }, 0, `sort ${section}`, () => `${SECTION_NAMES[section]} sorted`),
               })),
               "line",
               { label: "Which ban list", icon: "check", onSelect: () => setOpen("list") },
@@ -232,15 +239,15 @@ function Editor({ place, deck, library }: { place: Place; deck: Deck; library: L
         <NotSavedNote change={duplicate} />
         <NotSavedNote change={remove} />
         {state.conflict && (
-          <Note kind="warn" action={<><Button small onClick={state.conflict.take}>Take theirs</Button><Button small onClick={state.conflict.keep}>Keep mine</Button></>}>
-            This deck was changed on another device while you changed it here. Nothing was saved over it.
+          <Note kind="warn" action={<><Button small onClick={session.takeTheirs}>Take theirs</Button><Button small onClick={session.keepMine}>Keep mine</Button></>}>
+            This deck was changed on another device, and your last change does not fit any more. Nothing was saved over it.
           </Note>
         )}
         {notCounted && !summary && <Note kind="warn">The deck could not be counted. {messageOf(notCounted)}</Note>}
       </div>
       <Board onDrop={onDrop} areaName={(area) => SECTION_NAMES[area as Section] ?? area}>
-        <div className={wide ? "decks-editor" : undefined}>
-          {wide && <section className="decks-side" aria-label="Add cards"><h2>Add cards</h2>{panel}</section>}
+        <div className={beside ? "decks-editor" : undefined}>
+          {beside && <section className="decks-side" aria-label="Add cards"><h2>Add cards</h2>{panel}</section>}
           <div className="decks-main">
             <Tabs
               label="About the deck"
@@ -259,12 +266,16 @@ function Editor({ place, deck, library }: { place: Place; deck: Deck; library: L
                       )}
                       <DeckBoard
                         cards={cards}
+                        kinds={summary && <Kinds counts={summary.counts} bar={false} />}
                         look={look}
                         limits={limits}
                         missing={missing}
                         locked={locked}
                         moving={moving}
+                        view={view}
+                        onView={setView}
                         onOpen={onOpen}
+                        onRemove={(id) => setCount(readStack(id)!, 0)}
                         onCount={(id, by) => {
                           const at = readStack(id)!;
                           setCount(at, countOf(at) + by);
@@ -278,8 +289,12 @@ function Editor({ place, deck, library }: { place: Place; deck: Deck; library: L
                   ),
                 },
                 { value: "hand", label: "Test hand", content: <TestHandTab main={cards.main} hand={hand?.main === cards.main ? hand.hand : undefined} onHand={(next) => setHand({ main: cards.main, hand: next })} look={look} summary={summary} /> },
-                { value: "pull", label: "Pull list", content: <PullListTab deck={place} collection={from.collection} saving={!settled} /> },
+                { value: "pull", label: "Pull list", content: <PullListTab deck={place} collection={from.collection === ALL_COLLECTIONS ? undefined : from.collection} saving={!settled} /> },
                 { value: "stats", label: "Stats", content: <StatsTab summary={summary} /> },
+                {
+                  value: "suggestions", label: about?.open_suggestions ? `Suggestions ${about.open_suggestions}` : "Suggestions",
+                  content: <SuggestionsTab place={place} revision={deck.revision} settled={settled} owned={collection ? ownedIn(library, storage) : undefined} session={session} />,
+                },
               ]}
             />
           </div>
@@ -293,6 +308,7 @@ function Editor({ place, deck, library }: { place: Place; deck: Deck; library: L
         look={look}
         limits={limits}
         locked={locked}
+        counting={from.collection !== undefined}
         onCount={(count) => {
           setCount(card!, count);
           if (count === 0) setCard(undefined);
@@ -322,12 +338,8 @@ function Editor({ place, deck, library }: { place: Place; deck: Deck; library: L
         <CountDialog
           library={library}
           cards={cards}
-          counting={from.collection !== undefined}
-          storage={from.storage}
-          onUse={(counting, only) => {
-            choices.chooseCounting(counting);
-            if (counting) choices.chooseStorage(only);
-          }}
+          from={from}
+          onStorage={choices.chooseStorage}
           onClose={close}
         />
       )}
@@ -352,16 +364,26 @@ function ownedIn(library: Library, storage: CountFrom["storage"]): (id: number) 
   };
 }
 
-const sum = (amount: Summary["value"]) => (amount && amount.amount !== null ? money(Number(amount.amount), amount.currency) : undefined);
-
 function About({ deck, summary, rules, counting, onList, onNote, onCount }: { deck: Deck; summary: Summary | undefined; rules: ReturnType<typeof verdict> | undefined; counting: boolean; onList: () => void; onNote: () => void; onCount: () => void }) {
   const notes = deck.metadata?.notes;
+  const [open, setOpen] = useState(false); // on a phone; elsewhere everything is there
   if (!summary || !rules) return <div className="decks-about"><Loading lines={3} label="Counting the deck" /></div>;
   const { archetypes, main_archetype: main, automatic_text: automatic, owned, legality } = summary;
-  const cost = sum(summary.missing_cost);
+  const cost = missingCost(summary);
   const { genesys, problems } = legality;
   return (
-    <div className="decks-about">
+    <div className={open ? "decks-about decks-about--open" : "decks-about"}>
+      <button type="button" className="decks-brief" aria-expanded={open} onClick={() => setOpen(!open)}>
+        <span>
+          <b>{rules.list}</b> <span className={`decks-deck-verdict--${rules.kind}`}>{rules.text}</span>
+          {genesys && `, ${genesys.points}${genesys.limit === null ? "" : ` of ${genesys.limit}`} points`}
+        </span>
+        <span>
+          {owned && <><b>{owned.owned}</b> of {owned.needed} yours{owned.missing > 0 && `, ${owned.missing} missing${cost ? `, ${cost}` : ""}`}</>}
+          {!owned && worth(summary) && `Worth ${worth(summary)}`}
+        </span>
+        <Icon name={open ? "up" : "down"} />
+      </button>
       <div>
         <b>{main ? archetypes.slice(0, 2).map(({ name, copies: number }) => `${name} ${number}`).join(", ") : summary.counts.main > 0 ? "No main archetype" : "Empty"}</b>
         <Kinds counts={summary.counts} />
@@ -370,11 +392,11 @@ function About({ deck, summary, rules, counting, onList, onNote, onCount }: { de
       </div>
       <dl className="decks-facts">
         <dt>Rules</dt><dd>{rules.list} <button type="button" className="decks-text-button" onClick={onList}>Change<span className="sr"> the ban list</span></button></dd>
-        <dt>Allowed</dt><dd className={`decks-deck-verdict--${rules.kind}`}>{rules.kind === "good" ? "Yes" : rules.text}</dd>
+        <dt>Allowed</dt><dd className={`decks-deck-verdict--${rules.kind}`}>{rules.kind === "good" ? "Yes" : rules.kind === "warn" && problems.length > 0 ? "No" : rules.text}</dd>
         {genesys && <><dt>Points</dt><dd className={genesys.limit !== null && genesys.points > genesys.limit ? "decks-over" : undefined}>{genesys.points}{genesys.limit !== null && ` of ${genesys.limit}`}</dd></>}
         <dt>Yours</dt><dd>{owned ? `${owned.owned} of ${owned.needed}` : counting ? "-" : "not counted"} <button type="button" className="decks-text-button" onClick={onCount}>Change<span className="sr"> where cards are counted</span></button></dd>
         {owned && owned.missing > 0 && <><dt>Missing</dt><dd>{owned.missing} {owned.missing === 1 ? "card" : "cards"}{cost && `, ${cost}`}</dd></>}
-        {sum(summary.value) && <><dt>Worth</dt><dd>{sum(summary.value)}</dd></>}
+        {worth(summary) && <><dt>Worth</dt><dd>{worth(summary)}</dd></>}
         {deck.metadata && <><dt>Changed</dt><dd>{changedDay(deck.metadata.updated_at)}</dd></>}
       </dl>
       {rules.why && <p className="decks-wide">{rules.why}</p>}

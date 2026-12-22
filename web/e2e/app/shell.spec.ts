@@ -133,7 +133,7 @@ test("on a phone the title stands once, in the bar, and a page below the menu ha
   await expect(title).toHaveText("Decks");
   const heading = page.getByRole("heading", { level: 1 });
   await expect.poll(async () => (await heading.boundingBox())?.width).toBeLessThan(2);
-  await expect(page.locator(".subtabs, .chooser").filter({ visible: true })).toHaveCount(1); // the collection makes no difference here
+  await expect(page.locator(".subtabs").filter({ visible: true })).toHaveCount(1); // beside it the chooser, if there are several collections
 
   await page.goto("/decks/Demo");
   await expect(page.locator(".subtabs, .chooser").filter({ visible: true })).toHaveCount(0);

@@ -25,7 +25,7 @@ import tempfile
 import time
 import unicodedata
 import zipfile
-from contextlib import ExitStack, contextmanager
+from contextlib import ExitStack, contextmanager, suppress
 from datetime import datetime, timezone
 from itertools import chain
 from typing import Any, Callable, Dict, Iterable, Iterator, List, Optional, Tuple
@@ -265,6 +265,7 @@ def overlay_migration_problems(data_dir: str, service: Any = None) -> List[str]:
 # One change can touch several of these, so a backup takes them all at one moment.
 WAIT_FOR_CATALOG = 120.0  # seconds: a repair writes every language and the collections
 TOGETHER = ("db", "catalog", "collections", "changelogs", "ledger", "imports", "operations", "review_queue.json", "decks", "purchases")
+DECK_TRIES = 10  # about half a second: nothing can be saved meanwhile
 
 
 def _belongs_together(rel: str) -> bool:
@@ -328,25 +329,56 @@ def remove_left_staging(folder: str) -> None:
         shutil.rmtree(staging, ignore_errors=True)
 
 
-def _copy_together(data_dir: str, folder: str) -> List[Tuple[str, str]]:
+def _copy_files(files: Iterable[Tuple[str, str]], folder: str) -> List[Tuple[str, str]]:
     copied = []
+    for rel, path in files:
+        copy = os.path.join(folder, *rel.split("/"))
+        os.makedirs(os.path.dirname(copy), exist_ok=True)
+        try:
+            shutil.copy2(path, copy)
+        except FileNotFoundError:
+            if os.path.exists(path):
+                raise BackupError(STAGING_GONE) from None
+            logger.warning("%s is gone and not in the backup", rel)
+            continue
+        copied.append((rel, copy))
+    return copied
+
+
+def _deck_files(data_dir: str) -> Dict[str, Tuple[str, int, int]]:
+    """Every deck file and their details, with what tells that one was changed or moved."""
+    found = {}
+    for rel, path in iter_data_files(data_dir, include_images=False):
+        if rel.startswith("decks/") and _belongs_together(rel):
+            with suppress(FileNotFoundError):
+                info = os.stat(path)
+                found[rel] = (path, info.st_size, info.st_mtime_ns)
+    return found
+
+
+def _copy_decks(data_dir: str, folder: str) -> List[Tuple[str, str]]:
+    """The decks know no lock between processes. A deck that another one moves meanwhile could be in no folder at all,
+    so they are copied until nothing has changed while copying."""
+    now = _deck_files(data_dir)
+    for _ in range(DECK_TRIES):
+        before = now
+        copied = _copy_files(((rel, path) for rel, (path, *_rest) in before.items()), folder)
+        if before:
+            time.sleep(0.05)  # not a lock: moving a deck changes its file first and its details right after
+        now = _deck_files(data_dir)
+        if now == before and len(copied) == len(before):
+            return copied
+    raise BackupError("Another OpenYuGi process keeps changing decks, so no backup was made; try again in a moment")
+
+
+def _copy_together(data_dir: str, folder: str) -> List[Tuple[str, str]]:
     try:
         with _nothing_saves(data_dir):  # only as long as copying takes; packing comes later
-            for rel, path in iter_data_files(data_dir, include_images=False):
-                if _belongs_together(rel):
-                    copy = os.path.join(folder, *rel.split("/"))
-                    os.makedirs(os.path.dirname(copy), exist_ok=True)
-                    try:
-                        shutil.copy2(path, copy)
-                    except FileNotFoundError:
-                        if os.path.exists(path):
-                            raise BackupError(STAGING_GONE) from None
-                        logger.warning("%s is gone and not in the backup", rel)
-                        continue
-                    copied.append((rel, copy))
+            others = [(rel, path) for rel, path in iter_data_files(data_dir, include_images=False)
+                      if _belongs_together(rel) and not rel.startswith("decks/")]
+            return _copy_files(others, folder) + _copy_decks(data_dir, folder)
     except LockTimeout as exc:
         raise BackupError(f"OpenYuGi is saving something right now, so no backup was made; try again in a moment ({exc})") from None
-    return copied
 
 
 def _why_not(rel: str, taken: Dict[str, str]) -> Optional[str]:
