@@ -91,12 +91,12 @@ export async function takeBack(client: QueryClient, id: string, done = "Undone",
   void refresh(client, ["scan", "review", "sealed", "collections"]); // a card of an opened product leaves the collection with it
 }
 
-/** Says what was done to the list and offers to take it back. */
-export function sayStep(client: QueryClient, text: string, id: string | null | undefined): void {
+/** Says what was done to the list and offers to take it back. `isSaid`: a window says both itself; Ctrl+Z still knows the step. */
+export function sayStep(client: QueryClient, text: string, id: string | null | undefined, isSaid = false): void {
   if (!id) return void say(text);
   const undo = () => void takeBack(client, id);
   setLastUndo(undo);
-  say(text, { undo });
+  if (!isSaid) say(text, { undo });
 }
 
 /**

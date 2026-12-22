@@ -60,7 +60,7 @@ export function WhereFrom({ cards, asked = false, inWindow = false, onDone }: { 
   const found = useQuery({ ...choicesQuery(only ?? { id: "", revision: 0, name: null, product: null, state: "ready" }), enabled: only !== undefined });
   const [keep, setKeep] = useState(true);
   const [other, setOther] = useState(false);
-  const say = useSayFrom(onDone);
+  const say = useSayFrom(onDone, inWindow);
   const running = openings.data?.filter(isRunning) ?? [];
   const isReady = openings.data !== undefined && (!only || found.data !== undefined);
   const choices = isReady ? choicesOf(cards, running, found.data) : [];

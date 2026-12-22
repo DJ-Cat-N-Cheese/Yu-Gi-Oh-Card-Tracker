@@ -77,9 +77,9 @@
 .scan-one { display: grid; grid-template-columns: minmax(0, 1fr); min-width: 0; }
 .scan-one > * { grid-area: 1 / 1; min-width: 0; }
 .scan-answered { display: flex; align-items: center; gap: 10px; min-height: var(--h); padding: 6px 6px 6px 14px; border-radius: 12px; background: var(--goodt); color: var(--ink); font-size: var(--t-ui); }
-/* Lies over the window without room of its own: nothing moves under the hand when it comes. */
-.scan-late { position: sticky; bottom: 84px; z-index: 3; display: flex; justify-content: center; align-items: flex-end; align-self: end; height: 0; }
-.scan-late p { display: flex; flex: none; align-items: center; gap: 12px; margin: 0; padding: 6px 6px 6px 14px; border: 1px solid var(--line2); border-radius: 12px; background: var(--up2); box-shadow: var(--shadow-pop); color: var(--ink); font-size: var(--t-ui); }
+/* Lies over the window without room of its own: nothing moves under the hand when it comes, and it covers no answer. */
+.scan-late { position: sticky; top: 28px; z-index: 3; display: flex; justify-content: center; align-self: start; height: 0; }
+.scan-late p { display: flex; flex: none; align-items: center; height: max-content; gap: 12px; margin: 0; padding: 6px 6px 6px 14px; border: 1px solid var(--line2); border-radius: 12px; background: var(--up2); box-shadow: var(--shadow-pop); color: var(--ink); font-size: var(--t-ui); }
 .scan-answered > .icon { color: var(--good); }
 .scan-answered > span { flex: 1; min-width: 0; overflow-wrap: anywhere; }
 /* The pictures stay where they stood with the question. */

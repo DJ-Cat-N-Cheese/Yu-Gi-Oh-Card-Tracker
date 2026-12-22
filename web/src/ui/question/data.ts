@@ -42,8 +42,8 @@ export interface Given {
   forAll?: boolean;
 }
 
-/** Answers one card, or several equal ones with the same words: then all or none. */
-export function useAnswer(onDone: (ids: string[], given: Given) => void, onNotSaved?: (error: unknown) => void) {
+/** Answers one card, or several equal ones with the same words: then all or none. `inWindow`: that says it once nothing more is open. */
+export function useAnswer(onDone: (ids: string[], given: Given) => void, onNotSaved?: (error: unknown) => void, inWindow = false) {
   const client = useQueryClient();
   return useChange({
     send: async ({ items, answer: { quantity, ...answer }, forAll = false }: Given, once) => {
@@ -60,21 +60,21 @@ export function useAnswer(onDone: (ids: string[], given: Given) => void, onNotSa
       const { items, answer: { first_edition: first }, forAll } = given;
       const answered = saved?.items[0];
       const what = items.length > 1 ? `${cardsOf(items.length)} answered` : [nameOf(answered ?? items[0]!), answered?.set_code, answered?.rarity, typeof first === "boolean" && `${first ? "1st Edition" : "Unlimited"}${forAll ? " for all" : ""}`].filter(Boolean).join(", ");
-      sayStep(client, what, answered?.undo_id);
+      sayStep(client, what, answered?.undo_id, inWindow && answered?.state === "ready");
       onDone(items.map(({ id }) => id), given);
     },
   });
 }
 
 /** "Yes, one more copy", while more about it is open: says only that. The card then asks the rest. */
-export function useOneMoreCopy(onReady: (ids: string[]) => void) {
+export function useOneMoreCopy(onReady: (ids: string[]) => void, inWindow: boolean) {
   const client = useQueryClient();
   return useChange({
     send: (items: readonly Pick<Item, "id" | "revision" | "name">[], once) =>
       take(api.POST("/api/v1/review/batch", { body: { action: "one_more_copy", items: seen(items), min_confidence: 1 }, headers: mine(once) })),
     refreshes: REFRESHES,
     onSaved: (saved, items) => {
-      sayStep(client, items.length > 1 ? `${cardsOf(items.length)} counted` : `${nameOf(items[0]!)} counted`, saved?.undo_id);
+      sayStep(client, items.length > 1 ? `${cardsOf(items.length)} counted` : `${nameOf(items[0]!)} counted`, saved?.undo_id, inWindow && saved?.items[0]?.state === "ready");
       const ready = saved?.items.filter(({ state }) => state === "ready").map(({ id }) => id) ?? [];
       if (ready.length > 0) onReady(ready);
     },

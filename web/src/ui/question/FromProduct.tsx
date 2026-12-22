@@ -26,7 +26,7 @@ export function FromProduct({ details, onDone, onSkipped = onDone, onDiscard, di
     <>
       {inWindow && <CardPictures item={details} image={details.image_id} />}
       <div>
-        <Heading className="review-asks">{details.asks.text}</Heading>
+        <Heading className="review-asks" tabIndex={-1}>{details.asks.text}</Heading>
         <p className="small">{[details.name, details.set_code, details.rarity].filter(Boolean).join(", ")}.{details.product_note && ` ${details.product_note}`}</p>
       </div>
       <div className="review-compare">

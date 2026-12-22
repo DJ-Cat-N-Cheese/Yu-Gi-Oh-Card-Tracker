@@ -45,6 +45,8 @@ interface Shown {
   asked: boolean;
   /** And answered here. */
   answered: boolean;
+  /** For whom the answer counted, if not only for this card. */
+  forWhom?: string | undefined;
   /** As it is on the screen. A later reading of the scanner does not change it under the hand. */
   held?: Item | undefined;
   /** Goes up when the later reading is asked for: then the window starts anew with it. */
@@ -101,8 +103,8 @@ export function ChangeDialog({ items, library, onClose, onDone }: { items: reado
   const submit = { type: "submit", form, busy } as const;
   const actions = asks && !questions.failed ? undefined : now?.asked ? (
     <>
-      <Button {...submit} {...(!next && { look: "main", ref: nextButton })} onClick={() => { goOn.current = false; }}>Done</Button>
-      {next && <Button {...submit} ref={nextButton} look="main" onClick={() => { goOn.current = true; }}>Next open card ({waiting.length})</Button>}
+      <Button {...submit} {...(!next && { look: "main", ref: nextButton, "aria-describedby": `${form}-said` })} onClick={() => { goOn.current = false; }}>Done</Button>
+      {next && <Button {...submit} ref={nextButton} aria-describedby={`${form}-said`} look="main" onClick={() => { goOn.current = true; }}>Next open card ({waiting.length})</Button>}
     </>
   ) : <><Button onClick={close}>Cancel</Button><Button {...submit} look="main" onClick={() => { goOn.current = false; }}>Change</Button></>;
   return (
@@ -111,11 +113,11 @@ export function ChangeDialog({ items, library, onClose, onDone }: { items: reado
         <div className={now?.asked ? "scan-one scan-one--asked" : "scan-one"}>
           <FromTheTop key={`${now?.id} ${asks} ${now?.turn}`} />
           {!only ? <form id={form} onSubmit={(event) => { event.preventDefault(); done(); }}><p>This card is not in the list any more.</p></form> : !asks || questions.failed ? (
-            <OneForm key={`${only.id} ${now?.turn}`} {...props} item={only}>{now?.asked && !asks && <Answered item={only} here={now.answered} />}</OneForm>
+            <OneForm key={`${only.id} ${now?.turn}`} {...props} item={only}>{now?.asked && !asks && <Answered id={`${form}-said`} item={only} here={now.answered} forWhom={now.forWhom} />}</OneForm>
           ) : questions.module ? (
             <questions.module.QuestionInWindow
               key={`${only.id} ${now?.turn}`} item={only} library={library} isOpen={(id) => id === only.id || waiting.some((one) => one.id === id)}
-              onAnswered={() => setLast({ ...now!, answered: true })} onSkipped={goToNext}
+              onAnswered={(given) => setLast({ ...now!, answered: true, forWhom: given?.forAll ? "for all cards of this session" : given && given.items.length > 1 ? `for ${cardsOf(given.items.length)}` : undefined })} onSkipped={goToNext}
               onDiscarded={(again) => {
                 if (!again) return goToNext();
                 close();
@@ -142,14 +144,14 @@ function FromTheTop() {
 }
 
 /** What the card is now that its question is answered, and the way back to the question. */
-function Answered({ item, here }: { item: Item; here: boolean }) {
+function Answered({ id, item, here, forWhom }: { id: string; item: Item; here: boolean; forWhom: string | undefined }) {
   const { data: session } = useQuery(sessionQuery);
   const { undo, tip } = useUndoHere(session, "review");
   useKeys({ z: here ? undo : undefined }, true);
-  const what = [item.set_code, item.rarity, item.first_edition !== null && (item.first_edition ? "1st Edition" : "Unlimited")].filter(Boolean).join(", ");
+  const what = [item.set_code, item.rarity, item.first_edition !== null && (item.first_edition ? "1st Edition" : "Unlimited"), item.product?.name].filter(Boolean).join(", ");
   return (
-    <p className="scan-answered">
-      <Icon name="check" /><span>{here ? "Answered" : isByScanner(item) ? "Read once more" : "Answered meanwhile"}{what && `: ${what}`}</span>
+    <p className="scan-answered" id={id}>
+      <Icon name="check" /><span>{here ? "Answered" : isByScanner(item) ? "Read once more" : "Answered meanwhile"}{here && forWhom && ` ${forWhom}`}{what && `: ${what}`}</span>
       {here && undo && <Button look="quiet" small onClick={undo} data-tip={tip}><Icon name="undo" />Undo <kbd>Z</kbd></Button>}
     </p>
   );

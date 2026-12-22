@@ -453,7 +453,7 @@ test("a mixed pile is said on the scan page, and Review knows it", async ({ page
   await expect(page.getByText("Which edition are these cards?")).toHaveCount(0);
   await page.goto("/review");
   await expect(page.getByRole("heading", { name: "Is it a 1st Edition?" })).toBeVisible();
-  await expect(page.getByText("For the other cards too.")).toHaveCount(0);
+  await expect(page.getByText("Counts for all cards of this session.")).toHaveCount(0);
 });
 
 test("page and slot of the next card stand on the page, and those of each card in its row; the language is remembered", async ({ page }) => {

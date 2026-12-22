@@ -49,14 +49,16 @@ test("all open cards are answered one after the other without leaving the window
 
   await expect(dialog(page).getByText(/^Answered: DS14-EN004/)).toBeVisible();
   await expect(dialog(page).getByRole("combobox", { name: "Printing" })).toBeVisible();
+  await expect(page.locator(".toast")).toHaveCount(0); // it is said once, in the window
   const next = dialog(page).getByRole("button", { name: "Next open card (1)" });
   await expect(next).toBeFocused();
   await expect(next).toBeInViewport({ ratio: 1 });
   await expectAccessible(page, ".dialog");
   await goOn(page, next);
   await expect(asks(page, "Is it a 1st Edition?")).toBeInViewport();
+  await expect(asks(page, "Is it a 1st Edition?")).toBeFocused(); // read out
   await press(page, "Unlimited", "2");
-  await expect(dialog(page).getByText(/^Answered: .*Unlimited$/)).toBeVisible();
+  await expect(dialog(page).getByText(/^Answered for all cards of this session: .*Unlimited$/)).toBeVisible();
   await expect(dialog(page).getByRole("button", { name: /^Next open card/ })).toHaveCount(0);
   await goOn(page, dialog(page).getByRole("button", { name: "Done" }));
   await expect(dialog(page)).toHaveCount(0);
@@ -70,13 +72,36 @@ test("Undo in the window brings the question back", async ({ page }) => {
   await page.goto("/scan");
   await look(page, 0);
   await choices(page).first().getByRole("button").click();
-  await expect(dialog(page).getByText(/^Answered: /)).toBeVisible();
+  await expect(dialog(page).getByText(/^Answered(?! meanwhile).*: /)).toBeVisible();
   if (isPhone(page)) await dialog(page).getByRole("button", { name: "Undo" }).click();
   else await page.keyboard.press("z");
   await expect(asks(page, "Which rarity is it?")).toBeVisible();
   expect(await items(page)).toMatchObject([{ state: "needs_review" }]);
   await choices(page).first().getByRole("button").click(); // and it can be answered again
+  await expect(dialog(page).getByText(/^Answered(?! meanwhile).*: /)).toBeVisible();
+});
+
+test("a second press while the answer is on its way does nothing", async ({ page }) => {
+  test.skip(isPhone(page), "keys");
+  await emptySession(page, "Decide twice");
+  await scanned(page, { number: 4, shows: "rarityUnclear" });
+  await page.goto("/scan");
+  await look(page, 0);
+  await expect(choices(page).first()).toBeVisible();
+  let sent = 0;
+  let isHeld = true;
+  await page.route(/\/resolve$|\/review\/batch$/, async (route) => { sent += 1; await route.continue(); });
+  await page.route(/\/api\/v1\/scan\/items\?/, async (route) => { await expect.poll(() => isHeld).toBe(false); await route.continue(); });
+  const answered = page.waitForResponse(/\/resolve$/);
+  await page.keyboard.press("1");
+  await answered;
+  await expect(dialog(page).locator("[data-decision]")).toHaveAttribute("inert");
+  await page.keyboard.press("1");
+  await page.keyboard.press("Delete");
+  isHeld = false;
   await expect(dialog(page).getByText(/^Answered: /)).toBeVisible();
+  expect(sent).toBe(1);
+  await expect(page.locator(".toast")).toHaveCount(0);
 });
 
 test("a further question about the same card follows in the same window", async ({ page }) => {
@@ -88,7 +113,7 @@ test("a further question about the same card follows in the same window", async 
   await press(page, "Yes, one more copy", "1");
   await expect(dialog(page).locator(".review-words").getByRole("button", { name: /^Unlimited/ })).toBeVisible();
   await press(page, "Unlimited", "2");
-  await expect(dialog(page).getByText(/^Answered: /)).toBeVisible();
+  await expect(dialog(page).getByText(/^Answered(?! meanwhile).*: /)).toBeVisible();
   expect(await items(page)).toMatchObject([{ state: "ready" }, { state: "ready", first_edition: false }]);
 });
 
@@ -109,7 +134,7 @@ test("a card nobody could name is searched for by hand, and the catalog picture 
   await dialog(page).getByRole("button", { name: /^It is / }).click();
   await expect(asks(page, "Is it a 1st Edition?")).toBeFocused();
   await dialog(page).getByRole("button", { name: /^Unlimited/ }).click();
-  await expect(dialog(page).getByText(/^Answered: /)).toBeVisible();
+  await expect(dialog(page).getByText(/^Answered(?! meanwhile).*: /)).toBeVisible();
   await expect(page.getByRole("dialog", { name: "Gilded Dragon 7", exact: true })).toBeVisible();
 });
 

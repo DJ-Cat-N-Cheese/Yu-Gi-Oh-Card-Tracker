@@ -1,7 +1,8 @@
 import { useEffect, useEffectEvent } from "react";
 
 const TYPING = "input:not([type=radio], [type=checkbox]), textarea, select, [contenteditable]";
-const COVERED = ".menu, .waiting";
+/** `data-decision`: a question whose answer is on its way takes no second press. */
+const COVERED = ".menu, .waiting, [data-decision][inert]";
 
 /**
  * Single keys of a page, as its buttons show them: `useKeys({ f: oneMore, " ": pause })`. Not while somebody types, in

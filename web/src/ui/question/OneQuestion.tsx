@@ -79,8 +79,8 @@ export function OneQuestion({ details, members, isAnswered, edition, onDone, onS
   const [byHand, setByHand] = useState(false);
   const [pointed, setPointed] = useState<number>();
   const heading = useRef<HTMLHeadingElement>(null);
-  const answer = useAnswer(onDone, (error) => setFollow((now) => neededBy(error) ?? now));
-  const oneMore = useOneMoreCopy(onDone);
+  const answer = useAnswer(onDone, (error) => setFollow((now) => neededBy(error) ?? now), inWindow !== undefined);
+  const oneMore = useOneMoreCopy(onDone, inWindow !== undefined);
   const skip = useSkip(onSkipped);
   const { suggested, pictured } = details;
   const every = useQuery({ ...printingsQuery(details.card_id ?? 0), enabled: details.card_id !== null });
@@ -216,12 +216,8 @@ export function OneQuestion({ details, members, isAnswered, edition, onDone, onS
       ) : (
         <div className="review-words">
           {words.map(({ label, best, run }, index) => <Button key={label} {...(best && { look: "main" as const })} busy={answer.busy || oneMore.busy} onClick={run}>{label} {index < 9 && <kbd>{best ? "Enter" : index + 1}</kbd>}</Button>)}
-          {part === "edition" && forAll && (
-            <p className="small">
-              For the other cards too. <Button small onClick={() => edition.setMixed(true)}>Only this card</Button>
-            </p>
-          )}
-          {part === "edition" && edition.open && edition.mixed && <p><Button small onClick={() => edition.setMixed(false)}>Start the other cards with this answer</Button></p>}
+          {part === "edition" && forAll && <p className="small">Counts for all cards of this session. <Button small onClick={() => edition.setMixed(true)}>Only this card</Button></p>}
+          {part === "edition" && edition.open && edition.mixed && <p className="small">Counts only for this card. <Button small onClick={() => edition.setMixed(false)}>All cards of this session</Button></p>}
         </div>
       )}
     </>

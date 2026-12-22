@@ -1,5 +1,5 @@
 import { useIsFetching, useQuery } from "@tanstack/react-query";
-import { useRef, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 
 import { messageOf } from "../../api/errors";
 import type { Library } from "../../data/library";
@@ -11,7 +11,7 @@ import { NotSavedNote } from "../NotSavedNote";
 import { Empty } from "../Page";
 import { useKeys } from "../useKeys";
 import { CardPictures } from "./CardPictures";
-import { useDiscard } from "./data";
+import { type Given, useDiscard } from "./data";
 import { FromProduct } from "./FromProduct";
 import { OneQuestion } from "./OneQuestion";
 import { useEditions, useQuestion } from "./useQuestion";
@@ -22,7 +22,7 @@ interface QuestionInWindowProps {
   library: Library | undefined;
   /** Whether this card still waits, for "The same answer for all". */
   isOpen: (id: string) => boolean;
-  onAnswered: () => void;
+  onAnswered: (given: Given | undefined) => void;
   onSkipped: () => void;
   /** `again`: to be scanned once more. */
   onDiscarded: (again: boolean) => void;
@@ -39,10 +39,12 @@ export function QuestionInWindow({ item, library, isOpen, onAnswered, onSkipped,
   const loading = useIsFetching({ queryKey: itemsQuery.queryKey }) > 0;
   const { undo } = useUndoHere(session, "review");
   useKeys({ z: undo }, true);
+  // Answered: the list with the next question or with the finished card is on its way.
+  const isWaiting = isOld || (answered === item.revision && loading);
   const props = {
-    onDone: () => {
+    onDone: (_: string[], given?: Given) => {
       setAnswered(item.revision);
-      onAnswered();
+      onAnswered(given);
     },
     onSkipped,
     onDiscard: (_: unknown, scanAgain?: boolean) => {
@@ -53,8 +55,8 @@ export function QuestionInWindow({ item, library, isOpen, onAnswered, onSkipped,
     inWindow: { library, link: <Link className="review-more" to={`/review?card=${item.id}`}>Open in Review</Link> },
   };
   return (
-    // Answered: the list with the next question or with the finished card is on its way.
-    <section className="review-window" inert={isOld || (answered === item.revision && loading)} aria-label="Question about this card">
+    <section className="review-window" data-decision inert={isWaiting} aria-label="Question about this card">
+      {shown && !isWaiting && <AskAloud key={`${shown.id} ${shown.question}`} />}
       {shown?.question === "product" ? <FromProduct details={shown} {...props} /> : shown ? (
         <OneQuestion details={shown} members={undefined} isAnswered={({ id }) => !isOpen(id)} edition={edition} {...props} />
       ) : (
@@ -67,4 +69,13 @@ export function QuestionInWindow({ item, library, isOpen, onAnswered, onSkipped,
       <NotSavedNote change={discard} />
     </section>
   );
+}
+
+/** The next question: the button that was pressed is gone, so the question gets the focus and is read out. */
+function AskAloud() {
+  const place = useRef<HTMLSpanElement>(null);
+  useEffect(() => {
+    if (document.activeElement === document.body || document.activeElement?.matches(".dialog")) place.current?.parentElement?.querySelector<HTMLElement>(".review-asks")?.focus({ preventScroll: true });
+  }, []);
+  return <span ref={place} hidden />;
 }
