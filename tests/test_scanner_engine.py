@@ -541,6 +541,9 @@ def test_a_refusing_or_hanging_helper_is_replaced_by_the_simple_one_until_it_rec
     (tmp_path / trouble).unlink()
     wait_for(lambda: read(mac) == ("ACCURATE", True))
     assert mac.state == "ready"
+    assert all(gone(int(number)) for number in (tmp_path / "simple").read_text().split())      # nobody needs it now
+    (tmp_path / "hang").touch()
+    assert read(mac) == ("SIMPLE", False)                                           # and it comes back when needed
 
 
 def test_a_helper_that_hangs_while_it_works_costs_no_picture(mac, tmp_path):

@@ -242,6 +242,14 @@ class MacReader:
         self._ready, self._closed = threading.Event(), threading.Event()
         self._preparing: Optional[threading.Thread] = None
         self._helped: Optional[bool] = None
+        self._helping = False               # a weaker reader runs
+
+    def _release_others(self) -> None:
+        """The accurate level reads again: the memory of those that helped out is given back."""
+        if self._helping:
+            self._helping = False
+            for reader in self._others:
+                reader.close()
 
     @property
     def state(self) -> str:
@@ -282,10 +290,13 @@ class MacReader:
         if self._ready.is_set():
             try:
                 self._best.deadline = self.deadline
-                return self._best.read(gray)
+                lines = self._best.read(gray)
+                self._release_others()
+                return lines
             except (OSError, EOFError):
                 self._best.close()
                 self._start()
+        self._helping = True
         for reader in self._others:
             try:
                 reader.deadline = self.deadline
