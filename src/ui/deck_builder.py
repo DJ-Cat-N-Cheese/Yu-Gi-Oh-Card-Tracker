@@ -31,7 +31,7 @@ from src.ui.components.single_card_view import SingleCardView
 from src.services.deck_library import deck_library_service
 from src.ui.theme import page_header
 from dataclasses import dataclass
-from typing import Any, List, Optional, Dict, Set, Tuple
+from typing import Any, List, Optional, Dict, Set, Tuple, Union
 from urllib.parse import urlencode
 import logging
 import asyncio
@@ -893,11 +893,6 @@ class DeckBuilderPage:
             logger.error(f"Error saving deck: {e}")
             ui.notify(f"Error saving deck: {error_text(e)}", type='negative')
 
-    def _is_duplicate_deck(self, name: str) -> bool:
-        filename = f"{name}.ydk"
-        existing_lower = {f.lower() for f in self.state['available_decks']}
-        return filename.lower() in existing_lower
-
     def open_move_deck_dialog(self):
         """Open a picker for transferring the selected deck to another deck group."""
         if not self.state['current_deck'] or not self.state['current_deck_name']:
@@ -932,7 +927,7 @@ class DeckBuilderPage:
                 try:
                     await self.flush_pending_save()
                     await run.io_bound(
-                        persistence.move_deck,
+                        in_current_context(deck_library_service.move_deck),
                         filename,
                         source_group,
                         destination_group,
@@ -964,22 +959,53 @@ class DeckBuilderPage:
                 ui.button('Move', on_click=move).props('color=secondary')
         d.open()
 
-    async def create_new_deck(self, name):
-        if not name: return
+    async def _add_deck(self, content: Union[Deck, str], name: str, group: str, *, next_free: bool = False) -> str:
+        """Save a new deck, never over another one, and return its file name."""
+        return await run.io_bound(in_current_context(deck_library_service.add_deck), content, name, group,
+                                  next_free=next_free)
+
+    async def create_new_deck(self, name: str, group: Optional[str] = None) -> bool:
+        """Create an empty deck and open it. The page stays as it is if that fails."""
+        if not name:
+            return False
+        group = group or self.state['current_deck_group']
         await self.flush_pending_save()
-        if self._is_duplicate_deck(name):
-             ui.notify("Deck already exists!", type='warning')
-             return
-
         new_deck = Deck(name=name)
-        self.state['current_deck'] = new_deck
-        self.state['current_deck_name'] = name
-        self.state['test_hand_state'] = None
-        persistence.save_ui_state({'deck_builder_last_deck': name})
+        try:
+            filename = await self._add_deck(new_deck, name, group)
+        except FileExistsError as e:
+            ui.notify(str(e), type='warning')
+            return False
+        except Exception as e:
+            logger.error(f"Error creating deck: {e}", exc_info=True)
+            ui.notify(f"Error creating deck: {error_text(e)}", type='negative')
+            return False
 
-        await self.save_current_deck()
+        new_deck.name = filename[:-4]
+        self.state['current_deck_group'] = group
+        self.state['current_deck'] = new_deck
+        self.state['current_deck_name'] = new_deck.name
+        self.state['test_hand_state'] = None
+        self.state['available_decks'] = await run.io_bound(persistence.list_decks, group)
+        persistence.save_ui_state({'deck_builder_last_deck_group': group, 'deck_builder_last_deck': new_deck.name})
+        ui.notify(f"Created deck: {new_deck.name}", type='positive')
         self.render_header.refresh()
         self.refresh_deck_area()
+        return True
+
+    async def _open_imported(self, filename: str, wanted: str, group: str) -> None:
+        """Open a deck that was just imported into ``group`` and say if it got another name."""
+        await self.flush_pending_save()
+        self.state['current_deck_group'] = group
+        persistence.save_ui_state({'deck_builder_last_deck_group': group})
+        self.state['available_decks'] = await run.io_bound(persistence.list_decks, group)
+        await self.load_deck(filename)
+        await self.library_view.refresh_data()
+        if filename == wanted:
+            ui.notify(f"Imported deck: {filename[:-4]}", type='positive')
+        else:
+            ui.notify(f"There is already a deck '{wanted[:-4]}', so the new one was imported as '{filename[:-4]}'.",
+                      type='warning')
 
     def _log_change(self, action: str, card_id: int, quantity: int, target_zone: str, from_zone: str = None):
         filename = self._changelog_deck_key()
@@ -1403,7 +1429,11 @@ class DeckBuilderPage:
                     return
 
                 await self.flush_pending_save()
-                name = persistence.create_deck_group(name)
+                try:
+                    name = await run.io_bound(in_current_context(deck_library_service.create_folder), name)
+                except (OSError, ValueError) as e:
+                    ui.notify(f"Error creating group: {error_text(e)}", type='negative')
+                    return
 
                 self.state['available_deck_groups'] = persistence.list_deck_groups()
                 self.state['current_deck_group'] = name
@@ -1451,12 +1481,8 @@ class DeckBuilderPage:
                  with ui.tab_panel(t_new):
                      name_input = ui.input('Deck Name').classes('w-full')
                      async def create():
-                         folder = folder_select.value or 'main'
-                         await self.flush_pending_save()
-                         self.state['current_deck_group'] = folder
-                         self.state['available_decks'] = await run.io_bound(persistence.list_decks, folder)
-                         persistence.save_ui_state({'deck_builder_last_deck_group': folder})
-                         await self.create_new_deck(name_input.value)
+                         if not await self.create_new_deck(name_input.value, folder_select.value or 'main'):
+                             return
                          await self.library_view.refresh_data()
                          d.close()
                          if open_in_editor and self.state.get('current_deck'):
@@ -1480,23 +1506,16 @@ class DeckBuilderPage:
 
                              if not raw_name: raise Exception("Could not determine filename")
 
-                             name = os.path.basename(raw_name).replace('.ydk', '')
-                             filename = f"{name}.ydk"
+                             wanted = persistence.new_deck_filename(os.path.basename(raw_name))
                              group = folder_select.value or self.state['current_deck_group'] or 'main'
-                             await self.flush_pending_save()
-                             self.state['current_deck_group'] = group
-                             persistence.save_ui_state({'deck_builder_last_deck_group': group})
-                             await run.io_bound(persistence.save_deck_content, content, filename, group)
-                             self.state['available_decks'] = await run.io_bound(persistence.list_decks, group)
-                             await self.load_deck(filename)
-                             await self.library_view.refresh_data()
+                             filename = await self._add_deck(content, wanted, group, next_free=True)
+                             await self._open_imported(filename, wanted, group)
                              d.close()
                              if open_in_editor:
                                  await self.set_workspace('editor')
-                             ui.notify(f"Imported deck: {name}", type='positive')
                          except Exception as ex:
                              logger.error(f"Error importing deck: {ex}", exc_info=True)
-                             ui.notify(f"Error importing: {ex}", type='negative')
+                             ui.notify(f"Error importing: {error_text(ex)}", type='negative')
                      ui.upload(on_upload=handle_upload, auto_upload=True).props('accept=.ydk').classes('w-full')
                  with ui.tab_panel(t_url):
                      ui.label('Enter YGOPRODeck URL').classes('text-sm text-grey')
@@ -1511,40 +1530,21 @@ class DeckBuilderPage:
                              deck = await fetch_ygoprodeck_deck(url)
                              if deck:
                                  group = folder_select.value or self.state['current_deck_group'] or 'main'
-                                 await self.flush_pending_save()
-                                 self.state['current_deck_group'] = group
-                                 self.state['available_decks'] = await run.io_bound(persistence.list_decks, group)
-                                 persistence.save_ui_state({'deck_builder_last_deck_group': group})
-
-                                 # Ensure unique name
-                                 base_name = deck.name
-                                 name = base_name
-                                 counter = 1
-                                 while self._is_duplicate_deck(name):
-                                     name = f"{base_name} ({counter})"
-                                     counter += 1
-
-                                 deck.name = name
-                                 filename = f"{name}.ydk"
-                                 await run.io_bound(in_current_context(persistence.save_deck), deck, filename, group)
-
-                                 # Refresh deck list and load
-                                 self.state['available_decks'] = await run.io_bound(persistence.list_decks, group)
-                                 await self.load_deck(filename)
-                                 await self.library_view.refresh_data()
+                                 wanted = persistence.new_deck_filename(deck.name)
+                                 filename = await self._add_deck(deck, wanted, group, next_free=True)
+                                 await self._open_imported(filename, wanted, group)
 
                                  n.dismiss()
                                  d.close()
                                  if open_in_editor:
                                      await self.set_workspace('editor')
-                                 ui.notify(f"Imported deck: {name}", type='positive')
                              else:
                                  n.dismiss()
                                  ui.notify("Failed to parse deck.", type='negative')
                          except Exception as ex:
                              n.dismiss()
                              logger.error(f"Error importing deck from URL: {ex}", exc_info=True)
-                             ui.notify(f"Error importing: {ex}", type='negative')
+                             ui.notify(f"Error importing: {error_text(ex)}", type='negative')
 
                      ui.button('Import', on_click=import_url).props('color=accent').classes('w-full q-mt-md')
         d.open()
@@ -1617,27 +1617,19 @@ class DeckBuilderPage:
                             ui.notify("Choose a deck group.", type='warning')
                             return
 
-                        if group == self.state['current_deck_group']:
-                            duplicate = self._is_duplicate_deck(name)
-                        else:
-                            destination_decks = await run.io_bound(persistence.list_decks, group)
-                            duplicate = f"{name}.ydk".lower() in {
-                                deck.lower() for deck in destination_decks
-                            }
-                        if duplicate:
-                             ui.notify(f"Deck '{name}' already exists!", type='negative')
-                             return
-
+                        live = self.state['current_deck']
+                        unsaved = self._pending_save_payload is not None
                         try:
                             self.cancel_pending_save()
-                            filename = f"{name}.ydk"
-                            # Save current deck content to new file
-                            await run.io_bound(in_current_context(persistence.save_deck), self.state['current_deck'], filename, group)
+                            saved = copy.deepcopy(live)
+                            sent = {"main": list(saved.main), "extra": list(saved.extra), "side": list(saved.side)}
+                            name = (await self._add_deck(saved, name, group))[:-4]
 
                             # Switch to new deck
+                            rebase_live_deck(live, sent, saved)
                             self.state['current_deck_group'] = group
                             self.state['current_deck_name'] = name
-                            self.state['current_deck'].name = name
+                            live.name = name
                             self.state['available_decks'] = await run.io_bound(persistence.list_decks, group)
                             persistence.save_ui_state({
                                 'deck_builder_last_deck_group': group,
@@ -1648,8 +1640,11 @@ class DeckBuilderPage:
                             d.close()
                             ui.notify(f"Saved deck as: {name}", type='positive')
                         except Exception as e:
+                            if unsaved:  # they still belong to the deck that is open
+                                self.schedule_deck_save()
                             logger.error(f"Error saving deck: {e}")
-                            ui.notify(f"Error saving: {error_text(e)}", type='negative')
+                            ui.notify(str(e) if isinstance(e, FileExistsError) else f"Error saving: {error_text(e)}",
+                                      type='negative')
 
                     ui.button('Save', on_click=save).props('color=secondary')
                 d.open()
@@ -2427,12 +2422,20 @@ class DeckBuilderPage:
             ui.label("This action cannot be undone.").classes('text-sm text-grey')
 
             async def confirm():
+                unsaved = self._pending_save_payload is not None
                 try:
                     self.cancel_pending_save()
                     filename = f"{self.state['current_deck_name']}.ydk"
                     group = self.state['current_deck_group']
-                    # Use run.io_bound to keep UI responsive
-                    await run.io_bound(persistence.delete_deck, filename, group)
+                    try:
+                        result = await run.io_bound(in_current_context(deck_library_service.bulk_delete_decks),
+                                                    [(group, filename)])
+                        if result['errors']:
+                            raise ValueError(result['errors'][0]['error'])
+                    except Exception:
+                        if unsaved:  # the deck is still there, and so are its unsaved cards
+                            self.schedule_deck_save()
+                        raise
 
                     ui.notify(f"Deleted deck: {self.state['current_deck_name']}", type='positive')
 
@@ -2456,7 +2459,7 @@ class DeckBuilderPage:
                     d.close()
                 except Exception as e:
                     logger.error(f"Error deleting deck: {e}", exc_info=True)
-                    ui.notify(f"Error deleting deck: {e}", type='negative')
+                    ui.notify(f"Error deleting deck: {error_text(e)}", type='negative')
 
             with ui.row().classes('w-full justify-end gap-2 q-mt-md'):
                 ui.button('Cancel', on_click=d.close).props('flat')

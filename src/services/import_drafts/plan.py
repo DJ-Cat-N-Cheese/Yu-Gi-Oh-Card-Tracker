@@ -439,7 +439,7 @@ def make_plan(draft: Draft, state: State) -> Plan:
     saves.removed_stacks = len(removals)
     storages = _new_storages(planner, rows)
     saves.new_storages = len(storages)
-    block = _block_reason(draft, state, planner, counts, saves)
+    block = _block_reason(draft, state, planner, counts, saves, rows)
     digest = hashlib.sha256(json.dumps(
         [[p.row.id, p.status, p.reason, p.before, p.after, p.storage, p.product.model_dump(mode="json") if p.product else None]
          for p in rows]
@@ -486,7 +486,7 @@ def _saves(draft: Draft, planner: _Planner, rows: List[RowPlan], counts: Dict[st
 
 
 def _block_reason(draft: Draft, state: State, planner: _Planner, counts: Dict[str, int],
-                  saves: Saves) -> Optional[str]:
+                  saves: Saves, rows: List[RowPlan]) -> Optional[str]:
     options, order = draft.options, draft.order
     if draft.state == "committed":
         return "This import was already saved."
@@ -520,6 +520,8 @@ def _block_reason(draft: Draft, state: State, planner: _Planner, counts: Dict[st
     if not any(counts[s] for s in SAVED) and not saves.removed \
             and not (options.record_purchase and counts["skipped"]):
         return "There is nothing to save."
+    if options.record_purchase and not any(p.row.kind in ("card", "sealed", "accessory") and not p.row.excluded for p in rows):
+        return "Every row is left out, so there is nothing to save."
     return None
 
 

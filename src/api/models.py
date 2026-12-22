@@ -376,6 +376,7 @@ class FolderNodeModel(BaseModel):
     color: str = ""
     icon: str = "folder"
     description: str = ""
+    problem: Optional[str] = Field(None, description="Only on `main`: why notes, tags and folder colours are missing right now")
     children: List["FolderNodeModel"] = Field(default_factory=list)
 
 
@@ -402,6 +403,8 @@ class FolderDeleteResponse(BaseModel):
     deleted: str
     mode: str
     moved: List[Dict[str, str]]
+    left: List[str] = Field([], description="Other files in the folder. If there are any, the folder stays with them")
+    errors: List[Dict[str, str]] = Field([], description="Decks that could not be moved or deleted: `folder`, `filename` and `error`")
 
 
 class OwnershipLineModel(BaseModel):

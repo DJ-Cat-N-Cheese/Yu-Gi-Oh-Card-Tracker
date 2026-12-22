@@ -9,6 +9,7 @@ from __future__ import annotations
 import csv
 import io
 import json
+import re
 from dataclasses import asdict, dataclass, field
 from typing import Dict, Iterable, List, Optional
 
@@ -27,7 +28,7 @@ def parse_ydk(text: str, name: str = "Imported Deck") -> Deck:
         raise ValueError("YDK text is too large")
     deck = Deck(name=name)
     section = "main"
-    for raw in text.splitlines():
+    for raw in re.split(r"[\r\n]", text):  # only these end a line in a file; a comment never becomes a card
         line = raw.strip()
         if not line:
             continue

@@ -156,21 +156,6 @@ class TestDeckBuilderLogic(unittest.TestCase):
         ])
         self.assertEqual(self.page._get_card_storage_locations(999), [])
 
-    def test_duplicate_check(self):
-        # Setup available decks
-        self.page.state['available_decks'] = ['MyDeck.ydk', 'OtherDeck.ydk']
-
-        # Exact match
-        self.assertTrue(self.page._is_duplicate_deck("MyDeck"))
-
-        # Case insensitive match
-        self.assertTrue(self.page._is_duplicate_deck("mydeck"))
-        self.assertTrue(self.page._is_duplicate_deck("MYDECK"))
-
-        # No match
-        self.assertFalse(self.page._is_duplicate_deck("NewDeck"))
-        self.assertFalse(self.page._is_duplicate_deck("MyDeck2"))
-
     def test_clearable_filters_accept_none(self):
         self.page.state['all_api_cards'] = []
         self.page.state['search_text'] = None

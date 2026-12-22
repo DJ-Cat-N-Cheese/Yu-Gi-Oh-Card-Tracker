@@ -34,7 +34,9 @@ from src.ui.auth import complete_login_callback, login_page
 from src.ui.settings import settings_page
 from src.ui.history import history_page
 from src.ui.purchases import purchases_page
+from fastapi.responses import JSONResponse
 from src.core.audit import audit
+from src.core.persistence import CollectionBusyError
 from src.ui.theme import install_global_styles
 from src.api.routes import router as api_router
 from src.api.auth_routes import router as api_auth_router
@@ -42,6 +44,13 @@ from src.api.backup_routes import router as api_backup_router
 from src.api.docs import build_docs_router
 from src.services.auth_middleware import AuthenticationMiddleware
 from src.services.auth_service import get_storage_secret
+
+
+
+@app.exception_handler(CollectionBusyError)
+async def _collection_busy(_request, exc: CollectionBusyError) -> JSONResponse:
+    return JSONResponse({"detail": str(exc)}, status_code=503, headers={"Retry-After": "2"})
+
 
 app.include_router(api_router)
 app.include_router(api_auth_router)
