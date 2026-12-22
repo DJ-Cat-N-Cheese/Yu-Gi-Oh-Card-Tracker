@@ -19,7 +19,7 @@ from starlette.middleware.gzip import GZipMiddleware
 from src.api.auth_routes import router as auth_router
 from src.api.backup_routes import router as backup_router
 from src.api.docs import build_docs_router
-from src.api.errors import ERROR_RESPONSES, install_error_handlers
+from src.api.errors import ERROR_RESPONSES, UnexpectedErrorMiddleware, install_error_handlers
 from src.api.routes import router as area_router
 from src.api.routes_session import public_router as public_session_router
 from src.api.routes_session import router as session_router
@@ -93,5 +93,6 @@ def create_app() -> FastAPI:
     install_error_handlers(app)
     app.add_middleware(AuthenticationMiddleware)
     app.add_middleware(GZipMiddleware, minimum_size=1000, compresslevel=5)  # leaves pictures and zip files alone
-    app.add_middleware(SecurityHeadersMiddleware)  # outermost, so refusals carry the headers too
+    app.add_middleware(UnexpectedErrorMiddleware)
+    app.add_middleware(SecurityHeadersMiddleware)  # around the others, so refusals and errors carry the headers too
     return app

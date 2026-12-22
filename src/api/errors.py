@@ -20,6 +20,8 @@ from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse, Response
 from pydantic import BaseModel, Field
 from starlette.exceptions import HTTPException as StarletteHTTPException
+from starlette.requests import ClientDisconnect
+from starlette.types import ASGIApp, Message, Receive, Scope, Send
 
 logger = logging.getLogger(__name__)
 
@@ -112,12 +114,39 @@ async def _validation_error(request: Request, exc: RequestValidationError) -> Re
     return JSONResponse(error_body(422, issues, field=".".join(path) or None), status_code=422)
 
 
-async def _unexpected_error(request: Request, exc: Exception) -> Response:
-    logger.error("%s %s failed", request.method, request.url.path, exc_info=exc)
-    return JSONResponse(error_body(500, "Internal server error"), status_code=500)
+class UnexpectedErrorMiddleware:
+    """Answer an unexpected error with 500 and keep the connection usable.
+
+    A handler for ``Exception`` would run in Starlette's outermost layer, which
+    raises the error again after answering. The server then drops the connection
+    without a word, and the client's next request on it is lost.
+    """
+
+    def __init__(self, app: ASGIApp) -> None:
+        self.app = app
+
+    async def __call__(self, scope: Scope, receive: Receive, send: Send) -> None:
+        if scope["type"] != "http":
+            await self.app(scope, receive, send)
+            return
+        started = False
+
+        async def noting_send(message: Message) -> None:
+            nonlocal started
+            started = started or message["type"] == "http.response.start"
+            await send(message)
+
+        try:
+            await self.app(scope, receive, noting_send)
+        except ClientDisconnect:
+            logger.info("%s %s: the client left", scope["method"], scope["path"])
+        except Exception:
+            if started:  # half an answer cannot be repaired; dropping the connection tells the client
+                raise
+            logger.exception("%s %s failed", scope["method"], scope["path"])
+            await JSONResponse(error_body(500, "Internal server error"), status_code=500)(scope, receive, send)
 
 
 def install_error_handlers(app: FastAPI) -> None:
     app.add_exception_handler(StarletteHTTPException, _http_error)
     app.add_exception_handler(RequestValidationError, _validation_error)
-    app.add_exception_handler(Exception, _unexpected_error)
