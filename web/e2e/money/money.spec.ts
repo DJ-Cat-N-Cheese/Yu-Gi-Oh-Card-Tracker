@@ -256,6 +256,16 @@ test("a sale names its copy, takes it out of the collection, and Undo brings bot
   expect((await entriesOf(page, buyer)).total).toBe(0);
 });
 
+/** The server has the first new entry, but its answer is lost. */
+async function loseFirstAnswer(page: Page): Promise<void> {
+  let tries = 0;
+  await page.route("**/api/v1/ledger/transactions?*", async (route) => {
+    if (tries++ > 0) return route.continue();
+    await route.fetch();
+    return route.abort();
+  });
+}
+
 /** The only copy, in a new sale that is ready to be saved, and what sells it on another device. */
 async function onlyCopy(page: Page) {
   const [seller, buyer] = [ownName("Seller"), ownName("Buyer")];
@@ -299,6 +309,21 @@ test("the only copy is sold on another device: the open sale asks before it is s
   await expect(window).toBeHidden();
   expect((await entriesOf(page, buyer)).total).toBe(2);
 });
+
+for (const next of ["Try again", "Save sale"]) {
+  test(`a sale whose answer was lost is not taken for one of another device, and ${next} saves it once`, async ({ page }) => {
+    const { file, buyer, window } = await onlyCopy(page);
+    await loseFirstAnswer(page);
+    await button(window, "Save sale").click();
+    await expect(button(window, "Try again")).toBeVisible();
+    expect(await copiesIn(page, file)).toBe(0);
+    await page.waitForTimeout(1000); // what is left is loaded again
+    await expect(window).not.toContainText("on another device");
+    await button(window, next).click();
+    await expect(window).toBeHidden();
+    expect((await entriesOf(page, buyer)).total).toBe(1);
+  });
+}
 
 test("a line of a sale that was closed asks too when it is opened again", async ({ page }) => {
   const { buyer, window, sellElsewhere } = await onlyCopy(page);
@@ -743,12 +768,7 @@ test("a lost answer is asked for again and saves only once; another device sees 
   await second.goto(`/money/purchases?q=${encodeURIComponent(shop)}`);
   await expect(second.getByRole("heading", { name: "Nothing matches" })).toBeVisible();
   await open(page, shop);
-  let tries = 0;
-  await page.route("**/api/v1/ledger/transactions?*", async (route) => {
-    if (tries++ > 0) return route.continue();
-    await route.fetch(); // the server has it, the answer is lost
-    return route.abort();
-  });
+  await loseFirstAnswer(page);
   await button(page, "Add entry").click();
   const window = dialog(page, "Add entry");
   await kind(window, "Expense");

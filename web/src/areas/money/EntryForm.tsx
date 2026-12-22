@@ -193,7 +193,7 @@ function Fields({ id, type, now, platforms, sells, onBusy, onClose, onAgain }: {
       <div className="money-items">
         {shown.map((line) => (line.key === editing ? (
           <div key={line.key} className="money-editing">
-            <LineEditor ref={editor} line={line} type={type} library={library} about={about} collection={entry ? null : from} isSaving={busy} onCents={setTyping} />
+            <LineEditor ref={editor} line={line} type={type} library={library} about={about} collection={entry ? null : from} isSaving={busy} isUnknown={change.problem?.saved === "unknown"} onCents={setTyping} />
             {(lines.length > 1 || hadNone) && (
               <div className="money-buttons">
                 <Button look="danger" small onClick={() => { setLines(lines.filter((one) => one !== line)); setEditing(null); }}>Remove</Button>

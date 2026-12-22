@@ -40,6 +40,8 @@ export interface EditorProps {
   collection: string | null;
   /** The answer of the server is awaited: what changes meanwhile is most likely this very sale. */
   isSaving: boolean;
+  /** Its answer was lost: the sale may be saved. */
+  isUnknown: boolean;
   /** The amount as it is typed. */
   onCents: (cents: number | null) => void;
   ref: Ref<EditorHandle>;
@@ -56,7 +58,7 @@ const printingOf = ({ item, image }: FormLine): CardPrinting | null => {
   return { card_id: Number(card), variant_id: variant ?? null, name, set_code: code, rarity, image_id: image };
 };
 
-export function LineEditor({ line, type, library, about, collection, isSaving, onCents, ref }: EditorProps) {
+export function LineEditor({ line, type, library, about, collection, isSaving, isUnknown, onCents, ref }: EditorProps) {
   const isSale = type === "sell";
   const isNew = line.id === null;
   const [kind, setKind] = useState<Kind>(line.item?.kind === "sealed" || line.item?.kind === "accessory" ? line.item.kind : line.item || (isNew && type !== "expense") ? "card" : "accessory");
@@ -84,7 +86,7 @@ export function LineEditor({ line, type, library, about, collection, isSaving, o
     : kind === "sealed" ? (chosen ? { kind: "sealed", key: chosen.id, game: "yugioh", label: chosen.name } : line.item?.key === product ? line.item : null)
       : printing?.variant_id ? (printing === start && isSale ? line.item : itemOf(printing, cardFacets)) : null;
 
-  const sale = useSale({ line, item: isSale && !isText ? item : null, quantity, cents: paid.value, about, collection: isNew && kind === "card" ? collection : null, isSaving });
+  const sale = useSale({ line, item: isSale && !isText ? item : null, quantity, cents: paid.value, about, collection: isNew && kind === "card" ? collection : null, isSaving, isUnknown });
 
   useImperativeHandle(ref, () => ({
     fields: [...(isText ? [name] : []), ...(line.reason === "refund" ? [] : [count]), paid],
@@ -146,19 +148,22 @@ const placeWords = ({ storage, position, condition, language, first_edition: fir
 const ORIGIN = { buy: "bought", open: "opened", adjust: "taken over" } as const;
 
 /** Which copy was sold, what that earns, and out of which stack it leaves the collection. */
-function useSale({ line, item, quantity, cents, about, collection, isSaving }: { line: FormLine; item: Item | null; quantity: number; cents: number | null; about: EditorProps["about"]; collection: string | null; isSaving: boolean }) {
+function useSale({ line, item, quantity, cents, about, collection, isSaving, isUnknown }: { line: FormLine; item: Item | null; quantity: number; cents: number | null; about: EditorProps["about"]; collection: string | null; isSaving: boolean; isUnknown: boolean }) {
   const first = line.sources?.length === 1 ? line.sources[0]!.lot : undefined;
   const [copy, setCopy] = useState<Copy>(first ? { kind: "lot", lot: first } : line.unknown === line.quantity ? { kind: "unknown" } : { kind: "oldest" });
   const [take, setTake] = useState(line.asked === undefined || line.takes.length > 0);
   const [place, setPlace] = useState(line.takes[0] && placeWords(line.takes[0]));
   const enabled = item !== null && about.date !== null && quantity > 0;
-  const { data, error, isFetching } = useQuery({
-    ...saleOptionsQuery({
-      item: `${item?.kind}:${item?.key}`, date: about.date ?? "", quantity: quantity || 1, amount: textOf(cents), costs: about.costs, currency: about.currency, fx_rate: about.fx_rate,
-      language: item?.facets?.["language"] ?? null, without: about.without, collection,
-    }),
-    enabled,
-  });
+  const question: SaleQuestion = {
+    item: `${item?.kind}:${item?.key}`, date: about.date ?? "", quantity: quantity || 1, amount: textOf(cents), costs: about.costs, currency: about.currency, fx_rate: about.fx_rate,
+    language: item?.facets?.["language"] ?? null, without: about.without, collection,
+  };
+  // From Save until its result is known, what was chosen from stays as it was: what is gone since is most likely this
+  // very sale, and only the same request again is not done twice. Who changes the form gets the present state.
+  const isSent = isSaving || isUnknown;
+  const [sent, setSent] = useState<string>();
+  if (isSent !== (sent !== undefined)) setSent(isSent ? JSON.stringify(question) : undefined);
+  const { data, error, isFetching } = useQuery({ ...saleOptionsQuery(question), enabled: enabled && sent !== JSON.stringify(question) });
   const asked = JSON.stringify([item?.kind, item?.key, item?.facets?.["language"], about.date, quantity, collection]);
   const untouched = line.id !== null && item === line.item && quantity === line.quantity;
   const kept = { sources: line.sources, unknown: line.unknown, takes: line.takes };
