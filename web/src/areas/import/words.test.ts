@@ -59,7 +59,7 @@ test("an unclear price is asked, and unknown is never 0", () => {
 
 test("the dates of a document are named in their order, with the time if it is known", () => {
   expect(stepWords({ arrived: "2026-11-09", ordered: "2026-11-03T14:02", sent: null, tracking: "LX000000000DE" })).toEqual([["Ordered", "3 November 2026, 14:02"], ["Arrived", "9 November 2026"]]);
-  expect(askedElsewhere("This order was saved before. Its cards would be added a second time.")).toBe(true);
+  expect(askedElsewhere("This order was saved before, so its cards may be there already.")).toBe(true);
 });
 
 test("a line of an order says what came instead, what was not there and what came back", () => {

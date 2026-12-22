@@ -93,10 +93,10 @@ test("the same order again brings its new dates, and never its cards", async ({ 
 
   // Once more, and without recording a purchase: only with a clear yes.
   await page.goto(`/import/${await makeImport(page, file, purchase(reference, seller, "arrived"), { record_purchase: false, arrived: true })}`);
-  await expect(order.getByText("Its cards are not added a second time.")).toBeVisible();
+  await expect(order.getByText("They are not added again.")).toBeVisible();
   const add = page.getByRole("button", { name: /^Import 4 copies/ });
   await expect(add).toHaveCount(0);
-  await order.getByRole("button", { name: "I got them twice" }).click();
+  await order.getByRole("button", { name: "Add them anyway" }).click();
   await expect(order.getByText("The cards of this order are added a second time.")).toBeVisible();
   await expect(add).toBeVisible();
 });

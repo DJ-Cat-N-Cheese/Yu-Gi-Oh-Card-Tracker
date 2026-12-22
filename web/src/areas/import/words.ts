@@ -42,7 +42,7 @@ const STEPS = { ordered: "Ordered", paid: "Paid", sent: "Sent", arrived: "Arrive
 export function stepWords(moments: Partial<Record<string, string | null>>): (readonly [string, string])[] {
   return Object.entries(STEPS).flatMap(([step, label]) => (moments[step] ? [[label, `${longDate(moments[step])}${moments[step].includes("T") ? `, ${moments[step].slice(11, 16)}` : ""}`] as const] : []));
 }
-export const AGAIN = "This order was saved before.";
+export const AGAIN = "This order was saved before";
 
 /** `price` in the main unit, as text from the server. */
 export const amount = (price: string, currency: string): string => money(Number(price), currency);

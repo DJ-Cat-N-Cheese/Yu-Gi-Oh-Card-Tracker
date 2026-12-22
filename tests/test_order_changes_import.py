@@ -140,3 +140,14 @@ def test_a_row_left_out_takes_its_postage_with_it_and_no_tip(imports, draft, api
     entry = detail(api, commit(api, draft))
     assert entry["known"] == paid == f"{float(money['total']) - float(money['left_out']):.2f}"
     assert entry["original_total"] == f"{float(paid) - float(amount['amount']):.2f}" and float(entry["postage"]) >= 0 and entry["fees"] == "0.00"
+
+
+def test_a_changed_order_without_a_number_is_known_again(service, imports, api, monkeypatch):  # noqa: F811
+    monkeypatch.setattr(common, "persistence_manager", lambda: imports.store)
+    text = "\n".join(line for line in ORDER.splitlines() if "9200002" not in line)
+    draft = read(imports, text, record_purchase=True, collection="main.json", default_storage="New").draft
+    assert draft.order.reference is None
+    row(api, draft.id, 1, sent="changed", quantity=1, unit_amount="0.50")
+    ok(api("POST", f"/imports/{draft.id}/rows", {"printing": {"card_id": 1002, "variant_id": "v1002-2"}, "unit_amount": "0.25"}), 201)
+    order = commit(api, draft.id)
+    assert read(imports, text + "\n", record_purchase=True, collection="main.json").plan.duplicate_of == order

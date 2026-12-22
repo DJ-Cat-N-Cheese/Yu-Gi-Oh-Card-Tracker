@@ -21,7 +21,7 @@ from contextlib import contextmanager
 from dataclasses import asdict, dataclass
 from datetime import date as date_type
 from datetime import datetime, timezone
-from typing import Any, Callable, Dict, Iterator, List, Literal, Optional, Tuple
+from typing import Any, Callable, Dict, Iterator, List, Literal, Optional, Set, Tuple
 
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 
@@ -35,7 +35,7 @@ from src.services.changed_orders import is_to_come
 from src.services.exchange_rates import exchange_rates, is_close
 from src.services.import_drafts import prices_paid
 from src.services.import_drafts.commit import change_collection, included, ledger_change, saved_rows, summary
-from src.services.import_drafts.model import ORDERS, Draft, Kind, Mode, Options, OrderAmount, Ordered, Printing, Row, RowKind
+from src.services.import_drafts.model import ORDERS, Draft, Kind, Mode, Options, Order, OrderAmount, Ordered, Printing, Row, RowKind
 from src.services.import_drafts.plan import STATUSES, UNRESOLVED, Plan, RowPlan, State, card_input, make_plan, only_rates_differ, question_of
 from src.services.import_drafts.reader import UnreadableSource, printings, read_source, table_lines
 from src.services.importers.resolver import VariantResolver
@@ -230,6 +230,20 @@ class SourceTooLarge(ValueError):
         super().__init__(f"the file is larger than {MAX_BYTES // (1024 * 1024)} MB; split it or leave out what is not needed")
 
 
+def _bulk(draft: Draft) -> Tuple[int, int]:
+    """Copies and money of all articles that a document names, whatever came instead, to know an order without a number again."""
+    rows = [row for row in draft.rows if row.kind in ("card", "sealed", "accessory") and not row.added]
+    return sum(row.was.quantity if row.was else row.quantity for row in rows), sum(row.ordered_amount or 0 for row in rows)
+
+
+def _days(order: Order) -> Set[str]:
+    return {day[:10] for day in (order.date, order.moments.ordered, order.moments.paid) if day}
+
+
+def _head(signature: Any, draft: Draft) -> Tuple[Any, Draft, Tuple[int, int]]:
+    return signature, draft.model_copy(update={"rows": []}), _bulk(draft)
+
+
 class ImportDraftService:
     def __init__(self, directory: str = IMPORTS_DIR, *, ledger: LedgerService = ledger_service,
                  store: PersistenceManager = persistence, catalog: Any = ygo_service,
@@ -248,7 +262,7 @@ class ImportDraftService:
         self._plans: Dict[str, Tuple[Any, Plan]] = {}
         self._collection: Optional[Tuple[Any, Collection]] = None  # last one compared with, only read
         self._drafts: Dict[str, Tuple[Any, Draft]] = {}  # recently read, shared: never changed
-        self._heads: Dict[str, Tuple[Any, Draft]] = {}  # every draft without its rows
+        self._heads: Dict[str, Tuple[Any, Draft, Tuple[int, int]]] = {}  # every draft without its rows, and :func:`_bulk`
         self._tidied, self._depth = False, 0
 
     # ------------------------------------------------------------------ files
@@ -272,7 +286,7 @@ class ImportDraftService:
             logger.error("Import draft %s cannot be read: %s", draft_id, exc)
             raise UnreadableDraft(draft_id) from None
         self._keep(self._drafts, draft_id, (signature, draft))
-        self._heads[draft_id] = (signature, draft.model_copy(update={"rows": []}))
+        self._heads[draft_id] = _head(signature, draft)
         return draft
 
     @staticmethod
@@ -296,7 +310,7 @@ class ImportDraftService:
         self._write(self._folder(draft.id), "draft.json", draft.model_dump_json().encode("utf-8"))
         signature = _signature(os.path.join(self._folder(draft.id), "draft.json"))
         self._keep(self._drafts, draft.id, (signature, draft))
-        self._heads[draft.id] = (signature, draft.model_copy(update={"rows": []}))
+        self._heads[draft.id] = _head(signature, draft)
 
     @contextmanager
     def _writing(self) -> Iterator[None]:
@@ -384,14 +398,14 @@ class ImportDraftService:
                 signature = _signature(os.path.join(self.directory, name, "draft.json"))
                 head = self._heads.get(name)
                 if head is None or head[0] != signature:  # another request may have replaced ``_heads`` meanwhile
-                    head = signature, self._load(name).model_copy(update={"rows": []})
+                    head = _head(signature, self._load(name))
                 found[name] = head
             except (FileNotFoundError, NotFoundError):  # a folder without a draft: a create that failed
                 continue
             except UnreadableDraft:  # see ``unreadable``
                 continue
         self._heads = found
-        return sorted((head for _, head in found.values()), key=lambda d: d.created_at, reverse=True)
+        return sorted((head for _, head, _ in found.values()), key=lambda d: d.created_at, reverse=True)
 
     def unreadable(self) -> List[str]:
         """Drafts whose file is damaged. They can only be thrown away."""
@@ -426,8 +440,7 @@ class ImportDraftService:
             path = os.path.join(self.store.data_dir, name)
             signature = (path, *_signature(path)) if os.path.exists(path) else (path,)
         owned, unread = (), None
-        saved_before = draft.kind in ORDERS and any(
-            head.sha256 == draft.sha256 and head.id != draft.id and head.operation_id for head in self.list() if draft.sha256)
+        saved_before = self._saved_before(draft)
         if draft.options.mode == "prices_only" and draft.options.record_purchase:
             try:
                 owned = self._owned()
@@ -489,6 +502,27 @@ class ImportDraftService:
             writer.writerow([*line, *[""] * (len(draft.csv.headers) - len(line)), plan.row.line, plan.reason])
         return f"{name}-open.csv", out.getvalue()
 
+    def _saved_before(self, draft: Draft) -> bool:
+        """Another import saved this order: the same file, or the same order in another state or form. The ledger does not
+        always know it: the purchase was not recorded, or was deleted since."""
+        if draft.kind not in ORDERS or draft.state == "committed":
+            return False
+        for head in self.list():
+            if head.id == draft.id or not head.operation_id or head.dated:
+                continue
+            if draft.sha256 and head.sha256 == draft.sha256:
+                return True
+            one, other = draft.order, head.order
+            if head.kind not in ORDERS or not same_site(one.platform, other.platform):
+                continue
+            if one.reference and other.reference:
+                if one.reference == other.reference:
+                    return True
+            elif _days(one) & _days(other) and (not one.seller or not other.seller or same_seller(one.seller, other.seller)) \
+                    and self._heads[head.id][2] == _bulk(draft):
+                return True
+        return False
+
     def _duplicate(self, draft: Draft) -> Optional[str]:
         order = draft.order
         reference = order.reference
@@ -501,13 +535,14 @@ class ImportDraftService:
             if found or draft.kind not in ORDERS:
                 return found
         # Saved without its number, as the older reader did: the same day, seller, copies and prices.
-        days = {order.date, *(moment[:10] for moment in (order.moments.ordered, order.moments.paid) if moment)}
-        rows = [row for row in draft.rows if row.kind in ("card", "sealed", "accessory")]
-        # What had been ordered: that is what the document says again.
-        copies, amount = sum(0 if row.added else row.was.quantity if row.was else row.quantity for row in rows), sum(row.ordered_amount or 0 for row in rows)
+        # A line may have been left out then, so the document it came from counts as well.
+        days, bulk = _days(order), _bulk(draft)
+        self.list()  # reads what is not known yet
+        documents = {draft_id: known for draft_id, (_, _, known) in self._heads.items() if draft_id != draft.id}
         for tx in bought:
             if not (reference and tx.reference) and tx.date in days and (not tx.counterparty or not order.seller or same_seller(tx.counterparty, order.seller)) \
-                    and (sum(line.quantity for line in tx.lines), sum(line.amount or 0 for line in tx.lines)) == (copies, amount):
+                    and bulk in ((sum(line.quantity for line in tx.lines), sum(line.amount or 0 for line in tx.lines)),
+                                 *(documents.get(line.link.get("import", "")) for line in tx.lines)):
                 return tx.id
         return None
 

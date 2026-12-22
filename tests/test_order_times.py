@@ -5,7 +5,7 @@ import os
 import pytest
 
 from src.services import order_times
-from src.services.import_drafts.service import DraftChange, OptionsInput
+from src.services.import_drafts.service import DraftChange, OptionsInput, RowChange
 from src.services.ledger.service import ConflictError
 from src.services.order_times import Moments, days_in_transit, days_until_sent, news
 from tests.ledger_helpers import world  # noqa: F401
@@ -178,10 +178,34 @@ def test_the_same_order_a_second_time_needs_a_clear_yes(imports):  # noqa: F811
         view = read(imports, text, collection="main.json", arrived=True)
         assert view.plan.duplicate_of == first.result["transaction_id"] and "already recorded" in view.plan.block_reason
         alone = imports.change(view.draft.id, DraftChange(options=OptionsInput(record_purchase=False)))
-        assert alone.plan.block_reason == "This order was saved before. Its cards would be added a second time."
+        assert alone.plan.block_reason == "This order was saved before, so its cards may be there already."
         with pytest.raises(ConflictError):
             save(imports, alone)
     twice = imports.change(view.draft.id, DraftChange(options=OptionsInput(record_purchase=False, again=True)))
     assert twice.plan.block_reason is None
     save(imports, twice)
     assert sum(quantity for _, _, quantity, *_ in copies_in(imports)) == there + 6
+
+
+@pytest.mark.parametrize("record", [False, True])
+def test_an_order_saved_without_its_purchase_is_known_in_every_later_state(imports, record):  # noqa: F811
+    save(imports, read(imports, PAID, collection="main.json", arrived=True, record_purchase=False))
+    for text in (SENT, ARRIVED, ARRIVED.replace("Purchase #1900000001\n", "")):  # the next states, and without its number
+        view = read(imports, text, collection="main.json", arrived=True, record_purchase=record)
+        assert view.plan.block_reason == "This order was saved before, so its cards may be there already.", text[:30]
+    other = read(imports, ARRIVED.replace("1900000001", "1900000002"), collection="main.json", arrived=True, record_purchase=record)
+    assert other.plan.block_reason is None  # an equal order with another number
+
+
+def test_an_order_whose_purchase_was_deleted_is_still_known(imports):  # noqa: F811
+    first = save(imports, read(imports, SENT, collection="main.json", arrived=True))
+    imports.ledger.void(first.result["transaction_id"])
+    view = read(imports, ARRIVED, collection="main.json", arrived=True)
+    assert view.plan.duplicate_of is None and "saved before" in view.plan.block_reason
+
+
+def test_an_order_saved_without_its_number_and_a_line_is_known_by_its_document(imports):  # noqa: F811
+    bare = read(imports, SENT.replace("Purchase #1900000001\n", ""), collection="main.json", arrived=True)
+    row = next(plan.row for plan in bare.plan.rows if plan.row.kind == "card")
+    first = save(imports, imports.change_rows(bare.draft.id, RowChange(exclude=True), row_ids=[row.id]))
+    assert read(imports, ARRIVED, collection="main.json", arrived=True).plan.duplicate_of == first.result["transaction_id"]

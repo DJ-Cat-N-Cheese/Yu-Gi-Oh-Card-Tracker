@@ -1,5 +1,7 @@
 """A pasted Cardmarket order: comments of the seller and articles that are no cards."""
 
+import pytest
+
 from src.services.cardmarket_parser import CardmarketParser, parse_order_meta
 
 ORDER = """
@@ -77,3 +79,18 @@ def test_what_has_not_happened_has_no_moment():
     assert set(parse_order_meta(waiting).step_texts) == {"ordered", "paid", "sent"}
     assert set(parse_order_meta("Unbezahlt: 03.11.2026 14:02 Bezahlt: 04.11.2026 Versandt: 05.11.2026 Angekommen: 08.11.2026").step_texts) == {
         "ordered", "paid", "sent", "arrived"}
+
+
+@pytest.mark.parametrize("seller, buyer", [("Vendeur - ", "Acheteur - "), ("Vendedor: ", "Comprador: "), ("Venditore - ", "Acquirente - "), ("Seller\n", "Buyer\n")])
+def test_no_address_stays_in_other_wordings(seller, buyer):
+    text, had = CardmarketParser.without_addresses(PURCHASE.replace("Seller - ", seller).replace("Buyer - ", buyer))
+    assert had and parse_order_meta(text).seller == "Turmspringer-Karten"
+    assert not any(word in text for word in ("Beispiel", "Muster", "Germany", "sammler00", "00000 "))
+    assert len([line for line in CardmarketParser.parse_order(text) if line.kind != "text"]) == 4
+
+
+def test_no_address_stays_if_both_stand_side_by_side_or_are_long():
+    head, tail = PURCHASE.split("Seller - ")[0], PURCHASE[PURCHASE.index("Unpaid:"):]
+    text, _ = CardmarketParser.without_addresses(f"{head}Seller - Turmspringer-Karten Buyer - sammler00\n" + "Erika Beispiel Max Mustermann\n" * 14 + tail)
+    assert parse_order_meta(text).seller == "Turmspringer-Karten" and "sammler00" not in text and "Muster" not in text
+    assert parse_order_meta(text).step_texts["arrived"] == "09.11.2026 12:10"

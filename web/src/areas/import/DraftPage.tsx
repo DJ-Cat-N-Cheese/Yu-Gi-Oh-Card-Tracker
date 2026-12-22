@@ -185,12 +185,12 @@ function Earlier({ draft: { earlier, counts } }: { draft: Draft }) {
   );
 }
 
-/** Saved before without its purchase, or its purchase was deleted since. Its cards came a second time only if somebody says so. */
+/** Saved before without its purchase, or its purchase was deleted since. Its cards are added again only if somebody says so. */
 function Again({ draft }: { draft: Draft }) {
   const change = useDraftChange(draft.id);
   return (
     <>
-      <Note kind="warn" action={<Button small busy={change.busy} onClick={() => change.run({ draft: { options: { again: true } } })}>I got them twice</Button>}>{AGAIN} Its cards are not added a second time.</Note>
+      <Note kind="warn" action={<Button small busy={change.busy} onClick={() => change.run({ draft: { options: { again: true } } })}>Add them anyway</Button>}>{AGAIN}, so its cards may be in your collection already. They are not added again.</Note>
       <NotSavedNote change={change} />
     </>
   );
