@@ -152,6 +152,11 @@ body:has(.dialog):has(.connection > *) .msgs { top: calc(68px + env(safe-area-in
   .nav[aria-current="page"], .nav.on { forced-color-adjust: none; background: Highlight; color: HighlightText; }
   .connection { border: 1px solid ButtonText; }
 }
-.shell-note { padding: 16px var(--page-x) 0; }
+/* Below a page, and at the lower edge of the screen while its end is not in view. */
+.shell-notes { position: sticky; bottom: 0; z-index: calc(var(--z-sticky) - 1); max-height: 45dvh; overflow-y: auto; }
+.shell-note { padding: 12px max(var(--page-x), env(safe-area-inset-right)) 12px var(--page-x); background: var(--bg); }
+@media (max-width: 559px), (max-width: 699px) and (min-height: 500px) {
+  .shell-notes { bottom: calc(var(--tabbar) + env(safe-area-inset-bottom)); }
+}
 .no-sign-in { position: fixed; z-index: var(--z-toast); inset: auto var(--s3) calc(var(--s3) + env(safe-area-inset-bottom)); display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: var(--s3); padding: var(--s3); border-radius: var(--r); background: var(--bar); color: var(--ink); }
 .alone-mark { width: 64px; justify-self: start; }
