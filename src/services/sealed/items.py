@@ -7,6 +7,7 @@ here first: an item that is written a little differently would count as another 
 from __future__ import annotations
 
 import logging
+import re
 from typing import Any, Dict, Iterator, Optional
 
 from src.services.import_drafts.plan import normal
@@ -24,22 +25,49 @@ class UnknownItem(ValueError):
     pass
 
 
-def shown_label(item: ItemRef) -> str:
-    """Its name. A card that was recorded with its number alone gets the name the catalog has for it."""
-    label, card_id = item.label.strip(), item.key.partition("/")[0]
-    if item.kind != "card" or (label and label != item.key and label.split()[0] != card_id) or not (card_id.isascii() and card_id.isdigit()):
-        return label or item.key
+def only_number(label: str, item: ItemRef) -> bool:
+    """Whether a label names a card by its number alone, as entries did that were written without the catalog."""
+    card_id = item.key.partition("/")[0]
+    return item.kind == "card" and card_id.isascii() and card_id.isdigit() and (not label or label == item.key or label.split()[0] == card_id)
+
+
+def _name_of(card_id: str) -> Optional[str]:
     from src.services.ygo_api import ygo_service
 
     card = ygo_service.get_card(int(card_id))
-    return " ".join(part for part in (card.name, item.info.get("set_code")) if part) if card else label or item.key
+    return card.name if card else None
+
+
+def shown_label(item: ItemRef) -> str:
+    """Its name. A card that was recorded with its number alone gets the name the catalog has for it, if that is loaded."""
+    label = item.label.strip()
+    name = _name_of(item.key.partition("/")[0]) if only_number(label, item) else None
+    return " ".join(part for part in (name, item.info.get("set_code")) if part) if name else label or item.key
+
+
+def named(item: ItemRef) -> ItemRef:
+    """The item as it is shown, see :func:`shown_label`."""
+    label = shown_label(item)
+    return item if label == item.label else item.model_copy(update={"label": label})
+
+
+_NUMBER = re.compile(r"(?<=\dx )(\d{1,10})(?:/[\w-]+)?(?=\s|$)|(?<![\w/-])(\d{1,10})/[\w-]+")
+
+
+def named_text(summary: str) -> str:
+    """What a stored summary says, with names in place of card numbers: "Sold 1x 1002/v2-0" becomes "Sold 1x Azure Knight"."""
+    return _NUMBER.sub(lambda found: _name_of(found[1] or found[2]) or found[0], summary)
 
 
 def complete(data: TransactionInput, draft: Draft) -> TransactionInput:
     """The same entry with complete items. Raises :class:`UnknownItem` for one that does not exist."""
-    known = _Known(draft)
-    return data.model_copy(update={"lines": [
-        line if line.item is None else line.model_copy(update={"item": known.item(line.item)}) for line in data.lines]})
+    known, lines = _Known(draft), []
+    for line in data.lines:
+        if line.item is not None:
+            item = known.item(line.item)
+            line = line.model_copy(update={"item": item, "label": "" if only_number(line.label.strip(), item) else line.label})
+        lines.append(line)
+    return data.model_copy(update={"lines": lines})
 
 
 def complete_item(item: ItemRef, draft: Draft) -> ItemRef:
@@ -85,7 +113,7 @@ class _Known:
         card_id, _, variant_id = given.key.partition("/")
         earlier = self._in_ledger(given)
         if not variant_id and earlier is not None:  # an old order that does not say which printing it was
-            return given.model_copy(update={"label": earlier.label, "info": earlier.info})
+            return given.model_copy(update={"label": shown_label(earlier), "info": earlier.info})
         if not (card_id.isascii() and card_id.isdigit()) or not variant_id:
             raise UnknownItem(f"{given.key!r} is no card; the key is <card_id>/<variant_id>")
         condition, edition = given.facets.get("condition"), given.facets.get("edition")

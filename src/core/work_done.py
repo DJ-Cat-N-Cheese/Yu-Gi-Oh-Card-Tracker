@@ -1,4 +1,4 @@
-"""Whether anything was saved while a request was answered.
+"""Whether anything was saved while a request was answered, and whether the answer is that of an earlier one.
 
 A request that is refused normally changed nothing. Some do several steps, and
 a later one can fail after an earlier one was saved. The history sees every
@@ -16,6 +16,7 @@ from typing import Iterator, Optional
 @dataclass
 class Work:
     saved: bool = False
+    replayed: bool = False
 
 
 # Worker threads get a copy of the context, but the same ``Work``.
@@ -36,3 +37,10 @@ def note_saved() -> None:
     work = _work.get()
     if work:
         work.saved = True
+
+
+def note_replayed() -> None:
+    """A store with a record of its own found the request there and repeats its answer."""
+    work = _work.get()
+    if work:
+        work.replayed = True

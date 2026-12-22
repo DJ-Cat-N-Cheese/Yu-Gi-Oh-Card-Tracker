@@ -370,7 +370,7 @@ class ResultsService:
                 item.key == key or (kind == "card" and "/" not in key and item.key.startswith(f"{key}/")))
 
         facts = [f for f in state.facts() if mine(f.item)]
-        totals, lines = group(facts, "item", transactions=state.transactions)
+        totals, lines = group(facts, "item", transactions=state.transactions, name_of=shown_label)
         sold: Dict[str, int] = {}
         left, before = [], {}
         for move in state.book.movements:

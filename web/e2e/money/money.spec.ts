@@ -90,6 +90,78 @@ test("an expense in another currency keeps it, and says that its rate is missing
   await expect(list(page)).not.toContainText("no exchange rate");
 });
 
+test("the exchange rate fills itself, follows the day until somebody types, and names one the wrong way round", async ({ page }) => {
+  const shop = ownName("Club");
+  const RATES: Record<string, string> = { "2026-11-02": "1.0412", "2026-11-03": "1.0823" };
+  await page.route("**/api/v1/exchange-rates/USD?*", (route) => {
+    const date = new URL(route.request().url()).searchParams.get("date")!;
+    const per_eur = RATES[date];
+    return route.fulfill({ json: { currency: "USD", date, rate: per_eur ? { day: date, per_eur, eur: (1 / Number(per_eur)).toFixed(12), source: "ecb" } : null } });
+  });
+  await open(page, shop);
+  await button(page, "Add entry").click();
+  const window = dialog(page, "Add entry");
+  await kind(window, "Expense");
+  await window.getByLabel("What for").fill("Membership");
+  await window.getByLabel("Paid").fill("35");
+  await window.getByLabel("Seller").fill(shop);
+  await window.getByLabel("Date", { exact: true }).fill("2.11.2026");
+  await window.getByText("More", { exact: true }).click();
+  await window.getByLabel("Currency").selectOption("USD");
+  const rate = window.getByLabel("USD for 1 €");
+  await expect(rate).toHaveValue("1.0412");
+  await expect(window).toContainText("European Central Bank, 2 November 2026");
+  await expect(window).toContainText("$35.00 becomes €33.62");
+  await window.getByLabel("Date", { exact: true }).fill("3.11.2026");
+  await expect(rate).toHaveValue("1.0823");
+  await rate.fill("0,92");
+  await expect(window).toContainText("Is this the wrong way round? $35.00 becomes €38.04, the other way round €32.20.");
+  await expect.poll(() => isFree(window.getByRole("button", { name: "Use 1.0823" }))).toBe(true);
+  await expectNoSidewaysScroll(page);
+  await expectAccessible(page, "[role=dialog]");
+  await window.getByLabel("Date", { exact: true }).fill("2.11.2026"); // what was typed stays
+  await expect(rate).toHaveValue("0,92");
+  await window.getByRole("button", { name: "Use 1.0412" }).click();
+  await expect(rate).toHaveValue("1.0412");
+  await rate.fill("");
+  await rate.blur();
+  await expect(rate).toHaveValue("1.0412");
+  await rate.fill("0,92"); // on purpose
+  await button(window, "Save expense").click();
+  await expect(list(page)).toContainText("−$35.00");
+  const { entries } = await entriesOf(page, shop);
+  expect(await entryOf(page, entries[0]!.id)).toMatchObject({ fx_rate: "1.0869565217", total_eur: "38.04" });
+});
+
+test("a saved entry has the rate of its day, which goes with the day; one that was typed stays", async ({ page }) => {
+  const shop = ownName("Club");
+  await send(page, "PUT", "/exchange-rates/SEK/2026-11-10", { per_eur: "11.25" });
+  await send(page, "PUT", "/exchange-rates/SEK/2026-11-11", { per_eur: "12.5" });
+  const id = await record(page, { type: "expense", counterparty: shop, currency: "SEK", date: "2026-11-10", lines: [{ label: "Entry fee", quantity: 1, amount: "100.00" }] });
+  expect(await entryOf(page, id)).toMatchObject({ fx_source: "hand", total_eur: "8.89" });
+  await page.goto(`/money/purchases/${id}`);
+  await expect(page.getByRole("main")).toContainText("1 € = 11.25 SEK, Entered by you");
+  const window = dialog(page, "Edit expense");
+  const rate = window.getByLabel("SEK for 1 €");
+  await button(page, "Edit").click();
+  await expect(rate).toHaveValue("11.25");
+  await window.getByLabel("Date", { exact: true }).fill("11.11.2026");
+  await expect(rate).toHaveValue("12.5");
+  await button(window, "Save").click();
+  await expect(page.getByRole("main")).toContainText("€8.00");
+  await button(page, "Edit").click();
+  await rate.fill("12");
+  await button(window, "Save").click();
+  await expect(page.getByRole("main")).toContainText("€8.33");
+  await button(page, "Edit").click();
+  await window.getByLabel("Date", { exact: true }).fill("10.11.2026");
+  await expect(rate).toHaveValue("12");
+  await rate.fill(""); // back to that of the day
+  await button(window, "Save").click();
+  await expect(page.getByRole("main")).toContainText("€8.89");
+  expect(await entryOf(page, id)).toMatchObject({ fx_source: "hand", fx_day: "2026-11-10" });
+});
+
 test("a sale names its copy, takes it out of the collection, and Undo brings both back", async ({ page }) => {
   const seller = ownName("Seller");
   const file = await withCopies(page, 2);
@@ -242,6 +314,81 @@ test("of two changes to the same order, mine is saved only after both were shown
   await expect(window).toBeHidden();
   expect(await entryOf(page, id)).toMatchObject({ total: "14.40", note: "Mine" });
 });
+
+/** Whether a press in its middle reaches the button, and not the bar at the end of the window. */
+const isFree = (place: Locator) => place.evaluate((one) => {
+  const { x, y, width, height } = one.getBoundingClientRect();
+  return [0.15, 0.5, 0.85].every((part) => one.contains(document.elementFromPoint(x + width / 2, y + height * part)));
+});
+
+test("the choice after a change from another device is free of the bar and has the focus, each time", async ({ page }) => {
+  const shop = ownName("Shop");
+  const id = await record(page, { type: "buy", counterparty: shop, reference: ownName("no"), lines: [line(3, 2, "14.40"), line(4, 1, "28.50")] });
+  await page.goto(`/money/purchases/${id}`);
+  await button(page, "Edit").click();
+  const window = dialog(page, "Edit order");
+  await window.getByLabel("Seller").fill("My name for it");
+  await window.getByLabel("Ordered").fill("30.10.2026");
+  await window.getByLabel("Postage", { exact: true }).fill("1,20");
+  await window.getByLabel("Fees", { exact: true }).fill("0,30");
+  await window.getByLabel("Notes").fill("Mine");
+  const seen = await entryOf(page, id);
+  const elsewhere = (note: string) => send(page, "PUT", `/money/entries/${id}`, { type: "buy", date: "2026-11-02", counterparty: `${shop} again`, platform: "eBay", note, lines: seen.line_list.map((one) => ({ id: one.id, item: one.item, quantity: one.quantity, amount: "5.00" })), extras: [] });
+  await elsewhere("Theirs");
+  const both = window.getByRole("alert").filter({ hasText: "changed on another device" });
+  for (const again of [false, true]) {
+    if (again) await window.evaluate((one) => { (one.closest(".dialog") ?? one).scrollTop = 0; });
+    await button(window, "Save").click();
+    await expect(both).toBeFocused();
+    expect(await both.getByRole("listitem").count()).toBeGreaterThanOrEqual(5);
+    for (const name of ["Use the other one", "Save mine"]) await expect.poll(() => isFree(both.getByRole("button", { name }))).toBe(true);
+  }
+  await both.getByRole("button", { name: "Save mine" }).click();
+  await expect(message(page).getByText("Changes saved")).toBeVisible();
+  expect(await entryOf(page, id)).toMatchObject({ note: "Mine", counterparty: "My name for it" });
+});
+
+test("why a form was not saved is in sight above the bar", async ({ page }) => {
+  await page.route("**/api/v1/ledger/transactions?*", (route) => route.fulfill({ status: 422, headers: { "Idempotency-Replayed": "false" }, json: { detail: "The file says no", code: "invalid" } }));
+  await open(page, ownName("Nobody"));
+  await button(page, "Add entry").click();
+  const window = dialog(page, "Add entry");
+  await kind(window, "Expense");
+  await window.getByLabel("What for").fill("Sleeves");
+  await window.getByLabel("Paid", { exact: true }).fill("5");
+  await window.getByText("More", { exact: true }).click();
+  await button(window, "Save expense").click();
+  await expect.poll(() => isFree(window.getByRole("button", { name: "Try again" }))).toBe(true);
+});
+
+for (const place of ["list", "page"] as const) {
+  test(`an entry that was deleted elsewhere is said to be gone, on its ${place}`, async ({ page }) => {
+    const shop = ownName("Shop");
+    const id = await record(page, { type: "buy", counterparty: shop, lines: [line(3, 1, "4.00", { expected: 1 })] });
+    if (place === "page") await openSignedIn(page, `/money/purchases/${id}`);
+    else {
+      await open(page, shop);
+      await row(page, shop).click();
+    }
+    await button(page.getByRole("main"), "Edit").click();
+    const window = dialog(page, "Edit order");
+    await window.getByLabel("Seller").fill("Mine");
+    await send(page, "DELETE", `/purchases/${id}?remove_cards=false&release_sales=true`);
+    await button(window, "Save").click();
+    const note = window.getByRole("alert").filter({ hasText: "This entry was deleted in the meantime. Nothing was changed." });
+    await expect(note).toBeVisible();
+    await expect(window.getByRole("button", { name: "Try again" })).toHaveCount(0);
+    await expect(window.getByLabel("Seller")).toHaveValue("Mine");
+    await note.getByRole("button", { name: "Close" }).click();
+    await expect(window).toHaveCount(0);
+    if (place === "page") {
+      await expect(page.getByRole("main")).toContainText("This entry was deleted in the meantime.");
+      await button(page.getByRole("main"), "OK").click();
+    }
+    await expect(page).toHaveURL(/\/money\/purchases(\?|$)/);
+    await expect(page.getByText("This entry was deleted in the meantime.")).toHaveCount(0);
+  });
+}
 
 test("the form says at its top that no cards are added, and what is missing at the field", async ({ page }) => {
   await open(page, ownName("Nobody"));

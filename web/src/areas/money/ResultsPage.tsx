@@ -25,7 +25,7 @@ import { OldOrdersNote } from "./OldOrders";
 import { OpeningAmount } from "./OpeningAmount";
 import { Dates } from "./PurchasesPage";
 import { ValueChart } from "./ValueChart";
-import { ALL_TIME, amount, besides, centsOf, copies, dayWords, type Figure, figuresOf, isZero, lineWords, lookOf, number, periodWords, putInByMonth, type Scope, signed, some, sum, textOf, timeIn, valueByDay, yearPeriod } from "./words";
+import { ALL_TIME, amount, besides, centsOf, copies, dayWords, type Figure, figuresOf, isZero, lineWords, lookOf, number, partWords, periodWords, putInByMonth, type Scope, signed, some, sum, textOf, timeIn, valueByDay, yearPeriod } from "./words";
 
 const negative = (value: string | null): string | null => (value === null ? null : textOf(-centsOf(value)!));
 
@@ -291,7 +291,7 @@ function Lines({ filter, areas, scope }: { filter: ResultFilter; areas: Results;
 /** What the total needs besides its columns, so that everybody can add it up. */
 function Adds({ totals }: { totals: ResultLine }) {
   const parts = figuresOf(totals, "all")[2].value === null ? [] : besides(totals);
-  return parts.length > 0 && <p className="small">Result: now or sold, less paid. Also in it: {parts.map((part) => `${signed(textOf(part.cents))} ${part.words}`).join(", ")}.</p>;
+  return parts.length > 0 && <p className="small">Result: now or sold, less paid. Also in it: {parts.map(partWords).join(", ")}.</p>;
 }
 
 const OPENINGS = 5;

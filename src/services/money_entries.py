@@ -24,11 +24,11 @@ from src.services.ledger.money import BASE_CURRENCY, convert, parse_amount, pars
 from src.services.ledger.results import extra_shares
 from src.services.ledger.service import Amount, Complete, ConflictError, Draft, LedgerService, NotFoundError, Outcome, TransactionInput, _describe
 from src.services.purchase_models import PurchaseItem, PurchaseOrder
-from src.services.purchase_orders import KIND, OrderRecord, Orders, card_ref, stated, to_minor, tx_total, write
+from src.services.purchase_orders import KIND, PLATFORMS, OrderRecord, Orders, card_ref, stated, to_float, to_minor, tx_total, write
 from src.services.purchases_service import PurchasesService
 from src.services.sales import _stacks
 from src.services.scan_into_opening import taken_out
-from src.services.sealed.items import shown_label
+from src.services.sealed.items import named, only_number, shown_label
 
 EntryType = Literal["buy", "sell", "expense", "adjust"]
 # ``no_date``: only a note, it lacks the date or the items. ``undone``: its import was undone. ``not_moved``: still in the
@@ -296,7 +296,7 @@ class MoneyEntries:
                     if any(s.lot.partition(":")[0] == tx.id for s in line.sources)]
             if mine and other.id != tx.id:
                 line = mine[0][0]
-                found[other.id] = Use(other.id, other.type, other.date, line.item.label if line.item else line.label,
+                found[other.id] = Use(other.id, other.type, other.date, shown_label(line.item) if line.item else line.label,
                                       sum(copies for _, copies in mine), line.reason)
         return sorted(found.values(), key=lambda use: (use.date, use.id))
 
@@ -334,6 +334,8 @@ class MoneyEntries:
             now = orders.parts(order_id)[1] if order_id else orders.transactions.get(entry_id)
             if revision is not None and (now.revision if now else mark_of(orders.shown[order_id]) if order_id else revision) != revision:
                 raise EntryChanged("This entry was changed elsewhere. Look at it again.")
+            if not data.lines and (order_id is None or now or orders.shown[order_id].items):
+                raise ValueError("Enter at least one item")
             if order_id is None:  # a sale, an expense, a loss
                 entry = self.ledger.correct(draft, entry_id, data, allow_duplicate=allow_duplicate, complete=complete)
                 return {"id": entry_id}
@@ -344,6 +346,9 @@ class MoneyEntries:
             if order.status == "undone":
                 raise ConflictError("the import of this order was undone; import it again, or delete it")
             before = stated(record, tx) if tx else order.total
+            if not data.lines:
+                self._note(draft, order, record, data, received_on, stated_total, keep_total, allow_duplicate, orders)
+                return {"id": order.id}
             sent, old_sum = data, _purchase(order, record, tx, Book(), {}).known
             if tx is None:
                 record, tx, sent = self._into_ledger(draft, order, record, data)
@@ -382,6 +387,32 @@ class MoneyEntries:
             if line.id is not None and line.id not in ids:
                 raise NotFoundError(f"line {line.id} not found")
         return record, tx, data.model_copy(update={"lines": [line.model_copy(update={"id": ids.get(line.id)}) for line in data.lines]})
+
+    def _note(self, draft: Draft, order: PurchaseOrder, record: Optional[OrderRecord], data: TransactionInput, received_on: Optional[str],
+              stated_total: Optional[Amount], keep_total: bool, allow_duplicate: bool, orders: Orders) -> None:
+        """An old order that never had items stays a note. It counts nowhere, and it has no place for everything a purchase has."""
+        sums: Counter = Counter()
+        for extra in data.extras:
+            sums[extra.kind] += parse_amount(extra.amount, data.currency)
+        if sums["discount"] or sums["other"] or min(sums.values(), default=0) < 0:
+            raise ValueError("An order without items keeps only its postage, fees and total. Add an item, or put the rest into the total")
+        if data.reference and data.reference != order.external_order_id and not allow_duplicate:
+            for other in orders.shown.values():
+                if other.id != order.id and other.status == "active" and other.external_order_id == data.reference and _same(other.platform) == _same(data.platform):
+                    raise ConflictError(f"{data.reference} is already recorded", other.id)
+        platform = next((name for name in PLATFORMS if _same(name) == _same(data.platform)), None)
+        if platform is None:
+            platform = order.platform if not data.platform or data.platform == order.platform else "other"
+            if platform != data.platform and data.platform:
+                draft.warnings.append(f"The platform {data.platform} is kept only once the order has an item")
+        before = _purchase(order, record, None, Book(), {}).known
+        total = order.total if keep_total else None if stated_total is None else float(stated_total)
+        if keep_total and total is not None and to_minor(total, order.currency) == before:
+            total = None  # one that was only the sum goes with the sum
+        write(draft, self.purchases.products, PurchaseOrder(**{
+            **order.model_dump(), "platform": platform, "external_order_id": data.reference, "seller": data.counterparty.strip() or None,
+            "order_date": data.date, "received_date": received_on, "currency": data.currency, "notes": data.note, "total": total,
+            "shipping": to_float(sums["shipping"], data.currency), "fees": to_float(sums["fee"], data.currency), "updated_at": draft.now}), record, None)
 
     @staticmethod
     def _order_id(orders: Orders, entry_id: str) -> Optional[str]:
@@ -490,7 +521,10 @@ def _extras(entry: Entry, tx: Transaction) -> None:
 
 
 def _line(line: Line) -> EntryLine:
-    return EntryLine(line.id, line.item, line.label or (shown_label(line.item) if line.item else ""), line.quantity, line.amount, line.reason, link=dict(line.link),
+    item, label = line.item and named(line.item), line.label
+    if item is not None and (not label or only_number(label.strip(), item)):
+        label = item.label or item.key
+    return EntryLine(line.id, item, label, line.quantity, line.amount, line.reason, link=dict(line.link),
                      unknown_quantity=line.unknown_quantity)
 
 
@@ -531,7 +565,7 @@ def _purchase(order: PurchaseOrder, record: Optional[OrderRecord], tx: Optional[
 
 
 def _note_line(place: int, item: PurchaseItem, currency: str) -> EntryLine:
-    ref = card_ref(item) if item.kind == "card" else None
+    ref = named(card_ref(item)) if item.kind == "card" else None
     return EntryLine(note_id(place), ref, ref.label if ref else item.product_name or "", item.quantity,
                      to_minor(item.unit_price, currency, item.quantity) if item.unit_price else None,
                      collection=item.collection, added=item.added_to_collection)

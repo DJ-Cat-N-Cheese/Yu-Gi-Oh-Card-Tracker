@@ -393,6 +393,22 @@ test("a day that can be read in two ways is entered; the same file again is told
   await expect(page.getByRole("alert").filter({ hasText: "save it as CSV" })).toBeVisible();
 });
 
+test("the focus goes to the heading too when the saved import is shown before the answer arrives", async ({ page }) => {
+  const id = await makeImport(page, await ownFile(page, "Late answer"), `Name;Set code;Rarity;Quantity;Comment\nCrimson Dragon 3;DS13-EN003;Ultra Rare;1;${reference()}\n`);
+  await page.goto(`/import/${id}`);
+  let answer!: () => void;
+  const held = new Promise<void>((resolve) => (answer = resolve));
+  await page.route(`**/api/v1/imports/${id}/commit`, async (route) => {
+    const response = await route.fetch();
+    await held;
+    await route.fulfill({ response });
+  });
+  await saveButton(page, "Import 1 copy").click();
+  await expect(saveButton(page, "Import 1 copy")).toBeHidden(); // told by the live updates
+  answer();
+  await expect(page.getByRole("heading", { level: 1 })).toBeFocused();
+});
+
 test("open rows are saved as a file, and a new collection is made for an import", async ({ page }) => {
   const id = await makeImport(page, await ownFile(page, "Open rows"), TABLE);
   await page.goto(`/import/${id}`);

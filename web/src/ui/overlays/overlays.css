@@ -7,6 +7,7 @@
   position: fixed; z-index: var(--z-dialog); left: 50%; top: 50%; transform: translate(-50%, -50%);
   display: grid; grid-template-columns: minmax(0, 1fr); align-content: start; gap: var(--s4);
   width: min(560px, calc(100vw - 32px)); max-height: min(86dvh, 900px); overflow: auto; overscroll-behavior: contain; padding: var(--s6);
+  scroll-padding: var(--s6) 0 88px; /* what is brought into sight stays clear of .actions */
   border: 1px solid var(--line2); border-radius: 18px; background: var(--up); color: var(--soft); box-shadow: var(--shadow-pop);
   outline: none; transition: opacity var(--d-pop) var(--e-out), transform var(--d-pop) var(--e-out);
 }
@@ -26,7 +27,7 @@
 /* On a phone: a sheet from below that can be dragged away. */
 .sheet-place { position: fixed; inset: 0; z-index: var(--z-dialog); display: flex; align-items: flex-end; }
 .sheet {
-  position: relative; left: 0; top: 0; width: 100%; max-height: calc(100dvh - 40px); padding: 0 16px calc(20px + env(safe-area-inset-bottom));
+  position: relative; left: 0; top: 0; width: 100%; max-height: calc(100dvh - 40px); padding: 0 16px calc(20px + env(safe-area-inset-bottom)); scroll-padding: 32px 0 calc(88px + env(safe-area-inset-bottom));
   border-width: 1px 0 0; border-radius: 22px 22px 0 0; touch-action: auto;
   transform: translateY(var(--drawer-swipe-movement-y, 0px)); transition: transform var(--d-sheet) var(--e-out);
 }

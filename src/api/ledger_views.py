@@ -17,6 +17,7 @@ from src.services.ledger.repair import RepairLine
 from src.services.ledger.results import COPIES, UNKNOWN, ResultLine
 from src.services.results_service import Acquired, ItemResults, Left, OpeningAmount, Overlap
 from src.services.sealed.events import OpeningEvent
+from src.services.sealed.items import named, only_number
 from src.services.sealed.matching import Suggestion
 from src.services.sealed.openings import AssignResult, OpeningView
 from src.services.sealed.products import FixedCard, SealedProduct, Stock
@@ -78,7 +79,7 @@ class LotOut(BaseModel):
     @classmethod
     def of(cls, lot: Lot) -> "LotOut":
         status = "unknown" if lot.cost is None else "provisional" if lot.provisional else "known"
-        return cls(id=lot.id, item=lot.item, date=lot.date, origin=lot.origin, transaction_id=lot.transaction_id,
+        return cls(id=lot.id, item=named(lot.item), date=lot.date, origin=lot.origin, transaction_id=lot.transaction_id,
                    quantity=lot.quantity, remaining=lot.remaining, cost=eur(lot.cost),
                    remaining_cost=eur(lot.remaining_cost), cost_status=status, estimated=lot.estimated,
                    expected=lot.expected,
@@ -142,9 +143,9 @@ class TransactionOut(BaseModel):
         for line in tx.lines:
             lot_id = f"{tx.id}:{line.id}"
             lines.append(LineOut(
-                id=line.id, item=line.item, quantity=line.quantity, amount=money(line.amount),
+                id=line.id, item=line.item and named(line.item), quantity=line.quantity, amount=money(line.amount),
                 lot_id=lot_id if lot_id in lots else None, unknown_quantity=line.unknown_quantity, reason=line.reason,
-                sources=[SourceOut(lot=s.lot, quantity=s.quantity) for s in line.sources], label=line.label,
+                sources=[SourceOut(lot=s.lot, quantity=s.quantity) for s in line.sources], label="" if line.item and only_number(line.label.strip(), line.item) else line.label,
                 link=line.link, expected=line.expected))
         return cls(id=tx.id, revision=tx.revision, type=tx.type, date=tx.date, currency=tx.currency,
                    fx_rate=tx.fx_rate, fx_source=tx.fx_source, fx_day=tx.fx_day, lines=lines,
@@ -728,7 +729,7 @@ class ResultLineOut(BaseModel):
     @classmethod
     def of(cls, line: ResultLine) -> "ResultLineOut":
         info = line.item.info if line.item else {}
-        return cls(key=line.key, label=line.label, item=line.item, image_id=info.get("image_id"), result=eur(line.result),
+        return cls(key=line.key, label=line.label, item=line.item and named(line.item), image_id=info.get("image_id"), result=eur(line.result),
                    provisional=line.provisional, estimated=line.estimated,
                    unknown=UnknownOut(**{name: line.unknown.get(name, 0) for name in UNKNOWN}),
                    **{name: eur(value) for name, value in line.money.items()},
@@ -800,7 +801,7 @@ class AcquiredOut(BaseModel):
     @classmethod
     def of(cls, one: Acquired) -> "AcquiredOut":
         lot, tx, plain = one.lot, one.transaction, LotOut.of(one.lot)
-        return cls(lot_id=lot.id, item=lot.item, date=lot.date, origin=lot.origin, transaction_id=tx.id, platform=tx.platform,
+        return cls(lot_id=lot.id, item=named(lot.item), date=lot.date, origin=lot.origin, transaction_id=tx.id, platform=tx.platform,
                    reference=tx.reference, counterparty=tx.counterparty, quantity=lot.quantity, sold=one.sold, held=lot.on_hand,
                    on_the_way=lot.expected, cost=plain.cost, cost_each=average(lot.cost, lot.quantity),
                    shipping_fees=eur(one.extras and one.extras.fees), discount=eur(one.extras and one.extras.discounts), cost_status=plain.cost_status, estimated=lot.estimated,
@@ -829,7 +830,7 @@ class LeftCopiesOut(BaseModel):
     @classmethod
     def of(cls, one: Left) -> "LeftCopiesOut":
         tx = one.transaction
-        return cls(transaction_id=tx.id, line_id=one.line_id, lot_id=one.lot.id if one.lot else None, item=one.item, date=tx.date,
+        return cls(transaction_id=tx.id, line_id=one.line_id, lot_id=one.lot.id if one.lot else None, item=named(one.item), date=tx.date,
                    type=tx.type, reason=one.reason, counterparty=tx.counterparty, quantity=one.quantity, money_in=eur(one.money_in),
                    fees=eur(one.extras.fees), discount=eur(one.extras.discounts), cost=eur(one.cost), result=eur(one.result), provisional=one.provisional)
 
@@ -909,7 +910,7 @@ class OpeningAmountOut(CountedCollections):
         return cls(amount=eur(sum(row.amount for row in plan.rows)), copies=sum(row.quantity for row in plan.rows), token=plan.token,
                    collections=plan.collections, overlaps=[OverlapOut.of(one) for one in plan.overlaps], notes=plan.notes,
                    assumed_value=eur(plan.assumed), left_out=[LeftOutOut(**vars(one)) for one in plan.left_out],
-                   rows=[ShareOut(item=r.item, quantity=r.quantity, value_each=eur(r.each), amount=eur(r.amount),
+                   rows=[ShareOut(item=named(r.item), quantity=r.quantity, value_each=eur(r.each), amount=eur(r.amount),
                                   lot_id=r.lot.id if r.lot else None) for r in plan.rows])
 
 

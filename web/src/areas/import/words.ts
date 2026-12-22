@@ -10,6 +10,7 @@ type Saves = Schemas["SavesOut"];
 
 export const number = (value: number): string => value.toLocaleString("en-US");
 export const some = (count: number, one: string, many = `${one}s`): string => `${number(count)} ${count === 1 ? one : many}`;
+export const viewRows = (count: number): string => (count === 1 ? "View the row" : `View all ${number(count)} rows`);
 export const copies = (count: number): string => some(count, "copy", "copies");
 
 export const KINDS: Record<string, string> = {

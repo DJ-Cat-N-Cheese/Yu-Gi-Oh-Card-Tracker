@@ -44,6 +44,7 @@ from src.core.file_locks import lock_for
 from src.core.models import Collection, StorageDefinition
 from src.core.persistence import PersistenceManager, persistence
 from src.core.process_lock import LockTimeout, process_lock
+from src.core.work_done import note_replayed
 from src.services import scan_journal
 from src.services.ledger.journal import JournalFault
 from src.services.ledger.service import COMBINED, ConflictError, LedgerService, NotFoundError, Outcome, fingerprint, ledger_service
@@ -300,6 +301,7 @@ class Operations:
             raise ConflictError(f"request id {request_id!r} was already used for something else", earlier["id"])
         if earlier["id"] in self._undone:  # a repeat must not bring back what somebody took back
             raise ConflictError("this was saved, and undone since then; do it anew if you want it again", earlier["id"])
+        note_replayed()
         return Done(dict(earlier["result"]), earlier["id"], replayed=True)
 
     def _sent(self, request_id: Optional[str], of_card: bool = False) -> Optional[Record]:

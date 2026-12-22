@@ -1,6 +1,13 @@
-import { CURRENCIES } from "../data/currency";
-import { Select, TextField } from "./Field";
-import type { InputProps } from "./FieldFrame";
+import "./CurrencyField.css";
+
+import { useRef } from "react";
+
+import { CURRENCIES, type KnownRate, readRate } from "../data/currency";
+import { Button } from "./Button";
+import { Select } from "./Field";
+import { Field, type InputProps } from "./FieldFrame";
+import { Icon } from "./Icon";
+import { useInSight } from "./useInSight";
 
 interface CurrencySelectProps {
   label?: string;
@@ -20,7 +27,26 @@ export function CurrencySelect({ label = "Currency", value, onChange, busy = fal
   );
 }
 
-/** What one euro was worth in another currency; start it with `rateText`. Check the text with `checkRate` and send `rateOf(text)`, both in `data/currency.ts`. */
-export function RateField({ currency, ...props }: { currency: string } & Omit<InputProps, "label">) {
-  return <TextField label={`${currency} for 1 €`} inputMode="decimal" autoComplete="off" {...props} />;
+/**
+ * What one euro was worth in another currency, with what that makes of the `amount` (main unit). Check the text with
+ * `checkRate` and send `rateOf(text)`, both in `data/currency.ts`, or let `useRate` do both. `known`: the rate of that day, to compare with; one
+ * that looks wrong is named at once and can be saved all the same.
+ */
+export function RateField({ currency, amount, known, onUse, error, hint, ...input }: {
+  currency: string; amount: number | null; known?: KnownRate | null | undefined; onUse?: (() => void) | undefined; value: string;
+} & Omit<InputProps, "label" | "value">) {
+  const reading = readRate(input.value, currency, amount, known);
+  const place = useRef<HTMLDivElement>(null);
+  useInSight(place, reading?.doubt, { only: ".dialog" }); // not under the bar of the window while somebody types
+  return (
+    <div className="rate" ref={place}>
+      <Field
+        label={`${currency} for 1 €`} hint={hint} error={error}
+        answer={reading && (reading.doubt ? <span className="rate-doubt"><Icon name="warning" /><span>{reading.doubt}</span></span> : reading.result)}
+      >
+        {(control) => <input type="text" inputMode="decimal" autoComplete="off" {...input} {...control} />}
+      </Field>
+      {reading?.doubt && !error && known && onUse && <Button small onClick={onUse}>Use {known.per_eur}</Button>}
+    </div>
+  );
 }

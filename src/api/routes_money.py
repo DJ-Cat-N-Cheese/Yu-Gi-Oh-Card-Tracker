@@ -13,9 +13,8 @@ from urllib.parse import quote
 from fastapi import Query, Response
 
 from src.api.common import load_collection
-from src.api.ledger_common import IdempotencyKey, _error, call, change_fields, ledger_router
+from src.api.ledger_common import NAMES, IdempotencyKey, _error, call, change_fields, ledger_router
 from src.api.models_money import ArrivedInput, EntriesOut, EntryChange, EntryDetail, EntryInput, SaleOptionsOut
-from src.api.routes_ledger import _load_cards
 from src.core.persistence import CollectionFile
 from src.services import purchases_service as purchases
 from src.services import sales
@@ -26,6 +25,7 @@ from src.services.results_service import find_item
 from src.services.sealed.items import complete
 
 router = ledger_router("money")
+router.dependencies.extend(NAMES)
 
 
 def _service() -> MoneyEntries:
@@ -77,8 +77,8 @@ async def correct_entry(entry_id: str, data: EntryInput, revision: Optional[int]
                         key: Optional[str] = IdempotencyKey) -> EntryChange:
     """Replace an entry, as one operation with one undo. Send each kept line with its ``id``. An order that was only a note
     then counts. 409 if it was changed since ``revision``, if the order number is already recorded, or if copies would not add up."""
-    entry = TransactionInput(**{name: getattr(data, name) for name in TransactionInput.model_fields})
-    await _load_cards(entry)
+    fields = {name: getattr(data, name) for name in TransactionInput.model_fields}
+    entry = TransactionInput(**fields) if data.lines else TransactionInput.model_construct(**fields)  # whether it may be empty, the order decides
     outcome = await call(_update, entry_id, entry, received_on=data.received_on and data.received_on.isoformat(),
                          stated_total=data.stated_total, keep_total="stated_total" not in data.model_fields_set, revision=revision,
                          allow_duplicate=allow_duplicate, request_id=key, complete=complete)

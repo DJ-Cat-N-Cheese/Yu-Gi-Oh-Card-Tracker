@@ -1,5 +1,5 @@
 import { useQuery } from "@tanstack/react-query";
-import { type Ref, useImperativeHandle, useState } from "react";
+import { type Ref, useEffect, useImperativeHandle, useState } from "react";
 
 import { signOf } from "../../data/currency";
 import type { Library } from "../../data/library";
@@ -35,6 +35,8 @@ export interface EditorProps {
   /** Of the whole entry, for what a sale would earn. */
   about: Pick<SaleQuestion, "currency" | "fx_rate" | "costs" | "without"> & { date: string | null };
   collection: string | null;
+  /** The amount as it is typed. */
+  onCents: (cents: number | null) => void;
   ref: Ref<EditorHandle>;
 }
 
@@ -49,7 +51,7 @@ const printingOf = ({ item, image }: FormLine): CardPrinting | null => {
   return { card_id: Number(card), variant_id: variant ?? null, name, set_code: code, rarity, image_id: image };
 };
 
-export function LineEditor({ line, type, library, about, collection, ref }: EditorProps) {
+export function LineEditor({ line, type, library, about, collection, onCents, ref }: EditorProps) {
   const isSale = type === "sell";
   const isNew = line.id === null;
   const [kind, setKind] = useState<Kind>(line.item?.kind === "sealed" || line.item?.kind === "accessory" ? line.item.kind : line.item || (isNew && type !== "expense") ? "card" : "accessory");
@@ -69,6 +71,7 @@ export function LineEditor({ line, type, library, about, collection, ref }: Edit
   const count = useField(`${line.quantity}`, (text) => (/^[1-9]\d{0,5}$/.test(text.trim()) ? undefined : "Enter how many"));
   const paid = useAmount({ currency: signOf(about.currency), strict: true, optional: !isSale, start: line.cents ?? undefined });
   const quantity = Number(count.value) || 0;
+  useEffect(() => onCents(paid.value), [onCents, paid.value]);
 
   const chosen = products.data?.find(({ product: one }) => one.id === product)?.product;
   const cardFacets = isSale ? facets : { ...(language && { language }), ...(condition && { condition }), ...(edition && { edition }) };

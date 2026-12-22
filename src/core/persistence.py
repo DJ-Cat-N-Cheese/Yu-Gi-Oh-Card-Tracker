@@ -224,6 +224,14 @@ def _process_lock(lock_file: str, filename: str, deadline: float) -> Iterator[No
         lock.__exit__(None, None, None)
 
 
+def _json_text(data: Any) -> str:
+    """The layout of ``json.dumps``, but more than ten times faster."""
+    try:
+        return to_json(data, indent=2, ensure_ascii=True).decode('ascii')
+    except ValueError:  # a text holds half an emoji, which only json writes; the collection must stay savable
+        return json.dumps(data, indent=2)
+
+
 class PersistenceManager:
     def __init__(
         self,
@@ -426,8 +434,8 @@ class PersistenceManager:
             after = audit_snapshots.collection_snapshot(saving)
 
             def _write(f):
-                if filename.endswith('.json'):  # the layout of json.dump, but more than ten times faster
-                    f.write(to_json(data, indent=2, ensure_ascii=True).decode('ascii'))
+                if filename.endswith('.json'):
+                    f.write(_json_text(data))
                 else:
                     yaml.safe_dump(data, f)
 

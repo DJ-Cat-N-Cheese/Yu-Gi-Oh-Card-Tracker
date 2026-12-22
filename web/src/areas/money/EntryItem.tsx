@@ -6,7 +6,7 @@ import { useEntryPicture } from "./useEntryPicture";
 import { detailOf, figureOf, titleOf } from "./words";
 
 /** One entry of the list. It opens in its place, so the list around it stays where it is. */
-export function EntryItem({ entry, open, onToggle }: { entry: Entry; open: boolean; onToggle: () => void }) {
+export function EntryItem({ entry, open, onToggle, onForm }: { entry: Entry; open: boolean; onToggle: () => void; onForm: (open: boolean) => void }) {
   const { picture, icon } = useEntryPicture(entry.first?.item, entry.first?.image_id);
   const { facts, look } = detailOf(entry);
   const figure = figureOf(entry);
@@ -21,7 +21,7 @@ export function EntryItem({ entry, open, onToggle }: { entry: Entry; open: boole
         onOpen={onToggle}
         expanded={open}
       />
-      {open && <li className="money-open"><EntryBody id={entry.id} onGone={onToggle} /></li>}
+      {open && <li className="money-open"><EntryBody id={entry.id} onGone={onToggle} onForm={onForm} /></li>}
     </>
   );
 }

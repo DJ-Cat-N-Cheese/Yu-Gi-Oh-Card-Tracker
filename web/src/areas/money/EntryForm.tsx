@@ -1,7 +1,7 @@
-import { type FormEvent, type ReactNode, useEffect, useId, useRef, useState } from "react";
+import { type FormEvent, type ReactNode, useId, useRef, useState } from "react";
 
 import { ApiError } from "../../api/errors";
-import { checkRate, rateOf, rateText, signOf } from "../../data/currency";
+import { signOf } from "../../data/currency";
 import { useOpenLibrary } from "../../data/openLibrary";
 import { money, today } from "../../data/money";
 import { Button, ButtonLink } from "../../ui/Button";
@@ -11,16 +11,18 @@ import { AmountField, CheckBox, DateField, Select, TextArea, TextField } from ".
 import { Fold } from "../../ui/Fold";
 import { Link } from "../../ui/Link";
 import { Note } from "../../ui/Note";
-import { NotSavedNote } from "../../ui/NotSavedNote";
 import { List, Row, Thumb } from "../../ui/Row";
 import { Segmented } from "../../ui/Segmented";
+import { useRate } from "../../ui/useRate";
 import { fieldsReady, useField } from "../../ui/useField";
 import { useAmount, useDay } from "../../ui/useReadField";
+import { useInSight } from "../../ui/useInSight";
 import { type EntryDetail, type EntryInput, useCorrect, useRecord } from "./data";
 import { type EntryType, differences, type FormLine, inputOf, linesOf, newLine, totalOf } from "./formLines";
 import { type EditorHandle, LineEditor } from "./LineEditor";
+import { MoneyNotSaved } from "./MoneyNotSaved";
 import { useEntryPicture } from "./useEntryPicture";
-import { centsOf, copies, costsOf, dayWords, extrasOf, lineWords, platformName, some, textOf } from "./words";
+import { centsOf, copies, costsOf, extrasOf, lineWords, platformName, some, textOf } from "./words";
 
 const TYPES: { value: EntryType; label: string }[] = [{ value: "buy", label: "Bought" }, { value: "sell", label: "Sold" }, { value: "expense", label: "Expense" }];
 const SAVE: Record<EntryType, string> = { buy: "Save purchase", sell: "Save sale", expense: "Save expense", adjust: "Save" };
@@ -62,7 +64,9 @@ function Fields({ id, type, now, platforms, onBusy, onClose, onAgain }: { id: st
   const { library, open: { file } } = useOpenLibrary();
   const [lines, setLines] = useState<FormLine[]>(() => (entry ? linesOf(entry) : [newLine()]));
   const [editing, setEditing] = useState<string | null>(entry && entry.line_list.length > 0 ? null : (lines[0]?.key ?? null));
+  const [typing, setTyping] = useState<number | null>(null);
   const [all, setAll] = useState(false);
+  const hadNone = entry?.line_list.length === 0; // an old order; it may stay so
   const editor = useRef<EditorHandle>(null);
   const form = useRef<HTMLFormElement>(null);
   const places = [...new Set([...PLACES, ...platforms.map(platformName), ...(entry?.platform ? [platformName(entry.platform)] : [])])];
@@ -77,8 +81,7 @@ function Fields({ id, type, now, platforms, onBusy, onClose, onAgain }: { id: st
   const sign = signOf(currency);
   const day = useDay({ past: true, start: entry ? (entry.date ?? undefined) : today() });
   const received = useDay({ past: true, optional: true, start: entry?.received_on ?? undefined, check: (one) => (day.value && one < day.value ? "This is before the order" : undefined) });
-  // Without a rate the entry is kept and says that it is missing in the results.
-  const rate = useField(rateText(entry?.fx_rate), (text) => (text.trim() === "" ? undefined : checkRate(text)));
+  const rate = useRate({ currency, date: day.value, stored: entry && { currency: entry.currency, date: entry.date, rate: entry.fx_rate, source: entry.fx_source, day: entry.fx_day } });
   const before = costsOf(entry?.extras ?? []);
   const options = (start: number) => ({ currency: sign, strict: true, optional: true, start: start || undefined });
   const postage = useAmount(options(before.postage));
@@ -103,7 +106,10 @@ function Fields({ id, type, now, platforms, onBusy, onClose, onAgain }: { id: st
   const isSale = type === "sell";
   const costs = { postage: postage.value ?? 0, received: got.value ?? 0, fees: fees.value ?? 0, other: more.value ?? 0, discount: discount.value ?? 0 };
   const items = totalOf(lines);
-  const total = items === null ? null : items + (isSale ? costs.received - costs.postage - costs.fees - costs.other - costs.discount : costs.postage + costs.fees + costs.other - costs.discount);
+  const extra = isSale ? costs.received - costs.postage - costs.fees - costs.other - costs.discount : costs.postage + costs.fees + costs.other - costs.discount;
+  const total = items === null ? null : items + extra;
+  /** What is known of it now, with the amount that is being typed: to show what the exchange rate makes of it. */
+  const worth = stated.value ?? lines.reduce((sum, line) => sum + ((line.key === editing ? typing : line.cents) ?? 0), extra);
 
   const commit = (): FormLine[] | undefined => {
     if (editing === null) return lines;
@@ -127,7 +133,7 @@ function Fields({ id, type, now, platforms, onBusy, onClose, onAgain }: { id: st
     const kept = commit();
     if (!kept) return;
     const body: EntryInput = {
-      type, date: day.value!, currency, fx_rate: isForeign ? rateOf(rate.value, entry?.fx_rate) : null, platform: (place === OTHER ? other.value : place).trim(), counterparty: who.trim(), reference: reference.trim() || null, note: note.trim(),
+      type, date: day.value!, currency, fx_rate: rate.value, platform: (place === OTHER ? other.value : place).trim(), counterparty: who.trim(), reference: reference.trim() || null, note: note.trim(),
       lines: kept.map((line) => inputOf(line, type, waits)), extras: type === "adjust" ? (entry?.extras ?? []) : extrasOf(costs, entry?.extras),
     };
     if (entry) {
@@ -149,17 +155,11 @@ function Fields({ id, type, now, platforms, onBusy, onClose, onAgain }: { id: st
     save(event.currentTarget, false);
   };
   const isOutdated = change.problem?.error instanceof ApiError && change.problem.error.code === "revision_changed";
-  // The button is always in sight, the end of the form is not.
-  const answer = useRef<HTMLDivElement>(null);
-  const isRefused = change.problem !== undefined;
-  useEffect(() => {
-    if (isRefused) answer.current?.scrollIntoView({ block: "nearest" });
-  }, [isRefused]);
   const duplicate = existingId(change.problem?.error);
 
   const shown = all || lines.length <= FIRST + 1 ? lines : lines.filter((line, at) => at < FIRST || line.key === editing);
   const about = {
-    date: day.value, currency, fx_rate: isForeign && rate.problem === undefined ? rateOf(rate.value, entry?.fx_rate) : null, without: entry?.transaction_id ?? null,
+    date: day.value, currency, fx_rate: rate.value ?? (day.value === entry?.date && currency === entry?.currency ? (entry?.fx_rate ?? null) : null), without: entry?.transaction_id ?? null,
     costs: lines.length === 1 ? textOf(costs.postage + costs.fees + costs.other + costs.discount - costs.received) : null,
   };
   const names: ReactNode = (
@@ -179,8 +179,8 @@ function Fields({ id, type, now, platforms, onBusy, onClose, onAgain }: { id: st
       <div className="money-items">
         {shown.map((line) => (line.key === editing ? (
           <div key={line.key} className="money-editing">
-            <LineEditor ref={editor} line={line} type={type} library={library} about={about} collection={entry ? null : (file ?? null)} />
-            {lines.length > 1 && (
+            <LineEditor ref={editor} line={line} type={type} library={library} about={about} collection={entry ? null : (file ?? null)} onCents={setTyping} />
+            {(lines.length > 1 || hadNone) && (
               <div className="money-buttons">
                 <Button look="danger" small onClick={() => { setLines(lines.filter((one) => one !== line)); setEditing(null); }}>Remove</Button>
                 <Button small onClick={() => open(null)}>Done</Button>
@@ -211,7 +211,7 @@ function Fields({ id, type, now, platforms, onBusy, onClose, onAgain }: { id: st
         <div className="money-form">
           <div className="money-pair">
             <CurrencySelect value={currency} onChange={setCurrency} />
-            {isForeign && <RateField currency={currency} hint={`${day.value ? `Of ${dayWords(day.value)}` : "Of that day"}. Empty: not in Profit and loss yet`} {...rate.props} />}
+            {isForeign && <RateField currency={currency} amount={worth === 0 ? null : Math.abs(worth) / 100} {...rate.props} />}
             {type !== "adjust" && <TextField label="Order number" autoComplete="off" value={reference} onChange={({ target }) => setReference(target.value)} />}
             {isSale && <AmountField label="Postage the buyer paid" {...got.props} />}
             {type !== "adjust" && type !== "expense" && <AmountField label={isSale ? "Discount you gave" : "Discount"} {...discount.props} />}
@@ -224,35 +224,34 @@ function Fields({ id, type, now, platforms, onBusy, onClose, onAgain }: { id: st
       {editing === null && lines.length > 1 && total !== null && <p className="money-total"><span>{isSale ? "You keep" : "Together"}</span><b>{money(total / 100, currency)}</b></p>}
       {isBuy && entry && <p className="small">A new price or fee changes the cost of these cards in Profit and loss. Your copies stay.</p>}
       {entry?.taken_from.map((text) => <p key={text} className="small">{text}</p>)}
-      <div ref={answer}>
-        {duplicate !== undefined ? (
-          <Note kind="warn" action={<><ButtonLink small to={`/money/purchases/${duplicate}`}>Show it</ButtonLink><Button small busy={busy} onClick={() => save(form.current!, true)}>Save anyway</Button></>}>
-            This order number is already recorded.
-          </Note>
-        ) : isOutdated && now && sent && now.revision !== entry?.revision ? (
-          <Outdated now={now} mine={sent} busy={busy} onTheirs={onAgain} onMine={() => save(form.current!, false, now)} />
-        ) : <NotSavedNote change={change} />}
-      </div>
+      {duplicate !== undefined ? (
+        <Decision reason={change.problem} action={<><ButtonLink small to={`/money/purchases/${duplicate}`}>Show it</ButtonLink><Button small busy={busy} onClick={() => save(form.current!, true)}>Save anyway</Button></>}>
+          This order number is already recorded.
+        </Decision>
+      ) : isOutdated && now && sent && now.revision !== entry?.revision ? (
+        <Outdated key={now.revision} reason={change.problem} now={now} mine={sent} busy={busy} onTheirs={onAgain} onMine={() => save(form.current!, false, now)} />
+      ) : <MoneyNotSaved change={change} onClose={onClose} />}
     </form>
   );
 }
 
-/** Another device was faster. Nothing is written over before somebody has seen both. */
-function Outdated({ now, mine, busy, onTheirs, onMine }: { now: EntryDetail; mine: EntryInput; busy: boolean; onTheirs: () => void; onMine: () => void }) {
-  const found = differences(now, mine);
+/** Two ways to go on, and Save alone is refused again. So it is brought into sight each time. */
+function Decision({ reason, action, children }: { reason: unknown; action: ReactNode; children: ReactNode }) {
   const note = useRef<HTMLDivElement>(null);
-  useEffect(() => {
-    note.current?.scrollIntoView({ block: "nearest" });
-  }, []);
+  useInSight(note, reason, { focus: true });
+  return <div role="alert" ref={note} tabIndex={-1}><Note kind="warn" action={action}>{children}</Note></div>;
+}
+
+/** Another device was faster. Nothing is written over before somebody has seen both. */
+function Outdated({ reason, now, mine, busy, onTheirs, onMine }: { reason: unknown; now: EntryDetail; mine: EntryInput; busy: boolean; onTheirs: () => void; onMine: () => void }) {
+  const found = differences(now, mine);
   return (
-    <div role="alert" ref={note}>
-      <Note kind="warn" action={<><Button small onClick={onTheirs}>Use the other one</Button><Button small busy={busy} onClick={onMine}>Save mine</Button></>}>
-        <b>This entry was changed on another device.</b> Nothing is saved yet.
-        {found.length === 0 ? " Both say the same." : (
-          <ul className="money-bullets">{found.map((one) => <li key={one.label}><b>{one.label}:</b> now {one.now || "empty"}<small>yours {one.mine || "empty"}</small></li>)}</ul>
-        )}
-      </Note>
-    </div>
+    <Decision reason={reason} action={<><Button small onClick={onTheirs}>Use the other one</Button><Button small busy={busy} onClick={onMine}>Save mine</Button></>}>
+      <b>This entry was changed on another device.</b> Nothing is saved yet.
+      {found.length === 0 ? " Both say the same." : (
+        <ul className="money-bullets">{found.map((one) => <li key={one.label}><b>{one.label}:</b> now {one.now || "empty"}<small>yours {one.mine || "empty"}</small></li>)}</ul>
+      )}
+    </Decision>
   );
 }
 
