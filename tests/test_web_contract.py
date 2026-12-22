@@ -27,7 +27,7 @@ UNTYPED = {
     "POST /api/v1/history/legacy-import",
     "GET /api/v1/images/sync", "POST /api/v1/images/sync", "POST /api/v1/images/sync/cancel",
     "GET /api/v1/purchases", "POST /api/v1/purchases", "GET /api/v1/purchases/summary",
-    "GET /api/v1/purchases/cards/{card_id}", "GET /api/v1/purchases/{order_id}",
+    "GET /api/v1/purchases/{order_id}",
     "PUT /api/v1/purchases/{order_id}", "DELETE /api/v1/purchases/{order_id}",
     "GET /api/v1/db/sets",
     "GET /api/v1/collections/{filename}/changelog",

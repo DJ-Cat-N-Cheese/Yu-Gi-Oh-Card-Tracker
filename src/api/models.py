@@ -258,9 +258,28 @@ class BatchMove(EntryMoveRequest):
 BatchOperation = Annotated[Union[BatchAdd, BatchSet, BatchRemove, BatchEdit, BatchMove], Field(discriminator="op")]
 
 
+class StorageCreateRequest(BaseModel):
+    name: str = Field(..., min_length=1, max_length=100)
+    type: str = Field("Box", min_length=1, max_length=50, description="Box, Binder, Sealed Product, ...")
+    description: str = ""
+    set_code: Optional[str] = None
+    layout_type: Literal["none", "binder", "box"] = "none"
+    pages: Optional[int] = Field(None, ge=1, le=1000)
+    rows: Optional[int] = Field(None, ge=1, le=20)
+    cols: Optional[int] = Field(None, ge=1, le=20)
+    dividers: List[str] = Field(default_factory=list)
+
+
 class BatchRequest(BaseModel):
     operations: List[BatchOperation] = Field(..., min_length=1, max_length=1000)
     description: Optional[str] = Field(None, max_length=200, description="Shown in the undo log")
+    new_storage: Optional[StorageCreateRequest] = Field(
+        None, description="Made before the operations. One undo takes back all of it; the storage only if it is empty then")
+
+
+class LastChanges(BaseModel):
+    cards: Dict[int, float]
+    printings: Dict[str, float] = Field(description="By ``variant_id``")
 
 
 class BatchResponse(BaseModel):
@@ -276,18 +295,6 @@ class CollectionExport(BaseModel):
 
 
 # --------------------------------------------------------------------------- storage (#571)
-
-
-class StorageCreateRequest(BaseModel):
-    name: str = Field(..., min_length=1, max_length=100)
-    type: str = Field("Box", min_length=1, max_length=50, description="Box, Binder, Sealed Product, ...")
-    description: str = ""
-    set_code: Optional[str] = None
-    layout_type: Literal["none", "binder", "box"] = "none"
-    pages: Optional[int] = Field(None, ge=1, le=1000)
-    rows: Optional[int] = Field(None, ge=1, le=20)
-    cols: Optional[int] = Field(None, ge=1, le=20)
-    dividers: List[str] = Field(default_factory=list)
 
 
 class StorageUpdateRequest(BaseModel):

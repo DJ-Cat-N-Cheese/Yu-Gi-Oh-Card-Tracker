@@ -315,6 +315,7 @@ ADMIN_CALLS = [
     ("POST", "/api/v1/db/cards", {"name": "X", "type": "Spell Card"}),
     ("PATCH", "/api/v1/db/cards/1", {"desc": "x"}),
     ("DELETE", "/api/v1/db/cards/1", None),
+    ("POST", "/api/v1/db/cards/1/undo", {"changed": {"desc": "x"}, "before": {"desc": "y"}, "corrected": []}),
     ("POST", "/api/v1/db/cards/1/variants", {"set_code": "A-1", "set_rarity": "Common"}),
     ("PATCH", "/api/v1/db/cards/1/variants/v", {"set_rarity": "Common"}),
     ("DELETE", "/api/v1/db/cards/1/variants/v", None),
@@ -604,3 +605,17 @@ def test_preview_correction_requires_verified_passcode_code_and_placeholder():
     assert [[v.set_rarity for v in c.card_sets] for c in parsed] == [
         ["Ultra Rare", "Secret Rare", "New", "New"], ["New"], ["Ultra Rare"]]
     assert bear["card_sets"][0]["set_rarity"] == "New"
+
+
+def test_a_card_edit_can_be_taken_back(api):
+    h, c = _h(api.keys["admin"]), api.client
+    local = lambda: api.svc.get_overlay()["languages"].get("en", {}).get("cards", {}).get("1", {}).get("fields", {})  # noqa: E731
+    first = c.patch("/api/v1/db/cards/1", headers=h, json={"desc": "One"}).json()
+    second = c.patch("/api/v1/db/cards/1", headers=h, json={"desc": "Two", "atk": 7}).json()
+    assert c.patch("/api/v1/db/cards/1", headers=h, json={"desc": "Two"}).json()["undo"] is None
+    late = c.post("/api/v1/db/cards/1/undo", headers=h, json=first["undo"])
+    assert late.status_code == 409 and "corrected again" in late.json()["detail"]
+    back = c.post("/api/v1/db/cards/1/undo", headers=h, json=second["undo"]).json()
+    assert back["desc"] == "One" and local() == {"desc": "One"}  # it was a correction before, the attack was not
+    assert c.post("/api/v1/db/cards/1/undo", headers=h, json=first["undo"]).json()["desc"] == "Original text."
+    assert local() == {} and _cards(api.svc)[1].desc == "Original text."

@@ -485,6 +485,26 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/db/cards/{card_id}/undo": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Undo Card Edit
+         * @description Take back an edit of card fields: the values before it. ``409`` if the card was edited again since.
+         */
+        post: operations["undo_card_edit_api_v1_db_cards__card_id__undo_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/db/cards/{card_id}": {
         parameters: {
             query?: never;
@@ -846,6 +866,26 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/collections/{filename}/last-changes": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Last Changes
+         * @description When each card and printing was changed last, in seconds since 1970. What was undone does not count.
+         */
+        get: operations["last_changes_api_v1_collections__filename__last_changes_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/collections/{filename}/batch": {
         parameters: {
             query?: never;
@@ -861,7 +901,8 @@ export interface paths {
          *
          *     Operations: ``add``/``set`` (like ``POST``/``PATCH .../cards``), ``remove``
          *     (an entry, or ``quantity`` copies of it), ``edit`` and ``move`` (like
-         *     ``/entries`` and ``/entries/move``). An error names the failing operation's index.
+         *     ``/entries`` and ``/entries/move``). An error names the card, and in ``field`` the
+         *     operation (``operations.0``). ``new_storage`` is made first and is undone together with the operations.
          */
         post: operations["batch_collection_operations_api_v1_collections__filename__batch_post"];
         delete?: never;
@@ -3760,6 +3801,8 @@ export interface components {
              * @description Shown in the undo log
              */
             description?: string | null;
+            /** @description Made before the operations. One undo takes back all of it; the storage only if it is empty then */
+            new_storage?: components["schemas"]["StorageCreateRequest"] | null;
         };
         /** BatchResponse */
         BatchResponse: {
@@ -3894,6 +3937,19 @@ export interface components {
             not_recorded: number | null;
         };
         /**
+         * CardEditUndo
+         * @description What an edit changed. Send it to ``POST /db/cards/{card_id}/undo`` to take the edit back.
+         */
+        CardEditUndo: {
+            changed: components["schemas"]["CardFieldsUpdate"];
+            before: components["schemas"]["CardFieldsUpdate"];
+            /**
+             * Corrected
+             * @description Those of the fields that had a local edit before
+             */
+            corrected: string[];
+        };
+        /**
          * CardFieldsUpdate
          * @description Card fields to change; only the fields sent are changed.
          */
@@ -4023,6 +4079,83 @@ export interface components {
              * @description Those that can still be brought back
              */
             deleted_scans: components["schemas"]["CardScan"][];
+        };
+        /** CardPurchase */
+        CardPurchase: {
+            /**
+             * Kind
+             * @default card
+             * @enum {string}
+             */
+            kind: "card" | "sealed";
+            /** Card Id */
+            card_id?: number | null;
+            /** Variant Id */
+            variant_id?: string | null;
+            /**
+             * Card Name
+             * @default
+             */
+            card_name: string;
+            /** Set Code */
+            set_code?: string | null;
+            /** Rarity */
+            rarity?: string | null;
+            /** Image Id */
+            image_id?: number | null;
+            /** Product Name */
+            product_name?: string | null;
+            /**
+             * Quantity
+             * @default 1
+             */
+            quantity: number;
+            /**
+             * Unit Price
+             * @default 0
+             */
+            unit_price: number;
+            /** Condition */
+            condition?: string | null;
+            /** Language */
+            language?: string | null;
+            /** First Edition */
+            first_edition?: boolean | null;
+            /** Collection */
+            collection?: string | null;
+            /**
+             * Added To Collection
+             * @default true
+             */
+            added_to_collection: boolean;
+            /** Storage Location */
+            storage_location?: string | null;
+            /** Source Line */
+            source_line?: string | null;
+            /** Order Id */
+            order_id: string;
+            /** Platform */
+            platform: string;
+            /** Seller */
+            seller: string | null;
+            /** External Order Id */
+            external_order_id: string | null;
+            /** Order Date */
+            order_date: string | null;
+            /** Currency */
+            currency: string;
+        };
+        /** CardPurchases */
+        CardPurchases: {
+            /** Purchases */
+            purchases: components["schemas"]["CardPurchase"][];
+            /**
+             * Cost Basis
+             * @description By currency; shipping is not in it
+             */
+            cost_basis: {
+                [key: string]: components["schemas"]["CostBasis"];
+            };
         };
         /** CardScan */
         CardScan: {
@@ -4954,6 +5087,15 @@ export interface components {
              */
             market_value: boolean;
         };
+        /** CostBasis */
+        CostBasis: {
+            /** Quantity */
+            quantity: number;
+            /** Cost */
+            cost: number;
+            /** Average */
+            average: number;
+        };
         /** CountResponse */
         CountResponse: {
             /** Count */
@@ -5296,6 +5438,56 @@ export interface components {
             language: string;
             /** Merge Id */
             merge_id?: string | null;
+        };
+        /** EditedCard */
+        EditedCard: {
+            /** Id */
+            id: number;
+            /** Name */
+            name: string;
+            /** Type */
+            type: string;
+            /** Frametype */
+            frameType: string;
+            /** Desc */
+            desc: string;
+            /** Typeline */
+            typeline?: string[] | null;
+            /** Race */
+            race?: string | null;
+            /** Atk */
+            atk?: number | null;
+            /** Def */
+            def?: number | null;
+            /** Level */
+            level?: number | null;
+            /** Scale */
+            scale?: number | null;
+            /** Linkval */
+            linkval?: number | null;
+            /** Linkmarkers */
+            linkmarkers?: string[] | null;
+            /** Attribute */
+            attribute?: string | null;
+            /** Archetype */
+            archetype?: string | null;
+            /**
+             * Card Images
+             * @default []
+             */
+            card_images: components["schemas"]["ApiCardImage"][];
+            /**
+             * Card Sets
+             * @default []
+             */
+            card_sets: components["schemas"]["ApiCardSet"][];
+            /**
+             * Card Prices
+             * @default []
+             */
+            card_prices: components["schemas"]["ApiCardPrice"][];
+            /** @description Missing if nothing was changed */
+            undo?: components["schemas"]["CardEditUndo"] | null;
         };
         /**
          * EntryChanges
@@ -6002,6 +6194,20 @@ export interface components {
              * @description Copies in the collection now
              */
             now: number;
+        };
+        /** LastChanges */
+        LastChanges: {
+            /** Cards */
+            cards: {
+                [key: string]: number;
+            };
+            /**
+             * Printings
+             * @description By ``variant_id``
+             */
+            printings: {
+                [key: string]: number;
+            };
         };
         /** LatestPrice */
         LatestPrice: {
@@ -10340,6 +10546,53 @@ export interface operations {
             };
         };
     };
+    undo_card_edit_api_v1_db_cards__card_id__undo_post: {
+        parameters: {
+            query?: {
+                /** @description Card database language */
+                language?: string;
+            };
+            header?: never;
+            path: {
+                card_id: number;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["CardEditUndo"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiCard"];
+                };
+            };
+            /** @description The request was refused */
+            "4XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description The server failed */
+            "5XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
     get_database_card_api_v1_db_cards__card_id__get: {
         parameters: {
             query?: never;
@@ -10447,7 +10700,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["ApiCard"];
+                    "application/json": components["schemas"]["EditedCard"];
                 };
             };
             /** @description The request was refused */
@@ -11640,6 +11893,49 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["Collection"] | components["schemas"]["CollectionChange"];
+                };
+            };
+            /** @description The request was refused */
+            "4XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description The server failed */
+            "5XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
+    last_changes_api_v1_collections__filename__last_changes_get: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description `ETag` of the collection you last saw. A change is refused with 412 if the collection was changed since. */
+                "if-match"?: string | null;
+            };
+            path: {
+                filename: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["LastChanges"];
                 };
             };
             /** @description The request was refused */
@@ -16206,9 +16502,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": {
-                        [key: string]: unknown;
-                    };
+                    "application/json": components["schemas"]["CardPurchases"];
                 };
             };
             /** @description The request was refused */

@@ -11,8 +11,9 @@ from __future__ import annotations
 import hashlib
 import os
 import re
+import time
 import uuid
-from typing import Any, List, Optional
+from typing import Any, Dict, List, Optional, Set
 
 from fastapi import HTTPException, Query, Request, status
 from fastapi.responses import FileResponse
@@ -20,17 +21,19 @@ from fastapi.responses import FileResponse
 from src.api import common, uploads
 from src.api.common import _io_bound, bad_request, make_router, not_found
 from src.api.models import StorageCreateRequest, StorageUpdateRequest, StorageWithCount
-from src.api.routes_collections import _locked_apply
+from src.api.routes_collections import _locked_apply, check_storage_name, make_storage
 from src.core.audit import audit
 from src.core.file_locks import lock_for
 from src.core.models import Collection, StorageDefinition
 from src.services import collection_operations as ops
 from src.services import storage as storage_module
 from src.services.collection_editor import CollectionEditor
+from src.services.undo_service import record_change
 
 router = make_router("storage", common.revision_guard)
 
 MAX_IMAGE_BYTES = 10 * 1024 * 1024
+KEPT_SECONDS = 30 * 86400
 IMAGE_TYPES = {  # magic bytes -> extension
     b"\xff\xd8\xff": "jpg",
     b"\x89PNG\r\n\x1a\n": "png",
@@ -42,15 +45,6 @@ _SAFE_IMAGE_NAME = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]{0,150}$")
 
 def storage_image_dir() -> str:
     return storage_module.STORAGE_IMG_DIR
-
-
-def _check_name(name: str) -> str:
-    clean = (name or "").strip()
-    if not clean:
-        raise bad_request("Storage name must not be empty")
-    if "/" in clean or "\\" in clean or "\0" in clean:
-        raise bad_request("Storage names cannot contain '/' or '\\'")
-    return clean
 
 
 def _check_image_name(image_path: str) -> str:
@@ -103,25 +97,17 @@ async def get_storage(filename: str, name: str) -> StorageWithCount:
     return await _result(filename, name)
 
 
+def _cards_in(collection: Collection, name: str) -> Set[int]:
+    return {card.card_id for card in collection.cards for variant in card.variants for entry in variant.entries
+            if entry.storage_location == name}
+
+
 @router.post("/collections/{filename}/storage", **common.changes_collection(StorageWithCount),
              status_code=status.HTTP_201_CREATED)
 async def create_storage(filename: str, request: StorageCreateRequest) -> Any:
-    name = _check_name(request.name)
-    binder = request.layout_type == "binder"
-
-    def mutate(collection: Collection) -> ops.OperationResult:
-        if any(s.name == name for s in collection.storage_definitions):
-            raise ops.OperationError("A storage with that name already exists", status=409)
-        added = storage_module.storage_service.add_storage(
-            collection, name, request.type, request.description, None, request.set_code,
-            layout_type=request.layout_type, pages=request.pages if binder else None,
-            rows=request.rows if binder else None, cols=request.cols if binder else None,
-            dividers=request.dividers if request.layout_type == "box" else [],
-        )
-        return ops.OperationResult(changed=added)
-
-    await _io_bound(_locked_apply, filename, mutate)
-    return common.saved_summary() or await _result(filename, name)
+    await _io_bound(_locked_apply, filename, lambda collection: ops.OperationResult(changed=make_storage(collection, request)),
+                    f"New storage {request.name.strip()}")
+    return common.saved_summary() or await _result(filename, request.name.strip())
 
 
 @router.patch("/collections/{filename}/storage/{name}", **common.changes_collection(StorageWithCount))
@@ -130,7 +116,7 @@ async def update_storage(filename: str, name: str, request: StorageUpdateRequest
     fields = request.model_fields_set
     if not fields:
         raise bad_request("No changes given")
-    new_name = _check_name(request.name) if "name" in fields and request.name is not None else name
+    new_name = check_storage_name(request.name) if "name" in fields and request.name is not None else name
     image_path = request.image_path
     if "image_path" in fields and image_path is not None:
         image_path = _check_image_name(image_path)
@@ -153,13 +139,16 @@ async def update_storage(filename: str, name: str, request: StorageUpdateRequest
             cols=request.cols if "cols" in fields else (current.cols if layout else None),
             dividers=request.dividers if "dividers" in fields else (current.dividers if layout else None),
         )
-        moved = CollectionEditor.rename_storage_location(collection, name, new_name) if new_name != name else False
-        return ops.OperationResult(changed=moved or _find(collection, new_name).model_dump() != before)
+        records: List[Dict[str, Any]] = []
+        if new_name != name:
+            _, records = record_change(collection, _cards_in(collection, name),
+                                       lambda: CollectionEditor.rename_storage_location(collection, name, new_name))
+        return ops.OperationResult(changed=_find(collection, new_name).model_dump() != before, records=records)
 
     old_image = (await _result(filename, name)).image_path if "image_path" in fields else None
-    await _io_bound(_locked_apply, filename, mutate)
+    await _io_bound(_locked_apply, filename, mutate, f"Edit storage {name}")
     if "image_path" in fields and old_image != image_path:
-        await _io_bound(_remove_unused_image, old_image)
+        await _io_bound(_put_aside, old_image)
     return common.saved_summary() or await _result(filename, new_name)
 
 
@@ -174,12 +163,14 @@ async def delete_storage(
     def mutate(collection: Collection) -> ops.OperationResult:
         _find(collection, name)
         try:
-            deleted = storage_module.storage_service.delete_storage(collection, name, remap_to=remap_to)
+            deleted, records = record_change(
+                collection, _cards_in(collection, name),
+                lambda: storage_module.storage_service.delete_storage(collection, name, remap_to=remap_to))
         except ValueError as exc:
             raise ops.OperationError(str(exc)) from exc
-        return ops.OperationResult(changed=deleted)
+        return ops.OperationResult(changed=deleted, records=records)
 
-    await _io_bound(_locked_apply, filename, mutate)
+    await _io_bound(_locked_apply, filename, mutate, f"Remove storage {name}")
     return common.saved_summary() or await list_storage(filename)
 
 
@@ -229,24 +220,30 @@ async def _image_bytes(request: Request) -> bytes:
     return await upload.read()
 
 
-def _remove_unused_image(image_name: Optional[str]) -> None:
-    """Delete a replaced, server-generated image unless another storage still uses it."""
-    if not image_name or not _GENERATED_IMAGE.match(image_name):
+def _put_aside(image_name: Optional[str]) -> None:
+    """A replaced image stays for undo. Server-generated ones that no storage has used for 30 days are deleted."""
+    folder = storage_image_dir()
+    if image_name and _GENERATED_IMAGE.match(image_name) and os.path.isfile(os.path.join(folder, image_name)):
+        os.utime(os.path.join(folder, image_name))
+    now = time.time()
+    old = [name for name in os.listdir(folder) if _GENERATED_IMAGE.match(name)
+           and now - os.path.getmtime(os.path.join(folder, name)) > KEPT_SECONDS]
+    if not old:
         return
     pm = common.persistence_manager()
+    used = set()
     for collection_file in pm.list_collections():
         try:
-            collection = pm.load_collection(collection_file)
+            used |= {one.image_path for one in pm.load_collection(collection_file).storage_definitions}
         except Exception:
-            return  # unsure: keep the file
-        if any(s.image_path == image_name for s in collection.storage_definitions):
-            return
-    path = os.path.join(storage_image_dir(), image_name)
-    with lock_for(path):
-        if os.path.isfile(path):
-            os.remove(path)
-            audit.record("storage_image", image_name, "delete", before={"file": image_name}, after=None,
-                         summary=f"Removed replaced storage image {image_name}")
+            return  # unsure: keep the files
+    for name in set(old) - used:
+        path = os.path.join(folder, name)
+        with lock_for(path):
+            if os.path.isfile(path):
+                os.remove(path)
+                audit.record("storage_image", name, "delete", before={"file": name}, after=None,
+                             summary=f"Removed replaced storage image {name}")
 
 
 @router.post(
@@ -289,7 +286,7 @@ async def upload_storage_image(filename: str, name: str, request: Request) -> An
                  after={"file": image_name, "bytes": len(data), "sha256": hashlib.sha256(data).hexdigest()},
                  summary=f"Uploaded image {image_name} for storage {name}")
     if previous[0] != image_name:
-        await _io_bound(_remove_unused_image, previous[0])
+        await _io_bound(_put_aside, previous[0])
     return common.saved_summary() or await _result(filename, name)
 
 

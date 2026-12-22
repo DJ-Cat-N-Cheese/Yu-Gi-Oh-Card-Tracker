@@ -6,6 +6,7 @@ import pytest
 
 from src.api import common
 from src.core import collection_change, live
+from src.core.audit_snapshots import collection_snapshot
 from src.core.changelog_manager import changelog_manager
 from src.core.models import (ApiCard, Collection, CollectionCard, CollectionEntry, CollectionVariant,
                              StorageDefinition)
@@ -137,7 +138,9 @@ def test_a_batch_is_compared_with_the_state_before_it(app):
     batch = lambda *steps, **more: _send(app, "POST", "/batch", {"operations": steps}, response="summary", **more)  # noqa: E731
     error = batch({"op": "add", **ENTRY, "quantity": 1},
                   {"op": "move", "entry": {**ENTRY, "expected_quantity": 9}, "to_storage": "Box"}, status=409).json()
-    assert error["current"]["quantity"] == 2 and "Operation 1 (move)" in error["detail"]
+    assert error["current"]["quantity"] == 2
+    assert error["detail"].startswith("Test Dragon (AAA-EN001): There are 2 copies now, not 9")
+    assert error["field"] == "operations.1"
     # Two steps on one stack, both with what the page showed.
     done = batch({"op": "add", **seen, "quantity": 1}, {"op": "move", "entry": seen, "to_storage": "Box", "quantity": 2},
                  status=200).json()
@@ -276,3 +279,73 @@ def test_a_stack_that_the_file_lists_twice_is_one_for_who_saw_the_sum(app, log):
     assert (stored.quantity, stored.priced_quantity, stored.purchase_price) == (6, 5, 1.6)
     _undo(app, changed)
     assert app.client.get("/api/v1/collections/Main.json/compact").json()["entries"]["quantity"] == [5]
+
+
+def _state(app):
+    """The storages and stacks; an unknown price is written as 0 or as nothing."""
+    now = collection_snapshot(app.pm.load_collection("Main.json"))
+    return list(now["storage"].values()), {key: {k: v for k, v in row.items() if v} for key, row in now["entries"].items()}
+
+
+def _storages(app):
+    return [one["name"] for one in _send(app, "GET", "/storage").json()]
+
+
+MOVE = {"operations": [{"op": "move", "entry": {**ENTRY, "expected_quantity": 2}, "to_storage": "Shoebox", "quantity": 2}],
+        "new_storage": {"name": "Shoebox"}}
+
+
+def test_a_new_storage_and_the_copies_moved_there_are_one_undo(app, log):
+    before = _state(app)
+    change = _change(app, "POST", "/batch", MOVE)
+    assert _storages(app) == ["Box", "Shoebox"]
+    _undo(app, change)
+    assert _state(app) == before
+    refused = {**MOVE, "operations": [{**MOVE["operations"][0], "quantity": 5}]}
+    _send(app, "POST", "/batch", refused, status=400)
+    assert _storages(app) == ["Box"]  # nothing is half done
+
+
+def test_a_new_storage_that_is_used_since_stays(app, log):
+    change = _change(app, "POST", "/batch", MOVE)
+    _change(app, "POST", "/cards", {**ENTRY, "card_id": 2, "quantity": 1, "storage_location": "Shoebox"})
+    _undo(app, change)
+    assert _storages(app) == ["Box", "Shoebox"]
+    alone = _change(app, "POST", "/storage", {"name": "Tin"})
+    _change(app, "POST", "/entries/move", {"entry": ENTRY, "to_storage": "Tin"})
+    assert "There are cards in Tin" in _undo(app, alone, 409)["detail"]["message"]
+
+
+@pytest.mark.parametrize("method, params, body", [
+    ("PATCH", {}, {"name": "Trunk", "description": "Old", "layout_type": "box"}),
+    ("PATCH", {}, {"description": "Old"}),
+    ("DELETE", {}, None),
+    ("DELETE", {"remap_to": "Tin"}, None),
+])
+def test_changing_or_removing_a_storage_can_be_undone(app, log, method, params, body):
+    _change(app, "POST", "/storage", {"name": "Tin"})
+    _change(app, "POST", "/entries/move", {"entry": ENTRY, "to_storage": "Box"})
+    before = _state(app)
+    change = _change(app, method, "/storage/Box", body, **params)
+    assert _state(app) != before
+    _undo(app, change)
+    assert _state(app) == before
+
+
+def test_an_edited_storage_is_not_put_back_over_a_later_edit(app, log):
+    change = _change(app, "PATCH", "/storage/Box", {"description": "one"})
+    _change(app, "PATCH", "/storage/Box", {"description": "two"})
+    assert "changed again" in _undo(app, change, 409)["detail"]["message"]
+
+
+def test_last_changes_are_those_that_were_not_undone(app, log):
+    last = lambda: _send(app, "GET", "/last-changes").json()  # noqa: E731
+    assert last() == {"cards": {}, "printings": {}}
+    _change(app, "POST", "/cards", {**ENTRY, "quantity": 1})
+    first = last()
+    assert set(first["cards"]) == {"1"} and set(first["printings"]) == {KEY.split("|")[1]}
+    change = _change(app, "POST", "/batch", {"operations": [{"op": "add", **ENTRY, "card_id": number, "quantity": 1} for number in (1, 2)]})
+    both = last()["cards"]
+    assert both["1"] == both["2"] > first["cards"]["1"]
+    _undo(app, change)
+    assert last() == first

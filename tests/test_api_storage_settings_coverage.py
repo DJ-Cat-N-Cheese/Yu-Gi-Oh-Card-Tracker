@@ -1,6 +1,7 @@
 """Storage and settings routes, and scope checks for every #571 route on main.app."""
 
 import json
+import os
 import re
 from types import SimpleNamespace
 
@@ -90,15 +91,16 @@ def test_storage_image_upload_is_sniffed_and_named_by_server(client, env, images
     missing = client.post("/api/v1/collections/main.json/storage/Nope/image", files={"file": ("x.png", PNG, "image/png")})
     assert missing.status_code == 404
     assert len(list(images.iterdir())) == 1
-    # Replacing an image deletes the old generated file (R1-04).
+    # A replaced image stays for undo, and goes when nothing has used it for 30 days.
     r = client.post("/api/v1/collections/main.json/storage/Binder A/image",
                     content=PNG + b"2", headers={"Content-Type": "image/png"})  # raw body works too
     assert r.status_code == 200, r.text
     second = r.json()["image_path"]
-    assert second != name and [p.name for p in images.iterdir()] == [second]
-    # Clearing it removes the file as well.
+    assert {p.name for p in images.iterdir()} == {name, second}
+    for file in images.iterdir():
+        os.utime(file, (0, 0))
     assert client.patch("/api/v1/collections/main.json/storage/Binder A", json={"image_path": None}).json()["image_path"] is None
-    assert list(images.iterdir()) == []
+    assert [p.name for p in images.iterdir()] == [second]
 
 
 def test_image_still_used_by_another_storage_is_kept(client, env, images):
@@ -222,6 +224,7 @@ PRE_571_ROUTES = {  # covered by tests/test_api_keys.py since #581
 SCAN = "0" * 32
 ROUTES = [  # (method, path, minimum scope)
     ("GET", "/api/v1/collections/main.json/export", "read"),
+    ("GET", "/api/v1/collections/main.json/last-changes", "read"),
     ("PATCH", "/api/v1/collections/main.json", "write"),
     ("POST", "/api/v1/collections/main.json/rename", "write"),
     ("PATCH", "/api/v1/collections/main.json/entries", "write"),
@@ -287,6 +290,13 @@ ROUTES = [  # (method, path, minimum scope)
     ("POST", "/api/v1/images/sync", "admin"),
     ("POST", "/api/v1/images/sync/cancel", "admin"),
     ("GET", "/api/v1/app/manifest", "read"),
+    ("GET", "/api/v1/jobs", "read"),
+    ("GET", "/api/v1/jobs/X", "read"),
+    ("POST", "/api/v1/jobs/X/cancel", "write"),
+    ("GET", "/api/v1/recovery", "read"),
+    ("GET", "/api/v1/recovery/X/file", "read"),
+    ("POST", "/api/v1/recovery/X/restore", "write"),
+    ("DELETE", "/api/v1/recovery/X", "write"),
     ("GET", "/api/v1/live/poll?after=0&server_id=another&topics=jobs", "read"),
     ("GET", "/api/v1/app/catalog/V/cards", "read"),
     ("GET", "/api/v1/app/catalog/V/printings", "read"),
@@ -330,6 +340,7 @@ def test_all_new_routes_are_listed_in_the_scope_table():
         path = path.replace("/purchases/cards/1", "/purchases/cards/{card_id}").replace("/purchases/PX", "/purchases/{order_id}")
         path = path.replace(SCAN, "{scan_id}").replace("/card-pictures/1", "/card-pictures/{card_id}")
         path = path.replace("/db/cards/1/", "/db/cards/{card_id}/")
+        path = re.sub("/jobs/X(?=/|$)", "/jobs/{job_id}", re.sub("/recovery/X(?=/|$)", "/recovery/{name}", path))
         path = path.replace("/scan/X/", "/scan/{scan_id}/").replace("/images/89631139.jpg", "/images/{filename}")
         path = path.replace("/catalog/V/", "/catalog/{version}/").replace("/prices/V", "/prices/{version}")
         return re.sub(r"/decks/X(?=/|$)", "/decks/{filename}", path)

@@ -12,6 +12,8 @@ import re
 from typing import Any, Dict, List, Literal, Optional
 
 from fastapi import Body, Depends, HTTPException, Query, status
+from fastapi.encoders import jsonable_encoder
+from fastapi.responses import JSONResponse
 from pydantic import BaseModel, ConfigDict, Field, field_validator
 
 from src.api.common import ADMIN, _io_bound, make_router
@@ -464,18 +466,57 @@ async def create_custom_card(request: CustomCardCreate, language: str = Depends(
         raise HTTPException(status_code=code, detail=detail) from exc
 
 
-@router.patch("/db/cards/{card_id}", response_model=ApiCard, dependencies=ADMIN)
+class CardEditUndo(BaseModel):
+    """What an edit changed. Send it to ``POST /db/cards/{card_id}/undo`` to take the edit back."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    changed: CardFieldsUpdate
+    before: CardFieldsUpdate
+    corrected: List[str] = Field(description="Those of the fields that had a local edit before")
+
+
+class EditedCard(ApiCard):
+    undo: Optional[CardEditUndo] = Field(None, description="Missing if nothing was changed")
+
+
+def _values(values: Dict[str, Any], names: List[str]) -> CardFieldsUpdate:
+    return CardFieldsUpdate(**{name: values.get(name) for name in names})
+
+
+@router.post("/db/cards/{card_id}/undo", response_model=ApiCard, dependencies=ADMIN)
+async def undo_card_edit(card_id: int, request: CardEditUndo, language: str = Depends(_language)) -> ApiCard:
+    """Take back an edit of card fields: the values before it. ``409`` if the card was edited again since."""
+    changed, before = (one.model_dump(exclude_unset=True, by_alias=True, mode="json") for one in (request.changed, request.before))
+    if not before or set(changed) != set(before):
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="changed and before must name the same fields")
+    try:
+        return await ygo_service.undo_card_fields(card_id, changed, before, request.corrected, language)
+    except KeyError:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Card not found in database") from None
+    except ValueError as exc:
+        raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail=str(exc)) from exc
+
+
+@router.patch("/db/cards/{card_id}", response_model=EditedCard, dependencies=ADMIN)
 async def update_card_fields(card_id: int, request: CardFieldsUpdate,
-                             language: str = Depends(_language)) -> ApiCard:
+                             language: str = Depends(_language)) -> Any:
     fields = request.model_dump(exclude_unset=True, by_alias=True, mode="json")
     if not fields:
         raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="No fields to change")
+    before = (await _card(card_id, language)).model_dump(mode="json", by_alias=True)
+    corrected = await ygo_service.corrected_fields(card_id, language)
     try:
-        return await ygo_service.update_card_fields(card_id, fields, language)
+        card = await ygo_service.update_card_fields(card_id, fields, language)
     except KeyError:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Card not found in database") from None
     except ValueError as exc:
         raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(exc)) from exc
+    after = card.model_dump(mode="json", by_alias=True)
+    changed = [name for name in fields if before.get(name) != after.get(name)]
+    undo = CardEditUndo(changed=_values(after, changed), before=_values(before, changed),
+                        corrected=[name for name in changed if name in corrected]) if changed else None
+    return JSONResponse(jsonable_encoder({**after, "undo": undo and undo.model_dump(exclude_unset=True, by_alias=True)}))
 
 
 @router.delete("/db/cards/{card_id}", response_model=CountResponse, dependencies=ADMIN)

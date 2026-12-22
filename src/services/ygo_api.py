@@ -1283,6 +1283,33 @@ class YugiohService:
         logger.info(f"Edited card {card_id}: {sorted(changed)}")
         return card
 
+    async def corrected_fields(self, card_id: int, language: str = "en") -> List[str]:
+        """The fields of a card that have a local edit."""
+        doc = await self._run_off_loop(self.overlay.language, language)
+        return sorted(((doc.get("cards") or {}).get(str(card_id)) or {}).get("fields") or {})
+
+    @audited("Undo of a card edit")
+    @_catalog_mutation
+    async def undo_card_fields(self, card_id: int, changed: Dict[str, Any], before: Dict[str, Any], corrected: List[str],
+                               language: str = "en") -> ApiCard:
+        """Put the values ``before`` an edit back. ``ValueError`` if the card is no longer as the edit left it."""
+        cards = await self.load_card_database(language)
+        card = catalog_duplicates.single_card(cards, card_id)
+        if card is None:
+            raise KeyError(card_id)
+        current = card.model_dump(mode="json", by_alias=True)
+        if any(current.get(name) != value for name, value in changed.items()):
+            raise ValueError("The card was corrected again since, so this correction cannot be undone.")
+        validated = ApiCard(**{**current, **before})
+        await self._record_overlay(
+            language, lambda doc: catalog_overlay.restore_card_fields(doc, card_id, before, corrected),
+            summary=f"Undid the edit of card {validated.name}: {', '.join(sorted(before))}")
+        for name in before:
+            field = "def_" if name == "def" else name
+            setattr(card, field, getattr(validated, field))
+        await self.save_card_database(cards, language)
+        return card
+
     @audited("Reviewed catalog update")
     @_catalog_mutation
     async def apply_reviewed_update(self, fields: Dict[int, Dict[str, Any]], new_cards: List[ApiCard],

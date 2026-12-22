@@ -28,14 +28,15 @@ class OperationError(ValueError):
     def __init__(self, message: str, status: int = 400):
         super().__init__(message)
         self.status = status
+        self.field: Optional[str] = None  # of several operations the one that failed, as "operations.0"
 
 
 class StackChangedError(OperationError):
     """The caller saw another number of copies than there are now. ``current``: the stack, or ``None`` if it is gone."""
 
-    def __init__(self, current: Optional[Dict[str, Any]]):
-        now = f"there {_are(current['quantity'])} now" if current else "it is gone"
-        super().__init__(f"This stack was changed since you saw it: {now}. Nothing was changed", status=409)
+    def __init__(self, current: Optional[Dict[str, Any]], seen: Optional[int] = None):
+        now = f"there {_are(current['quantity'])} now, not {seen} as you saw" if current else "these copies are gone"
+        super().__init__(f"{now[0].upper()}{now[1:]}. Nothing was changed", status=409)
         self.current = current
 
 
@@ -112,7 +113,7 @@ def find_entry(collection: Collection, ref: EntryRef) -> Tuple[CollectionCard, C
             raise StackChangedError(None) from error
         raise
     if ref.expected_quantity is not None and ref.expected_quantity != entry.quantity:
-        raise StackChangedError(stack_row(card, variant, entry))
+        raise StackChangedError(stack_row(card, variant, entry), ref.expected_quantity)
     return card, variant, entry
 
 

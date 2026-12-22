@@ -9,6 +9,7 @@ from __future__ import annotations
 from typing import Any, Dict, List, Optional
 
 from fastapi import HTTPException, Query, status
+from pydantic import BaseModel, Field
 
 from src.api import common
 from src.api.common import make_router
@@ -17,7 +18,7 @@ from src.services.async_utils import io_bound
 from src.services.price_history import PriceValidationError
 from src.services.pricing_service import pricing_service
 from src.services.purchase_import import delete_order_with_cards, price_points
-from src.services.purchases_service import DuplicateOrderError, PurchaseOrderInput, purchases_service
+from src.services.purchases_service import DuplicateOrderError, PurchaseItem, PurchaseOrderInput, purchases_service
 
 router = make_router("purchases")
 
@@ -49,7 +50,27 @@ async def spend_summary(since: Optional[str] = None, until: Optional[str] = None
     return await io_bound(purchases_service.spend_summary, since=since, until=until, platform=platform)
 
 
-@router.get("/purchases/cards/{card_id}")
+class CardPurchase(PurchaseItem):
+    order_id: str
+    platform: str
+    seller: Optional[str]
+    external_order_id: Optional[str]
+    order_date: Optional[str]
+    currency: str
+
+
+class CostBasis(BaseModel):
+    quantity: int
+    cost: float
+    average: float
+
+
+class CardPurchases(BaseModel):
+    purchases: List[CardPurchase]
+    cost_basis: Dict[str, CostBasis] = Field(description="By currency; shipping is not in it")
+
+
+@router.get("/purchases/cards/{card_id}", response_model=CardPurchases)
 async def card_purchases(card_id: int, variant_id: Optional[str] = None) -> Dict[str, Any]:
     """Purchase history and cost basis of a card or one printing."""
     rows = await io_bound(purchases_service.purchases_for_variant, card_id, variant_id)
