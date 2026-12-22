@@ -67,7 +67,7 @@ def test_from_picture_to_collection(app):
     answered = app.client.post(f"{API}/review/items/b/resolve", json={"choice_id": choice, "revision": details["revision"]}).json()
     assert answered["where"] == "scan_session" and answered["items"][0]["state"] == "ready"
 
-    saved = app.client.post(f"{API}/scan/session/commit", json={"expected": 2}).json()
+    saved = app.client.post(f"{API}/scan/session/commit", json={"items": now(app, "a", "b")}).json()
     assert (saved["cards"], saved["in_review"]) == (2, 0)
     assert sum(e.quantity for c in app.collections.load_collection("main.json").cards for v in c.variants for e in v.entries) == 2
     assert app.client.get(f"{API}/scan/items").json()["total"] == 0

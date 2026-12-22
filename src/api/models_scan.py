@@ -248,6 +248,9 @@ class ScanItemList(BaseModel):
     items: List[ScanItemOut]
 
 
+MAX_SAVED = 20_000  # cards in one save
+
+
 class ItemSeen(Strict):
     """A card as it was on the screen."""
 
@@ -333,7 +336,7 @@ class ScanPrintings(BaseModel):
 
 class ScanSaveRequest(Strict):
     collection: Optional[str] = Field(None, description="Default: that of the session")
-    expected: Optional[int] = Field(None, ge=0, description="The number of cards on the button. If it changed since, nothing is saved")
+    items: List[ItemSeen] = Field(..., min_length=1, max_length=MAX_SAVED, description="The ready cards as they were shown. Exactly these are saved, or none")
 
 
 class ScanSaved(BaseModel):

@@ -47,7 +47,7 @@ def test_ready_cards_are_saved_and_questions_stay(desk):
     desk.scan(shows(seen("a")))
     desk.scan(shows(seen("b")))
     desk.scan(shows(seen("c", reason="rarity")))
-    done = desk.saver.save("main.json", expected=2)
+    done = desk.saver.save("main.json", seen={i.id: i.revision for i in desk.session.ready()})
     key = stack_key(desk.session.item("a"))
     assert stacks(desk) == {key: 2} and done.result["cards"] == 2
     assert [i.state for i in desk.items()] == ["saved", "saved", "needs_review"]
@@ -65,12 +65,27 @@ def test_two_people_saving_at_once_count_every_card_once(desk):
 
 def test_a_changed_list_or_a_missing_storage_saves_nothing(desk):
     desk.scan(shows(seen("a")))
-    with pytest.raises(SessionError, match="not 5"):
-        desk.saver.save("main.json", expected=5)
+    shown = {"a": desk.session.item("a").revision}
+    desk.session.edit(["a"], {"condition": "Good"})
+    with pytest.raises(SessionError, match="changed meanwhile"):
+        desk.saver.save("main.json", seen=shown)
     desk.session.edit(["a"], {"storage": "Gone"})
     with pytest.raises(SessionError, match="Gone"):
         desk.saver.save("main.json")
     assert not stacks(desk) and desk.items()[0].state == "ready"
+
+
+def test_a_save_takes_exactly_the_cards_that_were_shown(desk):
+    for name in "ab":
+        desk.scan(shows(seen(name)))
+    shown = {i.id: i.revision for i in desk.session.ready()}
+    desk.scan(shows(seen("c")))
+    desk.session.remove(["b"])  # the number is still right, the cards are not
+    with pytest.raises(SessionError) as error:
+        desk.saver.save("main.json", seen=shown)
+    assert (error.value.code, error.value.current) == ("session_changed", {"item_ids": ["b"]}) and not stacks(desk)
+    desk.saver.save("main.json", seen={"a": shown["a"]})
+    assert sum(stacks(desk).values()) == 1 and [i.id for i in desk.items("ready")] == ["c"]
 
 
 def test_a_failure_after_the_collection_was_saved_is_finished_later(desk, monkeypatch):

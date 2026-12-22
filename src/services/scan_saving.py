@@ -13,7 +13,7 @@ import logging
 import os
 import time
 import uuid
-from typing import Any, Dict, Iterable, List, Optional
+from typing import Any, Dict, Iterable, List, Mapping, Optional
 
 from src.core.audit_snapshots import _entry_key
 from src.core.models import ApiCard, Collection
@@ -88,8 +88,9 @@ class ScanSaver:
                 for item_id in (*step["data"].get("item_ids", ()), *(item["id"] for item in step["data"].get("items", ())))]
 
     # ------------------------------------------------------------------ saving
-    def save(self, filename: str, *, expected: Optional[int] = None, request_id: Optional[str] = None) -> Any:
-        """Every ready card. ``expected``: the number on the button; if it is no longer right nothing is saved."""
+    def save(self, filename: str, *, seen: Optional[Mapping[str, int]] = None, request_id: Optional[str] = None) -> Any:
+        """Every ready card, or exactly those of ``seen``: the revision that was shown, by card. If one of them is another
+        by now, nothing is saved. A card that became ready meanwhile waits for the next save."""
         operations = self.operations()
         if operations is None:
             raise SessionError("saving_not_ready", "Saving scanned cards is not part of this version yet. The cards stay in the list.", status=503)
@@ -100,8 +101,12 @@ class ScanSaver:
             items = self.session.ready()  # here, under every lock: a card that was saved meanwhile is not in it
             if not items:
                 raise SessionError("nothing_to_save", "There is no card to save.")
-            if expected is not None and expected != len(items):
-                raise SessionError("session_changed", f"There are {len(items)} cards to save now, not {expected}.", current={"ready": len(items)})
+            if seen is not None:
+                items = [item for item in items if seen.get(item.id) == item.revision]
+                other = sorted(seen.keys() - {item.id for item in items})
+                if other:
+                    raise SessionError("session_changed", f"{len(other)} of these cards changed meanwhile. Look at the list again; nothing was saved.",
+                                       current={"item_ids": other})
             self._add(collection, items)
             summary = f"Saved {len(items)} scanned card{'' if len(items) == 1 else 's'}"
             return parts(summary=summary, result={"cards": len(items), "collection": filename},
@@ -109,7 +114,7 @@ class ScanSaver:
                                undo_follow=[{"store": STORE, "data": {"items": [item.model_dump(mode="json") for item in items]}}])
 
         return operations.run(NAME, prepare, collection=filename, subject=f"scan_session#{uuid.uuid4().hex}", request_id=request_id,
-                              payload={"collection": filename, "expected": expected}, uses_ledger=False, locks=[lambda: self.session.lock])
+                              payload={"collection": filename, "cards": sorted(seen.items()) if seen is not None else None}, uses_ledger=False, locks=[lambda: self.session.lock])
 
     @staticmethod
     def _add(collection: Collection, items: List[ScanItem]) -> None:

@@ -155,9 +155,9 @@ async def release_camera(device_id: m.DeviceId = Query(...)) -> Response:
 @router.post("/scan/session/commit", response_model=m.ScanSaved)
 @answers
 async def save_session(request: m.ScanSaveRequest) -> m.ScanSaved:
-    """Save every ready card to a collection and take it off the list, as one step that can be undone as one.
+    """Save the ready cards that were shown to a collection and take them off the list, as one step that can be undone as one.
 
-    Open questions stay. `503 operation_pending`: the save is certain or being checked and finishes by itself; the
+    `409 session_changed` names the cards that are no longer as they were shown; then nothing is saved. Open questions stay. `503 operation_pending`: the save is certain or being checked and finishes by itself; the
     cards are locked until then, so nothing is counted twice.
     """
     session = scanning.scan_session
@@ -168,7 +168,7 @@ async def save_session(request: m.ScanSaveRequest) -> m.ScanSaved:
 
     def work() -> m.ScanSaved:
         try:
-            done = scanning.scan_saver.save(filename, expected=request.expected)
+            done = scanning.scan_saver.save(filename, seen={item.id: item.revision for item in request.items})
         except Exception as error:
             raise saving_error(error) from error
         counts = session.counts()
