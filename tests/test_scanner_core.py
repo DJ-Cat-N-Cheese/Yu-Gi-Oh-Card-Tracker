@@ -996,7 +996,21 @@ def test_after_the_last_picture_more_of_the_same_add_nothing(table):
     assert session._table.evidence.pictures == ScanSession.MOST_PICTURES
 
 
-@pytest.mark.parametrize("answer", ["null", "[[1]]", "{}", "[[\"T\", 1.0, [0, 0], []]]", "5", "[[\"T\", null, null, null]]"])
+def test_a_picture_refused_by_a_helper_that_worked_before_restarts_it(tmp_path, monkeypatch):
+    import sys
+    script = tmp_path / "helper.py"
+    script.write_text("import sys\nanswers = iter(['[]', 'null'])\nfor _ in sys.stdin:\n    print(next(answers), flush=True)\n")
+    monkeypatch.setattr(readers.AppleVisionReader, "command", staticmethod(lambda folder="": [sys.executable, str(script)]))
+    reader = readers.AppleVisionReader(first_timeout=20, timeout=5)
+    picture = np.zeros((300, 300), np.uint8)
+    assert reader.read(picture) == [] and reader.state == "ready"
+    with pytest.raises(OSError):
+        reader.read(picture)
+    assert reader.state == "cold" and reader.read(picture) == []
+    reader.close()
+
+
+@pytest.mark.parametrize("answer", ["[[1]]", "{}", "[[\"T\", 1.0, [0, 0], []]]", "5", "[[\"T\", null, null, null]]"])
 def test_a_helper_answer_of_the_wrong_shape_restarts_it(tmp_path, monkeypatch, answer):
     import sys
     script = tmp_path / "helper.py"

@@ -1,6 +1,6 @@
 """The recognition process: start, crash, idle stop, and what survives it. No models involved."""
+import multiprocessing
 import os
-import signal
 import threading
 import time
 
@@ -9,7 +9,7 @@ import pytest
 
 pytest.importorskip("cv2")
 
-from src.services.scanner.core.engine import EngineError, ScanEngine, slim
+from src.services.scanner.core.engine import EngineError, ScanEngine, _Memory, _serve, slim
 from src.services.scanner.core import network
 from src.services.scanner.core.network import NetworkSetup, NetworkUnavailable, convert
 from src.services.scanner.core.readers import ReaderUnavailable
@@ -230,9 +230,9 @@ def gone(number):
     return True
 
 
-@pytest.mark.parametrize("end", ["stop", "engine stuck", "server ends"])
+@pytest.mark.parametrize("end", ["stop", "engine stuck"])
 def test_the_text_helper_ends_with_its_engine(engine, tmp_path, end):
-    scanner = engine(reading, timeout=1. if end == "engine stuck" else 30.)
+    scanner = engine(reading, timeout=1.)
     scanner.GRACE = .5
     scanner.add_frame(PICTURE, FrameMeta("a"))
     helper, = helpers(tmp_path)
@@ -241,13 +241,26 @@ def test_the_text_helper_ends_with_its_engine(engine, tmp_path, end):
         scanner.stop()
     else:
         (tmp_path / "hang").touch()                     # it does not even notice that nobody listens any more
-        child = scanner._process
-        stuck = threading.Thread(target=scanner.add_frame, args=(PICTURE, FrameMeta("stuck")))
-        stuck.start()
-        if end == "server ends":
-            time.sleep(.5)
-            child.terminate()
-        stuck.join(30.)
+        assert scanner.add_frame(PICTURE, FrameMeta("stuck"))[0].reason == "not_read"
+    assert gone(helper)
+
+
+def test_the_text_helper_ends_when_the_server_ends(tmp_path):
+    """Nobody is left then to clean up after the process: Python only sends it a signal."""
+    pipe, theirs = multiprocessing.Pipe()
+    child = multiprocessing.get_context("spawn").Process(
+        target=_serve, args=(theirs, reading, {"en": []}, str(tmp_path), "", _Memory()), daemon=True)
+    child.start()
+    theirs.close()
+    assert pipe.poll(60.) and pipe.recv()[0] == "ready"
+    pipe.send((30., "add_frame", PICTURE, FrameMeta("a")))
+    assert pipe.poll(60.) and pipe.recv()[0] == "ok"
+    helper, = helpers(tmp_path)
+    (tmp_path / "hang").touch()
+    pipe.send((30., "add_frame", PICTURE, FrameMeta("stuck")))
+    time.sleep(.5)
+    child.terminate()
+    child.join(20.)
     assert gone(helper)
 
 
