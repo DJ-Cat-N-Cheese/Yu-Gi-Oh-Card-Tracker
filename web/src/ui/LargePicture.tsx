@@ -15,30 +15,45 @@ const GAP = 14;
 export function LargePicture({ children }: { children: ReactNode }) {
   const [shown, setShown] = useState<{ small: string; left: number; top: number }>();
   const timer = useRef<ReturnType<typeof setTimeout>>(undefined);
+  const next = useRef<() => void>(undefined); // what the timer will do
   const hide = () => {
     clearTimeout(timer.current);
+    next.current = undefined;
     setShown(undefined);
   };
   const over = ({ pointerType, buttons, target }: PointerEvent) => {
     hide();
     if (pointerType !== "mouse" || buttons > 0 || !(target instanceof Element)) return;
-    const picture = target.closest("li, .tile")?.querySelector<HTMLImageElement>("img.thumb, .art img");
+    const item = target.closest("li, .tile");
+    const picture = item?.querySelector<HTMLImageElement>("img.thumb, .art img");
     if (!picture) return;
-    timer.current = setTimeout(() => {
+    next.current = () => {
+      next.current = undefined;
+      if (!item?.matches(":hover")) return; // it was scrolled away
       const { left, right, top, bottom } = picture.getBoundingClientRect();
       const height = (WIDTH * 86) / 59;
       const beside = right + GAP + WIDTH <= window.innerWidth ? right + GAP : left - GAP - WIDTH;
       if (!picture.isConnected || beside < 0) return; // no room: the picture is large already
       setShown({ small: picture.currentSrc || picture.src, left: beside, top: Math.max(GAP, Math.min((top + bottom - height) / 2, window.innerHeight - height - GAP)) });
-    }, WAIT_MS);
+    };
+    timer.current = setTimeout(next.current, WAIT_MS);
   };
   const leave = useEffectEvent(hide);
+  /** The page may still move while it loads: the wait begins again, and what is open goes. */
+  const scrolled = useEffectEvent(() => {
+    const waiting = next.current;
+    hide();
+    if (!waiting) return;
+    next.current = waiting;
+    timer.current = setTimeout(waiting, WAIT_MS);
+  });
   useEffect(() => {
+    const onScroll = () => scrolled();
     const away = () => leave();
-    document.addEventListener("scroll", away, true);
+    document.addEventListener("scroll", onScroll, true);
     document.addEventListener("keydown", away, true);
     return () => {
-      document.removeEventListener("scroll", away, true);
+      document.removeEventListener("scroll", onScroll, true);
       document.removeEventListener("keydown", away, true);
       clearTimeout(timer.current);
     };

@@ -56,6 +56,16 @@ interface Where {
 
 const euros = (cents: number | null | undefined) => (cents === null || cents === undefined ? null : cents / 100);
 
+/** Fast moves are said together, as long as they go the same way. */
+function sameMove({ collection, storages, stacks }: Library, places: readonly Place[], count: number): NonNullable<Batch["same"]> {
+  const { file } = collection!;
+  const to = places[0]!.to;
+  const isOneWay = places.every((one) => one.to === to && (storages[stacks.storage[one.stack]!]?.name ?? null) !== to);
+  if (!isOneWay) return { kind: `moved in ${file}`, count, all: (sum) => `Moved ${counted(sum, "copy")}` };
+  if (to === null) return { kind: `taken out in ${file}`, count, all: (sum) => `Took ${counted(sum, "copy")} out` };
+  return { kind: `moved in ${file} to ${to}`, count, all: (sum) => `Moved ${counted(sum, "copy")} to ${to}` };
+}
+
 /** The collection as it will be, shown until the server has answered. Copies that are equal there become one stack. */
 export function movedHere(collection: Collection, moves: readonly Where[], make?: Move["make"]): Collection | undefined {
   const { entries } = collection;
@@ -142,7 +152,7 @@ export function useMove() {
       file,
       operations: moveOperations(library, left),
       text: text ?? (to === null ? `Took ${all} out of storage` : `Moved ${all} to ${to}`),
-      same: { kind: `moved in ${file}`, count, all: (sum) => `Moved ${counted(sum, "copy")}` },
+      same: sameMove(library, left, count),
       ...(make && { newStorage: { ...make, description: "", layout_type: "none", dividers: [] } }),
       onDone: () => to !== null && remember({ recent_storages: withStorage(preferences, to) }),
     };

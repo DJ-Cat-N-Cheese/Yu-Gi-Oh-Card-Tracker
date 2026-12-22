@@ -13,15 +13,17 @@ export interface TextMatch {
   printings: Uint8Array | undefined;
   /** Cards for which every printing counts. */
   wholeCard: Uint8Array;
+  /** Set if some copies were found only by where they are kept: then only these copies count. */
+  stacks: Uint8Array | undefined;
 }
 
 const CODE = /^[A-Z0-9]{2,6}-[A-Z0-9]*$/;
 
 /**
- * Finds cards by name, archetype and passcode, and printings by set code and by the full name of a rarity.
- * Undefined for an empty text. Storages are not searched; they have a filter.
+ * Finds cards by name, archetype and passcode, printings by set code and rarity, and with `places` copies by their
+ * storage. Undefined for an empty text.
  */
-export function searchText(library: Library, text: string, server?: ServerHits): TextMatch | undefined {
+export function searchText(library: Library, text: string, server?: ServerHits, places = false): TextMatch | undefined {
   const trimmed = text.trim();
   if (!trimmed) return undefined;
   const { cards, printings, rarities, sets, printingsOfCard, cardOf } = library;
@@ -77,10 +79,10 @@ export function searchText(library: Library, text: string, server?: ServerHits):
     }
   }
 
-  const rarity = rarities.findIndex(({ label, short, known }) => known && (fold(label) === query || (short.length > 2 && fold(short) === query)));
-  if (rarity >= 0) {
+  const wanted = raritiesFor(rarities, query);
+  if (wanted.size > 0) {
     printings.rarity.forEach((own, printing) => {
-      if (own === rarity) foundPrinting(printing, 680);
+      if (wanted.has(own)) foundPrinting(printing, 680);
     });
   }
 
@@ -89,10 +91,62 @@ export function searchText(library: Library, text: string, server?: ServerHits):
     if (card !== undefined && score[card] === 0) foundCard(card, Math.min(points, 1000) * 0.67); // below every own hit, in the server's order
   });
 
+  // Last, for only here a part of the copies of a printing can be meant.
+  const placed = places && query ? stacksAt(library, query) : undefined;
+  let stacks: Uint8Array | undefined;
+  if (placed) {
+    const { printing } = library.stacks;
+    stacks = new Uint8Array(printing.length);
+    for (let stack = 0; stack < stacks.length; stack++) if (found?.[printing[stack]!] || wholeCard[printings.card[printing[stack]!]!]) stacks[stack] = 1;
+    for (let stack = 0; stack < stacks.length; stack++) {
+      if (placed[stack] === 0) continue;
+      stacks[stack] = 1;
+      foundPrinting(printing[stack]!, placed[stack]!);
+    }
+  }
+
   if (found) {
     for (let card = 0; card < count; card++) {
       if (wholeCard[card]) for (const printing of groupOf(printingsOfCard, card)) found[printing] = 1;
     }
   }
-  return { score, printings: found, wholeCard };
+  return { score, printings: found, wholeCard, stacks };
+}
+
+/** The rarity with this name. Without one, every rarity in which a word begins like it: `secret`, `ultra`. */
+function raritiesFor(rarities: Library["rarities"], query: string): Set<number> {
+  const which = (test: (label: string, short: string) => boolean) =>
+    rarities.flatMap(({ label, short, known }, rarity) => (known && test(fold(label), fold(short)) ? [rarity] : []));
+  const exact = which((label, short) => label === query || (short.length > 2 && short === query));
+  return new Set(exact.length > 0 || query.length < 4 ? exact : which((label) => ` ${label}`.includes(` ${query}`)));
+}
+
+/** Points for the copies in a storage with this name or a part of it, also with the place in it: `blue binder p3`, `p3-s1`. Undefined if there are none. */
+function stacksAt({ stacks, storages }: Library, query: string): Uint16Array | undefined {
+  const names = storages.map(({ name }) => fold(name));
+  const words = query.split(" ");
+  const points = (storage: number, position: string): number => {
+    const name = names[storage]!;
+    if (name === query) return 850;
+    if (query.length > 2 && name.includes(query)) return 770;
+    if (!position) return 0;
+    if (position === query) return 860;
+    const [inName, others] = [words.filter((word) => name.includes(word)), words.filter((word) => !name.includes(word))];
+    return inName.length > 0 && others.length > 0 && others.every((word) => position.split(" ").includes(word)) ? 780 : 0;
+  };
+  // Thousands of copies share a place, and folding a text takes time.
+  const known = storages.map(() => new Map<string, number>());
+  const found = new Uint16Array(stacks.storage.length);
+  let isAny = false;
+  for (let stack = 0; stack < found.length; stack++) {
+    const storage = stacks.storage[stack]!;
+    if (storage < 0 || stacks.quantity[stack]! <= 0) continue;
+    const position = stacks.position[stack] ?? "";
+    let own = known[storage]!.get(position);
+    if (own === undefined) known[storage]!.set(position, (own = points(storage, fold(position))));
+    if (own === 0) continue;
+    found[stack] = own;
+    isAny = true;
+  }
+  return isAny ? found : undefined;
 }

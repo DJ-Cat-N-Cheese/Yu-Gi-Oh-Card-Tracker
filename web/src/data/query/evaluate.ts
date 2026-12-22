@@ -62,6 +62,8 @@ export interface Question {
   sort: Sort;
   view: View;
   serverHits?: ServerHits | undefined;
+  /** The text may also name a storage. Only for the whole collection: in a storage its own name would find everything. */
+  places?: boolean;
   /** For the order "changed": see `lastChangesQuery`. Without it nothing has a time. */
   lastChanges?: LastChanges | undefined;
 }
@@ -143,9 +145,9 @@ function stackTest({ stacks, storages, conditions, languages }: Library, filter:
  * The price of a card: the cheapest printing the owner has, of those that pass the filters. Only a card without
  * such a copy shows the cheapest printing there is. It is shown, sorted and filtered by this one number.
  */
-export function evaluate(library: Library, { filter, sort, view, serverHits, lastChanges }: Question): Result {
+export function evaluate(library: Library, { filter, sort, view, serverHits, lastChanges, places = false }: Question): Result {
   const { printings } = library;
-  const text = searchText(library, filter.text, serverHits);
+  const text = searchText(library, filter.text, serverHits, places);
   const { kept, rows, passesPrinting, copiesOf, copiesOfPrinting, prices } = passing(library, filter, view, text);
   const byCard = view === "cards";
   const order = Int32Array.from(kept.toSorted(comparison(library, sort, { rows, passesPrinting, copiesOf, prices, score: text?.score, lastChanges })));
@@ -204,7 +206,7 @@ function passing(library: Library, filter: Filter, view: View, text: ReturnType<
     const quantity = stacks.quantity[stack]!;
     if (quantity <= 0) return;
     ownedPrinting[printing] = 1;
-    if (testStack && !testStack(stack)) return;
+    if ((testStack && !testStack(stack)) || (text?.stacks && !text.stacks[stack])) return;
     passesStack[stack] = 1;
     copiesOfPrinting[printing]! += quantity;
   });
@@ -342,6 +344,8 @@ function comparison(library: Library, { key, descending }: Sort, columns: Column
   const byName = (a: number, b: number) => cards.nameRank[cardOfRow(a)]! - cards.nameRank[cardOfRow(b)]! || a - b;
   const direction = descending ? -1 : 1;
   if (key === "name") return (a, b) => direction * (cards.nameRank[cardOfRow(a)]! - cards.nameRank[cardOfRow(b)]!) || a - b;
+  const { score } = columns;
+  if (key === "relevance" && score) return (a, b) => direction * (score[cardOfRow(a)]! - score[cardOfRow(b)]!) || byName(a, b); // while somebody types
   const value = sortValues(library, key, columns);
   return (a, b) => {
     const left = value(a);

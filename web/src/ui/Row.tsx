@@ -32,8 +32,8 @@ interface RowProps {
   tip?: string | undefined;
   /** With a tick box in front; `name` is what it is called. Without `to` and `onOpen` the whole row ticks it. */
   select?: { name: string; checked: boolean; onChange: (checked: boolean) => void } | undefined;
-  /** marked: will be removed. new: just came in; the word stays. */
-  state?: "marked" | "new" | undefined;
+  /** marked: will be removed. new: just came in; the word stays. here: a link led to this one. */
+  state?: "marked" | "new" | "here" | undefined;
 }
 
 /** One line of a list. The link is the title, but the whole row can be pressed. */
@@ -50,6 +50,7 @@ export function Row({ title, detail, before, figure, actions, to, onOpen, tip, s
           : onOpen ? <button type="button" className="row-link" onClick={onOpen}>{name}</button> : name}
         {detail && <small>{detail}</small>}
         {state === "new" && <span className="row-new">New</span>}
+        {state === "here" && <span className="sr">, this is the one</span>}
         {state === "marked" && <span className="sr">, will be removed</span>}
       </span>
       {figure && <span className="num">{figure}</span>}

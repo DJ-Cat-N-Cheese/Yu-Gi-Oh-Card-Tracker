@@ -19,9 +19,11 @@ export function printingParams({ code, rarity, image }: PrintingName): URLSearch
 }
 /** The same as one text, for a choice, a key or anything else that is kept. Never keep a printing's position; see `Library`. */
 export const printingId = (printing: PrintingName): string => `${printingParams(printing)}`;
-/** A storage, opened where these copies are. */
-export const storageAddress = (name: string, position?: string | null): string =>
-  `/storage/${encodeURIComponent(name)}${position ? `?${new URLSearchParams({ at: position })}` : ""}`;
+/** A storage, opened where these copies are. `card`: the passcode, to find the card in a section or where nothing has a position. */
+export function storageAddress(name: string, position?: string | null, card?: number): string {
+  const place = new URLSearchParams({ ...(position && { at: position }), ...(card !== undefined && { card: `${card}` }) });
+  return `/storage/${encodeURIComponent(name)}${place.size > 0 ? `?${place}` : ""}`;
+}
 export const setAddress = (id: string): string => `/sets/${encodeURIComponent(id)}`;
 
 /** A card's picture; `large` is for one card on a page, not for lists. */

@@ -8,6 +8,7 @@ import { type Result, rowPrice } from "../data/query/evaluate";
 import type { RowPicture } from "../data/rowPicture";
 import { CopyMarks, LanguageFlags, ScansMark, StoragePlace } from "./CopyMarks";
 import { counted } from "./Figures";
+import { PlacesOf } from "./PlacesOf";
 import { Price } from "./Price";
 import { RarityStamp } from "./Rarity";
 import { Row, Thumb } from "./Row";
@@ -24,10 +25,16 @@ export interface RowParts {
   select: { checked: boolean; onChange: (checked: boolean) => void } | undefined;
   nearMint: boolean;
   showPrices: boolean;
+  /** Type, race and level, if that was chosen. */
+  facts?: string | undefined;
+  /** The place of the copies leads to their storage. */
+  leads?: boolean;
+  /** A link led to this one. */
+  isHere?: boolean;
 }
 
 /** The same as the pictures, a line each. With "printings" every kind of copy has its own line, with its place. */
-export function CardLines({ id = "collection", library, result, parts }: { id?: string; library: Library; result: Result; parts: (row: number) => RowParts }) {
+export function CardLines({ id = "collection", library, result, parts, goTo }: { id?: string; goTo?: number | undefined; library: Library; result: Result; parts: (row: number) => RowParts }) {
   return (
     <div className="lines-list">
       <VirtualList
@@ -35,9 +42,10 @@ export function CardLines({ id = "collection", library, result, parts }: { id?: 
         label={result.view === "cards" ? "Cards" : "Copies"}
         count={result.totals.rows}
         rowHeight={64}
+        goTo={goTo}
         render={(row) => {
           const { key, ...rest } = parts(row);
-          return <Line key={key || row} library={library} result={result} row={row} {...rest} />;
+          return <Line key={key || row} stackKey={key} library={library} result={result} row={row} {...rest} />;
         }}
       />
     </div>
@@ -46,7 +54,7 @@ export function CardLines({ id = "collection", library, result, parts }: { id?: 
 
 const hidden = { visibility: "hidden" } satisfies CSSProperties;
 
-function Line({ library, result, row, name, to, picture, stacks, select, nearMint, showPrices }: Omit<RowParts, "key"> & { library: Library; result: Result; row: number }) {
+function Line({ stackKey, library, result, row, name, to, picture, stacks, select, nearMint, showPrices, facts, leads = false, isHere = false }: Omit<RowParts, "key"> & { stackKey: string; library: Library; result: Result; row: number }) {
   const { printings, rarities } = library;
   const printing = result.printing[row]!;
   const stack = result.stack[row]!;
@@ -57,17 +65,20 @@ function Line({ library, result, row, name, to, picture, stacks, select, nearMin
   return (
     <Row
       title={name}
+      state={isHere ? "here" : undefined}
       {...(select ? { select: { name, ...select } } : { to })}
       before={<Thumb picture={picture.address} />}
       detail={
-        <span className="lines-cells">
+        <span className="lines-cells" data-stack={stackKey || undefined}>
           {code && <span className="lines-code">{code} <RarityStamp rarity={rarities[printings.rarity[printing]!]!} /></span>}
+          {facts !== undefined && <span className="lines-facts">{facts}</span>}
           <span className="lines-marks">
             {traits ? <CopyMarks traits={traits} always={nearMint} scans={picture.scans} /> : (
               <>{isCard && <LanguageFlags languages={summarise(library, stacks).languages} />}{picture.scans && <ScansMark scans={picture.scans} />}</>
             )}
           </span>
-          {traits?.storage && <span className="lines-place"><StoragePlace traits={traits} /></span>}
+          {leads && !select ? <span className="lines-place"><PlacesOf library={library} stacks={stacks} name={name} /></span>
+            : traits?.storage && <span className="lines-place"><StoragePlace traits={traits} /></span>}
         </span>
       }
       figure={

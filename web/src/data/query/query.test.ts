@@ -11,8 +11,8 @@ import { newestSets, percentOwned, setProgress } from "./sets";
 const NAME: Sort = { key: "name", descending: false };
 
 type Ask = Partial<Filter> & Partial<Omit<Question, "filter">>;
-function ask(library: ReturnType<typeof testLibrary>, { sort = NAME, view = "cards", serverHits, ...filter }: Ask) {
-  const result = evaluate(library, { filter: { ...EMPTY_FILTER, ...filter }, sort, view, serverHits });
+function ask(library: ReturnType<typeof testLibrary>, { sort = NAME, view = "cards", serverHits, places, ...filter }: Ask) {
+  const result = evaluate(library, { filter: { ...EMPTY_FILTER, ...filter }, sort, view, serverHits, places });
   const { cards, printings, rarities } = library;
   const names = Array.from(result.card, (card, row) => {
     const printing = result.printing[row]!;
@@ -299,9 +299,34 @@ describe("search", () => {
     expect(ask(library, { text: "secret rare" }).totals.printings).toBe(1);
   });
 
-  test("a storage's name is not a card", () => {
-    expect(ask(library, { text: "Beta Box" }).names).toEqual([]);
-    expect(ask(library, { text: "Beta" }).names).toEqual(["Beta Knight"]);
+  test("a part of a rarity finds every rarity with a word that begins so", () => {
+    expect(ask(library, { text: "secre", view: "printings" }).names).toEqual(["SD10-EN001 ScR", "SD1-EN009 PScR", "XY-EN001 C"]); // the last by its name
+    expect(ask(library, { text: "prism", view: "printings" }).names).toEqual(["SD1-EN009 PScR"]);
+    expect(ask(library, { text: "ecret rare", view: "printings" }).names).toEqual([]);
+    expect(ask(library, { text: "Rare", view: "printings" }).names).toEqual(["SD1-EN001 R", "SD10-EN002 R"]); // its whole name: only this one
+  });
+
+  test("the name of a storage finds the copies in it, and only these count", () => {
+    const stored = testLibrary(cards, [
+      own(1, "SD1-EN001", "Rare", { storage: "Blue Binder", position: "P3-S1", quantity: 2 }),
+      own(1, "SD1-EN001", "Rare", { storage: "Beta Box", quantity: 5, language: "DE" }),
+      own(2, "SD1-EN002", "Common", { storage: "Beta Box" }),
+      own(3, "SD10-EN003", "Common", { storage: "Blue Binder", quantity: 0 }),
+    ], {}, ["Beta Box", "Blue Binder"]);
+    const found = (text: string, view: View = "printings") => {
+      const { names, copies, totals } = ask(stored, { text, view, owned: "owned", places: true });
+      return [names, copies, totals.copies];
+    };
+    expect(found("blue binder")).toEqual([["SD1-EN001 R"], [2], 2]);
+    expect(found("blue", "cards")).toEqual([["Alpha Dragon"], [2], 2]);
+    expect(found("blue binder", "stacks")).toEqual([["SD1-EN001 R"], [2], 2]);
+    expect(found("binder p3 s1")).toEqual([["SD1-EN001 R"], [2], 2]);
+    expect(found("P3-S1")).toEqual([["SD1-EN001 R"], [2], 2]);
+    expect(found("binder p4")).toEqual([[], [], 0]);
+    expect(found("box", "cards")).toEqual([["Alpha Dragon", "Beta Knight"], [5, 1], 6]);
+    expect(found("alpha", "cards")).toEqual([["Alpha Dragon"], [7], 7]); // found by its name: every copy
+    expect(ask(stored, { text: "box", languages: ["EN"], owned: "owned", places: true }).names).toEqual(["Beta Knight"]);
+    expect(ask(stored, { text: "box", owned: "owned" }).names).toEqual([]); // only where it is asked for
   });
 
   test("a passcode finds the card, also that of another artwork", () => {
