@@ -1,7 +1,7 @@
 import { expect as plain, type Locator, type Page, type Route } from "@playwright/test";
 
 import type { components } from "../../src/api/schema";
-import { expectAccessible, expectNoSidewaysScroll, makeCollection, openSignedIn, ownPreferences, signIn } from "../app/helpers";
+import { expectAccessible, expectNoSidewaysScroll, later, makeCollection, openSignedIn, ownPreferences, signIn } from "../app/helpers";
 import { test } from "../quiet";
 import { entriesOf, entryOf, line, list, message, ownName, product, record, row, send } from "./helpers";
 
@@ -332,9 +332,21 @@ for (const next of ["Try again", "Save sale"] as const) {
   test(`a sale whose answer was lost is not taken for one of another device, and ${next} saves it once`, async ({ page }) => {
     const { file, buyer, window } = await onlyCopy(page, CARDS[next]);
     await loseFirstAnswer(page);
+    // What can be sold is just being loaded again when the sale is sent, and the answer already knows of the sale.
+    const isSold = later();
+    const options = "**/api/v1/money/sale-options?*";
+    await page.route(options, async (route) => {
+      await isSold.promise;
+      return route.continue();
+    });
+    const asked = page.waitForRequest(options);
+    await record(page, { type: "expense", date: "2026-02-13", counterparty: ownName("Post"), lines: [{ label: "Sleeves", quantity: 1, amount: "1.00" }] });
+    const loading = await asked;
     await button(window, "Save sale").click();
     await expect(button(window, "Try again")).toBeVisible();
     expect(await copiesIn(page, file)).toBe(0);
+    isSold.resolve();
+    await loading.response();
     await page.waitForTimeout(1000); // what is left is loaded again
     await expect(window).not.toContainText("changed meanwhile");
     await button(window, next).click();
