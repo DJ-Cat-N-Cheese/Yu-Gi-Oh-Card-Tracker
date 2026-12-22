@@ -86,5 +86,5 @@ export function changedText(seen: ProductInput | undefined, now: ProductInput): 
     const value = now[name];
     return name === "name" || typeof value === "number" ? `${SAID[name]}: ${value}` : SAID[name];
   });
-  return `Changed on another device${changed.length > 0 ? ` (${changed.join(", ")})` : ""}. Close this and look again.`;
+  return `Changed meanwhile${changed.length > 0 ? ` (${changed.join(", ")})` : ""}. Close this and look again.`;
 }

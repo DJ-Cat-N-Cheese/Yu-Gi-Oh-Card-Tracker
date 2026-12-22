@@ -219,7 +219,7 @@ class OpeningScanner:
                 return done.result, done.operation_id, done.replayed
             except _Changed:
                 continue
-        raise ConflictError("this card is being changed on another device; try again in a moment")
+        raise ConflictError("this card is being changed at the moment; try again")
 
     def _still(self, name: str, pull: Optional[Pull], saved: Dict[str, Any]) -> None:
         """Under the locks: what is about to be changed is what was found."""

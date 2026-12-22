@@ -522,7 +522,7 @@ test("two pages save the same cards: once, and the slower one is told", async ({
     await route.fallback();
   }, { times: 1 });
   await page.getByRole("button", { name: "Save 1 card" }).click();
-  await expect(page.getByRole("region", { name: "Messages" }).getByText("Already saved on another device.")).toBeVisible();
+  await expect(page.getByRole("region", { name: "Messages" }).getByText("Already saved.", { exact: true })).toBeVisible();
   expect(await copiesIn(page, file)).toBe(1);
 });
 

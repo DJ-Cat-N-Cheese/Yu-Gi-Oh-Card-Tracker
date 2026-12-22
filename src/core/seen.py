@@ -9,7 +9,7 @@ class ChangedMeanwhile(Exception):
     """Somebody else changed it since. The API answers 409 ``revision_changed``; ``current`` is what it holds now."""
 
     def __init__(self, current: Any = None) -> None:
-        super().__init__("This was changed on another device meanwhile. Look at it and save again.")
+        super().__init__("This was changed meanwhile. Look at it and save again.")
         self.current = current
 
 

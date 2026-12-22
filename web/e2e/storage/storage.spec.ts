@@ -357,7 +357,7 @@ test("Edit saves only what was changed here; what another device did stays, and 
   await change(page, "PATCH", path, { description: "Top shelf", dividers: ["Traps", "Spells", "Other device"], layout_type: "box" });
   await dialog.getByRole("textbox", { name: "Name of the section" }).first().fill("Hand traps");
   await dialog.getByRole("button", { name: "Save" }).click();
-  await expect(dialog.getByText(/It was changed on another device/)).toBeVisible();
+  await expect(dialog.getByText(/It was changed meanwhile/)).toBeVisible();
   await expect(dialog.getByLabel("Description")).toHaveValue("Top shelf");
   await expect(dialog.getByRole("textbox", { name: "Name of the section" })).toHaveCount(3);
   expect((await now()).dividers).toEqual(["Traps", "Spells", "Other device"]); // nothing is saved yet

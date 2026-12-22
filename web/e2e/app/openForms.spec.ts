@@ -35,7 +35,7 @@ async function changedUnheard(page: Page, path: RegExp, act: () => Promise<void>
 }
 
 const choice = (window: Locator, how: "Keep mine" | "Take the other", field: string) => window.getByRole("button", { name: `${how}: ${field}`, exact: true });
-const CHANGED = "This was changed on another device meanwhile.";
+const CHANGED = "This was changed meanwhile.";
 
 // ------------------------------------------------------------------------------------------------ O-01: correct card
 

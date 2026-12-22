@@ -67,7 +67,7 @@ export async function saveOnTop(file: string, before: Storage, changes: ReturnTy
     if (!revisions.has(key)) {
       const { data: now, error, response } = await api.GET("/api/v1/collections/{filename}/storage/{name}", { params });
       if (!now) throw new ApiError(response.status, error as never, response.headers);
-      if (!isUnchanged(before, now)) throw new ApiError(412, { code: "revision_changed", detail: "It was changed on another device. This is how it is now, with your changes. Look at it and save again.", current: now } as never);
+      if (!isUnchanged(before, now)) throw new ApiError(412, { code: "revision_changed", detail: "It was changed meanwhile. This is how it is now, with your changes. Look at it and save again.", current: now } as never);
       revisions.set(key, response.headers.get("ETag") ?? "*");
     }
     try {

@@ -42,7 +42,7 @@ export function useAnswers() {
       }
       setWaiting((old) => old.filter((one) => one !== sent));
       if (output?.answered) sayDone(client, output.waiting ? (output.soon ? "Saved. Corrected right after this check" : "Saved. Corrected once updates are on again") : doneText(sent.label, output.answered, sent.name), output);
-      else if (output && skipped.length === 0) say("Already answered on another device");
+      else if (output && skipped.length === 0) say("Already answered");
       if (skipped.length > 0) say(`${counted(skipped.length, "question")} still open: ${skipped[0]!.reason}`, { bad: true });
     },
     onNotSaved: () => setWaiting([]), // all of them are questions again

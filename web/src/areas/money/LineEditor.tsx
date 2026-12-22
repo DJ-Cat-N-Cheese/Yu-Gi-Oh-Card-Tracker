@@ -215,7 +215,7 @@ function useSale({ line, item, quantity, cents, about, collection, isSaving }: {
       ))}
       {isOther && !isSaving && (
         <Decision reason={tries || undefined} action={<Button small onClick={() => { seePurchase(); seeCards(); }}>Go on with this</Button>}>
-          <b>{quantity > 1 ? "These copies were" : "This copy was"} sold or changed on another device.</b> {[
+          <b>{quantity > 1 ? "These copies were" : "This copy was"} sold or changed meanwhile.</b> {[
             cards && stacks.length > 0 && "Another copy would be taken out now.", // that there is none stands above
             purchase && choices.length > 0 && "It would count for another purchase now.",
           "If this sale is recorded there already, press Cancel.",
