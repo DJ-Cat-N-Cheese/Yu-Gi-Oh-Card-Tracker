@@ -52,6 +52,23 @@ test.describe("Collection", () => {
     await expect(wall(page)).toHaveCount(2);
   });
 
+  test("a sort order counts also if the page is left at once", async ({ page }) => {
+    await ownCollection(page, "Leave", [WIZARD, KNIGHT]);
+    await openSignedIn(page, "/cards");
+    await expect(wall(page)).toHaveCount(2);
+    await page.getByRole("button", { name: /^Sort/ }).click();
+    const entry = page.getByRole("menuitemcheckbox", { name: "Copies" });
+    await entry.waitFor();
+    await entry.evaluate((element: HTMLElement) => {
+      element.click();
+      document.querySelector<HTMLElement>('a[href="/decks"]')!.click();
+    });
+    await expect(page.getByRole("heading", { level: 1 })).toHaveText("Decks");
+    await page.locator('a[href="/cards"]').filter({ visible: true }).first().click();
+    await expect(page.getByRole("button", { name: "Sort: Copies" })).toBeVisible();
+    await change(page, "PATCH", "/preferences", { cards: { sort: null } });
+  });
+
   test("says why there is nothing, and leads out of it", async ({ page }) => {
     await ownCollection(page, "Empty");
     await openSignedIn(page, "/cards");

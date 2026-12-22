@@ -1,7 +1,7 @@
 import "./menu.css";
 
 import { Menu } from "@base-ui/react/menu";
-import { useRef, useState } from "react";
+import { useState } from "react";
 import { useNavigate } from "react-router";
 
 import { useClosesOnBack } from "../back";
@@ -19,7 +19,6 @@ export interface MenuPopupProps {
 export function MenuPopup({ anchor, label, entries, onClose }: MenuPopupProps) {
   const navigate = useNavigate();
   const [open, setOpen] = useState(true);
-  const chosen = useRef<() => void>(undefined);
   useClosesOnBack(open, () => setOpen(false));
 
   return (
@@ -32,15 +31,12 @@ export function MenuPopup({ anchor, label, entries, onClose }: MenuPopupProps) {
         setOpen(next);
       }}
       onOpenChangeComplete={(next) => {
-        if (next) return;
-        onClose();
-        openedFrom(anchor);
-        chosen.current?.();
+        if (!next) onClose();
       }}
     >
       <Menu.Portal>
         <Menu.Positioner anchor={anchor} align="end" sideOffset={6} collisionPadding={8} className="popup-place">
-          <Menu.Popup className="menu" aria-label={label} finalFocus={() => focusAfter(anchor)}>
+          <Menu.Popup className="menu" aria-label={label} finalFocus={() => (isBehindWindow(anchor) ? false : focusAfter(anchor))}>
             {entries.map((entry, index) =>
               entry === "line" ? (
                 <Menu.Separator key={`line-${index}`} className="menu-line" />
@@ -48,7 +44,12 @@ export function MenuPopup({ anchor, label, entries, onClose }: MenuPopupProps) {
                 <Entry
                   key={entry.label}
                   entry={entry}
-                  onChosen={() => (chosen.current = entry.to === undefined ? entry.onSelect : () => void navigate(entry.to))}
+                  onChosen={() => {
+                    // At once, not when the menu has faded out: who leaves the page before that would lose the choice.
+                    openedFrom(anchor);
+                    if (entry.to === undefined) entry.onSelect();
+                    else void navigate(entry.to);
+                  }}
                 />
               ),
             )}
@@ -58,6 +59,9 @@ export function MenuPopup({ anchor, label, entries, onClose }: MenuPopupProps) {
     </Menu.Root>
   );
 }
+
+/** The entry has opened a window; the focus stays in it. */
+const isBehindWindow = (element: HTMLElement) => element.closest('[inert], [aria-hidden="true"]') !== null;
 
 function Entry({ entry, onChosen }: { entry: Exclude<MenuEntry, "line">; onChosen: () => void }) {
   const common = { className: entry.danger ? "menu-item danger" : "menu-item", disabled: entry.disabled ?? false, onClick: onChosen };
