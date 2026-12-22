@@ -1,6 +1,6 @@
 import { expect, type Page, test } from "@playwright/test";
 
-import { expectAccessible, expectNoSidewaysScroll, isPhone, openSignedIn, ownCollection } from "../app/helpers";
+import { change, expectAccessible, expectNoSidewaysScroll, isPhone, openSignedIn, ownCollection } from "../app/helpers";
 import { addScan, CARD, printingsOf, type TestPrinting } from "./helpers";
 
 const [BLUE, GREEN, RED] = ["#33a", "#3a3", "#a33"];
@@ -13,6 +13,11 @@ const more = async (page: Page, entry: string) => {
   await page.locator("main").getByRole("button", { name: "More", exact: true }).click();
   await page.getByRole("menuitem", { name: entry }).click();
 };
+
+interface DeckLine {
+  display_name: string;
+  filename: string;
+}
 
 /** Two English copies in a binder, a German one of the same line, and one of another printing, each with a scan. */
 async function start(page: Page): Promise<{ first: TestPrinting; german: TestPrinting; second: TestPrinting }> {
@@ -105,6 +110,47 @@ test("copies are edited in place, with one Undo", async ({ page }) => {
   await page.getByRole("button", { name: "Undo", exact: true }).click();
   await expect(copies(page)).toContainText("Blue Binder");
   await expect(copies(page)).not.toContainText("Red Binder");
+});
+
+test("a copy that becomes equal to another one is counted together only if that was chosen", async ({ page }) => {
+  await openSignedIn(page, "/");
+  const [first] = (await printingsOf(page, CARD)) as [TestPrinting];
+  const copy = { card_id: CARD, ...first, language: "EN", condition: "Near Mint" };
+  await ownCollection(page, "Equal", [{ ...copy, storage_location: "Blue", quantity: 2 }, { ...copy, storage_location: "Red" }], ["Blue", "Red"]);
+  await page.goto(`/cards/${CARD}`);
+  const rows = copies(page).getByRole("listitem");
+  await rows.filter({ hasText: "Blue" }).getByRole("button", { name: /^Edit / }).click();
+  await page.getByRole("dialog").getByLabel("Storage").selectOption("Red");
+  await page.getByRole("dialog").getByRole("button", { name: "Save copy" }).click();
+  const question = page.getByRole("dialog", { name: "You already have this copy" });
+  await expect(question).toContainText("3 copies in one line");
+  await expectAccessible(page, "[role=dialog]");
+  await expect(rows).toHaveCount(2); // nothing is saved yet
+  await question.getByRole("button", { name: "Count together" }).click();
+  await expect(rows).toHaveCount(1);
+  await expect(rows.getByRole("textbox").or(rows.getByRole("spinbutton"))).toHaveValue("3");
+  await page.getByRole("button", { name: "Undo", exact: true }).click();
+  await expect(rows).toHaveCount(2);
+});
+
+test("copies go into the chosen part of a deck, three at most", async ({ page }) => {
+  await start(page);
+  const name = `Deck ${test.info().project.name} ${Date.now()}`;
+  await change(page, "POST", "/decks", { name, main: [CARD] });
+  await page.goto(`/cards/${CARD}`);
+  await page.getByRole("button", { name: "Add to deck" }).click();
+  const form = page.getByRole("dialog", { name: "Add to deck" });
+  await form.getByLabel("Deck").selectOption({ label: name });
+  await expect(form).toContainText("1 already in the deck");
+  await form.getByText(/^Side/).click();
+  await form.getByRole("button", { name: "One more" }).click();
+  await expect(form.getByRole("button", { name: "One more" })).toBeDisabled();
+  await form.getByRole("button", { name: "Add 2" }).click();
+  await done(page, `added to ${name}`);
+  const decks = (await (await page.request.get("/api/v1/decks")).json()) as DeckLine[];
+  const { filename } = decks.find((deck) => deck.display_name === name)!;
+  const deck = (await (await page.request.get(`/api/v1/decks/${encodeURIComponent(filename)}`)).json()) as { main: number[]; side: number[] };
+  expect([deck.main.length, deck.side.length]).toEqual([1, 2]);
 });
 
 test("the printings can be searched, and a copy added to one", async ({ page }) => {

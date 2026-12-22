@@ -4,51 +4,83 @@ Nothing may be lost. A line is done when its last column names a test of the **s
 
 - **base**: rule or route exists with a test, the screen does not exist yet
 - **open**: nothing built for it yet
+- **by eye**: built and looked at, no test of the screen
 
 ## Hand-back 1: collection (`/cards`)
 
 | Old function | New place | Status |
 |---|---|---|
-| By card (Consolidated), by printing (Collectors) | Switch | base: `query.test.ts` |
-| Choose, create, rename, delete, export, merge a collection | Header, with the new collection dialog | base: routes in `test_api_storage_settings_coverage.py`; merge open |
-| View across all collections, view of no collection | Header | open |
-| Search by name, set, passcode, rarity, storage | Search field | base: `query.test.ts`, `quick.test.ts` |
-| Sort by name, ATK, DEF, level, newest, price, copies, set code; both directions | Sort and view | base: `query.test.ts` |
-| Owned / all cards | First chip | base: `query.test.ts` |
-| Tiles, list | Toolbar | open |
-| Undo the last change | Note after a change, toolbar | base: `UndoService` tests |
-| Value, cards, printings, copies; each can be hidden | Figures | base: `query.test.ts` |
-| Rarities, languages and conditions as a breakdown | "Breakdown" | open |
-| Filter: set, rarity, price | Filters, Printing | base: `query.test.ts` |
-| Filter: copies owned, storage, language, condition, edition | Filters, My copies | base: `query.test.ts` |
-| Filter: card type, attribute, monster type, spell and trap type, archetype, group, ability, level, link number, scale, ATK, DEF | Filters, Card itself | base: `query.test.ts` |
-| New: link arrows, cards without a price | Filters | base: `query.test.ts`, `test_app_data_api.py` |
-| Reset the filters | Clear, one by one or all | base: `query.test.ts` |
-| Tile: picture, copies, flag, level, name, type, storage and position, condition, edition, set code, rarity, price | Tile, list and what holding shows | open |
-| Resting the mouse shows the card large | Same, only with a mouse | open |
-| From a tile to its storage | Copies on the card page, list | open |
-| Number of results, pages | Result line, one long list | base: `query.test.ts` (number) |
-| Export what is shown, CSV and JSON | Menu | open |
-| New: pictures of exactly this printing, "My scans" only when chosen | Sort and view | base: `pictures.test.ts`, `test_pictures_api.py` |
+| By card (Consolidated), by printing (Collectors) | Switch with both numbers | `e2e/app/cards.spec.ts`, `e2e/cards/collection.spec.ts` "own scans are on the tiles" |
+| Choose, create, rename, delete, export, merge a collection | Header and Settings (foundation) | base: routes in `test_api_storage_settings_coverage.py`; merge open |
+| View across all collections, view of no collection | Header (foundation) | open |
+| Search by name, set, passcode, rarity, storage | Search field | `e2e/app/cards.spec.ts`, `query.test.ts` |
+| Sort by name, ATK, DEF, level, newest, price, copies, set code; both directions | Sort menu, "Reversed" | `e2e/app/cards.spec.ts`, `query.test.ts` |
+| Owned / all cards; new: not owned | First chip | `e2e/app/cards.spec.ts`, `query.test.ts` |
+| Tiles, list | "What is shown" | `e2e/cards/collection.spec.ts` "as a list" |
+| Undo the last change | Note after a change, "More" | `e2e/cards/collection.spec.ts` "several are moved" |
+| Value, cards, printings, copies; the value and prices can be hidden | Figures, "What is shown" | `e2e/cards/collection.spec.ts` "as a list". The numbers of cards, printings and copies cannot be hidden: they are the labels of the switch |
+| Rarities, languages and conditions as a breakdown | Arrow beside the figures | `e2e/cards/collection.spec.ts` "the figures open", `src/areas/cards/cards.test.ts` |
+| Filter: set, rarity, price | Chips, "More filters" | `e2e/cards/collection.spec.ts` "every filter", `query.test.ts` |
+| Filter: copies owned, storage, language, condition, edition | Same, group "My copies" | `e2e/cards/collection.spec.ts` "every filter", `query.test.ts` |
+| Filter: card type, attribute, monster type, spell and trap type, archetype, group, ability, level, link number, scale, ATK, DEF | Same, groups for the card | `query.test.ts` (each rule); the fields by eye |
+| New: link arrows, cards without a price | "More filters" | `query.test.ts`, `test_app_data_api.py` |
+| Reset the filters | Cross on each chip, "Clear filters" | `e2e/cards/collection.spec.ts` "every filter", `e2e/app/cards.spec.ts` |
+| Tile: picture, copies, flag, name, storage and position, condition, edition, set code, rarity, price | Tile, words on hover or hold, list | `e2e/cards/collection.spec.ts` "as a list", `e2e/app/cards.spec.ts`. Level and type: card page |
+| Resting the mouse shows the card large | Same, only with a mouse | `e2e/cards/collection.spec.ts` "the mouse resting" |
+| From a tile to its storage | Filter "Storage", place in the list | open: the link comes with the storage screen |
+| Number of results, pages | Switch, one long list | `e2e/app/cards.spec.ts` |
+| Export what is shown, CSV and JSON | "More" | `e2e/cards/collection.spec.ts` "what is shown can be saved", `src/areas/cards/cards.test.ts` |
+| New: select several, move, remove | "More", bar below | `e2e/cards/collection.spec.ts` "several are moved", `src/areas/cards/cards.test.ts` |
+| New: pictures of exactly this printing, "My scans" only when chosen | "What is shown" | `e2e/cards/collection.spec.ts` "own scans are on the tiles", `src/areas/cards/cards.test.ts` |
 
 ## Hand-back 1: card page (`/cards/:id`)
 
 | Old function | New place | Status |
 |---|---|---|
-| Large picture with its source | Picture; the catalog picture opens, never a scan | base: `pictures.test.ts`, `test_pictures_api.py` |
-| Type, attribute, monster type, archetype, level, rank, link number and arrows, ATK, DEF, scale, type line, text | Card text | open |
-| Copies: all, per printing, per storage | Copies | base: `query.test.ts` |
-| Facts of the printing: owned, set, code, rarity, language, condition, edition | Below the title, Copies | open |
-| Market prices with source and day | Price | open |
-| What was paid: purchases, sum, average cost | Price, "What you paid" | open |
-| New: price history per printing | Price | open |
-| All printings with code, name, rarity, price | Printings | open |
-| Add, take out, remove copies; language, set, rarity, condition, storage, position, edition, artwork, number | Copies: plus and minus, "Add copy", "Edit copy" | base: routes in `test_api_storage_settings_coverage.py` |
-| A copy like this exists already: merge or cancel | The form | open |
-| Add to a deck: number, Main, Extra, Side | "Add to deck" | open |
-| Add artwork: link, file, pasted; normal and large | Menu | base: `test_pictures_api.py`, `test_remote_picture.py` |
-| Correct the card, also ATK, DEF and level | Menu | open (route exists) |
-| New: own scans, move to a copy, delete, bring back | Gallery | base: `test_card_scans.py`, `test_pictures_api.py` |
+| Large picture with its source | Gallery; the catalog picture opens, never a scan | `e2e/card/card.spec.ts` "the catalog picture opens" |
+| Type, attribute, monster type, archetype, level, rank, link number and arrows, ATK, DEF, scale, type line, text | "Card text", in every language of the server | `e2e/card/card.spec.ts` "the printings can be searched", `e2e/app/cards.spec.ts` |
+| Copies: all, per printing, per storage | "My copies" | `e2e/card/card.spec.ts` "copies are edited", `e2e/app/cards.spec.ts` |
+| Facts of the printing: owned, set, code, rarity, language, condition, edition | Below the title, "My copies" | `e2e/app/cards.spec.ts`, `e2e/card/card.spec.ts` "the view of a printing" |
+| Market prices with source and day | "Prices today" | `e2e/app/cards.spec.ts`; the table by eye |
+| What was paid: purchases, sum, average cost | "What you paid" | by eye; a test comes with the money pages |
+| New: price history per printing | Below | `e2e/app/cards.spec.ts` |
+| All printings with code, name, rarity, price | "Printings" | `e2e/card/card.spec.ts` "the printings can be searched" |
+| Add, take out, remove copies; language, set, rarity, condition, storage, position, edition, artwork, number | Plus and minus, "Add copy", "Edit copy" | `e2e/card/card.spec.ts` "copies are edited", `e2e/app/cards.spec.ts` |
+| A copy like this exists already: merge or cancel | "Edit copy": "Count together" | `e2e/card/card.spec.ts` "a copy that becomes equal" |
+| Add to a deck: number, Main, Extra, Side | "Add to deck" | `e2e/card/card.spec.ts` "copies go into the chosen part" |
+| Add artwork: link, file, pasted; normal and large | "More" | `e2e/card/card.spec.ts` "back closes" (window), `test_pictures_api.py`, `test_remote_picture.py` |
+| Correct the card, also ATK, DEF and level | "More" | `e2e/card/card.spec.ts` "an own price" |
+| New: enter a price of one's own | "More" | `e2e/card/card.spec.ts` "an own price" |
+| New: own scans, compare, move to a copy, delete, bring back | Gallery, "Deleted scans" | `e2e/card/card.spec.ts` "a scan can be compared" |
+| New: scans of exactly the printing or copy that is open | Gallery | `e2e/card/card.spec.ts` "the view of a printing" |
+
+### The owner's 21 concepts on both pages
+
+"By eye" means looked at in the screenshots at 390 and 1440 px, without a test.
+
+| Concept | Collection | Card page | Checked |
+|---|---|---|---|
+| 1 Microinteraction | Press, chips, bar slides in | Count changes at the press | `e2e/app/cards.spec.ts` "several quick presses" |
+| 2 Progressive disclosure | Four chips, the rest in "More filters" | Tabs, "More" | `e2e/cards/collection.spec.ts` "every filter" |
+| 3 Microcopy | "Move 3 copies to", "Show 3 printings" | "Add 2", "Bring back" | `e2e/cards/collection.spec.ts`, `e2e/card/card.spec.ts` |
+| 4 Signifier | Chips and arrow visible without hovering | Plus, minus, pencil, "Enlarge" | by eye |
+| 5 Optimistic UI | View choices at once; moving and removing wait for the answer | Number of copies at once, "Try again" after a refusal | `e2e/app/cards.spec.ts` "after a refusal" |
+| 6 Skeleton | Tiles, figures and filter bar in final size | Picture, chart, rows | `e2e/app/cards.spec.ts` "while loading", `steady.spec.ts` |
+| 7 Perceived performance | Windows loaded when needed; small pictures first | Small picture first, then large | no time measured |
+| 8 Smart defaults | View, sorting and look are kept; storages used last come first | "Add copy" keeps language, condition and storage; the printing stays open unless chosen | `e2e/app/cards.spec.ts` "Add copy takes over", `e2e/cards/collection.spec.ts` "as a list" |
+| 9 Inline validation | "Enter a name" at the field | "Enter an amount, for example 12.50" | `e2e/cards/collection.spec.ts` "several", `e2e/card/card.spec.ts` "an own price" |
+| 10 Forgiving format | Search: codes without hyphen, small typing errors | Price "12,50" and "12.50" | `query.test.ts`, `e2e/card/card.spec.ts` "an own price" |
+| 11 Reversibility | One Undo for everything moved or removed, no question before | Undo for number, edit, scan | `e2e/cards/collection.spec.ts` "several", `e2e/card/card.spec.ts` |
+| 12 Direct manipulation | Tick several and act; nothing to drag here | Zoom by pinch and buttons, arrows between pictures | by eye; pinching not tested |
+| 13 Spatial continuity | The place in the list is kept when coming back | Tab and printing stand in the address | `components.spec.ts`, `e2e/app/cards.spec.ts` |
+| 14 Haptic feedback | Does not apply: nothing is recognised or dropped here | Does not apply | - |
+| 15 Empty state | No cards, no match, loading failed: each with its next step | "You have no copy of this card." | `e2e/app/cards.spec.ts` "a failure says so" |
+| 16 Contextual help | Every mark has its words on hover, focus and hold | Same | `components.spec.ts` |
+| 17 Chunking | Filters in groups that fold | Prices, purchases, facts as parts | `e2e/cards/collection.spec.ts` "every filter" |
+| 18 Visual hierarchy | Cards first; one main button only while selecting | One main button, "Add copy" | by eye |
+| 19 Recognition | Options with counts, flags and stamps; storages as a list | Pictures of printings and copies to choose from | `e2e/cards/collection.spec.ts` "the figures open" |
+| 20 Wayfinding | Filters, view and sorting in the address | Printing and tab in the address; back closes a window first | `e2e/app/cards.spec.ts`, `e2e/card/card.spec.ts` "back closes" |
+| 21 Scent | "What this consists of", numbers on both switches | "Printings 78", "My copies 4", "Deleted scans 2" | `e2e/card/card.spec.ts`, `e2e/app/cards.spec.ts` |
 
 ## Hand-back 2: storage (`/storage`)
 
