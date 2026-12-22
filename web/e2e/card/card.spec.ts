@@ -494,17 +494,26 @@ test("an added artwork can be taken back", async ({ page }) => {
 });
 
 test("prices of today name their source and age, and what was paid leads to its order", async ({ page }) => {
-  const { first } = await start(page);
+  const { first, second } = await start(page);
+  const bought = { kind: "card", card_id: CARD, card_name: "Card", language: "EN", currency: "USD", order_date: "2026-11-03", seller: "Fictional Shop" };
   await page.route(`**/api/v1/purchases/cards/${CARD}`, (route) => route.fulfill({ json: {
-    purchases: [{ kind: "card", card_id: CARD, card_name: "Card", set_code: first.set_code, rarity: first.rarity, language: "EN", quantity: 2, unit_price: 3.5, currency: "USD", order_id: "o1", order_date: "2026-11-03", seller: "Fictional Shop" }],
-    cost_basis: { USD: { quantity: 2, cost: 7, average: 3.5 } },
+    purchases: [
+      { ...bought, set_code: second.set_code, rarity: second.rarity, quantity: 1, unit_price: 90, order_id: "o2", condition: "Played", first_edition: true },
+      { ...bought, set_code: first.set_code, rarity: first.rarity, quantity: 2, unit_price: 3.5, order_id: "o1", condition: null, first_edition: null },
+      { ...bought, set_code: first.set_code, rarity: first.rarity, quantity: 1, unit_price: 6.5, order_id: "o3", condition: "Near Mint", first_edition: false },
+    ],
+    cost_basis: { USD: { quantity: 4, cost: 103.5, average: 25.875 } },
   } }));
   await page.route("**/api/v1/prices/latest*", (route) => route.fulfill({ json: [
     { key: "a", subject: { kind: "card", card_id: CARD }, source: "cardmarket", currency: "EUR", price_type: "trend", point: { t: "2020-01-02", p: 4.25 } },
   ] }));
   await page.goto(at(first));
   const paid = page.getByRole("region", { name: "What you paid" });
-  await expect(paid.getByRole("listitem").filter({ hasText: "3 November 2026, Fictional Shop" }).getByRole("link")).toHaveAttribute("href", /\/money\/purchases\/o1$/);
+  // Each printing for itself, the open one first, so a dear one does not colour the price of a cheap one.
+  await expect(paid.getByRole("heading", { level: 3 })).toHaveText([new RegExp(`${first.set_code}.*3 bought, \\$4\\.50 each`), new RegExp(`${second.set_code}.*1 bought, \\$90\\.00 each`)]);
+  await expect(paid.getByRole("listitem").nth(1)).toContainText("Fictional Shop, Near Mint, Unlimited");
+  await expect(paid.getByRole("listitem").nth(2)).toContainText("Fictional Shop, Played, 1st edition");
+  await expect(paid.getByRole("listitem").filter({ hasText: "3 November 2026" }).filter({ hasText: "Condition not known, Edition not known" }).getByRole("link")).toHaveAttribute("href", /\/money\/purchases\/o1$/);
   await expect(paid).toContainText("$7.00");
   await expect(paid).toContainText("$3.50 each");
   const prices = page.getByRole("region", { name: "Prices today" });
@@ -513,4 +522,26 @@ test("prices of today name their source and age, and what was paid leads to its 
   await expect(prices).toContainText("Cardmarket trend, 2 January 2020");
   await expect(prices).toContainText("€4.25");
   await expectNoSidewaysScroll(page);
+});
+
+test("a copy can get a set code and a rarity that the catalog does not have", async ({ page }) => {
+  const { first } = await start(page);
+  await page.goto(`/cards/${CARD}`);
+  await copies(page).getByRole("listitem").filter({ hasText: first.set_code }).first().getByRole("button", { name: /^Edit / }).click();
+  const form = page.getByRole("dialog", { name: "Edit copy" });
+  await form.getByLabel("Printing").selectOption({ label: "Not in this list" });
+  await expect(form.getByLabel("Set code")).toHaveValue(first.set_code); // so that one wrong letter is quickly put right
+  await form.getByLabel("Set code").fill("LOB EN 001 ?");
+  await form.getByRole("button", { name: "Save copy" }).click();
+  await expect(form.getByText("Enter the code on the card, for example LOB-EN001")).toBeVisible();
+  await form.getByLabel("Set code").fill("zzzz-en999");
+  await form.getByLabel("Rarity").selectOption({ label: "Ultra Rare" });
+  await expectAccessible(page, "[role=dialog]");
+  await expectNoSidewaysScroll(page);
+  await form.getByRole("button", { name: "Save copy" }).click();
+  await done(page, "2 copies changed");
+  await expect(copies(page)).toContainText("ZZZZ-EN999");
+  await page.getByRole("button", { name: "Undo", exact: true }).click();
+  await expect(copies(page)).not.toContainText("ZZZZ-EN999");
+  await expect(copies(page)).toContainText(first.set_code);
 });

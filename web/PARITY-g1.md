@@ -16,8 +16,6 @@ Found by comparing the old pages with this app once more. The lines below may sa
 | C-04, C-05 | Search by the name of a storage, by a part of a rarity | Cards |
 | C-06 | From a tile or line straight to its place in Storage | Cards |
 | C-07 | Level, card type and race in the list, by choice | Cards |
-| C-09 | Any set code and rarity for a copy in "Edit copy" | Card page |
-| C-10 | What was paid for each printing, with condition and edition | Card page |
 | C-11 | Right click takes a copy out or puts one in | Storage |
 | C-12, C-13 | The order of the storages and of the cards in one is remembered | Storage |
 | C-14 | Condition, edition, set code, rarity and language on the slot | Storage |
@@ -30,7 +28,7 @@ Found by comparing the old pages with this app once more. The lines below may sa
 | Old function | New place | Status |
 |---|---|---|
 | By card (Consolidated), by printing (Collectors) | Switch with both numbers | `e2e/app/cards.spec.ts`, `e2e/cards/collection.spec.ts` "own scans are on the tiles" |
-| Choose, create, rename, delete, export a collection | Menu of the collection in the bar at the top, also with only one or none. Everything as JSON (Import reads it again), a table as CSV. New: Undo for renaming and deleting; scans, purchases, value history, undo log and the last choice go along | done, `e2e/cards/whole.spec.ts`, `test_deleted_collections.py`, `test_card_scans.py` |
+| Choose, create, rename, delete, export a collection | Menu of the collection in the bar at the top, also with only one or none. Everything as JSON (Import reads it again), a table as CSV. New: Undo for renaming and deleting; the last 20 deleted ones come back later too, under a new name if theirs is taken; scans, purchases, value history, undo log and the last choice go along | done, `e2e/cards/whole.spec.ts`, `test_deleted_collections.py`, `test_card_scans.py` |
 | Merge two collections: storages with the same name, two prices | `/collections/merge`, from the menu of the collection and beside "Import"; new: Undo, "Delete the two old ones" (scans and purchases follow the copies) | done, `e2e/cards/merge.spec.ts`, `tests/test_api_merge.py` |
 | View across all collections, view of no collection | Chooser at the top; all together is only for looking | done, `e2e/app/wishes.spec.ts` "all collections", `e2e/cards/collection.spec.ts` "with all collections". "No collection" on Sets and Decks only; here "All cards" does the same |
 | Search by name, set, passcode, rarity, storage | Search field | Name, set, passcode: `e2e/app/cards.spec.ts`, `query.test.ts`. **open**: storage (C-04), a part of a rarity (C-05) |
@@ -63,7 +61,7 @@ Found by comparing the old pages with this app once more. The lines below may sa
 | Copies: all, per printing, per storage | "My copies" | `e2e/card/card.spec.ts` "copies are edited", `e2e/app/cards.spec.ts` |
 | Facts of the printing: owned, set, code, rarity, language, condition, edition | Below the title, "My copies" | `e2e/app/cards.spec.ts`, `e2e/card/card.spec.ts` "the view of a printing" |
 | Market prices with source and day | "Prices today" | `e2e/app/cards.spec.ts`, `e2e/card/card.spec.ts` "prices of today" |
-| What was paid: purchases, sum, average cost | "What you paid" | `e2e/card/card.spec.ts` "prices of today" |
+| What was paid: purchases, sum, average cost, for each printing, with condition and edition | "What you paid" | `e2e/card/card.spec.ts` "prices of today" |
 | New: price history per printing | Below | `e2e/app/cards.spec.ts` |
 | All printings with code, name, rarity, price | "Printings" | `e2e/card/card.spec.ts` "the printings can be searched" |
 | Add, take out, remove copies; language, set, rarity, condition, storage, position, edition, artwork, number | Plus and minus, "Add copy", "Edit copy" | `e2e/card/card.spec.ts` "copies are edited", `e2e/app/cards.spec.ts` |

@@ -9,40 +9,80 @@ import { Fold } from "../../ui/Fold";
 import { Loading } from "../../ui/Loading";
 import { Note } from "../../ui/Note";
 import { Price } from "../../ui/Price";
+import { RarityStamp } from "../../ui/Rarity";
 import { List, Row } from "../../ui/Row";
 import { cardPurchasesQuery, fullCardQuery, latestPricesQuery, printingWords, type Schemas, variantOf } from "./queries";
 
-/** What was paid for this card. Not there for a card that was never bought. */
-export function WhatYouPaid({ library, card }: { library: Library; card: number }) {
-  const { data, error, refetch } = useQuery(cardPurchasesQuery(library.cards.id[card]!));
+interface Bought {
+  code: string | undefined;
+  rarity: string | undefined;
+  rows: Schemas["CardPurchase"][];
+}
+
+/** One group per printing, the open one first. The order says which printing it was; a rarity of the same code is another one. */
+function byPrinting(purchases: Schemas["CardPurchase"][], open: { variant: string | undefined; code: string; rarity: string } | undefined): Bought[] {
+  const groups = new Map<string, Bought>();
+  let first: Bought | undefined;
+  for (const one of purchases) {
+    const { variant_id: variant, set_code: code, rarity } = one;
+    const key = variant ?? `${code ?? ""}|${rarity ?? ""}`.toUpperCase();
+    const group = groups.get(key) ?? { code: code ?? undefined, rarity: rarity ?? undefined, rows: [] };
+    group.rows.push(one);
+    groups.set(key, group);
+    if (!open) continue;
+    if (variant && open.variant ? variant === open.variant : code?.toUpperCase() === open.code.toUpperCase() && rarity === open.rarity) first ??= group;
+  }
+  const all = [...groups.values()];
+  return first ? [first, ...all.filter((one) => one !== first)] : all;
+}
+
+/** `3 bought, €4.50 each`, one part per currency. */
+function average(rows: Schemas["CardPurchase"][]): string {
+  const sums = new Map<string, { copies: number; cost: number }>();
+  for (const { currency, quantity, unit_price: price } of rows) {
+    const sum = sums.get(currency) ?? { copies: 0, cost: 0 };
+    sums.set(currency, { copies: sum.copies + quantity, cost: sum.cost + price * quantity });
+  }
+  return [...sums].map(([currency, { copies, cost }]) => `${copies} bought, ${money(cost / copies, currency)} each`).join("; ");
+}
+
+/** What was paid for this card, for each printing. Not there for a card that was never bought. */
+export function WhatYouPaid({ library, card, printing }: { library: Library; card: number; printing: number }) {
+  const id = library.cards.id[card]!;
+  const { data, error, refetch } = useQuery(cardPurchasesQuery(id));
+  const full = useQuery(fullCardQuery(id));
   if (error && !data) {
     return <section aria-label="What you paid"><Note kind="bad" action={<Button small onClick={() => void refetch()}>Try again</Button>}>Your purchases could not be loaded. {messageOf(error)}</Note></section>;
   }
   if (!data || data.purchases.length === 0) return null;
+  const { printings, rarities } = library;
+  const open = printing < 0 ? undefined : { variant: variantOf(library, printing, full.data), code: printings.code[printing]!, rarity: rarities[printings.rarity[printing]!]!.label };
   return (
     <section className="card-part" aria-label="What you paid">
       <h2>What you paid</h2>
-      <List label="Purchases">
-        {data.purchases.map(({ order_id: id, set_code: code, language, quantity, order_date: date, seller, platform, unit_price: price, currency }, index) => (
-          <Row
-            // A purchase has no id of its own for a line; the same order may hold a card twice.
-            // oxlint-disable-next-line react/no-array-index-key
-            key={`${id} ${index}`}
-            title={<>{language && <Flag language={language} />} {code ?? "Printing not known"}{quantity > 1 && <small className="card-times"> ×{quantity}</small>}</>}
-            detail={[date ? longDate(date) : "Date unknown", seller || platform].filter(Boolean).join(", ")}
-            to={`/money/purchases/${id}`}
-            figure={<span className="card-paid">{money(price * quantity, currency)}{quantity > 1 && <small>{money(price, currency)} each</small>}</span>}
-          />
-        ))}
-      </List>
-      <Fold title="Averages">
-        <dl className="card-details">
-          {Object.entries(data.cost_basis).map(([currency, { quantity, cost, average }]) => (
-            <div key={currency}><dt>{quantity} bought for {money(cost, currency)}</dt><dd>{money(average, currency)} each</dd></div>
-          ))}
-        </dl>
-        <p className="small">Without postage and fees. They are in the order.</p>
-      </Fold>
+      {byPrinting(data.purchases, open).map(({ code, rarity, rows }) => {
+        const known = rarities.find((one) => one.label === rarity);
+        const name = [code ?? "Printing not known", rarity].filter(Boolean).join(", ");
+        return (
+          <div key={`${rows[0]!.variant_id} ${name}`} className="card-bought">
+            <h3>{code ?? "Printing not known"} {known ? <RarityStamp rarity={known} /> : rarity} <small>{average(rows)}</small></h3>
+            <List label={`Purchases of ${name}`}>
+              {rows.map(({ order_id: order, language, quantity, condition, first_edition: first, order_date: date, seller, platform, unit_price: price, currency }, index) => (
+                <Row
+                  // A purchase has no id of its own for a line; the same order may hold a card twice.
+                  // oxlint-disable-next-line react/no-array-index-key
+                  key={`${order} ${index}`}
+                  title={<>{language && <Flag language={language} />} {date ? longDate(date) : "Date unknown"}{quantity > 1 && <small className="card-times"> ×{quantity}</small>}</>}
+                  detail={[seller || platform, condition ?? "Condition not known", first === null || first === undefined ? "Edition not known" : first ? "1st edition" : "Unlimited"].filter(Boolean).join(", ")}
+                  to={`/money/purchases/${order}`}
+                  figure={<span className="card-paid">{money(price * quantity, currency)}{quantity > 1 && <small>{money(price, currency)} each</small>}</span>}
+                />
+              ))}
+            </List>
+          </div>
+        );
+      })}
+      <p className="small">Without postage and fees. They are in the order.</p>
     </section>
   );
 }

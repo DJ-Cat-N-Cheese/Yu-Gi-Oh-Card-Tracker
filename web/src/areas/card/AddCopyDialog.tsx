@@ -14,12 +14,12 @@ import { codeForLanguage } from "../../data/setCodes";
 import { sayDone } from "../../data/undo";
 import { Button } from "../../ui/Button";
 import { Dialog } from "../../ui/Dialog";
-import { CheckBox, Select, TextField } from "../../ui/Field";
+import { CheckBox, Select } from "../../ui/Field";
 import { counted } from "../../ui/Figures";
 import { fieldsReady, useField } from "../../ui/useField";
 import { NotSavedNote } from "../../ui/NotSavedNote";
 import { Stepper } from "../../ui/Stepper";
-import { readCode } from "./setCode";
+import { OtherPrinting, useOtherPrinting } from "./OtherPrinting";
 
 /** Stands for a printing that the catalog does not have. No printing has such an id. */
 const OTHER = "other";
@@ -73,8 +73,7 @@ function AddCopyForm({ library, file, card, printing, id, onBusy, onDone }: AddC
   const all = [...groupOf(library.printingsOfCard, card)];
   const chosen = useField(printing ?? (all.length === 0 ? OTHER : ""), (one) => (one === OTHER || (one && printingWithId(library, card, one) !== undefined) ? undefined : "Choose the printing you have"));
   const other = chosen.value === OTHER;
-  const typedCode = useField("", (text) => (!other || readCode(text) ? undefined : "Enter the code on the card, for example LOB-EN001"));
-  const typedRarity = useField("", (text) => (!other || text ? undefined : "Choose the rarity"));
+  const byHand = useOtherPrinting(other);
   const [language, setLanguage] = useState(last?.language ?? "EN");
   const [condition, setCondition] = useState(last?.condition ?? BEST_KNOWN);
   const [first, setFirst] = useState(false); // never preselected: it is worth money and easily overlooked
@@ -96,10 +95,10 @@ function AddCopyForm({ library, file, card, printing, id, onBusy, onDone }: AddC
   });
   const submit = (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault();
-    if (!fieldsReady(event.currentTarget, [into, chosen, typedCode, typedRarity]) || collection.isPending) return;
+    if (!fieldsReady(event.currentTarget, [into, chosen, ...byHand.fields]) || collection.isPending) return;
     // A typed code is taken as it stands on the card; the one of the catalog may be of another language.
     const known = other ? undefined : printingName(library, printingWithId(library, card, chosen.value)!);
-    const { code, rarity, image } = known ? { ...known, code: codeForLanguage(known.code, language, vocabulary.regions) } : { code: readCode(typedCode.value)!, rarity: typedRarity.value, image: null };
+    const { code, rarity, image } = known ? { ...known, code: codeForLanguage(known.code, language, vocabulary.regions) } : { ...byHand.typed!, image: null };
     onBusy(true);
     setFile(into.value);
     remember({ new_copies: { language, condition, storage: storage || null } });
@@ -127,15 +126,7 @@ function AddCopyForm({ library, file, card, printing, id, onBusy, onDone }: AddC
         {[...options].map(([one, name]) => <option key={one} value={one}>{name}</option>)}
         <option value={OTHER}>Not in this list</option>
       </Select>
-      {other && (
-        <div className="card-add-other">
-          <TextField label="Set code" autoComplete="off" autoCapitalize="characters" spellCheck={false} hint="As it is on the card" {...typedCode.props} />
-          <Select label="Rarity" value={typedRarity.value} error={typedRarity.props.error} onChange={(event) => typedRarity.set(event.target.value)}>
-            <option value="" disabled>Choose a rarity</option>
-            {vocabulary.rarities.map((one) => <option key={one.id} value={one.id}>{one.label}</option>)}
-          </Select>
-        </div>
-      )}
+      {other && <OtherPrinting library={library} other={byHand} />}
       <Select label="Language" value={language} onChange={(event) => setLanguage(event.target.value)}>
         {vocabulary.languages.map((one) => <option key={one.id} value={one.id}>{one.label}</option>)}
       </Select>
