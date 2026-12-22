@@ -139,3 +139,24 @@ test("on a quiet day it walks over the bar, takes no room and leaves with the pa
   await page.locator("main").getByRole("link", { name: "Import" }).click();
   await expect(page.locator(".cm")).toHaveCount(0);
 });
+
+test("what is only known as a price of the card stands beside the value and never in it", async ({ page }) => {
+  const file = await ownCollection(page, "General", [DRAGON, { ...KNIGHT, storage_location: "Box" }], ["Box"]);
+  await page.route("**/app/prices/*", async (route) => {
+    const answer = await route.fetch();
+    const prices = (await answer.json()) as { states: string[]; state: number[]; cents: (number | null)[] };
+    await route.fulfill({ response: answer, json: { ...prices, states: [...prices.states, "card"], cents: prices.cents.map(() => 750), state: prices.state.map(() => prices.states.length) } });
+  });
+  await openSignedIn(page, "/");
+  await expect(page.locator(".home-value")).toHaveText("No prices");
+  await expect(page.locator(".home-facts")).toContainText("≈ €22.50 for 3 copies with only a card price");
+  await expectNoSidewaysScroll(page);
+  for (const address of ["/cards", "/storage", "/storage/Box"]) {
+    await page.goto(address);
+    await expect(page.locator(".figures"), `${address} of ${file}`).toContainText("€0.00");
+    await expect(page.locator(".figures")).toContainText(address === "/storage/Box" ? "+ ≈ €7.50card price" : "+ ≈ €22.50card price");
+    await expectNoSidewaysScroll(page);
+    await expectAccessible(page);
+    await page.screenshot({ path: `test-results/look-general${address.replaceAll("/", "-")}-${test.info().project.name}.png` });
+  }
+});

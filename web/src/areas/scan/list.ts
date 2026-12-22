@@ -1,5 +1,5 @@
 import type { Library } from "../../data/library";
-import type { PriceValue, TotalValue } from "../../data/money";
+import { type PriceValue, type TotalValue, ValueSum } from "../../data/money";
 import { filterOptions } from "../../data/query/filter";
 import type { Item } from "../../data/scan";
 import { fold } from "../../data/text";
@@ -135,21 +135,14 @@ export function listed(items: readonly Item[], question: ListQuestion, library?:
 
 /** The cards that will be saved and what they are worth. Undefined while prices load. */
 export function valueOf(items: readonly Item[], price: (item: Item) => PriceValue | undefined): TotalValue | undefined {
-  let cents = 0;
-  let uncertain = 0;
-  let copiesWithoutPrice = 0;
+  const sum = new ValueSum();
   for (const item of items) {
     if (item.state !== "ready") continue;
     const found = price(item);
     if (!found) return undefined;
-    if (found.amount === null) copiesWithoutPrice++;
-    else {
-      const own = Math.round(found.amount * 100);
-      cents += own;
-      if (found.state === "low" || found.state === "offer_only") uncertain += own;
-    }
+    sum.add(found.amount === null ? -1 : Math.round(found.amount * 100), found.state, 1);
   }
-  return { amount: cents / 100, currency: "EUR", uncertain: uncertain / 100, copiesWithoutPrice };
+  return sum.value;
 }
 
 /** `now`, `4 s`, `3 min`, `2 h`, `5 days` */

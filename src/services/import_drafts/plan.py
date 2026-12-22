@@ -14,6 +14,7 @@ from dataclasses import dataclass, field
 from typing import Any, Dict, Iterable, List, Literal, Optional, Tuple
 
 from src.core.models import Collection, CollectionEntry, StorageDefinition
+from src.core.stack_cost import entry_cost
 from src.services.import_drafts.model import Draft, Row
 from src.services.import_drafts.reader import product_type
 from src.services.import_drafts.stacks import StackKey, differences, fill_in, replaced, without_rate
@@ -71,6 +72,8 @@ class Saves:
     removed_stacks: int = 0  # from how many stacks; ``Plan.removals`` names them
     expected: int = 0  # ordered copies recorded as still on their way
     prices: int = 0  # stacks whose price or date is set; when everything is replaced: whose values change
+    new_prices: int = 0  # copies whose purchase price becomes another one, or that get their first
+    kept_storages: int = 0  # replace: storages the source does not name; they stay, without cards
     lost_prices: Dict[str, int] = field(default_factory=dict)  # by currency: prices that stay empty without an exchange rate
     accessories: int = 0  # recorded with the purchase only
     new_products: int = 0
@@ -565,8 +568,12 @@ def _saves(draft: Draft, planner: _Planner, rows: List[RowPlan], counts: Dict[st
     saved = [p for p in rows if p.status in SAVED]
     out.lost_prices, out.prices = _lost_prices(draft, rows), len(planner.revalued)
     if options.mode == "prices_only":
+        out.new_prices = sum(entry.quantity for key in planner.revalued for old, entry in zip(planner.entries[key], planner.after[key])
+                             if entry_cost(old) != entry_cost(entry))
         out.sealed = sum(p.row.arrived for p in saved if p.row.kind == "sealed")
     elif options.mode == "replace":
+        named = {key[5] for key, count in planner.replaced.items() if count} | planner.listed_storages
+        out.kept_storages = 0 if draft.state == "committed" else len(planner.storages - named)
         for key in {**planner.before, **planner.replaced}:
             change = planner.replaced.get(key, 0) - planner.before.get(key, 0)
             out.cards, out.removed = out.cards + max(change, 0), out.removed + max(-change, 0)

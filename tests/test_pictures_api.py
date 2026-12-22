@@ -354,3 +354,11 @@ def test_a_picture_the_catalog_has_noted_already_stays(client, catalog, monkeypa
     with pytest.raises(OSError):
         artwork(client)
     assert (len(list(catalog.folder.iterdir())) == 2) == noted
+
+
+def test_every_rarity_in_an_older_file_name_is_still_read():
+    """Files on people's disks keep Yugipedia's short forms, which are not always those on the badges."""
+    for short in ("C SP SSP R SR UR ScR UtR GR GUR GScR PGR PlR PlScR PScR QCScR StR CR SFR SHR MSR PR UPR GGR 10000ScR DNPR DRPR "
+                  "DSPR DUPR PUR PCR UScR EScR NPR SPR ScPR").split():
+        assert card_pictures.printed_card(f"BlueEyes-LOB-EN-{short}-1E.png").rarity == short
+    assert card_pictures.printed_card("BlueEyes-LOB-EN-XX-1E.png") is None

@@ -108,6 +108,14 @@ describe("which panels", () => {
     expect(draw(model.panels[0]!, model.from, model.to, 700, 245)).toBeUndefined();
     expect(model.latest?.point.value).toBe(5);
   });
+  it("shows the range, and no line, as long as the version is not known", () => {
+    const model = build(history([series({ link_confirmed: false, points: [{ ...point(1, 1), value: null, low: 2, high: 50 }] })]));
+    expect(model.latest).toMatchObject({ range: true, point: { low: 2, high: 50 } });
+    expect(draw(model.panels[0]!, model.from, model.to, 700, 245)!.lines[0]!.pieces.every((piece) => piece.line === undefined && piece.band)).toBe(true);
+  });
+  it("takes a price without a statement about its confidence as it is", () => {
+    expect(build(history([usd({ points: [{ ...point(1, 4), confidence: null }] })])).latest!.point.confidence).toBe("high");
+  });
   it("leaves out points without a value", () => {
     expect(build(history([series({ points: [{ ...point(1, 1), value: null }, point(2, 3, { confidence: "none" })] })])).latest).toBeUndefined();
   });

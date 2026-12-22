@@ -33,6 +33,23 @@ def _keep_edits(file: str, quantity: int, interrupted: bool = False, condition: 
     return name
 
 
+def _ask(name: str, kinds: str, card: int = 1200) -> int:
+    """Open questions about the card database, one for each of ``kinds``; ``name`` makes them the test's own."""
+    from src.services.updates import catalog_updates as catalog
+    from src.services.updates import tell_pages
+
+    facts = {"printing": {"set_code": f"NEW-EN{card}", "set_name": "New Set", "rarity": "Rare", "image_id": card},
+             "artwork": {"set_code": f"DS{card % 90 + 10}-EN900", "set_name": "Demo Set", "rarities": ["Rare"], "artworks": 3, "image_ids": [1002, 1003]},
+             "field": {"field": "desc", "current": f"Fictional text of card {card - 1000}.", "proposed": "A corrected text. " * 12},
+             "many_changes": {"since": name}, "unlisted": {"set_code": "DS10-EN902", "variant_id": "none"},
+             "renumbered": {"field": "id", "current": card, "proposed": 9999}}
+    asked = [{"id": f"{name}-{at}", "group": f"{name}-{at}", "kind": kind, "language": "en", "card_id": card + at, "name": f"{name} {at + 1}",
+              "reason": "only one source says so", "seen": "2026-12-22", **facts[kind]} for at, kind in enumerate(kinds.split(","))]
+    catalog.store.take_back([], asked)
+    tell_pages()
+    return len(asked)
+
+
 def main() -> None:
     for name in [name for name in os.environ if name.startswith("OPENYUGI_")]:
         del os.environ[name]
@@ -63,6 +80,7 @@ def main() -> None:
         shutdown.GRACE_SECONDS = 1.0
         app = create_app()
         app.router.routes.insert(0, APIRoute("/e2e/keep-edits", _keep_edits, methods=["POST"]))
+        app.router.routes.insert(0, APIRoute("/e2e/ask", _ask, methods=["POST"]))
         GracefulServer(server_config(app, host=HOST, port=PORT, log_level="warning")).run()
         os.chdir("/")
 

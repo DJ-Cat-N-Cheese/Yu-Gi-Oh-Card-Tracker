@@ -65,6 +65,7 @@ DAMAGED = ("OpenYuGi's own note about it is damaged, so it cannot be finished. C
            "keep both as they are, or take the purchase back")
 SKIPPED = {"import_draft": "The import itself could not be marked, because its file is damaged; everything else is done. "
                            "Throw it away in the list of imports.",
+           "purchase_prices": "The purchase prices in the price history could not be updated; everything else is done.",
            "purchase_order": "The purchase prices of this order could not be updated; everything else is done."}
 Record = Dict[str, Any]
 

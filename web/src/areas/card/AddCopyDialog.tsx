@@ -65,8 +65,10 @@ function AddCopyForm({ library, file, card, printing, id, onBusy, onDone }: AddC
   const last = usePreferences()?.new_copies;
   const remember = useRememberChoice();
   const { files = [file] } = useOpenCollection();
-  // Fixed when the window opens: if another collection is opened elsewhere, the copies still go where the window says.
-  const into = useField(file, (name) => (files.includes(name) ? undefined : "This collection is gone. Choose another one"));
+  // It follows the page until somebody chooses here, or the copies are on their way.
+  const [chosenFile, setFile] = useState<string>();
+  const target = chosenFile ?? file;
+  const into = { value: target, problem: files.includes(target) ? undefined : "This collection is gone. Choose another one", show: () => undefined };
   // The printing is kept by its name. Its position can belong to another printing after any change.
   const all = [...groupOf(library.printingsOfCard, card)];
   const chosen = useField(printing ?? (all.length === 0 ? OTHER : ""), (one) => (one === OTHER || (one && printingWithId(library, card, one) !== undefined) ? undefined : "Choose the printing you have"));
@@ -99,6 +101,7 @@ function AddCopyForm({ library, file, card, printing, id, onBusy, onDone }: AddC
     const known = other ? undefined : printingName(library, printingWithId(library, card, chosen.value)!);
     const { code, rarity, image } = known ? { ...known, code: codeForLanguage(known.code, language, vocabulary.regions) } : { code: readCode(typedCode.value)!, rarity: typedRarity.value, image: null };
     onBusy(true);
+    setFile(into.value);
     remember({ new_copies: { language, condition, storage: storage || null } });
     add.run({
       file: into.value,
@@ -115,7 +118,7 @@ function AddCopyForm({ library, file, card, printing, id, onBusy, onDone }: AddC
   }));
   return (
     <form id={id} className="card-add" onSubmit={submit}>
-      <Select label="Collection" value={into.problem ? "" : into.value} error={into.problem} onChange={(event) => into.set(event.target.value)}>
+      <Select label="Collection" value={into.problem ? "" : into.value} error={into.problem} onChange={(event) => setFile(event.target.value)}>
         {into.problem && <option value="" disabled>Choose a collection</option>}
         {files.map((name) => <option key={name} value={name}>{collectionName(name)}</option>)}
       </Select>

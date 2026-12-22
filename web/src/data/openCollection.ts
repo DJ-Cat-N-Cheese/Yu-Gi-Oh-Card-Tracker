@@ -1,4 +1,6 @@
 import { queryOptions, useQuery } from "@tanstack/react-query";
+import { useSyncExternalStore } from "react";
+import { useLocation } from "react-router";
 
 import { api, take } from "../api/client";
 import { preferencesQuery, useRememberChoice } from "./preferences";
@@ -30,10 +32,22 @@ export interface OpenCollection {
   /** For pages that count what is owned; the others work with `file`. */
   from: OwnedFrom;
   choose: (file: string) => void;
-  /** For the page of a card: opens this one, and the lists go on counting as they did. */
+  /** Only for the page that is open, such as the one of a card: nothing is chosen for the others, or remembered. */
   openHere: (file: string) => void;
   countFrom: (from: OwnedFrom) => void;
 }
+
+/** The one that a page is about, without anybody having chosen it. */
+let here: { page: string; file: string } | undefined;
+const listeners = new Set<() => void>();
+const setHere = (next: typeof here): void => {
+  here = next;
+  listeners.forEach((listener) => listener());
+};
+const listen = (listener: () => void) => {
+  listeners.add(listener);
+  return () => void listeners.delete(listener);
+};
 
 /**
  * The collection that is open. The only way to ask for it. The choice is remembered for all devices, but a page that is
@@ -43,14 +57,19 @@ export function useOpenCollection(): OpenCollection {
   const preferences = useQuery(preferencesQuery);
   const list = useQuery(collectionsQuery);
   const remember = useRememberChoice();
+  const page = useLocation().pathname;
+  const ofPage = useSyncExternalStore(listen, () => (here?.page === page ? here.file : undefined));
   const known = preferences.data !== undefined || preferences.isError; // without the last choice, the first one is open
   return {
-    file: known ? openFile(preferences.data?.collection, list.data) : undefined,
+    file: ofPage && list.data?.includes(ofPage) ? ofPage : known ? openFile(preferences.data?.collection, list.data) : undefined,
     files: list.data,
     error: list.data ? null : list.error,
     from: preferences.data?.owned_from ?? "open",
-    choose: (collection) => remember({ collection, owned_from: "open" }),
-    openHere: (collection) => remember({ collection }),
+    choose: (collection) => {
+      setHere(undefined);
+      remember({ collection, owned_from: "open" });
+    },
+    openHere: (file) => setHere({ page, file }),
     countFrom: (from) => remember({ owned_from: from }),
   };
 }

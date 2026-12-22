@@ -64,6 +64,7 @@ def env(tmp_path, monkeypatch):
     updates = CatalogUpdates(client, service, PrintingStore(str(tmp_path / "catalog")), lambda: TODAY)
     owned = SimpleNamespace(cards=set(), printings=set())
     monkeypatch.setattr(updates, "_references", lambda: (owned.cards, owned.printings))
+    monkeypatch.setattr(updates, "printings_in_collections", lambda: owned.printings)
     e = SimpleNamespace(service=service, web=web, updates=updates, owned=owned, store=updates.store, tmp=tmp_path)
 
     def go(cards=None, **kwargs):
@@ -141,8 +142,8 @@ def test_doubtful_printings_are_listed_or_announced_but_not_added(env):
     assert _normal(_view(env.service)) == _normal(_reloaded(env.service))
     assert not {c for i in (1, 2, 3) for c, _ in _codes(env.service, i)} & {"FUT-EN001", "UND-EN001", "EPS-EN003"}
     assert [(a["set_code"], a["reason"]) for a in env.store.announced()] == [("FUT-EN001", "released 2027-02-01")]
-    assert _reasons(env.store) == {(2, "printing"): "release date unknown",
-                                   (3, "rarity"): "unknown rarity name; never imported"}
+    assert _reasons(env.store) == {(2, "printing"): "release date unknown"}
+    assert [(one["card_id"], one["set_code"], one["rarity"]) for one in env.store.left_out()] == [(3, "EPS-EN003", "New")]
 
 
 def test_an_announced_printing_joins_on_its_release_day(env):

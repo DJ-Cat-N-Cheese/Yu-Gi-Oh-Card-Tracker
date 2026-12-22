@@ -115,6 +115,8 @@ class SavesOut(BaseModel):
     removed_stacks: int
     expected: int  # recorded as ordered; neither owned nor part of the collection's value
     prices: int  # stacks whose price, date or other values change
+    new_prices: int = 0  # prices_only: copies that get a purchase price they did not have
+    kept_storages: int = 0  # replace: storages the source does not name; they stay, without cards
     lost_prices: Dict[str, int]  # by currency: prices that stay empty as long as its exchange rate is not known
     accessories: int  # part of the purchase, never of the collection
     new_products: int

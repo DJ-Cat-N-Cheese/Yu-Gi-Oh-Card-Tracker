@@ -1,12 +1,14 @@
 """Catalog read routes and Yugipedia imports (``/api/v1/db``)."""
 
-from typing import Any, Dict, List, Optional
+from typing import Any, Dict, List, Optional, Tuple
 
 from fastapi import HTTPException, status
 
 from src.api.common import ADMIN, make_router, resolve_api_card as _resolve_api_card
-from src.api.models import ImportResponse, ImportUrlRequest, SetDetailResponse
+from src.api.models import ImportCardRequest, ImportResponse, ImportUrlRequest, SetDetailResponse
+from src.api.models_catalog import CardPreview, SetPreview
 from src.core.models import ApiCard
+from src.services import updates
 from src.services.ygo_api import ygo_service
 from src.services.yugipedia_service import yugipedia_service
 
@@ -61,25 +63,82 @@ async def get_set(set_code: str) -> SetDetailResponse:
     return SetDetailResponse(set=set_info, cards=cards)
 
 
-@router.post("/db/import/set", response_model=ImportResponse, dependencies=ADMIN)
-async def import_set_from_yugipedia(request: ImportUrlRequest) -> ImportResponse:
-    set_data = await yugipedia_service.get_set_details(request.url)
-    if not set_data:
-        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Set details not found")
-    success, message = await ygo_service.import_set_from_yugipedia(set_data)
+async def _page_of_card(url: str) -> Dict[str, Any]:
+    page = await yugipedia_service.get_card_details(url)
+    if not page:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Yugipedia has no card at this address, or did not answer")
+    if not (page.get("desc") or page.get("sets") or page.get("database_id")):
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="This page is not about a card")
+    return page
+
+
+async def _page_of_set(url: str) -> Dict[str, Any]:
+    page = await yugipedia_service.get_set_details(url)
+    if not page:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Yugipedia has no set at this address, or did not answer")
+    return page
+
+
+def _key(code: Any, rarity: Any) -> Tuple[str, str]:
+    return str(code or "").upper(), str(rarity or "").casefold()
+
+
+def _number(value: Any) -> Optional[int]:
+    return value if isinstance(value, int) else None
+
+
+@router.post("/db/import/card/preview", response_model=CardPreview, dependencies=ADMIN)
+async def preview_card_from_yugipedia(request: ImportCardRequest) -> Any:
+    """What ``/db/import/card`` would add. Changes nothing."""
+    page = await _page_of_card(request.url)
+    cards = await ygo_service.load_card_database(request.language)
+    known = (next((c for c in cards if page.get("database_id") and c.id == page["database_id"]), None)
+             or next((c for c in cards if c.name.lower() == page["name"].lower()), None))
+    have = {_key(s.set_code, s.set_rarity) for s in known.card_sets} if known else set()
+    return {**{name: page.get(name) or "" for name in ("name", "type", "desc")}, "defense": _number(page.get("def")),
+            **{name: _number(page.get(name)) for name in ("atk", "level", "linkval")},
+            "attribute": page.get("attribute") or None, "race": page.get("race") or None, "card_id": known and known.id,
+            "printings": [{"set_code": s["set_code"], "set_name": s.get("set_name"), "set_rarity": s.get("set_rarity") or "",
+                           "is_known": _key(s["set_code"], s.get("set_rarity")) in have}
+                          for s in page.get("sets") or [] if s.get("set_code")]}
+
+
+@router.post("/db/import/set/preview", response_model=SetPreview, dependencies=ADMIN)
+async def preview_set_from_yugipedia(request: ImportUrlRequest) -> Any:
+    """What ``/db/import/set`` would add. Changes nothing."""
+    page = await _page_of_set(request.url)
+    names = {c.name.lower(): c for c in await ygo_service.load_card_database()}
+    rows = []
+    for row in page.get("cards") or []:
+        if row.get("name") and row.get("set_code"):
+            card = names.get(row["name"].lower())
+            rows.append({**row, "set_rarity": row.get("set_rarity") or "Common", "is_new_card": card is None,
+                         "is_known": card is not None and _key(row["set_code"], row.get("set_rarity") or "Common")
+                         in {_key(s.set_code, s.set_rarity) for s in card.card_sets}})
+    return {"name": page["name"], "code": page.get("code"), "date": page.get("date"), "cards": rows}
+
+
+async def _imported(language: str, summary: str, work: Any) -> ImportResponse:
+    (success, message), undo_id = await updates.catalog_updates.edits.change(language, summary, work)
     if not success:
         raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=message)
-    return ImportResponse(success=success, message=message)
+    return ImportResponse(success=success, message=message, undo_id=undo_id)
+
+
+@router.post("/db/import/set", response_model=ImportResponse, dependencies=ADMIN)
+async def import_set_from_yugipedia(request: ImportUrlRequest) -> ImportResponse:
+    page = await _page_of_set(request.url)
+    return await _imported("en", f"{page.get('name') or 'Set'} added", lambda: ygo_service.import_set_from_yugipedia(page))
 
 
 @router.post("/db/import/card", response_model=ImportResponse, dependencies=ADMIN)
-async def import_card_from_yugipedia(request: ImportUrlRequest) -> ImportResponse:
-    card_data = await yugipedia_service.get_card_details(request.url)
-    if not card_data:
-        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Card details not found")
-    success, message = await ygo_service.import_from_yugipedia(card_data, card_data.get("sets", []))
-    if not success:
-        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=message)
-    return ImportResponse(success=success, message=message)
-
-
+async def import_card_from_yugipedia(request: ImportCardRequest) -> ImportResponse:
+    page = await _page_of_card(request.url)
+    sets = page.get("sets") or []
+    if request.printings is not None:
+        wanted = {_key(one.set_code, one.set_rarity) for one in request.printings}
+        sets = [s for s in sets if _key(s.get("set_code"), s.get("set_rarity")) in wanted]
+        if {_key(s.get("set_code"), s.get("set_rarity")) for s in sets} != wanted:
+            raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail="The page was changed. Load the preview again.")
+    return await _imported(request.language, f"{page.get('name') or 'Card'} added",
+                           lambda: ygo_service.import_from_yugipedia(page, sets, language=request.language))

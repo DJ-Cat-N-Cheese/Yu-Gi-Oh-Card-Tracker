@@ -314,6 +314,9 @@ test("an order for cards that are there: prices and dates are filled in, chosen 
   await page.goto(`/import/${id}`);
   await page.getByLabel("The cards of this order").selectOption("prices_only");
   await expect(rows(page).first()).toContainText("Sets the price and date of 2 copies.");
+  await page.getByText("Where the cards go").click();
+  await page.getByRole("switch", { name: /^Also replace/ }).click();
+  await expect(page.getByText("2 copies get the new price.")).toBeVisible();
   await expectNoSidewaysScroll(page);
   await saveButton(page, "Fill in 2 stacks").click();
   await expect(message(page).getByText("2 stacks filled in")).toBeVisible();
@@ -348,15 +351,17 @@ test("prices in another currency are not lost without a word", async ({ page }) 
 
 test("a backup brings back prices too, and the page says so", async ({ page }) => {
   const own = { card_id: 1003, set_code: "DS13-EN003", rarity: "Ultra Rare", variant_id: "v3-0", image_id: 1003, quantity: 2 };
-  const file = await ownFile(page, "Backup", [own]);
+  const file = await ownFile(page, "Backup", [own], ["Blue Binder"]);
   const there = (await (await page.request.get(`/api/v1/collections/${encodeURIComponent(file)}`)).json()) as { cards: { variants: { entries: Record<string, unknown>[] }[] }[] };
   Object.assign(there.cards[0]!.variants[0]!.entries[0]!, { purchase_price: 55, priced_quantity: 1, purchase_date: "2020-05-05", market_value: 70, storage_position: "P1-S2" });
+  Object.assign(there, { storage_definitions: [] });
   const id = await makeImport(page, file, JSON.stringify(there), {}, "backup.json");
   await page.goto(`/import/${id}`);
   await page.getByLabel("What to do").selectOption("replace");
   await expect(page.getByText("Stacks with other values")).toBeVisible();
+  await expect(page.getByText("1 storage is not in the file. It stays, empty.")).toBeVisible();
   await saveButton(page, "Replace 2 copies").click();
-  await expect(message(page).getByText("1 stack changed")).toBeVisible();
+  await expect(message(page).getByText("1 stack changed, 1 empty storage kept")).toBeVisible();
   expect(await entriesIn(page, file)).toMatchObject([{ quantity: 2, purchase_price: 55, priced_quantity: 1, purchase_date: "2020-05-05", market_value: 70, storage_position: "P1-S2" }]);
 });
 

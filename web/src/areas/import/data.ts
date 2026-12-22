@@ -68,12 +68,6 @@ export const rowPrintingsQuery = (id: string, row: number) => queryOptions({
   queryFn: async ({ signal }) => (await take(api.GET("/api/v1/imports/{import_id}/rows/{row_id}/printings", { params: { path: { import_id: id, row_id: row } }, signal }))).printings,
 });
 
-/** Of any card, for a row that is about another one than the file says. */
-export const cardPrintingsQuery = (card: number) => queryOptions({
-  queryKey: ["scan", "printings", card],
-  queryFn: async ({ signal }) => (await take(api.GET("/api/v1/scan/printings", { params: { query: { card_id: card } }, signal }))).printings,
-});
-
 /**
  * The server's reasons as whole sentences. An import that changed meanwhile can never be saved as it was shown, so the
  * note offers no "Try again"; the page shows the new state.

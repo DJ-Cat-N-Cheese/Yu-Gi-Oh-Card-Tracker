@@ -38,6 +38,8 @@ export function SaveNotes({ draft, save }: { draft: Draft; save: Save }) {
           {some(saves.removed, "copy", "copies")} will be removed from {some(saves.removed_stacks, "place")}. You can undo it.
         </Note>
       )}
+      {draft.state === "ready" && saves.kept_storages > 0 && <Note>{saves.kept_storages === 1 ? "1 storage is not in the file. It stays, empty." : `${some(saves.kept_storages, "storage")} are not in the file. They stay, empty.`}</Note>}
+      {draft.state === "ready" && options.overwrite_prices && saves.new_prices > 0 && <Note kind="warn">{some(saves.new_prices, "copy gets", "copies get")} the new price.</Note>}
       <Removals id={draft.id} open={looking} onClose={() => setLooking(false)} />
     </>
   );

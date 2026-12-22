@@ -7,9 +7,11 @@ Reads the file from standard input; answers with one JSON object.
 import io
 import json
 import os
+import re
 import sys
 import threading
 import time
+from typing import Callable, Optional
 
 EXIT_MEMORY = 70
 EXIT_TIME = 71
@@ -32,6 +34,33 @@ def _limit_time(seconds: float) -> None:
     threading.Thread(target=watch, daemon=True).start()
 
 
+def own_memory(status: str) -> Optional[int]:
+    """Bytes from ``/proc/self/status``: the most this program used so far, or else what it uses now."""
+    sizes = dict(re.findall(r"^(VmHWM|VmRSS):\s*(\d+) kB$", status, re.M))
+    size = sizes.get("VmHWM") or sizes.get("VmRSS")
+    return int(size) * 1024 if size else None
+
+
+def _memory_meter() -> Callable[[], int]:
+    """On Linux ``ru_maxrss`` starts with the size of the app that started this program, so it only helps out there."""
+    import resource
+
+    unit = 1 if sys.platform == "darwin" else 1024
+    inherited = 0 if sys.platform == "darwin" else resource.getrusage(resource.RUSAGE_SELF).ru_maxrss
+
+    def used() -> int:
+        size = None
+        if sys.platform != "darwin":
+            try:
+                with open("/proc/self/status", encoding="ascii", errors="replace") as handle:
+                    size = own_memory(handle.read())
+            except OSError:
+                pass
+        return size if size is not None else (resource.getrusage(resource.RUSAGE_SELF).ru_maxrss - inherited) * unit
+
+    return used
+
+
 def _limit_memory(limit: int) -> None:
     try:
         import resource
@@ -41,11 +70,11 @@ def _limit_memory(limit: int) -> None:
         resource.setrlimit(resource.RLIMIT_AS, (limit * 2, limit * 2))  # address space; macOS ignores it
     except (ValueError, OSError):
         pass
-    unit = 1 if sys.platform == "darwin" else 1024
+    used = _memory_meter()
 
     def watch() -> None:
         while True:
-            if resource.getrusage(resource.RUSAGE_SELF).ru_maxrss * unit > limit:
+            if used() > limit:
                 os._exit(EXIT_MEMORY)
             time.sleep(0.02)
 

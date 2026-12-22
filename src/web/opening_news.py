@@ -20,6 +20,7 @@ _sender: Optional[ThreadPoolExecutor] = None
 
 
 def _send(event: events.OpeningEvent) -> None:
+    """With the opening as it is now: if somebody has changed it again since, the next event says so."""
     try:
         views = openings.opening_service.views(event.opening_ids) if event.opening_ids else []
         live.publish("openings", event.type, event_out(event, views).model_dump(mode="json"))

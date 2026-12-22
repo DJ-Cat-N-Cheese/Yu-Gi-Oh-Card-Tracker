@@ -17,14 +17,11 @@ JSON = "application/json"
 # joins this list, and a route the web app calls has to leave it.
 UNTYPED = {
     "GET /api/v1/db/overlay", "PUT /api/v1/db/overlay", "GET /api/v1/db/overlay/summary",
-    "GET /api/v1/db/overlay/migration", "POST /api/v1/db/overlay/migration",
-    "GET /api/v1/db/overlay/migration/report", "POST /api/v1/db/overlay/migration/possible-deletions",
+    "GET /api/v1/db/overlay/migration/report",
     "GET /api/v1/db/update", "GET /api/v1/db/update/items", "POST /api/v1/db/update/check",
     "POST /api/v1/db/update/apply", "POST /api/v1/db/update/undo",
-    "GET /api/v1/db/duplicates", "POST /api/v1/db/duplicates/merge", "POST /api/v1/db/duplicates/undo",
     "GET /api/v1/history", "GET /api/v1/history/{entry_id}", "GET /api/v1/history/{entry_id}/full",
     "POST /api/v1/history/legacy-import",
-    "GET /api/v1/images/sync", "POST /api/v1/images/sync", "POST /api/v1/images/sync/cancel",
     "GET /api/v1/purchases", "POST /api/v1/purchases", "GET /api/v1/purchases/summary",
     "GET /api/v1/purchases/{order_id}",
     "PUT /api/v1/purchases/{order_id}", "DELETE /api/v1/purchases/{order_id}",

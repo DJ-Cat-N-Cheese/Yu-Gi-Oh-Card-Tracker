@@ -429,6 +429,20 @@ class Spacing:
 SPACING = Spacing()
 
 
+PAUSED = "waiting after an error"
+
+
+def reason(exc: BaseException) -> str:
+    """Why something failed, for people: no names of classes, addresses or hosts."""
+    import requests
+
+    if isinstance(exc, (requests.RequestException, ConnectionError, TimeoutError, asyncio.TimeoutError)):
+        return "No answer"
+    if isinstance(exc, json.JSONDecodeError):
+        return "The answer cannot be read"
+    return ((getattr(exc, "strerror", None) or str(exc))[:500] or type(exc).__name__)
+
+
 def fetch(url: str, params: Optional[Mapping[str, Any]] = None, timeout: float = 120) -> Any:
     """One request for something a person asked for, outside the daily job: the first card database, a list of
     decks. Same name, spacing and respect for a refusal as every other request. Blocks: for worker threads.
@@ -440,7 +454,7 @@ def fetch(url: str, params: Optional[Mapping[str, Any]] = None, timeout: float =
     entry = client.store.status().get(source.key) or {}
     until = client.blocked_until(source.key)
     if until and not str(entry.get("last_error")).startswith("no answer"):  # being offline earlier is no reason to wait
-        raise SourceError(source.key, f"waiting until {iso(until)}", until)
+        raise SourceError(source.key, PAUSED, until)
     time.sleep(SPACING.wait(source))
     try:
         response = requests.get(url, params=params, headers={"User-Agent": client.settings.header()}, timeout=timeout)
@@ -488,15 +502,15 @@ class SourceClient:
         async with self._locks.setdefault(source.key, asyncio.Lock()):
             until = await io_bound(self.blocked_until, source.key)
             if until:
-                raise SourceError(source.key, f"waiting until {iso(until)}", until)
+                raise SourceError(source.key, PAUSED, until)
             pause = self._spacing.wait(source)
             if pause > 0:
                 await self.sleep(pause)
             try:
                 response = await self.transport(url, params, {"User-Agent": self.settings.header(), **(headers or {})})
             except Exception as exc:
-                raise await self._failed(source.key, f"no answer ({type(exc).__name__}: {exc})"[:300],
-                                         longest=OFFLINE_BACKOFF) from exc
+                logger.warning("%s did not answer: %s: %s", source.title, type(exc).__name__, exc)
+                raise await self._failed(source.key, "no answer", longest=OFFLINE_BACKOFF) from exc
             finally:
                 self._spacing.answered(source)
             status = response.status
@@ -614,7 +628,7 @@ class SourceClient:
             if on_refused:
                 await io_bound(on_refused, body)
             await io_bound(self.store.drop_held, source, name)
-            raise await self._failed(source, f"download refused: {exc}"[:300],
+            raise await self._failed(source, f"download refused: {reason(exc)}"[:300],
                                      retry_after=BUSY_BACKOFF if shrunk else None) from exc
         self._held[name] = (source, {**facts, **more})
         return value

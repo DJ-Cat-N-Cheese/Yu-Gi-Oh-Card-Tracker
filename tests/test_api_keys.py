@@ -432,9 +432,9 @@ def test_admin_key_catalog_import_sees_key_actor_in_service_worker_thread(api, m
     seen = []
 
     async def get_card_details(url):
-        return {'name': 'Test', 'sets': []}
+        return {'name': 'Test', 'type': 'Normal Spell', 'desc': 'A test.', 'sets': []}
 
-    async def import_from_yugipedia(card_data, sets):
+    async def import_from_yugipedia(card_data, sets, language='en'):
         seen.append(await ygo_service._run_off_loop(get_current_actor))
         return True, 'Imported'
 

@@ -313,12 +313,15 @@ def api(tmp_path, monkeypatch, svc):
     from src.api import auth_routes, routes_catalog
     from src.services import auth_middleware, banlist_service as banlist_module
     from src.services.api_key_service import ApiKeyService, FailedAttemptLimiter
+    from src.services.catalog_printings import PrintingStore
+    from src.services.catalog_updates import CatalogUpdates
 
     key_service = ApiKeyService(tmp_path / "api_keys.json")
     monkeypatch.setattr(auth_middleware, "api_key_service", key_service)
     monkeypatch.setattr(auth_routes, "api_key_service", key_service)
     monkeypatch.setattr(auth_middleware, "api_key_auth_limiter", FailedAttemptLimiter(max_failures=50))
     monkeypatch.setattr(routes_catalog, "ygo_service", svc)
+    monkeypatch.setattr(routes_catalog.updates, "catalog_updates", CatalogUpdates(None, svc, PrintingStore(str(tmp_path / "catalog")), lambda: ""))
     monkeypatch.setattr(banlist_module, "BANLIST_DIR", str(tmp_path / "banlists"))
     (tmp_path / "banlists").mkdir()
 
@@ -350,7 +353,11 @@ ADMIN_CALLS = [
     ("POST", "/api/v1/db/overlay/migration", None),
     ("POST", "/api/v1/db/overlay/migration/possible-deletions", {"action": "apply"}),
     ("GET", "/api/v1/db/overlay/migration/report", None),
+    ("GET", "/api/v1/db/overlay/migration/possible-deletions", None),
     ("DELETE", "/api/v1/db/cards/1/edits", None),
+    ("POST", "/api/v1/db/edits/ce-0/undo", None),
+    ("POST", "/api/v1/db/cards/1/pictures", None),
+    ("POST", "/api/v1/db/cards/1/artwork", {"variant_ids": ["v"], "image_id": 1}),
     ("POST", "/api/v1/db/update/check", {"max_requests": 0, "wait": True}),
     ("POST", "/api/v1/db/update/apply", {"dry_run": True}),
     ("POST", "/api/v1/db/update/undo", {}),
@@ -359,6 +366,7 @@ ADMIN_CALLS = [
 ]
 READ_CALLS = [
     ("GET", "/api/v1/db/overlay"), ("GET", "/api/v1/db/overlay/summary"), ("GET", "/api/v1/db/overlay/baked"), ("GET", "/api/v1/db/overlay/migration"),
+    ("GET", "/api/v1/db/edits"), ("GET", "/api/v1/db/cards/1/entry"),
     ("GET", "/api/v1/banlists"), ("GET", "/api/v1/banlists/TCG"),
     ("GET", "/api/v1/db/update"), ("GET", "/api/v1/db/update/items"), ("GET", "/api/v1/db/duplicates"),
 ]
@@ -366,7 +374,7 @@ READ_CALLS = [
 
 def _template(path: str) -> str:
     for concrete, template in (("/cards/1", "/cards/{card_id}"), ("/variants/v", "/variants/{variant_id}"),
-                               ("/sets/LOB", "/sets/{prefix}"), ("/banlists/TCG", "/banlists/{name}")):
+                               ("/sets/LOB", "/sets/{prefix}"), ("/edits/ce-0", "/edits/{edit_id}"), ("/banlists/TCG", "/banlists/{name}")):
         path = path.replace(concrete, template)
     return path
 

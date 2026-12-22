@@ -1,5 +1,5 @@
 import { type Library, printingPrice } from "../library";
-import type { PriceValue, TotalValue } from "../money";
+import { type PriceValue, type TotalValue, ValueSum } from "../money";
 import { type Filter, isOpen, type Range } from "./filter";
 import type { components } from "../../api/schema";
 import { searchText, type ServerHits } from "./search";
@@ -272,6 +272,11 @@ function cardPrices({ cards, printings }: Library, passesPrinting: Uint8Array, c
     const cents = printings.cents[printing]!;
     if (cents < 0) return;
     const now = best[card]!;
+    const ofCard = printings.priceState[printing] === "card";
+    if (now >= 0 && ofCard !== (printings.priceState[now] === "card")) {
+      if (!ofCard) best[card] = printing;
+      return;
+    }
     if (now >= 0 && cents !== printings.cents[now]) differ[card] = 1;
     if (now < 0 || cents < printings.cents[now]!) best[card] = printing;
   });
@@ -308,24 +313,16 @@ function stackRows({ printings, stacks }: Library): Rows {
   };
 }
 
-/** So little is known about these prices that a sum says how much of it they are. */
-export const isUncertain = (state: string): boolean => state === "low" || state === "offer_only";
-
 function totalsOf({ printings }: Library, copiesOfPrinting: Int32Array, listed: Uint8Array): Pick<Totals, "copies" | "value"> {
-  let [copies, cents, uncertain, copiesWithoutPrice] = [0, 0, 0, 0];
+  let copies = 0;
+  const sum = new ValueSum();
   listed.forEach((isListed, printing) => {
     if (!isListed) return;
     const own = copiesOfPrinting[printing]!;
-    const price = printings.cents[printing]!;
     copies += own;
-    if (price < 0) copiesWithoutPrice += own;
-    else {
-      cents += price * own;
-      if (isUncertain(printings.priceState[printing]!)) uncertain += price * own;
-    }
+    sum.add(printings.cents[printing]!, printings.priceState[printing]!, own);
   });
-  const value = { amount: cents / 100, currency: "EUR", uncertain: uncertain / 100, copiesWithoutPrice };
-  return { copies, value };
+  return { copies, value: sum.value };
 }
 
 interface Columns {

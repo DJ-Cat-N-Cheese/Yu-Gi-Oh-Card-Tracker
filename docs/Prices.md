@@ -19,6 +19,11 @@ How the prices get here is described in [Updates.md](Updates.md).
 (`rule`, now `combined-3`), so a value that was stored earlier can be explained later. The numbers in the rule are in
 `src/services/price_rule.py`.
 
+A list, a deck or a chart shows a printing without any of these at the general Cardmarket price of its card, if the
+catalog has one (state `card`, "from €0.15"). It belongs to the cheapest printing, so it is never part of what a
+collection is worth; those copies count as "without a price". Amounts in dollars, such as the catalog's `set_price`, are
+never used as euros. The old pages did that, so the value of a collection can be lower after the update.
+
 `marks` says how the value came about. No mark: it is the European price of exactly this printing.
 
 | Mark | Meaning |
@@ -48,6 +53,13 @@ in the history, and `DELETE` takes it back.
 
 German, French and other printings use the price of the printing with the same number. Cardmarket has no price per
 language.
+
+## Where it is shown
+
+Lists, decks and charts take their price from `updates.shown_prices` (`src/services/shown_price.py`), so they never
+disagree with the page of a card. As long as no market prices were collected, and for a printing that is newer than the
+last calculation, it gives the recorded price. A deck counts the cheapest printing that has a value; a mere offer counts
+only if no printing has one.
 
 ## API
 

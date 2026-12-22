@@ -36,6 +36,7 @@ export function savedWords(saves: Saves, mode: Draft["options"]["mode"] = "add")
     saves.removed > 0 && `${copies(saves.removed)} taken away`,
     saves.prices > 0 && `${some(saves.prices, "stack")} ${mode === "replace" ? "changed" : "filled in"}`,
     saves.expected > 0 && `${copies(saves.expected)} on the way`,
+    saves.kept_storages > 0 && `${some(saves.kept_storages, "empty storage")} kept`,
   ].filter(Boolean);
   const text = parts.length > 0 ? parts.join(", ") : saves.purchase ? "Order saved" : "Import saved";
   return saves.open_rows > 0 ? `${text}. ${some(saves.open_rows, "row")} left to decide` : text;

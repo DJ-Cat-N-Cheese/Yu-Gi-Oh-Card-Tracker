@@ -56,11 +56,10 @@ from src.core.audit import audit
 from src.core.models import ApiCard, Deck
 from src.core.persistence import RevisionError
 from src.core.ydk import MAX_CARD_ID
-from src.services import deck_export, deck_rules, deck_summary
+from src.services import deck_export, deck_rules, deck_summary, updates
 from src.services.deck_analytics import UNASSIGNED_STORAGE_SENTINEL, compute_filtered_owned_map
 from src.services.deck_import_service import fetch_ygoprodeck_deck, validate_ygoprodeck_url
 from src.services.deck_library import DeckDetailsUnreadable, FolderNode
-from src.services.pricing_service import pricing_service
 from src.services.storage import build_deck_pull_list
 
 logger = logging.getLogger(__name__)
@@ -176,7 +175,7 @@ class _Counting:
 
     def __init__(self, catalog: deck_summary.Catalog, owned: Optional[Mapping[int, int]]) -> None:
         self.catalog, self.owned = catalog, owned
-        self.prices = deck_summary.Prices(pricing_service, catalog)
+        self.prices = deck_summary.Prices(updates.shown_prices, catalog)
         self.lists = deck_rules.ban_lists.all()
 
     def ban_list(self, choice: Optional[str]) -> Optional[deck_rules.BanList]:

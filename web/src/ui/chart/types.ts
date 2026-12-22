@@ -4,7 +4,7 @@ export interface PricePoint {
   value: number | null;
   low: number | null;
   high: number | null;
-  confidence: "high" | "medium" | "low" | "none";
+  confidence: "high" | "medium" | "low" | "none" | null;
   /** What the source itself said, where `value` is a corrected one. */
   raw?: number | null;
   rate?: number | null;
