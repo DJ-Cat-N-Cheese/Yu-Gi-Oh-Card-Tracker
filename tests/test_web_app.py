@@ -64,6 +64,7 @@ def test_building_the_app_starts_nothing_and_the_lifespan_starts_and_stops_the_w
         return run
 
     monkeypatch.setattr(web_app.audit, "recover", lambda: calls.append("recover"))
+    monkeypatch.setattr(web_app.persistence, "finish_renames", lambda: calls.append("renames"))
     monkeypatch.setattr(web_app.catalog_updates.repair.operations, "recover", lambda: calls.append("operations"))
     monkeypatch.setattr(web_app.audit, "start_retry_worker", lambda: calls.append("retry"))
     monkeypatch.setattr(web_app.audit, "stop_retry_worker", lambda: calls.append("stop"))
@@ -77,7 +78,7 @@ def test_building_the_app_starts_nothing_and_the_lifespan_starts_and_stops_the_w
     app = web_app.create_app()
     assert calls == [] and not (tmp_path / "data").exists()
     with TestClient(app):
-        assert calls == ["recover", "operations", "retry", "overlay", "start updates", "start first",
+        assert calls == ["recover", "renames", "operations", "retry", "overlay", "start updates", "start first",
                          "start second: updates"] and (tmp_path / "data" / "images").is_dir()
     assert calls[-4:] == ["stop updates", "stop second: updates", "stop first", "stop"]
 

@@ -75,6 +75,9 @@ def _deck_names_locked_if_new(method: Callable[..., Any]) -> Callable[..., Any]:
     return locked
 
 
+_RENAMING = ".renaming"  # after the file name: a collection on its way to another name
+
+
 def same_name(name: str) -> str:
     """Two names are the same if they differ only in case or in how accents are stored, as for the file systems of
     macOS and Windows: ``Straße`` and ``STRASSE`` are one file there."""
@@ -794,7 +797,7 @@ class PersistenceManager:
 
             if same_file and old_filename != new_filename:
                 # Case-only rename on a case-insensitive file system: go via a temp name.
-                tmp_path = old_path + ".renaming"
+                tmp_path = old_path + _RENAMING
                 os.replace(old_path, tmp_path)
                 try:
                     self._atomic_write_text(new_path, _write, new=True)
@@ -824,6 +827,28 @@ class PersistenceManager:
                              self.collection_revision(new_filename))
             live.publish(f"collection:{old_filename}", "renamed", {"file": new_filename})
         return collection
+
+    def finish_renames(self) -> None:
+        """A rename that only changes capitals went via ``<old name>.renaming``. If the server was stopped just then, the
+        collection is there under no name: it gets its old one back. Call it once at the start."""
+        for left in (os.listdir(self.data_dir) if os.path.isdir(self.data_dir) else ()):
+            name = left.removesuffix(_RENAMING)
+            if name == left or not name.endswith((".json", ".yaml", ".yml")):
+                continue
+            path = os.path.join(self.data_dir, name)
+            try:
+                with exclusive_files(path):
+                    if not os.path.exists(path + _RENAMING):  # another process was only renaming it
+                        continue
+                    if _names_like(self.data_dir, name):  # the new one was written: this is the state before it
+                        kept = f"{path}.before-{time.strftime('%Y%m%d%H%M%S')}"
+                        move_to_new(path + _RENAMING, kept)  # it must not come back once the collection is deleted
+                        logger.warning("The rename of %s was interrupted. The state before it is kept in %s", name, kept)
+                    else:
+                        move_to_new(path + _RENAMING, path)
+                        logger.warning("The rename of %s was interrupted. It has its old name again", name)
+            except Exception:  # one of them must not keep the others from their turn
+                logger.exception("The interrupted rename of %s could not be taken back", name)
 
     def _tell_scans(self, what: str, *change: Any) -> None:
         """Note which copies moved, for the scans linked to them. The collection is written
