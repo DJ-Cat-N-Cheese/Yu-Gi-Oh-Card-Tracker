@@ -15,6 +15,7 @@ from types import SimpleNamespace
 import pytest
 
 from src.api import common, routes_imports
+from src.core import live
 from src.core.models import ApiCard, ApiCardSet, Collection, CollectionCard, CollectionEntry, CollectionVariant, StorageDefinition
 from src.services.import_drafts import pdf, reader
 from src.services.import_drafts import service as drafts
@@ -457,10 +458,29 @@ def test_storages_that_do_not_exist(imports, policy, storage, status, new):
     assert ("do not exist" in (view.plan.block_reason or "")) == (policy == "stop")
 
 
+def test_one_storage_is_created_and_another_one_mapped(imports):
+    lines = "Test Dragon,TDE-EN001,{n},1st,Shelf,1\nTest Dragon,TDE-EN001,{n},1st,Drawer,1"
+    view = mode_view(imports, "add", lines, missing_storages="map", storage_map={"Shelf": "Box", "Drawer": "Drawer"})
+    assert [p.storage for p in view.plan.rows] == ["Box", "Drawer"] and view.plan.new_storages == ["Drawer"]
+
+
 def test_rows_for_the_same_stack_count_on_from_each_other(imports):
     line = "Test Dragon,TDE-EN001,{n},1st,Box,2.00"
     view = mode_view(imports, "add", f"{line}\n{line}", n=2)
     assert [(p.before, p.after) for p in view.plan.rows] == [(4, 6), (6, 8)] and view.plan.copies_after == 8
+
+
+def test_other_pages_hear_that_an_import_was_saved_and_undone(imports):
+    news = []
+    live.connect(tell := lambda topic, type, data: news.append(data.get("areas")))
+    try:
+        view = mode_view(imports, "add", "Test Dragon,TDE-EN001,{n},1st,Box,1")
+        done = imports.commit(view.draft.id, revision=view.draft.revision, base=view.plan.base)[1]
+        assert news.count(["imports"]) == 1
+        imports.operations.undo(done.operation_id)
+        assert news.count(["imports"]) == 2 and imports.get(view.draft.id).draft.state == "ready"
+    finally:
+        live.disconnect(tell)
 
 
 # --------------------------------------------------------------------------- the draft itself

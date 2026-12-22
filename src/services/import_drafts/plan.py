@@ -196,7 +196,7 @@ class _Planner:
             return None, None
         if policy == "map" and name in self.options.storage_map:
             target = self.options.storage_map[name]
-            if target is None or target in self.storages:
+            if target is None or target in self.storages or target == name:  # its own name: create it
                 return target, None
             return None, f"The storage {target} does not exist."
         return None, f"The storage {name} does not exist; choose where these copies go."
