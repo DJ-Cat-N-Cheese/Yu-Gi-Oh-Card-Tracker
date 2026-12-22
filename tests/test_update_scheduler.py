@@ -273,11 +273,11 @@ def test_a_wrong_clock_or_a_damaged_state_file_does_not_block(make, tmp_path):
     assert asyncio.run(s.step()) == "a"
 
 
-def test_the_new_modules_do_not_need_nicegui():
+def test_the_new_modules_do_not_need_nicegui(tmp_path):
     code = ("import sys; import src.services.update_scheduler, src.services.sources, src.services.updates, "
             "src.services.price_collection, src.services.update_lock, src.services.yugipedia_sets, src.services.catalog_updates; sys.exit('nicegui' in sys.modules)")
-    done = subprocess.run([sys.executable, "-c", code], check=False, capture_output=True, text=True,
-                          cwd=Path(__file__).parent.parent)
+    done = subprocess.run([sys.executable, "-c", code], check=False, capture_output=True, text=True, cwd=tmp_path,
+                          env={**os.environ, "PYTHONPATH": str(Path(__file__).parent.parent)})  # they create data/ where they start
     assert done.returncode == 0, done.stderr
 
 

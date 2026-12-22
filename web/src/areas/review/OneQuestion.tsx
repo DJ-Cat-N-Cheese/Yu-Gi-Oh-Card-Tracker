@@ -122,7 +122,7 @@ export function OneQuestion({ details, members, edition, onDone, onDiscard, disc
   const hidden = whole.length - shown.length;
   // The catalog often names no artwork for a printing; then it is the one the scanner saw, unless that is the question.
   const seenImage = details.open.includes("artwork") ? null : details.image_id;
-  const hand = <ByHand details={details} language={language} library={library} busy={answer.busy} onChoose={choose} onSend={(what, printing) => send(what, printing)} />;
+  const hand = <ByHand details={details} language={language} onLanguage={(other) => setSaid({ ...said, language: other })} library={library} busy={answer.busy} onChoose={choose} onSend={(what, printing) => send(what, printing)} />;
   const back = follow && !answer.busy ? () => {
     setFollow(undefined);
     answer.dismiss();
