@@ -98,12 +98,16 @@ export function detailOf(entry: Entry): { facts: string; look: string } {
 
 /** The amount at the end of a row: money that left has a minus. */
 export function figureOf(entry: Entry): { text: string; look: string | undefined; more: string } {
-  const { type, total, known, currency, state } = entry;
+  const { type, total, paid, original_total: original, known, currency, state } = entry;
   if (type === "adjust" && (total === null || isZero(total)) && isZero(known)) return { text: "", look: undefined, more: "" };
   const out = type === "buy" || type === "expense" || entry.first?.reason === "opening_balance";
   if (total === null) return { text: "not known", look: "money-unknown", more: isZero(known) ? "" : `${amount(known, currency)} is known` };
   if (state === "undone") return { text: amount(total, currency), look: "money-unknown", more: "" };
-  return out ? { text: money(-Number(total), currency), look: undefined, more: "" } : { text: signed(total, currency), look: "money-good", more: "" };
+  // What came back stands in the amount of its order already.
+  if (type === "adjust" && ["refund", "not_sent", "missing", "cancelled"].includes(entry.first?.reason ?? "")) return { text: signed(total, currency), look: "money-unknown", more: "in the amount of its order" };
+  const [counts, before] = type === "buy" ? [paid ?? total, original ?? total] : [total, total];
+  if (out) return { text: money(-Number(counts), currency), look: undefined, more: centsOf(counts) === centsOf(before) ? "" : `${amount(before, currency)} ordered` };
+  return { text: signed(total, currency), look: "money-good", more: "" };
 }
 
 /** How the parts of the costs are shown and entered: as positive amounts, each in its own field. */

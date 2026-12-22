@@ -153,6 +153,11 @@ class Entry:
         return None if self.without_price else self.known
 
     @property
+    def paid(self) -> Optional[int]:
+        """``total`` less what came back for a purchase. ``None``: one of the two is not known in this currency."""
+        return None if self.total is None or self.refunded is None else self.total - self.refunded
+
+    @property
     def copies(self) -> int:
         return sum(line.quantity for line in self.lines if line.item)
 
@@ -296,6 +301,7 @@ class MoneyEntries:
         shown = [e for e in dated if type in (None, e.type)
                  and (only is None or (e.not_received > 0 if only == "not_received" else e.unknown))]
         totals: Dict[str, Totals] = defaultdict(Totals)
+        ids = {entry.id for entry in shown}
         for entry in shown:
             if entry.counted:  # an undone import and an order without a date are no spending
                 of = totals[entry.currency]
@@ -303,6 +309,10 @@ class MoneyEntries:
                 kind = "opening_amount" if entry.type == "adjust" and any(line.reason in ("opening_balance", "found") for line in entry.lines) else entry.type
                 of.money[kind] += entry.known if entry.total is None else entry.total
                 of.without_price[entry.type] += entry.total is None
+                for line in entry.lines:  # money that came back for it, if its own entry is not among these
+                    for one in line.gone:
+                        if one.amount and one.entry_id not in ids:
+                            totals[one.currency].money["adjust"] += one.amount
                 if entry.total is not None and entry.stated is not None:
                     of.money["stated_difference"] += entry.stated - entry.known
                 if entry.type == "sell":

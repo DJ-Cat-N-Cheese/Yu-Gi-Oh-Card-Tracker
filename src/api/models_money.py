@@ -47,6 +47,8 @@ class EntryRow(BaseModel):
     currency: str
     total: Optional[str] = Field(description="Paid, or received before the owner's own costs. The total somebody entered counts, "
                                              "also if it is not the sum of the parts. null: a price is missing")
+    paid: Optional[str] = Field(description="`total` less what came back for a purchase, on whatever day. null: one of the two is not known")
+    original_total: Optional[str] = Field(description="Purchases that were changed: the total before, as the document says it. null: not changed, or not known")
     known: str = Field(description="Sum of the parts whose amount is known")
     costs: str = Field(description="Postage, fees and other costs of the owner in it; of a purchase less discounts")
     without_price: int = Field(description="Lines")
@@ -69,7 +71,8 @@ class EntryRow(BaseModel):
         lead = entry.lines[0] if entry.lines else None
         return dict(
             id=entry.id, transaction_id=entry.transaction.id if entry.transaction else None, type=entry.type, state=entry.state, date=entry.date,
-            platform=entry.platform, counterparty=entry.counterparty, currency=entry.currency, total=money(entry.total), known=money(entry.known),
+            platform=entry.platform, counterparty=entry.counterparty, currency=entry.currency, total=money(entry.total), paid=money(entry.paid),
+            original_total=money(entry.changes.original_total), known=money(entry.known),
             costs=money(entry.costs), without_price=entry.without_price, no_rate=entry.no_rate, lines=len(entry.lines), copies=entry.copies,
             cards=sum(line.quantity for line in entry.lines if line.item and line.item.kind == "card"),
             first=lead and FirstItem(item=lead.item, label=lead.label, quantity=lead.quantity, reason=lead.reason, image_id=_image(lead)),
@@ -267,7 +270,6 @@ class EntryDetail(EntryRow):
     extras: List[ExtraDetail]
     stated_total: Optional[str] = Field(description="The total somebody entered, if it is not `known`")
     stated_difference: Optional[str] = Field(description="stated_total less `known`: in no line, so the results do not have it")
-    original_total: Optional[str] = Field(description="Purchases that were changed: the total before, as the document says it. null: not changed, or not known")
     refunded: Optional[str] = Field(description="Purchases: what came back for it, on whatever day. null: some of it in another currency")
     line_list: List[LineDetail]
     collections: List[str]
@@ -293,7 +295,7 @@ class EntryDetail(EntryRow):
             extras=[ExtraDetail(kind=e.kind, amount=money(e.amount), note=e.note, date=e.date) for e in tx.extras] if tx else [
                 ExtraDetail(kind=kind, amount=money(amount), note="") for kind, amount in (("shipping", entry.postage), ("fee", entry.fees)) if amount],
             stated_total=money(entry.stated), stated_difference=None if entry.stated is None else money(entry.stated - entry.known),
-            original_total=money(entry.changes.original_total), refunded=money(entry.refunded),
+            refunded=money(entry.refunded),
             line_list=[LineDetail.of(line, entry.currency, entry.changes) for line in entry.lines], collections=entry.collections,
             documents=[shown_name(name, entry.id) for name in entry.documents], used_by=[UseOut.of(use) for use in uses], taken_from=taken_from)
 
@@ -423,7 +425,7 @@ class SellerSpent(BaseModel):
     """In one currency. Amounts of two currencies are never added up."""
 
     currency: str
-    amount: str = Field(description="Sum of what is known")
+    amount: str = Field(description="Sum of what is known, less what came back")
     without_price: int = Field(description="Orders of which a price is missing: the sum is then not all of it")
 
 

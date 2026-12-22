@@ -7,7 +7,7 @@ type Entry = components["schemas"]["EntryRow"];
 const card = { kind: "card", key: "1001/v1-0", game: "yugioh", label: "Azure Dragon 1 DS10-EN001", facets: { language: "DE" }, info: { set_code: "DS10-EN001", rarity: "Rare" } };
 const entry = (more: Partial<Entry>): Entry => ({
   id: "a", transaction_id: "t", type: "buy", state: "counted", date: "2026-12-18", platform: "cardmarket", counterparty: "Example Card Shop", currency: "EUR", total: "121.47", known: "121.47",
-  costs: "2.20", without_price: 0, no_rate: false, lines: 11, copies: 14, cards: 14, first: { item: card, label: card.label, quantity: 1, image_id: 1001, reason: null }, on_the_way: 0, not_received: 0, taken_out: 0,
+  paid: "121.47", original_total: null, costs: "2.20", without_price: 0, no_rate: false, lines: 11, copies: 14, cards: 14, first: { item: card, label: card.label, quantity: 1, image_id: 1001, reason: null }, on_the_way: 0, not_received: 0, taken_out: 0,
   cost: null, result: null, ...more,
 });
 
@@ -128,4 +128,13 @@ test("the way of an order: not yet is only said while something is on its way an
   expect(words({ moments, on_the_way: 0 })).toEqual(["2026-11-03T14:02", "2026-11-04T09:15", "unknown", "unknown"]);
   expect(words({ moments: { ...moments, ordered: "2026-11-03", paid: null }, on_the_way: 4 })).toEqual(["2026-11-03", "unknown", "unknown", "not yet"]);
   expect(words({ moments: { ...moments, arrived: "2026-11-09T12:10" }, on_the_way: 4 })).toEqual(["2026-11-03T14:02", "2026-11-04T09:15", "unknown", "2026-11-09T12:10"]);
+});
+
+test("an order shows what was really paid, and beside it what had been ordered", () => {
+  expect(figureOf(entry({ total: "10.75", paid: "8.65", original_total: "10.75" }))).toMatchObject({ text: "−€8.65", more: "€10.75 ordered" });
+  expect(figureOf(entry({ total: "11.75", paid: "11.75", original_total: "10.75" }))).toMatchObject({ text: "−€11.75", more: "€10.75 ordered" });
+  expect(figureOf(entry({ total: "10.75", paid: "9.75", original_total: null })).more).toBe("€10.75 ordered"); // only money came back
+  expect(figureOf(entry({ total: "10.75", paid: "10.75", original_total: null })).more).toBe("");
+  expect(figureOf(entry({ total: "10.75", paid: null, original_total: null })).text).toBe("−€10.75"); // came back in another currency
+  expect(figureOf(entry({ type: "adjust", total: "1.00", first: { item: null, label: "", quantity: 0, image_id: null, reason: "refund" } }))).toMatchObject({ text: "+€1.00", more: "in the amount of its order" });
 });

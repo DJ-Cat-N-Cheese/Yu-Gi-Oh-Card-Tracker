@@ -11493,6 +11493,16 @@ export interface components {
              */
             total: string | null;
             /**
+             * Paid
+             * @description `total` less what came back for a purchase, on whatever day. null: one of the two is not known
+             */
+            paid: string | null;
+            /**
+             * Original Total
+             * @description Purchases that were changed: the total before, as the document says it. null: not changed, or not known
+             */
+            original_total: string | null;
+            /**
              * Known
              * @description Sum of the parts whose amount is known
              */
@@ -11611,11 +11621,6 @@ export interface components {
              * @description stated_total less `known`: in no line, so the results do not have it
              */
             stated_difference: string | null;
-            /**
-             * Original Total
-             * @description Purchases that were changed: the total before, as the document says it. null: not changed, or not known
-             */
-            original_total: string | null;
             /**
              * Refunded
              * @description Purchases: what came back for it, on whatever day. null: some of it in another currency
@@ -11822,6 +11827,16 @@ export interface components {
              * @description Paid, or received before the owner's own costs. The total somebody entered counts, also if it is not the sum of the parts. null: a price is missing
              */
             total: string | null;
+            /**
+             * Paid
+             * @description `total` less what came back for a purchase, on whatever day. null: one of the two is not known
+             */
+            paid: string | null;
+            /**
+             * Original Total
+             * @description Purchases that were changed: the total before, as the document says it. null: not changed, or not known
+             */
+            original_total: string | null;
             /**
              * Known
              * @description Sum of the parts whose amount is known
@@ -20546,7 +20561,7 @@ export interface components {
             currency: string;
             /**
              * Amount
-             * @description Sum of what is known
+             * @description Sum of what is known, less what came back
              */
             amount: string;
             /**
