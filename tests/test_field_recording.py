@@ -1,5 +1,4 @@
 """Private camera recording, lifecycle and capture-to-result provenance."""
-import asyncio
 import base64
 import io
 import json
@@ -113,35 +112,15 @@ def test_storage_and_pending_bounds(session, monkeypatch):
     assert not session.close("stop")
 
 
-def test_attempt_binding_stale_prior_and_late_result(session):
-    from src.ui.scan import ScanPage
-    page = ScanPage.__new__(ScanPage)
-    page.field_recorder = SimpleNamespace(session=session)
+def test_an_attempt_keeps_its_picture_and_its_late_result(session):
     session.append(packet(), 90)
     image = jpeg()
-    metrics = dict(recording_session=session.id, browser_ms=1500, previous_session=session.id, previous_ms=999)
-
-    def send(data):
-        options = dict(rotation=90)
-        asyncio.run(page._submit_camera(image, "manual", options, lambda _: "req", metrics=data,
-                                        gated=False, prior=image))
-        return options
-
-    for stale in (dict(metrics, recording_session="old"), dict(metrics, browser_ms=900), {}):
-        assert "field_attempt" not in send(stale)
-    options = send(metrics)
+    options = dict(rotation=90)
+    session.finish(session.begin(options, "manual"), image, None, None, "req", options)
     first = events(session)[-1]
-    assert first["accepted"] and first["request_id"] == "req"
-    assert not first["previous"] and "previous_ms" not in first
+    assert first["accepted"] and first["request_id"] == "req" and not first["previous"]
     assert (session.directory / first["primary"]).read_bytes() == image
-    page._gate_frame = lambda *a, **k: SimpleNamespace(accepted=False, reason="queue_full", sharpness=42)
-    asyncio.run(page._submit_camera(image, "initial_present", {}, lambda _: None, prior=image,
-                                    metrics=dict(metrics, previous_ms=1380)))
-    second = events(session)[-1]
-    assert not second["accepted"] and second["queue_full"] and second["sharpness"] == 42
-    assert (session.directory / second["previous"]).read_bytes() == image
     assert session.close("stop")
-    assert "field_attempt" not in send(metrics)
     finish = dict(card_id=42, set_code="TEST-EN001", suggested=["Ultra Rare"],
                   signals=["gold lettering"], reason="Compare the title.")
     scan = SimpleNamespace(card_id=42, rarity="Unknown", edition="Unknown", first_edition=False,

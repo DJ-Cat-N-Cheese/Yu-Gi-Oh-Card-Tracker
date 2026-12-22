@@ -158,10 +158,11 @@ def test_settings_never_expose_secrets_and_updates_are_audited(client, env, sett
         assert client.patch("/api/v1/settings/app", json=body).status_code in (400, 422), body
     assert json.loads(open(settings_files.config_file).read())["auth_password_hash"] == on_disk["auth_password_hash"]
 
-    r = client.patch("/api/v1/settings/scanner", json={"rotation": 90, "ocr_tracks": ["easyocr", "doctr"]})
+    r = client.patch("/api/v1/settings/scanner", json={"rotation": 90})
     assert r.status_code == 200 and r.json()["scanner"]["rotation"] == 90
     assert client.patch("/api/v1/settings/scanner", json={"rotation": 45}).status_code == 422
     assert client.patch("/api/v1/settings/scanner", json={"unknown": 1}).status_code == 422
+    assert client.patch("/api/v1/settings/scanner", json={"ocr_tracks": ["doctr"]}).status_code == 422  # went with the old reader
     entity_ids = {e["entity_id"] for e in history("settings")}
     assert {"config", "scanner_config"} <= entity_ids
 

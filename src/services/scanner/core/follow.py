@@ -1,0 +1,263 @@
+"""Notice a new card although the camera moves. The reference for the page's own code.
+
+A hand-held camera moves all the time, so movement of the picture says
+nothing. The device remembers what the card area looked like and finds that
+content again in every picture. Three things can happen: it is still there
+(same card, wherever the camera points), part of it is hidden (a hand), or it
+is gone (another card).
+
+Everything here is plain arithmetic on 135 x 240 gray cells, so the browser
+can do the same. The outline comes from the server once a card is located;
+until then the guide frame stands in. Looking for the card's edges instead was
+tried and fails on piles, sleeves and dark borders.
+"""
+from collections import deque
+from dataclasses import dataclass
+from typing import Any, Callable, Deque, Optional, Tuple
+
+import cv2
+import numpy as np
+
+WIDTH, HEIGHT = 135, 240
+GRID_W, GRID_H = 20, 28
+GUIDE = np.array([[16., 18.], [119., 18.], [119., 168.], [16., 168.]])
+
+
+def sample(gray, x, y):
+    x, y = np.clip(x, 0, WIDTH - 1.001), np.clip(y, 0, HEIGHT - 1.001)
+    left, top = x.astype(np.int32), y.astype(np.int32)
+    fx, fy = x - left, y - top
+    return ((gray[top, left] * (1 - fx) + gray[top, left + 1] * fx) * (1 - fy)
+            + (gray[top + 1, left] * (1 - fx) + gray[top + 1, left + 1] * fx) * fy)
+
+
+def soften(gray):
+    """3 x 3 mean: a slightly blurred picture still matches a sharp one."""
+    padded = np.pad(gray.astype(np.float32), 1, mode="edge")
+    rows = padded[:-2] + padded[1:-1] + padded[2:]
+    return (rows[:, :-2] + rows[:, 1:-1] + rows[:, 2:]) / 9.
+
+
+@dataclass(frozen=True)
+class Found:
+    outline: np.ndarray
+    match: float            # correlation of the remembered content with what is there now, -1 to 1
+    hidden: float           # share of cells that look different although the rest fits
+
+
+class Patch:
+    """The content of one outline, found again after shift, turn and change of size."""
+
+    def __init__(self, gray: np.ndarray, outline: np.ndarray):
+        self.outline = np.asarray(outline, float)
+        a, b, c, d = self.outline
+        # A little inside the border, so that a loose outline does not remember the table.
+        u, v = np.meshgrid(np.linspace(.06, .94, GRID_W), np.linspace(.05, .95, GRID_H))
+        points = (a + u[..., None] * (b - a)) * (1 - v[..., None]) + (d + u[..., None] * (c - d)) * v[..., None]
+        self.centre = self.outline.mean(0)
+        self.x, self.y = (points - self.centre).reshape(-1, 2).T
+        soft = soften(gray)
+        self.values = sample(soft, self.x + self.centre[0], self.y + self.centre[1])
+        gx = (sample(soft, self.x + self.centre[0] + 1, self.y + self.centre[1])
+              - sample(soft, self.x + self.centre[0] - 1, self.y + self.centre[1])) / 2
+        gy = (sample(soft, self.x + self.centre[0], self.y + self.centre[1] + 1)
+              - sample(soft, self.x + self.centre[0], self.y + self.centre[1] - 1)) / 2
+        # Change of the cells for: shift x, shift y, size, turn, brightness, contrast.
+        self.slope = np.stack([gx, gy, gx * self.x + gy * self.y, gy * self.x - gx * self.y,
+                               np.ones_like(gx), self.values - self.values.mean()], 1)
+        self.contrast = float(self.values.std())
+
+    def _read(self, soft, pose):
+        dx, dy, size, turn = pose
+        return sample(soft, self.centre[0] + dx + size * self.x - turn * self.y,
+                      self.centre[1] + dy + size * self.y + turn * self.x)
+
+    @staticmethod
+    def _alike(a, b):
+        a, b = a - a.mean(), b - b.mean()
+        return float((a * b).sum() / max(1e-6, np.sqrt((a * a).sum() * (b * b).sum())))
+
+    def find(self, gray: np.ndarray, start=(0., 0., 1., 0.), reach: int = 12) -> "tuple[Found, tuple]":
+        soft = soften(gray)
+        # Coarse: every fourth cell on a grid of shifts around the last place.
+        few = slice(None, None, 3)
+        best = -2., start
+        for sx in range(-reach, reach + 1, 3):
+            for sy in range(-reach, reach + 1, 3):
+                pose = start[0] + sx, start[1] + sy, start[2], start[3]
+                there = sample(soft, self.centre[0] + pose[0] + pose[2] * self.x[few] - pose[3] * self.y[few],
+                               self.centre[1] + pose[1] + pose[2] * self.y[few] + pose[3] * self.x[few])
+                alike = self._alike(there, self.values[few])
+                if alike > best[0]:
+                    best = alike, pose
+        pose = best[1]
+        # Fine: least squares; cells that fit badly (hand, reflection) lose their say.
+        for _ in range(8):
+            error = self._read(soft, pose) - self.values
+            spread = max(4., 1.5 * float(np.median(np.abs(error - np.median(error)))))
+            weight = 1 / (1 + ((error - np.median(error)) / spread) ** 2)
+            left = (self.slope * weight[:, None]).T @ self.slope + np.eye(6) * 1e-3
+            step = np.linalg.solve(left, (self.slope * weight[:, None]).T @ error)
+            # The picture moved by ``step`` relative to the remembered one: go there with the opposite sign.
+            dx, dy, size, turn = pose
+            pose = (dx - size * step[0] + turn * step[1], dy - size * step[1] - turn * step[0],
+                    float(np.clip(size * (1 - step[2]) + turn * step[3], .5, 2.)),
+                    float(np.clip(turn * (1 - step[2]) - size * step[3], -.8, .8)))
+            if abs(step[0]) + abs(step[1]) < .02:
+                break
+        there = self._read(soft, pose)
+        gain, offset = self._light(there)
+        error = np.abs(there - offset - gain * self.values)
+        hidden = float((error > max(12., .55 * gain * self.contrast)).mean())
+        x, y = (self.outline - self.centre).T
+        outline = np.stack([self.centre[0] + pose[0] + pose[2] * x - pose[3] * y,
+                            self.centre[1] + pose[1] + pose[2] * y + pose[3] * x], 1)
+        return Found(outline, self._alike(there, self.values), hidden), pose
+
+    def _light(self, there):
+        """Brightness and contrast of the part that fits: from the better half of the cells."""
+        gain, offset = 1., float(np.median(there - self.values))
+        for _ in range(3):
+            error = np.abs(there - offset - gain * self.values)
+            good = error <= np.median(error)
+            a, b = self.values[good], there[good]
+            spread = float(((a - a.mean()) ** 2).sum())
+            gain = float(np.clip(((a - a.mean()) * (b - b.mean())).sum() / max(1e-6, spread), .3, 3.))
+            offset = float(b.mean() - gain * a.mean())
+        return gain, offset
+
+
+@dataclass(frozen=True)
+class Step:
+    """What the device knows after one picture."""
+    placement: int                      # goes up when a card was put down
+    new: bool                           # this picture starts a placement: send one
+    steady: bool
+    covered: float                      # largest hidden share since the last placement
+    outline: np.ndarray
+
+
+class PlacementFollower:
+    """Feed every second camera picture. Send a frame when ``new``, then the sharpest steady ones."""
+    SAME, GONE = .8, .55                # correlation: surely the same content; surely not
+    COVERED = .3                        # hidden share that counts as a hand over the card
+    CALM = .035                         # movement between two pictures, share of the outline's height
+    CONTRAST = 6.                       # an empty, even table has nothing to follow
+
+    def __init__(self, outline: Optional[np.ndarray] = None):
+        self._area = GUIDE if outline is None else np.asarray(outline, float)
+        self._card: Optional[Patch] = None
+        self._pose = 0., 0., 1., 0.
+        self._before: Optional[Patch] = None
+        self._calm = 0
+        self._changed = True
+        self._covered = 0.
+        self.placement = 0
+
+    def located(self, outline: np.ndarray) -> None:
+        """The server found the card: use its true outline for the next one."""
+        self._area = np.asarray(outline, float)
+
+    def add(self, gray: np.ndarray) -> Step:
+        gray = np.asarray(gray, np.float32)
+        steady = False
+        if self._before is not None:
+            moved, _ = self._before.find(gray, reach=9)
+            height = np.linalg.norm(moved.outline[3] - moved.outline[0])
+            shift = np.linalg.norm(moved.outline - self._before.outline, axis=1).max() / max(1., height)
+            steady = moved.match >= self.SAME and moved.hidden < .12 and shift < self.CALM
+        self._calm = self._calm + 1 if steady else 0
+        self._before = Patch(gray, self._area)
+
+        outline = self._area
+        if self._card is not None:
+            found, pose = self._card.find(gray, self._pose)
+            if found.match < self.GONE:
+                again, other = self._card.find(gray, reach=24)      # a jerk of the hand: look further around
+                if again.match > found.match:
+                    found, pose = again, other
+            if found.match >= self.GONE:
+                self._pose, outline = pose, found.outline
+                self._covered = max(self._covered, found.hidden)
+            else:
+                self._covered = 1.
+            self._changed = self._changed or self._covered >= self.COVERED
+        new = self._changed and self._calm >= 2 and self._before.contrast >= self.CONTRAST
+        covered = self._covered
+        if new:
+            self.placement += 1
+            self._card, self._pose = self._before, (0., 0., 1., 0.)
+            self._changed, self._covered, outline = False, 0., self._area
+        return Step(self.placement, new, steady, covered, outline)
+
+
+def sharpness(gray: np.ndarray, area: Optional[Tuple[float, float, float, float]] = None) -> float:
+    """Detail of a full-size gray picture where the small print is. Moving and unfocused pictures lose it first.
+
+    ``area`` is ``code_area`` of the last answer. Without it the lower card is measured. Compare values of one
+    card and one area only.
+    """
+    height, width = gray.shape
+    if area is not None:
+        x0, y0, x1, y1 = area
+        part = gray[int(y0 * height):int(np.ceil(y1 * height)), int(x0 * width):int(np.ceil(x1 * width))]
+        if min(part.shape) < 8:
+            return 0.
+        calm = cv2.GaussianBlur(part.astype(np.float32), (0, 0), 1.)    # noise of a dark picture is no detail
+        return float(cv2.Laplacian(calm, cv2.CV_32F)[1:-1, 1:-1].var() / max(4., float(calm.var())))
+    part = gray[int(height * .5):int(height * .8):2, int(width * .15):int(width * .88):2].astype(np.float32)
+    centre = part[1:-1, 1:-1] * 4
+    return float(((centre - part[:-2, 1:-1] - part[2:, 1:-1] - part[1:-1, :-2] - part[1:-1, 2:]) ** 2).mean())
+
+
+class SharpestPicture:
+    """Which picture of a placement to send. Reading costs the same for a blurred one and brings nothing.
+
+    The first goes out soon, because a soft picture is enough for the name.
+    Later ones wait while the camera is still getting sharper, and are always
+    the sharpest not sent yet. The core adds up what it reads in all of them.
+    """
+    FIRST_WAIT, LONGEST_WAIT = .12, 1.2     # seconds
+    RISING, POOR = 1.1, .5                  # against the pictures before; against the best one seen
+
+    def __init__(self, keep: int = 8):
+        self._waiting: Deque[Tuple[float, float, Any]] = deque(maxlen=keep)
+        self._since: Optional[float] = None
+        self._sent = 0
+        self._last = self._best = 0.
+        self._newest: Deque[float] = deque(maxlen=3)
+
+    def add(self, picture: Any, sharp: float, at: float) -> None:
+        if self._since is None:
+            self._since = at
+        self._waiting.append((sharp, at, picture))
+        self._newest.append(sharp)
+        self._best = max(self._best, sharp)
+
+    def measure_again(self, measure: Callable[[Any], float]) -> None:
+        """The place of the code became known: values measured elsewhere do not compare with the new ones."""
+        self._waiting = deque(((measure(picture), at, picture) for _, at, picture in self._waiting),
+                              maxlen=self._waiting.maxlen)
+        self._best = max((one[0] for one in self._waiting), default=0.)
+        self._newest.clear()
+        self._newest.extend([one[0] for one in self._waiting][-3:])
+
+    def take(self, now: float) -> Optional[Any]:
+        """The next picture to send, or None to wait. Ask when the server is free and wants one more."""
+        if not self._waiting:
+            return None
+        start = self._since if not self._sent else self._last
+        if self._sent == 0:
+            if now - start < self.FIRST_WAIT:
+                return None
+        best = max(self._waiting, key=lambda one: one[0])
+        if self._sent and now - start < self.LONGEST_WAIT and (
+                self._getting_sharper() or best[0] < self.POOR * self._best):
+            return None
+        self._waiting.remove(best)
+        self._sent, self._last = self._sent + 1, now
+        return best[2]
+
+    def _getting_sharper(self) -> bool:
+        newest = self._newest
+        return bool(newest) and newest[-1] >= self._best and newest[-1] > self.RISING * newest[0]

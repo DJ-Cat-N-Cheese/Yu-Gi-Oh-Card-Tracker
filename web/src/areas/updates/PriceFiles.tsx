@@ -67,7 +67,7 @@ function LinkedPages() {
       {RESULTS.some(([result]) => data[result].count > 0) && (
         <Fold title={<>Each page {data.failed.count > 0 && <small>{data.failed.count.toLocaleString("en-US")} failed</small>}</>}>
           {RESULTS.filter(([result]) => data[result].count > 0).map(([result, word]) => (
-            <section key={result} aria-label={word}>
+            <section key={result} className="updates-files-result" aria-label={word}>
               <h4>{word} <small>{data[result].count.toLocaleString("en-US")}{data[result].pages.length < data[result].count && `, the first ${data[result].pages.length}`}</small></h4>
               <List label={word}>
                 {data[result].pages.map(({ name, set_code: code, rarity, reason }, at) => <Row key={`${at} ${code}`} title={name} detail={[code, rarity, reason].filter(Boolean).join(", ")} />)}

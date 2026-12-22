@@ -2,5 +2,5 @@
 .updates-files > .fold, .updates-sets > :is(.job, .note) { width: 100%; }
 .updates-files-chosen { display: grid; grid-template-columns: minmax(0, 1fr); gap: var(--s2); }
 .updates-files-ticks, .updates-sets-line { display: flex; flex-wrap: wrap; gap: var(--s3); }
-.updates-files section + section { margin-top: var(--s3); }
-:is(.updates-files-left, .updates-files section) .row small { white-space: normal; }
+.updates-files-result + .updates-files-result { margin-top: var(--s3); }
+.updates-files-left .row small, .updates-files-result .row small { white-space: normal; }

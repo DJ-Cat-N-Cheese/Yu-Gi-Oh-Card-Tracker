@@ -9,12 +9,14 @@ from __future__ import annotations
 
 import importlib
 import importlib.util
+import inspect
 import io
 import logging
 import os
+import threading
 import time
 from dataclasses import dataclass, fields
-from typing import Any, Callable, Dict, List, Mapping, Optional, Tuple
+from typing import Any, Callable, Dict, List, Mapping, Optional, Tuple, Union
 
 from src.services import lab_scanner
 from src.services.card_scans import contradiction
@@ -58,6 +60,9 @@ class CardSeen:
     first_edition: Part = Part()
     read_code: Optional[str] = None  # clearly printed, but not in the catalog
     evidence: Tuple[str, ...] = ()
+    open: Tuple[str, ...] = ()  # everything a person still has to say
+    proposal: Any = None  # the core's most likely printing as a whole
+    likely: Tuple[Any, ...] = ()  # without a complete proposal: a few printings, the best first
     repeats: Optional[str] = None  # maybe that card once more, maybe one more copy: only a person can tell
 
 
@@ -120,7 +125,9 @@ def _card(item: Any) -> CardSeen:
         id=item.id, ready=item.state == "ready", reason=item.reason, card_id=item.card_id, name=item.name,
         image_id=item.image_id, variant_id=item.variant_id, set_code=_part(item.set_code), rarity=_part(item.rarity),
         language=_language(item.language), first_edition=_part(item.first_edition), read_code=item.read_code,
-        evidence=tuple(item.evidence), repeats=getattr(item, "repeats", None))
+        evidence=tuple(item.evidence), open=tuple(getattr(item, "open", ())),
+        proposal=getattr(item, "proposal", None),
+        likely=tuple(getattr(item, "likely", None) or ()), repeats=getattr(item, "repeats", None))
 
 
 def reading_of(events: List[Any]) -> Reading:
@@ -192,8 +199,15 @@ class Known:
     placement: Optional[str] = None
 
 
+def _takes(make: Callable[..., Any], name: str) -> bool:
+    try:
+        return name in inspect.signature(make).parameters
+    except (TypeError, ValueError):
+        return False
+
+
 class ScanCore:
-    """Blocking; used by the worker of the scan session only, except :meth:`status`."""
+    """Blocking; used by the worker of the scan session, except :meth:`status` and :meth:`identify`."""
 
     def __init__(self, service: Any, on_status: Callable[[], None] = lambda: None,
                  make_engine: Optional[Callable[..., Any]] = None) -> None:
@@ -202,7 +216,9 @@ class ScanCore:
         self.wanted_reader: Callable[[], str] = lambda: "automatic"
         self._reader = "automatic"
         self.known: Callable[[], List[Known]] = list  # the last cards, oldest first; one of them may still lie there
+        self.on_item: Callable[[CardSeen], None] = lambda card: None  # a card that was finished without a new picture
         self._engine: Any = None
+        self._starting = threading.Lock()  # the agents' photo scan may be first
         self._cards: Any = None  # the catalog the engine knows
         self._read: Any = None  # the English catalog as the engine got it
         self._counted: Any = None  # the catalog ``_known`` was made from
@@ -264,14 +280,27 @@ class ScanCore:
         return self._known.get(card_id)
 
     def _start(self) -> Any:
+        """The engine, which knows the catalog the app has now."""
+        with self._starting:
+            engine = self._started()
+            cards = getattr(self._service, "_cards_cache", {}).get("en")
+            if cards is not self._cards:  # updated since; the engine reads it before the next picture
+                if self._cards is not None:
+                    engine.catalog_changed()
+                self._cards = cards
+            self._use_reader(engine)
+            return engine
+
+    def _started(self) -> Any:
         if self._engine is None:
             make = self._make_engine
             if make is None:
                 if not installed():
                     raise CoreUnavailable("not_installed", "The scanner is not part of this installation.")
                 make = _engine_type()
+            more = {"on_item": lambda item: self.on_item(_card(item))} if _takes(make, "on_item") else {}
             self._engine = make(self._catalog, IMAGES_DIR, NETWORK_DIR,
-                                on_status=lambda _status, _message: self.on_status())
+                                on_status=lambda _status, _message: self.on_status(), **more)
             self._offer_limits(self._engine)
             self._tell("remember", self.known())
         return self._engine
@@ -308,16 +337,30 @@ class ScanCore:
     def _events(self, jpeg: bytes, capture: Dict[str, Any]) -> List[Any]:
         try:
             engine = self._start()
-            self._use_reader(engine)
-            cards = getattr(self._service, "_cards_cache", {}).get("en")
-            if cards is not self._cards:  # updated since; the engine reads it before the next picture
-                if self._cards is not None:
-                    engine.catalog_changed()
-                self._cards = cards
             meta_type = self._meta_type()
             known = {field.name for field in fields(meta_type)}
             return list(engine.add_frame(_pixels(jpeg), meta_type(**{k: v for k, v in capture.items() if k in known})))
         except (CoreUnavailable, PictureFailed):
+            raise
+        except Exception as error:
+            raise self._translated(error) from error
+
+    def identify(self, pixels: Any) -> Tuple[CardSeen, Any]:
+        """One photo by itself, for the scan API: what was seen, and that card in the catalog. The session does not notice."""
+        try:
+            seen = _card(self._start().read_picture(pixels))
+        except (CoreUnavailable, PictureFailed):
+            raise
+        except Exception as error:
+            raise self._translated(error) from error
+        return seen, self._card(seen.card_id)
+
+    def read_with_each(self, pixels: Any) -> List[Dict[str, Any]]:
+        """For the lab: what each text reader of this computer sees in the photo. Decides nothing."""
+        try:
+            engine = self._start()
+            return list(engine.read_with_each(pixels)) if hasattr(engine, "read_with_each") else []
+        except CoreUnavailable:
             raise
         except Exception as error:
             raise self._translated(error) from error
@@ -341,6 +384,12 @@ class ScanCore:
     def done_with(self, item_id: str) -> None:
         """A person corrected, saved or removed the card: later pictures must not change it."""
         self._tell("forget", item_id)
+
+    def confirm_copy(self, item_id: str) -> Union[CardSeen, bool, None]:
+        """A person says: the repeated card is one more copy. ``True``: :attr:`on_item` or a later picture brings it.
+        ``None``: unknown or settled already."""
+        found = self._tell("confirm_copy", item_id)
+        return found if found is None or isinstance(found, bool) else _card(found)
 
     def clear(self) -> None:
         self._tell("clear")

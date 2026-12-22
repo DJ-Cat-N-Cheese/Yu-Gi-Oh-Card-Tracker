@@ -102,6 +102,8 @@ const ENGINE: Record<ScanSession["engine"]["status"], string> = { stopped: "star
 function Diagnostics({ session: { engine, counts, pictures, settings }, scanner, onChange }: ScanSettingsProps) {
   const { camera } = scanner;
   const { width, height, frameRate } = camera.details ?? {};
+  // On a Mac only: where docTR is the usual reader, nothing waits for a better one.
+  const isWeaker = engine.readers.includes("accurate") && (settings.reader === "fast" || settings.reader === "doctr");
   const waiting = pictures.filter(({ state }) => state === "waiting");
   const facts: [string, string][] = [
     ["Recognition", engine.message ?? ENGINE[engine.status]],
@@ -117,7 +119,7 @@ function Diagnostics({ session: { engine, counts, pictures, settings }, scanner,
         <Switch label={<Words title="Pause reading" hint="Pictures are taken, but wait" />} checked={settings.reading_paused} onChange={({ target }) => onChange({ reading_paused: target.checked })} />
         {waiting.length > 0 && <PictureList pictures={waiting} />}
         {engine.readers.length > 0 && (
-          <Select label="Read text with" value={settings.reader} onChange={({ target }) => onChange({ reader: target.value as Settings["reader"] })}>
+          <Select label="Read text with" hint={isWeaker ? "Old scans that are not certain wait until you choose Automatic again." : undefined} value={settings.reader} onChange={({ target }) => onChange({ reader: target.value as Settings["reader"] })}>
             {(["automatic", ...engine.readers] as const).map((reader) => <option key={reader} value={reader}>{READERS[reader]}</option>)}
           </Select>
         )}

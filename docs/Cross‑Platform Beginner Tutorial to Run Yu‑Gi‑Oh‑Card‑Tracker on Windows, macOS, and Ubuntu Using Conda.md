@@ -20,7 +20,7 @@ The application is a local collection manager with a browser‑based UI (NiceGUI
 
 The repository’s root contains (among other items) `main.py` (the launcher) and `requirements.txt` (Python dependencies). citeturn34view0turn33view0
 
-The `requirements.txt` contains packages including `nicegui`, `pydantic`, `requests`, OCR/vision dependencies like `easyocr`, `ultralytics`, and `python-doctr[torch]`, and constraints like `numpy<2` and OpenCV `<4.10`. citeturn33view0
+The `requirements.txt` contains packages including `nicegui`, `pydantic`, `requests`, vision dependencies like `opencv-python` and `python-doctr[torch]`, and constraints like `numpy<2` and OpenCV `<4.10`. citeturn33view0
 
 The app also uses the YGOPRODeck API endpoints in code (`https://db.ygoprodeck.com/api/v7/...`). citeturn35view0 YGOPRODeck’s API guide is public and warns to minimise API calls by storing pulled data locally (or risk IP blacklisting). citeturn12search9
 
