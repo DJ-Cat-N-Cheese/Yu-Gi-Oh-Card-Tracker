@@ -52,7 +52,7 @@ New: the edition is asked once per session (`counts.asks_edition`, `same_for_all
 ## Import (`src/ui/import_tools.py`)
 Asked for by the inventory for the switch (L4), all five there: own column choice with presets; target of orders; filling in empty purchase fields; report of lines that were not understood; undo of an import.
 
-Ei = `web/e2e/import/import.spec.ts`, P = `tests/test_import_orders_api.py` (the cases of `tests/test_purchase_import_e2e.py` against `POST /imports`), D = `tests/test_import_drafts.py`, O = `tests/test_operations.py`, W = `web/src/areas/import/words.test.ts`.
+Ei = `web/e2e/import/import.spec.ts`, P = `tests/test_import_orders_api.py` (the cases of `tests/test_purchase_import_e2e.py` against `POST /imports`), D = `tests/test_import_drafts.py`, V = `tests/test_import_values.py`, O = `tests/test_operations.py`, W = `web/src/areas/import/words.test.ts`.
 
 | Older function | New | Status | Test |
 |---|---|---|---|
@@ -61,22 +61,24 @@ Ei = `web/e2e/import/import.spec.ts`, P = `tests/test_import_orders_api.py` (the
 | `refresh_dry_run`, step 2 summary | `preview`, `saves`, `GET /imports/{id}/rows` | page: Before you save; every row with search, filters, sort | D, Ei rows |
 | target collection (also of an order), new collection, default storage, storage policy and remap | `options` | page: Save to, More options | D, Ei a file; new collection: Ei; remap not tested in the browser |
 | modes add, replace, subtract; warning | `options.mode`, `GET /imports/{id}/removals` | page: What to do; "View what goes" names every stack | D, Ei replacing |
-| `set_backfill_overwrite`, `commit_backfill`: empty purchase prices and dates | mode `prices_only`, `overwrite_prices` | page: Only prices and dates; the switch also replaces what is there. Not taken over: recording the order as a purchase at the same time, because the ledger would count the copies twice | P, Ei an order for cards that are there |
+| `set_backfill_overwrite`, `commit_backfill`: empty purchase prices and dates | mode `prices_only`, `overwrite_prices` | page: Only prices and dates, for a file and for an order; in every storage; the switch also replaces what is there. The order is recorded as the purchase of these copies, a second import is refused, and copies whose origin is known are asked about | V, P, Ei an order for cards that are there |
 | `is_purchase_import`, `records_order`, `set_order_field`, purchase panel | `order`, `record_purchase`, `arrived` | page: the order with its sums, details, postage and fees | D, Ei an order |
 | `handle_review_resolved`, `handle_review_undone` | `PATCH /imports/{id}/rows/{row}` | page: printings as buttons, Find the card, New product, Leave out | D, Ei rows, an order |
 | `commit_import` | `POST /imports/{id}/commit`: one operation or nothing | page: the button says how many copies | O, P, Ei lost answer, changed meanwhile |
 | `undo_last_import` | `POST /undo` | page: Undo in the message, on the import and in the list | O, P, Ei undo, two devices |
-| `download_unparsed_report` | rows of the statuses `unread`, `needs_decision`; `ignored_lines` | page: Open rows as a file, Lines without an article | D, Ei open rows |
+| `download_unparsed_report` | rows of the statuses `unread`, `needs_decision`; `ignored_lines` | page: Open rows as a file (with headings, line and reason, to be imported again), Lines without an article | V, Ei open rows |
+| a backup with prices, `priced_quantity`, dates, slot, time of the scan | `replace` and `add` keep all of it | page: "Stacks with other values" | V, Ei a backup |
+| a purchase price as a point in the price history (`cardmarket-purchase`) | written with the import and taken back with its undo; marked as a purchase, never a market price | nothing to do on the page | V |
 | `handle_merge` (two collections into a third) | with the collections, see `PARITY-g1.md` | not part of the import page | |
 
-New: a price that can be read in two ways is left open and asked, in the file and in the field; several rows are changed together; copies that never came; damaged imports can be thrown away.
+New: prices keep their currency, and a missing exchange rate is asked for before anything is lost; the same file a second time is told; a price that can be read in two ways is left open and asked, in the file and in the field; several rows are changed together; copies that never came; damaged imports can be thrown away.
 
 | Concept | Where on Import | Test |
 |---|---|---|
 | 2, 17 | options and details folded; 200 rows at a time | Ei |
 | 3, 21 | "Import 4 copies", "Which price?", "Not found" | W, Ei |
 | 5 | numbers of rows at once, one after the other; saving waits for the server | Ei fast changes |
-| 7, 8 | the kind of the file is recognized; collection from last time | Ei |
+| 7, 8 | the kind of the file is recognized; the collection that is open | Ei a day |
 | 9, 10 | amounts and dates as people write them, unclear ones asked | Ei a price, `reading.test.ts` |
 | 11 | everything before saving can be looked at; Undo after it | Ei |
 | 12 | dropping a file | Ei through the file field only |
@@ -108,3 +110,30 @@ New: a price that can be read in two ways is left open and asked, in the file an
 | 19 Recognition over recall | own picture beside catalog pictures, also for ready cards; artworks as pictures | Er, Es |
 | 20 Wayfinding | `/scan`, `/scan/session`, `/review?card=` | Es, Er |
 | 21 Scent | "Review 7", "12 more", "Look at 4 cards and save" | Er |
+
+## Sealed products and openings
+Written before building. The older pages know sealed products only as a type of storage (`src/ui/storage.py`); everything else here is the service (`routes_sealed`, `routes_openings`) and the approved screens sealed, openstart, open, scanopen, scanone, scanbulk, suggest, twolist, twoask, finish, early. Status: planned, built, or why not.
+
+| Function | Route | Page | Status |
+|---|---|---|---|
+| Storage type "Sealed Product" with its set and picture | `GET /sealed/old-storages`, `POST .../convert` | Sealed: offered once, one storage at a time, with Undo; nothing is converted unasked | planned |
+| List of products: closed, on the way, being opened, opened, sold, gone; value, paid, difference | `GET /sealed/products`, `GET /openings` | Sealed, tabs with numbers; unknown cost and price are named, never 0 | planned |
+| Add, change, delete a product | `POST`, `PUT`, `DELETE /sealed/products` | dialog; what the catalog does not know is asked once | planned |
+| Add copies with day, price, language, seller | `POST /sealed/products/{id}/stock` | with the new product, and "More copies" | planned |
+| Contents of a deck: proposal, list, ticking off | `GET .../contents-proposal`, `POST /openings/{id}/contents` | product: contents; opening: tick off | planned |
+| Unpack a case into boxes | `POST .../unpack` | "Unpack" instead of "Open it" | planned |
+| Price, its sources and history | `price`, `GET /prices/history` | product: figure, sources, chart | planned |
+| Open one copy; packs, cards per pack, name; which purchase | `POST /openings`, `PATCH /openings/{id}` | dialog: Open and scan, or scan later | planned |
+| The product scanned into is remembered on every device | `GET`, `PUT /openings/scan-target` | Scan: product and pack, Change | planned |
+| Packs left, cards of the pack in progress, a pack that ends early | `packs`, `PUT /openings/{id}/packs/{n}` | opening and Scan: pack with its places, "Pack ends here" | planned |
+| Scanned cards go to product and pack by themselves, each once | `scan_into_opening`, from the scan session | Scan: each row names product and pack | planned |
+| Two products fit, or none is certain | `needs_choice` | asked, in Scan and Review; the card is not saved before | planned |
+| A card nobody has recognised keeps its place in the pack | `hold`, `drop` | opening: "in Review" at that place | planned |
+| The product is still marked closed | `closed_products` | "Did you open it?", once for a session | planned |
+| Not from a product, another product, another pack, several at once | `POST /openings/cards/move`, `/release` | chip of the row; opening: several | planned |
+| Wrong printing or value, scanned twice | `PATCH /openings/cards/{id}`, `/take-out` | Look and change; Remove | planned |
+| Take packs out, put them back | `POST .../packs/take-out`, `/put-back` | opening, menu | planned |
+| Worth it so far, best cards, pack by pack, how the cost is shared | `result`, `pulls`, `cost` | opening | planned |
+| Finish; what became of the other packs; missing cards | `POST .../finish` | Finish: kept, not scanned, sold, given away; one answer for all packs, because the service takes one | planned |
+| Open again; it was not opened after all; prices once more | `/reopen`, `DELETE`, `/prices` | opening, menu | planned |
+| Undo of all of these | `operation_id`, `POST /undo` | message and History | planned |

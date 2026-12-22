@@ -918,6 +918,86 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/collections/merge": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Merge Collections
+         * @description Make a new collection from two others. Both stay as they are.
+         */
+        post: operations["merge_collections_api_v1_collections_merge_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/collections/merges/{merge_id}/delete-sources": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Delete Merged Sources
+         * @description Delete the two collections that were merged. Their scans and purchases follow the copies.
+         */
+        post: operations["delete_merged_sources_api_v1_collections_merges__merge_id__delete_sources_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/collections/merges/{merge_id}/restore-sources": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Restore Merged Sources
+         * @description Take back ``delete-sources``.
+         */
+        post: operations["restore_merged_sources_api_v1_collections_merges__merge_id__restore_sources_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/collections/merges/{merge_id}/undo": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Undo Merge
+         * @description Remove the merged collection, if both old ones are there and it was not changed since.
+         */
+        post: operations["undo_merge_api_v1_collections_merges__merge_id__undo_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/collections/{filename}/cards": {
         parameters: {
             query?: never;
@@ -2120,6 +2200,27 @@ export interface paths {
          * @description Every line of the source. ``q``: words that must all occur, also in the original text.
          */
         get: operations["list_rows_api_v1_imports__import_id__rows_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/imports/{import_id}/open-rows": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Open Rows
+         * @description The rows that are still open as a file: a table with its headings and the reason, or lines with the reason above.
+         *     Corrected, it can be imported again.
+         */
+        get: operations["open_rows_api_v1_imports__import_id__open_rows_get"];
         put?: never;
         post?: never;
         delete?: never;
@@ -4118,6 +4219,67 @@ export interface paths {
          * @description Correct a card. `409 needs_review`: it has an open question, so only condition and place can be changed here.
          */
         patch: operations["change_item_api_v1_scan_items__item_id__patch"];
+        trace?: never;
+    };
+    "/api/v1/scan/items/{item_id}/products": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * List Products Of Item
+         * @description From which opened product this card could be. For a card that is recorded already: where it could go instead.
+         */
+        get: operations["list_products_of_item_api_v1_scan_items__item_id__products_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/scan/items/product": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Say Product
+         * @description From which opened product cards are, all or none of them. Saved ones are moved there, or released; the others are
+         *     saved with it. `null`: from none; then they stay in the list, or in the collection.
+         */
+        post: operations["say_product_api_v1_scan_items_product_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/scan/items/{item_id}/take-out": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Take Item Out
+         * @description A card that was saved by itself and should not have been, for example scanned twice: out of the collection and its pack.
+         */
+        post: operations["take_item_out_api_v1_scan_items__item_id__take_out_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
         trace?: never;
     };
     "/api/v1/scan/items/batch": {
@@ -7747,6 +7909,25 @@ export interface components {
             points: components["schemas"]["ChartPoint"][];
         };
         /**
+         * ClosedProduct
+         * @description Still marked as sealed, but cards of this list could come out of it. Ask once whether it was opened.
+         */
+        ClosedProduct: {
+            /** Product Id */
+            product_id: string;
+            /** Name */
+            name: string;
+            /** Language */
+            language: string | null;
+            /** Lot Id */
+            lot_id: string;
+            /**
+             * Item Ids
+             * @description Cards it could contain
+             */
+            item_ids: string[];
+        };
+        /**
          * ClosedProductOut
          * @description Still marked as sealed, but could contain the card. Ask "Did you open it?" once, then start the opening.
          */
@@ -9744,6 +9925,18 @@ export interface components {
             /** Merge Id */
             merge_id?: string | null;
         };
+        /**
+         * EarlierOut
+         * @description The same file was read before.
+         */
+        EarlierOut: {
+            /** Id */
+            id: string;
+            /** Saved */
+            saved: boolean;
+            /** At */
+            at: string;
+        };
         /** EditUndone */
         EditUndone: {
             /** Id */
@@ -10792,6 +10985,7 @@ export interface components {
             warnings: string[];
             /** Ignored Lines */
             ignored_lines: string[];
+            earlier: components["schemas"]["EarlierOut"] | null;
             /** Block Reason */
             block_reason: string | null;
             /** Operation Id */
@@ -10892,6 +11086,20 @@ export interface components {
             /** Notes */
             notes: string[];
         };
+        /** ItemProduct */
+        ItemProduct: {
+            /** Opening Id */
+            opening_id: string;
+            /** Name */
+            name: string;
+            /**
+             * Pack
+             * @description 0: fixed contents or a promo
+             */
+            pack: number;
+            /** Pull Id */
+            pull_id: string;
+        };
         /**
          * ItemRef
          * @description What a line is about. ``kind``, ``game`` and ``key`` identify it; the ledger never looks inside.
@@ -10970,6 +11178,26 @@ export interface components {
             id: string;
             /** Revision */
             revision: number;
+        };
+        /**
+         * ItemsProduct
+         * @description From which opened product these cards are.
+         */
+        ItemsProduct: {
+            /** Items */
+            items: components["schemas"]["ItemSeen"][];
+            /**
+             * Opening Id
+             * @description null: from none. With order_lot_id: they are the ordered copies
+             */
+            opening_id?: string | null;
+            /**
+             * Pack
+             * @description Default: the pack in progress. 0: fixed contents or a promo
+             */
+            pack?: number | null;
+            /** Order Lot Id */
+            order_lot_id?: string | null;
         };
         /** JobList */
         JobList: {
@@ -11863,6 +12091,35 @@ export interface components {
             vocabulary: string;
             features: components["schemas"]["Features"];
         };
+        /** MergeRequest */
+        MergeRequest: {
+            /**
+             * First
+             * @description File name of a collection
+             */
+            first: string;
+            /** Second */
+            second: string;
+            /**
+             * Name
+             * @description Of the new collection
+             */
+            name: string;
+            /**
+             * Same Storage
+             * @description Storages with the same name: as in the first or second collection, or both, the second under a new name
+             * @default rename
+             * @enum {string}
+             */
+            same_storage: "first" | "second" | "rename";
+            /**
+             * Same Copies
+             * @description Equal copies that cost differently: what all of them cost, shared, or the price of the first collection
+             * @default average
+             * @enum {string}
+             */
+            same_copies: "average" | "first";
+        };
         /**
          * MergeResult
          * @description With ``dry_run`` the report, otherwise what was merged.
@@ -11881,6 +12138,14 @@ export interface components {
             merge_id?: string | null;
         } & {
             [key: string]: unknown;
+        };
+        /** MergeStep */
+        MergeStep: {
+            /**
+             * Files
+             * @description Collections that were deleted or brought back
+             */
+            files: string[];
         };
         /** MergeUndone */
         MergeUndone: {
@@ -11911,6 +12176,18 @@ export interface components {
             images: number;
         } & {
             [key: string]: unknown;
+        };
+        /** MergedCollection */
+        MergedCollection: {
+            /** File */
+            file: string;
+            /** Copies */
+            copies: number;
+            /**
+             * Merge Id
+             * @description For deleting the two old ones, and for undoing the merge
+             */
+            merge_id: string;
         };
         /** MessageResponse */
         MessageResponse: {
@@ -11988,6 +12265,8 @@ export interface components {
             refunded: string;
             /** Rows Without Price */
             rows_without_price: number;
+            /** Rows In Other Currencies */
+            rows_in_other_currencies: number;
         };
         /** MonthOut */
         MonthOut: {
@@ -12295,6 +12574,13 @@ export interface components {
              * @enum {string}
              */
             action: "take" | "leave";
+        };
+        /** OpenRows */
+        OpenRows: {
+            /** Filename */
+            filename: string;
+            /** Text */
+            text: string;
         };
         /** OpeningAmountInput */
         OpeningAmountInput: {
@@ -12694,6 +12980,11 @@ export interface components {
              */
             record_purchase: boolean;
             /**
+             * Without Prices
+             * @default false
+             */
+            without_prices: boolean;
+            /**
              * Arrived
              * @default true
              */
@@ -12727,10 +13018,24 @@ export interface components {
              */
             record_purchase?: boolean | null;
             /**
+             * Without Prices
+             * @description Save although prices without an exchange rate stay empty
+             */
+            without_prices?: boolean | null;
+            /**
              * Arrived
              * @description False: still on its way; copies count as expected until confirmed
              */
             arrived?: boolean | null;
+        };
+        /** OrderChoice */
+        OrderChoice: {
+            /** Lot Id */
+            lot_id: string;
+            /** Name */
+            name: string;
+            /** Date */
+            date: string;
         };
         /**
          * OrderInput
@@ -12752,6 +13057,13 @@ export interface components {
              * @description EUR for one unit of the currency on that day
              */
             fx_rate?: string | number | null;
+            /**
+             * Rates
+             * @description The same for each currency among the prices, e.g. {"USD": "0.92"}; null: not known. Currencies left out stay as they are
+             */
+            rates?: {
+                [key: string]: string | number | null;
+            } | null;
             /** Shipping */
             shipping?: string | number | null;
             /** Fees */
@@ -12771,6 +13083,10 @@ export interface components {
             currency: string;
             /** Fx Rate */
             fx_rate: string | null;
+            /** Rates */
+            rates: {
+                [key: string]: string;
+            };
             /** Shipping */
             shipping: string;
             /** Fees */
@@ -13667,6 +13983,33 @@ export interface components {
             warnings: string[];
             product: components["schemas"]["ProductOut"];
         };
+        /** ProductChoice */
+        ProductChoice: {
+            /** Opening Id */
+            opening_id: string;
+            /** Name */
+            name: string;
+            /** Pack */
+            pack: number;
+            /** Reasons */
+            reasons: string[];
+            /** Cautions */
+            cautions: string[];
+            /** Packs Unopened */
+            packs_unopened: number | null;
+        };
+        /**
+         * ProductChoices
+         * @description Opened products this card could come from, the likelier one first.
+         */
+        ProductChoices: {
+            /** Products */
+            products: components["schemas"]["ProductChoice"][];
+            /** Orders */
+            orders: components["schemas"]["OrderChoice"][];
+            /** Preselected */
+            preselected: ("opening" | "order") | null;
+        };
         /** ProductInput */
         ProductInput: {
             /** Name */
@@ -13805,6 +14148,19 @@ export interface components {
             } | null;
             /** Note */
             note?: string | null;
+        };
+        /** ProductSaid */
+        ProductSaid: {
+            /**
+             * Operation Id
+             * @description For the undo, if the cards were saved already
+             */
+            operation_id: string | null;
+            /**
+             * Undo Id
+             * @description For the undo, if they were not
+             */
+            undo_id: string | null;
         };
         /** ProposalApplyRequest */
         ProposalApplyRequest: {
@@ -15021,7 +15377,7 @@ export interface components {
              * Question
              * @description What is or was unclear first
              */
-            question: ("card" | "printing" | "rarity" | "artwork" | "language" | "edition" | "possible_copy") | null;
+            question: ("card" | "printing" | "rarity" | "artwork" | "language" | "edition" | "possible_copy" | "product") | null;
             /**
              * Open
              * @description Everything that is not certain
@@ -15061,6 +15417,18 @@ export interface components {
              * @description The straightened card, if there is one
              */
             card_url: string | null;
+            /**
+             * Filed
+             * @description Saved by itself while a product is being opened. It stays in the list until that is cleared
+             */
+            filed: boolean;
+            /** @description The opened product it is recorded in */
+            product: components["schemas"]["ItemProduct"] | null;
+            /**
+             * Product Note
+             * @description Why it is asked from which product it is
+             */
+            product_note: string | null;
             /**
              * Collection
              * @description Where it was saved
@@ -15136,7 +15504,7 @@ export interface components {
              * Question
              * @enum {string}
              */
-            question: "card" | "printing" | "rarity" | "artwork" | "language" | "edition" | "possible_copy";
+            question: "card" | "printing" | "rarity" | "artwork" | "language" | "edition" | "possible_copy" | "product";
             /** Card Id */
             card_id: number | null;
             /** Name */
@@ -15222,7 +15590,7 @@ export interface components {
              * Question
              * @description What is or was unclear first
              */
-            question: ("card" | "printing" | "rarity" | "artwork" | "language" | "edition" | "possible_copy") | null;
+            question: ("card" | "printing" | "rarity" | "artwork" | "language" | "edition" | "possible_copy" | "product") | null;
             /**
              * Open
              * @description Everything that is not certain
@@ -15262,6 +15630,18 @@ export interface components {
              * @description The straightened card, if there is one
              */
             card_url: string | null;
+            /**
+             * Filed
+             * @description Saved by itself while a product is being opened. It stays in the list until that is cleared
+             */
+            filed: boolean;
+            /** @description The opened product it is recorded in */
+            product: components["schemas"]["ItemProduct"] | null;
+            /**
+             * Product Note
+             * @description Why it is asked from which product it is
+             */
+            product_note: string | null;
             /**
              * Collection
              * @description Where it was saved
@@ -15357,7 +15737,7 @@ export interface components {
              * Field
              * @enum {string}
              */
-            field: "card" | "printing" | "rarity" | "artwork" | "language" | "edition" | "possible_copy";
+            field: "card" | "printing" | "rarity" | "artwork" | "language" | "edition" | "possible_copy" | "product";
             /** Text */
             text: string;
         };
@@ -15564,6 +15944,14 @@ export interface components {
             market_amount: string | null;
             /** Currency */
             currency: string;
+            /** Market Currency */
+            market_currency: string;
+            /** Priced Copies */
+            priced_copies: number;
+            /** Storage Position */
+            storage_position: string | null;
+            /** Scanned At */
+            scanned_at: string | null;
             /** Purchase Date */
             purchase_date: string | null;
             /** Comment */
@@ -15705,6 +16093,20 @@ export interface components {
             expected: number;
             /** Prices */
             prices: number;
+            /**
+             * New Prices
+             * @default 0
+             */
+            new_prices: number;
+            /**
+             * Kept Storages
+             * @default 0
+             */
+            kept_storages: number;
+            /** Lost Prices */
+            lost_prices: {
+                [key: string]: number;
+            };
             /** Accessories */
             accessories: number;
             /** New Products */
@@ -16103,7 +16505,7 @@ export interface components {
              * Question
              * @description What is or was unclear first
              */
-            question: ("card" | "printing" | "rarity" | "artwork" | "language" | "edition" | "possible_copy") | null;
+            question: ("card" | "printing" | "rarity" | "artwork" | "language" | "edition" | "possible_copy" | "product") | null;
             /**
              * Open
              * @description Everything that is not certain
@@ -16143,6 +16545,18 @@ export interface components {
              * @description The straightened card, if there is one
              */
             card_url: string | null;
+            /**
+             * Filed
+             * @description Saved by itself while a product is being opened. It stays in the list until that is cleared
+             */
+            filed: boolean;
+            /** @description The opened product it is recorded in */
+            product: components["schemas"]["ItemProduct"] | null;
+            /**
+             * Product Note
+             * @description Why it is asked from which product it is
+             */
+            product_note: string | null;
             /**
              * Collection
              * @description Where it was saved
@@ -16288,6 +16702,29 @@ export interface components {
             printings: components["schemas"]["PossiblePrinting"][];
         };
         /**
+         * ScanProducts
+         * @description What happens to scanned cards while a sealed product is being opened.
+         */
+        ScanProducts: {
+            /**
+             * Scanning Into
+             * @description The chosen opening, the same on every device
+             */
+            scanning_into: string | null;
+            /**
+             * Waiting
+             * @description Ready cards whose product is not decided yet; for a moment only. They cannot be saved before
+             */
+            waiting: number;
+            /**
+             * Filed
+             * @description Cards of this list that are in the collection already, because a product is being opened
+             */
+            filed: number;
+            /** Still Closed */
+            still_closed: components["schemas"]["ClosedProduct"][];
+        };
+        /**
          * ScanSameForAll
          * @description Said by the owner about every card of this session. Fills only what the scanner could not read; a card on which
          *     it saw something else becomes a question. Off again when the list was saved or cleared.
@@ -16405,6 +16842,11 @@ export interface components {
             keep_card_pictures?: boolean | null;
             /** Keep Camera Pictures */
             keep_camera_pictures?: boolean | null;
+            /**
+             * Not From
+             * @description Openings and sealed products that these cards are not from, whatever fits. Empty after the list was cleared
+             */
+            not_from?: string[] | null;
         };
         /** ScanSessionExport */
         ScanSessionExport: {
@@ -16427,6 +16869,7 @@ export interface components {
             camera?: components["schemas"]["ScanCameraState"] | null;
             /** Pictures */
             pictures: components["schemas"]["WaitingPicture"][];
+            products: components["schemas"]["ScanProducts"];
             /**
              * Can Save
              * @description false: this version cannot save scanned cards yet
@@ -16488,6 +16931,11 @@ export interface components {
              * @description Keep the whole camera picture of each saved card: it may show the table, and it is in the backup
              */
             keep_camera_pictures: boolean;
+            /**
+             * Not From
+             * @description Openings and sealed products these cards are not from
+             */
+            not_from: string[];
         };
         /** ScanSuggestion */
         ScanSuggestion: {
@@ -16700,6 +17148,14 @@ export interface components {
             origin?: {
                 [key: string]: string;
             };
+        };
+        /** SeenRevision */
+        SeenRevision: {
+            /**
+             * Revision
+             * @description The one you saw; `409 item_changed` if the card was changed since
+             */
+            revision: number;
         };
         /** SessionState */
         SessionState: {
@@ -17530,6 +17986,14 @@ export interface components {
              * @description The booster pack they are; default: known or created
              */
             pack_product_id?: string | null;
+        };
+        /** TakenOut */
+        TakenOut: {
+            /**
+             * Operation Id
+             * @description For the undo
+             */
+            operation_id: string;
         };
         /** Term */
         Term: {
@@ -20826,6 +21290,180 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["SampleCollection"];
+                };
+            };
+            /** @description The request was refused */
+            "4XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description The server failed */
+            "5XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
+    merge_collections_api_v1_collections_merge_post: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description `ETag` of the collection you last saw. A change is refused with 412 if the collection was changed since. */
+                "if-match"?: string | null;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["MergeRequest"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["MergedCollection"];
+                };
+            };
+            /** @description The request was refused */
+            "4XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description The server failed */
+            "5XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
+    delete_merged_sources_api_v1_collections_merges__merge_id__delete_sources_post: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description `ETag` of the collection you last saw. A change is refused with 412 if the collection was changed since. */
+                "if-match"?: string | null;
+            };
+            path: {
+                merge_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["MergeStep"];
+                };
+            };
+            /** @description The request was refused */
+            "4XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description The server failed */
+            "5XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
+    restore_merged_sources_api_v1_collections_merges__merge_id__restore_sources_post: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description `ETag` of the collection you last saw. A change is refused with 412 if the collection was changed since. */
+                "if-match"?: string | null;
+            };
+            path: {
+                merge_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["MergeStep"];
+                };
+            };
+            /** @description The request was refused */
+            "4XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description The server failed */
+            "5XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
+    undo_merge_api_v1_collections_merges__merge_id__undo_post: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description `ETag` of the collection you last saw. A change is refused with 412 if the collection was changed since. */
+                "if-match"?: string | null;
+            };
+            path: {
+                merge_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["MergeStep"];
                 };
             };
             /** @description The request was refused */
@@ -24206,6 +24844,49 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["RowList"];
+                };
+            };
+            /** @description The request was refused */
+            "4XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description The server failed */
+            "5XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
+    open_rows_api_v1_imports__import_id__open_rows_get: {
+        parameters: {
+            query?: {
+                /** @description If the ledger is damaged: answer with what comes before the damaged line. The header X-Ledger-Incomplete then names that line; figures are incomplete. */
+                allow_incomplete?: boolean;
+            };
+            header?: never;
+            path: {
+                import_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["OpenRows"];
                 };
             };
             /** @description The request was refused */
@@ -28272,7 +28953,7 @@ export interface operations {
             query?: {
                 state?: "pending" | "skipped" | "resolved" | "discarded" | "all";
                 /** @description What is asked */
-                reason?: ("card" | "printing" | "rarity" | "artwork" | "language" | "edition" | "possible_copy") | null;
+                reason?: ("card" | "printing" | "rarity" | "artwork" | "language" | "edition" | "possible_copy" | "product") | null;
                 source?: ("scan" | "import") | null;
                 q?: string;
                 limit?: number;
@@ -29343,6 +30024,8 @@ export interface operations {
             query?: {
                 /** @description Default: reading, needs_review and ready */
                 state?: ("reading" | "needs_review" | "ready" | "saved" | "removed")[] | null;
+                /** @description Also cards that were saved by themselves while a product is being opened */
+                filed?: boolean;
                 /** @description Words in name, set code, rarity or storage */
                 q?: string;
                 sort?: "order" | "name" | "set_code" | "rarity";
@@ -29456,6 +30139,141 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["ScanItemOut"];
+                };
+            };
+            /** @description The request was refused */
+            "4XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description The server failed */
+            "5XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
+    list_products_of_item_api_v1_scan_items__item_id__products_get: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description The page's own `device_id`: what it does here is offered to it for the undo */
+                "x-device-id"?: string | null;
+            };
+            path: {
+                item_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ProductChoices"];
+                };
+            };
+            /** @description The request was refused */
+            "4XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description The server failed */
+            "5XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
+    say_product_api_v1_scan_items_product_post: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description The page's own `device_id`: what it does here is offered to it for the undo */
+                "x-device-id"?: string | null;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ItemsProduct"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ProductSaid"];
+                };
+            };
+            /** @description The request was refused */
+            "4XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description The server failed */
+            "5XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
+    take_item_out_api_v1_scan_items__item_id__take_out_post: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description The page's own `device_id`: what it does here is offered to it for the undo */
+                "x-device-id"?: string | null;
+            };
+            path: {
+                item_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["SeenRevision"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["TakenOut"];
                 };
             };
             /** @description The request was refused */

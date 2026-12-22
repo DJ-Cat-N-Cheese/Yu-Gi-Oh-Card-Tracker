@@ -1,19 +1,20 @@
 import { useQuery } from "@tanstack/react-query";
-import { type FormEvent, useId, useMemo, useState } from "react";
+import { type FormEvent, useId, useState } from "react";
 
+import { signOf } from "../../data/currency";
 import type { Library } from "../../data/library";
-import { Artworks } from "../../ui/Artworks";
+import type { CardPrinting } from "../../data/printings";
 import { Button } from "../../ui/Button";
-import { Combobox } from "../../ui/Combobox";
 import { Dialog } from "../../ui/Dialog";
-import { AmountField, Select, TextField } from "../../ui/Field";
+import { AmountField, DateField, Select, TextField } from "../../ui/Field";
 import { Note } from "../../ui/Note";
 import { NotSavedNote } from "../../ui/NotSavedNote";
+import { PrintingPicker } from "../../ui/PrintingPicker";
 import { Stepper } from "../../ui/Stepper";
 import { fieldsReady, useField } from "../../ui/useField";
-import { useAmount } from "../../ui/useReadField";
-import { cardPrintingsQuery, type Draft, type ImportRow, type RowChange, rowPrintingsQuery, useDraftChange } from "./data";
-import { SIGNS, storageNames } from "./Options";
+import { useAmount, useDay } from "../../ui/useReadField";
+import { type Draft, type ImportRow, type RowChange, rowPrintingsQuery, useDraftChange } from "./data";
+import { storageNames } from "./Options";
 import { amount, amountOf, centsOf, isLeftOut, isOrder } from "./words";
 
 interface Props { draft: Draft; library: Library | undefined }
@@ -49,10 +50,8 @@ function Form({ id, row, draft, library, change, onNothing }: Props & { id: stri
   const order = isOrder(draft) || draft.options.record_purchase;
   const [kind, setKind] = useState<Kind>(row.kind === "sealed" || row.kind === "accessory" ? row.kind : "card");
   const own = row.printing?.card_id ?? row.alternatives[0]?.card_id ?? null;
-  const [card, setCard] = useState<number | null>(own);
-  const [searching, setSearching] = useState(own === null);
   const now = row.printing ? printingId(row.printing) : "";
-  const [printing, setPrinting] = useState(now);
+  const [chosen, setChosen] = useState<CardPrinting | null>(row.printing);
   const productNow = row.new_product ? NEW : (row.product?.id ?? "");
   const [product, setProduct] = useState(productNow);
   const [name, setName] = useState(row.name);
@@ -62,31 +61,20 @@ function Form({ id, row, draft, library, change, onNothing }: Props & { id: stri
   const [storage, setStorage] = useState(row.storage ?? "");
   const [lost, setLost] = useState({ missing: row.not_received.missing, not_sent: row.not_received.not_sent, cancelled: row.not_received.cancelled });
   const count = useField(row.quantity > 0 ? `${row.quantity}` : "", (text) => (/^[1-9]\d{0,4}$/.test(text.trim()) ? undefined : "Enter how many copies"));
-  const sign = SIGNS[row.currency] ?? row.currency;
+  const sign = signOf(row.currency);
   const price = useAmount({ currency: sign, strict: true, optional: true, start: centsOf(row.unit_amount) });
+  const market = useAmount({ currency: signOf(row.market_currency), strict: true, optional: true, start: centsOf(row.market_amount) });
+  const bought = useDay({ past: true, optional: true, start: row.purchase_date ?? undefined });
   const refunded = useAmount({ currency: sign, strict: true, optional: true, start: centsOf(row.not_received.refunded) });
 
-  const cards = useMemo(() => library?.cards.id.map((cardId, at) => ({ value: `${cardId}`, label: library.cards.name[at]! })).toSorted((a, b) => (a.label < b.label ? -1 : 1)) ?? [], [library]);
-  const ofRow = useQuery({ ...rowPrintingsQuery(draft.id, row.id), enabled: kind === "card" && card !== null && card === own });
-  const ofCard = useQuery({ ...cardPrintingsQuery(card ?? 0), enabled: kind === "card" && card !== null && card !== own });
-  const all = card === own ? [...new Map([...(row.printing ? [row.printing] : []), ...row.alternatives, ...(ofRow.data ?? [])].map((one) => [printingId(one), one])).values()] : (ofCard.data ?? []).filter(({ variant_id: variant }) => variant !== null);
-  const several = new Set(all.map(({ card_id: one }) => one)).size > 1;
-  const images = several ? [] : [...new Set(all.map(({ image_id: image }) => image))].flatMap((image) => image ?? []);
-  const chosen = all.find((one) => printingId(one) === printing);
-  const [artwork, setArtwork] = useState<number | null>(null);
-  const shows = chosen?.image_id ?? artwork;
-  const options = all.filter(({ image_id: image }) => images.length < 2 || shows === null || image === null || image === shows);
-  const show = (image: number) => {
-    setArtwork(image);
-    const same = all.find((one) => one.image_id === image && one.set_code === chosen?.set_code && one.rarity === chosen.rarity);
-    setPrinting(same ? printingId(same) : "");
-  };
+  const ofRow = useQuery({ ...rowPrintingsQuery(draft.id, row.id), enabled: kind === "card" && own !== null });
+  const offered = own === null ? [] : [...row.alternatives, ...(ofRow.data ?? [])];
 
   const submit = (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault();
-    if (!fieldsReady(event.currentTarget, [count, price, refunded])) return;
+    if (!fieldsReady(event.currentTarget, [count, price, ...(kind === "card" ? [market, bought] : []), refunded])) return;
     const what: RowChange = {
-      ...(kind === "card" && chosen && printing !== now && { printing: { card_id: chosen.card_id, variant_id: chosen.variant_id! } }),
+      ...(kind === "card" && chosen && printingId(chosen) !== now && { printing: { card_id: chosen.card_id, variant_id: chosen.variant_id! } }),
       ...(kind === "sealed" && product !== productNow && (product === NEW ? { new_product: row.proposed_product ?? row.new_product } : product && { product_id: product })),
       ...(kind !== row.kind && !(kind === "card" && chosen) && !(kind === "sealed" && product) && { kind }),
       ...(kind !== "card" && name.trim() !== row.name && { name: name.trim() }),
@@ -96,6 +84,8 @@ function Form({ id, row, draft, library, change, onNothing }: Props & { id: stri
       ...(kind === "card" && edition !== row.first_edition && { first_edition: edition }),
       ...(kind === "card" && storage !== (row.storage ?? "") && { storage: storage || null }),
       ...(price.value !== (centsOf(row.unit_amount) ?? null) && { unit_amount: amountOf(price.value) }),
+      ...(kind === "card" && market.value !== (centsOf(row.market_amount) ?? null) && { market_amount: amountOf(market.value) }),
+      ...(kind === "card" && bought.value !== row.purchase_date && { purchase_date: bought.value }),
       ...(refunded.value !== (centsOf(row.not_received.refunded) ?? null) && { refunded: amountOf(refunded.value) }),
       ...(["missing", "not_sent", "cancelled"] as const).filter((one) => lost[one] !== row.not_received[one]).reduce((sum, one) => ({ ...sum, [one]: lost[one] }), {}),
     };
@@ -112,19 +102,9 @@ function Form({ id, row, draft, library, change, onNothing }: Props & { id: stri
       {(row.kind === "unread" || row.kind !== kind) && (
         <Select label="This is" value={kind} onChange={({ target }) => setKind(target.value as Kind)}><option value="card">A card</option><option value="sealed">A sealed product</option><option value="accessory">An accessory, e.g. sleeves</option></Select>
       )}
-      {kind === "card" && <>
-        {searching && <Combobox label="Card" options={cards} value={card === null ? null : `${card}`} placeholder="Name of the card" onChange={(value) => { setCard(value === null ? null : Number(value)); setPrinting(""); setArtwork(null); }} />}
-        <Artworks images={images} value={shows} onChange={show} />
-        {card !== null && (
-          <Select label="Printing" value={printing} onChange={({ target }) => setPrinting(target.value)}>
-            {printing === "" && <option value="" disabled>{ofRow.isLoading || ofCard.isLoading ? "Loading the printings" : "Choose the printing"}</option>}
-            {options.map((one) => (
-              <option key={printingId(one)} value={printingId(one)}>{[several && one.name, one.set_code, one.rarity, images.length > 1 && shows === null && typeof one.image_id === "number" && `artwork ${images.indexOf(one.image_id) + 1}`].filter(Boolean).join(", ")}</option>
-            ))}
-          </Select>
-        )}
-        {!searching && <div><Button look="quiet" small onClick={() => setSearching(true)}>It is another card</Button></div>}
-      </>}
+      {kind === "card" && (
+        <PrintingPicker library={library} start={row.printing} offered={offered} offersLoading={ofRow.isLoading} onChoose={setChosen} />
+      )}
       {kind === "sealed" && (
         <Select label="Product" value={product} onChange={({ target }) => setProduct(target.value)}>
           {product === "" && <option value="" disabled>Choose the product</option>}
@@ -135,8 +115,14 @@ function Form({ id, row, draft, library, change, onNothing }: Props & { id: stri
       {kind === "accessory" && <TextField label="Name" autoComplete="off" value={name} onChange={({ target }) => setName(target.value)} />}
       <div className="import-pair">
         <TextField label="Copies" inputMode="numeric" autoComplete="off" {...count.props} />
-        <AmountField label="Price per copy" {...price.props} />
+        <AmountField label="Price per copy" hint={row.priced_copies < row.quantity && row.unit_amount !== null ? `Known for ${row.priced_copies} of ${row.quantity}` : undefined} {...price.props} />
       </div>
+      {kind === "card" && (
+        <div className="import-pair">
+          <DateField label="Bought on" {...bought.props} />
+          <AmountField label="Market price" {...market.props} />
+        </div>
+      )}
       {kind !== "accessory" && (
         <div className="import-pair">
           <Select label="Language" value={language} onChange={({ target }) => setLanguage(target.value)}>{library ? library.vocabulary.languages.map(({ id: value, label }) => <option key={value} value={value}>{label}</option>) : <option>{language}</option>}</Select>

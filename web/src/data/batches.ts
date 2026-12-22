@@ -6,7 +6,7 @@ import type { components } from "../api/schema";
 import { say } from "../ui/say";
 import { type CollectionChange, takeChange, useCollectionChange } from "./collectionChange";
 import { savingEnded, savingStarted } from "./lastUndo";
-import { NO_CONNECTION } from "./tries";
+import { contentOf, NO_CONNECTION } from "./tries";
 import { type SameKind, sayDone } from "./undo";
 
 type Request = components["schemas"]["BatchRequest"];
@@ -25,6 +25,8 @@ export interface Batch {
   onPart?: (saved: CollectionChange | undefined) => void;
   onDone?: () => void;
 }
+/** Pressed twice: the second one finds out what became of the first. */
+const isSame = (one: Batch, other: Batch): boolean => one.file === other.file && contentOf(one.operations) === contentOf(other.operations);
 interface Job {
   batch: Batch;
   /** So many operations are saved. */
@@ -112,14 +114,14 @@ export function useBatches(shown?: Shown) {
       const { batch, done } = job;
       if (problem.saved === "no" && done > 0) {
         const lines = batch.operations.length.toLocaleString("en-US");
-        sayDone(client, `Only ${done.toLocaleString("en-US")} of ${lines} lines: ${batch.text}`, { undo_ids: idsOf(job) });
+        sayDone(client, `Only ${done.toLocaleString("en-US")} of ${lines} lines saved`, { undo_ids: idsOf(job) });
       }
       const others = queue.current.length;
       if (problem === NO_CONNECTION && others > 0) {
         queue.current.forEach((one) => end(one, false));
         queue.current = [];
         say(`${problem.text} These were ${others + 1} changes.`, { bad: true });
-      } else if (others > 0) say(problem.text, { bad: true }); // the note goes when the next one is sent
+      } else if (others > 0 && !isSame(batch, queue.current[0]!.batch)) say(problem.text, { bad: true }); // the note goes when the next one is sent
       goOn(part, false);
     },
   });

@@ -40,6 +40,10 @@ export default defineConfig(({ mode }) => ({
     target: ["chrome111", "firefox115", "safari16.4"],
     assetsInlineLimit: 0,
     modulePreload: { polyfill: false }, // every target but Safari 16 preloads by itself, and that only loads a little later
+    // The first file names all others. Without their words it is 0.8 kB smaller; the browser tests look for the words.
+    ...(mode === "production" && {
+      rolldownOptions: { output: { entryFileNames: "assets/[hash].js", chunkFileNames: "assets/[hash].js", assetFileNames: "assets/[hash][extname]" } },
+    }),
     manifest: true, // for scripts/check-size.mjs
   },
   server: {

@@ -136,7 +136,7 @@ test("the price of the card is shown, but is no part of the value", () => {
     [own(1, "A-1", "Rare"), own(1, "A-2", "Rare", { quantity: 4 })],
   );
   const cards = ask(library, {});
-  expect(cards.totals).toMatchObject({ value: { amount: 3, uncertain: 0, copiesWithoutPrice: 4 } });
+  expect(cards.totals).toMatchObject({ value: { amount: 3, uncertain: 0, copiesWithoutPrice: 0, general: 0.8, copiesGeneral: 4 } });
   expect(cards.prices[0]).toMatchObject({ amount: 3, state: "normal" });
 });
 

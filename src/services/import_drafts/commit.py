@@ -6,18 +6,18 @@ together or not at all, and one undo takes everything back.
 
 from __future__ import annotations
 
-import json
 from datetime import date as date_type
 from types import SimpleNamespace
 from typing import Any, Callable, Dict, List, Optional, Tuple
 
-from src.core.models import Collection, CollectionEntry, StorageDefinition
-from src.core.stack_cost import set_price, take_copies
+from src.core.models import Collection, CollectionCard, CollectionEntry, CollectionVariant, StorageDefinition
+from src.core.stack_cost import take_copies
 from src.services.collection_editor import CollectionEditor, remove_entry
 from src.services.import_drafts.model import Draft, Row
-from src.services.import_drafts.plan import SAVED, UNRESOLVED, Plan, RowPlan, StackKey, normal
+from src.services.import_drafts.plan import SAVED, UNRESOLVED, Plan, RowPlan, definition_of, normal
+from src.services.import_drafts.stacks import StackKey, bought_on, entry_of, slot
 from src.services.ledger.model import Source
-from src.services.ledger.money import convert, format_amount, split
+from src.services.ledger.money import format_amount, split
 from src.services.ledger.service import ExtraInput, LedgerService, LineInput, Outcome, TransactionInput
 from src.services.ledger.service import Draft as LedgerDraft
 from src.services.sealed.products import ProductService
@@ -40,49 +40,65 @@ def change_collection(collection: Collection, draft: Draft, plan: Plan) -> None:
     given = {p.row.storage: p.row for p in plan.rows if p.row.kind == "storage"}
     for name in plan.new_storages:
         if name not in known:
-            collection.storage_definitions.append(_storage(name, given.get(name)))
+            row = given.get(name)
+            collection.storage_definitions.append(row and definition_of(row) or StorageDefinition(name=name))
+    for plan_row in plan.rows:
+        if plan_row.row.kind == "storage" and plan_row.status == "changes":
+            collection.storage_definitions = [definition_of(plan_row.row) or old if old.name == plan_row.row.storage else old
+                                              for old in collection.storage_definitions]
     rows = [p for p in plan.rows if p.row.kind == "card" and p.row.printing is not None and not p.row.excluded
             and p.status not in UNRESOLVED]
     mode = draft.options.mode
     if mode == "add":
         if draft.options.arrived:
-            _add(collection, draft, [(p, p.row.arrived) for p in rows if p.status in SAVED])
+            _add(collection, draft, [p for p in rows if p.status in SAVED])
         return
     stacks = _entries(collection)
-    if mode == "prices_only":
-        for plan_row in rows:
-            if plan_row.status in SAVED:
-                for _card, _variant, entry in stacks.get(_key(plan_row), ()):
-                    price, market = _money(draft, plan_row.row)
-                    if "price" in plan_row.sets and price is not None:
-                        set_price(entry, price)
-                    if "market" in plan_row.sets and market is not None:
-                        entry.market_value = market
-                    if "date" in plan_row.sets and (draft.options.overwrite_prices or not entry.purchase_date):
-                        entry.purchase_date = plan_row.row.purchase_date or draft.order.date
-        return
-    wanted: Dict[StackKey, int] = {}
     if mode == "subtract":
         for plan_row in rows:
             if plan_row.status in SAVED:
-                key = _key(plan_row)
-                held = sum(entry.quantity for _c, _v, entry in stacks.get(key, ()))
-                wanted[key] = wanted.get(key, held) - plan_row.row.arrived
-    else:  # replace: whatever no row names goes
-        wanted = {key: 0 for key in stacks}
-        for plan_row in rows:
-            wanted[_key(plan_row)] = plan_row.after or 0
-    more: List[Tuple[RowPlan, int]] = []
-    for key, count in wanted.items():
-        held = sum(entry.quantity for _c, _v, entry in stacks.get(key, ()))
-        if count < held:
-            _take(collection, stacks[key], held - count)
-        missing = count - held
-        for plan_row in reversed([p for p in rows if _key(p) == key] if missing > 0 else ()):
-            part = min(missing, plan_row.row.arrived)
-            more.append((plan_row, part))
-            missing -= part
-    _add(collection, draft, more)
+                _take(collection, stacks[_key(plan_row)], plan_row.row.arrived)
+        return
+    printings = {(p.row.printing.card_id, p.row.printing.variant_id): p.row for p in rows if p.row.printing is not None}
+    for key, places in stacks.items():
+        if key in plan.stacks:
+            _become(collection, places, plan.stacks[key])
+        elif mode == "replace":  # whatever no row names goes
+            _become(collection, places, [])
+    for key, entries in plan.stacks.items():
+        if key not in stacks and entries:
+            _variant(collection, printings[key[:2]]).entries.extend(entry.model_copy() for entry in entries)
+
+
+def _become(collection: Collection, places: List[Tuple[Any, Any, CollectionEntry]], wanted: List[CollectionEntry]) -> None:
+    """Make the entries of a stack the wanted ones. What lies in the same slot stays the same entry, with its links."""
+    card, variant, _ = places[0]
+    left = list(wanted)
+    for _card, _same_variant, entry in places:
+        there = next((one for one in left if slot(one) == slot(entry)), None)
+        if there is None:
+            remove_entry(variant, entry)
+            continue
+        left.remove(there)
+        for name, value in there.model_dump().items():
+            if getattr(entry, name) != value:
+                setattr(entry, name, value)
+    variant.entries.extend(entry.model_copy() for entry in left)
+    CollectionEditor.drop_empty(collection, card.card_id)
+
+
+def _variant(collection: Collection, row: Row) -> CollectionVariant:
+    """The printing of a row in the collection, with its card."""
+    p = row.printing
+    card = next((card for card in collection.cards if card.card_id == p.card_id), None)
+    if card is None:
+        card = CollectionCard(card_id=p.card_id, name=p.name or row.name or "Unknown Card", variants=[])
+        collection.cards.append(card)
+    variant = next((one for one in card.variants if one.variant_id == p.variant_id), None)
+    if variant is None:
+        variant = CollectionVariant(variant_id=p.variant_id, set_code=p.set_code, rarity=p.rarity, image_id=p.image_id, entries=[])
+        card.variants.append(variant)
+    return variant
 
 
 def _key(plan_row: RowPlan) -> StackKey:
@@ -113,52 +129,34 @@ def _take(collection: Collection, places: List[Tuple[Any, Any, CollectionEntry]]
             return
 
 
-def _add(collection: Collection, draft: Draft, rows: List[Tuple[RowPlan, int]]) -> None:
+def _add(collection: Collection, draft: Draft, rows: List[RowPlan]) -> None:
     cards = {card.card_id: card for card in collection.cards}
-    for plan_row, quantity in rows:
+    for plan_row in rows:
         row, p = plan_row.row, plan_row.row.printing
-        if quantity < 1:
+        if row.arrived < 1:
             continue
-        price, market = _money(draft, row)
+        new = entry_of(draft, row, plan_row.storage)
         # The editor looks through the whole collection for each card; it only needs this one.
         only = Collection(name=collection.name, cards=[])
         only.cards = [cards[p.card_id]] if p.card_id in cards else []
         CollectionEditor.apply_change(
             only, SimpleNamespace(id=p.card_id, name=p.name or row.name or "Unknown Card"), p.set_code, p.rarity,  # type: ignore[arg-type]
-            row.language or "EN", quantity, row.condition or "Near Mint", row.first_edition, image_id=p.image_id,
-            variant_id=p.variant_id, mode="ADD", storage_location=plan_row.storage, purchase_price=price, market_value=market,
-            purchase_date=row.purchase_date or (draft.order.date if draft.options.record_purchase else None))
+            new.language, new.quantity, new.condition, new.first_edition, image_id=p.image_id, variant_id=p.variant_id, mode="ADD",
+            storage_location=new.storage_location, purchase_price=new.purchase_price, priced_quantity=new.priced_quantity,
+            market_value=new.market_value, purchase_date=bought_on(draft, row), storage_position=new.storage_position)
         if p.card_id not in cards:
             cards[p.card_id] = only.cards[0]
             collection.cards.append(only.cards[0])
-
-
-def _money(draft: Draft, row: Row) -> Tuple[Optional[float], Optional[float]]:
-    """(price paid, market value) of one copy in EUR; ``None`` if it is not known. Shipping is in the ledger only."""
-    order = draft.order
-
-    def eur(minor: Optional[int]) -> Optional[float]:
-        cents = None if minor is None else convert(minor * 100, order.currency, order.fx_rate)  # two more digits
-        return None if cents is None else cents / 10_000
-
-    return eur(row.unit_amount), eur(row.market_amount)
-
-
-def _storage(name: str, row: Optional[Row]) -> StorageDefinition:
-    if row is not None:
-        try:
-            return StorageDefinition(**{**json.loads(row.source_text), "name": name})
-        except (ValueError, TypeError):  # the text was cut because it is very long
-            pass
-    return StorageDefinition(name=name)
+        for _card, _variant_there, entry in _entries(only).get(_key(plan_row), ()) if new.scanned_at else ():
+            if slot(entry) == slot(new):
+                entry.scanned_at = max(filter(None, (entry.scanned_at, new.scanned_at)))
 
 
 # --------------------------------------------------------------------------- ledger
 
 
-def ledger_change(draft: Draft, plan: Plan, ledger: LedgerService,
-                  products: ProductService) -> Optional[Callable[[str], Outcome]]:
-    """The one ledger entry of this import; ``None`` if it has nothing for the ledger."""
+def ledger_change(draft: Draft, plan: Plan, ledger: LedgerService, products: ProductService, purchase_id: str) -> Optional[Callable[[str], Outcome]]:
+    """The one ledger entry of this import; ``None`` if it has nothing for the ledger. A purchase gets the id ``purchase_id``."""
     order, options = draft.order, draft.options
     sealed = [p for p in plan.rows if p.row.kind == "sealed" and p.status in SAVED]
     if not options.record_purchase and not (sealed and options.arrived):
@@ -196,7 +194,7 @@ def ledger_change(draft: Draft, plan: Plan, ledger: LedgerService,
         buy = ledger.prepare(book, TransactionInput(type="buy", reference=order.reference, extras=_extras(draft, plan, amount), lines=[
             LineInput(item=item(p), quantity=p.row.quantity, amount=amount(p.row.line_amount),
                       expected=0 if options.arrived or p.row.kind == "accessory" else p.row.quantity,
-                      link={"import": draft.id, "row": str(p.row.id)}) for p in rows], **head))
+                      link={"import": draft.id, "row": str(p.row.id)}) for p in rows], **head)).model_copy(update={"id": purchase_id})
         book.put_transaction(buy)
         lost = []
         for p, line in zip(rows, buy.lines):
@@ -238,7 +236,7 @@ def saved_rows(plan: Plan) -> List[int]:
 def summary(draft: Draft, plan: Plan) -> str:
     saves, parts = plan.saves, []
     for count, one, many in ((saves.cards, "card", "cards"), (saves.sealed, "sealed product", "sealed products"),
-                             (saves.expected, "ordered copy", "ordered copies"), (saves.prices, "price", "prices")):
+                             (saves.expected, "ordered copy", "ordered copies"), (0 if draft.options.mode == "replace" else saves.prices, "price", "prices")):
         if count:
             parts.append(f"{count} {one if count == 1 else many}")
     if saves.removed:

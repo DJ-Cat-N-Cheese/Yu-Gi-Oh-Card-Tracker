@@ -256,6 +256,35 @@ def test_a_card_scanned_twice_is_taken_out_wherever_it_is(world, scan):  # noqa:
     assert scan(card(1), "b", opening_id=opening).operation_id and owned(world) == {("TDE-EN001", None): 2}
 
 
+@pytest.mark.parametrize("what", ["take_out", "correct"])
+def test_a_scan_saved_again_between_looking_and_locking_is_looked_for_again(world, scan, monkeypatch, what):  # noqa: F811
+    """Another device takes the scan out and saves it once more as another card; only that one may be changed."""
+    opening = world.running_box()
+    scan(card(1), "x")
+    find, first = world.scanner._find, [True]
+
+    def other():
+        world.scanner.take_out("x")
+        scan(card(2), "x", opening_id=opening)
+
+    def found(name):
+        out = find(name)
+        if first:
+            first.clear()
+            thread = threading.Thread(target=other)
+            thread.start()
+            thread.join()
+        return out
+
+    monkeypatch.setattr(world.scanner, "_find", found)
+    if what == "take_out":
+        world.scanner.take_out("x")
+        assert owned(world) == {} and packs(world, opening) == {}
+    else:
+        world.scanner.correct("x", card(3))
+        assert owned(world) == {("TDE-EN003", None): 1} and list(packs(world, opening)) == ["TDE-EN003"]
+
+
 def test_other_stores_follow_and_come_back(world, scan):  # noqa: F811
     world.running_box()
     seen = []

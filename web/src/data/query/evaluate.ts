@@ -1,5 +1,5 @@
 import { type Library, printingPrice } from "../library";
-import type { PriceValue, TotalValue } from "../money";
+import { type PriceValue, type TotalValue, ValueSum } from "../money";
 import { type Filter, isOpen, type Range } from "./filter";
 import type { components } from "../../api/schema";
 import { searchText, type ServerHits } from "./search";
@@ -313,25 +313,16 @@ function stackRows({ printings, stacks }: Library): Rows {
   };
 }
 
-/** So little is known about these prices that a sum says how much of it they are. */
-export const isUncertain = (state: string): boolean => state === "low" || state === "offer_only";
-
 function totalsOf({ printings }: Library, copiesOfPrinting: Int32Array, listed: Uint8Array): Pick<Totals, "copies" | "value"> {
-  let [copies, cents, uncertain, copiesWithoutPrice] = [0, 0, 0, 0];
+  let copies = 0;
+  const sum = new ValueSum();
   listed.forEach((isListed, printing) => {
     if (!isListed) return;
     const own = copiesOfPrinting[printing]!;
-    const price = printings.cents[printing]!;
     copies += own;
-    // The price of the card belongs to its cheapest printing: shown, but never part of a sum.
-    if (price < 0 || printings.priceState[printing] === "card") copiesWithoutPrice += own;
-    else {
-      cents += price * own;
-      if (isUncertain(printings.priceState[printing]!)) uncertain += price * own;
-    }
+    sum.add(printings.cents[printing]!, printings.priceState[printing]!, own);
   });
-  const value = { amount: cents / 100, currency: "EUR", uncertain: uncertain / 100, copiesWithoutPrice };
-  return { copies, value };
+  return { copies, value: sum.value };
 }
 
 interface Columns {

@@ -51,6 +51,7 @@ export interface Seen {
   block_reason: string | null;
   counts: Record<string, number>;
   saves: Record<string, number>;
+  options: Record<string, unknown>;
   operation_id: string | null;
 }
 export const draftOf = async (page: Page, id: string): Promise<Seen> => (await (await page.request.get(`/api/v1/imports/${id}`)).json()) as Seen;

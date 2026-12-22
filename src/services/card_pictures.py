@@ -51,12 +51,15 @@ class PrintedCard:
     edition: str
 
 
+_RARITIES = {one.yugipedia_short for one in RARITIES}  # not `short`: that is the form on badges
+
+
 def printed_card(filename: str) -> Optional[PrintedCard]:
     """``None`` for a proxy, and for every name that does not say all of it."""
     parts = filename.rsplit(".", 1)[0].split("-")
     if not 5 <= len(parts) <= 6 or _PROXIES & set(parts[1:]) or parts[4] not in _EDITIONS:
         return None
-    if parts[3] not in {rarity.yugipedia_short for rarity in RARITIES}:
+    if parts[3] not in _RARITIES:
         return None
     return PrintedCard(parts[1].upper(), parts[2].upper(), parts[3], _EDITIONS[parts[4]])
 

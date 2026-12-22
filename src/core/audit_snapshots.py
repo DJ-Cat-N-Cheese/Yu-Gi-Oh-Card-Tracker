@@ -132,8 +132,10 @@ def record_collection_change(
     filename: str,
     old: Optional[Dict[str, Any]],
     new: Optional[Dict[str, Any]],
+    about: Optional[Dict[str, Any]] = None,
 ) -> List[Dict[str, Any]]:
-    """Record create/update/delete of a collection plus its storage definitions."""
+    """Record create/update/delete of a collection plus its storage definitions. ``about``: more metadata of a
+    created or deleted one."""
     written: List[Dict[str, Any]] = []
     empty = {"meta": {}, "entries": {}, "storage": {}}
     old_s = old or empty
@@ -156,15 +158,15 @@ def record_collection_change(
                 full = _full_collection(new_s) if stats["truncated"] else None
                 _rec("collection", filename, "create", before=None,
                      after={"meta": new_s["meta"], "cards": after_entries, "storage": sorted(new_s["storage"])},
-                     summary=f"Created collection {name}",
-                     metadata={"stats": stats, "totals": totals},
+                     summary=f"Brought back collection {name}" if about and "restores" in about else f"Created collection {name}",
+                     metadata={"stats": stats, "totals": totals, **(about or {})},
                      full_diff={"before": None, "after": full} if full else None)
             else:
                 # A delete always keeps everything needed to rebuild the collection.
                 _rec("collection", filename, "delete",
                      before={"meta": old_s["meta"], "cards": before_entries, "storage": sorted(old_s["storage"])},
                      after=None, summary=f"Deleted collection {name}",
-                     metadata={"stats": stats, "totals": totals},
+                     metadata={"stats": stats, "totals": totals, **(about or {})},
                      full_diff={"before": _full_collection(old_s), "after": None})
             return written
 

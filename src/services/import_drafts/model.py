@@ -6,6 +6,7 @@ from typing import Any, Dict, List, Literal, Optional
 
 from pydantic import BaseModel, ConfigDict, Field
 
+from src.services.ledger.money import BASE_CURRENCY
 from src.services.sealed.products import ProductInput
 
 RowKind = Literal["card", "sealed", "accessory", "storage", "unread"]
@@ -40,8 +41,16 @@ class Row(_Stored):
     condition: Optional[str] = None
     first_edition: bool = False
     storage: Optional[str] = None
-    unit_amount: Optional[int] = None  # in minor units of the order's currency
-    market_amount: Optional[int] = None  # what the file says it is worth, same currency
+    storage_position: Optional[str] = None  # the slot there
+    scanned_at: Optional[str] = None
+    unit_amount: Optional[int] = None  # in minor units of its currency
+    market_amount: Optional[int] = None  # what the file says it is worth
+    unit_currency: Optional[str] = None  # what is printed with it; None: that of the order
+    market_currency: Optional[str] = None
+    unit_exact: Optional[float] = None  # from our own files: averages have more digits than a price can have
+    market_exact: Optional[float] = None
+    priced_quantity: Optional[int] = None  # how many of the copies the price covers; None: all
+    line: Optional[int] = None  # of a table
     purchase_date: Optional[str] = None
     comment: Optional[str] = None
     code: Optional[str] = None  # expansion code as printed on the document
@@ -72,7 +81,12 @@ class Row(_Stored):
 
     @property
     def line_amount(self) -> Optional[int]:
-        return None if self.unit_amount is None else self.unit_amount * self.quantity
+        """What all copies cost; not known if only some of them have a price."""
+        return None if self.unit_amount is None or self.priced < self.quantity else self.unit_amount * self.quantity
+
+    @property
+    def priced(self) -> int:
+        return self.quantity if self.priced_quantity is None else min(self.priced_quantity, self.quantity)
 
 
 class Order(_Stored):
@@ -84,11 +98,19 @@ class Order(_Stored):
     date: Optional[str] = None
     currency: str = "EUR"
     fx_rate: Optional[str] = None
+    rates: Dict[str, str] = Field(default_factory=dict)  # of the other currencies among the rows
     shipping: int = 0
     fees: int = 0
-    unclear: List[Literal["shipping", "fees"]] = Field(default_factory=list)  # printed, but not readable for certain
+    # Printed, but not readable for certain. "currency": of the prices that name none, while others name a foreign one.
+    unclear: List[Literal["shipping", "fees", "currency"]] = Field(default_factory=list)
     stated_articles: Optional[int] = None
     stated_total: Optional[int] = None
+
+    def rate(self, currency: Optional[str]) -> Optional[str]:
+        """EUR for one unit; ``None``: nobody has entered it."""
+        if currency in (None, self.currency):
+            return self.fx_rate if self.currency != BASE_CURRENCY else "1"
+        return "1" if currency == BASE_CURRENCY else self.rates.get(currency)
 
 
 class Options(_Stored):
@@ -99,6 +121,7 @@ class Options(_Stored):
     storage_map: Dict[str, Optional[str]] = Field(default_factory=dict)
     overwrite_prices: bool = False
     record_purchase: bool = False
+    without_prices: bool = False  # the owner knows that prices without an exchange rate stay empty
     arrived: bool = True  # False: the order is still on its way; nothing goes into the collection yet
 
 

@@ -1,7 +1,6 @@
 import { expect, type Page } from "@playwright/test";
 
 import { test } from "../quiet";
-
 import { expectAccessible, expectNoSidewaysScroll, openSignedIn } from "../app/helpers";
 import { demoCopies, places, stored } from "../storage/helpers";
 

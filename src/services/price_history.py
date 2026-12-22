@@ -462,7 +462,7 @@ class PriceHistoryStore:
                 if reference and (point["p"] > reference * OUTLIER_FACTOR or point["p"] < reference / OUTLIER_FACTOR):
                     point["flag"] = "outlier"
                     outliers.append(index)
-                existing = next((i for i, p in enumerate(series["points"]) if p.get("t") == point["t"]), None)
+                existing = next((i for i, p in enumerate(series["points"]) if self._same_place(p, point, item["price_type"])), None)
                 change_key = f"{key}@{point['t']}"
                 if existing is not None:
                     if not replace_same_day or series["points"][existing] == point:
@@ -548,6 +548,15 @@ class PriceHistoryStore:
                        for key, about in changes.items() for t, (_, after) in about["times"].items())
 
     @staticmethod
+    def _same_place(one: Dict[str, Any], other: Dict[str, Any], price_type: str) -> bool:
+        """A series has one price per time. What was paid is no such price: every line of every purchase keeps its own."""
+        def place(point: Dict[str, Any]) -> Tuple[Any, ...]:
+            extra = point.get("x") or {}
+            return (point.get("t"), *((extra.get("order_id"), extra.get("line")) if price_type == "purchase" else ()))
+
+        return place(one) == place(other)
+
+    @staticmethod
     def _neighbour_price(points: List[Dict[str, Any]], t: str) -> Optional[float]:
         """Price of the nearest earlier point (else the nearest later one), for the outlier check."""
         earlier: Optional[Tuple[str, float]] = None
@@ -593,8 +602,8 @@ class PriceHistoryStore:
                     for point in series["points"] if (point.get("x") or {}).get("order_id") == order_id]
 
     def restore_points(self, saved: Iterable[Dict[str, Any]], *, summary: str) -> int:
-        """Put removed points back as they were; safe to repeat. A series holds one value per time: a point recorded
-        there since stays. Returns how many could not come back for that reason."""
+        """Put removed points back as they were; safe to repeat. Where a series holds one value per time, a point
+        recorded there since stays. Returns how many could not come back for that reason."""
         restored = taken = 0
         with self._lock, lock_for(self.path):
             doc = self._load()
@@ -603,7 +612,7 @@ class PriceHistoryStore:
                 names = ("subject", "source", "currency", "price_type", "condition", "language", "first_edition")
                 values = [about.get(name) for name in names]
                 series = self._ensure_series(doc, series_key(*values), *values)
-                now = next((p for p in series["points"] if p.get("t") == point["t"]), None)
+                now = next((p for p in series["points"] if self._same_place(p, point, series["price_type"])), None)
                 if now is None:
                     series["points"].append(point)
                     restored += 1
@@ -675,7 +684,7 @@ class PriceHistoryStore:
 
     @classmethod
     def _named_point(cls, point: Dict[str, Any]) -> Tuple[Any, ...]:
-        return (*cls._point_identity(point), (point.get("x") or {}).get("order_id"))
+        return (*cls._point_identity(point), (point.get("x") or {}).get("order_id"), (point.get("x") or {}).get("line"))
 
     def printings_back(self, kept: Dict[str, Any]) -> None:
         """Undo :meth:`follow_printings`. Prices recorded since stay where they are."""

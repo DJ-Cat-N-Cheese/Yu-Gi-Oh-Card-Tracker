@@ -1,7 +1,6 @@
 import { expect, type Page } from "@playwright/test";
 
 import { test } from "../quiet";
-
 import { change, expectAccessible, expectNoSidewaysScroll, isPhone, later, makeCollection, openSignedIn, ownCollection, ownPreferences } from "../app/helpers";
 
 const DRAGON = { card_id: 1024, set_code: "DS18-EN024", rarity: "Common", quantity: 2 };
@@ -17,7 +16,7 @@ test("value, what came in, what there is; the lines lead to their cards", async 
   await ownCollection(page, "Home", [DRAGON, RARE, KNIGHT]);
   await openSignedIn(page, "/");
   await expect(page.locator(".home-value")).toContainText("€");
-  await expect(page.locator(".home-fan img")).toHaveCount(2); // the large picture is not there: the small one is
+  await expect(page.locator(".home-fan img")).toHaveCount(2);
   await expect.poll(() => page.locator(".home-fan img").evaluateAll((all) => all.every((one) => (one as HTMLImageElement).naturalWidth > 0))).toBe(true);
   await expect(part(page, "Collection")).toContainText("4 copies");
   await expect(part(page, "Added this week").getByRole("listitem")).toHaveCount(3);
@@ -104,8 +103,6 @@ test("five quick taps on the logo call the Cardmadillo; one setting keeps it awa
   await ownCollection(page, "Guest", [DRAGON]);
   await openSignedIn(page, "/");
   const logo = page.locator(isPhone(page) ? ".top-logo" : ".brand");
-  const guest = page.waitForResponse(/cardmadillo.*\.js/);
-  await guest;
   const tap = async () => { for (let time = 0; time < 5; time++) await logo.click(); };
   await expect(async () => {
     await tap();
@@ -130,6 +127,9 @@ test("on a quiet day it walks over the bar, takes no room and leaves with the pa
   });
   await openSignedIn(page, "/");
   await expect(part(page, "What you own")).toBeVisible();
+  await expect(part(page, "Waiting for you")).toContainText("Everything is done");
+  await expect(part(page, "Added this week").getByRole("listitem")).toHaveCount(2);
+  await expect(part(page, "Money")).toContainText("No purchases yet");
   await page.locator(".home-kinds").evaluate((bar) => bar.scrollIntoView({ block: "center" }));
   const before = await page.evaluate(() => document.documentElement.scrollHeight);
   await expect(page.locator(".cm.on")).toHaveCount(1, { timeout: 20_000 });
@@ -138,4 +138,25 @@ test("on a quiet day it walks over the bar, takes no room and leaves with the pa
   await expectAccessible(page);
   await page.locator("main").getByRole("link", { name: "Import" }).click();
   await expect(page.locator(".cm")).toHaveCount(0);
+});
+
+test("what is only known as a price of the card stands beside the value and never in it", async ({ page }) => {
+  const file = await ownCollection(page, "General", [DRAGON, { ...KNIGHT, storage_location: "Box" }], ["Box"]);
+  await page.route("**/app/prices/*", async (route) => {
+    const answer = await route.fetch();
+    const prices = (await answer.json()) as { states: string[]; state: number[]; cents: (number | null)[] };
+    await route.fulfill({ response: answer, json: { ...prices, states: [...prices.states, "card"], cents: prices.cents.map(() => 750), state: prices.state.map(() => prices.states.length) } });
+  });
+  await openSignedIn(page, "/");
+  await expect(page.locator(".home-value")).toHaveText("No prices");
+  await expect(page.locator(".home-facts")).toContainText("≈ €22.50 for 3 copies with only a card price");
+  await expectNoSidewaysScroll(page);
+  for (const address of ["/cards", "/storage", "/storage/Box"]) {
+    await page.goto(address);
+    await expect(page.locator(".figures"), `${address} of ${file}`).toContainText("€0.00");
+    await expect(page.locator(".figures")).toContainText(address === "/storage/Box" ? "+ ≈ €7.50card price" : "+ ≈ €22.50card price");
+    await expectNoSidewaysScroll(page);
+    await expectAccessible(page);
+    await page.screenshot({ path: `test-results/look-general${address.replaceAll("/", "-")}-${test.info().project.name}.png` });
+  }
 });

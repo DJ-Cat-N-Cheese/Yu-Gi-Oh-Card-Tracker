@@ -6,6 +6,7 @@ import type { components } from "../../api/schema";
 import { type Once, useChange } from "../../data/change";
 import { collectionName } from "../../data/openCollection";
 import { sayDone } from "../../data/undo";
+import { focusNextPage } from "../../ui/Page";
 import { say } from "../../ui/say";
 import { savedWords } from "./words";
 
@@ -67,12 +68,6 @@ export const rowPrintingsQuery = (id: string, row: number) => queryOptions({
   queryFn: async ({ signal }) => (await take(api.GET("/api/v1/imports/{import_id}/rows/{row_id}/printings", { params: { path: { import_id: id, row_id: row } }, signal }))).printings,
 });
 
-/** Of any card, for a row that is about another one than the file says. */
-export const cardPrintingsQuery = (card: number) => queryOptions({
-  queryKey: ["scan", "printings", card],
-  queryFn: async ({ signal }) => (await take(api.GET("/api/v1/scan/printings", { params: { query: { card_id: card } }, signal }))).printings,
-});
-
 /**
  * The server's reasons as whole sentences. An import that changed meanwhile can never be saved as it was shown, so the
  * note offers no "Try again"; the page shows the new state.
@@ -98,10 +93,12 @@ const base64 = (file: File) => new Promise<string>((resolve, reject) => {
 
 export type Source = { file: File } | { text: string };
 
-export function useCreate(onDone: (id: string) => void) {
+/** `into`: the collection that is open; another one can be chosen before saving. */
+export function useCreate(into: string | null | undefined, onDone: (id: string) => void) {
   return useChange({
     send: async (source: Source, once) => {
-      const body = "text" in source ? { text: source.text, filename: "" } : { filename: source.file.name, content_base64: await base64(source.file) };
+      const options = into ? { options: { collection: into } } : {};
+      const body = "text" in source ? { text: source.text, filename: "", ...options } : { filename: source.file.name, content_base64: await base64(source.file), ...options };
       return told(take(api.POST("/api/v1/imports", { body, headers: once })));
     },
     refreshes: ["imports"],
@@ -162,8 +159,9 @@ export function useSaveImport(id: string, onDone: (left: number) => void) {
     refreshes: EVERYTHING,
     onSaved: (saved) => {
       if (saved) {
+        if (saved.draft.state === "committed") focusNextPage(); // the button is gone; keyboard and screen reader go on at the top
         client.setQueryData(draftKey(id), saved.draft);
-        sayDone(client, savedWords(saved.summary), { undo_id: saved.operation_id });
+        sayDone(client, savedWords(saved.summary, saved.draft.options.mode), { undo_id: saved.operation_id });
       } else say("Import saved");
       onDone(saved?.summary.open_rows ?? 0);
     },
@@ -194,7 +192,8 @@ export function useUndoImport() {
       });
     },
     refreshes: EVERYTHING,
-    onSaved: (done, { id }) => {
+    onSaved: (done, { id, operation }) => {
+      if (operation) focusNextPage();
       if (done) say(`Undone: ${done.summary}`);
       else say("This is undone already.");
       done?.warnings?.forEach((text) => say(text, { bad: true }));
@@ -231,20 +230,14 @@ export function useNewCollection(onDone: (file: string) => void) {
   });
 }
 
-/** Lines that are still open, as a file: to put them right there and import them again. */
+/** Rows that are still open, with the reason, as a file: to put them right there and import them again. */
 export async function saveOpenLines(id: string): Promise<void> {
-  const lines: string[] = [];
-  let total = 1;
-  while (lines.length < total) {
-    const page = await take(api.GET("/api/v1/imports/{import_id}/rows", { params: { path: { import_id: id }, query: { status: ["unread", "needs_decision"], limit: 500, offset: lines.length } } }));
-    if (page.rows.length === 0) break;
-    lines.push(...page.rows.map(({ source_text: text }) => text));
-    total = page.total;
-  }
-  const address = URL.createObjectURL(new Blob([`${lines.join("\n")}\n`], { type: "text/plain" }));
+  const { filename, text } = await take(api.GET("/api/v1/imports/{import_id}/open-rows", { params: { path: { import_id: id } } }));
+  const table = filename.endsWith(".csv");
+  const address = URL.createObjectURL(new Blob([table ? "\uFEFF" : "", text], { type: table ? "text/csv" : "text/plain" })); // the mark tells a spreadsheet how to read umlauts
   const link = document.createElement("a");
   link.href = address;
-  link.download = "open-lines.txt";
+  link.download = filename;
   link.click();
   setTimeout(() => URL.revokeObjectURL(address), 10_000);
 }
