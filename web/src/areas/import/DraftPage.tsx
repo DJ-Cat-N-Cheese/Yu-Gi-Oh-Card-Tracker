@@ -28,20 +28,27 @@ import { amount, isOrder, KINDS, number, readWords, SEPARATORS, some, titleOf, v
 export function Component() {
   return (
     <WithDraft title="Import">
-      {(draft, library) => draft.state === "committed" ? <Done draft={draft} library={library} /> : isOrder(draft) ? <OrderPage draft={draft} library={library} /> : <FilePage draft={draft} library={library} />}
+      {(draft, library) => <Import key={draft.id} draft={draft} library={library} />}
     </WithDraft>
   );
 }
 
 type Props = { draft: Draft; library: Library | undefined };
+type WithSave = Props & { save: ReturnType<typeof useSaveImport> };
+
+/** Keeps the save while the page changes: if its answer was lost, the page may hear from elsewhere that the import is saved. */
+function Import(props: Props) {
+  const save = useSaveImport(props.draft.id, () => undefined);
+  const Shown = props.draft.state === "committed" ? Done : isOrder(props.draft) ? OrderPage : FilePage;
+  return <Shown {...props} save={save} />;
+}
 
 /** A fact and its figure. */
 function Facts({ label, facts }: { label: string; facts: readonly (readonly [string, ReactNode] | false)[] }) {
   return <dl className="import-facts" aria-label={label}>{facts.filter((fact) => fact !== false).map(([name, value]) => <div key={name}><dt>{name}</dt><dd>{value}</dd></div>)}</dl>;
 }
 
-function FilePage({ draft, library }: Props) {
-  const save = useSaveImport(draft.id, () => undefined);
+function FilePage({ draft, library, save }: WithSave) {
   const { counts, saves, preview, csv, source, new_storages: storages } = draft;
   const open = (counts.needs_decision ?? 0) + (counts.unread ?? 0);
   const { data: noted = 0, isPending } = useQuery(countQuery(draft.id, "noted"));
@@ -95,9 +102,8 @@ function FilePage({ draft, library }: Props) {
   );
 }
 
-function OrderPage({ draft, library }: Props) {
+function OrderPage({ draft, library, save }: WithSave) {
   const into = useTargetOf(draft.options.collection);
-  const save = useSaveImport(draft.id, () => undefined);
   const { order, money } = draft;
   const sum = (value: string) => amount(value, money.currency);
   const lost = Number(money.not_received) > 0;
@@ -197,7 +203,7 @@ function Discard({ draft }: { draft: Draft }) {
   );
 }
 
-function Done({ draft }: Props) {
+function Done({ draft, save }: WithSave) {
   const undo = useUndoImport();
   const saved = draft.counts.saved ?? 0;
   const left = draft.saves.left_out;
@@ -205,6 +211,7 @@ function Done({ draft }: Props) {
     <Page title={titleOf(draft)} intro={[isOrder(draft) && draft.order.seller, isOrder(draft) && draft.order.reference && `order ${draft.order.reference}`].filter(Boolean).join(", ")}>
       <div className="import-start">
         <Note kind="good">Imported: {some(saved, "row")}{draft.options.collection && ` to ${collectionName(draft.options.collection)}`}.{left > 0 && ` ${some(left, "row")} left out.`}</Note>
+        <NotSavedNote change={save} />
         <NotSavedNote change={undo} />
         <div className="import-buttons">
           <ButtonLink look="main" to="/cards">Show the cards</ButtonLink>

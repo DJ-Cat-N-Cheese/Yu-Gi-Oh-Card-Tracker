@@ -144,6 +144,29 @@ test("a save whose answer was lost is made once", async ({ page }) => {
   expect(await copiesIn(page, file)).toBe(4);
 });
 
+for (const [name, address] of [["the import", ""], ["all rows", "/rows"]] as const) {
+  test(`a save whose answer was lost can be tried again after the page of ${name} knows that it is saved`, async ({ page }) => {
+    const file = await ownFile(page, "Known", [], ["Blue Binder"]);
+    const id = await makeImport(page, file, "Name;Set code;Rarity;Quantity\nCrimson Dragon 3;DS13-EN003;Ultra Rare;2\n");
+    let tries = 0;
+    await page.route("**/commit", async (route) => {
+      if (tries++ > 0) return route.fallback();
+      await route.fetch();
+      return route.abort("connectionreset");
+    });
+    await page.goto(`/import/${id}${address}`);
+    await saveButton(page, "Import 2 copies").click();
+    await expect(saveButton(page, "Import 2 copies")).toBeHidden();
+    await expect(page.getByText("Trying again is safe: nothing is done twice.")).toBeVisible();
+    await expect(page.getByText("Look before you do it again")).toHaveCount(0);
+    await page.getByRole("button", { name: "Try again" }).click();
+    await expect(message(page).getByText(/2 copies added/)).toBeVisible();
+    await expect(page.getByRole("button", { name: "Try again" })).toHaveCount(0);
+    expect(tries).toBe(2);
+    expect(await copiesIn(page, file)).toBe(2);
+  });
+}
+
 test("another device changed the import or the collection meanwhile: nothing is saved unseen", async ({ page }) => {
   const file = await ownFile(page, "Meanwhile", [], ["Blue Binder"]);
   const id = await makeImport(page, file, TABLE);

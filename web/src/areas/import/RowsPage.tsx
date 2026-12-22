@@ -2,6 +2,7 @@ import "./import.css";
 
 import { useNavigate } from "react-router";
 
+import { NotSavedNote } from "../../ui/NotSavedNote";
 import { Page } from "../../ui/Page";
 import { useSaveImport } from "./data";
 import { Rows } from "./Rows";
@@ -25,6 +26,7 @@ function Content({ draft, library, onSaved }: Parameters<typeof Rows>[0] & { onS
   const saved = draft.state === "committed";
   return (
     <Page title="All rows" intro={`${titleOf(draft)}, to ${targetName(draft)}.${saved ? "" : " Nothing is saved yet."}`}>
+      {saved && <NotSavedNote change={save} />}
       <Rows draft={draft} library={library} />
       {!saved && !isOrder(draft) && (
         <div className="import-foot">
