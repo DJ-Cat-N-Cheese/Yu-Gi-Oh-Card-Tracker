@@ -183,7 +183,7 @@ class UpdateScheduler:
             finally:
                 self.running, self.progress = None, ""
             await io_bound(self._record, key, unfinished=False, **values)
-            self._tell(job, "failed" if values["last_error"] else "done", error=values["last_error"])
+            self._tell(job, "failed" if values["last_error"] else "done", error=values["last_error"], result=values.get("result"))
             return values
 
     def _next_try(self, entry: Dict[str, Any]) -> Tuple[int, datetime]:
@@ -203,10 +203,12 @@ class UpdateScheduler:
         self.progress = text
         self._tell(self.jobs[self.running], "running", progress=text)
 
-    def _tell(self, job: Job, state: str, progress: str = "", error: Optional[str] = None) -> None:
+    def _tell(self, job: Job, state: str, progress: str = "", error: Optional[str] = None,
+              result: Optional[Dict[str, Any]] = None) -> None:
         if self.listener:
             try:
-                self.listener({"key": job.key, "title": job.title, "state": state, "progress": progress, "error": error})
+                self.listener({"key": job.key, "title": job.title, "state": state, "progress": progress, "error": error,
+                               "result": result})
             except Exception:
                 logger.exception("The listener for job news failed")
 

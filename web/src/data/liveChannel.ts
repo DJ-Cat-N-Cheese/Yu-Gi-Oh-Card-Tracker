@@ -5,9 +5,11 @@ import { checkConnection, isConnectionLost } from "../api/connection";
 import { LiveChannel, type LiveEvent } from "../api/live";
 import { type CollectionChange, refreshAround, takeCollectionChange } from "./collectionChange";
 import { collectionKey, type QueryArea } from "./keys";
+import { type Job, takeJob } from "./jobs";
 import { preferencesQuery } from "./preferences";
 import { refresh, refreshAll, reload } from "./refresh";
 import { sessionQuery } from "./session";
+import { fileRenamed } from "./undo";
 
 /** An import saves many times a second. Lists that the server makes are loaded at most this often because of it. */
 const REFRESH_EVERY_MS = 2_000;
@@ -46,6 +48,7 @@ export function liveChannel(client: QueryClient, heard: (event: LiveEvent) => vo
     const [topic, file] = [news.topic.split(":", 1)[0]!, news.topic.slice(news.topic.indexOf(":") + 1)];
     if (topic === "changes") areas.add((news.data as { areas: QueryArea[] }).areas);
     else if (topic === "collection") collectionNews(client, file, news);
+    else if (topic === "jobs" && takeJob(client, news.data as Job)) areas.add(["jobs"]); // what belongs to it is new
     heard(news);
   }
   return new LiveChannel(
@@ -57,6 +60,7 @@ export function liveChannel(client: QueryClient, heard: (event: LiveEvent) => vo
         await checkConnection();
         return isConnectionLost();
       },
+      isHidden: () => document.visibilityState === "hidden",
     },
     {
       event,
@@ -71,6 +75,7 @@ function collectionNews(client: QueryClient, file: string, { type, data }: LiveE
   // Removed or renamed: whoever has it open goes on with the new name, or with another collection.
   if (type === "renamed") {
     const { file: to } = data as { file: string };
+    fileRenamed(file, to);
     client.setQueryData(preferencesQuery.queryKey, (old) => (old?.collection === file ? { ...old, collection: to } : old));
     void reload(client, { queryKey: collectionKey(to) });
   }

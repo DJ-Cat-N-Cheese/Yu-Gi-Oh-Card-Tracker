@@ -97,6 +97,7 @@ def find_variant(collection: Collection, ref: EntryRef) -> Tuple[CollectionCard,
 def find_entry(collection: Collection, ref: EntryRef) -> Tuple[CollectionCard, CollectionVariant, CollectionEntry]:
     try:
         card, variant, entry = _find_entry(collection, ref)
+        _join_twins(variant, entry, ref.expected_quantity)
     except OperationError as error:
         if ref.expected_quantity and error.status == 404:
             raise StackChangedError(None) from error
@@ -106,9 +107,23 @@ def find_entry(collection: Collection, ref: EntryRef) -> Tuple[CollectionCard, C
     return card, variant, entry
 
 
+def _same_stack(variant: CollectionVariant, entry: CollectionEntry) -> List[CollectionEntry]:
+    return [other for other in variant.entries if _same_identity(other, entry)]
+
+
+def _join_twins(variant: CollectionVariant, entry: CollectionEntry, expected: Optional[int]) -> None:
+    """An older file can list the same stack twice. Pages show it once with the sum (``entry_rows``), and whoever saw
+    that sum means all of them: they become one stack now, with the change that is saved."""
+    twins = [other for other in _same_stack(variant, entry) if other is not entry]
+    if twins and expected == entry.quantity + sum(twin.quantity for twin in twins):
+        for twin in twins:
+            merge_stack(entry, twin)
+            remove_entry(variant, twin)
+
+
 def stack_row(card: CollectionCard, variant: CollectionVariant, entry: CollectionEntry) -> Dict[str, Any]:
     """The stack in the form of ``CollectionStack`` (``src/api/models_app.py``)."""
-    alone = card.model_copy(update={"variants": [variant.model_copy(update={"entries": [entry]})]})
+    alone = card.model_copy(update={"variants": [variant.model_copy(update={"entries": _same_stack(variant, entry)})]})
     (key, row), = entry_rows([alone]).items()
     return {"key": key, **row}
 

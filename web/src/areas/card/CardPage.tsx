@@ -10,6 +10,7 @@ import { refreshAfterVersionChange, textsQuery } from "../../data/catalog";
 import { openPrinting, stacksOfCard, stacksOfPrinting, summarise } from "../../data/copies";
 import { copiesOf, entryOf, groupOf, idOfPrinting, type Library, printingName, printingPrice } from "../../data/library";
 import { useUndoEntry } from "../../data/lastUndo";
+import { useRowsInUse } from "../../data/rowsInUse";
 import { useOpenLibrary } from "../../data/openLibrary";
 import { Button, ButtonLink } from "../../ui/Button";
 import { counted } from "../../ui/Figures";
@@ -91,6 +92,11 @@ function CardView({ library, card, file, problem }: { library: Library; card: nu
 
   const name = cards.name[card]!;
   const stacks = stacksOfCard(library, card).filter((stack) => library.stacks.quantity[stack]! > 0);
+  const { rows, stay } = useRowsInUse(stacks.map((stack) => {
+    const { expected_quantity: _, ...entry } = entryOf(library, stack);
+    return { key: `${file} ${JSON.stringify(entry)}`, library, stack, file };
+  }));
+  const copyRows = rows.filter(({ row }) => row.file === file);
   const copies = stacks.reduce((sum, stack) => sum + library.stacks.quantity[stack]!, 0);
   const all = groupOf(library.printingsOfCard, card);
   const [tab, setTab] = useAddressTab(TABS, copies > 0 ? "copies" : "printings");
@@ -122,12 +128,19 @@ function CardView({ library, card, file, problem }: { library: Library; card: nu
           {
             value: "copies",
             label: `My copies ${copies.toLocaleString("en-US")}`,
-            content: copies === 0 || !file ? <p>You have no copy of this card.</p> : (
+            content: copyRows.length === 0 || !file ? <p>You have no copy of this card.</p> : (
               <List label="My copies">
-                {stacks.map((stack) => {
-                  const { expected_quantity: _, ...entry } = entryOf(library, stack);
-                  return <CopyRow key={`${file} ${JSON.stringify(entry)}`} library={library} stack={stack} file={file} onOpen={() => show(library.stacks.printing[stack]!)} />;
-                })}
+                {copyRows.map(({ row, gone }) => (
+                  <CopyRow
+                    key={row.key}
+                    library={row.library}
+                    stack={row.stack}
+                    file={file}
+                    gone={gone}
+                    onUse={(inUse) => stay(row, inUse)}
+                    onOpen={() => !gone && show(library.stacks.printing[row.stack]!)}
+                  />
+                ))}
               </List>
             ),
           },

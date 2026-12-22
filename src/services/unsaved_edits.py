@@ -19,12 +19,14 @@ import os
 import time
 from typing import Any, Dict, List, Tuple
 
+from src.core.audit_snapshots import collection_snapshot
 from src.core.models import Collection
 from src.core.persistence import sanitize_collection_filename
 from src.services.undo_service import save_and_log
 
 logger = logging.getLogger(__name__)
 
+STACK_NAMES = ("card_id", "name", "set_code", "rarity", "condition", "language", "first_edition", "storage_location")
 SUFFIX = ".unsaved"
 SAVING = ".saving" + SUFFIX
 
@@ -83,6 +85,29 @@ def waiting(persistence: Any) -> List[Dict[str, Any]]:
             logger.error("Cannot read the recovery file %s: %s", name, error)
         found.append({"name": name, "collection": filename, "interrupted": name.endswith(SAVING)})
     return found
+
+
+def changes(persistence: Any, name: str) -> Dict[str, Any]:
+    """What the kept edits do: ``{"kept_at", "stacks", "other"}``. A stack says how many copies there were ``before`` the
+    edits, ``edited`` to how many, and how many there are ``now``. ``other``: also something that is no stack, such as a
+    storage or the name. :class:`ValueError` if the file is damaged."""
+    filename, base, collection = _read(persistence, name)
+    with open(_path(persistence, name), encoding="utf-8") as f:
+        kept_at = json.load(f).get("kept_at")
+    base = base or {"meta": {}, "entries": {}, "storage": {}}
+    mine = collection_snapshot(collection)
+    try:
+        now = collection_snapshot(persistence.load_collection(filename))["entries"]
+    except FileNotFoundError:
+        now = {}
+    stacks = []
+    for key in dict.fromkeys([*mine["entries"], *base["entries"]]):
+        before, edited = base["entries"].get(key), mine["entries"].get(key)
+        if before != edited:
+            stacks.append({**{field: (edited or before)[field] for field in STACK_NAMES}, "before": (before or {}).get("quantity", 0),
+                           "edited": (edited or {}).get("quantity", 0), "now": (now.get(key) or {}).get("quantity", 0)})
+    return {"kept_at": kept_at if isinstance(kept_at, (int, float)) and not isinstance(kept_at, bool) else None, "stacks": stacks,
+            "other": (base["meta"], base["storage"]) != (mine["meta"], mine["storage"])}
 
 
 def restore(persistence: Any, manager: Any, name: str, *, despite_interruption: bool = False, **options: Any) -> str:

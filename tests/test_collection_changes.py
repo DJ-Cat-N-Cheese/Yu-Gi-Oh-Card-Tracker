@@ -258,3 +258,21 @@ def test_undo_takes_only_ids_that_it_gave(app, log):
     for wrong in ("Main.json", "Main.json#x", "../Main.json#1", "None.json#1", "Main.json#12345"):
         answer = app.client.post("/api/v1/undo", json={"operation_id": wrong})
         assert answer.status_code in (400, 404, 409, 422), wrong
+
+
+def test_a_stack_that_the_file_lists_twice_is_one_for_who_saw_the_sum(app, log):
+    collection = app.pm.load_collection("Main.json")
+    collection.cards[0].variants[0].entries = [CollectionEntry(quantity=2, purchase_price=1), CollectionEntry(quantity=3, purchase_price=2)]
+    app.pm.save_collection(collection, "Main.json")
+    before = app.pm.collection_revision("Main.json")
+    assert app.client.get("/api/v1/collections/Main.json/compact").json()["entries"]["quantity"] == [5]
+    assert app.pm.collection_revision("Main.json") == before  # looking changes nothing
+
+    refused = _send(app, "PATCH", "/entries", {"entry": {**ENTRY, "expected_quantity": 4}, "changes": {"quantity": 6}}, 409)
+    assert refused.json()["current"]["quantity"] == 5
+    changed = _change(app, "PATCH", "/entries", {"entry": {**ENTRY, "expected_quantity": 5}, "changes": {"quantity": 6}})
+    assert [stack["quantity"] for stack in changed["changed"]] == [6]
+    (stored,) = app.pm.load_collection("Main.json").cards[0].variants[0].entries
+    assert (stored.quantity, stored.priced_quantity, stored.purchase_price) == (6, 5, 1.6)
+    _undo(app, changed)
+    assert app.client.get("/api/v1/collections/Main.json/compact").json()["entries"]["quantity"] == [5]

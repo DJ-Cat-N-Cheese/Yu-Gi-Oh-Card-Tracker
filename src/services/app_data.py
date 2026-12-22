@@ -17,6 +17,7 @@ from dataclasses import dataclass, field
 from typing import Any, Dict, Generic, Iterable, List, Optional, Tuple, TypeVar
 
 from src.core import vocabulary
+from src.core.audit_snapshots import entry_rows
 from src.core.models import ApiCard, Collection
 from src.services import ygo_api
 from src.services.async_utils import io_bound
@@ -181,21 +182,19 @@ def collection_columns(filename: str, collection: Collection, revision: str) -> 
     columns: Dict[str, List[Any]] = {name: [] for name in (
         "card_id", "variant_id", "set_code", "rarity", "image_id", "quantity", "condition", "language",
         "first_edition", "storage", "position", "paid_cents", "bought", "added")}
-    for card in collection.cards:
-        for variant in card.variants:
-            for entry in variant.entries:
-                row = {
-                    "card_id": card.card_id, "variant_id": variant.variant_id, "set_code": variant.set_code,
-                    "rarity": rarities.number(variant.rarity),
-                    "image_id": variant.image_id, "quantity": entry.quantity,
-                    "condition": conditions.number(entry.condition),
-                    "language": languages.number(entry.language), "first_edition": entry.first_edition,
-                    "storage": storages.number_or_none(entry.storage_location), "position": entry.storage_position,
-                    "paid_cents": _cents(entry.purchase_price), "bought": entry.purchase_date,
-                    "added": entry.scanned_at,
-                }
-                for name, value in row.items():
-                    columns[name].append(value)
+    for stack in entry_rows(collection.cards).values():  # a stack that the file lists twice is one row
+        row = {
+            "card_id": stack["card_id"], "variant_id": stack["variant_id"], "set_code": stack["set_code"],
+            "rarity": rarities.number(stack["rarity"]),
+            "image_id": stack["image_id"], "quantity": stack["quantity"],
+            "condition": conditions.number(stack["condition"]),
+            "language": languages.number(stack["language"]), "first_edition": stack["first_edition"],
+            "storage": storages.number_or_none(stack["storage_location"]), "position": stack["storage_position"],
+            "paid_cents": _cents(stack["purchase_price"]), "bought": stack["purchase_date"],
+            "added": stack.get("scanned_at"),
+        }
+        for name, value in row.items():
+            columns[name].append(value)
     defined = {storage.name: storage for storage in collection.storage_definitions}
     return {
         "file": filename, "name": collection.name, "revision": revision, "rarities": rarities.list,

@@ -7,7 +7,7 @@
   },
   "scripts": {
     "dev": "vite",
-    "build": "tsc --noEmit && vite build && node scripts/check-size.mjs ../src/web/dist",
+    "build": "tsc --noEmit && vite build && node scripts/licences.mjs ../src/web/dist && node scripts/check-size.mjs ../src/web/dist",
     "lint": "oxlint --deny-warnings",
     "types": "tsc --noEmit",
     "test": "vitest run",

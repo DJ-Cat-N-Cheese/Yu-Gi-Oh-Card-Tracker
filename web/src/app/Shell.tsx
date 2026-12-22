@@ -19,6 +19,7 @@ import { loadSignIn } from "./signIn";
 
 /** Only for a new installation, so nobody else loads it. */
 const DefaultPassword = lazy(() => import("./DefaultPassword"));
+const StartNotes = lazy(() => import("./StartNotes"));
 
 export function Shell() {
   const { data: session } = useSession();
@@ -45,6 +46,11 @@ export function Shell() {
         {asksForPassword && (
           <Suspense>
             <DefaultPassword />
+          </Suspense>
+        )}
+        {(pathname === "/" || here.area?.label === "System") && (
+          <Suspense>
+            <StartNotes />
           </Suspense>
         )}
         <main id="content" tabIndex={-1}>

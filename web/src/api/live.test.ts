@@ -27,6 +27,7 @@ function setUp() {
     },
     poll: vi.fn((_position: LivePosition, _topics: string[], _signal: AbortSignal) => new Promise<never>(() => {})),
     isAway: vi.fn(async () => false),
+    isHidden: vi.fn(() => false),
   };
   return { sockets, handlers, tools, channel: new LiveChannel(tools, handlers), last: () => sockets.at(-1)! };
 }
@@ -114,4 +115,23 @@ test("a refused session is reported, and nothing goes on after stop", async () =
   await vi.advanceTimersByTimeAsync(60_000);
   expect(handlers.refused).toHaveBeenCalledTimes(1);
   expect(sockets).toHaveLength(1);
+});
+
+test("waiting requests stop while nobody looks at the page, and go on where they were", async () => {
+  const { tools, channel, last } = setUp();
+  channel.start(HERE);
+  for (const wait of [500, 1000]) {
+    last().ends();
+    await vi.advanceTimersByTimeAsync(wait);
+  }
+  expect(tools.poll).toHaveBeenCalledTimes(1);
+  channel.hide();
+  expect(tools.poll.mock.calls[0]![2].aborted).toBe(true);
+  tools.isHidden.mockReturnValue(true);
+  channel.wake(); // the network is back, but the page is still in the background
+  expect(tools.poll).toHaveBeenCalledTimes(1);
+  tools.isHidden.mockReturnValue(false);
+  channel.wake();
+  expect(tools.poll).toHaveBeenCalledTimes(2);
+  expect(tools.poll.mock.calls[1]![0]).toEqual(HERE);
 });

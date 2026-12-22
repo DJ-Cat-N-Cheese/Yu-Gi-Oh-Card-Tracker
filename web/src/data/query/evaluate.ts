@@ -32,6 +32,7 @@ export const sortBy = (key: SortKey): Sort => ({ key, descending: !["name", "rar
 /** Totals of what the list shows, with the filters. */
 export interface Totals {
   rows: number;
+  /** How many rows the view of cards and the view of printings have, whichever of them is shown. */
   cards: number;
   printings: number;
   copies: number;
@@ -138,11 +139,53 @@ function stackTest({ stacks, storages, conditions, languages }: Library, filter:
  * such a copy shows the cheapest printing there is. It is shown, sorted and filtered by this one number.
  */
 export function evaluate(library: Library, { filter, sort, view, serverHits }: Question): Result {
+  const { printings } = library;
+  const text = searchText(library, filter.text, serverHits);
+  const { kept, rows, passesPrinting, copiesOf, copiesOfPrinting, prices } = passing(library, filter, view, text);
+  const byCard = view === "cards";
+  const order = Int32Array.from(kept.toSorted(comparison(library, sort, { rows, passesPrinting, copiesOf, prices, score: text?.score })));
+  // The copies of the rows, per printing.
+  const listed = new Uint8Array(printings.card.length);
+  let copies = copiesOfPrinting;
+  if (byCard) {
+    const listedCard = new Uint8Array(library.cards.id.length);
+    for (const card of order) listedCard[card] = 1;
+    printings.card.forEach((card, printing) => (listed[printing] = passesPrinting[printing]! & listedCard[card]!));
+  } else {
+    copies = new Int32Array(printings.card.length);
+    for (const row of order) {
+      const printing = rows.printingOfRow(row);
+      listed[printing] = 1;
+      copies[printing]! += copiesOf[row] ?? 0;
+    }
+  }
+  const countOf = (other: View) => (other === view ? order.length : passing(library, filter, other, text).kept.length);
+  return {
+    view,
+    card: order.map(rows.cardOfRow),
+    printing: order.map((row) => prices?.printing[row] ?? rows.printingOfRow(row)),
+    stack: order.map(rows.stackOfRow),
+    copies: order.map((row) => copiesOf[row] ?? 0),
+    from: Uint8Array.from(order, (row) => prices?.differ[row] ?? 0),
+    totals: { rows: order.length, cards: countOf("cards"), printings: countOf("printings"), ...totalsOf(library, copies, listed) },
+  };
+}
+
+interface Passing {
+  /** The rows that pass, in no order. */
+  kept: number[];
+  rows: Rows;
+  passesPrinting: Uint8Array;
+  copiesOf: Int32Array;
+  copiesOfPrinting: Int32Array;
+  prices: CardPrices | undefined;
+}
+
+function passing(library: Library, filter: Filter, view: View, text: ReturnType<typeof searchText>): Passing {
   const { cards, printings, stacks } = library;
   const cardCount = cards.id.length;
   const printingCount = printings.card.length;
   const byCard = view === "cards";
-  const text = searchText(library, filter.text, serverHits);
   const testCard = cardTest(library, filter);
   const testPrinting = printingTest(library, filter, !byCard);
   const testStack = stackTest(library, filter);
@@ -188,7 +231,7 @@ export function evaluate(library: Library, { filter, sort, view, serverHits }: Q
   const prices = byCard ? cardPrices(library, passesPrinting, copiesOfPrinting, copiesOfCard) : undefined;
   const rows = byCard ? cardRows(cardCount) : view === "printings" ? printingRows(library) : stackRows(library);
   const copiesOf = byCard ? copiesOfCard : view === "printings" ? copiesOfPrinting : stacks.quantity;
-  const { cardOfRow, printingOfRow } = rows;
+  const { printingOfRow } = rows;
   const kept: number[] = [];
   for (let row = 0; row < rows.count; row++) {
     if (byCard ? !passesCard[row] : !passesPrinting[printingOfRow(row)]) continue;
@@ -200,31 +243,7 @@ export function evaluate(library: Library, { filter, sort, view, serverHits }: Q
     if (prices && testPrice && !testPrice(prices.printing[row]!)) continue;
     kept.push(row);
   }
-
-  const order = Int32Array.from(kept.toSorted(comparison(library, sort, { rows, passesPrinting, copiesOf, prices, score: text?.score })));
-  // The copies of the rows, per printing.
-  const listed = new Uint8Array(printingCount);
-  let copies = copiesOfPrinting;
-  if (byCard) {
-    const listedCard = new Uint8Array(cardCount);
-    for (const card of order) listedCard[card] = 1;
-    printings.card.forEach((card, printing) => (listed[printing] = passesPrinting[printing]! & listedCard[card]!));
-  } else {
-    copies = new Int32Array(printingCount);
-    for (const row of order) {
-      listed[printingOfRow(row)] = 1;
-      copies[printingOfRow(row)]! += copiesOf[row] ?? 0;
-    }
-  }
-  return {
-    view,
-    card: order.map(cardOfRow),
-    printing: order.map((row) => prices?.printing[row] ?? printingOfRow(row)),
-    stack: order.map(rows.stackOfRow),
-    copies: order.map((row) => copiesOf[row] ?? 0),
-    from: Uint8Array.from(order, (row) => prices?.differ[row] ?? 0),
-    totals: totalsOf(library, order.length, copies, listed),
-  };
+  return { kept, rows, passesPrinting, copiesOf, copiesOfPrinting, prices };
 }
 
 /** The price a row shows; undefined while prices are loading. */
@@ -284,15 +303,12 @@ function stackRows({ printings, stacks }: Library): Rows {
   };
 }
 
-function totalsOf({ printings }: Library, rows: number, copiesOfPrinting: Int32Array, listed: Uint8Array): Totals {
-  const seen = new Set<number>();
-  let [listedPrintings, copies, cents, uncertain, copiesWithoutPrice] = [0, 0, 0, 0, 0];
+function totalsOf({ printings }: Library, copiesOfPrinting: Int32Array, listed: Uint8Array): Pick<Totals, "copies" | "value"> {
+  let [copies, cents, uncertain, copiesWithoutPrice] = [0, 0, 0, 0];
   listed.forEach((isListed, printing) => {
     if (!isListed) return;
     const own = copiesOfPrinting[printing]!;
     const price = printings.cents[printing]!;
-    listedPrintings++;
-    seen.add(printings.card[printing]!);
     copies += own;
     if (price < 0) copiesWithoutPrice += own;
     else {
@@ -301,7 +317,7 @@ function totalsOf({ printings }: Library, rows: number, copiesOfPrinting: Int32A
     }
   });
   const value = { amount: cents / 100, currency: "EUR", uncertain: uncertain / 100, copiesWithoutPrice };
-  return { rows, cards: seen.size, printings: listedPrintings, copies, value };
+  return { copies, value };
 }
 
 interface Columns {
