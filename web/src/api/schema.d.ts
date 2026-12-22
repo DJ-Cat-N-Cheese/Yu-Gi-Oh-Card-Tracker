@@ -4906,15 +4906,15 @@ export interface components {
                 [key: string]: string;
             }[];
             /**
-             * Folder Stays
-             * @description Something else than decks is in it, or a deck could not be moved. Nothing of that was deleted
-             */
-            folder_stays: boolean;
-            /**
              * Left
              * @description What is still in the folder, as paths inside it
              */
             left: string[];
+            /**
+             * Folder Stays
+             * @description Something else than decks is in it, or a deck could not be moved. Nothing of that was deleted
+             */
+            folder_stays: boolean;
             /**
              * Undo
              * @description What `POST /decks/restore` takes to bring the deleted decks and their folders back

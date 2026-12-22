@@ -1,4 +1,6 @@
 import base64
+import contextlib
+import functools
 import hashlib
 import json
 import yaml
@@ -46,6 +48,51 @@ def _validate_no_traversal(raw_value: str, *, allow_slash: bool, label: str) -> 
             raise ValueError(f'{label} cannot contain drive or colon characters')
         if any(token in candidate for token in forbidden):
             raise ValueError(f"{label} cannot include path separators or '..'")
+
+
+def _deck_names_locked(method: Callable[..., Any]) -> Callable[..., Any]:
+    """Hold the lock of the decks folder for a whole change, so that a name that was free when it
+    was looked up is still free when it is used. Taken before the locks of single files."""
+    @functools.wraps(method)
+    def locked(self, *args, **kwargs):
+        with lock_for(self.decks_dir):
+            return method(self, *args, **kwargs)
+    return locked
+
+
+def _deck_names_locked_if_new(method: Callable[..., Any]) -> Callable[..., Any]:
+    """The same for a save: only a deck that is not there yet takes a name."""
+    @functools.wraps(method)
+    def locked(self, content, filename, group='main', **options):
+        known = self._deck_in(self.normalize_deck_group(group), str(filename or ''))
+        with contextlib.nullcontext() if known and not options.get("create") else lock_for(self.decks_dir):
+            return method(self, content, filename, group, **options)
+    return locked
+
+
+def _same_name(name: str) -> str:
+    """Two names are the same if they differ only in case or in how accents are stored."""
+    return unicodedata.normalize('NFC', name).casefold()
+
+
+def _names_like(directory: str, name: str) -> List[str]:
+    try:
+        return [other for other in os.listdir(directory) if _same_name(other) == _same_name(name)]
+    except OSError:
+        return []
+
+
+def _name_on_disk(directory: str, wanted: str) -> Optional[str]:
+    """The entry of ``directory`` that ``wanted`` means: this very name, or the only one like it."""
+    like = _names_like(directory, wanted)
+    return wanted if wanted in like else like[0] if len(like) == 1 else None
+
+
+def _new_folder_name(name: str) -> str:
+    clean = unicodedata.normalize('NFC', name.strip())
+    if not clean or not all(c.isalnum() or c in " -_" or unicodedata.category(c).startswith('M') for c in clean):
+        raise ValueError(f"Invalid deck group name '{name.strip()}': only letters, digits, spaces, - and _ are allowed")
+    return clean
 
 
 def sanitize_collection_filename(filename: str) -> str:
@@ -520,18 +567,49 @@ class PersistenceManager:
     ) -> Tuple[str, str, str]:
         """Validate group + filename and ensure the final .ydk path stays strictly inside self.decks_dir."""
         clean_group = self.normalize_deck_group(group)
-        clean_filename = self._sanitize_deck_filename(filename)
+        known = self._deck_in(clean_group, str(filename or ''))
+        clean_filename = known or self._sanitize_deck_filename(filename)
+        return clean_group, clean_filename, self._deck_file_path(clean_group, clean_filename, create_dir=create_dir)
+
+    def _deck_file_path(self, clean_group: str, name: str, *, create_dir: bool = False) -> str:
+        """Path of a deck whose names are known to be good, strictly inside self.decks_dir."""
         group_dir = self._get_group_dir(clean_group, create=create_dir)
-
-        rel_parts = ([*clean_group.split('/'), clean_filename] if clean_group != 'main' else [clean_filename])
-        self._resolve_safe_deck_path(*rel_parts)
-
-        filepath = os.path.join(group_dir, clean_filename)
+        filepath = os.path.join(group_dir, name)
         root_real = os.path.realpath(self.decks_dir)
         file_real = os.path.realpath(filepath)
         if file_real == root_real or not file_real.startswith(root_real + os.sep):
             raise ValueError("Deck file path escapes decks directory")
-        return clean_group, clean_filename, filepath
+        return filepath
+
+    def _deck_in(self, clean_group: str, name: str) -> Optional[str]:
+        if name.startswith('.') or not name.lower().endswith('.ydk'):
+            return None
+        return _name_on_disk(self._get_group_dir(clean_group, create=False), name)
+
+    def resolve_deck(self, name: str, group: Optional[str] = 'main') -> Tuple[str, str, bool]:
+        """``(folder, filename, exists)`` of the deck a request means, as they are written on the disk.
+
+        The one way from a request to a file: the name with or without ``.ydk``, in any case, accents
+        stored either way. A deck that is not there gets the name it would have; ``ValueError`` if
+        no deck can have it.
+        """
+        clean_group = self.normalize_deck_group(group)
+        raw = str(name or '')
+        for wanted in (raw, f"{raw}.ydk", raw.strip(), f"{raw.strip()}.ydk"):
+            known = self._deck_in(clean_group, wanted)
+            if known is not None:
+                self._deck_file_path(clean_group, known)
+                return clean_group, known, True
+        return clean_group, self.new_deck_filename(raw), False
+
+    def deck_name_is_taken(self, group: str, filename: str) -> bool:
+        """Whether a new deck of this name would be refused in a folder."""
+        return bool(_names_like(self._get_group_dir(group, create=False), filename))
+
+    def new_deck_filename(self, name: str) -> str:
+        """The file name for a new deck or a new name, as it was typed; ``ValueError`` if it cannot be one."""
+        raw = str(name or '').strip()
+        return self._sanitize_deck_filename(raw if raw.lower().endswith('.ydk') else f"{raw}.ydk")
 
     def list_deck_groups(self) -> List[str]:
         """Returns a sorted list of available deck groups across nested folders. 'main' is always included."""
@@ -566,38 +644,42 @@ class PersistenceManager:
         return sorted(groups)
 
     def normalize_deck_group(self, group: Optional[str]) -> str:
-        """Validate and normalize a deck group path (supports '/' nesting up to MAX_DECK_FOLDER_DEPTH)."""
-        if group is None:
+        """The deck folder a request means (``/`` nests, up to MAX_DECK_FOLDER_DEPTH).
+
+        A folder that exists is meant by its name on the disk, whatever characters are in it, and
+        is returned as it is written there. Any other name must be one a new folder can have;
+        nothing is left out of a name silently, so a request never ends in another folder.
+        """
+        raw = '' if group is None else str(group)
+        if not raw.strip() or raw.strip().lower() == 'main':
             return 'main'
-        raw = str(group).strip()
-        if not raw or raw.lower() == 'main':
-            return 'main'
-
-        _validate_no_traversal(raw, allow_slash=True, label="Deck group")
-
-        if raw.startswith('/') or raw.endswith('/') or '//' in raw:
-            raise ValueError("Invalid deck group path")
-
-        raw_segments = raw.split('/')
-        if len(raw_segments) > MAX_DECK_FOLDER_DEPTH:
+        segments = raw.split('/')
+        if len(segments) > MAX_DECK_FOLDER_DEPTH:
             raise ValueError(f"Deck folder nesting exceeds maximum depth of {MAX_DECK_FOLDER_DEPTH}")
-
-        clean_segments: List[str] = []
-        for seg in raw_segments:
-            seg_stripped = seg.strip()
-            if not seg_stripped or seg_stripped in {'.', '..'} or seg_stripped.startswith('.'):
-                raise ValueError("Invalid deck group segment")
-            clean_seg = "".join(c for c in seg_stripped if c.isalnum() or c in " -_").strip()
-            if not clean_seg or clean_seg in {'.', '..'} or clean_seg.startswith('.'):
-                raise ValueError("Invalid deck group segment")
-            clean_segments.append(clean_seg)
-
-        if clean_segments[0].lower() == 'main':
-            if len(clean_segments) == 1:
-                return 'main'
+        if segments[0].strip().lower() == 'main':
             raise ValueError("Cannot nest folders under reserved 'main' group")
 
-        return "/".join(clean_segments)
+        names: List[str] = []
+        for segment in segments:
+            directory = os.path.join(self.decks_dir, *names)
+            known = _name_on_disk(directory, segment) or _name_on_disk(directory, segment.strip())
+            if known is None or known.startswith('.') or not os.path.isdir(os.path.join(directory, known)):
+                known = _new_folder_name(segment)
+            names.append(known)
+        return "/".join(names)
+
+    def new_place_of_group(self, old_group: str, new_group: str) -> str:
+        """Where a folder shall go: the parent as it is on the disk, the last name as it was typed."""
+        parent, slash, leaf = str(new_group or '').strip().rpartition('/')
+        if not slash and leaf.lower() == 'main':
+            return 'main'
+        leaf = leaf if leaf == old_group.rpartition('/')[2] else _new_folder_name(leaf)
+        if not slash:
+            return leaf
+        place = f"{self.normalize_deck_group(parent)}/{leaf}"
+        if place.startswith('main/'):
+            raise ValueError("Cannot nest folders under reserved 'main' group")
+        return place
 
     def _sanitize_deck_filename(self, filename: str) -> str:
         """Returns a safe .ydk filename without path components."""
@@ -625,6 +707,7 @@ class PersistenceManager:
             os.makedirs(group_dir, exist_ok=True)
         return group_dir
 
+    @_deck_names_locked
     def create_deck_group(self, group: str) -> str:
         """Creates a deck group folder (including nested paths) and returns the normalized group path."""
         clean_group = self.normalize_deck_group(group)
@@ -635,16 +718,17 @@ class PersistenceManager:
                          after={"folder": clean_group}, summary=f"Created deck folder {clean_group}")
         return clean_group
 
+    @_deck_names_locked
     def rename_deck_group(self, old_group: str, new_group: str) -> str:
         """Atomically rename or relocate a deck group folder."""
         clean_old = self.normalize_deck_group(old_group)
-        clean_new = self.normalize_deck_group(new_group)
+        clean_new = self.new_place_of_group(clean_old, new_group)
 
         if clean_old == 'main' or clean_new == 'main':
             raise ValueError("Cannot rename the root 'main' deck group")
         if clean_old == clean_new:
             raise ValueError("Source and destination deck groups must be different")
-        if clean_new.lower().startswith(clean_old.lower() + '/'):
+        if clean_new.startswith(clean_old + '/'):
             raise ValueError("Cannot move a folder into its own descendant")
 
         raw_old_dir = os.path.join(self.decks_dir, *clean_old.split('/'))
@@ -675,16 +759,11 @@ class PersistenceManager:
 
         new_dir = self._resolve_safe_deck_path(*clean_new.split('/'))
         new_parent = os.path.dirname(new_dir)
-        new_leaf = os.path.basename(new_dir)
-
-        case_only_rename = clean_old.lower() == clean_new.lower()
-        if not case_only_rename:
-            if os.path.exists(new_dir):
-                raise FileExistsError(f"Deck group '{clean_new}' already exists")
-            if os.path.isdir(new_parent):
-                existing_lower = {name.lower() for name in os.listdir(new_parent)}
-                if new_leaf.lower() in existing_lower:
-                    raise FileExistsError(f"Deck group '{clean_new}' already exists")
+        others = [name for name in _names_like(new_parent, os.path.basename(new_dir))
+                  if os.path.join(new_parent, name) != old_dir]
+        if others:
+            raise FileExistsError(f"Deck group '{clean_new}' already exists")
+        case_only_rename = new_parent == os.path.dirname(old_dir) and _same_name(clean_old) == _same_name(clean_new)
 
         os.makedirs(new_parent, exist_ok=True)
         old_files = deck_files_under(old_dir)
@@ -709,6 +788,7 @@ class PersistenceManager:
         else:
             os.rename(old_dir, new_dir)
 
+    @_deck_names_locked
     def delete_deck_group(self, group: str, mode: str = "move_to_main",
                           details: Optional[Mapping[str, Mapping[str, Any]]] = None,
                           restore_ids: Optional[List[str]] = None) -> List[Tuple[str, str, str]]:
@@ -758,7 +838,7 @@ class PersistenceManager:
         Only decks the app lists are touched. A folder with anything else in it stays.
         """
         moved: List[Tuple[str, str, str]] = []
-        taken = {f.lower() for f in os.listdir(self.decks_dir) if f.lower().endswith('.ydk')}
+        new_names = {(old_dir, name): new_name for old_dir, name, new_name in self.names_in_main(group_dir)}
         with audit.batch():
             for old_dir, name, path in self._decks_below(group_dir):
                 deck_id = f"{old_dir}/{name}"
@@ -767,29 +847,38 @@ class PersistenceManager:
                         restore_ids.append(self._remove_deck_file(old_dir, name, path, details.get(deck_id),
                                                                   f"Deleted deck {deck_id} with its folder"))
                         continue
-                    new_name, suffix = name, 2
-                    while new_name.lower() in taken:
-                        new_name = f"{name[:-4]} ({suffix}).ydk"
-                        suffix += 1
+                    new_name = new_names[old_dir, name]
                     os.replace(path, self._resolve_safe_deck_path(new_name))
                 except OSError as exc:
                     logger.error(f"Deck {deck_id} stays in its folder: {exc}")
                     continue
-                taken.add(new_name.lower())
                 moved.append((old_dir, name, new_name))
                 audit.record("deck", deck_id, "move", before={"deck": deck_id}, after={"deck": f"main/{new_name}"},
                              summary=f"Moved deck {name} from {old_dir} to main (folder deleted)")
 
             self._remove_empty_folders(group_dir)
             left = self.files_in_deck_group(clean_group)
-            stays = os.path.isdir(group_dir)
+            stays = left is not None
             audit.record("deck_folder", clean_group, "update" if stays else "delete",
                          before={"folder": clean_group, "mode": mode},
-                         after={"folder": clean_group, "other_files": len(left)} if stays else None,
+                         after={"folder": clean_group, "other_files": len(left)} if left is not None else None,
                          summary=(f"Took the decks out of folder {clean_group} ({mode}); it stays, it has other files"
                                   if stays else f"Deleted deck folder {clean_group} ({mode})"),
                          metadata={"moved": len(moved), "deleted_decks": len(restore_ids)})
         return moved
+
+    def names_in_main(self, group_dir: str) -> List[Tuple[str, str, str]]:
+        """``(folder, filename, new filename)`` of a folder's decks if they are all moved to the root."""
+        taken = {_same_name(f) for f in os.listdir(self.decks_dir)}
+        found: List[Tuple[str, str, str]] = []
+        for old_dir, name, _path in self._decks_below(group_dir):
+            new_name, suffix = name, 2
+            while _same_name(new_name) in taken:
+                new_name = f"{name[:-4]} ({suffix}).ydk"
+                suffix += 1
+            taken.add(_same_name(new_name))
+            found.append((old_dir, name, new_name))
+        return found
 
     def _decks_below(self, group_dir: str) -> List[Tuple[str, str, str]]:
         """``(folder, filename, path)`` of the decks the app lists in a folder and its subfolders."""
@@ -816,9 +905,13 @@ class PersistenceManager:
             except OSError:  # something is in it: it stays
                 continue
 
-    def files_in_deck_group(self, group: str) -> List[str]:
-        """Everything that is in a folder and its subfolders, as paths inside it."""
-        group_dir = self._get_group_dir(group, create=False)
+    def files_in_deck_group(self, group: str) -> Optional[List[str]]:
+        """Everything that is in the folder of exactly this name and its subfolders, as paths inside it.
+
+        ``None``: there is no such folder (any more); a similar one is not meant."""
+        group_dir = self._resolve_safe_deck_path(*group.split('/'))
+        if not os.path.isdir(group_dir):
+            return None
         found: List[str] = []
         for dirpath, dirnames, filenames in os.walk(group_dir):
             links = [d for d in dirnames if os.path.islink(os.path.join(dirpath, d))]
@@ -883,8 +976,14 @@ class PersistenceManager:
             logger.error(f"Error loading deck {filename}: {e}")
             raise
 
+    @staticmethod
+    def _check_name_is_free(group: str, filename: str, filepath: str) -> None:
+        if _names_like(os.path.dirname(filepath), filename):
+            raise FileExistsError(f"A deck with the name '{filename[:-4]}' already exists in the folder '{group}'")
+
+    @_deck_names_locked_if_new
     def save_deck(self, deck: Deck, filename: str, group: str = 'main', *, force: bool = False,
-                  expected: Optional[Iterable[str]] = None) -> Deck:
+                  create: bool = False, expected: Optional[Iterable[str]] = None) -> Deck:
         """Atomically saves a deck to a .ydk file in a specific group.
 
         If the file changed since ``deck`` was loaded (or last saved), the other
@@ -892,9 +991,12 @@ class PersistenceManager:
         writing, so they are not lost (#585). ``force=True`` overwrites.
         ``expected``: the revisions the caller may replace; if the file is at another
         one, or gone, :class:`RevisionError` is raised and nothing is written.
+        ``create=True`` is for a new deck: ``FileExistsError`` if one of that name is there.
         Returns ``deck``.
         """
         clean_group, filename, filepath = self._resolve_safe_deck_file(group, filename, create_dir=True)
+        if create:
+            self._check_name_is_free(clean_group, filename, filepath)
         logger.info(f"Saving deck: {filename} to group {clean_group}")
 
         def _write(f):
@@ -938,9 +1040,15 @@ class PersistenceManager:
             )
         return deck
 
-    def save_deck_content(self, content: str, filename: str, group: str = 'main'):
-        """Atomically saves raw .ydk content to a deck file in a specific group."""
+    @_deck_names_locked_if_new
+    def save_deck_content(self, content: str, filename: str, group: str = 'main', *, create: bool = False):
+        """Atomically saves raw .ydk content to a deck file in a specific group.
+
+        ``create=True`` is for a new deck: ``FileExistsError`` if one of that name is there.
+        """
         clean_group, filename, filepath = self._resolve_safe_deck_file(group, filename, create_dir=True)
+        if create:
+            self._check_name_is_free(clean_group, filename, filepath)
         logger.info(f"Saving imported deck content: {filename} to group {clean_group}")
 
         with lock_for(filepath):
@@ -955,6 +1063,7 @@ class PersistenceManager:
                 audit_snapshots.deck_entity_id(clean_group, filename), before, after, action="import"
             )
 
+    @_deck_names_locked
     def delete_deck(self, filename: str, group: str = 'main',
                     details: Optional[Mapping[str, Any]] = None) -> Optional[str]:
         """Delete a deck and return the id :meth:`restore_deck` brings it back with (``None``: no such deck).
@@ -1022,10 +1131,12 @@ class PersistenceManager:
                          summary=f"Brought back deck {deck_id}")
         return group, filename, kept["details"]
 
+    @_deck_names_locked
     def rename_deck(self, old_filename: str, new_filename: str, group: str = 'main') -> str:
         """Atomically rename a deck inside a group with case-insensitive collision checks."""
         clean_group, clean_old, old_path = self._resolve_safe_deck_file(group, old_filename, create_dir=False)
-        _, clean_new, new_path = self._resolve_safe_deck_file(clean_group, new_filename, create_dir=False)
+        clean_new = self._sanitize_deck_filename(new_filename)
+        new_path = self._deck_file_path(clean_group, clean_new)
         group_dir = os.path.dirname(old_path)
 
         if not os.path.exists(old_path):
@@ -1038,13 +1149,10 @@ class PersistenceManager:
     def _rename_deck_locked(self, clean_group, clean_old, clean_new, old_path, new_path, group_dir) -> str:
         if not os.path.exists(old_path):
             raise FileNotFoundError(f"Deck file {clean_old} not found in group {clean_group}")
-        case_only = clean_old.lower() == clean_new.lower()
-        if not case_only:
-            existing_lower = {f.lower() for f in os.listdir(group_dir)}
-            if clean_new.lower() in existing_lower:
-                raise FileExistsError(f"Deck file {clean_new} already exists in group {clean_group}")
+        if any(name != clean_old for name in _names_like(group_dir, clean_new)):
+            raise FileExistsError(f"Deck file {clean_new} already exists in group {clean_group}")
 
-        if case_only:
+        if _same_name(clean_old) == _same_name(clean_new):
             fd, tmp_path = tempfile.mkstemp(prefix=".openyugi-rename-", suffix=".tmp", dir=group_dir)
             os.close(fd)
             os.remove(tmp_path)
@@ -1063,6 +1171,7 @@ class PersistenceManager:
                      summary=f"Renamed deck {clean_old} to {clean_new} in {clean_group}")
         return clean_new
 
+    @_deck_names_locked
     def duplicate_deck(
         self,
         filename: str,
@@ -1081,22 +1190,21 @@ class PersistenceManager:
             content = f.read()
 
         dest_dir = self._get_group_dir(clean_target_group, create=True)
-        existing_lower = {f.lower() for f in os.listdir(dest_dir)}
 
         if new_filename is None:
             stem = clean_src[:-4] if clean_src.lower().endswith('.ydk') else clean_src
             candidate = f"{stem} (Copy).ydk"
             counter = 2
-            while candidate.lower() in existing_lower:
+            while _names_like(dest_dir, candidate):
                 candidate = f"{stem} (Copy {counter}).ydk"
                 counter += 1
             clean_dest = candidate
         else:
             clean_dest = self._sanitize_deck_filename(new_filename)
-            if clean_dest.lower() in existing_lower:
+            if _names_like(dest_dir, clean_dest):
                 raise FileExistsError(f"Deck file {clean_dest} already exists in group {clean_target_group}")
 
-        _, _, dest_path = self._resolve_safe_deck_file(clean_target_group, clean_dest, create_dir=True)
+        dest_path = self._deck_file_path(clean_target_group, clean_dest, create_dir=True)
         with locks_for([src_path, dest_path]):
             with open(src_path, 'r', encoding='utf-8') as f:
                 content = f.read()  # re-read under the lock: a save may have landed meanwhile
@@ -1110,6 +1218,7 @@ class PersistenceManager:
         audit.record("deck", dest_id, "create", before=None, after=audit_snapshots.read_ydk_sections(dest_path),
                      summary=f"Duplicated deck {source_id} as {dest_id}", metadata={"duplicated_from": source_id})
 
+    @_deck_names_locked
     def move_deck(self, filename: str, source_group: str, destination_group: str):
         """Atomically move a deck between groups (including nested folders) without overwriting another deck."""
         clean_source, filename, source_path = self._resolve_safe_deck_file(
@@ -1123,12 +1232,8 @@ class PersistenceManager:
         if not os.path.exists(source_path):
             raise FileNotFoundError(f"Deck file {filename} not found in group {clean_source}")
 
-        _, _, destination_path = self._resolve_safe_deck_file(
-            clean_dest, filename, create_dir=True
-        )
-        destination_dir = os.path.dirname(destination_path)
-        destination_filenames = os.listdir(destination_dir)
-        if filename.lower() in {existing_filename.lower() for existing_filename in destination_filenames}:
+        destination_path = self._deck_file_path(clean_dest, filename, create_dir=True)
+        if _names_like(os.path.dirname(destination_path), filename):
             raise FileExistsError(f"Deck file {filename} already exists in group {clean_dest}")
 
         logger.info(

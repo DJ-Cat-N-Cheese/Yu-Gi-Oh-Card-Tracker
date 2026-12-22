@@ -21441,11 +21441,6 @@
             "type": "array",
             "title": "Moved"
           },
-          "folder_stays": {
-            "type": "boolean",
-            "title": "Folder Stays",
-            "description": "Something else than decks is in it, or a deck could not be moved. Nothing of that was deleted"
-          },
           "left": {
             "items": {
               "type": "string"
@@ -21453,6 +21448,11 @@
             "type": "array",
             "title": "Left",
             "description": "What is still in the folder, as paths inside it"
+          },
+          "folder_stays": {
+            "type": "boolean",
+            "title": "Folder Stays",
+            "description": "Something else than decks is in it, or a deck could not be moved. Nothing of that was deleted"
           },
           "undo": {
             "items": {
@@ -21468,8 +21468,8 @@
           "deleted",
           "mode",
           "moved",
-          "folder_stays",
           "left",
+          "folder_stays",
           "undo"
         ],
         "title": "DeckFolderDeleted"

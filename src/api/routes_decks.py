@@ -10,7 +10,6 @@ the per-file locks and record the history.
 
 from __future__ import annotations
 
-import os
 from dataclasses import asdict
 from typing import Any, Dict, List, Literal, Mapping, Optional, Tuple, Union
 from urllib.parse import quote
@@ -57,7 +56,7 @@ from src.core.persistence import RevisionError
 from src.services import deck_export, deck_rules, deck_summary
 from src.services.deck_analytics import UNASSIGNED_STORAGE_SENTINEL, compute_filtered_owned_map
 from src.services.deck_import_service import fetch_ygoprodeck_deck, validate_ygoprodeck_url
-from src.services.deck_library import FolderNode
+from src.services.deck_library import DeckDetailsUnreadable, FolderNode
 from src.services.pricing_service import pricing_service
 from src.services.storage import build_deck_pull_list
 
@@ -66,21 +65,21 @@ router = make_router("decks")
 FOLDER_QUERY = Query("main", description="Folder path; `main` is the root, nested as `Tournament/2026`")
 
 
-def _ydk_name(name: str) -> str:
-    raw = str(name or "").strip()
-    return raw if raw.lower().endswith(".ydk") else f"{raw}.ydk"
-
-
 def _deck_path(filename: str, folder: str) -> Tuple[str, str]:
-    """Validated ``(folder, filename.ydk)``; 400 on traversal or invalid names."""
-    pm = common.persistence_manager()
+    """``(folder, filename.ydk)`` as they are on the disk; 400 on traversal or invalid names."""
     try:
-        clean_folder = pm.normalize_deck_group(folder)
-        clean_name = pm._sanitize_deck_filename(_ydk_name(filename))
-        pm._resolve_safe_deck_file(clean_folder, clean_name, create_dir=False)
+        clean_folder, clean_name, _ = common.persistence_manager().resolve_deck(filename, folder)
     except ValueError as exc:
         raise bad_request(str(exc)) from exc
     return clean_folder, clean_name
+
+
+def _new_name(name: str) -> str:
+    """The file name for a new deck name, as it was typed."""
+    try:
+        return common.persistence_manager().new_deck_filename(name)
+    except ValueError as exc:
+        raise bad_request(str(exc)) from exc
 
 
 def _folder(path: str) -> str:
@@ -91,14 +90,12 @@ def _folder(path: str) -> str:
 
 
 def _deck_exists(folder: str, filename: str) -> bool:
-    pm = common.persistence_manager()
-    _, _, filepath = pm._resolve_safe_deck_file(folder, filename, create_dir=False)
-    if not os.path.isdir(os.path.dirname(filepath)):
-        return False
-    return any(f.lower() == filename.lower() for f in os.listdir(os.path.dirname(filepath)))
+    return common.persistence_manager().resolve_deck(filename, folder)[2]
 
 
 def _map_errors(exc: Exception) -> HTTPException:
+    if isinstance(exc, DeckDetailsUnreadable):
+        return HTTPException(status_code=status.HTTP_503_SERVICE_UNAVAILABLE, detail=str(exc))
     if isinstance(exc, FileNotFoundError):
         return not_found(str(exc) or "Not found")
     if isinstance(exc, FileExistsError):
@@ -152,7 +149,7 @@ async def _detail(folder: str, filename: str, deck: Deck, response: Optional[Res
 
 async def _entry(folder: str, filename: str) -> Any:
     entries = await _io_bound(common.deck_library().list_deck_entries, folder=folder, include_subfolders=False)
-    return next((entry for entry in entries if entry.filename.lower() == filename.lower()), None)
+    return next((entry for entry in entries if entry.filename == filename), None)
 
 
 async def _load(folder: str, filename: str) -> Deck:
@@ -307,10 +304,8 @@ async def deck_folder_tree() -> List[FolderNodeModel]:
 @router.post("/decks", response_model=DeckPage, status_code=status.HTTP_201_CREATED)
 async def create_deck(request: DeckCreateRequest) -> DeckPage:
     folder, filename = _deck_path(request.name, request.folder)
-    if await _io_bound(_deck_exists, folder, filename):
-        raise conflict("A deck with that name already exists in this folder")
     deck = Deck(name=filename[:-4], main=request.main, extra=request.extra, side=request.side)
-    await _call(common.persistence_manager().save_deck, deck, filename, folder)
+    await _call(common.persistence_manager().save_deck, deck, filename, folder, create=True)
     return await _detail(folder, filename, deck)
 
 
@@ -350,7 +345,7 @@ async def _deck_to_import(request: DeckImportOptions) -> Tuple[Deck, str]:
 def _free_filename(folder: str, filename: str) -> str:
     """``filename``, or with a number if the folder has it already."""
     stem, number = filename[:-4], 2
-    while _deck_exists(folder, filename):
+    while common.persistence_manager().deck_name_is_taken(folder, filename):
         filename, number = f"{stem} ({number}).ydk", number + 1
     return filename
 
@@ -374,12 +369,18 @@ async def import_deck(
             name=filename[:-4], folder=folder, exists=exists, main=deck.main, extra=deck.extra, side=deck.side,
             free_name=(await _io_bound(_free_filename, folder, filename))[:-4], total=len(ids),
             known=len(ids) - len(unknown), unknown_card_ids=sorted(set(unknown)))
-    if exists and not request.overwrite:
-        if not request.keep_both:
-            raise conflict("A deck with that name already exists in this folder (set overwrite to replace it)")
-        filename = await _io_bound(_free_filename, folder, filename)
-    deck.name = filename[:-4]
-    await _call(common.persistence_manager().save_deck_content, deck_export.deck_to_ydk(deck), filename, folder)
+    while True:
+        deck.name = filename[:-4]
+        try:
+            await _io_bound(common.persistence_manager().save_deck_content, deck_export.deck_to_ydk(deck), filename,
+                            folder, create=not request.overwrite)
+            break
+        except FileExistsError as exc:
+            if not request.keep_both:
+                raise conflict(str(exc)) from exc
+            filename = await _io_bound(_free_filename, folder, filename)  # again, if somebody was faster
+        except (FileNotFoundError, ValueError) as exc:
+            raise _map_errors(exc) from exc
     return await _detail(folder, filename, await _load(folder, filename))
 
 
@@ -511,7 +512,7 @@ async def update_deck_metadata(filename: str, request: DeckDetailsRequest, folde
 @router.post("/decks/{filename}/rename", response_model=DeckPage)
 async def rename_deck(filename: str, request: DeckRenameRequest, folder: str = FOLDER_QUERY) -> DeckPage:
     folder, filename = _deck_path(filename, folder)
-    _, new_filename = _deck_path(request.new_name, folder)
+    new_filename = _new_name(request.new_name)
     renamed = await _call(common.deck_library().rename_deck, filename, new_filename, folder)
     return await _detail(folder, renamed, await _load(folder, renamed))
 
@@ -528,7 +529,7 @@ async def move_deck(filename: str, request: DeckMoveRequest, folder: str = FOLDE
 async def duplicate_deck(filename: str, request: DeckDuplicateRequest, folder: str = FOLDER_QUERY) -> DeckPage:
     folder, filename = _deck_path(filename, folder)
     target = _folder(request.target_folder) if request.target_folder is not None else folder
-    new_filename = _deck_path(request.new_name, target)[1] if request.new_name else None
+    new_filename = _new_name(request.new_name) if request.new_name else None
     created = await _call(common.deck_library().duplicate_deck, filename, new_filename, folder, target)
     return await _detail(target, created, await _load(target, created))
 
@@ -631,9 +632,8 @@ async def update_deck_folder_style(request: FolderStyleRequest) -> FolderNodeMod
 async def rename_deck_folder(request: FolderRenameRequest) -> FolderNodeModel:
     """Rename or move a folder with its decks and subfolders (``new_path`` may change the parent)."""
     old = _folder(request.path)
-    new = _folder(request.new_path)
     library = common.deck_library()
-    renamed = await _call(library.rename_folder, old, new)
+    renamed = await _call(library.rename_folder, old, request.new_path)
     return _find_node(await _io_bound(library.get_folder_tree), renamed)
 
 
@@ -649,8 +649,9 @@ async def delete_deck_folder(
     moved = await _call(common.deck_library().delete_folder, clean, mode, undo)
     left = await _io_bound(common.deck_library().files_left, clean)
     return DeckFolderDeleted(
-        deleted=clean, mode=mode, folder_stays=left is not None, left=left or [], undo=undo,
+        deleted=clean, mode=mode, folder_stays=left is not None, undo=undo,
         moved=[{"from": f"{old_folder}/{old_name}", "to": f"main/{new_name}"} for old_folder, old_name, new_name in moved],
+        left=left or [],
     )
 
 
