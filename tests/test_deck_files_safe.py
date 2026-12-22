@@ -112,6 +112,24 @@ def test_case_of_a_deck_and_a_folder_can_be_changed(client, env):  # noqa: F811
     assert notes_after_restart(env) == {"Tour/Blue.ydk": "mine"}
 
 
+def test_names_that_differ_only_in_case_stay_apart_where_the_disk_keeps_both(client, env):  # noqa: F811
+    root = env.tmp / "decks"
+    (root / "Tour").mkdir()
+    try:
+        (root / "tour").mkdir()
+    except FileExistsError:
+        pytest.skip("this disk does not keep both")
+    for folder in ("Tour", "tour"):
+        for name in ("Blue", "blue"):
+            (root / folder / f"{name}.ydk").write_text("#main\n1\n")
+    assert client.delete(f"{API}/decks/blue", params={"folder": "tour"}).status_code == 200
+    assert client.get(f"{API}/decks/BLUE", params={"folder": "Tour"}).status_code == 404  # either could be meant
+    assert client.post(f"{API}/decks/blue/rename", params={"folder": "Tour"}, json={"new_name": "Blue"}).status_code == 409
+    assert client.post(f"{API}/decks", json={"name": "BLUE", "folder": "Tour", "main": [2]}).status_code == 409
+    assert client.request("DELETE", f"{API}/deck-folders", params={"path": "tour"}).json()["deleted"] == "tour"
+    assert decks_on_disk(env) == ["Blue.ydk", "Tour/Blue.ydk", "Tour/blue.ydk"]
+
+
 def test_accents_stored_either_way_are_the_same_name(client, env):  # noqa: F811
     composed = "Pok\u00e9mon"
     split = unicodedata.normalize("NFD", composed)
