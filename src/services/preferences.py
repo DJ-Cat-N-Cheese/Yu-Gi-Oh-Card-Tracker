@@ -6,7 +6,7 @@ import json
 import re
 import logging
 import os
-from typing import Any, Dict, List, NamedTuple, Optional
+from typing import Any, Dict, List, Mapping, NamedTuple, Optional, Sequence
 
 from src.core import live
 from src.core import persistence as persistence_module
@@ -16,6 +16,7 @@ from src.core.persistence import collection_order, collections_in, persistence
 logger = logging.getLogger(__name__)
 MOST_CHOICES = 200
 MOST_FORMER = 20
+STORAGE_CHOICES = ("decks", "new_copies")  # each may name a storage of the open collection
 OLDER = "older_pages"  # marks that the choices of the pages before the web app were taken over
 
 
@@ -128,7 +129,15 @@ def collection_back(was: str, filename: str, _change: Any = None) -> None:
             update_preferences({"collection": filename})
 
 
-def storages_renamed(file: str, renamed: Dict[str, Optional[str]]) -> None:
+def in_storage(file: str, name: str) -> List[str]:
+    """The last choices that name this storage; for ``only`` of :func:`storages_renamed`."""
+    stored = load_preferences()
+    if open_collection(stored, _files()) != file:
+        return []
+    return [part for part in STORAGE_CHOICES if isinstance(stored.get(part), dict) and stored[part].get("storage") == name]
+
+
+def storages_renamed(file: str, renamed: Mapping[Optional[str], Optional[str]], only: Optional[Sequence[str]] = None) -> None:
     """The last choices keep a storage under its new name. Decks do not go on counting only a deleted one, which would be
     none; the page for new copies says itself that the one chosen for them is gone."""
     with lock_for(preferences_path()):
@@ -136,13 +145,13 @@ def storages_renamed(file: str, renamed: Dict[str, Optional[str]]) -> None:
         if open_collection(stored, _files()) != file:
             return
         now = dict(stored)
-        for part in ("decks", "new_copies"):
+        for part in STORAGE_CHOICES if only is None else only:
             chosen = stored.get(part)
             name = chosen.get("storage") if isinstance(chosen, dict) else None
             if name in renamed and (renamed[name] or part == "decks"):
                 now[part] = {**chosen, "storage": renamed[name]}
         recent = stored.get("recent_storages")
-        if isinstance(recent, list):
+        if isinstance(recent, list) and only is None:
             now["recent_storages"] = list(dict.fromkeys(name for one in recent if (name := renamed.get(one, one))))
         if now != stored:
             _store(now)

@@ -293,6 +293,27 @@ def test_waiting_cards_go_where_those_of_a_deleted_storage_went(boxes):
     assert now["scans"] == "Other" and now["cards"] == ["Other"] * 3
 
 
+@pytest.mark.parametrize("remap, away", [
+    ("remap_to=Other&", {"decks": "Other", "new": "Other", "recent": ["Other"], "scans": "Other", "cards": ["Other"] * 3}),
+    ("", {**OLD, "decks": None, "recent": ["Other"]}),
+])
+def test_undo_of_a_deletion_brings_back_what_went_to_that_storage(boxes, remap, away):
+    done = boxes("DELETE", f"/collections/beta.json/storage/Old?{remap}response=summary")
+    assert places(boxes) == away
+    boxes("POST", "/undo", {"operation_id": done["undo_id"]})
+    assert places(boxes) == {**OLD, "recent": ["Other"]}
+
+
+def test_undo_of_a_deletion_leaves_what_was_chosen_since(boxes):
+    done = boxes("DELETE", "/collections/beta.json/storage/Old?remap_to=Other&response=summary")
+    boxes("POST", "/collections/beta.json/storage", {"name": "Third", "type": "Box"}, 201)
+    boxes("PATCH", "/preferences", {"decks": {"storage": "Third"}})
+    scanning.scan_session.edit(["ready"], {"storage": "Third"})
+    boxes("POST", "/undo", {"operation_id": done["undo_id"]})
+    now = places(boxes)
+    assert (now["decks"], now["new"], now["scans"], now["cards"]) == ("Third", "Old", "Old", ["Third", "Old", "Other"])
+
+
 def test_undo_of_an_edit_brings_a_card_back_into_the_renamed_storage(boxes):
     scan = scanning.scan_session
     scan.edit(["ready"], {"storage": "Other"})
