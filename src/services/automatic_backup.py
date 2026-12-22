@@ -85,7 +85,8 @@ def _require_space(needed: int) -> None:
 
 
 def _size() -> int:
-    return sum(os.path.getsize(path) for _rel, path in backup_service.iter_data_files(persistence_module.DATA_DIR, include_images=False))
+    return sum(os.path.getsize(path) for rel, path in backup_service.iter_data_files(persistence_module.DATA_DIR, include_images=False)
+               if not backup_service.is_rebuilt(rel, persistence_module.DATA_DIR))
 
 
 def _remove(name: str) -> None:

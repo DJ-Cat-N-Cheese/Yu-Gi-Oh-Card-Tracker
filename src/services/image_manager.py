@@ -2,6 +2,7 @@ import os
 import aiohttp
 import asyncio
 from src.services.async_utils import io_bound
+from src.services.sources import app_user_agent
 import logging
 from typing import Dict, List, Optional, Callable
 from PIL import Image
@@ -65,7 +66,7 @@ class ImageManager:
         # Download
         from src.services.remote_picture import public_connector
         try:
-            async with aiohttp.ClientSession(connector=public_connector()) as session:
+            async with aiohttp.ClientSession(connector=public_connector(), headers={"User-Agent": app_user_agent()}) as session:
                 # Reuse the internal downloader logic but with string ID
                 async with session.get(url) as response:
                     if response.status == 200:
@@ -170,7 +171,7 @@ class ImageManager:
         url = f"https://flagcdn.com/h24/{country_code.lower()}.png"
 
         try:
-            async with aiohttp.ClientSession() as session:
+            async with aiohttp.ClientSession(headers={"User-Agent": app_user_agent()}) as session:
                 async with session.get(url) as response:
                     if response.status == 200:
                         data = await response.read()

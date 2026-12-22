@@ -4,12 +4,14 @@ import { cardPicture } from "../../data/addresses";
 import { copyWords } from "../../data/copies";
 import { entryOf, type Library, printingPrice, traitsOf } from "../../data/library";
 import { useQuantity } from "../../data/quantity";
-import { CopyMarks, StoragePlace } from "../../ui/CopyMarks";
+import { IconButton } from "../../ui/Button";
+import { CopyMarks, type OwnScans, StoragePlace } from "../../ui/CopyMarks";
 import { NotSavedNote } from "../../ui/NotSavedNote";
 import { Price } from "../../ui/Price";
 import { RarityStamp } from "../../ui/Rarity";
 import { Row, Thumb } from "../../ui/Row";
 import { Stepper, UndoPlace } from "../../ui/Stepper";
+import { NOT_LISTED } from "./queries";
 
 interface CopyRowProps {
   library: Library;
@@ -19,11 +21,13 @@ interface CopyRowProps {
   gone: boolean;
   /** While true, the row has to stay; see `useRowsInUse`. */
   onUse: (inUse: boolean) => void;
+  scans: OwnScans | undefined;
   onOpen: () => void;
+  onEdit: () => void;
 }
 
 /** Equal copies: what they are, where they are and how many. The number is saved a moment after the last press. */
-export function CopyRow({ library, stack, file, gone, onUse, onOpen }: CopyRowProps) {
+export function CopyRow({ library, stack, file, gone, onUse, scans, onOpen, onEdit }: CopyRowProps) {
   const { printings, rarities, stacks, cards } = library;
   const printing = stacks.printing[stack]!;
   const code = stacks.code[stack]!;
@@ -41,7 +45,7 @@ export function CopyRow({ library, stack, file, gone, onUse, onOpen }: CopyRowPr
     <>
       <Row
         title={<>{code} <RarityStamp rarity={rarities[printings.rarity[printing]!]!} /></>}
-        detail={<span className="card-copy-lines"><CopyMarks traits={traits} /><StoragePlace traits={traits} /></span>}
+        detail={<span className="card-copy-lines"><CopyMarks traits={traits} scans={scans} /><StoragePlace traits={traits} link />{printing >= printings.listed && <span>{NOT_LISTED}</span>}</span>}
         tip={words}
         before={<Thumb picture={image === undefined ? undefined : cardPicture(image)} />}
         onOpen={onOpen}
@@ -49,6 +53,7 @@ export function CopyRow({ library, stack, file, gone, onUse, onOpen }: CopyRowPr
           <span className="card-copy-end">
             <UndoPlace undo={undo} onHold={hold}><Price price={printingPrice(library, printing)} /></UndoPlace>
             <Stepper label={`Copies of ${words}`} value={gone && !locked ? 0 : quantity} disabled={locked || gone} refused={refused} onChange={set} />
+            <IconButton icon="edit" label={`Edit ${words}`} look="quiet" onClick={onEdit} disabled={locked || gone} />
           </span>
         }
       />

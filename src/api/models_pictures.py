@@ -41,6 +41,7 @@ class ScanCount(ExactPrinting):
     card_id: int
     scans: int
     poor: int = Field(..., description="How many of them are hard to read")
+    scan_id: str = Field(..., description="The one to show: the newest that is easy to read, else the newest")
 
 
 class PictureOverview(BaseModel):

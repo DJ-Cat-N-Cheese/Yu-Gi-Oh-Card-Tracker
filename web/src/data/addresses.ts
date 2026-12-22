@@ -19,6 +19,9 @@ export function printingParams({ code, rarity, image }: PrintingName): URLSearch
 }
 /** The same as one text, for a choice, a key or anything else that is kept. Never keep a printing's position; see `Library`. */
 export const printingId = (printing: PrintingName): string => `${printingParams(printing)}`;
+/** A storage, opened where these copies are. */
+export const storageAddress = (name: string, position?: string | null): string =>
+  `/storage/${encodeURIComponent(name)}${position ? `?${new URLSearchParams({ at: position })}` : ""}`;
 export const setAddress = (id: string): string => `/sets/${encodeURIComponent(id)}`;
 
 /** A card's picture; `large` is for one card on a page, not for lists. */
@@ -27,4 +30,7 @@ export const cardPicture = (image: number, size: "normal" | "large" = "normal"):
 /** The same picture of a card or a scan in the size for looking at, from its small address. */
 export const largePicture = (address: string): string =>
   address.startsWith("/media/cards/") ? `${address.split("?")[0]}?size=large` : address.replace("size=small", "size=full");
+/** The photo of a storage; `file` changes with it, so the browser never shows an old one. */
+export const storagePhoto = (collection: string, storage: string, file: string): string =>
+  `/api/v1/collections/${encodeURIComponent(collection)}/storage/${encodeURIComponent(storage)}/image?v=${encodeURIComponent(file)}`;
 export const setPicture = (code: string): string => `/media/sets/${encodeURIComponent(code)}`;

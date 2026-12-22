@@ -25,13 +25,14 @@ test("shows the deck and passes the checks", async ({ page }) => {
 
 test("cards are added, counted, moved and saved; Undo takes a step back", async ({ page }) => {
   const folder = await openDeck(page, "Lantern", [1002, 1003, 1004]);
-  if (isPhone(page)) await page.getByRole("button", { name: "Add cards" }).click();
+  const inWindow = page.viewportSize()!.width < 1100;
+  if (inWindow) await page.getByRole("button", { name: "Add cards" }).click();
   await page.getByRole("searchbox", { name: "Find a card" }).or(page.getByLabel("Find a card")).first().fill("Knight 13");
   await page.getByRole("button", { name: "Look in all cards" }).click();
   await page.getByRole("button", { name: /^Add .*Knight 13$/ }).click();
   await shot(page, "editor-add");
   await page.getByLabel("Find a card").press("Enter");
-  if (isPhone(page)) await page.getByRole("dialog").getByRole("button", { name: "Done" }).click();
+  if (inWindow) await page.getByRole("dialog").getByRole("button", { name: "Done" }).click();
   await expect(card(page, 13)).toHaveAccessibleName(/2 copies/);
   await saved(page);
   expect((await savedDeck(page, folder, "Lantern")).main).toEqual([1002, 1003, 1004, 1013, 1013]);

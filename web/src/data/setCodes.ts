@@ -2,13 +2,16 @@ import type { Reading } from "./reading";
 
 export type Regions = Readonly<Record<string, string>>;
 
+/** Before a letter, S and I belong to the number: IOC-SE1 (Special Edition) is not Spanish. As on the server. */
+const isNumber = (region: string, rest: string) => /^[SI]$/.test(region) && /^.[A-Za-z]/.test(rest);
+
 /** Prefix, region letters and number of a set code: `LOB-DE001` is `["LOB", "DE", "001"]`. */
 export function splitSetCode(code: string, regions: Regions): [prefix: string, region: string, number: string] {
   const dash = code.indexOf("-");
   if (dash < 0) return [code, "", ""];
   const prefix = code.slice(0, dash);
   const rest = code.slice(dash + 1);
-  const region = [rest.slice(0, 2), rest.slice(0, 1)].find((letters) => letters !== "" && Object.hasOwn(regions, letters)) ?? "";
+  const region = [rest.slice(0, 2), rest.slice(0, 1)].find((letters) => letters !== "" && Object.hasOwn(regions, letters) && !isNumber(letters, rest)) ?? "";
   return rest.length > region.length ? [prefix, region, rest.slice(region.length)] : [prefix, "", rest];
 }
 

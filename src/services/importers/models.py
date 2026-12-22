@@ -5,7 +5,8 @@ import re
 from typing import Any, Dict, Iterable, List, Optional
 from pydantic import BaseModel, Field
 
-from src.core.constants import CARD_CONDITIONS, RARITY_ABBREVIATIONS
+from src.core import rarities
+from src.core.constants import CARD_CONDITIONS
 from src.core.models import StorageDefinition
 
 
@@ -109,31 +110,6 @@ _LANGUAGE_ALIASES: Dict[str, str] = {
     "sc": "SC",
 }
 
-_RARITY_ALIAS_MAP: Dict[str, str] = {abbr.lower(): full for full, abbr in RARITY_ABBREVIATIONS.items()}
-_RARITY_ALIAS_MAP.update({full.lower(): full for full in RARITY_ABBREVIATIONS.keys()})
-_RARITY_ALIAS_MAP.update({
-    "sur": "Super Rare",
-    "scr": "Secret Rare",
-    "ser": "Secret Rare",
-    "utr": "Ultimate Rare",
-    "pscr": "Prismatic Secret Rare",
-    "qscr": "Quarter Century Secret Rare",
-    "qcscr": "Quarter Century Secret Rare",
-    "qcr": "Quarter Century Secret Rare",
-    "ur": "Ultra Rare",
-    "sr": "Super Rare",
-    "c": "Common",
-    "r": "Rare",
-    "gr": "Ghost Rare",
-    "str": "Starlight Rare",
-    "cr": "Collector's Rare",
-    "pgr": "Premium Gold Rare",
-    "gscr": "Gold Secret Rare",
-    "gur": "Gold Rare",
-    "spr": "Super Parallel Rare",  # as in the card catalog; a Short Print is SP
-    "sp": "Short Print",
-})
-
 
 def normalize_condition(raw: Optional[str], default: str = "Near Mint") -> str:
     """Normalize condition names/codes from external platforms to canonical OpenYuGi values."""
@@ -173,9 +149,9 @@ def normalize_rarity(raw: Optional[str]) -> str:
         return ""
     # Strip surrounding parentheses like "(UR)"
     unwrapped = cleaned.strip("() ").strip()
-    mapped = _RARITY_ALIAS_MAP.get(unwrapped.lower())
-    if mapped:
-        return mapped
+    known = rarities.find(unwrapped)
+    if known:
+        return known.name
     return unwrapped
 
 
@@ -186,9 +162,17 @@ def matching_rarities(said: str, known: Iterable[str]) -> List[str]:
     "Ultra" of "Ultra Parallel Rare", but they are other cards. Two spellings are allowed on top: a
     name without its final "Rare" ("Ultra"), and "Common / Short Print", which is the Common, or the
     Short Print if no Common is known. If both are known, the file does not say which one it is.
+    "Pharaoh's Rare" alone does not say either whether the Ultra or the Secret Rare with it is meant.
     """
+    def words(text: str) -> str:
+        return " ".join(text.lower().replace("\u2019", "'").split())
+
     def plain(rarity: str) -> str:
-        return " ".join(normalize_rarity(rarity).lower().replace("\u2019", "'").split())
+        return words(normalize_rarity(rarity))
+
+    known = list(known)
+    if words(said).strip("() ") == "pharaoh's rare":
+        return [rarity for rarity in known if words(rarity) == "pharaoh's rare"]
 
     names: Dict[str, List[str]] = {}
     for rarity in known:
@@ -290,6 +274,7 @@ class VariantCandidate(BaseModel):
     rarity: str
     image_id: Optional[int] = None
     score: float = 0.0
+    in_catalog: bool = True  # False: the catalog may lack this rarity (its list of doubts)
 
 
 class ResolvedImportItem(BaseModel):

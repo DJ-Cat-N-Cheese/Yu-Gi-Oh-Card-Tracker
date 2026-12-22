@@ -6,8 +6,6 @@ from typing import Any, Dict, Optional
 
 from nicegui import background_tasks, ui
 
-from src.core.audit import audit
-from src.core.persistence import persistence
 from src.services.async_utils import io_bound
 from src.services.pricing_service import pricing_service
 from src.services.purchase_import import delete_order_with_cards
@@ -57,10 +55,7 @@ def purchases_page(order_id: Optional[str] = None) -> None:
                 dialog.close()
 
                 def work():
-                    op = "Delete purchase order and its cards" if remove_cards else "Delete purchase order, keep cards"
-                    with audit.batch(op):
-                        return delete_order_with_cards(purchases_service, persistence, order.id, remove_cards=remove_cards,
-                                                       history=pricing_service.history)
+                    return delete_order_with_cards(purchases_service, order.id, remove_cards=remove_cards, history=pricing_service.history)
 
                 try:
                     result = await io_bound(work)
@@ -70,6 +65,8 @@ def purchases_page(order_id: Optional[str] = None) -> None:
                 removed = sum(result["cards_removed"].values())
                 ui.notify(f"Order deleted; {removed} card(s) removed." if remove_cards else "Order deleted; cards kept.",
                           type="positive")
+                for warning in result["warnings"]:
+                    ui.notify(warning, type="warning", timeout=0, close_button="OK")
                 render_orders.refresh()
 
             with ui.row().classes("w-full justify-end gap-2 mt-4 flex-wrap"):

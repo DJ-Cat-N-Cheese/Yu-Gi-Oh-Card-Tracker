@@ -15,6 +15,8 @@
 .page-head { display: flex; flex-wrap: wrap; align-items: end; gap: var(--s3) var(--s5); }
 .page-head > div:first-child { flex: 1 1 240px; min-width: 0; display: grid; gap: 6px; }
 
+/* From edge to edge and up to the bar. */
+.page-band { position: relative; margin: -24px calc(-1 * max(var(--page-x), env(safe-area-inset-right))) 0 calc(-1 * var(--page-x)); padding: 0 max(var(--page-x), env(safe-area-inset-right)) 0 var(--page-x); overflow: hidden; }
 .page--old { opacity: .6; transition: opacity 120ms linear 150ms; }
 .page--beside { grid-template-columns: minmax(0, 330px) minmax(0, 1fr); gap: 24px 44px; }
 .page-beside, .page-main { display: grid; grid-template-columns: minmax(0, 1fr); align-content: start; gap: 24px; min-width: 0; }
@@ -99,7 +101,9 @@
   .chooser { flex: 0 1 auto; max-width: 45%; margin: 0 -6px 0 0; }
   .chooser .btn { max-width: 100%; padding: 0 12px; }
   .top-title { display: block; flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: var(--t-bar); font-weight: 700; color: var(--ink); }
+  .top-logo { display: block; width: 150px; }
   .page { padding-top: 10px; gap: 20px; }
+  .page-band { margin-top: -10px; }
   .subtabs { margin-top: 0; }
   .subtabs--deep { display: none; }
   .top-back { display: block; margin-left: -12px; }

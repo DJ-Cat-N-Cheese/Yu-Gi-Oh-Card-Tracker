@@ -1,38 +1,44 @@
 import "./card.css";
 
-import { useQuery, useQueryClient } from "@tanstack/react-query";
-import { type ReactNode, useEffect, useState } from "react";
+import { useQuery } from "@tanstack/react-query";
+import { type ReactNode, useEffect, useRef, useState } from "react";
 import { useParams, useSearchParams } from "react-router";
 
-import { ApiError, messageOf } from "../../api/errors";
-import { cardPicture, printingId } from "../../data/addresses";
-import { refreshAfterVersionChange, textsQuery } from "../../data/catalog";
-import { openPrinting, stacksOfCard, stacksOfPrinting, summarise } from "../../data/copies";
-import { copiesOf, entryOf, groupOf, idOfPrinting, type Library, printingName, printingPrice } from "../../data/library";
+import { messageOf } from "../../api/errors";
+import { cardPicture, printingId, setAddress } from "../../data/addresses";
+import { keyOf } from "../../data/collectionChange";
+import { useCopiesElsewhere } from "../../data/copiesElsewhere";
+import { openPrinting, sharedCode, stacksOfCard, stacksOfPrinting } from "../../data/copies";
 import { useUndoEntry } from "../../data/lastUndo";
+import { entryOf, groupOf, idOfPrinting, type Library, printingName, printingPrice, printingWithId } from "../../data/library";
+import type { CardScan } from "../../data/query/pictures";
 import { useRowsInUse } from "../../data/rowsInUse";
+import { collectionName, useOpenCollection } from "../../data/openCollection";
 import { useOpenLibrary } from "../../data/openLibrary";
 import { Button, ButtonLink } from "../../ui/Button";
-import { counted } from "../../ui/Figures";
 import { Icon } from "../../ui/Icon";
 import { Bone, Loading } from "../../ui/Loading";
 import { loadLater } from "../../ui/loadLater";
-import { MenuButton } from "../../ui/Menu";
+import { MenuButton, type MenuEntry } from "../../ui/Menu";
 import { Note } from "../../ui/Note";
 import { Empty, Page } from "../../ui/Page";
 import { Price } from "../../ui/Price";
 import { RarityStamp } from "../../ui/Rarity";
-import { List, Row, Thumb } from "../../ui/Row";
+import { List } from "../../ui/Row";
 import { Tabs } from "../../ui/Tabs";
 import { useAddressTab } from "../../ui/useAddressTab";
-import { VirtualList } from "../../ui/Virtual";
+import { CardTextTab } from "./CardTextTab";
 import { reloadPage } from "../../ui/reloadPage";
-import { AddCopyDialog } from "./AddCopyDialog";
 import { CopyRow } from "./CopyRow";
 import { priceChartQuery } from "./data";
+import { Gallery } from "./Gallery";
+import { cardPicturesQuery, scansOfStack, stackWithKey } from "./pictures";
+import { PricesToday, WhatYouPaid } from "./PaidAndPrices";
+import { PrintingsTab } from "./PrintingsTab";
 
 /** Drawing the prices needs code that no other part of the page waits for. */
 const chart = loadLater(() => import("../../ui/chart/PriceChart"));
+const later = loadLater(() => import("./windows"));
 
 /** The large picture is on its way before the page is. */
 export function ahead({ cardId }: { cardId?: string | undefined }, search: URLSearchParams): void {
@@ -77,25 +83,51 @@ export function Component() {
 }
 
 const TABS = ["copies", "printings", "text"] as const;
+/** Which window is open. The printing or copy it is about stays the same while it is open, so it is kept by name. */
+type Window = { is: "add"; printing: string | undefined } | { is: "edit"; copy: string } | { is: "deck" | "correct" | "deleted" } | { is: "price" | "artwork"; printing: string };
 
 function CardView({ library, card, file, isOld, problem }: { library: Library; card: number; file: string | undefined; isOld: boolean; problem: ReactNode }) {
   const { cards, printings, rarities } = library;
   const [params, setParams] = useSearchParams();
-  const [adding, setAdding] = useState(false);
-  const undo = useUndoEntry();
   const code = params.get("code");
   const image = params.get("image");
+  // The price and the actions need a printing also if the page was opened for the card as such; its pictures do not.
   const wanted = code ? { code, rarity: params.get("rarity") ?? "", image: image ? Number(image) : null } : undefined;
   const printing = openPrinting(library, card, wanted);
   const id = printing < 0 ? "" : idOfPrinting(library, printing);
-  const isChosen = wanted !== undefined && params.get("by") !== "card" && id === printingId(wanted);
-  const show = (next: number) =>
+  // A list of cards names a printing for the price only (`by=card`): nobody chose it.
+  const chosen = wanted !== undefined && params.get("by") !== "card" && id === printingId(wanted) ? printing : undefined;
+  const pictures = useQuery(cardPicturesQuery(cards.id[card]!)).data;
+  const undo = useUndoEntry();
+  const [copy, setCopy] = useState<string>();
+  const go = (to: string, byCard = false) =>
     setParams((before) => {
-      const address = new URLSearchParams(idOfPrinting(library, next));
+      const address = new URLSearchParams(to);
       const open = before.get("tab");
       if (open) address.set("tab", open);
+      if (byCard) address.set("by", "card");
       return address;
     }, { replace: true, preventScrollReset: true });
+  const show = (next: number, stack?: number) => {
+    setCopy(stack === undefined || !library.collection ? undefined : keyOf(library.collection, stack));
+    go(idOfPrinting(library, next));
+  };
+  const showAll = () => {
+    setCopy(undefined);
+    go(id, true);
+  };
+  // `?add=1`: from a list of cards that are missing. The window opens with the printing that was chosen there.
+  const [open, setOpen] = useState<Window | undefined>(() => (params.has("add") ? { is: "add", printing: chosen === undefined ? undefined : id } : undefined));
+  const close = () => {
+    setOpen(undefined);
+    if (params.has("add")) {
+      setParams((before) => {
+        const address = new URLSearchParams(before);
+        address.delete("add");
+        return address;
+      }, { replace: true, preventScrollReset: true });
+    }
+  };
 
   const name = cards.name[card]!;
   const stacks = stacksOfCard(library, card).filter((stack) => library.stacks.quantity[stack]! > 0);
@@ -105,29 +137,54 @@ function CardView({ library, card, file, isOld, problem }: { library: Library; c
   }));
   const copyRows = rows.filter(({ row }) => row.file === file);
   const copies = stacks.reduce((sum, stack) => sum + library.stacks.quantity[stack]!, 0);
+  const { files = [], from, openHere } = useOpenCollection();
+  const elsewhere = useCopiesElsewhere(cards.id[card]!, file);
+  // From "All collections": the page is about one that has the card. Only at first, not after the last copy is removed.
+  const settled = useRef(from !== "all" || copies > 0 || params.has("add"));
   const all = groupOf(library.printingsOfCard, card);
   const [tab, setTab] = useAddressTab(TABS, copies > 0 ? "copies" : "printings");
+  useEffect(() => {
+    if (settled.current || !elsewhere) return;
+    settled.current = true;
+    if (!elsewhere[0]) return;
+    openHere(elsewhere[0].file);
+    if (!params.has("tab")) setTab("copies");
+  });
+  const stack = copy === undefined ? undefined : stackWithKey(library, card, copy);
+  const shownStack = stack !== undefined && library.stacks.printing[stack] === chosen ? stack : undefined;
+  const ofPrinting = (entry: MenuEntry): MenuEntry[] => (printing >= 0 ? [entry] : []);
+  const more: MenuEntry[] = [
+    ...ofPrinting({ label: "Enter a price", icon: "tag", onSelect: () => setOpen({ is: "price", printing: id }) }),
+    ...ofPrinting({ label: "Add artwork", icon: "plus", onSelect: () => setOpen({ is: "artwork", printing: id }) }),
+    { label: "Correct card", icon: "edit", onSelect: () => setOpen({ is: "correct" }) },
+    "line",
+    ...ofPrinting({ label: "Open its set", icon: "sets", to: setAddress(library.sets[printings.set[printing]!]?.id ?? "") }),
+    { label: "History of this card", icon: "history", to: `/history?card=${cards.id[card]}` },
+    ...(pictures && pictures.deleted_scans.length > 0 ? [{ label: "Deleted scans", hint: `${pictures.deleted_scans.length}`, icon: "trash" as const, onSelect: () => setOpen({ is: "deleted" }) }] : []),
+    "line",
+    undo,
+  ];
+  const price = printing >= 0 && (
+    <>
+      <Price price={printingPrice(library, printing)} />
+      <span>{sharedCode(library, stacksOfPrinting(library, printing)) ?? printings.code[printing]} <RarityStamp rarity={rarities[printings.rarity[printing]!]!} /></span>
+      {chosen !== undefined && all.length > 1 && <Button small look="quiet" onClick={showAll}>Show all printings</Button>}
+    </>
+  );
   return (
     <Page
       isOld={isOld}
       title={name}
-      beside={<CardPicture key={id} library={library} card={card} printing={printing} />}
+      beside={<Gallery library={library} card={card} file={file} printing={chosen} stack={shownStack} onPrinting={(one) => show(one)} beside={price && <div className="card-gallery-price">{price}</div>} />}
       intro={<Facts library={library} card={card} />}
     >
-      {printing >= 0 && (
-        <p className="card-price">
-          <Price price={printingPrice(library, printing)} />
-          <span>{printings.code[printing]}</span>
-          <RarityStamp rarity={rarities[printings.rarity[printing]!]!} />
-        </p>
-      )}
+      {price && <p className="card-price">{price}</p>}
       {problem}
-      {file && printing >= 0 && (
-        <div className="card-actions">
-          <Button look="main" onClick={() => setAdding(true)}><Icon name="plus" />Add copy</Button>
-          <MenuButton label="More" entries={[undo]} />
-        </div>
-      )}
+      <div className="card-actions">
+        {file && <Button look="main" onClick={() => setOpen({ is: "add", printing: chosen === undefined ? undefined : id })}><Icon name="plus" />Add copy</Button>}
+        <Button onClick={() => setOpen({ is: "deck" })}><Icon name="decks" />Add to deck</Button>
+        <MenuButton label="More" entries={more} />
+      </div>
       <Tabs
         label="About the card"
         value={tab}
@@ -136,60 +193,81 @@ function CardView({ library, card, file, isOld, problem }: { library: Library; c
           {
             value: "copies",
             label: `My copies ${copies.toLocaleString("en-US")}`,
-            content: copyRows.length === 0 || !file ? <p>You have no copy of this card.</p> : (
-              <List label="My copies">
-                {copyRows.map(({ row, gone }) => (
-                  <CopyRow
-                    key={row.key}
-                    library={row.library}
-                    stack={row.stack}
-                    file={file}
-                    gone={gone}
-                    onUse={(inUse) => stay(row, inUse)}
-                    onOpen={() => !gone && show(library.stacks.printing[row.stack]!)}
-                  />
-                ))}
-              </List>
+            content: (
+              <div className="card-copies">
+                {file && files.length > 1 && (
+                  <p className="card-where">
+                    <span>In <b>{collectionName(file)}</b></span>
+                    {elsewhere?.map((other) => <Button key={other.file} small look="quiet" onClick={() => openHere(other.file)}>{other.copies.toLocaleString("en-US")} in {collectionName(other.file)}</Button>)}
+                  </p>
+                )}
+                {copyRows.length === 0 || !file ? <p>You have no copy of this card{file && files.length > 1 && " here"}.</p> : (
+                <List label="My copies">
+                  {copyRows.map(({ row, gone }) => (
+                    <CopyRow
+                      key={row.key}
+                      library={row.library}
+                      stack={row.stack}
+                      file={file}
+                      gone={gone}
+                      onUse={(inUse) => stay(row, inUse)}
+                      scans={pictures && scansOfStack(row.library, file, pictures.scans, row.stack)}
+                      onOpen={() => !gone && show(library.stacks.printing[row.stack]!, row.stack)}
+                      onEdit={() => library.collection && !gone && setOpen({ is: "edit", copy: keyOf(library.collection, row.stack) })}
+                    />
+                  ))}
+                </List>
+                )}
+              </div>
             ),
           },
-          { value: "printings", label: `Printings ${all.length.toLocaleString("en-US")}`, content: <Printings library={library} card={card} all={all} onOpen={show} /> },
-          { value: "text", label: "Card text", content: <CardText library={library} card={card} /> },
+          {
+            value: "printings",
+            label: `Printings ${all.length.toLocaleString("en-US")}`,
+            content: <PrintingsTab library={library} card={card} onOpen={(one) => show(one)} onAdd={file ? (one) => setOpen({ is: "add", printing: idOfPrinting(library, one) }) : undefined} />,
+          },
+          { value: "text", label: "Card text", content: <CardTextTab library={library} card={card} /> },
         ]}
       />
       {printing >= 0 && <Prices key={id} library={library} card={card} printing={printing} />}
-      {file && printing >= 0 && <AddCopyDialog open={adding} onClose={() => setAdding(false)} library={library} file={file} card={card} printing={isChosen ? id : undefined} />}
+      {printing >= 0 && <PricesToday library={library} card={card} printing={printing} />}
+      <WhatYouPaid library={library} card={card} />
+      <Windows library={library} card={card} file={file} printing={printing} deleted={pictures?.deleted_scans ?? []} image={library.printings.image[printing] ?? cards.images[card]![0] ?? cards.id[card]!} open={open} onClose={close} />
     </Page>
   );
 }
 
-/** The picture of the catalog; a scan is never what opens. Below it in words which copies of this printing there are. */
-function CardPicture({ library, card, printing }: { library: Library; card: number; printing: number }) {
-  const images = library.cards.images[card]!;
-  const [shown, setShown] = useState(library.printings.image[printing] ?? images[0]);
-  const [failed, setFailed] = useState<string[]>([]);
-  // The large picture may not be there yet, and then the normal one is.
-  const source = shown === undefined ? undefined : [cardPicture(shown, "large"), cardPicture(shown)].find((address) => !failed.includes(address));
-  const own = printing < 0 ? undefined : summarise(library, stacksOfPrinting(library, printing));
-  const name = library.cards.name[card]!;
+interface WindowsProps {
+  library: Library;
+  card: number;
+  file: string | undefined;
+  printing: number;
+  image: number;
+  deleted: readonly CardScan[];
+  open: Window | undefined;
+  onClose: () => void;
+}
+
+function Windows({ library, card, file, printing, image, deleted, open, onClose }: WindowsProps) {
+  const { module: windows, failed } = later.useLater(open !== undefined);
+  if (!windows) {
+    return failed && open ? (
+      <Note kind="bad" action={<Button small onClick={reloadPage}>Reload the page</Button>}>This window could not be loaded.</Note>
+    ) : null;
+  }
+  const about = { library, card, onClose };
+  // After the catalog changed, the printing can be gone; then it is the one on the page.
+  const of = (open && open.is !== "add" && "printing" in open ? printingWithId(library, card, open.printing) : undefined) ?? printing;
   return (
-    <figure className="card-picture">
-      <span className={source ? "card-art grown" : "card-art card-art--none"}>
-        {source ? <img src={source} alt={name} onError={() => setFailed([...failed, source])} /> : name}
-      </span>
-      <figcaption>
-        <b>Catalog picture</b>
-        {own?.words.map((words) => <span key={words}>{words}</span>)}
-      </figcaption>
-      {images.length > 1 && (
-        <div className="card-artworks" role="group" aria-label="Artworks">
-          {images.map((image, index) => (
-            <button key={image} type="button" aria-pressed={image === shown} aria-label={`Artwork ${index + 1}`} onClick={() => setShown(image)}>
-              <img src={cardPicture(image)} alt="" loading="lazy" />
-            </button>
-          ))}
-        </div>
-      )}
-    </figure>
+    <>
+      {file && <windows.AddCopyDialog {...about} file={file} printing={open?.is === "add" ? open.printing : undefined} open={open?.is === "add"} />}
+      {file && <windows.EditCopyDialog {...about} file={file} copy={open?.is === "edit" ? open.copy : undefined} />}
+      <windows.AddToDeckDialog {...about} image={image} open={open?.is === "deck"} />
+      <windows.DeletedScans library={library} scans={deleted} open={open?.is === "deleted"} onClose={onClose} />
+      <windows.CorrectCardDialog {...about} open={open?.is === "correct"} />
+      {of >= 0 && <windows.EnterPriceDialog {...about} printing={of} open={open?.is === "price"} />}
+      {of >= 0 && <windows.AddArtworkDialog {...about} printing={of} open={open?.is === "artwork"} />}
+    </>
   );
 }
 
@@ -211,44 +289,6 @@ function Facts({ library: { cards }, card }: { library: Library; card: number })
       {facts.map((fact) => <li key={fact}>{fact}</li>)}
     </ul>
   );
-}
-
-function Printings({ library, card, all, onOpen }: { library: Library; card: number; all: Int32Array; onOpen: (printing: number) => void }) {
-  const { printings, sets, rarities, cards } = library;
-  if (all.length === 0) return <p>The catalog lists no printing of this card.</p>;
-  return (
-    <VirtualList
-      id={`printings-${cards.id[card]}`}
-      label="Printings"
-      count={all.length}
-      render={(row) => {
-        const printing = all[row]!;
-        const image = printings.image[printing] ?? cards.images[card]![0];
-        const copies = copiesOf(library, printing);
-        return (
-          <Row
-            key={`${row} ${idOfPrinting(library, printing)}`}
-            title={<>{printings.code[printing]} <RarityStamp rarity={rarities[printings.rarity[printing]!]!} /></>}
-            detail={[sets[printings.set[printing]!]!.name, copies > 0 && counted(copies, "copy")].filter(Boolean).join(" · ")}
-            before={<Thumb picture={image === undefined ? undefined : cardPicture(image)} />}
-            figure={<Price price={printingPrice(library, printing)} />}
-            onOpen={() => onOpen(printing)}
-          />
-        );
-      }}
-    />
-  );
-}
-
-/** Texts stand in the order of the cards, so they have to be of the same catalog as `library`. */
-function CardText({ library, card }: { library: Library; card: number }) {
-  const client = useQueryClient();
-  const { data, error, refetch } = useQuery(textsQuery(library.version));
-  useEffect(() => refreshAfterVersionChange(client, error), [client, error]);
-  const isOld = error instanceof ApiError && error.code === "version_changed"; // the new catalog is on its way
-  if (error && !data && !isOld) return <Note kind="bad" action={<Button small onClick={() => void refetch()}>Try again</Button>}>{messageOf(error)}</Note>;
-  if (!data) return <Loading lines={4} label="Loading the text" />;
-  return <p className="card-text">{data.text[card] || "There is no text for this card."}</p>;
 }
 
 /** Comes after the rest of the page and has its place from the start, so nothing moves. */

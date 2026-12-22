@@ -1,6 +1,6 @@
 import re
 import hashlib
-from typing import Optional
+from typing import Any, Optional
 from functools import lru_cache
 
 # Region Code Mapping
@@ -110,6 +110,10 @@ def _parse_set_code(set_code: str):
             # But the region must be the *prefix* of 'rest'.
             # Also, we should prefer 'EN' over 'E' if rest is 'EN001'.
             # Since _SORTED_REGION_KEYS is sorted by length descending, 'EN' comes first.
+            # Before a letter, S and I are a part of the number: IOC-SE1 (Special Edition) is not Spanish and
+            # TAMA-IN051 is not Italian. Other letters stay a region: LDK2-GJ15 is the German LDK2-ENJ15.
+            if r in ("S", "I") and rest[1:2].isalpha():
+                continue
             best_region = r
             break
 
@@ -283,10 +287,12 @@ def get_legacy_code(prefix: str, number: str, language: str) -> Optional[str]:
         return f"{prefix}-{legacy_char}{number}"
     return None
 
-def generate_variant_id(card_id: int, set_code: str, rarity: str, image_id: Optional[int] = None) -> str:
+def generate_variant_id(card_id: int, set_code: str, rarity: str, image_id: Optional[int] = None,
+                        set_name: Optional[str] = None) -> str:
     """
     Generates a deterministic unique ID for a card variant using MD5.
     Useful for ensuring stable IDs across API fetches.
+    ``set_name`` only counts for a printing without a set code (#619), so ids of coded printings never change.
     """
     # Normalize inputs to ensure stability
     s_code = set_code.strip().upper()
@@ -294,4 +300,17 @@ def generate_variant_id(card_id: int, set_code: str, rarity: str, image_id: Opti
     s_img = str(image_id) if image_id is not None else ""
 
     raw_str = f"{card_id}|{s_code}|{s_rarity}|{s_img}"
+    if not s_code and (set_name or "").strip():
+        raw_str += f"|{' '.join(set_name.split()).casefold()}"
     return hashlib.md5(raw_str.encode('utf-8')).hexdigest()
+
+
+def printing_variant_id(card: Any, set_code: str, rarity: str, image_id: Optional[int] = None) -> str:
+    """The id of a printing of ``card`` for callers that do not know its set name. Without a set code only the catalog
+    knows which printing is meant; if several fit, or none does, the id is made without a set name."""
+    if not (set_code or "").strip():
+        fits = {p.variant_id for p in getattr(card, "card_sets", None) or [] if not (p.set_code or "").strip() and p.variant_id
+                and p.set_rarity.strip().lower() == rarity.strip().lower() and p.image_id == image_id}
+        if len(fits) == 1:
+            return fits.pop()
+    return generate_variant_id(card.id, set_code, rarity, image_id)

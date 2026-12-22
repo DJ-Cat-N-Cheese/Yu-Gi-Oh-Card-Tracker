@@ -21,6 +21,12 @@ export interface CopySummary {
   words: string[];
 }
 
+/** The set code that all these copies have, as stored: a German copy is not `LOB-EN001`. Undefined if they differ or there are none. */
+export function sharedCode({ stacks: { code, quantity } }: Library, stacks: Iterable<number>): string | undefined {
+  const codes = new Set([...stacks].filter((stack) => quantity[stack]! > 0).map((stack) => code[stack]!));
+  return codes.size === 1 ? [...codes][0] : undefined;
+}
+
 export const BEST_KNOWN = "Near Mint";
 
 /** `1st edition`, `Limited Edition` or nothing. Nobody marks an unlimited card. */

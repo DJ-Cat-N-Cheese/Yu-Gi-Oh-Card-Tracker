@@ -1,14 +1,14 @@
-import { useDeferredValue, useEffect, useMemo, useState } from "react";
+import { useDeferredValue, useMemo } from "react";
 import { useSearchParams } from "react-router";
 
 import { useServerHits } from "../../data/catalog";
 import { usePreferences, useRememberChoice } from "../../data/preferences";
 import { type Question, type Sort, SORT_LABELS, sortBy, type SortKey, type View } from "../../data/query/evaluate";
 import { type Filter, filterFromParams, filterToParams } from "../../data/query/filter";
+import { useAddressText } from "../../ui/useAddressText";
 
 export type CardsView = Exclude<View, "stacks">;
 const FIRST_SORT: SortKey = "price";
-const ADDRESS_WAIT_MS = 250;
 
 export const sortText = ({ key, descending }: Sort): string => `${descending ? "-" : ""}${key}`;
 
@@ -34,33 +34,13 @@ export function useCardsQuestion() {
   const choices = usePreferences()?.cards;
   const remember = useRememberChoice();
   const fromAddress = useMemo(() => filterFromParams(params), [params]);
-  const [typed, setTyped] = useState(fromAddress.text);
-  const [inAddress, setInAddress] = useState(fromAddress.text);
-  if (inAddress !== fromAddress.text) {
-    // Back, forward or a link changed it, not this field.
-    setInAddress(fromAddress.text);
-    setTyped(fromAddress.text);
-  }
+  const [typed, setTyped] = useAddressText();
 
   const put = (change: (next: URLSearchParams) => URLSearchParams | void) =>
     setParams((before) => {
       const next = new URLSearchParams(before);
       return change(next) ?? next;
     }, { replace: true, preventScrollReset: true });
-
-  useEffect(() => {
-    if (typed === inAddress) return;
-    const timer = setTimeout(() => {
-      setInAddress(typed);
-      setParams((before) => {
-        const next = new URLSearchParams(before);
-        if (typed.trim()) next.set("q", typed);
-        else next.delete("q");
-        return next;
-      }, { replace: true, preventScrollReset: true });
-    }, ADDRESS_WAIT_MS);
-    return () => clearTimeout(timer);
-  }, [typed, inAddress, setParams]);
 
   const text = useDeferredValue(typed);
   const owned = params.has("owned") ? fromAddress.owned : (choices?.owned ?? true) ? "owned" : "all";

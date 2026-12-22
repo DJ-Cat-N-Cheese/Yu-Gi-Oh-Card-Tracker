@@ -1,0 +1,169 @@
+"""Set registry: every set has a real id, also when several sets share a prefix.
+
+``data/db/sets.json`` is keyed by prefix, so it can hold one set per prefix only (``LOB`` stands for the
+2002 set *and* its 25th Anniversary Edition). The registry ``data/db/set_catalog.json`` keeps all of them::
+
+    {"schema_version": 1,
+     "sets": {"LOB~legend-of-blue-eyes-white-dragon": {
+         "id": "...", "name": "...", "code": "LOB", "image": "...", "date": "2002-03-08", "count": 126,
+         "names": ["..."]}}}      # earlier names, so a renamed set keeps its id
+
+``code`` is the prefix the source uses. Local prefix renames (overlay rules) are applied when the list is
+read, never written here, so they survive a refresh (#589). ``sets.json`` stays the prefix index, built from
+the registry; the largest set of a shared prefix answers a lookup by prefix alone.
+
+An id is an opaque reference. It contains ``~``, which no set code has, so every function that takes a set
+code also accepts an id.
+"""
+
+from __future__ import annotations
+
+import re
+import unicodedata
+from typing import Any, Dict, Iterable, List, Mapping, Optional, Sequence, Tuple
+
+SCHEMA_VERSION = 1
+FILENAME = "set_catalog.json"
+SEPARATOR = "~"
+
+
+def slug(name: str) -> str:
+    text = unicodedata.normalize("NFKD", name or "").encode("ascii", "ignore").decode().lower()
+    return re.sub(r"[^a-z0-9]+", "-", text).strip("-") or "set"
+
+
+def name_key(name: Optional[str]) -> str:
+    return " ".join((name or "").split()).casefold()
+
+
+def is_set_id(ref: Optional[str]) -> bool:
+    return bool(ref) and SEPARATOR in ref
+
+
+def prefix_of(ref: str) -> str:
+    """The prefix of a set code, printing code or set id."""
+    return (ref or "").split(SEPARATOR, 1)[0].split("-", 1)[0]
+
+
+def _count(entry: Mapping[str, Any]) -> int:
+    try:
+        return int(entry.get("count") or 0)
+    except (TypeError, ValueError):
+        return 0
+
+
+def new_id(code: str, name: str, taken: Iterable[str]) -> str:
+    base = f"{code}{SEPARATOR}{slug(name)}"
+    taken = set(taken)
+    candidate, number = base, 2
+    while candidate in taken:
+        candidate, number = f"{base}-{number}", number + 1
+    return candidate
+
+
+def merge(registry: Mapping[str, Mapping[str, Any]], incoming: Sequence[Mapping[str, Any]]) -> Dict[str, Dict[str, Any]]:
+    """``registry`` updated with a downloaded set list. Ids never change and no set is dropped.
+
+    A set is recognised by prefix and name (also an earlier name). A name nobody knows is taken for a rename
+    only when the prefix and release date point at exactly one known set that the download no longer lists.
+    """
+    out = {sid: dict(entry) for sid, entry in registry.items()}
+    by_name: Dict[Tuple[str, str], str] = {}
+    for sid, entry in out.items():
+        for name in [entry.get("name"), *(entry.get("names") or [])]:
+            by_name.setdefault((entry.get("code"), name_key(name)), sid)
+    listed = {(s.get("code"), name_key(s.get("name"))) for s in incoming}
+    for item in incoming:
+        code, name = item.get("code"), item.get("name")
+        if not code or not name:
+            continue
+        sid = by_name.get((code, name_key(name)))
+        if sid is None and item.get("date"):
+            gone = [s for s, e in out.items() if e.get("code") == code and e.get("date") == item["date"]
+                    and (code, name_key(e.get("name"))) not in listed]
+            sid = gone[0] if len(gone) == 1 else None
+        if sid is None:
+            sid = new_id(code, name, out)
+            out[sid] = {"id": sid, "code": code, "names": []}
+        entry = out[sid]
+        old_name = entry.get("name")
+        if old_name and name_key(old_name) != name_key(name) and old_name not in entry.setdefault("names", []):
+            entry["names"].append(old_name)
+        entry["name"] = name
+        for key in ("image", "date", "count"):
+            if item.get(key) is not None or key not in entry:
+                entry[key] = item.get(key)
+        by_name[(code, name_key(name))] = sid
+    return out
+
+
+def from_prefix_index(index: Mapping[str, Any]) -> Dict[str, Dict[str, Any]]:
+    """A first registry from an existing ``sets.json`` (one set per prefix)."""
+    items = [{**entry, "code": entry.get("code") or prefix} for prefix, entry in index.items()
+             if isinstance(entry, Mapping)]
+    return merge({}, items)
+
+
+def map_prefix(rules: Sequence[Mapping[str, Any]], prefix: str) -> str:
+    """``prefix`` after the local rename rules. A deleted set keeps its entry in the list, as before."""
+    current = prefix
+    for rule in rules or ():
+        if rule.get("op") == "rename" and rule.get("old") == current:
+            current = rule["new"]
+    return current
+
+
+def view(registry: Mapping[str, Mapping[str, Any]], rules: Mapping[str, Sequence[Mapping[str, Any]]],
+         languages: Sequence[str]) -> Tuple[List[Dict[str, Any]], Dict[str, Dict[str, Any]]]:
+    """``(all sets, prefix index)`` with the local prefix renames of each card database applied.
+
+    A rename is made per card database language. The list shows the English prefix (or the first language's);
+    the index answers for every prefix in use, so a set renamed in one language only is found by both.
+    ``primary`` marks the set that answers for its prefix.
+    """
+    languages = list(languages) or ["en"]
+    main = "en" if "en" in languages else languages[0]
+    sets: List[Dict[str, Any]] = []
+    index: Dict[str, Dict[str, Any]] = {}
+    for entry in registry.values():
+        codes = {lang: map_prefix(rules.get(lang) or (), entry["code"]) for lang in languages}
+        shown = {**entry, "code": codes[main]}
+        shown["names"] = list(entry.get("names") or [])
+        sets.append(shown)
+        for code in dict.fromkeys([codes[main], *codes.values()]):
+            current = index.get(code)
+            if current is None or _count(shown) > _count(current):
+                index[code] = shown if code == shown["code"] else {**shown, "code": code}
+    for entry in sets:
+        entry["primary"] = index[entry["code"]]["id"] == entry["id"]
+    return sets, index
+
+
+def index_document(index: Mapping[str, Mapping[str, Any]]) -> Dict[str, Dict[str, Any]]:
+    """The ``sets.json`` document: the shape older versions read, plus the id."""
+    return {code: {key: entry.get(key) for key in ("name", "code", "image", "date", "count", "id")}
+            for code, entry in index.items()}
+
+
+def image_key(entry: Mapping[str, Any]) -> str:
+    """File key of a set's picture: the prefix for the primary set (as always), else the set id."""
+    return entry["code"] if entry.get("primary", True) or not entry.get("id") else entry["id"]
+
+
+class SetMatcher:
+    """Which set of a shared prefix a printing belongs to: by set name, else the primary set."""
+
+    def __init__(self, sets: Sequence[Mapping[str, Any]]):
+        self.by_name: Dict[Tuple[str, str], str] = {}
+        self.primary: Dict[str, str] = {}
+        for entry in sets:
+            code = str(entry.get("code") or "").upper()
+            sid = entry.get("id") or code
+            for name in [entry.get("name"), *(entry.get("names") or [])]:
+                self.by_name.setdefault((code, name_key(name)), sid)
+            if entry.get("primary", True):
+                self.primary.setdefault(code, sid)
+
+    def set_id(self, set_code: Optional[str], set_name: Optional[str]) -> Optional[str]:
+        prefix = prefix_of(set_code or "").upper()
+        return self.by_name.get((prefix, name_key(set_name))) or self.primary.get(prefix)

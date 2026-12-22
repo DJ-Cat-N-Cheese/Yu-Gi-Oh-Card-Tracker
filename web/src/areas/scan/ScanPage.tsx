@@ -152,7 +152,7 @@ function SessionPanel({ session, items, target }: PanelProps) {
             ]}
           />
         )}
-        {ready.length > 0 && (value ? <Figures totals={{ rows: ready.length, cards: ready.length, printings: ready.length, copies: ready.length, value }} /> : <Bone className="scan-figures-bone" />)}
+        {ready.length > 0 && (value ? <Figures totals={{ copies: ready.length, value }} /> : <Bone className="scan-figures-bone" />)}
       </div>
       <NotSavedNote change={clear} />
       <NotSavedNote change={remove} />

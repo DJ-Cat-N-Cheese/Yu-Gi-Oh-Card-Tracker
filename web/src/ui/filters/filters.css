@@ -1,0 +1,6 @@
+.filter-options { display: grid; grid-template-columns: minmax(0, 1fr); gap: var(--s3); }
+.filter-options fieldset { min-width: 0; margin: 0; padding: 0; border: 0; }
+.filter-options small { font-weight: var(--w-text); }
+.filter-panel, .filter-panel-group { display: grid; grid-template-columns: minmax(0, 1fr); gap: var(--s4); }
+.filter-panel h3 { margin: 0 0 var(--s2); font-size: var(--t-ui); }
+.filter-panel summary small { margin-left: 6px; color: var(--mute); font-weight: var(--w-text); }

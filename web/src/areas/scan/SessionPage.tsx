@@ -136,7 +136,7 @@ function All({ save, session, items, target }: { save: ReturnType<typeof useSave
       intro="Not in your collection yet."
       actions={
         <div className="scan-all-top">
-          {ready.length > 0 && (value ? <Figures totals={{ rows: ready.length, cards: ready.length, printings: ready.length, copies: ready.length, value }} /> : <Bone className="scan-figures-bone" />)}
+          {ready.length > 0 && (value ? <Figures totals={{ copies: ready.length, value }} /> : <Bone className="scan-figures-bone" />)}
           <ButtonLink to="/scan"><Icon name="camera" />Scan more</ButtonLink>
           <MenuButton
             label="Session" entries={[

@@ -1,0 +1,54 @@
+import { useQuery } from "@tanstack/react-query";
+import { useMemo, useState } from "react";
+
+import { keyOf } from "../../data/collectionChange";
+import { useUndoEntry } from "../../data/lastUndo";
+import type { Library } from "../../data/library";
+import { overviewQuery } from "../../data/rowPicture";
+import { Button } from "../../ui/Button";
+import { LargePicture } from "../../ui/LargePicture";
+import { MenuButton } from "../../ui/Menu";
+import { List } from "../../ui/Row";
+import { type Added, forgetAdded } from "./added";
+import { StackLine } from "./StackLine";
+
+export interface AddedLine {
+  key: string;
+  stack: number;
+  before: number;
+}
+
+/** What was added and is still there, the last one first. */
+export function addedLines(library: Library, added: Added): { lines: AddedLine[]; copies: number } {
+  const { collection, stacks } = library;
+  if (!collection || added.size === 0) return { lines: [], copies: 0 };
+  const stackOf = new Map(collection.entries.card_id.map((_, stack) => [keyOf(collection, stack), stack]));
+  const lines = [...added].toReversed().flatMap(([key, before]) => {
+    const stack = stackOf.get(key);
+    return stack !== undefined && stacks.quantity[stack]! > before ? [{ key, stack, before }] : [];
+  });
+  return { lines, copies: lines.reduce((sum, { stack, before }) => sum + stacks.quantity[stack]! - before, 0) };
+}
+
+const AT_ONCE = 30;
+
+/** Right after adding: the number can be put right, and a wrong card taken out again. */
+export function AddedNow({ library, file, added }: { library: Library; file: string; added: Added }) {
+  const { lines } = useMemo(() => addedLines(library, added), [library, added]);
+  const overview = useQuery(overviewQuery).data;
+  const [all, setAll] = useState(false);
+  if (lines.length === 0) return <p className="small">Nothing yet. Tap a card to add a copy.</p>;
+  return (
+    <div className="add-now"><LargePicture>
+      <List label="Added now">
+        {(all ? lines : lines.slice(0, AT_ONCE)).map(({ key, stack, before }) => <StackLine key={key} library={library} overview={overview} file={file} stack={stack} before={before} />)}
+      </List>
+      {!all && lines.length > AT_ONCE && <Button small look="quiet" onClick={() => setAll(true)}>Show all {lines.length}</Button>}
+    </LargePicture></div>
+  );
+}
+
+export function AddedMenu({ file, empty }: { file: string; empty: boolean }) {
+  const undo = useUndoEntry();
+  return <MenuButton label="Added now" icon="more" entries={[undo, { label: "Start a new list", hint: "The cards stay in the collection", icon: "check", disabled: empty, onSelect: () => forgetAdded(file) }]} />;
+}

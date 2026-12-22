@@ -279,12 +279,16 @@ def test_last_choices_merge_and_can_be_forgotten(app):
     _patch(app, {"collection": "Mine.json", "cards": {"owned": True, "sort": "-price"}})
     _patch(app, {"owned_from": "all"})
     _patch(app, {"cards": {"view": "printings"}, "decks": {"banlist": "TCG"}})
+    _patch(app, {"sets": {"size": "small"}})
+    _patch(app, {"sets": {"sort": "-cards"}})
     _patch(app, {"cards": {"look": "list", "near_mint": True}, "decks": {"storage": "Box"}, "recent_storages": ["Box", "Binder"]})
     assert _get(app, "/preferences").json() == {
         "collection": "Mine.json", "owned_from": "all", "cards": {"owned": True, "view": "printings", "sort": "-price", "look": "list",
                                               "near_mint": True, "scans": None, "prices": None},
-        "decks": {"banlist": "TCG", "storage": "Box"}, "recent_storages": ["Box", "Binder"],
-        "new_copies": {"language": None, "condition": None, "first_edition": None, "storage": None}}
+        "decks": {"banlist": "TCG", "storage": "Box"}, "sets": {"size": "small", "sort": "-cards"},
+        "recent_storages": ["Box", "Binder"],
+        "new_copies": {"language": None, "condition": None, "first_edition": None, "storage": None},
+        "guest": None}
     assert _patch(app, {"collection": None, "cards": {"owned": None}})["cards"]["owned"] is None
 
 

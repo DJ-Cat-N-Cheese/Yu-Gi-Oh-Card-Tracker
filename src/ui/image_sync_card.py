@@ -108,9 +108,6 @@ def image_sync_card() -> None:
                 for m in report.get("printings_unmatched") or []], 'help')
             _detail_list('Local only (kept, no source)', report.get("local_only") or [], 'folder')
             _detail_list('Failed downloads', [{"name": f["file"], "reason": f["error"]} for f in report.get("failed") or []], 'error')
-            if report.get("konami_blocked"):
-                ui.label(f'Konami card database: {report["konami_blocked"]}; try again later.').classes(
-                    'text-caption text-warning')
             ui.label('Images: YGOPRODeck, YGOResources, Yugipedia; art versions: Konami card database. '
                      'Card artwork © Konami.').classes('text-caption text-grey-6 q-mt-sm')
 

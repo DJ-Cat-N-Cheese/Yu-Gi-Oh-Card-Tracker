@@ -24,12 +24,14 @@ from src.api import (
     routes_jobs,
     routes_ledger,
     routes_live,
+    routes_old_orders,
     routes_openings,
     routes_pictures,
     routes_playtest,
     routes_prices,
     routes_purchases,
     routes_recovery,
+    routes_results,
     routes_review,
     routes_scan,
     routes_sealed,
@@ -38,6 +40,7 @@ from src.api import (
     routes_storage,
     routes_undo,
     routes_updates,
+    routes_values,
 )
 from src.api.common import ADMIN, _io_bound  # noqa: F401  (re-exported for older imports)
 
@@ -56,12 +59,14 @@ AREA_ROUTERS = [
     routes_ledger.router,
     routes_live.router,
     routes_live.socket_router,
+    routes_old_orders.router,
     routes_openings.router,
     routes_pictures.router,
     routes_playtest.router,
     routes_prices.router,
     routes_purchases.router,
     routes_recovery.router,
+    routes_results.router,
     routes_review.router,
     routes_scan.router,
     routes_sealed.router,
@@ -70,6 +75,7 @@ AREA_ROUTERS = [
     routes_storage.router,
     routes_undo.router,
     routes_updates.router,
+    routes_values.router,
 ]
 
 router = APIRouter()
