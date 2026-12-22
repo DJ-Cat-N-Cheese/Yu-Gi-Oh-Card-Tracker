@@ -517,7 +517,9 @@ test("a backup brings back prices too, and the page says so", async ({ page }) =
 test("a day that can be read in two ways is entered; the same file again is told; the focus goes to the heading", async ({ page }) => {
   const file = await ownFile(page, "Again");
   const text = `Name;Set code;Rarity;Quantity;Purchase date;Comment\nCrimson Dragon 3;DS13-EN003;Ultra Rare;1;03/11/2026;${reference()}\n`;
+  const all = page.waitForResponse((answer) => new URL(answer.url()).pathname === "/api/v1/collections");
   await page.goto("/import");
+  await all; // only then the page knows which one is open; a file that comes before asks for it
   await page.locator('input[type="file"]').setInputFiles({ name: "again.csv", mimeType: "text/csv", buffer: Buffer.from(text) });
   await expect(page).toHaveURL(/\/import\/imp-/);
   await expect(page.getByLabel("Save to")).toHaveValue(file); // the collection that is open

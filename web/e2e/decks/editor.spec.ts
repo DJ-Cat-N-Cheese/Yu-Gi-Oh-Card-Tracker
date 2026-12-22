@@ -263,6 +263,7 @@ test("test hand: draw, draw one, mulligan, new hand", async ({ page }) => {
   await expectAccessible(page);
   await shot(page, "hand", true);
   await page.getByRole("tab", { name: "Deck", exact: true }).click();
+  await expect(page.getByRole("tabpanel", { name: "Deck" })).toBeVisible(); // before, the other press would mean the tab that is still open
   await page.getByRole("tab", { name: "Test hand" }).click();
   await expect(hand).toHaveCount(6); // still there
   await page.getByRole("button", { name: "New hand" }).click();
