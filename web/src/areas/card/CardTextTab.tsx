@@ -47,7 +47,7 @@ export function CardTextTab({ library, card }: { library: Library; card: number 
           <p className="card-text">{text || (language === "en" ? "There is no text for this card." : "There is no text in this language.")}</p>
         </div>
       )}
-      <dl className="facts">
+      <dl className="card-details">
         <Fact label="Type">{full?.typeline?.join(", ") || [cards.race[card], cards.type[card]].filter(Boolean).join(", ")}</Fact>
         {cards.attribute[card] && <Fact label="Attribute">{cards.attribute[card]}</Fact>}
         {isNumber(cards.level[card]) && <Fact label={/xyz/i.test(cards.type[card]!) ? "Rank" : "Level"}>{shown(cards.level[card])}</Fact>}

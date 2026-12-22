@@ -72,7 +72,7 @@ function Pictures({ library, card, file, chosen, onPrinting }: GalleryProps & { 
   };
 
   return (
-    <div className="gallery">
+    <div className="card-gallery">
       <figure>
         <BigPicture key={pictureId(active)} picture={active} name={name} onOpen={() => setLarge(true)} />
         <figcaption>
@@ -81,9 +81,9 @@ function Pictures({ library, card, file, chosen, onPrinting }: GalleryProps & { 
         </figcaption>
       </figure>
 
-      {chosen ? <p className="gallery-of">Pictures of <PrintingWords library={library} printing={chosen} /></p> : null}
+      {chosen ? <p className="card-gallery-of">Pictures of <PrintingWords library={library} printing={chosen} /></p> : null}
       <Strip library={library} card={card} pictures={strip} scans={pictures.scans} active={artwork === undefined ? pictureId(active) : undefined} named={!chosen} onPick={pick} />
-      {isError && !data && <p className="small gallery-failed">Your scans could not be loaded. <Button small onClick={() => void refetch()}>Try again</Button></p>}
+      {isError && !data && <p className="small card-gallery-failed">Your scans could not be loaded. <Button small onClick={() => void refetch()}>Try again</Button></p>}
       {pictures.open_scans > 0 && (
         <p className="small"><Link to="/review">{pictures.open_scans === 1 ? "1 scan waits" : `${pictures.open_scans} scans wait`} in Review</Link> for its printing.</p>
       )}
@@ -156,7 +156,7 @@ function ScanCaption({ library, card, file, scan }: { library: Library; card: nu
       <b><Icon name="camera" /> Your card</b>
       <small>{scan.printing && <PrintingWords library={library} printing={scan.printing} />}</small>
       <small>{[language, traits?.condition.label].filter(Boolean).join(", ")}</small>
-      {scan.quality === "poor" && <small className="gallery-poor"><Icon name="warning" /> {POOR[scan.quality_reason ?? ""] ?? "Hard to read"}</small>}
+      {scan.quality === "poor" && <small className="card-gallery-poor"><Icon name="warning" /> {POOR[scan.quality_reason ?? ""] ?? "Hard to read"}</small>}
       <small>{scanDate(scan)}</small>
     </>
   );
@@ -177,10 +177,10 @@ function Artworks({ library, card, images, active, onPick }: { library: Library;
   return (
     <section aria-label="Artworks">
       <p className="small">Artworks <span className="sr">owned: </span><span aria-hidden="true">{owned.size} / {images.length}</span><span className="sr">{owned.size} of {images.length}</span></p>
-      <div className="gallery-artworks">
+      <div className="card-gallery-artworks">
         {visible.map(({ image, number, owned: mine }) => (
           <button key={image} type="button" aria-pressed={image === active} aria-label={`Artwork ${number}${mine ? "" : ", not owned"}`} data-tip={mine ? undefined : "Not owned"} onClick={() => onPick(image)}>
-            <img src={cardPicture(image)} alt="" loading="lazy" className={mine ? undefined : "gallery-missing"} />
+            <img src={cardPicture(image)} alt="" loading="lazy" className={mine ? undefined : "card-gallery-missing"} />
           </button>
         ))}
       </div>

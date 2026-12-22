@@ -48,9 +48,34 @@ export function sayDone(client: QueryClient, text: string, change: CollectionCha
   shared.set(same.kind, { message: open?.message ?? say(text, { undo }), count, changes });
 }
 
-/** For a change that needs no message, such as a number: only Ctrl+Z and "Undo last" take it back. */
-export function rememberDone(client: QueryClient, change: CollectionChange | undefined): void {
-  if (change?.undo_id) setLastUndo(undoOnce(client, [change.undo_id]));
+/**
+ * For changes that need no message, such as a number: only Ctrl+Z and "Undo last" take them back, all of `changes`
+ * (their `undo_id`s) in one step. The result is for `forgetUndo`, when they were taken back another way.
+ */
+export function rememberDone(client: QueryClient, changes: readonly string[]): () => void {
+  const undo = undoOnce(client, changes);
+  setLastUndo(undo);
+  return undo;
+}
+
+/** The name of a change begins with its file. */
+const renamed = new Map<string, string>();
+export function fileRenamed(from: string, to: string): void {
+  renamed.set(from, to);
+  renamed.delete(to); // that name is the present one again
+}
+
+/** `file#number`, with the name that the file has now. */
+export function nameNow(id: string): string {
+  const end = id.lastIndexOf("#");
+  if (end < 0) return id;
+  let file = id.slice(0, end);
+  const seen = new Set<string>(); // renamed there and back
+  while (renamed.has(file) && !seen.has(file)) {
+    seen.add(file);
+    file = renamed.get(file)!;
+  }
+  return file + id.slice(end);
 }
 
 const CHANGED_SINCE = "the cards were changed since. See History.";
@@ -75,7 +100,7 @@ function undoOnce(client: QueryClient, changes: readonly string[]): () => void {
   const undoOne = async (id: string): Promise<boolean> => {
     const attempt = tries.attempt(id, undefined);
     try {
-      await take(api.POST("/api/v1/undo", { body: { operation_id: id }, headers: { "Idempotency-Key": attempt.key } }));
+      await take(api.POST("/api/v1/undo", { body: { operation_id: nameNow(id) }, headers: { "Idempotency-Key": attempt.key } }));
     } catch (error) {
       const code = error instanceof ApiError ? error.code : undefined;
       if (code === "conflict") {

@@ -11,6 +11,7 @@ import { openPrinting, stacksOfCard } from "../../data/copies";
 import { useUndoEntry } from "../../data/lastUndo";
 import { entryOf, groupOf, idOfPrinting, type Library, printingName, printingPrice, printingWithId } from "../../data/library";
 import type { CardScan } from "../../data/query/pictures";
+import { useRowsInUse } from "../../data/rowsInUse";
 import { useOpenLibrary } from "../../data/openLibrary";
 import { Button, ButtonLink } from "../../ui/Button";
 import { Icon } from "../../ui/Icon";
@@ -109,8 +110,13 @@ function CardView({ library, card, file, problem }: { library: Library; card: nu
   const [open, setOpen] = useState<Window>();
 
   const name = cards.name[card]!;
-  const stacks = stacksOfCard(library, card).filter((one) => library.stacks.quantity[one]! > 0);
-  const copies = stacks.reduce((sum, one) => sum + library.stacks.quantity[one]!, 0);
+  const stacks = stacksOfCard(library, card).filter((stack) => library.stacks.quantity[stack]! > 0);
+  const { rows, stay } = useRowsInUse(stacks.map((stack) => {
+    const { expected_quantity: _, ...entry } = entryOf(library, stack);
+    return { key: `${file} ${JSON.stringify(entry)}`, library, stack, file };
+  }));
+  const copyRows = rows.filter(({ row }) => row.file === file);
+  const copies = stacks.reduce((sum, stack) => sum + library.stacks.quantity[stack]!, 0);
   const all = groupOf(library.printingsOfCard, card);
   const [tab, setTab] = useAddressTab(TABS, copies > 0 ? "copies" : "printings");
   const stack = copy === undefined ? undefined : stackWithKey(library, card, copy);
@@ -155,22 +161,21 @@ function CardView({ library, card, file, problem }: { library: Library; card: nu
           {
             value: "copies",
             label: `My copies ${copies.toLocaleString("en-US")}`,
-            content: copies === 0 || !file ? <p>You have no copy of this card.</p> : (
+            content: copyRows.length === 0 || !file ? <p>You have no copy of this card.</p> : (
               <List label="My copies">
-                {stacks.map((one) => {
-                  const { expected_quantity: _, ...entry } = entryOf(library, one);
-                  return (
-                    <CopyRow
-                      key={`${file} ${JSON.stringify(entry)}`}
-                      library={library}
-                      stack={one}
-                      file={file}
-                      scans={pictures && scansOfStack(library, file, pictures.scans, one)}
-                      onOpen={() => show(library.stacks.printing[one]!, one)}
-                      onEdit={() => library.collection && setOpen({ is: "edit", copy: keyOf(library.collection, one) })}
-                    />
-                  );
-                })}
+                {copyRows.map(({ row, gone }) => (
+                  <CopyRow
+                    key={row.key}
+                    library={row.library}
+                    stack={row.stack}
+                    file={file}
+                    gone={gone}
+                    onUse={(inUse) => stay(row, inUse)}
+                    scans={pictures && scansOfStack(row.library, file, pictures.scans, row.stack)}
+                    onOpen={() => !gone && show(library.stacks.printing[row.stack]!, row.stack)}
+                    onEdit={() => library.collection && !gone && setOpen({ is: "edit", copy: keyOf(library.collection, row.stack) })}
+                  />
+                ))}
               </List>
             ),
           },

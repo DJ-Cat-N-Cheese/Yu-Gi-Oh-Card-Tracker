@@ -44,7 +44,7 @@ export function useLiveChannel(client: QueryClient): void {
       if (missing) void refreshAll(client); // without the file there is no news, so the page asks when it is looked at
       else channel?.wake();
     };
-    const awake = () => document.visibilityState === "visible" && wake();
+    const awake = () => (document.visibilityState === "visible" ? wake() : channel?.hide());
     const restored = onConnectionRestored(wake);
     window.addEventListener("online", awake);
     document.addEventListener("visibilitychange", awake);

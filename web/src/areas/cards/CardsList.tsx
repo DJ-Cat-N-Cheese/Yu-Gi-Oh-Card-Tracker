@@ -14,16 +14,18 @@ import type { RowParts } from "./CollectionPage";
 /** The same as the pictures, a line each. With "printings" every kind of copy has its own line, with its place. */
 export function CardsList({ library, result, parts }: { library: Library; result: Result; parts: (row: number) => RowParts }) {
   return (
-    <VirtualList
-      id={`collection-list-${result.view}`}
-      label={result.view === "cards" ? "Cards" : "Copies"}
-      count={result.totals.rows}
-      rowHeight={64}
-      render={(row) => {
-        const { key, ...rest } = parts(row);
-        return <Line key={key || row} library={library} result={result} row={row} {...rest} />;
-      }}
-    />
+    <div className="cards-list">
+      <VirtualList
+        id={`collection-list-${result.view}`}
+        label={result.view === "cards" ? "Cards" : "Copies"}
+        count={result.totals.rows}
+        rowHeight={64}
+        render={(row) => {
+          const { key, ...rest } = parts(row);
+          return <Line key={key || row} library={library} result={result} row={row} {...rest} />;
+        }}
+      />
+    </div>
   );
 }
 

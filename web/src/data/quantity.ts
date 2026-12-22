@@ -4,6 +4,7 @@ import { useEffect, useEffectEvent, useRef, useState } from "react";
 import { api, take } from "../api/client";
 import type { components } from "../api/schema";
 import { takeChange, useCollectionChange } from "./collectionChange";
+import { forgetUndo } from "./lastUndo";
 import { rememberDone, sayDone } from "./undo";
 
 type Schemas = components["schemas"];
@@ -12,6 +13,8 @@ type Schemas = components["schemas"];
 interface Wanted {
   from: number;
   to: number;
+  /** It is the small Undo, so there is nothing to undo afterwards. */
+  back?: boolean;
 }
 /** What Undo takes back: from the number after the last press to the one before the first. */
 interface Step {
@@ -40,9 +43,12 @@ export function useQuantity(file: string, entry: Schemas["EntryRefModel"], name:
   const [step, setStep] = useState<Step>();
   const latestStep = useRef<Step>(undefined);
   const savedStep = useRef<Step>(undefined);
-  const go = (to: number) => {
+  /** The saved changes of the step, for Ctrl+Z, which takes back the same as the small Undo. */
+  const stepChanges = useRef<string[]>([]);
+  const lastUndo = useRef<() => void>(undefined);
+  const go = (to: number, isBack = false) => {
     const from = latest.current?.from ?? shown;
-    want(to === from && !change.busy ? undefined : { from, to });
+    want(to === from && !change.busy ? undefined : { from, to, back: isBack });
   };
   const show = (next: Step | undefined) => {
     latestStep.current = next;
@@ -57,8 +63,8 @@ export function useQuantity(file: string, entry: Schemas["EntryRefModel"], name:
     send: (body, once) =>
       takeChange(take(api.PATCH("/api/v1/collections/{filename}/entries", { params: { path: { filename: file }, query: { response: "summary" } }, body, headers: once }))),
     onSaved: (saved, { changes }) => {
+      remember(saved?.undo_id);
       if (changes.quantity === 0) sayDone(client, `${name} removed`, saved, { kind: "removed", count: 1, all: (count) => `${count} removed` });
-      else rememberDone(client, saved);
       savedStep.current = latestStep.current && { ...latestStep.current, now: changes.quantity! };
       const now = latest.current;
       const next = now && now.to !== changes.quantity ? { from: changes.quantity!, to: now.to } : undefined; // pressed again meanwhile
@@ -72,6 +78,14 @@ export function useQuantity(file: string, entry: Schemas["EntryRefModel"], name:
       want(undefined); // until it is known, the page shows what was wanted
     },
   });
+
+  function remember(id: string | null | undefined): void {
+    if (lastUndo.current) forgetUndo(lastUndo.current);
+    lastUndo.current = undefined;
+    // Without its name a change cannot be taken back, and then neither can those before it.
+    stepChanges.current = sent.current?.back || !id ? [] : [...stepChanges.current, id];
+    if (stepChanges.current.length > 0) lastUndo.current = rememberDone(client, stepChanges.current);
+  }
 
   function save(next: Wanted): void {
     sent.current = next;
@@ -114,16 +128,19 @@ export function useQuantity(file: string, entry: Schemas["EntryRefModel"], name:
   return {
     quantity,
     set: (to: number) => {
+      if ((back === undefined || step?.closed) && !latest.current) stepChanges.current = []; // a new step
       show({ before: step?.closed ? quantity : (back ?? quantity), now: to, until: Date.now() + UNDO_MS });
       go(to);
     },
     /** Back to the number before the first press, for 8 seconds; for `UndoPlace`. */
     undo: back === undefined ? undefined : () => {
       show(undefined);
-      go(back);
+      go(back, true);
     },
     /** Nothing more can be changed until it is known whether the last change was saved. */
     locked: unknown,
+    /** The change is not finished, or its note is still there; for `useRowsInUse`. */
+    isOpen: isOpen || change.problem !== undefined,
     change,
   };
 }

@@ -36,7 +36,7 @@ export function WhatYouPaid({ library, card }: { library: Library; card: number 
         ))}
       </List>
       <Fold title="Averages">
-        <dl className="facts">
+        <dl className="card-details">
           {Object.entries(data.cost_basis).map(([currency, { quantity, cost, average }]) => (
             <div key={currency}><dt>{quantity} bought for {money(cost, currency)}</dt><dd>{money(average, currency)} each</dd></div>
           ))}
@@ -73,13 +73,13 @@ export function PricesToday({ library, card, printing }: { library: Library; car
     <section className="card-part" aria-label="Prices today">
       <h2>Prices today</h2>
       <p className="small">{printingWords(library, printing)}</p>
-      <dl className="facts">
+      <dl className="card-details">
         <div><dt>Combined</dt><dd><Price price={printingPrice(library, printing)} /></dd></div>
         {ofPrinting.map((line) => <Line key={line.key} line={line} />)}
       </dl>
       {ofCard.length > 0 && (
         <Fold title="For the card, any printing">
-          <dl className="facts">{ofCard.map((line) => <Line key={line.key} line={line} />)}</dl>
+          <dl className="card-details">{ofCard.map((line) => <Line key={line.key} line={line} />)}</dl>
         </Fold>
       )}
       {!latest.data && !failed && <Loading lines={2} label="Loading the prices" />}

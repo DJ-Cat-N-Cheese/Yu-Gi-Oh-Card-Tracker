@@ -31,7 +31,7 @@
 .cards-end .price { min-width: 74px; text-align: right; }
 .cards-picking { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 10px; margin: 0; }
 @media (min-width: 1100px) {
-  .row .txt:has(.cards-cells) { display: grid; grid-template-columns: minmax(0, 1.1fr) minmax(0, 2fr); align-items: center; gap: 18px; }
+  .cards-list .txt:has(.cards-cells) { display: grid; grid-template-columns: minmax(0, 1.1fr) minmax(0, 2fr); align-items: center; gap: 18px; }
   .cards-cells { display: grid; grid-template-columns: 170px minmax(110px, 1fr) minmax(0, 1.5fr); margin: 0; }
 }
 @media (max-width: 699px) { .cards-end { flex-direction: column-reverse; align-items: flex-end; gap: 2px; } }

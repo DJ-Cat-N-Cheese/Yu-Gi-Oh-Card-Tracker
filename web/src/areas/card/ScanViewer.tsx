@@ -49,7 +49,7 @@ function Viewer({ library, card, file, pictures, shown, active, onPick, onClose 
   return (
     // oxlint-disable-next-line jsx-a11y/no-noninteractive-element-interactions -- the same as the two buttons
     <div
-      className="viewer"
+      className="card-viewer"
       role="group"
       aria-label="Pictures"
       onKeyDown={(event) => {
@@ -58,9 +58,9 @@ function Viewer({ library, card, file, pictures, shown, active, onPick, onClose 
         if (event.key === "ArrowRight") step(1);
       }}
     >
-      <div className="viewer-stage">
+      <div className="card-viewer-stage">
         {shown.length > 1 && <IconButton icon="back" label="Previous picture" look="quiet" onClick={() => step(-1)} />}
-        <div className={scan && compare ? "viewer-two" : "viewer-one"}>
+        <div className={scan && compare ? "card-viewer-two" : "card-viewer-one"}>
           <figure>
             <Zoom key={pictureId(active)}><BigPicture picture={active} name={name} /></Zoom>
             <figcaption>
@@ -80,12 +80,12 @@ function Viewer({ library, card, file, pictures, shown, active, onPick, onClose 
       </div>
 
       {scan && (
-        <div className="viewer-side">
+        <div className="card-viewer-side">
           <ScanFacts library={library} card={card} file={file} scan={scan} />
           {moving ? (
             <OtherCopy library={library} card={card} file={file} scan={scan} action={action} onClose={() => setMoving(false)} />
           ) : (
-            <div className="viewer-actions">
+            <div className="card-viewer-actions">
               <Button aria-pressed={compare} onClick={() => setCompare(!compare)}><Icon name="compare" />Side by side</Button>
               <Button onClick={() => setMoving(true)}><Icon name={MOVE} />Other copy</Button>
               <Link className="btn" to="/scan" onClick={onClose}><Icon name="camera" />Scan again</Link>
@@ -97,7 +97,7 @@ function Viewer({ library, card, file, pictures, shown, active, onPick, onClose 
           {!moving && <NotSavedNote change={action} />}
         </div>
       )}
-      <div className="viewer-strip">
+      <div className="card-viewer-strip">
         <span className="small" aria-live="polite">{place + 1} / {shown.length}</span>
         <Strip library={library} card={card} pictures={shown} scans={pictures.scans} active={pictureId(active)} named={false} onPick={onPick} />
       </div>
@@ -114,7 +114,7 @@ function ScanFacts({ library, card, file, scan }: { library: Library; card: numb
   const traits = stack === undefined ? undefined : traitsOf(library, stack);
   const language = library.vocabulary.languages.find(({ id }) => id === scan.printing?.language)?.label;
   return (
-    <dl className="facts">
+    <dl className="card-details">
       <Fact label="Scanned">{scanDate(scan)}</Fact>
       {scan.printing && <Fact label="Printing"><PrintingWords library={library} printing={scan.printing} /></Fact>}
       <Fact label="Copy">{traits ? [language, traits.condition.label].filter(Boolean).join(", ") : scan.link?.gone_at ? `Not here any more since ${dayText(scan.link.gone_at)}` : "Not said which"}</Fact>
@@ -141,7 +141,7 @@ function OtherCopy({ library, card, file, scan, action, onClose }: { library: Li
     action.run({ do: "link", scan, file: stack === undefined || !file ? null : file, key: stack === undefined ? null : chosen, to: stack === undefined ? "" : words(stack) });
   };
   return (
-    <div className="viewer-move">
+    <div className="card-viewer-move">
       <RadioList label="Which copy is on this scan?" value={chosen} options={options} onChange={setChosen} />
       <NotSavedNote change={action} />
       <div className="actions">
@@ -170,9 +170,9 @@ function Zoom({ children }: { children: ReactNode }) {
     start.current = undefined;
   };
   return (
-    <div className="zoom">
+    <div className="card-zoom">
       <div
-        className="zoom-window"
+        className="card-zoom-window"
         onDoubleClick={() => setScale(scale > 1 ? 1 : DOUBLE_TAP)}
         onPointerDown={(event) => {
           fingers.current.set(event.pointerId, { x: event.clientX, y: event.clientY });
@@ -189,7 +189,7 @@ function Zoom({ children }: { children: ReactNode }) {
       >
         <div style={{ width: `${scale * 100}%` }}>{children}</div>
       </div>
-      <span className="zoom-buttons">
+      <span className="card-zoom-buttons">
         <IconButton icon="minus" label="Smaller" disabled={scale <= 1} onClick={() => setScale(within(scale - 0.5))} />
         <IconButton icon="plus" label="Larger" disabled={scale >= MOST} onClick={() => setScale(within(scale + 0.5))} />
       </span>

@@ -28,11 +28,14 @@ export interface LiveTools {
   poll: (position: LivePosition, topics: string[], signal: AbortSignal) => Promise<components["schemas"]["LiveNews"]>;
   /** Asks the server if it is not known to be away. True: there is no connection; `wake` is called when it is back. */
   isAway: () => Promise<boolean>;
+  /** Nobody looks at the page. Then it does not ask with waiting requests: a browser opens only six at a time. */
+  isHidden: () => boolean;
 }
 
 /**
  * Hears from the server what was saved, by anyone. After an interruption it reads on where it stopped. Where a
- * WebSocket does not get through, for example behind some proxies, it asks with waiting requests until the next page load.
+ * WebSocket does not get through, for example behind some proxies, it asks with waiting requests until the next page load,
+ * but only while somebody looks at the page.
  */
 export class LiveChannel {
   private position: LivePosition = { server_id: "", seq: 0 };
@@ -71,6 +74,12 @@ export class LiveChannel {
     if (!this.running || this.polling || (this.ready && Date.now() - this.heard < STALE_MS)) return;
     this.delay = FIRST_RETRY_MS;
     this.open();
+  }
+
+  /** Nobody looks at the page any more. A WebSocket stays open, it costs nothing; `wake` goes on where it stopped. */
+  hide(): void {
+    this.polling?.abort();
+    this.polling = undefined;
   }
 
   private hangUp(): void {
@@ -138,6 +147,7 @@ export class LiveChannel {
   }
 
   private async poll(): Promise<void> {
+    if (this.tools.isHidden()) return;
     const polling = new AbortController();
     this.polling = polling;
     try {

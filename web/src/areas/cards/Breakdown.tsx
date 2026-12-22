@@ -23,7 +23,7 @@ export function Breakdown({ open, onClose, library, stacks, filter, onFilter }: 
   return (
     <Dialog open={open} onClose={onClose} title="What this consists of" wide>
       {!shares || stacks.totals.copies === 0 ? <p>There are no copies among these cards.</p> : (
-        <div className="breakdown">
+        <div className="cards-parts">
           {PARTS.map((part) => {
             const most = shares[part][0]?.copies ?? 1;
             return (
@@ -42,7 +42,7 @@ export function Breakdown({ open, onClose, library, stacks, filter, onFilter }: 
                           }}
                         >
                           <span>{rarity?.known && <RarityStamp rarity={rarity} />}{part === "languages" && <Flag language={value} />}{rarity ? value : label}</span>
-                          <span className="breakdown-bar"><i style={{ width: `${(copies / most) * 100}%` }} /></span>
+                          <span className="cards-parts-bar"><i style={{ width: `${(copies / most) * 100}%` }} /></span>
                           <b>{copies.toLocaleString("en-US")}<span className="sr">{copies === 1 ? " copy" : " copies"}, show only these</span></b>
                         </button>
                       </li>

@@ -8,7 +8,7 @@ const strip = (page: Page, of: "card" | "printing") => page.getByRole("group", {
 const copies = (page: Page) => page.getByRole("list", { name: "My copies" });
 const done = (page: Page, text: string | RegExp) => expect(page.getByText(text).first()).toBeVisible();
 const at = ({ set_code: code, rarity }: TestPrinting) => `/cards/${CARD}?${new URLSearchParams({ code, rarity })}`;
-const big = (page: Page) => page.locator(".gallery-big img");
+const big = (page: Page) => page.locator(".card-gallery-big img");
 const more = async (page: Page, entry: string) => {
   await page.locator("main").getByRole("button", { name: "More", exact: true }).click();
   await page.getByRole("menuitem", { name: entry }).click();
@@ -34,8 +34,8 @@ test("the catalog picture opens, never an own scan, and all scans of the card ar
   await expect(strip(page, "card").first()).toHaveAccessibleName("Catalog picture");
   await expect(strip(page, "card").first()).toHaveAttribute("aria-pressed", "true");
   await expect(big(page)).toHaveAttribute("src", /\/media\/cards\//);
-  for (const scan of scans) await expect(page.locator(`.gallery-strip img[src*="${scan}"]`)).toHaveCount(1);
-  await page.locator(`.gallery-strip button:has(img[src*="${scans[1]}"])`).click();
+  for (const scan of scans) await expect(page.locator(`.card-gallery-strip img[src*="${scan}"]`)).toHaveCount(1);
+  await page.locator(`.card-gallery-strip button:has(img[src*="${scans[1]}"])`).click();
   await expect(big(page)).toHaveAttribute("src", new RegExp(scans[1]!));
   await expect(page.getByRole("figure").first()).toContainText("Blurry");
   await expectNoSidewaysScroll(page);
@@ -47,25 +47,25 @@ test("the view of a printing shows scans of exactly this printing", async ({ pag
   const own = await addScan(page, { card_id: CARD, ...first, colour: RED! });
   const others = [await addScan(page, { card_id: CARD, ...german, language: "DE", colour: GREEN! }), await addScan(page, { card_id: CARD, ...second, colour: BLUE! })];
   await page.goto(at(first));
-  await expect(page.locator(`.gallery-strip img[src*="${own}"]`)).toHaveCount(1);
+  await expect(page.locator(`.card-gallery-strip img[src*="${own}"]`)).toHaveCount(1);
   await expect(big(page)).toHaveAttribute("src", /\/media\/cards\//);
   for (const other of others) await expect(page.locator(`img[src*="${other}"]`)).toHaveCount(0);
   // The German copy is another printing, although the catalog lists both as one.
   await copies(page).getByRole("button", { name: german.set_code }).first().click();
-  await expect(page.locator(`.gallery-strip img[src*="${others[0]}"]`)).toHaveCount(1);
+  await expect(page.locator(`.card-gallery-strip img[src*="${others[0]}"]`)).toHaveCount(1);
   await expect(page.locator(`img[src*="${own}"]`)).toHaveCount(0);
   await page.getByRole("button", { name: "Show all printings" }).click();
-  for (const scan of [own, ...others]) await expect(page.locator(`.gallery-strip img[src*="${scan}"]`)).toHaveCount(1);
+  for (const scan of [own, ...others]) await expect(page.locator(`.card-gallery-strip img[src*="${scan}"]`)).toHaveCount(1);
 });
 
 test("a scan can be compared, moved to another copy, deleted and brought back", async ({ page }) => {
   const { first, second } = await start(page);
   const scan = await addScan(page, { card_id: CARD, ...first, colour: RED! });
   await page.goto(at(first));
-  await page.locator(`.gallery-strip button:has(img[src*="${scan}"])`).click();
+  await page.locator(`.card-gallery-strip button:has(img[src*="${scan}"])`).click();
   await page.getByRole("button", { name: "Enlarge" }).last().click();
-  const viewer = page.getByRole("dialog").filter({ has: page.locator(".viewer") });
-  await expect(viewer.locator(".viewer-two img")).toHaveCount(2);
+  const viewer = page.getByRole("dialog").filter({ has: page.locator(".card-viewer") });
+  await expect(viewer.locator(".card-viewer-two img")).toHaveCount(2);
   await expectAccessible(page, "[role=dialog]");
   await viewer.getByRole("button", { name: "Other copy" }).click();
   await viewer.getByText(second.set_code).click();
@@ -73,10 +73,10 @@ test("a scan can be compared, moved to another copy, deleted and brought back", 
   await done(page, /^Scan moved to/);
   await page.getByRole("button", { name: "Undo", exact: true }).click();
   await done(page, "Undone");
-  await expect(page.locator(`.gallery-strip img[src*="${scan}"]`).first()).toBeAttached();
+  await expect(page.locator(`.card-gallery-strip img[src*="${scan}"]`).first()).toBeAttached();
   await page.keyboard.press("Escape");
-  await expect(page.locator(".viewer")).toHaveCount(0);
-  await page.locator(`main .gallery-strip button:has(img[src*="${scan}"])`).click();
+  await expect(page.locator(".card-viewer")).toHaveCount(0);
+  await page.locator(`main .card-gallery-strip button:has(img[src*="${scan}"])`).click();
   await page.getByRole("button", { name: "Enlarge" }).last().click();
   await viewer.getByRole("button", { name: "Delete" }).click();
   await done(page, /^Scan deleted/);

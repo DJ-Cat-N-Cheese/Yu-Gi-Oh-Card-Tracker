@@ -23,9 +23,9 @@ export function BigPicture({ picture, name, onOpen }: { picture: Picture; name: 
   const address = [sourceOf(picture, "full"), sourceOf(picture, "small")][failed];
   const inside = address
     ? <img key={address} src={address} alt={altOf(picture, name)} draggable={false} style={{ backgroundImage: `url("${sourceOf(picture, "small")}")` }} onError={() => setFailed(failed + 1)} />
-    : <span className="gallery-none">{name}</span>;
-  if (!onOpen) return <span className="gallery-big">{inside}</span>;
-  return <button type="button" className="gallery-big" aria-label={`Enlarge: ${altOf(picture, name)}`} onClick={onOpen}>{inside}</button>;
+    : <span className="card-gallery-none">{name}</span>;
+  if (!onOpen) return <span className="card-gallery-big">{inside}</span>;
+  return <button type="button" className="card-gallery-big" aria-label={`Enlarge: ${altOf(picture, name)}`} onClick={onOpen}>{inside}</button>;
 }
 
 /** `[flag] LOB-EN001 [UR]`, everything also in words. */
@@ -33,7 +33,7 @@ export function PrintingWords({ library, printing }: { library: Library; printin
   const rarity = library.rarities.find(({ label }) => label.toLowerCase() === printing.rarity.toLowerCase());
   const language = library.vocabulary.languages.find(({ id }) => id === printing.language);
   return (
-    <span className="gallery-printing">
+    <span className="card-gallery-printing">
       {language && <span data-tip={language.label}><Flag language={language.id} /><span className="sr">{language.label} </span></span>}
       <b>{printing.set_code}</b>
       {rarity ? <RarityStamp rarity={rarity} /> : printing.rarity}
@@ -57,15 +57,15 @@ interface StripProps {
 export function Strip({ library, card, pictures, scans, active, named, onPick }: StripProps) {
   const name = library.cards.name[card]!;
   return (
-    <div className={named ? "gallery-strip gallery-strip--named" : "gallery-strip"} role="group" aria-label={named ? "Pictures of this card" : "Pictures of this printing"}>
+    <div className={named ? "card-gallery-strip card-gallery-strip--named" : "card-gallery-strip"} role="group" aria-label={named ? "Pictures of this card" : "Pictures of this printing"}>
       {pictures.map((picture) => {
         const id = pictureId(picture);
         const scan = picture.kind === "scan" ? scans.find(({ scan_id: one }) => one === picture.scan) : undefined;
         return (
           <button key={id} type="button" aria-pressed={id === active} aria-label={picture.kind === "catalog" ? "Catalog picture" : undefined} onClick={() => onPick(picture)}>
-            <span className="gallery-small">
+            <span className="card-gallery-small">
               <img src={sourceOf(picture, "small")} alt="" loading="lazy" />
-              {scan?.quality === "poor" && <span className="gallery-sign"><Icon name="warning" /></span>}
+              {scan?.quality === "poor" && <span className="card-gallery-sign"><Icon name="warning" /></span>}
             </span>
             <StripWords library={library} picture={picture} scan={scan} named={named} />
             {picture.kind !== "catalog" && <span className="sr">{spokenOf(library, picture.printing, scan, named)}</span>}
@@ -73,7 +73,7 @@ export function Strip({ library, card, pictures, scans, active, named, onPick }:
         );
       })}
       <Link to="/scan" aria-label={`Scan ${name}`}>
-        <span className="gallery-small gallery-scan"><Icon name="camera" /></span>
+        <span className="card-gallery-small card-gallery-scan"><Icon name="camera" /></span>
         <small>Scan</small>
       </Link>
     </div>
