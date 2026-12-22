@@ -264,8 +264,11 @@ class ResultsService:
 
     def owned_copies(self) -> List[Tuple[ItemRef, int]]:
         """Every copy in every collection. Raises :class:`ConflictError` if a file cannot be read: half of them would mislead."""
-        there = set(self.store.list_collections())
-        owned = self._owned(None, [])
+        for _ in range(3):  # once more if one was made, renamed or deleted meanwhile; what was read is kept
+            there = set(self.store.list_collections())
+            owned = self._owned(None, [])
+            if there == set(self.store.list_collections()):
+                break
         # Without one that was made while the others were read: nothing is wrong with it.
         unread = sorted((there & set(self.store.list_collections())) - set(owned.collections))
         if unread:
