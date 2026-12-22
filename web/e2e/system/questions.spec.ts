@@ -3,6 +3,7 @@ import { expect, type Page } from "@playwright/test";
 import { test } from "../quiet";
 import { expectAccessible, expectNoSidewaysScroll, later, openSignedIn, signIn } from "../app/helpers";
 
+declare const Buffer: { from: (text: string, encoding: string) => never }; // no Node types are installed
 declare const process: { pid: number; env: Record<string, string | undefined> }; // no Node types are installed
 
 let made = 0;
@@ -149,4 +150,24 @@ test("an answer that has to wait for a check says so, and its question is gone",
   await page.getByRole("region", { name: "Common or Short Print" }).getByRole("button", { name: /^Short Print/ }).click();
   await expect(page.getByText("Saved. Corrected right after this check", { exact: true })).toBeVisible();
   await expect(page.getByRole("region", { name: "Common or Short Print" })).toHaveCount(0);
+});
+
+test("a question about an owned printing shows the own photo beside the catalog picture", async ({ page }) => {
+  await signIn(page);
+  const png = Buffer.from("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==", "base64");
+  await page.route("**/api/v1/card-scans/s1/picture?*", (route) => route.fulfill({ contentType: "image/png", body: png }));
+  await page.route("**/api/v1/card-pictures", (route) => route.fulfill({ json: { real: [], confirmed: [], photos: [], neutral: [], open_scans: 0, damaged_scans: 0,
+    scans: [{ card_id: 1002, set_code: "DS12-EN002", rarity: "Common", language: "EN", first_edition: false, image_id: 1002, scans: 1, poor: 0, scan_id: "s1" }] } }));
+  const entry = { id: "own", card_id: 1002, name: "Lantern Oracle", copies: 2, reason: "the list of this set has another rarity", language: null, field: null, current: { set_code: "DS12-EN002", rarity: "Common" }, proposed: null, options: [{ set_code: "DS12-EN002", rarity: "Short Print" }] };
+  await page.route("**/api/v1/updates/catalog/repair", (route) => route.fulfill({ json: { last: null, groups: [{ topic: "stock", title: "Common or Short Print", copies: 2, entries: [entry, { ...entry, id: "two", card_id: 1003, name: "Iron Golem", current: { set_code: "DS12-EN003", rarity: "Common" } }] }] } }));
+  await open(page);
+  const region = page.getByRole("region", { name: "Common or Short Print" });
+  await expect(region.getByRole("button", { name: /^Your card/ })).toHaveCount(1);
+  await region.getByRole("button", { name: /^Your card ?, Lantern Oracle$/ }).click();
+  const window = page.getByRole("dialog", { name: "Lantern Oracle" });
+  await expect(window.getByRole("img", { name: "Your card, DS12-EN002" })).toBeVisible();
+  await expect(window.getByRole("img", { name: "From the catalog" })).toBeVisible();
+  await expectNoSidewaysScroll(page);
+  await expectAccessible(page, "[role=dialog]");
+  await shot(page, "questions-scan");
 });

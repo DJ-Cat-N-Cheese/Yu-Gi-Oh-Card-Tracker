@@ -145,6 +145,47 @@ def test_an_older_date_than_the_newest_list_is_not_believed(world):
     world.fetch()
     world.site.cards["TCG"]["1"], world.site.day = "Forbidden", "2026-02-02"
     assert "older than the one from 2026-11-01" in world.fails()
+    one, = world.service.waiting()
+    assert one["needs_date"] and one["newest"] == DAY
+    before = world.files()
+    for older in (None, "2026-10-31"):  # it would be saved without any effect
+        with pytest.raises(bans.BanListRefused, match="2026-11-01 would still be the one that is used"):
+            world.service.take_over(one["id"], older)
+    assert world.files() == before
+    undo = world.service.take_over(one["id"], "2026-12-01")
+    assert world.service._newest("TCG")[1]["cards"]["1"] == "Forbidden"
+    world.service.undo(undo)
+    assert world.files() == before
+
+
+def _cards(world, day):
+    return json.loads((world.folder / f"TCG_{day}.json").read_text())["cards"]
+
+
+def test_a_list_that_is_there_before_its_day_keeps_the_one_before_it(world, tmp_path, monkeypatch):
+    """YGOPRODeck has the new list, Konami's page still the day of the old one."""
+    from src.core.audit import audit
+
+    world.fetch()
+    before = world.files()
+    world.site.cards["TCG"]["1"] = "Forbidden"
+    world.fetch()
+    early = world.service.changes()[0]
+    entry = next(e for e in audit.iter_entries() if e["entity_id"] == f"TCG_{DAY}")
+    assert "Limited" in json.dumps(entry["before"]) and "Forbidden" in json.dumps(entry["after"])  # both are in the history
+    world.site.day = "2027-01-15"
+    assert world.fetch()["TCG"] == "2027-01-15"
+    assert _cards(world, DAY)["1"] == "Limited" and _cards(world, "2027-01-15")["1"] == "Forbidden"
+    new, old = world.service.changes()[:2]
+    assert (new["date"], new["changed"], old["id"], bool(old["undone"])) == ("2027-01-15", 1, early["id"], True)
+    files = world.files()
+    world.site.asked.clear()
+    world.fetch()
+    assert world.files() == files and "date" not in world.site.asked
+    world.service.undo(new["id"])
+    assert world.files() == before
+    world.fetch()
+    assert world.files() == before
 
 
 @pytest.mark.parametrize("status, wait", [(429, timedelta(hours=2)), (503, timedelta(hours=2)), (403, timedelta(days=1)), (401, timedelta(days=1))])

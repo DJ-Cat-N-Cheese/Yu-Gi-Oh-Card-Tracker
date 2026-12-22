@@ -6,9 +6,11 @@ import { type MouseEvent, useMemo, useState } from "react";
 import { messageOf } from "../../api/errors";
 import { cardAddress, cardPicture } from "../../data/addresses";
 import { useUndoEntry } from "../../data/lastUndo";
+import { overviewQuery } from "../../data/rowPicture";
 import { Button } from "../../ui/Button";
 import { Dialog } from "../../ui/Dialog";
 import { counted } from "../../ui/Figures";
+import { Icon } from "../../ui/Icon";
 import { LargePicture } from "../../ui/LargePicture";
 import { LoadingRows } from "../../ui/Loading";
 import { MenuButton } from "../../ui/Menu";
@@ -17,7 +19,7 @@ import { NotSavedNote } from "../../ui/NotSavedNote";
 import { Empty, Page } from "../../ui/Page";
 import { List, Row, Thumb } from "../../ui/Row";
 import { questionsQuery, repairQuery } from "./data";
-import { type Answers, type Choice, type Group, groupQuestions, type Question, withImages } from "./questions";
+import { type Answers, type Choice, type Group, groupQuestions, type Question, scanOf, withImages } from "./questions";
 import { useAnswers } from "./useAnswers";
 
 const FIRST = 8;
@@ -91,6 +93,8 @@ function QuestionRow({ question, onAnswer }: { question: Question; onAnswer: OnA
   const { card, name, detail, texts, copies, reason, images, yes, no } = question;
   const [chosen, setChosen] = useState<readonly number[]>(images.length === 1 ? images : []);
   const [comparing, setComparing] = useState(false);
+  const [looking, setLooking] = useState(false);
+  const scan = scanOf(question, useQuery(overviewQuery).data?.scans ?? []);
   const answer = ({ label, send }: Choice) => (event: MouseEvent<HTMLElement>) => {
     nextFocus(event.currentTarget);
     onAnswer(images.length > 0 ? withImages(send, chosen) : send, label, name);
@@ -119,8 +123,18 @@ function QuestionRow({ question, onAnswer }: { question: Question; onAnswer: OnA
             </span>
           )}
           {images.length === 1 && <span className="updates-question-images"><img src={cardPicture(images[0]!)} alt="The new artwork" loading="lazy" /></span>}
+          {scan && <Button small look="quiet" onClick={() => setLooking(true)}><Icon name="camera" />Your card<span className="sr">, {name}</span></Button>}
           {texts && <Button small look="quiet" onClick={() => setComparing(true)}>Compare<span className="sr">, {name}</span></Button>}
           {buttons}
+          {scan && (
+            <Dialog open={looking} onClose={() => setLooking(false)} title={name} wide>
+              <p>{detail}</p>
+              <div className="updates-question-scan">
+                <figure><img src={`/api/v1/card-scans/${scan.scan_id}/picture?size=full`} alt={`Your card, ${scan.set_code}`} /><figcaption><Icon name="camera" /> Your card</figcaption></figure>
+                <figure><img src={cardPicture(card!, "large")} alt="From the catalog" /><figcaption>Catalog picture</figcaption></figure>
+              </div>
+            </Dialog>
+          )}
           {texts && (
             <Dialog open={comparing} onClose={() => setComparing(false)} title={name} wide>
               <div className="updates-question-texts">

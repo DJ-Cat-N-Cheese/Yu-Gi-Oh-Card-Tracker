@@ -19,7 +19,7 @@ J = `tests/test_catalog_job.py`, R = `tests/test_catalog_repair.py`. "Foundation
 | Download a backup, with or without pictures; what is not in it because of its name | Settings, Backup | done, S |
 | Restore: choose a file, replace or only add, what is in it and what is there now, restore, report | Settings, Backup | done, S |
 | Import old change logs | Settings, Data | done, S |
-| Live and preview price settings | They only switched columns of the collection header, so they belong to the Cards page | open: G1 |
+| Live and preview price settings | Collection, menu More, "Prices and value" | G1: `web/PARITY-g1.md` |
 | Download set list and set pictures; Yugipedia set pictures | Updates, Do it by hand | open: foundation |
 | Generate a sample collection | Settings, Data | open: foundation |
 

@@ -275,3 +275,124 @@ def test_a_second_signal_names_edits_that_are_not_saved(process):
     process.server.wait(timeout=5)
     thread.join()
     assert "edits of x.json" in process.log()
+
+
+# ------------------------------------------------------------------------------------- restoring a backup
+def _ask(process, method, path, body=None, headers=None):
+    connection = process.connect()
+    connection.request(method, path, body, {**process.user, **(headers or {})})
+    answer = connection.getresponse()
+    text = answer.read()
+    connection.close()
+    return answer.status, json.loads(text) if text and "json" in answer.headers.get("Content-Type", "") else text, answer.headers
+
+
+def _until(process, wanted, seconds=60):
+    for _ in range(seconds * 10):
+        try:
+            status, body, headers = _ask(process, "GET", "/api/v1/collections")
+            if wanted(status, body, headers):
+                return status, body, headers
+        except (OSError, http.client.HTTPException):
+            pass
+        assert process.server.poll() is None, process.log()
+        time.sleep(0.1)
+    pytest.fail(process.log())
+
+
+def test_after_a_restore_nobody_sees_or_saves_old_data(process):
+    """The server starts itself again, and a page from before can do nothing any more."""
+    assert _ask(process, "POST", "/api/v1/collections", b'{"name": "Old"}')[0] in (200, 201)
+    _, backup, headers = _ask(process, "GET", "/api/v1/backup/export?images=false&allow_pending_migration=true")
+    old_page = {"X-OpenYuGi-Data": headers["X-OpenYuGi-Data"]}
+    assert _ask(process, "POST", "/api/v1/collections", b'{"name": "Later"}')[0] in (200, 201)
+
+    saving = threading.Thread(target=_ask, args=(process, "POST", "/api/v1/test/save?seconds=1.5"))
+    saving.start()  # a change that is being made is finished before anything else happens
+    process.wait_for("saving.txt")
+    status, waiting, _ = _ask(process, "POST", "/api/v1/backup/restore?dry_run=false", backup, {"Content-Type": "application/zip"})
+    assert status == 202 and waiting["restarts"]
+    refused = []
+    try:
+        refused.append(_ask(process, "POST", "/api/v1/collections", b'{"name": "TooLate"}')[0])
+    except (OSError, http.client.HTTPException):
+        refused.append(503)
+    assert refused == [503]
+    saving.join()
+    assert (process.folder / "saved.txt").exists()
+
+    _, _, headers = _until(process, lambda status, _, headers: status == 200 and headers["X-OpenYuGi-Data"] != old_page["X-OpenYuGi-Data"])
+    names = json.dumps(_ask(process, "GET", "/api/v1/collections")[1])
+    assert "Old" in names and "Later" not in names and "TooLate" not in names
+    last = _ask(process, "GET", "/api/v1/backup/restored")[1]["last"]
+    assert last["ok"] and last["id"] == waiting["id"]
+    assert (process.folder / last["kept_in"] / "collections" / "Later.json").exists()
+    for method, body in (("GET", None), ("POST", b'{"name": "FromAnOldPage"}')):
+        status, answer, _ = _ask(process, method, "/api/v1/collections", body, old_page)
+        assert (status, answer["code"]) == (409, "data_replaced")
+    assert not (process.folder / "data" / "collections" / "FromAnOldPage.json").exists()
+    assert "Traceback" not in process.log()
+    process.server.send_signal(signal.SIGTERM)  # still the same process for whoever started it
+    assert process.server.wait(30) in (0, -signal.SIGTERM)
+
+
+def test_an_edit_or_a_job_after_a_restore_brings_nothing_old_back(process):
+    """Everything the server had in memory is gone: cards, own ban lists, preferences, and a job in the middle of a step."""
+    data = process.folder / "data"
+
+    def ok(method, path, body=None):
+        status, answer, headers = _ask(process, method, f"/api/v1{path}", None if body is None else json.dumps(body).encode())
+        assert status in (200, 201), (path, answer, process.log()[-3000:])
+        return answer, headers
+
+    def card(number):
+        return next(c for c in json.loads((data / "db" / "card_db.json").read_text()) if c["id"] == number)
+
+    (data / "db").mkdir(exist_ok=True)
+    cards = [{"id": number, "name": f"Card {number}", "type": "Spell Card", "frameType": "spell", "desc": "First"} for number in (1, 2)]
+    (data / "db" / "card_db.json").write_text(json.dumps(cards))
+    (data / "db" / "sets.json").write_text("{}")
+    ok("PUT", "/banlists/Mine", {"cards": {"1": "Limited"}})
+    ok("PATCH", "/preferences", {"guest": True})
+    backup, headers = ok("GET", "/backup/export?images=false&allow_pending_migration=true")
+    cards[0]["name"] = "Later name"  # an update after the backup, which the server then has in memory
+    (data / "db" / "card_db.json").write_text(json.dumps(cards))
+    ok("PATCH", "/db/cards/1", {"desc": "Later text"})
+    ok("PUT", "/banlists/Mine", {"cards": {"1": "Forbidden"}})
+    ok("PATCH", "/preferences", {"guest": False})
+    assert ok("GET", "/db/cards/1")[0]["name"] == "Later name"
+    ok("POST", "/test/job")
+    process.wait_for("job.txt")
+
+    status, _, _ = _ask(process, "POST", "/api/v1/backup/restore?dry_run=false", backup, {"Content-Type": "application/zip"})
+    assert status == 202
+    _until(process, lambda status, _, new: status == 200 and new["X-OpenYuGi-Data"] != headers["X-OpenYuGi-Data"])
+    ok("PATCH", "/db/cards/2", {"desc": "Edited"})  # would write everything that is in memory
+    ok("PATCH", "/preferences", {"recent_storages": ["Box"]})
+    ok("PUT", "/banlists/Other", {"cards": {"2": "Limited"}})
+    time.sleep(3.5)  # the job would have ended its step by now
+    shown = {number: ok("GET", f"/db/cards/{number}")[0] for number in (1, 2)}
+    assert (card(1)["name"], shown[1]["name"], shown[1]["desc"], shown[2]["desc"]) == ("Card 1", "Card 1", "First", "Edited")
+    assert "Later" not in (data / "db" / "overlay.json").read_text()
+    assert ok("GET", "/preferences")[0]["guest"] is True and ok("GET", "/banlists/Mine")[0]["cards"] == {"1": "Limited"}
+    assert not list(data.glob("job-*.txt"))
+    assert not [job for job in ok("GET", "/jobs")[0]["jobs"] if job["kind"] == "test_long"]
+
+
+def test_data_replaced_from_outside_is_noticed(process):
+    """``python -m src.cli backup restore`` although the server runs."""
+    assert _ask(process, "POST", "/api/v1/collections", b'{"name": "Old"}')[0] in (200, 201)
+    _, backup, headers = _ask(process, "GET", "/api/v1/backup/export?images=false&allow_pending_migration=true")
+    (process.folder / "b.zip").write_bytes(backup)
+    assert _ask(process, "POST", "/api/v1/collections", b'{"name": "Later"}')[0] in (200, 201)
+    done = subprocess.run([sys.executable, "-m", "src.cli", "backup", "restore", str(process.folder / "b.zip"), "--yes", "--data-dir",
+                           str(process.folder / "data")], cwd=process.folder, env={**os.environ, "PYTHONPATH": str(ROOT)}, capture_output=True)
+    assert done.returncode == 0, done.stderr
+    try:
+        assert _ask(process, "POST", "/api/v1/collections", b'{"name": "TooLate"}')[0] == 503
+    except (OSError, http.client.HTTPException):
+        pass
+    old = headers["X-OpenYuGi-Data"]
+    _until(process, lambda status, _, headers: status == 200 and headers["X-OpenYuGi-Data"] != old)
+    names = json.dumps(_ask(process, "GET", "/api/v1/collections")[1])
+    assert "Old" in names and "Later" not in names and "TooLate" not in names

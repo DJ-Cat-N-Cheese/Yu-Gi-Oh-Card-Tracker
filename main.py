@@ -9,6 +9,13 @@ if __name__ == "__main__" and sys.argv[1:2] == ["--read-pdf"]:
     pdf_child.run(sys.argv[2:])
     sys.exit()
 
+if __name__ == "__main__" and sys.argv[1:2] == ["--restore-waiting"]:
+    # Started by the process below, which has not read any data yet.
+    from src.core import waiting_restore
+
+    waiting_restore.main(sys.argv[2:])
+    sys.exit()
+
 import argparse
 import multiprocessing
 import os
@@ -18,8 +25,13 @@ import webbrowser
 # Ensure src is in the python path
 sys.path.append(os.path.dirname(os.path.abspath(__file__)))
 
+from src.core import waiting_restore  # noqa: E402
+
+waiting_restore.before_start(__file__)  # before anything of the app reads the data
+
 from src.core.logging_setup import setup_logging  # noqa: E402
 from src.web.app import create_app  # noqa: E402
+from src.web.data_guard import data_guard  # noqa: E402
 from src.web.server import GracefulServer, server_config  # noqa: E402
 
 DEFAULT_HOST = "0.0.0.0"
@@ -62,14 +74,17 @@ def main(arguments: list[str] | None = None) -> None:
     options = parse_options(arguments)
     setup_logging()
     server = Server(server_config(app, host=options.host, port=options.port, log_config=None))
-    if not options.no_browser and on_a_desktop():
+    data_guard.can_restart(server.stop_to_start_again)
+    if not waiting_restore.was_started_again() and not options.no_browser and on_a_desktop():
         shown = "localhost" if options.host in {"0.0.0.0", "::"} else options.host
         server.open_url = f"http://{shown}:{options.port}"
     print(f"OpenYuGi listens on http://{options.host}:{options.port}", flush=True)
     try:
         server.run()
     except KeyboardInterrupt:  # Ctrl+C, after a clean stop
-        pass
+        return
+    if server.start_again:
+        waiting_restore.start_again()
 
 
 if __name__ == "__main__":

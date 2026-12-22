@@ -20655,7 +20655,7 @@
           "backup"
         ],
         "summary": "Restore Backup",
-        "description": "Verify a bundle (request body) and, unless ``dry_run``, restore it.\n\nA tampered or incomplete bundle is rejected with 422 before anything changes.\n``replace`` keeps the previous data as ``data.pre-restore-<time>/``; restart the app afterwards.",
+        "description": "Verify a bundle (request body) and, unless ``dry_run``, restore it.\n\nA tampered or incomplete bundle is rejected with 422 before anything changes. Otherwise the answer is 202: OpenYuGi\nfinishes the changes that are being made, starts again by itself and restores the backup before it reads any data.\nThen ``GET /backup/restored`` has the result. ``replace`` keeps the previous data as ``data.pre-restore-<time>/``.",
         "operationId": "restore_backup_api_v1_backup_restore_post",
         "security": [
           {
@@ -20710,7 +20710,7 @@
                       "$ref": "#/components/schemas/CheckedBackup"
                     },
                     {
-                      "$ref": "#/components/schemas/RestoredBackup"
+                      "$ref": "#/components/schemas/WaitingRestore"
                     }
                   ],
                   "title": "Response Restore Backup Api V1 Backup Restore Post"
@@ -20750,6 +20750,53 @@
             }
           }
         }
+      }
+    },
+    "/api/v1/backup/restored": {
+      "get": {
+        "tags": [
+          "backup"
+        ],
+        "summary": "Last Restore",
+        "description": "How the last restore through the web app or this API ended.",
+        "operationId": "last_restore_api_v1_backup_restored_get",
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/LastRestore"
+                }
+              }
+            }
+          },
+          "4XX": {
+            "description": "The request was refused",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "5XX": {
+            "description": "The server failed",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ]
       }
     },
     "/api/v1/history/legacy-import": {
@@ -33882,6 +33929,22 @@
         ],
         "title": "LastChanges"
       },
+      "LastRestore": {
+        "properties": {
+          "last": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/RestoreResult"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
+        "type": "object",
+        "title": "LastRestore"
+      },
       "LatestPrice": {
         "properties": {
           "key": {
@@ -41806,6 +41869,83 @@
         "type": "object",
         "title": "RestoreRequest"
       },
+      "RestoreResult": {
+        "properties": {
+          "id": {
+            "type": "string",
+            "title": "Id"
+          },
+          "at": {
+            "type": "string",
+            "title": "At"
+          },
+          "mode": {
+            "type": "string",
+            "enum": [
+              "replace",
+              "merge"
+            ],
+            "title": "Mode"
+          },
+          "ok": {
+            "type": "boolean",
+            "title": "Ok",
+            "description": "Every file of the backup is there with its size"
+          },
+          "error": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Error",
+            "description": "Why it was not restored, or not completely"
+          },
+          "files": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Files",
+            "description": "Restored files. Null: nothing was changed"
+          },
+          "mismatched": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Mismatched",
+            "default": []
+          },
+          "kept_in": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Kept In",
+            "description": "The folder beside `data` that has the data from before"
+          }
+        },
+        "type": "object",
+        "required": [
+          "id",
+          "at",
+          "mode",
+          "ok"
+        ],
+        "title": "RestoreResult"
+      },
       "Restored": {
         "properties": {
           "collection": {
@@ -41836,94 +41976,6 @@
           "left_over"
         ],
         "title": "Restored"
-      },
-      "RestoredBackup": {
-        "properties": {
-          "dry_run": {
-            "type": "boolean",
-            "const": false,
-            "title": "Dry Run"
-          },
-          "mode": {
-            "type": "string",
-            "enum": [
-              "replace",
-              "merge"
-            ],
-            "title": "Mode"
-          },
-          "plan": {
-            "$ref": "#/components/schemas/RestorePlan"
-          },
-          "restored_files": {
-            "type": "integer",
-            "title": "Restored Files"
-          },
-          "restored_bytes": {
-            "type": "integer",
-            "title": "Restored Bytes"
-          },
-          "verified": {
-            "type": "boolean",
-            "title": "Verified",
-            "description": "Every file of the backup is there with its size"
-          },
-          "mismatched": {
-            "items": {
-              "type": "string"
-            },
-            "type": "array",
-            "title": "Mismatched"
-          },
-          "counts": {
-            "additionalProperties": {
-              "type": "integer"
-            },
-            "type": "object",
-            "title": "Counts"
-          },
-          "restart_required": {
-            "type": "boolean",
-            "title": "Restart Required",
-            "description": "The app works with the data from before until it is started again"
-          },
-          "pre_restore_backup": {
-            "anyOf": [
-              {
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Pre Restore Backup",
-            "description": "The folder that has the data from before"
-          },
-          "legacy_history": {
-            "anyOf": [
-              {
-                "$ref": "#/components/schemas/LegacyTotals"
-              },
-              {
-                "type": "null"
-              }
-            ]
-          }
-        },
-        "additionalProperties": true,
-        "type": "object",
-        "required": [
-          "dry_run",
-          "mode",
-          "plan",
-          "restored_files",
-          "restored_bytes",
-          "verified",
-          "mismatched",
-          "counts",
-          "restart_required"
-        ],
-        "title": "RestoredBackup"
       },
       "ResultLineOut": {
         "properties": {
@@ -48476,6 +48528,18 @@
             "title": "Needs Date",
             "description": "Taking it over needs the day from which it counts"
           },
+          "newest": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Newest",
+            "description": "The day of the list that is used now. An earlier one is refused"
+          },
           "problem": {
             "type": "string",
             "title": "Problem",
@@ -48505,6 +48569,7 @@
           "seen",
           "date",
           "needs_date",
+          "newest",
           "problem",
           "cards_before"
         ],
@@ -48544,6 +48609,46 @@
           "rows"
         ],
         "title": "WaitingImport"
+      },
+      "WaitingRestore": {
+        "properties": {
+          "dry_run": {
+            "type": "boolean",
+            "const": false,
+            "title": "Dry Run"
+          },
+          "id": {
+            "type": "string",
+            "title": "Id",
+            "description": "`GET /backup/restored` has the result under this id"
+          },
+          "mode": {
+            "type": "string",
+            "enum": [
+              "replace",
+              "merge"
+            ],
+            "title": "Mode"
+          },
+          "restarts": {
+            "type": "boolean",
+            "title": "Restarts",
+            "description": "False: OpenYuGi cannot start itself again here; somebody has to do it"
+          },
+          "plan": {
+            "$ref": "#/components/schemas/RestorePlan"
+          }
+        },
+        "type": "object",
+        "required": [
+          "dry_run",
+          "id",
+          "mode",
+          "restarts",
+          "plan"
+        ],
+        "title": "WaitingRestore",
+        "description": "The backup is checked and is restored while OpenYuGi starts again. Until then every request is refused."
       },
       "WhoAmIResponse": {
         "properties": {

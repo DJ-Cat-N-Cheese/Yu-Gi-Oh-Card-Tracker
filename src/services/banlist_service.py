@@ -183,6 +183,8 @@ class BanlistService:
             raise BanListRefused(f"{len(odd)} entries of the new list are not understood, such as \"{odd[0][:40]}\"")
         if not await io_bound(self._known, family, cards):
             await io_bound(self._take, family, cards, *await date())
+        elif family not in WITHOUT_DATE and await io_bound(self._written_over, family):
+            await io_bound(self._give_later_day, family, (await date())[0])
 
     def _newest(self, family: str) -> Optional[Tuple[str, Dict[str, Any]]]:
         """``(date, content)``. A damaged file is an error, so that nothing replaces it."""
@@ -221,6 +223,21 @@ class BanlistService:
             self._save_records(records)
         raise BanListRefused(problem)
 
+    def _written_over(self, family: str) -> Optional[Dict[str, Any]]:
+        """The change that put the newest list in the place of another one of the same day."""
+        newest = self._newest(family)
+        return next((c for c in self._records()["changes"] if newest and c["family"] == family and not c["undone"] and c["before"]
+                     and c["after"] == newest[1] and c["before"].get("cards") != c["after"]["cards"]), None)
+
+    def _give_later_day(self, family: str, date: Optional[str]) -> None:
+        """The cards were new before their day was on Konami's page, so they stand under the day of the list before
+        them. Now that it is there, both lists get their own file."""
+        with lock_for(self.records_path):
+            early = self._written_over(family)
+            if early and date and date > early["after"]["date"]:
+                self._change(family, date, early["after"]["cards"], early["before"].get("cards") or {})
+                self.undo(early["id"])
+
     # what changed, and the way back ----------------------------------------------------
 
     @property
@@ -253,7 +270,7 @@ class BanlistService:
         return {"name": family, "type": kind, "cards": cards, **({"max_points": max_points} if kind == "genesys" else {}),
                 **({"date": date} if date else {})}
 
-    def _change(self, family: str, date: Optional[str], cards: Dict[str, str]) -> str:
+    def _change(self, family: str, date: Optional[str], cards: Dict[str, str], previous: Optional[Dict[str, str]] = None) -> str:
         """Save an official list; without a date under today's, marked. How it was before is noted first, so there is a
         way back whatever happens then."""
         name = f"{family}_{date or _today()}"
@@ -265,7 +282,7 @@ class BanlistService:
             if newest and "max_points" in newest[1]:
                 content["max_points"] = newest[1]["max_points"]
             change = {"id": f"bl-{uuid.uuid4().hex}", "at": iso(now()), "family": family, "file": name, "before": before, "after": content,
-                      "previous": newest[1].get("cards") or {} if newest else None, "undone": None}
+                      "previous": previous or (newest[1].get("cards") or {} if newest else None), "undone": None}
             happened = [c for c in records["changes"] if c["undone"] or c["file"] != name or c["before"] != before]
             records["changes"] = [*happened, change][-KEEP_CHANGES:]
             self._save_records(records)
@@ -294,8 +311,9 @@ class BanlistService:
         for family, one in sorted(self._records()["waiting"].items()):
             newest = self._newest(family)
             old = newest[1].get("cards") or {} if newest else None
+            needs_date = family not in WITHOUT_DATE and not (one["date"] and (newest is None or one["date"] >= newest[0]))
             found.append({**{name: one[name] for name in ("seen", "date", "problem")}, "id": f"wait-{family}", "family": family,
-                          "needs_date": not one["date"] and family not in WITHOUT_DATE, "cards": len(one["cards"]),
+                          "needs_date": needs_date, "newest": newest[0] if newest else None, "cards": len(one["cards"]),
                           "cards_before": None if old is None else len(old), **self._counts(old, one["cards"])})
         return found
 
@@ -332,6 +350,9 @@ class BanlistService:
             day = date or one["date"]
             if day and not _is_day(day) or not day and family not in WITHOUT_DATE:
                 raise BanListRefused("Say from when the list counts")
+            newest = self._newest(family)
+            if newest and (day or _today()) < newest[0]:  # it would be saved, and nobody would ever use it
+                raise BanListRefused(f"The list from {newest[0]} would still be the one that is used. Choose that day or a later one")
             return self._change(family, day, one["cards"])
 
     def undo(self, change_id: str) -> None:

@@ -14,7 +14,7 @@ import { Note } from "../../ui/Note";
 import { NotSavedNote } from "../../ui/NotSavedNote";
 import { Progress } from "../../ui/Progress";
 import { say } from "../../ui/say";
-import { type Checked, countsOf, effectOf, madeQuery, type Mode, type Restored, sendBackup } from "./data";
+import { type Checked, countsOf, effectOf, madeQuery, type Mode, restoredQuery, sendBackup, type Waiting } from "./data";
 
 export function Backup() {
   return (
@@ -67,21 +67,24 @@ function Restore() {
   const [sent, setSent] = useState(0);
   const [mode, setMode] = useState<Mode>("replace");
   const [asking, setAsking] = useState(false);
-  const [done, setDone] = useState<{ files?: number; good: boolean; folder?: string | undefined }>();
+  const [waiting, setWaiting] = useState<{ id?: string; byHand: boolean }>();
+  const last = useQuery(restoredQuery).data?.last;
+  // A restored backup loads the page anew; it is still here only if that failed.
+  const isWaiting = waiting !== undefined && last?.id !== waiting.id;
   const check = useMutation({ mutationFn: (chosen: File) => sendBackup<Checked>(chosen, "replace", true, setSent) });
   const restore = useChange({
-    send: (input: { file: File; mode: Mode }, once) => sendBackup<Restored>(input.file, input.mode, false, setSent, once),
-    refreshes: [],
+    send: (input: { file: File; mode: Mode }, once) => sendBackup<Waiting>(input.file, input.mode, false, setSent, once),
+    refreshes: ["settings"],
     onSaved: (saved) => {
       setAsking(false);
       setFile(undefined);
       check.reset();
-      setDone({ good: saved?.verified !== false, ...(saved && { files: saved.restored_files }), folder: saved?.pre_restore_backup?.split(/[/\\]/).at(-1) });
+      setWaiting({ ...(saved && { id: saved.id }), byHand: saved?.restarts === false });
     },
   });
   const choose = (chosen: File) => {
     setFile(chosen);
-    setDone(undefined);
+    setWaiting(undefined);
     setSent(0);
     restore.dismiss();
     check.mutate(chosen);
@@ -90,13 +93,14 @@ function Restore() {
   return (
     <section aria-labelledby="settings-restore">
       <h3 id="settings-restore">Restore</h3>
-      {done && (
-        <Note kind={done.good ? "warn" : "bad"}>
-          <b>{done.good ? `Restored${done.files === undefined ? "" : `: ${done.files.toLocaleString("en-US")} files`}. Restart OpenYuGi now.` : "Not every file is right after restoring. Restart OpenYuGi and look before you go on."}</b>{" "}
-          Until then it works with the old data.{done.folder && ` The old data is kept in the folder ${done.folder}.`}
+      {isWaiting && (waiting.byHand ? <Note kind="warn"><b>Start OpenYuGi again now.</b> The backup is restored then.</Note> : <Progress label="Restoring. OpenYuGi starts again by itself" done={0} total={undefined} text="" />)}
+      {!isWaiting && !plan && last && (
+        <Note kind={last.ok ? "good" : "bad"}>
+          <b>{last.ok ? "Restored" : "Not restored"} {timeWords(last.at)}{last.ok ? `: ${(last.files ?? 0).toLocaleString("en-US")} ${last.files === 1 ? "file" : "files"}.` : `. ${last.error}.`}</b>
+          {last.kept_in ? ` The data from before is in the folder ${last.kept_in}.` : !last.ok && !last.files && " Nothing was changed."}
         </Note>
       )}
-      {!plan && !check.isPending && <FileDrop label="Choose a backup" hint="It is checked first. Nothing changes yet." accept=".zip" onFiles={([chosen]) => chosen && choose(chosen)} />}
+      {!isWaiting && !plan && !check.isPending && <FileDrop label="Choose a backup" hint="It is checked first. Nothing changes yet." accept=".zip" onFiles={([chosen]) => chosen && choose(chosen)} />}
       {!asking && <NotSavedNote change={restore} />}
       {!asking && restore.busy && <Busy what={file?.name ?? ""} sent={sent} then="Restoring" />}
       {check.isPending && <Busy what={file?.name ?? ""} sent={sent} then="Checking" />}
@@ -125,7 +129,7 @@ function Restore() {
         title={mode === "replace" ? "Replace everything?" : "Add what is missing?"}
         actions={<><Button disabled={restore.busy} onClick={() => setAsking(false)}>Cancel</Button><Button look="confirm" busy={restore.busy} onClick={() => file && restore.run({ file, mode })}>Restore now</Button></>}
       >
-        {restore.busy ? <Busy what={file?.name ?? ""} sent={sent} then="Restoring" /> : <p>{plan && effectOf(plan, mode)} {mode === "replace" && "The data of now is kept in a folder beside it. "}Then restart OpenYuGi.</p>}
+        {restore.busy ? <Busy what={file?.name ?? ""} sent={sent} then="Restoring" /> : <p>{plan && effectOf(plan, mode)} {mode === "replace" && "The data of now is kept in a folder beside it. "}OpenYuGi starts again by itself, and every open page is loaded again.</p>}
         <NotSavedNote change={restore} />
       </Dialog>
     </section>

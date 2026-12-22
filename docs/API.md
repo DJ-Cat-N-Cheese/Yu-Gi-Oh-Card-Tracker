@@ -138,6 +138,11 @@ stack's `expected_quantity`; if it has another number of copies now, nothing is 
 they answer only with the change: `{file, previous_revision, revision, complete, changed, removed, name, storages,
 correlation_id}`. `complete: false` means that too much changed to list it; load the collection again.
 
+**Which data (`X-OpenYuGi-Data`).** Every answer names the data it is about; the name changes when a backup is restored.
+If you keep data for longer, send the name back in the same header: a request about replaced data is refused with 409
+`data_replaced`, and nothing is saved. Without the header nothing is compared. While OpenYuGi restores and starts again,
+it answers 503 `restarting`.
+
 **Sending a change again (`Idempotency-Key`).** Give a change a key of your own (8 to 128 visible characters, new for
 every change). If the connection breaks before the answer, send the same request with the same key: it is made once, and
 you get the first answer with the header `Idempotency-Replayed: true`. Keys count per user or API key, for 24 hours, also
@@ -181,7 +186,7 @@ collection (`file#number`) has no record: a second time it says 409 `already_und
 | Images | `GET /images/{filename}` (read: one file from `data/images`, name `<digits>[_high].jpg|png` only, else `400`; `404` if missing or not an image; `X-Image-Source` header when the sync knows its source), `GET /images/sync` (**admin**: status and last report), `POST /images/sync` (**admin**: `{dry_run: true, high_res, max_downloads, max_lookups, yugipedia, konami, wait}`; `202` in the background or the report with `wait`; `409` while one runs), `POST /images/sync/cancel` (**admin**). See `docs/Settings.md`, "Card images" |
 | Jobs | `GET /jobs` (what runs in the background, then the last run of each kind: `state`, `step`, `done`, `total`, `counts`), `GET /jobs/{id}`, `POST /jobs/{id}/cancel` (**admin**, like starting updates; 409 `not_cancellable` if the work cannot stop halfway). The topic `jobs` of `/live` sends the same while it runs |
 | Kept edits | Edits that could not be saved when the app stopped: `GET /recovery` (when they were made and which stacks they change), `GET /recovery/{name}/file`, `POST /recovery/{name}/restore` with `{maybe_saved, overwrite}` (409 `maybe_saved` or `save_conflict` asks first), `DELETE /recovery/{name}` (**admin**: for good) |
-| Backup | **admin** only: `GET /backup/check?images=true|false` (whether a backup can be made, and what it would leave out), `GET /backup/export?images=true|false&allow_pending_migration=false|true` (zip download; `409` while the catalog migration is not done, unless allowed), `POST /backup/restore?mode=replace|merge&dry_run=true|false` (the zip as the body; dry run by default), `GET/POST /backup/automatic` (the one of the last update; `after_update` says that it was made after the new version had started). See `docs/Settings.md` |
+| Backup | **admin** only: `GET /backup/check?images=true|false` (whether a backup can be made, and what it would leave out), `GET /backup/export?images=true|false&allow_pending_migration=false|true` (zip download; `409` while the catalog migration is not done, unless allowed), `POST /backup/restore?mode=replace|merge&dry_run=true|false` (the zip as the body; dry run by default. Otherwise 202: OpenYuGi starts again and restores it then), `GET /backup/restored` (how that ended), `GET/POST /backup/automatic` (the one of the last update; `after_update` says that it was made after the new version had started). See `docs/Settings.md` |
 
 Every change is recorded in the history with the calling key as actor. A key's mutating request is one history batch: its correlation id is returned in the `X-OpenYuGi-Correlation-Id` response header (a client may propose one in the request header of the same name, 8–64 letters, digits, `-`, `_`; it is accepted only if no other key used it), so `GET /history?correlation_id=...` finds exactly that call's entries. Conflicts give `409`
 (name taken, nothing changed), missing things `404`. Values are checked: `language` is a code the

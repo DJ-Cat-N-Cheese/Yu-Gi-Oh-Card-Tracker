@@ -18,13 +18,14 @@ interface Options {
 }
 
 const KEPT = "openyugi-messages";
+const REPLACED = "A backup was restored, so this page was loaded again";
 
 /** What `keepBad` left before the page was loaded anew. */
 function kept(): Message[] {
   try {
     const texts: unknown = JSON.parse(sessionStorage.getItem(KEPT) ?? "[]");
     sessionStorage.removeItem(KEPT);
-    return Array.isArray(texts) ? texts.map((text, at) => ({ id: at + 1, text: String(text), bad: true, brief: false, undo: false, action: undefined })) : [];
+    return Array.isArray(texts) ? texts.map((text, at) => ({ id: at + 1, text: String(text), bad: text !== REPLACED, brief: false, undo: false, action: undefined })) : [];
   } catch {
     return [];
   }
@@ -61,6 +62,13 @@ export function closeMessage(id: number): void {
 export function keepBad(): void {
   try {
     sessionStorage.setItem(KEPT, JSON.stringify(messages.filter(({ bad }) => bad).map(({ text }) => text)));
+  } catch {} // the browser keeps nothing
+}
+
+/** Before the page is loaded anew because its data was replaced. What failed was about the data of before. */
+export function keepReplaced(): void {
+  try {
+    sessionStorage.setItem(KEPT, JSON.stringify([REPLACED]));
   } catch {} // the browser keeps nothing
 }
 

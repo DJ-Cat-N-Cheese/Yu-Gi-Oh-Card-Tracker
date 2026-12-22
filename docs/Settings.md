@@ -156,9 +156,14 @@ run (`0`: cached answers only); the rest are reported as pending. API and MCP: `
   secret paths) and a preview compares counts before anything changes. *Replace everything* swaps
   in the bundle and keeps the old data as `data.pre-restore-<time>/` (local secrets, sessions and,
   for a bundle without images, the image cache are kept). *Only add missing files* never overwrites.
-  Restart OpenYuGi afterwards.
+  OpenYuGi then finishes the changes that are being made, refuses all others, starts again by itself and restores the
+  backup before it reads any data. Every open page is loaded again, on every device, and cannot save anything about the
+  old data. If restoring fails, everything stays as it was and this page says why; after a power cut the next start goes on
+  with it. On Windows the restart is not tested.
 - API (admin key): `GET /api/v1/backup/check?images=true|false` (whether one can be made, and what it would leave out),
   `GET /api/v1/backup/export?images=true|false&allow_pending_migration=false|true`,
-  `POST /api/v1/backup/restore?mode=replace|merge&dry_run=true|false` with the zip as the body.
+  `POST /api/v1/backup/restore?mode=replace|merge&dry_run=true|false` with the zip as the body
+  (without a dry run: 202, and `GET /api/v1/backup/restored` has the result after the restart).
 - CLI: `python -m src.cli backup export [--output FILE] [--no-images] [--allow-pending-migration]`, `backup verify FILE`,
-  `backup restore FILE [--mode merge] [--yes]` (a dry run without `--yes`; stop the server first).
+  `backup restore FILE [--mode merge] [--yes]` (a dry run without `--yes`; stop the server first. One that runs
+  notices it with the next request and starts again; edits it had not saved are offered on Home).

@@ -58,7 +58,7 @@ function Look({ list, onDone }: { list: Refused; onDone: () => void }) {
     <>
       <NotSavedNote change={use} />
       <p>{sentence(list.problem)}. {banCounts(list)}.</p>
-      {list.needs_date && <TextField label="Valid from" type="date" value={date} max={today()} onChange={({ target }) => setDate(target.value)} />}
+      {list.needs_date && <TextField label="Valid from" type="date" value={date} min={list.newest ?? undefined} max={list.newest && list.newest > today() ? list.newest : today()} onChange={({ target }) => setDate(target.value)} />}
       <div className="updates-by-hand-line">
         <Button small busy={use.busy} disabled={list.needs_date && !date} onClick={() => use.run(date)}>Use this list</Button>
         <span className="small">Only if it is right.</span>

@@ -19,6 +19,8 @@ export interface Question {
   card?: number;
   name: string;
   detail: string;
+  /** The printing it is about, as it is stored now. */
+  now?: PrintingNow;
   /** Two long texts to read side by side. */
   texts?: { mine: string; theirs: string };
   copies: number;
@@ -38,6 +40,15 @@ export interface Group {
   questions: Question[];
   all?: Choice;
   none: Choice;
+}
+
+type PrintingNow = RepairQuestion["entries"][number]["options"][number];
+type Scans = components["schemas"]["PictureOverview"]["scans"];
+/** An own photo of this printing. Its rarity may be the very thing in question, so another one does as well. */
+export function scanOf({ card, now }: Question, scans: Scans): Scans[number] | undefined {
+  if (!now) return undefined;
+  const same = scans.filter(({ card_id, set_code }) => card_id === card && set_code.toUpperCase() === now.set_code.toUpperCase());
+  return same.find(({ rarity }) => rarity === now.rarity) ?? same[0];
 }
 
 type Kind = CatalogQuestion["kind"];
@@ -72,6 +83,7 @@ function ofUpdate(question: CatalogQuestion): Question {
     name: question.name,
     detail: [set_code, rarity ?? rarities?.join(", "), value].filter(Boolean).join(" · "),
     ...(isLong && { texts: { mine, theirs } }),
+    ...(kind === "unlisted" && set_code && { now: { set_code, rarity: rarity ?? "" } }),
     copies: 0,
     reason: question.reason,
     images: kind === "artwork" ? (question.image_ids ?? []) : [],
@@ -92,6 +104,7 @@ function ofRepair(topic: string, entry: RepairQuestion["entries"][number]): Ques
     name: entry.name,
     detail: now ? `${now.set_code} · ${now.rarity}` : isLong ? fieldName(field) : `${fieldName(field)}: ${mine} → ${theirs}`,
     ...(isLong && { texts: { mine, theirs } }),
+    ...(now && { now }),
     copies: entry.copies,
     reason: entry.reason,
     images: [],

@@ -206,28 +206,56 @@ test("a backup is checked before anything changes, and restored once although th
   await shot(page, "restore");
   await expectNoSidewaysScroll(page);
   await expectAccessible(page);
+  // The server of these tests is shared, so it does not really restore: tests/test_web_server_process.py does.
   const gate = later();
-  let [sent, arrived] = [0, false];
+  const keys: (string | undefined)[] = [];
+  let last: object | null = null;
+  await page.route("**/api/v1/backup/restored", (route) => route.fulfill({ json: { last } }));
   await page.route("**/api/v1/backup/restore?*", async (route) => {
-    sent++;
-    if (sent > 1) return route.fallback();
+    keys.push(route.request().headers()["idempotency-key"]);
+    if (keys.length > 1) return route.fulfill({ status: 202, json: { dry_run: false, id: "r1", mode: "merge", restarts: true, plan: {} } });
     await gate.promise;
-    arrived = (await route.fetch()).ok(); // Playwright cannot send a file on in every browser
     return route.abort();
   });
   await part(page).getByRole("button", { name: "Restore", exact: true }).click();
   const window = page.locator(".dialog");
+  await expect(window).toContainText("OpenYuGi starts again by itself");
   await window.getByRole("button", { name: "Restore now" }).click();
   await expect(window.getByRole("button", { name: "Cancel" })).toBeDisabled();
   await page.keyboard.press("Escape"); // does nothing now
-  expect(sent).toBe(1);
+  expect(keys).toHaveLength(1);
   gate.resolve();
   await expect(window.getByText(/Trying again is safe/)).toBeVisible();
-  const again = page.waitForResponse("**/api/v1/backup/restore?*");
   await window.getByRole("button", { name: "Try again" }).click();
-  expect((await again).headers()["idempotency-replayed"]).toBe(String(arrived));
-  if (test.info().project.name.startsWith("chromium")) expect(arrived).toBe(true);
-  await expect(part(page).getByText(/^Restored: .* Restart OpenYuGi now\.$/)).toBeVisible();
+  await expect(part(page).getByText("Restoring. OpenYuGi starts again by itself")).toBeVisible();
+  expect(keys[1]).toBe(keys[0]);
+
+  // The server is back and could not restore: the page stays, and says why.
+  last = { id: "r1", at: new Date().toISOString(), mode: "merge", ok: false, error: "There is no space left on the disk", mismatched: [] };
+  let away = true;
+  await page.route("**/api/v1/settings", (route) => (away ? route.fulfill({ status: 503, headers: { "X-OpenYuGi-Restarting": "true" }, json: { detail: "", code: "restarting" } }) : route.fallback()));
+  await page.route("**/api/v1/session", (route) => (away ? route.fulfill({ status: 503, headers: { "X-OpenYuGi-Restarting": "true" }, json: { detail: "", code: "restarting" } }) : route.fallback()));
+  await page.evaluate(() => dispatchEvent(new Event("offline")));
+  await expect(page.getByText("Connection lost, trying again")).toBeVisible();
+  away = false;
+  await expect(part(page).getByText(/^Not restored .*There is no space left on the disk\.$/)).toBeVisible({ timeout: 15_000 });
+  await expect(part(page).getByText("Nothing was changed.")).toBeVisible();
+});
+
+test("a page from before a restore is loaded again, whatever it does next", async ({ page }) => {
+  await openSignedIn(page, "/settings?tab=general");
+  await expect(part(page).getByRole("switch", { name: "Cardmadillo visits" })).toBeEnabled();
+  let sent = "";
+  await page.route("**/api/v1/settings/app", (route) => {
+    sent = route.request().headers()["x-openyugi-data"] ?? "";
+    return route.fulfill({ status: 409, headers: { "X-OpenYuGi-Data": "other" }, json: { detail: "A backup was restored", code: "data_replaced" } });
+  });
+  const loaded = page.waitForEvent("load");
+  await part(page).getByLabel("Language of card texts").selectOption("fr");
+  await loaded;
+  expect(sent).toBe("first");
+  await expect(page.locator(".toast-text").first()).toHaveText("A backup was restored, so this page was loaded again");
+  await expect(part(page).getByLabel("Language of card texts")).toBeVisible();
 });
 
 test("old change logs are added once", async ({ page }) => {

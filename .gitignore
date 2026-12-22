@@ -30,3 +30,8 @@ build/
 *.pt
 debug/scans/
 debug/scan_bench/
+
+# Restoring a backup, beside data/
+.data-restore-*/
+.data-series-*/
+data.pre-restore-*/

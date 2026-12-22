@@ -2,7 +2,7 @@ import { expect, test } from "vitest";
 
 import { allChanges, linesOfRepair } from "./changes";
 import type { CatalogQuestion, RepairQuestion } from "./data";
-import { doneText, groupQuestions, idsOf, withImages } from "./questions";
+import { doneText, groupQuestions, idsOf, scanOf, withImages } from "./questions";
 
 const ask = (id: string, more: Partial<CatalogQuestion>): CatalogQuestion => ({ id, kind: "printing", card_id: 1, name: "Oracle", languages: ["en"], reason: "one source", seen: "2026-12-22", ...more }) as CatalogQuestion;
 const entry = (id: string, more: object) => ({ id, card_id: 2, name: "Golem", copies: 3, reason: "other rarity", language: null, field: null, current: { set_code: "A-E1", rarity: "New" }, proposed: null, options: [], ...more });
@@ -54,4 +54,15 @@ test("a ban list says what it changed, and whether its day is the one from which
   const list = { id: "b", at: "2026-12-22T06:00:00Z", family: "OCG", date: "2026-12-22", is_seen: true, is_first: false, cards: 180, added: 1, removed: 0, changed: 12, undone: null };
   const lines = allChanges([], [], [list, { ...list, id: "a", at: "2026-12-21T06:00:00Z", family: "TCG", date: "2026-10-19", is_seen: false, is_first: true }]);
   expect(lines.map(({ title, since }) => [title, since])).toEqual([["OCG ban list, 1 card added, 12 changed", "Seen on 22 Dec"], ["TCG ban list, 180 cards", "Valid from 19 Oct"]]);
+});
+
+const scan = (scan_id: string, card_id: number, set_code: string, rarity: string) => ({ scan_id, card_id, set_code, rarity, language: "EN", first_edition: false, image_id: 2, scans: 1, poor: 0 });
+
+test("the photo of the printing in question is offered, also if only its rarity is stored differently", () => {
+  const [group] = groupQuestions([ask("a", {})], [{ topic: "stock", title: "x", copies: 3, entries: [entry("x", { options: [{ set_code: "A-EN1", rarity: "New" }] })] } as RepairQuestion]);
+  const question = group!.questions[0]!;
+  expect(scanOf(question, [scan("other card", 3, "A-E1", "New"), scan("other code", 2, "A-E2", "New")])).toBeUndefined();
+  expect(scanOf(question, [scan("rare", 2, "a-e1", "Rare"), scan("new", 2, "A-E1", "New")])?.scan_id).toBe("new");
+  expect(scanOf(question, [scan("rare", 2, "A-E1", "Rare")])?.scan_id).toBe("rare");
+  expect(scanOf(groupQuestions([ask("a", {})], [])[0]!.questions[0]!, [scan("s", 1, "A-E1", "New")])).toBeUndefined();
 });

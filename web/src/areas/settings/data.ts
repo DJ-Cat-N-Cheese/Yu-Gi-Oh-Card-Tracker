@@ -2,6 +2,7 @@ import { queryOptions } from "@tanstack/react-query";
 
 import { api, CLIENT_HEADERS, take } from "../../api/client";
 import { reportConnectionLost } from "../../api/connection";
+import { dataHeader } from "../../api/dataName";
 import { ApiError, ConnectionError } from "../../api/errors";
 import type { components } from "../../api/schema";
 import type { Once } from "../../data/change";
@@ -12,7 +13,7 @@ export type Settings = Schemas["SettingsResponse"];
 export type Key = Schemas["ApiKeyInfo"];
 export type Scope = Schemas["ApiKeyCreateRequest"]["scope"];
 export type Checked = Schemas["CheckedBackup"];
-export type Restored = Schemas["RestoredBackup"];
+export type Waiting = Schemas["WaitingRestore"];
 export type Mode = Checked["mode"];
 
 export const settingsQuery = queryOptions({
@@ -30,6 +31,11 @@ export const devicesQuery = queryOptions({
 export const madeQuery = queryOptions({
   queryKey: ["jobs", "backup", "made"], // loaded again when a job has ended
   queryFn: ({ signal }) => take(api.GET("/api/v1/backup/automatic", { signal })),
+});
+
+export const restoredQuery = queryOptions({
+  queryKey: ["settings", "restored"],
+  queryFn: ({ signal }) => take(api.GET("/api/v1/backup/restored", { signal })),
 });
 
 const localDay = (iso: string): string => {
@@ -74,11 +80,11 @@ export function effectOf({ added, changed, removed }: Checked, mode: Mode): stri
 }
 
 /** Sends a backup. The browser reads it in parts from the disk; `fetch` could not say how far it is. */
-export function sendBackup<Answer extends Checked | Restored>(file: File, mode: Mode, isCheck: boolean, onProgress: (sent: number) => void, once?: Once): Promise<Answer> {
+export function sendBackup<Answer extends Checked | Waiting>(file: File, mode: Mode, isCheck: boolean, onProgress: (sent: number) => void, once?: Once): Promise<Answer> {
   return new Promise((resolve, reject) => {
     const request = new XMLHttpRequest();
     request.open("POST", `/api/v1/backup/restore?${new URLSearchParams({ mode, dry_run: String(isCheck) })}`);
-    for (const [name, value] of Object.entries({ ...CLIENT_HEADERS, ...once, "Content-Type": "application/zip" })) request.setRequestHeader(name, value);
+    for (const [name, value] of Object.entries({ ...CLIENT_HEADERS, ...dataHeader(), ...once, "Content-Type": "application/zip" })) request.setRequestHeader(name, value);
     request.upload.addEventListener("progress", ({ loaded }) => onProgress(Math.min(1, loaded / file.size)));
     const lost = () => {
       reportConnectionLost();

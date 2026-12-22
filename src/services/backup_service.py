@@ -30,7 +30,7 @@ from datetime import datetime, timezone
 from itertools import chain
 from typing import Any, Callable, Dict, Iterable, Iterator, List, Optional, Tuple
 
-from src.core import work_done
+from src.core import waiting_restore, work_done
 from src.core.file_locks import lock_for
 from src.core.persistence import exclusive_files
 from src.core.process_lock import LockTimeout, catalog_lock_file, lock_if_possible, one_turn, process_lock
@@ -52,7 +52,7 @@ SECRET_NAMES = frozenset({".storage_secret", "api_keys.json", ".api_keys.json.lo
 LOCAL_ONLY_DIRS = frozenset({".nicegui", BACKUPS_DIR_NAME, "sources", "review_queue.json.frames", "idempotency"})
 # The overlay's safety copy (#591) is rebuilt from overlay.json after a restore; signed-in
 # browsers belong to this instance (matched by path: a collection may be called "sessions").
-LOCAL_ONLY_FILES = frozenset({"db/overlay.last-good.json", "sessions.json"})
+LOCAL_ONLY_FILES = frozenset({"db/overlay.last-good.json", "sessions.json", waiting_restore.NAME_FILE})
 LOCAL_ONLY_TREES = ("db/pre_overlay/",)
 # ...except the migration reports kept there: the review list of possible deletions travels.
 MIGRATION_REPORT = re.compile(r"db/pre_overlay/migration_report_[a-z0-9]{1,8}\.json")
@@ -618,14 +618,17 @@ def plan_restore(bundle_path: str, data_dir: str = "data", mode: str = "replace"
 def _extract_verified(bundle: zipfile.ZipFile, item: Dict[str, Any], target: str) -> None:
     os.makedirs(os.path.dirname(target), exist_ok=True)
     digest = hashlib.sha256()
-    with bundle.open(DATA_PREFIX + item["path"]) as source, open(target, "wb") as out:
+    part = f"{target}.restoring.tmp"  # half a file must not look like one that is there already
+    with bundle.open(DATA_PREFIX + item["path"]) as source, open(part, "wb") as out:
         for chunk in iter(lambda: source.read(CHUNK), b""):
             digest.update(chunk)
             out.write(chunk)
         out.flush()
         os.fsync(out.fileno())
     if digest.hexdigest() != item["sha256"]:
+        os.remove(part)
         raise BackupError(f"checksum mismatch while extracting {item['path']}")
+    os.replace(part, target)
 
 
 def _keep_price_days(data_dir: str, staging: str) -> Tuple[int, bool]:
@@ -720,10 +723,29 @@ def _keep_recorded(data_dir: str, other: str, report: Dict[str, Any], live_first
                 write_json(path(data_dir, rel), joined)
 
 
+def tidy_left_restore(data_dir: str) -> None:
+    """What a restore that was killed has left beside ``data/``. Folders that it had moved already go back."""
+    data_dir = os.path.abspath(data_dir)
+    parent, name = os.path.split(data_dir)
+    for left in sorted(os.listdir(parent)):
+        staging = os.path.join(parent, left)
+        if left.startswith(f".{name}-series-"):
+            shutil.rmtree(staging, ignore_errors=True)
+        if not left.startswith(f".{name}-restore-") or staging == waiting_restore.folder_of(data_dir):
+            continue
+        if not os.path.isdir(data_dir):  # killed between the two moves of the swap: this is the complete new data
+            os.replace(staging, data_dir)
+            continue
+        for moved in (*CARRY_OVER, IMAGE_CACHE_DIR):
+            if os.path.isdir(os.path.join(staging, moved)) and not os.path.lexists(os.path.join(data_dir, moved)):
+                os.replace(os.path.join(staging, moved), os.path.join(data_dir, moved))
+        shutil.rmtree(staging, ignore_errors=True)
+
+
 def restore_bundle(bundle_path: str, data_dir: str = "data", mode: str = "replace",
                    convert_legacy: bool = True) -> Dict[str, Any]:
-    """Restore a verified bundle. Returns a verification report; ``restart_required``
-    tells the caller that a running app must restart to drop its caches."""
+    """Restore a verified bundle. Returns a verification report. Only while no server works
+    with ``data_dir``; one that does notices it and starts again (``src.web.data_guard``)."""
     plan = plan_restore(bundle_path, data_dir, mode)  # verifies everything first
     data_dir = os.path.abspath(data_dir)
     parent = os.path.dirname(data_dir)
@@ -733,7 +755,8 @@ def restore_bundle(bundle_path: str, data_dir: str = "data", mode: str = "replac
         manifest = read_manifest(bundle)
         if mode == "merge":
             local_keys = _local_keys(data_dir) if os.path.isdir(data_dir) else {}
-            os.makedirs(parent, exist_ok=True)
+            os.makedirs(data_dir, exist_ok=True)
+            waiting_restore.give_name(data_dir)  # before the first file: from now on it is other data
             with tempfile.TemporaryDirectory(prefix=f".{os.path.basename(data_dir)}-series-", dir=parent) as aside:
                 for item in manifest["files"]:
                     joined = item["path"].startswith(PRICE_SERIES) or item["path"] in (TOTALS, STATED_LINKS)  # below
@@ -781,6 +804,8 @@ def restore_bundle(bundle_path: str, data_dir: str = "data", mode: str = "replac
                             moved.append(name)
                         else:
                             shutil.copy2(src, dst, follow_symlinks=False)
+                waiting_restore.give_name(staging)
+                if os.path.exists(data_dir):
                     os.replace(data_dir, backup_dir)
                     report["pre_restore_backup"] = backup_dir
                 try:
@@ -806,7 +831,6 @@ def restore_bundle(bundle_path: str, data_dir: str = "data", mode: str = "replac
     report["verified"] = not mismatched
     report["mismatched"] = mismatched[:50]
     report["counts"] = entity_counts(restored)
-    report["restart_required"] = True
     from src.core.audit import AuditLog  # noqa: PLC0415
 
     restored_log = AuditLog(os.path.join(data_dir, "audit"))

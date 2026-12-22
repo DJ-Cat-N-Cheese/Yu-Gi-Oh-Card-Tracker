@@ -32,6 +32,7 @@ from src.services.scan_timestamp_migration import migrate_all
 from src.services.updates import catalog_updates, update_scheduler
 from src.services.ygo_api import ygo_service
 from src.web import live, media, opening_news, pages  # noqa: F401  (opening_news registers itself)
+from src.web.data_guard import DataGuardMiddleware, data_guard
 from src.web.idempotency import IdempotencyMiddleware
 from src.web.security import SecurityHeadersMiddleware
 from src.web.shutdown import RunningRequestsMiddleware
@@ -55,7 +56,8 @@ async def _stop() -> None:
     delayed save, then the updates and the other services, and last the history worker, so that it writes all
     their entries."""
     async def edits_and_updates() -> None:
-        await save_then_stop(collection_autosave.flush_all, update_scheduler.stop)
+        save = collection_autosave.keep_all if data_guard.replaced else collection_autosave.flush_all
+        await save_then_stop(save, update_scheduler.stop)
 
     await background.run("edits and updates", edits_and_updates)
     await background.stop_all()
@@ -70,6 +72,7 @@ async def lifespan(_app: FastAPI) -> AsyncIterator[None]:
             os.makedirs(folder, exist_ok=True)
         except OSError as error:  # a full disk: what is there can still be looked at
             logger.error("The folder %s could not be made: %s", folder, error)
+    data_guard.start()
     live.channel.start()
     await background.run("backup before the update", automatic_backup.before_update)  # before anything changes the data
     # Write history entries that were spooled because a previous write failed, and keep retrying.
@@ -113,6 +116,7 @@ def create_app() -> FastAPI:
     install_error_handlers(app)
     app.add_middleware(IdempotencyMiddleware)
     app.add_middleware(AuthenticationMiddleware)
+    app.add_middleware(DataGuardMiddleware)
     app.add_middleware(GZipMiddleware, minimum_size=1000, compresslevel=5)  # leaves pictures and zip files alone
     app.add_middleware(UnexpectedErrorMiddleware)
     app.add_middleware(SecurityHeadersMiddleware)  # around the others, so refusals and errors carry the headers too

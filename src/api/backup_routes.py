@@ -4,20 +4,25 @@ from __future__ import annotations
 
 import os
 import tempfile
+from dataclasses import asdict
 from typing import Any, Dict, List, Literal, Optional, Union
 
-from fastapi import HTTPException, Query, Request, status
+from fastapi import HTTPException, Query, Request, Response, status
 from fastapi.responses import FileResponse
 from pydantic import BaseModel, ConfigDict, Field
 from starlette.background import BackgroundTask
 
 from src.api.common import ADMIN, make_router
+from src.api.errors import ApiError
 from src.api.routes_jobs import JobOut
+from src.core import waiting_restore
+from src.core.actor_context import get_current_actor
 from src.core.audit import audit
 from src.services import automatic_backup, backup_service
 from src.services.async_utils import io_bound
 from src.services.jobs import jobs
 from src.services.legacy_history import convert_legacy_history
+from src.web.data_guard import data_guard
 
 router = make_router("backup")
 
@@ -107,19 +112,29 @@ class CheckedBackup(RestorePlan):
     dry_run: Literal[True]
 
 
-class RestoredBackup(BaseModel):
-    model_config = ConfigDict(extra="allow")
+class WaitingRestore(BaseModel):
+    """The backup is checked and is restored while OpenYuGi starts again. Until then every request is refused."""
+
     dry_run: Literal[False]
+    id: str = Field(description="`GET /backup/restored` has the result under this id")
     mode: Literal["replace", "merge"]
+    restarts: bool = Field(description="False: OpenYuGi cannot start itself again here; somebody has to do it")
     plan: RestorePlan
-    restored_files: int
-    restored_bytes: int
-    verified: bool = Field(description="Every file of the backup is there with its size")
-    mismatched: List[str]
-    counts: Dict[str, int]
-    restart_required: bool = Field(description="The app works with the data from before until it is started again")
-    pre_restore_backup: Optional[str] = Field(None, description="The folder that has the data from before")
-    legacy_history: Optional[LegacyTotals] = None
+
+
+class RestoreResult(BaseModel):
+    id: str
+    at: str
+    mode: Literal["replace", "merge"]
+    ok: bool = Field(description="Every file of the backup is there with its size")
+    error: Optional[str] = Field(None, description="Why it was not restored, or not completely")
+    files: Optional[int] = Field(None, description="Restored files. Null: nothing was changed")
+    mismatched: List[str] = []
+    kept_in: Optional[str] = Field(None, description="The folder beside `data` that has the data from before")
+
+
+class LastRestore(BaseModel):
+    last: Optional[RestoreResult] = None
 
 
 def _remove(path: str) -> None:
@@ -199,27 +214,40 @@ async def _receive_upload(request: Request) -> str:
     return path
 
 
-@router.post("/backup/restore", dependencies=ADMIN, response_model=Union[CheckedBackup, RestoredBackup], response_model_exclude_unset=True,
+@router.post("/backup/restore", dependencies=ADMIN, response_model=Union[CheckedBackup, WaitingRestore], response_model_exclude_unset=True,
              openapi_extra={"requestBody": {"required": True, "content": {"application/zip": {
                  "schema": {"type": "string", "format": "binary"}}}}})
-async def restore_backup(request: Request,
+async def restore_backup(request: Request, response: Response,
                          mode: str = Query("replace", pattern="^(replace|merge)$"),
                          dry_run: bool = Query(True, description="Only verify and report (default)"),
                          legacy: bool = Query(True, description="Convert legacy changelogs after restoring")
                          ) -> Any:
     """Verify a bundle (request body) and, unless ``dry_run``, restore it.
 
-    A tampered or incomplete bundle is rejected with 422 before anything changes.
-    ``replace`` keeps the previous data as ``data.pre-restore-<time>/``; restart the app afterwards."""
+    A tampered or incomplete bundle is rejected with 422 before anything changes. Otherwise the answer is 202: OpenYuGi
+    finishes the changes that are being made, starts again by itself and restores the backup before it reads any data.
+    Then ``GET /backup/restored`` has the result. ``replace`` keeps the previous data as ``data.pre-restore-<time>/``."""
     path = await _receive_upload(request)
     try:
+        plan = await io_bound(backup_service.plan_restore, path, DATA_DIR, mode)
         if dry_run:
-            return {"dry_run": True, **await io_bound(backup_service.plan_restore, path, DATA_DIR, mode)}
-        return {"dry_run": False, **await io_bound(backup_service.restore_bundle, path, DATA_DIR, mode, legacy)}
+            return {"dry_run": True, **plan}
+        if data_guard.closed:
+            raise ApiError(503, "Another backup is being restored", "restarting")
+        actor = asdict(get_current_actor())
+        restore = await io_bound(waiting_restore.put, path, DATA_DIR, mode, legacy, actor)
+        response.status_code = status.HTTP_202_ACCEPTED
+        return {"dry_run": False, "id": restore, "mode": mode, "restarts": data_guard.close(), "plan": plan}
     except backup_service.BackupError as exc:
         raise HTTPException(status_code=status.HTTP_422_UNPROCESSABLE_ENTITY, detail=str(exc)) from exc
     finally:
         _remove(path)
+
+
+@router.get("/backup/restored", dependencies=ADMIN, response_model=LastRestore)
+async def last_restore() -> LastRestore:
+    """How the last restore through the web app or this API ended."""
+    return LastRestore(last=await io_bound(waiting_restore.result, DATA_DIR))
 
 
 @router.post("/history/legacy-import", dependencies=ADMIN, response_model=LegacyImport)

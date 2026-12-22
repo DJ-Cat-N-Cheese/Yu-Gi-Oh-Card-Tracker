@@ -1,5 +1,7 @@
 import { useSyncExternalStore } from "react";
 
+import { DATA_HEADER, isSameData } from "./dataName";
+
 /**
  * Whether the server answers. A failed request marks the connection as lost; from then on this
  * module asks the server again until it answers. `navigator.onLine` is not used as the answer:
@@ -71,15 +73,15 @@ async function probe(): Promise<void> {
 async function serverAnswers(): Promise<boolean> {
   try {
     const response = await fetch(PROBE_URL, { cache: "no-store", signal: AbortSignal.timeout(PROBE_TIMEOUT_MS) });
-    return !isGatewayFailure(response);
+    return !isGatewayFailure(response) && isSameData(response.headers.get(DATA_HEADER));
   } catch {
     return false;
   }
 }
 
-/** A reverse proxy answers these when OpenYuGi itself does not run. */
+/** A reverse proxy answers these when OpenYuGi itself does not run. OpenYuGi says itself when it starts again. */
 export function isGatewayFailure(response: Response): boolean {
-  return [502, 503, 504].includes(response.status) && !isJson(response);
+  return [502, 503, 504].includes(response.status) && (!isJson(response) || response.headers.has("X-OpenYuGi-Restarting"));
 }
 
 function isJson(response: Response): boolean {

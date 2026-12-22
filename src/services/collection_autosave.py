@@ -180,6 +180,21 @@ def unsaved_files() -> List[str]:
     return sorted({filename for autosave in list(_with_unsaved_edits) for _, filename in autosave._pending.values()})
 
 
+def _keep(autosave: CollectionAutosave) -> None:
+    for collection, filename in autosave.give_up():
+        try:
+            unsaved_edits.keep(persistence, collection, filename)
+        except Exception:
+            logger.critical("Edits of %s could neither be saved nor kept for the next start and are lost",
+                            filename, exc_info=True)
+
+
+async def keep_all() -> None:
+    """Keep the unsaved edits for the next start without saving them: the data was replaced meanwhile."""
+    for autosave in list(_with_unsaved_edits):
+        _keep(autosave)
+
+
 async def flush_all() -> None:
     """Save the unsaved edits of all pages, also of closed tabs (app shutdown).
 
@@ -192,9 +207,4 @@ async def flush_all() -> None:
             await autosave.flush(refused_too=False)
         except Exception:
             pass  # logged by flush
-        for collection, filename in autosave.give_up():
-            try:
-                unsaved_edits.keep(persistence, collection, filename)
-            except Exception:
-                logger.critical("Edits of %s could neither be saved nor kept for the next start and are lost",
-                                filename, exc_info=True)
+        _keep(autosave)

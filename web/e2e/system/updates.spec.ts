@@ -27,7 +27,7 @@ const BANS = {
     { id: "bl-1", at: at(2), family: "TCG", date: "2026-11-01", is_seen: false, is_first: false, cards: 201, added: 1, removed: 0, changed: 1, undone: null },
     { id: "bl-2", at: at(4), family: "OCG", date: "2026-12-20", is_seen: true, is_first: true, cards: 182, added: 182, removed: 0, changed: 0, undone: null },
   ],
-  waiting: [{ id: "wait-Genesys", family: "Genesys", seen: at(2), date: null, needs_date: false, problem: "the new list has only 310 cards instead of 640", cards: 310, cards_before: 640, added: 0, removed: 330, changed: 0 }],
+  waiting: [{ id: "wait-Genesys", family: "Genesys", seen: at(2), date: null, needs_date: false, newest: "2026-11-02", problem: "the new list has only 310 cards instead of 640", cards: 310, cards_before: 640, added: 0, removed: 330, changed: 0 }],
 };
 const REPAIR = { id: "p1", at: at(50), corrected: 312, copies: 40, kinds: { owned: 312 }, undone: false, kept: 0 };
 

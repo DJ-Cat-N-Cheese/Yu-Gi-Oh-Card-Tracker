@@ -451,6 +451,7 @@ class WaitingBanList(BanListCounts):
     seen: str
     date: Optional[str]
     needs_date: bool = Field(description="Taking it over needs the day from which it counts")
+    newest: Optional[str] = Field(description="The day of the list that is used now. An earlier one is refused")
     problem: str = Field(description="Text for people")
     cards_before: Optional[int] = Field(description="Of the newest list; null: there is none")
 

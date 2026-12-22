@@ -4195,10 +4195,31 @@ export interface paths {
          * Restore Backup
          * @description Verify a bundle (request body) and, unless ``dry_run``, restore it.
          *
-         *     A tampered or incomplete bundle is rejected with 422 before anything changes.
-         *     ``replace`` keeps the previous data as ``data.pre-restore-<time>/``; restart the app afterwards.
+         *     A tampered or incomplete bundle is rejected with 422 before anything changes. Otherwise the answer is 202: OpenYuGi
+         *     finishes the changes that are being made, starts again by itself and restores the backup before it reads any data.
+         *     Then ``GET /backup/restored`` has the result. ``replace`` keeps the previous data as ``data.pre-restore-<time>/``.
          */
         post: operations["restore_backup_api_v1_backup_restore_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/backup/restored": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Last Restore
+         * @description How the last restore through the web app or this API ended.
+         */
+        get: operations["last_restore_api_v1_backup_restored_get"];
+        put?: never;
+        post?: never;
         delete?: never;
         options?: never;
         head?: never;
@@ -8993,6 +9014,10 @@ export interface components {
                 [key: string]: number;
             };
         };
+        /** LastRestore */
+        LastRestore: {
+            last?: components["schemas"]["RestoreResult"] | null;
+        };
         /** LatestPrice */
         LatestPrice: {
             /** Key */
@@ -11853,6 +11878,43 @@ export interface components {
              */
             overwrite?: string | null;
         };
+        /** RestoreResult */
+        RestoreResult: {
+            /** Id */
+            id: string;
+            /** At */
+            at: string;
+            /**
+             * Mode
+             * @enum {string}
+             */
+            mode: "replace" | "merge";
+            /**
+             * Ok
+             * @description Every file of the backup is there with its size
+             */
+            ok: boolean;
+            /**
+             * Error
+             * @description Why it was not restored, or not completely
+             */
+            error?: string | null;
+            /**
+             * Files
+             * @description Restored files. Null: nothing was changed
+             */
+            files?: number | null;
+            /**
+             * Mismatched
+             * @default []
+             */
+            mismatched: string[];
+            /**
+             * Kept In
+             * @description The folder beside `data` that has the data from before
+             */
+            kept_in?: string | null;
+        };
         /** Restored */
         Restored: {
             /** Collection */
@@ -11867,48 +11929,6 @@ export interface components {
              * @description For `POST /undo`. Null if they also changed something that is no copy
              */
             undo_id?: string | null;
-        };
-        /** RestoredBackup */
-        RestoredBackup: {
-            /**
-             * Dry Run
-             * @constant
-             */
-            dry_run: false;
-            /**
-             * Mode
-             * @enum {string}
-             */
-            mode: "replace" | "merge";
-            plan: components["schemas"]["RestorePlan"];
-            /** Restored Files */
-            restored_files: number;
-            /** Restored Bytes */
-            restored_bytes: number;
-            /**
-             * Verified
-             * @description Every file of the backup is there with its size
-             */
-            verified: boolean;
-            /** Mismatched */
-            mismatched: string[];
-            /** Counts */
-            counts: {
-                [key: string]: number;
-            };
-            /**
-             * Restart Required
-             * @description The app works with the data from before until it is started again
-             */
-            restart_required: boolean;
-            /**
-             * Pre Restore Backup
-             * @description The folder that has the data from before
-             */
-            pre_restore_backup?: string | null;
-            legacy_history?: components["schemas"]["LegacyTotals"] | null;
-        } & {
-            [key: string]: unknown;
         };
         /**
          * ResultLineOut
@@ -14174,6 +14194,11 @@ export interface components {
              */
             needs_date: boolean;
             /**
+             * Newest
+             * @description The day of the list that is used now. An earlier one is refused
+             */
+            newest: string | null;
+            /**
              * Problem
              * @description Text for people
              */
@@ -14194,6 +14219,33 @@ export interface components {
             kind: string;
             /** Rows */
             rows: number;
+        };
+        /**
+         * WaitingRestore
+         * @description The backup is checked and is restored while OpenYuGi starts again. Until then every request is refused.
+         */
+        WaitingRestore: {
+            /**
+             * Dry Run
+             * @constant
+             */
+            dry_run: false;
+            /**
+             * Id
+             * @description `GET /backup/restored` has the result under this id
+             */
+            id: string;
+            /**
+             * Mode
+             * @enum {string}
+             */
+            mode: "replace" | "merge";
+            /**
+             * Restarts
+             * @description False: OpenYuGi cannot start itself again here; somebody has to do it
+             */
+            restarts: boolean;
+            plan: components["schemas"]["RestorePlan"];
         };
         /** WhoAmIResponse */
         WhoAmIResponse: {
@@ -25839,7 +25891,45 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["CheckedBackup"] | components["schemas"]["RestoredBackup"];
+                    "application/json": components["schemas"]["CheckedBackup"] | components["schemas"]["WaitingRestore"];
+                };
+            };
+            /** @description The request was refused */
+            "4XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description The server failed */
+            "5XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
+    last_restore_api_v1_backup_restored_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["LastRestore"];
                 };
             };
             /** @description The request was refused */
