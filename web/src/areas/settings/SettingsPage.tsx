@@ -13,6 +13,7 @@ import { Backup } from "./Backup";
 import { General } from "./General";
 import { Keys } from "./Keys";
 import { OldLogs } from "./OldLogs";
+import { SampleCollection } from "./SampleCollection";
 
 interface Part {
   id: string;
@@ -25,7 +26,7 @@ const PARTS: Part[] = [
   { id: "account", title: "Account", hint: "name, password, devices", content: <Account /> },
   { id: "keys", title: "Assistants and API", hint: "keys", content: <Keys /> },
   { id: "backup", title: "Backup", hint: "download, restore", content: <Backup /> },
-  { id: "data", title: "Data", hint: "old change logs", content: <OldLogs /> },
+  { id: "data", title: "Data", hint: "sample cards, old change logs", content: <><SampleCollection /><OldLogs /></> },
   { id: "about", title: "About", hint: "version, documentation", content: <About /> },
 ];
 

@@ -1,0 +1,2 @@
+.delete-collection { display: grid; gap: var(--s5); max-width: 520px; }
+.delete-collection p { margin: 0; }

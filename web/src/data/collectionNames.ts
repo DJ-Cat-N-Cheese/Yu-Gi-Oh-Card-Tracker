@@ -4,6 +4,9 @@ import { collectionName, collectionsQuery } from "./openCollection";
 import { preferencesQuery } from "./preferences";
 import { fileRenamed, nameNow } from "./undo";
 
+/** What belongs to a collection and is loaded somewhere: it goes along with a new name, a deletion and its Undo. */
+export const OF_A_COLLECTION = ["collections", "images", "purchases", "decks", "sealed", "imports"] as const;
+
 /** Two names with the same result are one file on Windows and macOS: `Straße` and `STRASSE`, `Café` however the accent is stored. */
 export const alike = (name: string) => name.normalize("NFC").toUpperCase().toLowerCase().normalize("NFC");
 

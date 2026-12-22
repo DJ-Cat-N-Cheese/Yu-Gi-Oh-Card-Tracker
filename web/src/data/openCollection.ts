@@ -13,6 +13,9 @@ export const collectionsQuery = queryOptions({
 /** The file name without its ending, as every list shows it. */
 export const collectionName = (file: string): string => file.replace(/\.(json|ya?ml)$/i, "");
 
+/** Made by "Try it with sample cards", and not renamed: `Sample Collection.json`, `Sample Collection (2).json`. */
+export const isSample = (file: string): boolean => /^Sample Collection( \(\d+\))?\.json$/.test(file);
+
 /** Which file is open: the one chosen last if it is still there, otherwise the first. `null`: there is none. */
 export function openFile(chosen: string | null | undefined, files: string[] | undefined): string | null | undefined {
   if (!files) return chosen ?? undefined; // most likely it is there, so its cards can load already
