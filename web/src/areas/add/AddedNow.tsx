@@ -10,53 +10,89 @@ import { KeptList } from "../../ui/keptPlaces";
 import { LargePicture } from "../../ui/LargePicture";
 import { MenuButton } from "../../ui/Menu";
 import { RightClick } from "../../ui/RightClick";
-import { type Added, forgetAdded } from "./added";
+import { type Added, forgetAdded, type Touched } from "./added";
 import { type Lines, takeFrom } from "./lines";
-import { StackLine } from "./StackLine";
+import { GoneLine, StackLine } from "./StackLine";
+import { signed } from "../../ui/Stepper";
 
 export interface AddedLine {
   key: string;
-  stack: number;
-  before: number;
+  /** Undefined if no copy is left. */
+  stack: number | undefined;
+  was: Touched;
+  /** So many more than before, or less. */
+  change: number;
 }
 
-/** What was added and is still there, the last one first. */
-export function addedLines(library: Library, added: Added): { lines: AddedLine[]; copies: number } {
+/** What is different now, the last change first: what came, and what went. */
+export function addedLines(library: Library, added: Added): { came: AddedLine[]; went: AddedLine[]; added: number; removed: number } {
   const { collection, stacks } = library;
-  if (!collection || added.size === 0) return { lines: [], copies: 0 };
-  const stackOf = new Map(collection.entries.card_id.map((_, stack) => [keyOf(collection, stack), stack]));
-  const lines = [...added].toReversed().flatMap(([key, before]) => {
+  const stackOf = new Map(collection && added.size > 0 ? collection.entries.card_id.map((_, stack) => [keyOf(collection, stack), stack]) : []);
+  const lines = !collection ? [] : [...added].toReversed().map(([key, was]): AddedLine => {
     const stack = stackOf.get(key);
-    return stack !== undefined && stacks.quantity[stack]! > before ? [{ key, stack, before }] : [];
+    return { key, stack, was, change: (stack === undefined ? 0 : stacks.quantity[stack]!) - was.before };
   });
-  return { lines, copies: lines.reduce((sum, { stack, before }) => sum + stacks.quantity[stack]! - before, 0) };
+  const sum = (some: AddedLine[]) => some.reduce((all, { change }) => all + Math.abs(change), 0);
+  const came = lines.filter(({ change }) => change > 0);
+  const went = lines.filter(({ change }) => change < 0);
+  return { came, went, added: sum(came), removed: sum(went) };
 }
 
 const AT_ONCE = 30;
 
-/** Right after adding: the number can be put right, and a wrong card taken out again. `lifts`: also by dragging it away. */
-export function AddedNow({ library, file, added, lines: known, lifts = false }: { library: Library; file: string; added: Added; lines: Lines; lifts?: boolean }) {
-  const { lines } = useMemo(() => addedLines(library, added), [library, added]);
+interface AddedNowProps {
+  library: Library;
+  file: string;
+  added: Added;
+  lines: Lines;
+  /** Copies that were taken out can be put back. */
+  putBack: (line: AddedLine, out: number) => void;
+  /** How many of a stack that is gone are out, with what is on its way back: `−2`. */
+  stillOut: (was: Touched) => number;
+  /** Also by dragging. */
+  lifts?: boolean;
+}
+
+/** Right after a change: every number can be put right, in both directions. */
+export function AddedNow({ library, added, ...rest }: AddedNowProps) {
+  const { came, went, ...sums } = useMemo(() => addedLines(library, added), [library, added]);
+  return (
+    <div className="add-now"><RightClick run={takeFrom(rest.lines)}><LargePicture>
+      <Part {...rest} library={library} kind="added" lines={came} known={rest.lines} sum={sums.added} />
+      <Part {...rest} library={library} kind="removed" lines={went} known={rest.lines} sum={sums.removed} />
+      {came.length + went.length === 0 && <p className="small">Nothing yet.</p>}
+    </LargePicture></RightClick></div>
+  );
+}
+
+type PartProps = Omit<AddedNowProps, "added" | "lines"> & { kind: "added" | "removed"; lines: AddedLine[]; known: Lines; sum: number };
+
+/** The list stays in the page while its last line is still saving, so it is there without lines too. */
+function Part({ library, file, kind, lines, known, sum, putBack, stillOut, lifts = false }: PartProps) {
   const overview = useQuery(overviewQuery).data;
   const [all, setAll] = useState(false);
   return (
-    <div className="add-now"><RightClick run={takeFrom(known)}><LargePicture>
+    <section className={`add-part add-part--${kind}`} aria-label={kind === "added" ? "Added" : "Removed"}>
+      {sum > 0 && <h3>{kind === "added" ? "Added" : "Removed"} <span>{signed(kind === "added" ? sum : -sum)} {sum === 1 ? "card" : "cards"}</span></h3>}
       <KeptList
-        label="Added now"
-        empty={<p className="small">Nothing yet. Tap a card to add a copy.</p>}
+        label={kind === "added" ? "Added now" : "Removed now"}
+        empty={null}
         count={all ? lines.length : Math.min(lines.length, AT_ONCE)}
         keyAt={(index) => lines[index]!.key}
         render={(index) => {
-          const { key, stack, before } = lines[index]!;
-          return <StackLine key={`${file} ${key}`} library={library} overview={overview} file={file} stack={stack} line={key} lines={known} lifts={lifts} before={before} />;
+          const line = lines[index]!;
+          const { key, stack, was } = line;
+          return stack === undefined
+            ? <GoneLine key={`${file} ${key}`} library={library} overview={overview} was={was} out={stillOut(was)} onBack={(out) => putBack(line, out)} />
+            : <StackLine key={`${file} ${key}`} library={library} overview={overview} file={file} stack={stack} line={key} lines={known} lifts={lifts} since={{ before: was.before, kind }} />;
         }}
       />
       {!all && lines.length > AT_ONCE && <Button small look="quiet" onClick={() => setAll(true)}>Show all {lines.length}</Button>}
-    </LargePicture></RightClick></div>
+    </section>
   );
 }
 
 export function AddedMenu({ file, empty }: { file: string; empty: boolean }) {
   const undo = useUndoEntry();
-  return <MenuButton label="Added now" icon="more" entries={[undo, { label: "Start a new list", hint: "The cards stay in the collection", icon: "check", disabled: empty, onSelect: () => forgetAdded(file) }]} />;
+  return <MenuButton label="Changed now" icon="more" entries={[undo, { label: "Start a new list", hint: "Your collection stays as it is", icon: "check", disabled: empty, onSelect: () => forgetAdded(file) }]} />;
 }

@@ -1,0 +1,81 @@
+import { expect, test } from "vitest";
+
+import type { components } from "../../api/schema";
+import { idOfPrinting } from "../../data/library";
+import { EMPTY_FILTER } from "../../data/query/filter";
+import { type TestStack, testLibrary } from "../../data/testLibrary";
+import { addedOf, forgetAdded, rememberAdded } from "./added";
+import { addOperation, onePerPrinting } from "./copies";
+import { type Coming, onItsWay, passes, sourcesOf, sourceToTake } from "./stacks";
+import { addStep, joined, stepWords, takeStep } from "./useAddCopies";
+
+const CARDS = [{ id: 1, name: "Azure", images: [1], printings: [{ code: "AB-EN001", rarity: "Common" }, { code: "AB-EN001", rarity: "Rare" }] }];
+const NEW = { language: "EN", condition: "Near Mint", firstEdition: false, storage: null };
+const stack = (more: Partial<TestStack> = {}): TestStack => ({ id: 1, code: "AB-EN001", rarity: "Common", image: 1, condition: "Near Mint", language: "EN", quantity: 2, ...more });
+const ask = (stacks: TestStack[], coming: Coming[] = [], chosen?: number) => {
+  const library = testLibrary(CARDS, stacks);
+  const sources = sourcesOf(library, onePerPrinting(library, "EN"), 0, NEW, coming);
+  const source = sourceToTake(sources, chosen === undefined ? undefined : sources[chosen]!.kind);
+  return { sources, source };
+};
+
+test("the copy like the new ones goes first, then the only kind there is; otherwise it is asked", () => {
+  expect(ask([stack({ condition: "Played" }), stack()]).source).toMatchObject({ stack: 1, fits: true });
+  expect(ask([stack({ condition: "Played", storage: "Blue" })]).source).toMatchObject({ stack: 0, fits: false });
+  const several = [stack({ condition: "Played" }), stack({ first: true })];
+  expect(ask(several)).toMatchObject({ sources: [{ copies: 2 }, { copies: 2 }], source: undefined });
+  expect(ask(several, [], 1).source).toMatchObject({ stack: 1 });
+  expect(ask([stack({ rarity: "Rare" })])).toEqual({ sources: [], source: undefined });
+});
+
+test("what is on its way counts, so fast presses never take more than there is", () => {
+  const library = testLibrary(CARDS, [stack()]);
+  const one = addStep("a.json", idOfPrinting(library, 0), addOperation(library, 0, NEW, 1));
+  const less = { ...one, copies: -1 };
+  expect(ask([stack()], [less]).source).toMatchObject({ copies: 1 });
+  expect(ask([stack()], [less, less])).toEqual({ sources: [], source: undefined });
+  expect(ask([], [one]).source).toMatchObject({ copies: 1, fits: true }); // it is not in the collection yet
+  expect(ask([], [one, less]).source).toBeUndefined();
+});
+
+test("a copy that came and went before it was sent is none; the rest is one operation for each kind", () => {
+  const library = testLibrary(CARDS, [stack({ condition: "Played" })]);
+  const more = addStep("a.json", "a", addOperation(library, 0, NEW, 1));
+  const back = takeStep(library, "a.json", "a", more.kind, undefined);
+  const [played] = ask([stack({ condition: "Played" })]).sources;
+  const other = takeStep(library, "a.json", "a", played!.kind, played!.stack);
+  expect(joined([more, back])).toEqual([]);
+  expect(joined([more, more, back, other, other])).toMatchObject([{ op: "add", quantity: 1 }, { op: "remove", quantity: 2, entry: { condition: "Played" } }]);
+  expect(joined([other])[0]).not.toHaveProperty("entry.expected_quantity"); // another device may have changed the number
+  expect([stepWords(1, 0), stepWords(0, 2), stepWords(2, 1)]).toEqual(["1 copy added", "2 copies removed", "2 copies added, 1 removed"]);
+});
+
+type Answer = components["schemas"]["CollectionStack"];
+const answer = (quantity: number): Answer => ({
+  key: "k", card_id: 1, name: "Azure", variant_id: "v", set_code: "AB-EN001", rarity: "Common", image_id: 1, condition: "Near Mint", language: "EN", first_edition: false, quantity, purchase_price: 1.5, purchase_date: "2026-01-02",
+} as Answer);
+
+test("the list knows how many there were before, also when the last copy has gone", () => {
+  const library = testLibrary(CARDS, [stack()]);
+  const more = addStep("a.json", "a", addOperation(library, 0, NEW, 1));
+  const less = takeStep(library, "a.json", "a", more.kind, undefined);
+  rememberAdded("a.json", { changed: [answer(3)], removed: [] }, [more]);
+  expect(addedOf("a.json").get("k")).toMatchObject({ before: 2, paid: 1.5, bought: "2026-01-02" });
+  rememberAdded("a.json", { changed: [], removed: ["k", "of another device"] }, [less, less, less]);
+  expect([...addedOf("a.json")]).toMatchObject([["k", { before: 2, kind: { set_code: "AB-EN001" } }]]);
+  forgetAdded("a.json");
+  const was = { before: 1, kind: more.kind, paid: null, bought: null };
+  rememberAdded("a.json", { changed: [], removed: ["k"] }, [less], new Map([["k", was]]));
+  expect(addedOf("a.json").get("k")).toEqual(was);
+  forgetAdded("a.json");
+});
+
+test("the filters for copies say which kinds the minus means; the empty name is no storage", () => {
+  const [loose, blue] = ask([stack({ first: true }), stack({ condition: "Played", storage: "Blue" })]).sources.map(({ kind }) => kind);
+  expect([passes(loose!, EMPTY_FILTER), passes(blue!, EMPTY_FILTER)]).toEqual([true, true]);
+  for (const filter of [{ storages: ["Blue"] }, { conditions: ["Played"] }, { firstEdition: false }]) {
+    expect([passes(loose!, { ...EMPTY_FILTER, ...filter }), passes(blue!, { ...EMPTY_FILTER, ...filter })]).toEqual([false, true]);
+  }
+  expect([passes(loose!, { ...EMPTY_FILTER, storages: [""] }), passes(blue!, { ...EMPTY_FILTER, languages: ["DE"] })]).toEqual([true, false]);
+  expect(onItsWay([{ kind: blue!, copies: 2 }, { kind: loose!, copies: 5 }, { kind: blue!, copies: -1 }], blue!)).toBe(1);
+});

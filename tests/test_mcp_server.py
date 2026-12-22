@@ -167,6 +167,26 @@ def test_collection_storage_and_history_tools_act_as_the_key_with_source_mcp(app
     assert _data(run(_call(api, "history_query", {"source": "mcp", "limit": 50})))["items"]
 
 
+def test_single_copies_are_taken_out_and_put_back(app_env):  # noqa: F811
+    entry = {"card_id": 2, "set_code": "SDY-006", "rarity": "Ultra Rare", "storage_location": "Binder A"}
+    take = lambda copies: ("collection_batch", {"collection": "main.json", "operations": [{"op": "remove", "entry": entry, "quantity": copies}]})  # noqa: E731
+    api = app_env.api("write")
+    added, one, back, too_many = run(_calls(
+        api, ("collection_add_card", {"collection": "main.json", **entry, "quantity": 3}), take(1),
+        ("collection_add_card", {"collection": "main.json", **entry, "quantity": 1}), take(9)))
+    copies = _data(added)["collection"]["copies"]
+    assert _data(one)["collection"]["copies"] == copies - 1 and _data(one)["undo"]
+    assert _data(back)["collection"]["copies"] == copies
+    assert "Only 3 copies" in _error(too_many)
+
+    async def listing():
+        async with Client(build_server(api, output_dir="")) as client:
+            return {t.name: t.description for t in (await client.list_tools()).tools}
+
+    assert "collection_batch" in run(listing())["collection_remove_card"]  # it takes all copies itself
+
+
+
 def test_deck_tools(app_env):
     api = app_env.api("write")
     created, got, saved, listed, owned, imported = run(_calls(

@@ -225,7 +225,7 @@ function SubTabs({ here, path }: { here: Here; path: string }) {
 
 function BottomBar({ here, path }: { here: Here; path: string }) {
   const [home, cards, , decks] = AREAS;
-  const scan = here.area?.to === "/scan"; // Review, Add by hand and Import belong to it
+  const scan = here.area?.to === "/scan"; // Review, Add or remove and Import belong to it
   const tabs = [home, cards, undefined, decks].map((area) => {
     if (!area) {
       return (

@@ -144,13 +144,13 @@ test("in the whole collection fast presses stay with the first card: right butto
   expect(await count(page, file, "x2")).toBe(3);
 });
 
-test("in Added now fast presses stay with the first line", async ({ page }) => {
+test("in Changed now fast presses stay with the first line", async ({ page }) => {
   test.skip(!isWide(page), "room for both lists");
   const file = await stored(page, "Now", []);
   await openSignedIn(page, "/add?q=azure%20wizard");
   const tiles = page.locator(".wall:not(.wall--measure) .tile");
   for (const index of [0, 1, 2, 3]) await tiles.nth(index).locator(".tile-open").click();
-  const lines = page.getByRole("complementary", { name: /^Added now/ }).getByRole("listitem");
+  const lines = page.getByRole("complementary", { name: /^Changed now/ }).getByRole("listitem");
   await expect(lines).toHaveCount(4);
   await goTo(page, lines.first().locator(".add-line"));
   await presses(page, 9, 150, "right");

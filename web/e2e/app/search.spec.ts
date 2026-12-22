@@ -120,7 +120,7 @@ test("without the decks it says so, and the rest is found", async ({ page }) => 
 test("finds a page by what it is for and by its older name", async ({ page }) => {
   await openSignedIn(page, "/");
   const field = await openSearch(page);
-  for (const [text, name] of [["csv", "Import"], ["audit", "History"], ["Bulk Add", "Add by hand"]] as const) {
+  for (const [text, name] of [["csv", "Import"], ["audit", "History"], ["Bulk Add", "Add or remove"], ["by hand", "Add or remove"]] as const) {
     await field.fill(text);
     await expect(page.getByRole("option", { name, exact: true })).toBeVisible();
   }

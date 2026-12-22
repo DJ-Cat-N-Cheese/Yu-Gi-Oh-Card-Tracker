@@ -53,5 +53,10 @@ button.tile-open { width: 100%; padding: 0; border: 0; background: none; font: i
   position: absolute; right: -6px; top: -7px; z-index: 1; display: grid; place-items: center; min-width: 25px; height: 25px; padding: 0 7px;
   border-radius: 13px; background: var(--ink); color: var(--on-ink); font-size: var(--t-ui); font-weight: 700; box-shadow: 0 0 0 3px var(--bg);
 }
+/* The number stands beside the minus, both on one ground. With a finger the place that can be pressed is larger than it looks. */
+.tile--takes .count { right: 0; top: -9px; min-width: 32px; height: 30px; padding: 0 11px 0 8px; border-radius: 0 15px 15px 0; box-shadow: none; }
+.tile-take { position: absolute; right: 31px; top: -16px; z-index: 2; display: grid; place-items: center end; width: 44px; height: 44px; padding: 0; border: 0; background: none; color: var(--on-ink); cursor: pointer; }
+.tile-take .icon { box-sizing: content-box; width: 14px; height: 14px; padding: 8px 6px 8px 10px; border-radius: 15px 0 0 15px; background: var(--ink); }
+@media (hover: hover) { .tile-take:hover .icon { background: var(--act); color: var(--on); } }
 .art .marks { position: absolute; left: 5px; bottom: 5px; gap: 4px; }
 .art .mark { box-shadow: 0 0 0 1.5px var(--mark-ring); }
