@@ -1,7 +1,7 @@
 import "./decks.css";
 
 import { useQuery, useQueryClient } from "@tanstack/react-query";
-import { useDeferredValue, useMemo, useState } from "react";
+import { useDeferredValue, useEffect, useEffectEvent, useMemo, useState } from "react";
 import { useSearchParams } from "react-router";
 
 import { api, take } from "../../api/client";
@@ -24,7 +24,7 @@ import { Segmented } from "../../ui/Segmented";
 import { SelectionBar } from "../../ui/SelectionBar";
 import { useAddressText } from "../../ui/useAddressText";
 import { useDeckChoices } from "./choices";
-import { deckAddress, playAddress, deckName, decksCounted, decksQuery, folderName, foldersQuery, oneOf, type Place, sayDeleted } from "./data";
+import { deckAddress, playAddress, deckName, decksCounted, decksQuery, folderBefore, folderName, foldersQuery, oneOf, type Place, sayDeleted } from "./data";
 import { DetailsDialog, ExportDialog, failedText, MoveDecksDialog, NewDeckDialog, RenameDeckDialog } from "./DeckDialogs";
 import { DeckRow, STAR } from "./DeckRow";
 import { allTags, type DeckFilter, type DeckItem, flatFolders, folderColor, type FolderNode, NO_FOLDER, selectDecks, type Sort, SORTS } from "./deckList";
@@ -93,7 +93,7 @@ export function Component() {
   const { library } = useOwnedLibrary();
   const { from, banlist, ready } = useDeckChoices();
   const { data: decks, error, refetch } = useQuery({ ...decksQuery(from, banlist), enabled: ready });
-  const { data: tree } = useQuery(foldersQuery);
+  const { data: tree, isFetching: isTreeLoading } = useQuery(foldersQuery);
   const { filter, typed, tiles, showAll, setLook, search, setSort, setInside, show, setTags } = useDeckFilter();
   const [open, setOpen] = useState<Open>();
   const [chosen, setChosen] = useState<ReadonlySet<string>>();
@@ -121,6 +121,14 @@ export function Component() {
       if (done.length > 0) sayDeleted(client, `${done.length === 1 ? deckName(done[0]!.filename) : decksCounted(done.length)} deleted`, oneOf(done), result?.undo_id);
     },
   });
+
+  const viewed = typeof filter.view === "object" ? filter.view.folder : undefined;
+  const showFolder = useEffectEvent((folder: string) => show({ folder }));
+  useEffect(() => {
+    if (viewed === undefined || isTreeLoading || !tree || flatFolders(tree).some(({ path }) => path === viewed)) return;
+    const old = folderBefore(viewed);
+    if (old !== undefined) showFolder(old); // its new name was undone
+  }, [viewed, isTreeLoading, tree]);
 
   const emptyFolder = useDeleteFolder(() => show("all"));
 

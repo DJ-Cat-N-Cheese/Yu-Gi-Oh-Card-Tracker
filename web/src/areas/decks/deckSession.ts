@@ -71,6 +71,8 @@ export class DeckSession {
   private running = false;
   private conflict = false;
   private open = false;
+  /** The server is changing the cards for this page; until its answer is here, the new cards are nobody else's. */
+  private held = false;
   /** One at a time, about the newest step that has something to say. */
   private message: { id: number; step: Own } | undefined;
   private timer: ReturnType<typeof setTimeout> | undefined;
@@ -151,8 +153,19 @@ export class DeckSession {
     return step;
   }
 
+  /** Before the server is asked to change the cards. Afterwards comes `adopt`, or `release` if it did not. */
+  readonly hold = (): void => {
+    this.held = true;
+  };
+  readonly release = (): void => {
+    this.held = false;
+    const loaded = this.client.getQueryData<Deck>(deckKey(this.place));
+    if (loaded) this.receive(loaded);
+  };
+
   /** The server changed the cards for somebody on this page, such as a suggestion. It is a step like any other. */
   readonly adopt = (deck: Deck, text: string): void => {
+    this.held = false;
     const undoId = deck.last_change?.undo_id;
     const step: Own = { from: this.saved, to: cardsOf(deck), about: "", undoId: undoId ?? null, undo: () => this.takeBack(step) };
     const isNew = !!undoId && !sameCards(step.from, step.to);
@@ -236,7 +249,7 @@ export class DeckSession {
 
   /** The deck was loaded again. */
   receive(deck: Deck): void {
-    if (this.running || deck.revision === this.revision) return;
+    if (this.running || this.held || deck.revision === this.revision) return;
     const incoming = cardsOf(deck);
     if (this.problem?.saved === "unknown" && this.attempt) {
       const { input } = this.attempt;
@@ -308,7 +321,8 @@ export class DeckSession {
       this.running = false;
       if (error instanceof ApiError && error.code === "revision_changed" && "cards" in input) {
         this.tries.settle(input);
-        const current = error.current as Deck;
+        const current = error.current as Deck | null | undefined;
+        if (!current) return this.gone();
         [this.saved, this.revision] = [cardsOf(current), current.revision];
         this.earlier = undefined;
         if (this.jobs[0] && this.next(this.jobs[0]) !== undefined) say(ELSEWHERE);
@@ -327,6 +341,15 @@ export class DeckSession {
     }
     await this.done(input, answer);
     return this.work();
+  }
+
+  /** Somebody deleted, moved or renamed the deck. There is nothing left to save to. */
+  private gone(): void {
+    for (const job of this.jobs) if ("save" in job) this.drop(job.save);
+    this.jobs = [];
+    say(`${deckName(this.place.filename)} was deleted, moved or renamed elsewhere. Your last change was not saved.`, { bad: true });
+    this.changed();
+    void refresh(this.client, ["decks"]);
   }
 
   private async request(sent: Sent, once: Once): Promise<Answer> {

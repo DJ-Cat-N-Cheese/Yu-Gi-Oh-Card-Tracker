@@ -59,6 +59,17 @@ export function placeBefore(place: Place): Place | undefined {
   return from;
 }
 
+/** The same for folders, by their paths. */
+const foldersBefore = new Map<string, string>();
+export function rememberFolder(from: string, to: string): void {
+  if (from !== to) foldersBefore.set(to, from);
+}
+export function folderBefore(path: string): string | undefined {
+  const from = foldersBefore.get(path);
+  foldersBefore.delete(path);
+  return from;
+}
+
 export const decksQuery = (count: CountFrom, banlist: string | undefined) =>
   queryOptions({
     queryKey: ["decks", "list", count, banlist ?? ""],

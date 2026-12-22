@@ -122,6 +122,31 @@ test("a step that does not fit any more asks, and nothing is saved over the othe
   expect(main).toEqual([]);
 });
 
+test("a deck that is gone elsewhere: nothing is made anew, and it is said", async () => {
+  const { session, shown } = start();
+  answer = (request) => (request.method === "PUT" ? Promise.resolve(Response.json({ detail: "gone", code: "revision_changed" }, { status: 412 })) : undefined);
+  session.step(cards(1, 2, 3), "add 3");
+  await vi.advanceTimersByTimeAsync(1000);
+  expect(session.get()).toMatchObject({ unsaved: false, busy: false, conflict: false, canUndo: false });
+  expect(shown()).toEqual([1, 2]);
+  expect(texts()).toEqual(["Tide was deleted, moved or renamed elsewhere. Your last change was not saved."]);
+});
+
+test("what the server changed for this page is a step, also if the news of it come first", async () => {
+  const { session, shown } = start();
+  session.hold();
+  changes.push({ id: "deck-0", from: main, to: [1, 2, 8] });
+  [main, last] = [[1, 2, 8], "deck-0"];
+  session.receive(page());
+  expect(texts()).toEqual([]);
+  session.adopt(page(), "Suggestion applied");
+  session.receive(page());
+  expect([shown(), texts(), session.get().canUndo]).toEqual([[1, 2, 8], ["Suggestion applied"], true]);
+  session.undo();
+  await settled(session);
+  expect(main).toEqual([1, 2]);
+});
+
 test("the Undo of a message takes back what the message names", async () => {
   const { session } = start();
   const step = session.step(cards(1), "count 2")!;

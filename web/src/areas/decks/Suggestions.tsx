@@ -36,11 +36,12 @@ interface Props {
   settled: boolean;
   /** Undefined where nothing is counted. */
   owned: ((passcode: number) => number) | undefined;
-  onApplied: (deck: Deck, text: string) => void;
+  /** Around a change of the cards by the server; `adopt` and `release` end it. */
+  session: { hold: () => void; adopt: (deck: Deck, text: string) => void; release: () => void };
 }
 
 /** What an assistant suggested. The words are somebody else's, so they stand here as plain text, and nothing changes before somebody presses Apply. */
-export function SuggestionsTab({ place, revision, settled, owned, onApplied }: Props) {
+export function SuggestionsTab({ place, revision, settled, owned, session }: Props) {
   const client = useQueryClient();
   const { data, error, refetch } = useQuery(suggestionsQuery(place));
   const [connecting, setConnecting] = useState(false);
@@ -48,10 +49,13 @@ export function SuggestionsTab({ place, revision, settled, owned, onApplied }: P
   const bringBack = (id: string) => take(api.POST("/api/v1/decks/{filename}/suggestions/{suggestion_id}/undo", { params: at(id) }));
 
   const apply = useChange({
-    send: ({ id, deck_changed: changed }: Suggestion, once) =>
-      take(api.POST("/api/v1/decks/{filename}/suggestions/{suggestion_id}/apply", { params: at(id), body: { revision, although_changed: changed }, headers: once })),
+    send: ({ id, deck_changed: changed }: Suggestion, once) => {
+      session.hold();
+      return take(api.POST("/api/v1/decks/{filename}/suggestions/{suggestion_id}/apply", { params: at(id), body: { revision, although_changed: changed }, headers: once }));
+    },
     refreshes: ["decks"],
-    onSaved: (done) => done && onApplied(done.deck, "Suggestion applied"),
+    onSaved: (done) => (done ? session.adopt(done.deck, "Suggestion applied") : session.release()),
+    onNotSaved: session.release,
   });
   const dismiss = useChange({
     send: ({ id }: Suggestion, once) => take(api.POST("/api/v1/decks/{filename}/suggestions/{suggestion_id}/dismiss", { params: at(id), headers: once })),
@@ -59,11 +63,13 @@ export function SuggestionsTab({ place, revision, settled, owned, onApplied }: P
     onSaved: (_, { id }) => sayDecided(client, "Suggestion dismissed", () => bringBack(id)),
   });
   const reopen = useChange({
-    send: ({ id }: Suggestion, once) => take(api.POST("/api/v1/decks/{filename}/suggestions/{suggestion_id}/undo", { params: at(id), headers: once })),
-    refreshes: ["decks"],
-    onSaved: (done, { state }) => {
-      if (done && state === "applied") onApplied(done.deck, "Suggestion taken back");
+    send: ({ id }: Suggestion, once) => {
+      session.hold();
+      return take(api.POST("/api/v1/decks/{filename}/suggestions/{suggestion_id}/undo", { params: at(id), headers: once }));
     },
+    refreshes: ["decks"],
+    onSaved: (done, { state }) => (done && state === "applied" ? session.adopt(done.deck, "Suggestion taken back") : session.release()),
+    onNotSaved: session.release,
   });
 
   const all = data?.suggestions ?? [];

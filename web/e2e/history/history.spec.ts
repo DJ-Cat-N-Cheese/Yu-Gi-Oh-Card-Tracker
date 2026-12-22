@@ -45,9 +45,9 @@ test("filters stand in the address, and what follows each other is one entry", a
   const file = await ownCollection(page, "Fold");
   for (const number of [1, 2, 3]) await add(page, file, copy(number));
   await openSignedIn(page, "/history");
-  await page.getByRole("button", { name: "Removed", exact: true }).click();
-  await expect(page).toHaveURL(/show=removed/);
-  await expect(page.getByText("Nothing under Removed yet")).toBeVisible();
+  await page.getByRole("button", { name: "Opened", exact: true }).click();
+  await expect(page).toHaveURL(/show=opened/);
+  await expect(page.getByText("Nothing under Opened yet")).toBeVisible();
   await page.reload();
   await page.getByRole("button", { name: "Show everything" }).click();
   await days(page).getByRole("button", { name: "Added 3 cards" }).click();

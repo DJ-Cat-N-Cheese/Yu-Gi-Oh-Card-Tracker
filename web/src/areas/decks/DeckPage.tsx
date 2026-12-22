@@ -294,7 +294,7 @@ function Editor({ place, deck, library }: { place: Place; deck: Deck; library: L
                 { value: "stats", label: "Stats", content: <StatsTab summary={summary} /> },
                 {
                   value: "suggestions", label: about?.open_suggestions ? `Suggestions ${about.open_suggestions}` : "Suggestions",
-                  content: <SuggestionsTab place={place} revision={deck.revision} settled={settled} owned={collection ? ownedIn(library, storage) : undefined} onApplied={(next, text) => session.adopt(next, text)} />,
+                  content: <SuggestionsTab place={place} revision={deck.revision} settled={settled} owned={collection ? ownedIn(library, storage) : undefined} session={session} />,
                 },
               ]}
             />

@@ -184,7 +184,7 @@ def _deck(app, body=None, status=200, **headers):
 
 def test_a_deck_changed_elsewhere_is_not_overwritten(app):
     first = _deck(app, {"main": [1]}).json()
-    assert first == _deck(app).json()
+    assert first.pop("undo_id") and first == {name: value for name, value in _deck(app).json().items() if name != "undo_id"}  # only a change has one
     seen = {"If-Match": f'"{first["revision"]}"'}
     second = _deck(app, {"main": [1, 2]}, **seen)
     assert second.headers["etag"] == f'"{second.json()["revision"]}"' and second.json()["revision"] != first["revision"]

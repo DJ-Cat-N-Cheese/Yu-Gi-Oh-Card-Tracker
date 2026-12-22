@@ -36,13 +36,14 @@ import re
 import sys
 import threading
 import uuid
-from contextlib import contextmanager
+from contextlib import contextmanager, nullcontext
 from dataclasses import dataclass, replace
 from datetime import datetime, timezone
 from typing import Any, Callable, Dict, Iterator, List, Mapping, Optional, Tuple, TypeVar
 
 from src.core import work_done
 from src.core.actor_context import get_current_actor
+from src.core.process_lock import lock_if_possible
 
 try:  # POSIX advisory lock keeps lines whole across processes too.
     import fcntl  # type: ignore[import-not-found]
@@ -641,9 +642,8 @@ class AuditLog:
         created = not os.path.exists(path)
         fd = os.open(path, os.O_WRONLY | os.O_APPEND | os.O_CREAT, 0o600)
         try:
-            if fcntl is not None:
-                fcntl.flock(fd, fcntl.LOCK_EX)
-            try:
+            # A drive that has no locks still gets its history. Windows keeps others from a locked file, also this writer.
+            with nullcontext() if fcntl is None else lock_if_possible(path):
                 size = os.fstat(fd).st_size
                 if size:
                     # A crash mid-write can leave a torn last line; start on a
@@ -657,9 +657,6 @@ class AuditLog:
                     written = os.write(fd, view)
                     view = view[written:]
                 _durable_sync(fd)
-            finally:
-                if fcntl is not None:
-                    fcntl.flock(fd, fcntl.LOCK_UN)
         finally:
             os.close(fd)
         if created:

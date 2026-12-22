@@ -98,6 +98,19 @@ test("a folder that was deleted without its decks comes back with them", async (
   await expect(page.getByRole("button", { name: new RegExp(`^${folder} 1`) })).toBeVisible();
 });
 
+test("the new name of an open folder is undone, and the page shows it under the old one", async ({ page }) => {
+  const folder = await ownDecks(page, ["Lantern"], [1002]);
+  await openSignedIn(page, `/decks?in=${encodeURIComponent(folder)}`);
+  await page.getByRole("button", { name: `Folder ${folder}` }).click();
+  await page.getByRole("menuitem", { name: "Change folder" }).click();
+  await page.getByRole("dialog").getByLabel("Name").fill(`${folder} new`);
+  await page.getByRole("dialog").getByRole("button", { name: "Save" }).click();
+  await expect(page.getByRole("button", { name: `Folder ${folder} new` })).toBeVisible();
+  await undoOf(page, `is now ${folder} new`).click();
+  await expect(page.getByRole("button", { name: `Folder ${folder}`, exact: true })).toBeVisible();
+  await expect(page.getByRole("list", { name: "Decks", exact: true }).getByRole("listitem")).toHaveCount(1);
+});
+
 test("Ctrl+Z brings back a deck that was deleted from its editor", async ({ page }) => {
   const folder = await openDeck(page, "Lantern", [1002]);
   await menu(page, "Delete");

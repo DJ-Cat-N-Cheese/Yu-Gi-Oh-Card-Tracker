@@ -539,6 +539,8 @@ async def save_deck(
         current = await _detail(folder, filename, await _load(folder, filename)) if exc.current else None
         raise ApiError(status.HTTP_412_PRECONDITION_FAILED, str(exc), "revision_changed", current=current) from exc
     except (FileNotFoundError, FileExistsError, ValueError) as exc:
+        if isinstance(exc, FileNotFoundError) and expected is not None:
+            raise ApiError(status.HTTP_412_PRECONDITION_FAILED, "The deck was deleted, moved or renamed since you saw it", "revision_changed") from exc
         raise _map_errors(exc) from exc
     return await _detail(folder, filename, deck, response, undo_id)
 
