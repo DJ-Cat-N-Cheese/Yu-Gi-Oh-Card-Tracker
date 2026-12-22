@@ -196,6 +196,27 @@ test("the deck stays on the page when loading it again fails", async ({ page }) 
   await expect(card(page, 3)).toBeVisible();
 });
 
+test("on a phone the list stays where it is, however long the automatic sentence is", async ({ page }) => {
+  test.skip(!isPhone(page));
+  let sentence = "Mostly Dragons.";
+  await page.route("**/api/v1/decks/summary*", async (route) => {
+    const response = await route.fetch();
+    await route.fulfill({ response, json: { ...(await response.json()), automatic_text: sentence } });
+  });
+  await openDeck(page, "Lantern", [1002, 1003, 1004]);
+  await page.locator(".decks-brief").click();
+  const text = page.locator(".decks-automatic");
+  await expect(text).toContainText(sentence);
+  const top = async () => (await area(page, "Main Deck").boundingBox())!.y + (await page.evaluate(() => scrollY));
+  const before = await top();
+  sentence = "Mostly Dragon monsters, 9 of 17 with an effect.";
+  await card(page, 3).focus();
+  await page.keyboard.press("+");
+  await expect(text).toContainText(sentence);
+  expect(await text.evaluate((one) => { const all = document.createRange(); all.selectNodeContents(one); return new Set([...all.getClientRects()].map(({ bottom }) => Math.round(bottom / 10))).size; })).toBeGreaterThan(1);
+  expect(await top()).toBe(before);
+});
+
 test("a ban list is chosen for the deck and kept", async ({ page }) => {
   await openDeck(page, "Lantern");
   const own = `House ${test.info().project.name}`;
