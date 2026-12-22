@@ -209,7 +209,9 @@ class AppData:
     async def catalog(self) -> CatalogData:
         cards = await self._ygo.load_card_database("en")
         async with self._catalog.lock:
-            stamp = (id(cards), len(cards), _changed_at(self._ygo._get_db_file("en")),
+            # An edit is in the overlay file a moment before it is in the cards. Who asks in between gets the cards of
+            # before, so the time of the file alone would keep those for good.
+            stamp = (id(cards), len(cards), self._ygo.times_shown.get("en"), _changed_at(self._ygo._get_db_file("en")),
                      _changed_at(ygo_api.overlay_path()), _changed_at(ygo_api.SETS_FILE))
             if self._catalog.value is None or self._catalog.stamp != stamp or self._set_list_is_due():
                 set_list = await self._set_list()

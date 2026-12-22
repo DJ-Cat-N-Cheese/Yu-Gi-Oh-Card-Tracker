@@ -49,7 +49,7 @@ def cards():
 
 class FakeCatalog:
     def __init__(self, cards, folder):
-        self.cards, self.folder, self.set_list, self.asked = cards, folder, SET_LIST, []
+        self.cards, self.folder, self.set_list, self.asked, self.times_shown = cards, folder, SET_LIST, [], {}
 
     async def load_card_database(self, language="en"):
         self.asked.append(language)
