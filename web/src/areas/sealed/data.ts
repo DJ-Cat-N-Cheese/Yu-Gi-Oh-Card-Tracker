@@ -4,6 +4,7 @@ import { useState } from "react";
 import { api, take } from "../../api/client";
 import { ApiError } from "../../api/errors";
 import type { components } from "../../api/schema";
+import { productPhoto } from "../../data/addresses";
 import type { PriceHistory } from "../../ui/chart/types";
 import type { Product } from "./words";
 
@@ -49,6 +50,9 @@ export const proposalQuery = (product: string) => queryOptions({
   queryFn: ({ signal }) => take(api.GET("/api/v1/sealed/products/{product_id}/contents-proposal", { params: { path: { product_id: product } }, signal })),
 });
 
+/** The address of the own picture. */
+export const ownPictureOf = ({ id, picture }: Product["product"]): string | undefined => (picture ? productPhoto(id, picture) : undefined);
+
 /** A window whose buttons need its choices keeps them outside; they start fresh each time it opens. */
 export function useFresh(open: boolean, reset: () => void): void {
   const [was, setWas] = useState(open);
@@ -59,8 +63,8 @@ export function useFresh(open: boolean, reset: () => void): void {
 
 /** What a person can change about a product, without what the server adds. */
 export function inputOf(product: Product["product"]): ProductInput {
-  const { id, origin, ...input } = product;
-  void [id, origin];
+  const { id, origin, picture, ...input } = product;
+  void [id, origin, picture];
   return input;
 }
 export interface ProductChange { id: string; revision: string; input: ProductInput }

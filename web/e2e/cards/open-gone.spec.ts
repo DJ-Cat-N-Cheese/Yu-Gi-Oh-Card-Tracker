@@ -1,8 +1,8 @@
-import { expect, type Page } from "@playwright/test";
+import { type Browser, expect, type Page } from "@playwright/test";
 
-import { test } from "../quiet";
-import { change, makeCollection, openSignedIn, ownCollection } from "../app/helpers";
-import { copiesIn as saved, emptySession, scanned, test as scanTest } from "../scan/session";
+import { alone, CHOICE, test, WAITS } from "../lock";
+import { change, makeCollection, openSignedIn, ownCollection, signIn } from "../app/helpers";
+import { copiesIn as saved, emptySession, scanned, test as withSession } from "../scan/session";
 import { noSealed, opened, openingsNow } from "../sealed/helpers";
 
 declare const Buffer: { from: (text: string) => never }; // no Node types are installed
@@ -45,7 +45,7 @@ const watch = (page: Page) => page.evaluate(() => {
 });
 const seen = (page: Page) => page.evaluate(() => (window as unknown as { names: string[] }).names);
 
-test.describe.configure({ mode: "default" }); // one after the other: they share the choices of the server
+test.describe.configure({ mode: "default" }); // one after the other, so that no more than one of them waits
 
 test("Undo of a merge goes back to the collection before it, however late the answer is", async ({ page }) => {
   const { first, together } = await merged(page);
@@ -178,6 +178,39 @@ test("a second device never shows another collection while one is renamed", asyn
 });
 
 // Here, because it needs the real choices of the server too.
+/** The scan session first, then the choice, in every test: so none waits for another one that waits for it. */
+const scanTest = withSession.extend<{ choice: void }>({ choice: [({ page, alone: session }, use) => alone(page, CHOICE, () => use(session)), WAITS] });
+
+async function otherDevice(browser: Browser): Promise<Page> {
+  const page = await (await browser.newContext({ baseURL: test.info().project.use.baseURL! })).newPage();
+  await signIn(page);
+  return page;
+}
+
+scanTest("new cards stay with the collection of the first one, whatever a second device opens", async ({ page, browser }) => {
+  const file = await emptySession(page, "Mine");
+  await page.context().unroute("**/api/v1/preferences");
+  await change(page, "PATCH", "/scan/session", { collection: null });
+  const look = await otherDevice(browser);
+  const other = await makeCollection(look, "Only looked at");
+  await choose(page, file);
+  await page.goto("/scan");
+  await expect(page.locator(".scan-new")).toContainText(nameOf(file));
+  await scanned(page, { number: 12 });
+  await look.goto("/cards");
+  await look.locator(".chooser button").click();
+  await look.getByRole("menu").getByText(nameOf(other), { exact: true }).click();
+  await expect(open(look)).toHaveText(nameOf(other));
+  await scanned(page, { number: 28 }); // leaves the page to draw the picture
+  await page.goto("/scan");
+  await expect(page.locator(".scan-new")).toContainText(nameOf(file));
+  await page.getByRole("button", { name: "Save 2 cards" }).click();
+  await expect.poll(() => saved(page, file), { timeout: 15_000 }).toBe(2);
+  expect(await saved(page, other)).toBe(0);
+  await expect(page.locator(".scan-new")).toContainText(nameOf(other)); // nothing waits now: what is open counts again
+  await look.context().close();
+});
+
 scanTest("cards for an opened product go to the open collection as long as none was chosen for scans, and ask when that is deleted", async ({ page }) => {
   const file = await emptySession(page, "Never chosen");
   await noSealed(page);

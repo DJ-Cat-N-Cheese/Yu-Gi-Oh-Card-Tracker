@@ -10,7 +10,7 @@ import hashlib
 import json
 import re
 from collections import Counter, defaultdict
-from dataclasses import asdict, dataclass, field
+from dataclasses import dataclass, field
 from typing import Any, Dict, Iterable, List, Literal, Optional, Tuple
 
 from src.core.models import Collection, CollectionEntry, StorageDefinition
@@ -527,6 +527,14 @@ def _money(draft: Draft, rows: List[RowPlan]) -> Money:
     return out
 
 
+BASE_PART = 16
+
+
+def only_rates_differ(one: str, other: str) -> bool:
+    """Whether two ``Plan.base`` save the same, only converted with other exchange rates."""
+    return one[:BASE_PART] == other[:BASE_PART] and one != other
+
+
 def make_plan(draft: Draft, state: State) -> Plan:
     planner = _Planner(draft, state)
     # Storages first: rows after them may refer to them.
@@ -564,10 +572,11 @@ def make_plan(draft: Draft, state: State) -> Plan:
     storages = _new_storages(planner, rows)
     saves.new_storages = len(storages)
     block = _block_reason(draft, state, planner, counts, saves, rows)
-    digest = hashlib.sha256(json.dumps(
+    # First what is saved, then the rates it is converted with, so that a refusal can name what changed.
+    digest = "".join(hashlib.sha256(json.dumps(part).encode()).hexdigest()[:BASE_PART] for part in (
         [[p.row.id, p.status, p.reason, p.before, p.after, p.storage, p.product.model_dump(mode="json") if p.product else None]
          for p in rows]
-        + [planner.touched(), total_before, after, block, state.duplicate_of, storages, [asdict(one) for one in saves.rates]]).encode()).hexdigest()[:20]
+        + [planner.touched(), total_before, after, block, state.duplicate_of, storages], [[p.row.id, p.rates] for p in _priced(draft, rows) if p.rates]))
     return Plan(rows, counts, kinds, saves, money, total_before, after, storages, warnings, block, state.duplicate_of, digest, removals,
                 planner.after)
 

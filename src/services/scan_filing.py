@@ -67,7 +67,8 @@ def follow_rename(session: ScanSession, old: str, new: str) -> None:
     """The collection that was chosen for scans stays chosen under its new name. A deleted one stays named, so that the page asks."""
     now = session.state.settings
     if now.collection == old:
-        session.update_settings({"collection": new, "before_merge": now.before_merge})
+        session.update_settings({"collection": new, "before_merge": now.before_merge, "by_itself": now.by_itself, "kept_for": now.kept_for})
+        session.renamed_from = old
     elif now.before_merge == old:
         session.update_settings({"before_merge": new})
 
@@ -76,9 +77,10 @@ def follow_merge(session: ScanSession, merged: str, sources: Sequence[str], undo
     """New cards go to the merged collection, like the page does, and with Undo to the one before again."""
     now = session.state.settings
     if undone and now.collection == merged and now.before_merge in sources:
-        session.update_settings({"collection": now.before_merge})
+        session.update_settings({"collection": now.before_merge, "by_itself": now.by_itself, "kept_for": now.kept_for})
+        session.renamed_from = merged
     elif not undone and now.collection in sources:
-        session.update_settings({"collection": merged, "before_merge": now.collection})
+        session.update_settings({"collection": merged, "before_merge": now.collection, "by_itself": now.by_itself, "kept_for": now.kept_for})
 
 
 class OpeningFiler:
@@ -232,6 +234,8 @@ class OpeningFiler:
         try:
             saved = self._save(item, situation[-1])
         except ValueError as error:  # also a conflict: the storage is not there, or the pack is full
+            if self.where().collection != situation[-1]:  # it was renamed at this moment; the card goes there with the next step
+                return True
             self.session.ask_product(item, str(error)[:1].upper() + str(error)[1:])
             return True
         if saved.operation_id is None:
@@ -245,7 +249,7 @@ class OpeningFiler:
 
         def check() -> None:
             now = self.session.state.items.get(item.id)
-            if now is None or now.revision != item.revision or now.state != "ready":
+            if now is None or now.revision != item.revision or now.state != "ready" or self.where().collection != filename:
                 raise SessionError("item_changed", "This card was changed meanwhile.")
 
         place = Place(filename, item.storage, item.position, item.created_at, locks=[lambda: self.session.lock], check=check,
@@ -327,14 +331,15 @@ class OpeningFiler:
         before = {name: getattr(item, name) for name in changes}
         # The copy may have another condition by now. What nobody changed here stays as it is there.
         said = card_of(item, **changes).model_copy(update={name: None for name in ("condition", "first_edition", "language") if name not in changes})
-        _, operation_id, _ = self.scanner.correct(item.id, said, follow=self._change(item, changes), undo_follow=self._change(item, before))
+        _, operation_id, _ = self.scanner.correct(item.id, said, follow=self._change(item, changes), undo_follow=self._change(item, before), locks=[lambda: self.session.lock])
         self._note(summary_of("Changed", [item]), operation_id, [item.id])
         return self.session.item(item_id), operation_id
 
     def take_out(self, item_id: str, revision: int) -> str:
         """It should not have been saved, for example because it was scanned twice: out of the collection and its pack."""
         item = self._filed(item_id, revision)
-        _, operation_id, _ = self.scanner.take_out(item.id, follow=self._change(item, {"state": "removed"}), undo_follow=self._change(item, {"state": "saved"}))
+        _, operation_id, _ = self.scanner.take_out(item.id, follow=self._change(item, {"state": "removed"}), undo_follow=self._change(item, {"state": "saved"}),
+                                                    locks=[lambda: self.session.lock])
         self._note(summary_of("Removed", [item]), operation_id, [item.id])
         return operation_id
 
@@ -347,7 +352,7 @@ class OpeningFiler:
             for place, item in enumerate(items, 1):
                 back = {"item_ids": [item.id], "take_back": item.operation_id, "step": step if place == len(items) else None}
                 again = item.model_dump(mode="json", exclude={"id", "order", "revision", "created_at", "changed_at"})
-                self.scanner.take_out(item.id, whole=True, follow=[{"store": STORE, "data": back}], undo_follow=self._change(item, again))
+                self.scanner.take_out(item.id, whole=True, follow=[{"store": STORE, "data": back}], undo_follow=self._change(item, again), locks=[lambda: self.session.lock])
         except Exception as error:
             refused = saving_error(error)
             if place > 1:  # somebody changed it between the look and the work

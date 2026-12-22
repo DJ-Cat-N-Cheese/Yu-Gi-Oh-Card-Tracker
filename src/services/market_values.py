@@ -472,6 +472,10 @@ class PriceBook:
             found.append(self._or_stated(self._market(known, context), item, day))
         return found
 
+    def reaches(self, day: str) -> bool:
+        """Whether European prices were collected for this day, or shortly before it."""
+        return _last(sorted(self.series.days("cardmarket")), day) is not None
+
     def _or_stated(self, value: Value, item: Any, day: str) -> Value:
         return value if value.price.value is not None and value.confirmed else self._stated_price(item, day) or value
 

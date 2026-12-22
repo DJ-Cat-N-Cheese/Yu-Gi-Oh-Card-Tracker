@@ -129,8 +129,8 @@ def test_a_damaged_download_is_fetched_again_and_an_old_file_is_read(rates, tmp_
     with open(rates.path, "w") as handle:
         json.dump({"schema_version": 1, "usd_per_eur": {FRIDAY: 1.25}}, handle)
     assert said(rates.find("USD", SATURDAY)) == (FRIDAY, "1.25", "ecb") and not rates.table().complete
-    assert rates.keep({FRIDAY: {"USD": 9.0, "JPY": 160.0}}) == 0
-    assert said(rates.find("JPY", FRIDAY)) == (FRIDAY, "160", "ecb") and rates.of_ecb("USD", SUNDAY).per_eur == "1.25"
+    assert rates.keep({FRIDAY: {"USD": 1.26, "JPY": 160.0}}) == 0
+    assert said(rates.find("JPY", FRIDAY)) == (FRIDAY, "160", "ecb") and rates.of_ecb("USD", SUNDAY).per_eur == "1.26"
 
 
 def test_the_files_of_the_ecb():
@@ -139,7 +139,7 @@ def test_the_files_of_the_ecb():
     held = io.BytesIO()
     with zipfile.ZipFile(held, "w") as archive:
         archive.writestr("x.csv", "Nothing\n1\n")
-    for body in (b"", b"<html>", held.getvalue(), all_rates("2026-12-17,9,1,1,")):
+    for body in (b"", b"<html>", held.getvalue()):
         with pytest.raises(ValueError):
             read_all(body)
     for body in (b"", b"<html>", b'<Cube time="2026-12-18"><Cube currency="USD" rate="1.2.3"/></Cube>'):
@@ -178,16 +178,19 @@ def published(**changed):
             for number, day in enumerate(WEEK)}
 
 
-@pytest.mark.parametrize("name, wrong", [("GBP", 9000), ("JPY", 0.0059), ("USD", 4.9)])
-@pytest.mark.parametrize("which", [0, 4, None])
-def test_an_absurd_rate_of_any_currency_is_refused(rates, name, wrong, which):
-    rates.keep({"2026-10-30": published()[WEEK[0]]})
-    assert rates.keep(published(**{name: (which, wrong)})) == 5
-    good = published()[WEEK[0]][name]
-    assert set(rates.table().of(name).values()) >= {good} and wrong not in rates.table().of(name).values()
-    assert float(rates.find(name, WEEK[4]).per_eur) == good  # the last good one stays
-    others = [one for one in ("USD", "GBP", "JPY") if one != name]
-    assert all(rates.find(one, WEEK[4]).day == WEEK[4] for one in others)
+@pytest.mark.parametrize("name, new", [("GBP", 9000), ("GBP", 0.43), ("JPY", 0.0059), ("USD", 9.0)])
+def test_a_fetched_rate_counts_at_once_however_far_it_jumps(rates, name, new):
+    rates.keep(published())
+    assert rates.keep({"2026-11-09": {"USD": 1.1, "GBP": 0.87, "JPY": 170.0, name: new}}) == 1
+    assert (rates.find(name, "2026-11-09").day, float(rates.find(name, "2026-11-09").per_eur)) == ("2026-11-09", new)
+    rates.set_by_hand(name, "2026-11-09", "2")
+    assert said(rates.find(name, "2026-11-09")) == ("2026-11-09", "2", "hand")
+
+
+@pytest.mark.parametrize("text", ["", "0", "0.0", "-1.1", "N/A", "nan", "1.1.1"])
+def test_what_is_no_rate_is_left_out(text):
+    body = f'<Cube time="2026-11-02"><Cube currency="USD" rate="1.1"/><Cube currency="GBP" rate="{text}"/></Cube>'
+    assert read_recent(body.encode()) == {"2026-11-02": {"USD": 1.1}}
 
 
 @pytest.mark.parametrize("which", [0, 2, 4])
@@ -208,15 +211,6 @@ def test_a_wrong_first_file_is_corrected_by_the_one_since_1999(tmp_path):
     days = {f"2020-{month:02}-{day:02}": {"GBP": 0.85} for month in range(1, 13) for day in range(1, 29)}
     store.keep({**days, **published()}, complete=True)
     assert set(store.table().of("GBP").values()) == {0.85, 0.87}
-    store.keep({**days, **published(GBP=(None, 9000))}, complete=True)
-    store.keep({day: {"GBP": 9000} for day in {**days, **published()}}, complete=True)
-    assert set(store.table().of("GBP").values()) == {0.85, 0.87}
-
-
-def test_true_jumps_are_believed(tmp_path):
-    store = ExchangeRates(str(tmp_path / "prices"))
-    store.keep({"2001-02-21": {"TRL": 624367.0}, "2001-02-22": {"TRL": 1050000.0}, "2008-12-09": {"ISK": 290.0}, "2018-02-01": {"ISK": 125.01}})
-    assert list(store.table().of("TRL").values()) == [624367.0, 1050000.0] and list(store.table().of("ISK").values()) == [290.0, 125.01]
 
 
 def test_days_that_cannot_be_are_left_out():
@@ -247,6 +241,22 @@ def test_a_restore_keeps_the_days_of_both(tmp_path):
     both = ExchangeRates(str(there / "prices"))
     assert both.series("USD") == {FRIDAY: 1.25, MONDAY: 1.28} and both.table().complete
     assert merged({}, {"days": 3}) is None
+
+
+def test_an_older_backup_replaces_no_newer_rate_and_hides_no_gap(tmp_path):
+    here, there = tmp_path / "here", tmp_path / "there"
+    old, now = ExchangeRates(str(there / "prices")), ExchangeRates(str(here / "prices"))
+    old.keep({"2026-01-05": {"USD": 1.1}, FRIDAY: {"USD": 1.2}}, complete=True)
+    old.set_by_hand("USD", FRIDAY, "1.3")
+    old.set_by_hand("TWD", FRIDAY, "36")
+    now.keep({FRIDAY: {"USD": 1.25}, MONDAY: {"USD": 1.28}})  # the days before are missing, and it knows that
+    now.set_by_hand("USD", FRIDAY, "1.24")
+    now.set_by_hand("USD", MONDAY, "1.27")
+    assert backup_service._keep_price_days(str(here), str(there))[1] is True
+    both = ExchangeRates(str(there / "prices"))
+    assert both.table().of("USD") == {"2026-01-05": 1.1, FRIDAY: 1.25, MONDAY: 1.28}
+    assert not both.table().complete  # so everything is fetched once more
+    assert both.by_hand() == {"USD": {FRIDAY: "1.24", MONDAY: "1.27"}, "TWD": {FRIDAY: "36"}}
 
 
 def test_rates_are_in_a_backup(tmp_path):
@@ -410,6 +420,75 @@ def test_each_row_of_a_table_has_the_rate_of_its_own_day(imports, rates, api, mo
     imports.commit(view.draft.id, revision=view.draft.revision, base=view.plan.base)
     paid = {e.storage_location: e.purchase_price for card in imports.store.load_collection("main.json").cards for v in card.variants for e in v.entries}
     assert {name: paid[name] for name in ("Box", "Shelf", None, "Desk")} == {"Box": pytest.approx(2.6549), "Shelf": 2.4, None: 1.5, "Desk": 3.0}
+
+
+def test_a_changed_rate_is_noticed_also_among_rows_of_several_days(imports, rates):  # noqa: F811
+    head = "name,set_code,quantity,edition,storage,price,purchase date\n"
+    view = read(imports, head + f"Test Dragon,TDE-EN001,1,1st,Box,$3.00,{FRIDAY}\nTest Dragon,TDE-EN001,1,1st,Shelf,$3.00,{MONDAY}\n")
+    assert [(use.eur, use.day) for use in view.plan.saves.rates] == [(None, None)]  # the summary cannot name one
+    rates.set_by_hand("USD", MONDAY, "1.5")
+    with pytest.raises(ConflictError, match="^an exchange rate changed meanwhile"):
+        imports.commit(view.draft.id, revision=view.draft.revision, base=view.plan.base)
+    now = imports.get(view.draft.id)
+    imports.commit(now.draft.id, revision=now.draft.revision, base=now.plan.base)
+    paid = {e.storage_location: e.purchase_price for card in imports.store.load_collection("main.json").cards for v in card.variants for e in v.entries}
+    assert (paid["Box"], paid["Shelf"]) == (2.4, 2.0)
+
+
+def test_a_refused_import_says_what_changed_also_if_a_rate_did_too(imports, rates):  # noqa: F811
+    view = read(imports, f"name,set_code,quantity,edition,storage,price,purchase date\nTest Dragon,TDE-EN001,1,1st,Box,$3.00,{MONDAY}\n")
+    other = read(imports, "name,set_code,quantity,edition,storage\nTest Dragon,TDE-EN001,1,1st,Box\n")
+    imports.commit(other.draft.id, revision=other.draft.revision, base=other.plan.base)
+    rates.set_by_hand("USD", MONDAY, "1.5")
+    with pytest.raises(ConflictError, match="^the collection, a product or a purchase changed meanwhile"):
+        imports.commit(view.draft.id, revision=view.draft.revision, base=view.plan.base)
+
+
+def test_a_rate_for_prices_without_one_leaves_the_others_the_rate_of_their_day(imports, rates, api):  # noqa: F811
+    head = "name,set_code,quantity,edition,storage,price,purchase date\n"
+    view = read(imports, head + f"Test Dragon,TDE-EN001,1,1st,Box,$3.00,{FRIDAY}\nTest Dragon,TDE-EN001,1,1st,Shelf,$3.00,2019-05-01\n")
+    path = f"/imports/{view.draft.id}"
+    assert view.plan.saves.lost_prices == {"USD": 1}
+    draft = ok(api("PATCH", path, {"order": {"missing_rates": {"USD": "0.5"}}}))
+    assert draft["order"]["missing_rates"] == {"USD": "0.5"} and draft["block_reason"] is None and draft["saves"]["lost_prices"] == {}
+    assert [(use["basis"], use["prices"], use["eur"]) for use in draft["saves"]["rates"]] == [("day", 1, "0.8"), ("typed", 1, "0.5")]
+
+    def change_order(**order):
+        return imports.change(view.draft.id, DraftChange(order=order)).draft.order
+
+    # One for all prices replaces it, and taken away again nothing is left of either.
+    assert change_order(rates={"USD": "0.6"}).missing_rates == {}
+    assert change_order(rates={"USD": None}).typed("USD", "2019-05-01") is None
+    assert api("PATCH", path, {"order": {"missing_rates": {"dollar": "0.5"}}}).status_code == 422
+    change_order(missing_rates={"USD": "0.5"})
+    now = imports.get(view.draft.id)
+    imports.commit(now.draft.id, revision=now.draft.revision, base=now.plan.base)
+    paid = {e.storage_location: e.purchase_price for card in imports.store.load_collection("main.json").cards for v in card.variants for e in v.entries}
+    assert (paid["Box"], paid["Shelf"]) == (2.4, 1.5)
+
+
+@pytest.mark.parametrize("away", [{"rates": {"USD": None}}, {"fx_rate": None, "currency": "USD"}, {"missing_rates": {"USD": None}}])
+def test_a_rate_for_prices_without_one_can_be_taken_away_at_once(imports, rates, away):  # noqa: F811
+    view = read(imports, "name,set_code,quantity,edition,storage,price,purchase date\n"
+                         f"Test Dragon,TDE-EN001,1,1st,Box,$3.00,{FRIDAY}\nTest Dragon,TDE-EN001,1,1st,Shelf,$3.00,2019-05-01\n")
+    imports.change(view.draft.id, DraftChange(order={"currency": "USD"}))
+    before = imports.change(view.draft.id, DraftChange(order={"missing_rates": {"USD": "0.5"}}))
+    after = imports.change(view.draft.id, DraftChange(order=away))
+    assert after.draft.revision == before.draft.revision + 1 and after.plan.saves.lost_prices == {"USD": 1}
+    assert imports.get(view.draft.id).draft.order.missing_rates == {}
+
+
+def test_an_order_of_a_day_without_a_rate_is_recorded_with_the_one_entered_for_it(imports, rates):  # noqa: F811
+    view = read(imports, "Order #9200019\nSeller: Fictional Cards\nPaid on: 01.05.2019\nYugioh Singles:\n1 Test Dragon 001 EN NM TDE UR First Edition 3,00 USD\nTotal: 3,00 USD\n")
+    number = view.draft.id
+    view = imports.change(number, DraftChange(order={"missing_rates": {"USD": "0.5"}}))
+    # Sent back with the other details as it was shown, it stays what it is.
+    order = imports.change(number, DraftChange(order={"seller": "Other", "fx_rate": "0.5"})).draft.order
+    assert (order.fx_rate, order.missing_rates, order.rate("USD")) == (None, {"USD": "0.5"}, "0.5")
+    imports.ledger.rates = rates.find
+    now = imports.get(number)
+    imports.commit(number, revision=now.draft.revision, base=now.plan.base)
+    assert [(tx.date, tx.fx_rate, tx.fx_source) for tx in imports.ledger.records("tx", Transaction).values()] == [("2019-05-01", "0.5", "typed")]
 
 
 def test_sealed_products_of_an_import_have_the_day_of_their_row(imports, rates):  # noqa: F811

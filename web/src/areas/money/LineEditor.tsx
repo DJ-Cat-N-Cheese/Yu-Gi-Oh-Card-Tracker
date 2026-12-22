@@ -6,6 +6,7 @@ import type { Library } from "../../data/library";
 import { collectionName } from "../../data/openCollection";
 import { positionWords } from "../../data/positions";
 import type { CardPrinting } from "../../data/printings";
+import { Button } from "../../ui/Button";
 import { AmountField, CheckBox, RadioList, Select, TextField } from "../../ui/Field";
 import { Loading } from "../../ui/Loading";
 import { Note } from "../../ui/Note";
@@ -14,6 +15,7 @@ import { Segmented } from "../../ui/Segmented";
 import { useField } from "../../ui/useField";
 import { useAmount } from "../../ui/useReadField";
 import { productsQuery, reasonOf, saleOptionsQuery, type SaleQuestion, type Schemas } from "./data";
+import { Decision } from "./Decision";
 import { type Copy, type EntryType, type FormLine, type Stack, sourcesFor, takeFrom } from "./formLines";
 import { amount, copies, dayWords, lineWords, lookOf, signed, textOf } from "./words";
 
@@ -36,6 +38,8 @@ export interface EditorProps {
   about: Pick<SaleQuestion, "currency" | "fx_rate" | "costs" | "without"> & { date: string | null };
   /** Where the cards of a new sale lie. null: nothing is taken out. */
   collection: string | null;
+  /** The answer of the server is awaited: what changes meanwhile is most likely this very sale. */
+  isSaving: boolean;
   /** The amount as it is typed. */
   onCents: (cents: number | null) => void;
   ref: Ref<EditorHandle>;
@@ -52,7 +56,7 @@ const printingOf = ({ item, image }: FormLine): CardPrinting | null => {
   return { card_id: Number(card), variant_id: variant ?? null, name, set_code: code, rarity, image_id: image };
 };
 
-export function LineEditor({ line, type, library, about, collection, onCents, ref }: EditorProps) {
+export function LineEditor({ line, type, library, about, collection, isSaving, onCents, ref }: EditorProps) {
   const isSale = type === "sell";
   const isNew = line.id === null;
   const [kind, setKind] = useState<Kind>(line.item?.kind === "sealed" || line.item?.kind === "accessory" ? line.item.kind : line.item || (isNew && type !== "expense") ? "card" : "accessory");
@@ -80,14 +84,14 @@ export function LineEditor({ line, type, library, about, collection, onCents, re
     : kind === "sealed" ? (chosen ? { kind: "sealed", key: chosen.id, game: "yugioh", label: chosen.name } : line.item?.key === product ? line.item : null)
       : printing?.variant_id ? (printing === start && isSale ? line.item : itemOf(printing, cardFacets)) : null;
 
-  const sale = useSale({ line, item: isSale && !isText ? item : null, quantity, cents: paid.value, about, collection: isNew && kind === "card" ? collection : null });
+  const sale = useSale({ line, item: isSale && !isText ? item : null, quantity, cents: paid.value, about, collection: isNew && kind === "card" ? collection : null, isSaving });
 
   useImperativeHandle(ref, () => ({
     fields: [...(isText ? [name] : []), ...(line.reason === "refund" ? [] : [count]), paid],
     line: () => {
       const missing = isText || item ? sale.problem : kind === "card" ? "Choose the card and its printing." : "Choose the product.";
       setProblem(missing);
-      if (missing) return undefined;
+      if (missing || !sale.isAnswered()) return undefined;
       const same = item !== null && item.key === line.item?.key && item.kind === line.item.kind;
       return {
         ...line, item, label: isText ? name.value.trim() : same && line.label ? line.label : (item?.label ?? ""), image: kind === "card" && !isText ? (printing?.image_id ?? null) : null,
@@ -142,31 +146,46 @@ const placeWords = ({ storage, position, condition, language, first_edition: fir
 const ORIGIN = { buy: "bought", open: "opened", adjust: "taken over" } as const;
 
 /** Which copy was sold, what that earns, and out of which stack it leaves the collection. */
-function useSale({ line, item, quantity, cents, about, collection }: { line: FormLine; item: Item | null; quantity: number; cents: number | null; about: EditorProps["about"]; collection: string | null }) {
+function useSale({ line, item, quantity, cents, about, collection, isSaving }: { line: FormLine; item: Item | null; quantity: number; cents: number | null; about: EditorProps["about"]; collection: string | null; isSaving: boolean }) {
   const first = line.sources?.length === 1 ? line.sources[0]!.lot : undefined;
-  const [copy, setCopy] = useState<Copy>(first ? { kind: "lot", lot: first } : line.id !== null && line.unknown === line.quantity ? { kind: "unknown" } : { kind: "oldest" });
-  const [take, setTake] = useState(true);
-  const [place, setPlace] = useState(0);
+  const [copy, setCopy] = useState<Copy>(first ? { kind: "lot", lot: first } : line.unknown === line.quantity ? { kind: "unknown" } : { kind: "oldest" });
+  const [take, setTake] = useState(line.asked === undefined || line.takes.length > 0);
+  const [place, setPlace] = useState(line.takes[0] && placeWords(line.takes[0]));
   const enabled = item !== null && about.date !== null && quantity > 0;
-  const { data, error } = useQuery({
+  const { data, error, isFetching } = useQuery({
     ...saleOptionsQuery({
       item: `${item?.kind}:${item?.key}`, date: about.date ?? "", quantity: quantity || 1, amount: textOf(cents), costs: about.costs, currency: about.currency, fx_rate: about.fx_rate,
       language: item?.facets?.["language"] ?? null, without: about.without, collection,
     }),
     enabled,
   });
+  const asked = JSON.stringify([item?.kind, item?.key, item?.facets?.["language"], about.date, quantity, collection]);
   const untouched = line.id !== null && item === line.item && quantity === line.quantity;
   const kept = { sources: line.sources, unknown: line.unknown, takes: line.takes };
-  if (!enabled || !data) {
-    return { result: untouched ? kept : { sources: undefined, unknown: undefined, takes: [] }, problem: enabled && !untouched ? (error ? `The purchases could not be loaded. ${reasonOf(error)}` : "The purchases are still loading.") : undefined, part: !enabled ? null : error ? null : <Loading lines={1} label="Loading the purchases" /> };
-  }
-  const { choices, stacks } = data;
+  const { choices, stacks } = data ?? { choices: [], stacks: [] };
   const available = choices.reduce((sum, one) => sum + one.available, 0);
   const whole = choices.filter((one) => one.available >= quantity);
   const now: Copy = copy.kind === "lot" && !whole.some(({ lot_id: lot }) => lot === copy.lot) ? { kind: "oldest" } : copy.kind === "oldest" && whole.length > 0 && whole[0] === choices[0] ? { kind: "lot", lot: whole[0]!.lot_id } : copy;
-  const taken = collection && take ? takeFrom(stacks, place, quantity) : [];
+  const at = Math.max(0, stacks.findIndex((stack) => placeWords(stack) === place));
+  const taken = collection && take && stacks.length > 0 ? takeFrom(stacks, at, quantity) : [];
   const several = line.sources && line.sources.length > 1 && untouched && copy.kind === "oldest";
-  const result = { ...(several ? kept : sourcesFor(now, quantity, available)), takes: taken ?? [] };
+  const from = several ? { sources: line.sources, unknown: line.unknown } : sourcesFor(now, quantity, available);
+
+  // What somebody has seen here is saved, or it is asked for again. Another device can sell the same copy meanwhile.
+  const isKnown = enabled && data !== undefined && !isFetching;
+  const wasAsked = line.asked === asked;
+  const [purchase, seePurchase] = useSeen(`${asked} ${JSON.stringify(copy)}`, JSON.stringify([from.sources, from.unknown]), isKnown, wasAsked ? JSON.stringify([line.sources, line.unknown]) : undefined);
+  const [cards, seeCards] = useSeen(`${asked} ${take} ${place}`, taken && JSON.stringify(taken), isKnown, wasAsked ? JSON.stringify(line.takes) : undefined);
+  const [tries, setTries] = useState(0);
+  const isOther = purchase || cards;
+  const isAnswered = () => {
+    if (isOther) setTries(tries + 1);
+    return !isOther;
+  };
+  if (!enabled || !data) {
+    return { isAnswered, result: untouched ? kept : { sources: undefined, unknown: undefined, takes: [] }, problem: enabled && !untouched ? (error ? `The purchases could not be loaded. ${reasonOf(error)}` : "The purchases are still loading.") : undefined, part: !enabled ? null : error ? null : <Loading lines={1} label="Loading the purchases" /> };
+  }
+  const result = { ...from, takes: taken ?? [], asked };
   const problem = collection && take && stacks.length > 0 && !taken ? `${collectionName(collection)} has only ${copies(stacks.reduce((sum, one) => sum + one.quantity, 0))}. Change the number, or do not take them out.` : undefined;
   const spread = !whole.includes(choices[0]!) && available > 0;
   const part = (
@@ -188,13 +207,32 @@ function useSale({ line, item, quantity, cents, about, collection }: { line: For
         <>
           <CheckBox label={`Take ${quantity > 1 ? "the copies" : "the card"} out of ${collectionName(collection)}`} checked={take} onChange={({ target }) => setTake(target.checked)} />
           {take && stacks.length > 1 && (
-            <Select label="From" value={place} onChange={({ target }) => setPlace(Number(target.value))}>
-              {stacks.map((stack, at) => <option key={placeWords(stack)} value={at}>{copies(stack.quantity)}, {placeWords(stack)}</option>)}
+            <Select label="From" value={at} onChange={({ target }) => setPlace(placeWords(stacks[Number(target.value)]!))}>
+              {stacks.map((stack, index) => <option key={placeWords(stack)} value={index}>{copies(stack.quantity)}, {placeWords(stack)}</option>)}
             </Select>
           )}
         </>
       ))}
+      {isOther && !isSaving && (
+        <Decision reason={tries || undefined} action={<Button small onClick={() => { seePurchase(); seeCards(); }}>Go on with this</Button>}>
+          <b>{quantity > 1 ? "These copies were" : "This copy was"} sold or changed on another device.</b> {[
+            cards && stacks.length > 0 && "Another copy would be taken out now.", // that there is none stands above
+            purchase && choices.length > 0 && "It would count for another purchase now.",
+          "If this sale is recorded there already, press Cancel.",
+          ].filter(Boolean).join(" ")}
+        </Decision>
+      )}
     </>
   );
-  return { result, problem, part };
+  return { isAnswered, result, problem, part };
+}
+
+/**
+ * Whether `now` is something else than what was shown for the same `question`, and what accepts it. Undefined: nothing that
+ * could be saved. `before`: what was shown when this line was open the last time.
+ */
+function useSeen(question: string, now: string | undefined, isKnown: boolean, before: string | undefined): [isOther: boolean, accept: () => void] {
+  const [seen, setSeen] = useState({ question: before === undefined ? undefined : question, now: before });
+  if (isKnown && (seen.question !== question || (seen.now === undefined && now !== undefined))) setSeen({ question, now });
+  return [seen.question === question && seen.now !== undefined && now !== undefined && seen.now !== now, () => setSeen({ question, now })];
 }

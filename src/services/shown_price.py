@@ -25,6 +25,7 @@ class Shown:
     low: Optional[int] = None
     high: Optional[int] = None
     date: Optional[str] = None
+    source: str = ""
 
     @property
     def of_card(self) -> bool:
@@ -46,7 +47,7 @@ class ShownPrices:
 
     def __init__(self, pricing: Any, book: Optional[PriceBook] = None) -> None:
         self.pricing, self.book = pricing, book
-        self._rows: Tuple[Optional[str], Dict[Tuple[int, str, str], int]] = (None, {})
+        self._rows: Tuple[Optional[str], Dict[Tuple[int, str, str], int], Dict[str, int]] = (None, {}, {})
 
     def stamp(self) -> Tuple[Any, ...]:
         """Changes with every price."""
@@ -57,18 +58,20 @@ class ShownPrices:
         ``of_cards``: see :func:`card_prices`."""
         document = self.book.current() if self.book else None
         if not document or not (document["price_date"] or "converted" in document["printings"]["state"]):
-            return PriceTable(self, of_cards, None, {})
+            return PriceTable(self, of_cards, None, {}, None, {})
         if self._rows[0] != document["version"]:
             columns = document["printings"]
             keys = zip(columns["card_id"], columns["set_code"], columns["rarity"])
-            self._rows = (document["version"], {key: row for row, key in enumerate(keys)})
-        return PriceTable(self, of_cards, document["printings"], self._rows[1])
+            self._rows = (document["version"], {key: row for row, key in enumerate(keys)},
+                          {key: row for row, key in enumerate(document.get("sealed", {}).get("id", ()))})
+        return PriceTable(self, of_cards, document["printings"], self._rows[1], document.get("sealed"), self._rows[2])
 
 
 class PriceTable:
     def __init__(self, prices: ShownPrices, of_cards: Mapping[int, int], columns: Optional[Mapping[str, Any]],
-                 rows: Mapping[Tuple[int, str, str], int]) -> None:
+                 rows: Mapping[Tuple[int, str, str], int], sealed: Optional[Mapping[str, Any]], sealed_rows: Mapping[str, int]) -> None:
         self._prices, self._of_cards, self._columns, self._rows = prices, of_cards, columns, rows
+        self._sealed, self._sealed_rows = sealed, sealed_rows
 
     def of(self, ref: CardRef) -> Shown:
         row = self._rows.get(ref.printing)
@@ -78,12 +81,16 @@ class PriceTable:
         if found["value"][row] is None or not found["confirmed"][row]:
             stated = self._prices.book.stated(ref) if self._prices.book else None  # may be newer than the calculation
             if stated:
-                return _of_value(stated)
+                return of_value(stated)
         value = found["value"][row]
         if value is None and found["offer"][row] is None:
             return self._general(ref.card_id)
-        return Shown(found["offer"][row] if value is None else value, found["state"][row], found["low"][row], found["high"][row],
-                     found["date"][row])
+        return _in_row(found, row)
+
+    def of_sealed(self, number: int) -> Shown:
+        """For a closed product, by Cardmarket's number."""
+        row = self._sealed_rows.get(f"cm-{number}")
+        return NO_PRICE if self._sealed is None or row is None else _in_row(self._sealed, row)
 
     def of_card(self, card_id: int) -> Shown:
         """For a card whose printings are not known."""
@@ -95,13 +102,25 @@ class PriceTable:
         if amount is None:
             return self._general(card_id)
         state = "card" if info.get("card_level") else "offer_only" if info.get("source") == "cardmarket-offer" else "normal"
-        return Shown(amount, state, date=str(info.get("date") or "")[:10] or None)
+        return Shown(amount, state, date=str(info.get("date") or "")[:10] or None, source=info.get("source") or "")
 
     def _general(self, card_id: int) -> Shown:
         known = self._of_cards.get(card_id)
         return Shown(known, "card") if known else NO_PRICE
 
 
-def _of_value(value: Value) -> Shown:
-    price = value.price
-    return Shown(cents(price.value), price.state, cents(price.low), cents(price.high), value.price_date)
+def _source(state: str) -> str:
+    return "tcgplayer" if state == "converted" else "cardmarket"
+
+
+def _in_row(found: Mapping[str, Any], row: int) -> Shown:
+    value, state = found["value"][row], found["state"][row]
+    amount = found["offer"][row] if value is None else value
+    return NO_PRICE if amount is None else Shown(amount, state, found["low"][row], found["high"][row], found["date"][row], _source(state))
+
+
+def of_value(value: Value) -> Shown:
+    price, state = value.price, value.price.state
+    amount = cents(price.lowest_offer if price.value is None else price.value)
+    source = _source(state) if value.source == "cardmarket" else value.source
+    return NO_PRICE if amount is None else Shown(amount, state, cents(price.low), cents(price.high), value.price_date, source)

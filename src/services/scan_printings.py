@@ -12,7 +12,7 @@ import re
 from dataclasses import asdict, dataclass
 from typing import Any, Callable, Dict, Iterable, List, Optional, Sequence, Tuple
 
-from src.core.utils import _parse_set_code
+from src.core.utils import _parse_set_code, language_of_code
 from src.services.scanner.finish_evidence import concrete_rarity
 
 Cards = Dict[str, List[Any]]
@@ -117,10 +117,19 @@ class Printings:
         fixed = f"{prefix}-{re.sub(r'O+(?=[0-9])', lambda found: '0' * len(found[0]), rest)}"
         return None if fixed == code else fixed
 
+    def lettered(self, card_id: Optional[int], code: str) -> str:
+        """``DS11-012`` means DS11-EN012 if the catalog has only that: a code without letters is no printing of its own unless
+        the catalog lists it. English first, because that is how the catalog names a printing. Any other code stays as it is."""
+        known, family = {p.set_code for p in self.of(card_id)}, _family(code)
+        if code in known or family is None or f"{family[0]}-{family[1]}" != code:
+            return code
+        sisters = sorted((one for one in known if language_of_code(one) and _family(one) == family), key=lambda one: (language_of_code(one) != "EN", one))
+        return sisters[0] if sisters else code
+
     def with_code(self, card_id: Optional[int], code: str) -> List[Printing]:
         """The printings under ``code``. The catalog often lists fewer rarities for a regional code than for its
         sisters, so theirs are offered too, marked ``region``."""
-        code, every = code_of(code), self.of(card_id)
+        code, every = self.lettered(card_id, code_of(code)), self.of(card_id)
         exact = [p for p in every if p.set_code == code]
         family, known = _family(code), {(p.rarity.casefold(), p.image_id) for p in exact}
         for sister in every:

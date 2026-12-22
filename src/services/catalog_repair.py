@@ -40,7 +40,7 @@ from src.core import rarities
 from src.core.audit import audit
 from src.core.file_locks import lock_for
 from src.core.models import ApiCard, Collection
-from src.core.persistence import PersistenceManager, exclusive_files, persistence
+from src.core.persistence import PersistenceManager, exclusive_files, moving_files, persistence
 from src.core.stack_cost import entry_cost
 from src.core.utils import generate_variant_id
 from src.services import catalog_base, catalog_faults, catalog_overlay
@@ -74,6 +74,10 @@ UNTIL = "The undo works until one of the corrected cards is changed"
 
 class RepairRefused(RuntimeError):
     """The repair, or its undo, was not applied to this file and changed nothing in it."""
+
+
+class TooManyRefused(RepairRefused):
+    """So many cards cannot be corrected that the repair itself must be wrong: nothing is written in any language."""
 
 
 @dataclass
@@ -480,8 +484,14 @@ class CatalogRepair:
             from src.services.operations import operations
 
             self._operations = operations
-        self._operations.add_store(STORE, self._follow, lambda: drafts_lock(self.data_dir), self._may_undo)
+        self._operations.add_store(STORE, self._follow, self._followers, self._may_undo)
         return self._operations
+
+    @contextmanager
+    def _followers(self) -> Iterator[None]:
+        """Import drafts and scans follow while the collection is held, so their locks come before it: ``file_locks.py``."""
+        with drafts_lock(self.data_dir), moving_files():
+            yield
 
     def _may_undo(self, operation: Mapping[str, Any]) -> None:
         """Collections with the same printing share its purchases: one of them alone cannot go back."""
@@ -763,6 +773,8 @@ class CatalogRepair:
                     async with self.service._catalog_write(language):
                         current = await io_bound(self.updates._now, language)
                     refused.update(await stoppable(self._try, language, current, found, upstream[language], records))
+                except TooManyRefused:
+                    raise
                 except (RepairRefused, catalog_base.CatalogGuardError, catalog_overlay.OverlayError) as exc:
                     logger.info("%s: %s", language, exc)  # not about single cards: the correction says so when it comes to it
             if not refused:
@@ -771,7 +783,7 @@ class CatalogRepair:
             for card_id, refusal in refused.items():
                 logger.warning("Card %s is left as it is: %s", card_id, refusal.reason)
             if len(left) > LEFT_AT_MOST:
-                raise RepairRefused(f"{len(left)} cards could not be corrected. {_of(left)}")
+                raise TooManyRefused(f"{len(left)} cards could not be corrected. {_of(left)}")
 
     def _try(self, language: str, current: Any, found: Findings, upstream: Mapping[int, RawCard], records: Mapping[int, Any],
              check: Check) -> Dict[int, Refusal]:
@@ -963,8 +975,10 @@ class CatalogRepair:
         before, after = catalog_base.changed_cards(_Shown(current.view), view)
         refused = {**plan.check(before, after, (list(current.view.ids), [card.id for card in view])), **failed}
         again = {cid: refusal for cid, refusal in refused.items() if cid in found.left}
-        if again or len(refused) > LEFT_AT_MOST:
-            raise RepairRefused(_of(again or refused))
+        if again:
+            raise RepairRefused(_of(again))
+        if len(refused) > LEFT_AT_MOST:
+            raise TooManyRefused(f"{len(refused)} cards could not be corrected. {_of(refused)}")
         return plan, view, before, after, refused
 
     # write -------------------------------------------------------------------------
@@ -1063,7 +1077,7 @@ class CatalogRepair:
                          follow=[{"store": STORE, "data": {"repair": record["id"], "moves": moves.dump()}}],
                          undo_follow=[{"store": STORE, "data": {"repair": record["id"], "ids": sorted({c["id"] for c in done})}}])
 
-        self.operations.run(NAME, prepare, collection=filename, locks=[lambda: drafts_lock(self.data_dir)])
+        self.operations.run(NAME, prepare, collection=filename, locks=[self._followers])
         record["files"][path]["after"] = _digest(path)
         self._save(record)
 

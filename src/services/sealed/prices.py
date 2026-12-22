@@ -2,7 +2,8 @@
 
 An answer is a :class:`Valuation`: value, day, range, sources, confidence and the version
 of the rule that combined them. It is stored with the card, so a later change of the rule
-never changes a cost that is already frozen. Replace :data:`price_adapter` to use another
+never changes a cost that is already frozen. The price of today is the one that every list, the
+start page and the collection show (:mod:`src.services.shown_price`), so all totals agree. Replace :data:`price_adapter` to use another
 source; callers only need :meth:`PriceAdapter.quote`.
 """
 
@@ -12,10 +13,13 @@ import logging
 from datetime import date, timedelta
 from typing import Any, Callable, Dict, List, Optional, Protocol, Tuple
 
+from src.services import price_rule
 from src.services.ledger.book import median_low
 from src.services.ledger.model import ItemRef, Valuation
 from src.services.ledger.money import BASE_CURRENCY
+from src.services.market_values import CardRef
 from src.services.price_history import PriceHistoryStore, subject_key
+from src.services.shown_price import Shown, ShownPrices, of_value
 
 logger = logging.getLogger(__name__)
 
@@ -111,10 +115,72 @@ class HistoryPrices:
                          high=high, sources=found, confidence=confidence, rule=RULE, notes=notes)
 
 
-def _history() -> PriceHistoryStore:
-    from src.services.pricing_service import pricing_service
+NOTES = {
+    "card": "Only a price of the card in general is known, not of this printing.",
+    "converted": "Converted from the US price.",
+    "low": "The price is not certain.",
+    "none": "No market price is known.",
+    "offer_only": "The cheapest offer; no sale is known.",
+}
 
-    return pricing_service.history
+
+class CollectedPrices:
+    """The prices the app collects every day.
+
+    Today: exactly what the lists show. A past day: the same rule with the prices of that day. The prices recorded
+    before (:class:`HistoryPrices`) count only for a day before the collection of European prices began, and for a
+    closed product that Cardmarket's list does not answer for. Like in the totals of a collection, a card without a
+    sale counts with its cheapest offer, and a price of the card in general is not one of the printing.
+    """
+
+    def __init__(self, shown: Callable[[], ShownPrices]) -> None:
+        self._shown = shown
+        self._recorded = HistoryPrices(lambda: self._shown().pricing.history)
+
+    def quote(self, item: ItemRef, day: str) -> Valuation:
+        try:
+            return self._quote(item, day)
+        except Exception as exc:  # a broken price file must not stop recording cards
+            logger.warning("Price lookup failed: %s", exc)
+            return Valuation(as_of=day, rule=price_rule.RULE, notes=["The prices could not be read."])
+
+    def _quote(self, item: ItemRef, day: str) -> Valuation:
+        shown = self._shown()
+        book = shown.book
+        now = day >= (book.today() if book else date.today()).isoformat()
+        if item.kind != "card":
+            number = book.sealed_number(item.key) if book else -1
+            found = _valuation(shown.table({}).of_sealed(number) if now else of_value(book.values([f"cm-{number}"], day)[0]), day, False) \
+                if number >= 0 else None
+            return found if found and found.amount is not None else self._recorded.quote(item, day)
+        info = item.info
+        if not info.get("set_code"):
+            return self._recorded.quote(item, day)
+        ref = CardRef(int(info["card_id"]), info["set_code"], info.get("rarity") or "", info.get("image_id"), info.get("variant_id") or "")
+        if now:
+            return _valuation(shown.table({}).of(ref), day)
+        if book is None or not book.reaches(day):
+            before = self._recorded.quote(item, day)
+            if before.amount is not None or book is None:
+                return before
+        return _valuation(of_value(book.values([ref], day)[0]), day)
 
 
-price_adapter: PriceAdapter = HistoryPrices(_history)
+def _valuation(shown: Shown, day: str, with_offers: bool = True) -> Valuation:
+    if shown.cents is None or shown.of_card or (shown.state == "offer_only" and not with_offers):
+        return Valuation(as_of=day, rule=price_rule.RULE, notes=[NOTES["card" if shown.of_card else "none"]])
+    notes = [NOTES[shown.state]] if shown.state in NOTES else []
+    if shown.date and (date.fromisoformat(day) - date.fromisoformat(shown.date)).days > FRESH_DAYS:
+        notes.append(f"The price is from {shown.date}.")
+    source = {"source": shown.source, "price_type": "lowest offer" if shown.state == "offer_only" else "market", "date": shown.date, "amount": shown.cents}
+    return Valuation(amount=shown.cents, as_of=day, price_date=shown.date, low=shown.low, high=shown.high, sources=[source],
+                     confidence="low" if notes else "high" if shown.state == "normal" else "medium", rule=price_rule.RULE, notes=notes)
+
+
+def _shown() -> ShownPrices:
+    from src.services.updates import shown_prices
+
+    return shown_prices
+
+
+price_adapter: PriceAdapter = CollectedPrices(_shown)

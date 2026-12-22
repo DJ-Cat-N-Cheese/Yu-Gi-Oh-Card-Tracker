@@ -176,7 +176,10 @@ test("somebody else who signs in in another tab gets a new page here too", async
 });
 
 test("an answer of 401 during work shows why", async ({ page }) => {
-  await page.route("**/api/v1/history/status", (route) => route.fulfill({ status: 401, json: { detail: "x", code: "not_authenticated" } }));
+  await page.route("**/api/v1/history/status", async (route) => { // it ends in this moment
+    await page.context().clearCookies();
+    await route.fulfill({ status: 401, json: { detail: "x", code: "not_authenticated" } });
+  });
   await page.request.post("/api/v1/session", { data: ACCOUNT, headers: { "X-OpenYuGi-Client": "web" } });
   await page.goto("/settings");
   await expect(page.getByText("Your session has ended.")).toBeVisible();
@@ -222,6 +225,30 @@ test("a tab whose session another tab has replaced goes on without asking", asyn
   await page.reload();
   await expect(page.getByRole("heading", { name: "More" })).toBeVisible();
   await expect(page.getByRole("dialog", { name: "Sign in again" })).toHaveCount(0);
+});
+
+test("an answer to the old session never shows the sign-in window, and what it refused is loaded again", async ({ page }) => {
+  await page.addInitScript(() => {
+    const seen = { window: false };
+    Object.assign(window, { seen });
+    new MutationObserver(() => {
+      if (document.querySelector("dialog[aria-label='Sign in again']")) seen.window = true;
+    }).observe(document, { childList: true, subtree: true });
+  });
+  await openSignedIn(page, "/more");
+  let refused = 0;
+  let asked = 0;
+  await page.route("**/api/v1/session", async (route) => { // slow enough to see what the page does until then
+    asked++;
+    await new Promise((done) => { setTimeout(done, 700); });
+    await route.fallback();
+  });
+  await page.route("**/api/v1/collections", (route) => (refused++ === 0 ? route.fulfill({ status: 401, json: { detail: "Sign in", code: "unauthorized" } }) : route.fallback()));
+  await page.goto("/cards");
+  await expect.poll(() => refused).toBeGreaterThan(1); // loaded again
+  expect(asked).toBeGreaterThan(1);
+  await expect(page.getByRole("dialog", { name: "Sign in again" })).toHaveCount(0);
+  expect(await page.evaluate(() => (window as unknown as { seen: { window: boolean } }).seen.window)).toBe(false);
 });
 
 test("a second refusal soon after the first does not leave the sign-in window open", async ({ page }) => {

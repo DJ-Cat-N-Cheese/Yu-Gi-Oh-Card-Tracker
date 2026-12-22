@@ -5071,6 +5071,34 @@ export interface paths {
         patch: operations["change_product_api_v1_sealed_products__product_id__patch"];
         trace?: never;
     };
+    "/api/v1/sealed/products/{product_id}/image": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Get Picture
+         * @description The own picture of a product.
+         */
+        get: operations["get_picture_api_v1_sealed_products__product_id__image_get"];
+        put?: never;
+        /**
+         * Set Picture
+         * @description An own picture instead of that of the set: JPEG, PNG, GIF or WebP, at most 10 MB. Undo brings the one before back.
+         */
+        post: operations["set_picture_api_v1_sealed_products__product_id__image_post"];
+        /**
+         * Remove Picture
+         * @description Show the picture of the set again. The file stays, so that undo can bring it back.
+         */
+        delete: operations["remove_picture_api_v1_sealed_products__product_id__image_delete"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/sealed/old-storages": {
         parameters: {
             query?: never;
@@ -14424,6 +14452,11 @@ export interface components {
              * @description Cards that lie in it. If there are any, the storage stays, as a box
              */
             cards: number;
+            /**
+             * Image Path
+             * @description Its photo, which comes along to the product
+             */
+            image_path?: string | null;
             /** @description Made from name and set; to be checked by the owner */
             proposal: components["schemas"]["ProductInput"];
             /**
@@ -14676,6 +14709,8 @@ export interface components {
             id: string;
             /** Product Id */
             product_id: string | null;
+            /** Picture */
+            picture: string | null;
             /** Name */
             name: string;
             /** Type */
@@ -14775,6 +14810,8 @@ export interface components {
             id: string;
             /** Product Id */
             product_id: string | null;
+            /** Picture */
+            picture: string | null;
             /** Name */
             name: string;
             /** Type */
@@ -14965,6 +15002,13 @@ export interface components {
             rates?: {
                 [key: string]: string | number | null;
             } | null;
+            /**
+             * Missing Rates
+             * @description Like rates, but only for the prices whose day has no known rate; the others keep the rate of their day. fx_rate and rates replace it
+             */
+            missing_rates?: {
+                [key: string]: string | number | null;
+            } | null;
             /** Shipping */
             shipping?: string | number | null;
             /** Fees */
@@ -14990,6 +15034,10 @@ export interface components {
             fx_day: string | null;
             /** Rates */
             rates: {
+                [key: string]: string;
+            };
+            /** Missing Rates */
+            missing_rates: {
                 [key: string]: string;
             };
             /** Shipping */
@@ -19304,7 +19352,7 @@ export interface components {
         ScanSettings: {
             /**
              * Collection
-             * @description Chosen for scanned cards; null: they go to the open one, see `target`
+             * @description Chosen for scanned cards, or kept since the first of them; null: they go to the open one, see `target`
              */
             collection: string | null;
             defaults: components["schemas"]["ScanDefaults"];
@@ -19372,7 +19420,7 @@ export interface components {
         };
         /**
          * ScanTarget
-         * @description Where the cards go: the collection chosen for them, otherwise the open one. Neither: there is no collection.
+         * @description Where the cards go: the collection chosen for them, otherwise the open one. Neither: a person has to choose, or there is no collection.
          */
         ScanTarget: {
             /** Collection */
@@ -19556,6 +19604,11 @@ export interface components {
             origin?: {
                 [key: string]: string;
             };
+            /**
+             * Picture
+             * @description File of the own picture, `GET /sealed/products/{id}/image`. Null: none; changed only there
+             */
+            picture?: string | null;
         };
         /** SeenRevision */
         SeenRevision: {
@@ -35027,6 +35080,147 @@ export interface operations {
                 "application/json": components["schemas"]["ProductPatch"];
             };
         };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ProductChange"];
+                };
+            };
+            /** @description The request was refused */
+            "4XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description The server failed */
+            "5XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
+    get_picture_api_v1_sealed_products__product_id__image_get: {
+        parameters: {
+            query?: {
+                /** @description If the ledger is damaged: answer with what comes before the damaged line. The header X-Ledger-Incomplete then names that line; figures are incomplete. */
+                allow_incomplete?: boolean;
+            };
+            header?: never;
+            path: {
+                product_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description The request was refused */
+            "4XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description The server failed */
+            "5XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
+    set_picture_api_v1_sealed_products__product_id__image_post: {
+        parameters: {
+            query?: {
+                /** @description If the ledger is damaged: answer with what comes before the damaged line. The header X-Ledger-Incomplete then names that line; figures are incomplete. */
+                allow_incomplete?: boolean;
+            };
+            header?: {
+                /** @description Send the same key again to repeat a request safely */
+                "Idempotency-Key"?: string | null;
+            };
+            path: {
+                product_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "multipart/form-data": {
+                    /** Format: binary */
+                    file?: string;
+                };
+                "image/*": string;
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ProductChange"];
+                };
+            };
+            /** @description The request was refused */
+            "4XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description The server failed */
+            "5XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
+    remove_picture_api_v1_sealed_products__product_id__image_delete: {
+        parameters: {
+            query?: {
+                /** @description If the ledger is damaged: answer with what comes before the damaged line. The header X-Ledger-Incomplete then names that line; figures are incomplete. */
+                allow_incomplete?: boolean;
+            };
+            header?: {
+                /** @description Send the same key again to repeat a request safely */
+                "Idempotency-Key"?: string | null;
+            };
+            path: {
+                product_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
         responses: {
             /** @description Successful Response */
             200: {

@@ -31,7 +31,7 @@ export function NewCards({ settings, target, onChange }: NewCardsProps) {
   const ask = () => setOpen(true);
   return (
     <div className="scan-new">
-      <span className="small">New in</span> <b>{target.name || (target.gone ? "choose a collection" : "no collection")}</b>
+      <span className="small">New in</span> <b>{target.name || (target.asks ? "choose a collection" : "no collection")}</b>
       <span>{condition}</span>
       <Place storage={defaults.storage} position={slot.enabled ? `P${slot.page}-S${slot.slot}` : null} />
       {(language || edition !== "ask") && (

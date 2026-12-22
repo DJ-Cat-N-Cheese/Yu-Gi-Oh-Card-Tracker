@@ -515,7 +515,7 @@ def test_replace_keeps_price_days_the_bundle_does_not_have(instance, tmp_path):
     bs.export_bundle(str(bundle), str(instance))
     _write(str(day(20)), "changed here")
     _write(str(day(21)), "new")
-    _write(str(rates), json.dumps({"usd_per_eur": {"2026-12-19": 9, "2026-12-21": 1.2}}))
+    _write(str(rates), json.dumps({"usd_per_eur": {"2026-12-19": 1.15, "2026-12-21": 1.2}}))
     _write(str(instance / "sources" / "status.json"), json.dumps({
         "page:shop.example": {"not_before": "2026-12-23T00:00:00Z", "last_error": "refused"},
         "cardmarket": {"documents": {"cardmarket_guide": {"etag": "x"}}}}))
@@ -524,7 +524,7 @@ def test_replace_keeps_price_days_the_bundle_does_not_have(instance, tmp_path):
     report = bs.restore_bundle(str(bundle), str(instance))
     assert report["verified"] and report["kept_price_files"] == 1
     assert day(20).read_text() == "old" and day(21).read_text() == "new"
-    assert ExchangeRates(str(instance / "prices")).series("USD") == {"2026-12-19": 1.1, "2026-12-21": 1.2}
+    assert ExchangeRates(str(instance / "prices")).series("USD") == {"2026-12-19": 1.15, "2026-12-21": 1.2}
     assert json.loads((instance / "sources" / "status.json").read_text()) == {
         "page:shop.example": {"not_before": "2026-12-23T00:00:00Z", "last_error": "refused"}}
     assert os.path.exists(os.path.join(report["pre_restore_backup"], "prices", "raw", "cardmarket", "2026-12-21.json.gz"))
@@ -579,6 +579,26 @@ def test_a_damaged_total_file_never_replaces_a_good_one(instance, tmp_path, dama
     report = bs.restore_bundle(str(bundle), str(instance))
     assert json.loads(totals.read_text())["collections"] == good["collections"]
     assert "damaged" in report["unreadable"][0]
+
+
+@pytest.mark.parametrize("mode", ["replace", "merge"])
+@pytest.mark.parametrize("damaged", ["here", "bundle"])
+@pytest.mark.parametrize("name, good, wrong", [
+    ("archive.json", {"days": {"2026-12-13": "2026-12-20T10:00:00Z"}}, {"days": [1]}),
+    ("recorded_links.json", {"schema_version": 1, "links": {"a": {"cardmarket": 1}}}, {"links": {"a": 1}}),
+    ("collection_totals.json", {"schema_version": 2, "collections": {"Main.json": {"2026-12-20": {"value": 1}}}, "closed": []},
+     {"collections": ["Main.json"]})])
+def test_a_joined_file_of_the_wrong_shape_is_treated_like_a_cut_off_one(instance, tmp_path, mode, damaged, name, good, wrong):
+    """V2-04. It ended the restore with a message about Python, after files had been added."""
+    path = instance / "prices" / name
+    _put(path, good if damaged == "here" else wrong)
+    bundle = tmp_path / "b.zip"
+    bs.export_bundle(str(bundle), str(instance))
+    _put(path, wrong if damaged == "here" else good)
+    report = bs.restore_bundle(str(bundle), str(instance), mode=mode)
+    assert name in report["unreadable"][0] and "damaged" in report["unreadable"][0]
+    expected = wrong if (mode, damaged) == ("merge", "here") else good  # nothing is added to it, as to a cut-off one
+    assert json.loads(path.read_text()) == expected
 
 
 def test_bundles_leave_out_what_can_be_built_again(instance, tmp_path):

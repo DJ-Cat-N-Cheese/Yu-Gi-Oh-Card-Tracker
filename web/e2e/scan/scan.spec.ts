@@ -72,6 +72,24 @@ test("one more copy, undo and pause, also with the keys", async ({ page }) => {
   await expect(recent(page)).toHaveCount(2); // the card that was laid down meanwhile
 });
 
+test("One more whose answer was lost can be tried again and adds one copy", async ({ page }) => {
+  await emptySession(page, "More lost");
+  await scanned(page, { number: 21 });
+  let tries = 0;
+  await page.route("**/scan/items/*/copy", async (route) => {
+    if (tries++ > 0) return route.fallback();
+    await route.fetch();
+    return route.abort("connectionreset");
+  });
+  await page.goto("/scan");
+  await page.getByRole("button", { name: /^One more/ }).click();
+  await expect(recent(page)).toHaveCount(2); // the page has heard of it
+  await page.getByRole("button", { name: "Try again" }).click();
+  await expect(messages(page).getByText(/^One more/)).toBeVisible();
+  expect(tries).toBe(2);
+  expect(await items(page)).toHaveLength(2);
+});
+
 test("the same card scanned again is asked about, not counted", async ({ page }) => {
   const file = await emptySession(page, "Again");
   await scanned(page, { number: 31 });
@@ -826,6 +844,10 @@ test("a typed set code never changes the language by itself; the page says so, a
   await expectAccessible(page, ".dialog");
   await save();
   expect(await items(page)).toMatchObject([{ set_code: german, language: "DE" }]);
+  await type(english.replace("-EN", "-")); // the catalog has it only with letters
+  await expect(dialog.getByText(`Language stays German: ${german}.`)).toBeVisible();
+  await save();
+  expect(await items(page)).toMatchObject([{ set_code: german, language: "DE", new_printing: false }]);
   await type(english);
   await dialog.getByRole("button", { name: "Change to English" }).click();
   await expect(dialog.getByText("Language stays")).toHaveCount(0);

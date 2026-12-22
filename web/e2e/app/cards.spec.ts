@@ -78,7 +78,12 @@ test.describe("Collection", () => {
     await page.evaluate(() => window.scrollTo(0, 3000));
     await expect.poll(() => page.evaluate(() => window.scrollY)).toBeGreaterThan(2500);
     await page.waitForTimeout(300); // the wall draws what came into view
-    const link = page.locator(`.tile-open[href="${await page.locator(".tile-open").nth(9).getAttribute("href")}"]`).first();
+    // One that is in view: the list may still hold cards of the place before.
+    const address = await page.locator(".tile-open").evaluateAll((all) => all.find((one) => {
+      const { top, bottom } = one.getBoundingClientRect();
+      return top >= 0 && bottom <= window.innerHeight;
+    })!.getAttribute("href"));
+    const link = page.locator(`.tile-open[href="${address}"]`).first();
     const name = await link.locator(".name").textContent();
     const before = await page.evaluate(() => window.scrollY);
     await link.evaluate((element: HTMLElement) => element.click());

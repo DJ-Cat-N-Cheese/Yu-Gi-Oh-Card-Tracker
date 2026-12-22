@@ -485,6 +485,35 @@ test("correcting a card can be undone", async ({ page }) => {
   await expect.poll(() => attribute.innerText()).toBe(before);
 });
 
+test("One more and the last One less, saved but the answer was lost: Try again finds that out", async ({ page }) => {
+  await openSignedIn(page, "/");
+  const [first] = (await printingsOf(page, CARD)) as [TestPrinting];
+  const file = await ownCollection(page, "More lost", [{ card_id: CARD, ...first, language: "EN" }]);
+  const count = async () => {
+    const { entries } = (await (await page.request.get(`/api/v1/collections/${encodeURIComponent(file)}/compact`)).json()) as { entries: { quantity: number[] } };
+    return entries.quantity.reduce((sum, one) => sum + one, 0);
+  };
+  let isLost = true;
+  await page.route("**/entries?*", async (route) => {
+    if (!isLost) return route.fallback();
+    isLost = false;
+    await route.fetch();
+    return route.abort("connectionreset");
+  });
+  await page.goto(`/cards/${CARD}`);
+  for (const [press, left] of [["One more", 2], ["One less", 1], ["One less", 0]] as const) {
+    isLost = true;
+    await copies(page).getByRole("button", { name: press }).click();
+    await expect(copies(page).getByText("Trying again is safe: nothing is done twice.")).toBeVisible();
+    await expect.poll(count).toBe(left);
+    await page.waitForTimeout(700); // the page loads what the server has
+    await copies(page).getByRole("button", { name: "Try again" }).click();
+    await expect(page.getByRole("button", { name: "Try again" })).toHaveCount(0);
+    expect(await count()).toBe(left);
+  }
+  await expect(page.getByText("Look before you do it again")).toHaveCount(0);
+});
+
 test("another printing and a price, saved but the answer was lost: trying again finds that out", async ({ page }) => {
   await openSignedIn(page, "/");
   const [first, second] = (await printingsOf(page, CARD)) as [TestPrinting, TestPrinting];
