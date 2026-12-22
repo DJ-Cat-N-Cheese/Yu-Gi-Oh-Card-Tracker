@@ -1,6 +1,7 @@
-import { expect, type Locator, type Page, test } from "@playwright/test";
+import { expect, type Locator, type Page } from "@playwright/test";
 
 import { change, openSignedIn, ownCollection, type TestCopy } from "../app/helpers";
+import { test } from "../quiet";
 
 declare const process: { pid: number; env: Record<string, string | undefined> }; // no Node types are installed
 

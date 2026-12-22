@@ -1,7 +1,8 @@
-import { expect, type Page, test } from "@playwright/test";
+import { expect, type Page } from "@playwright/test";
 
 import { change, isPhone, openSignedIn } from "../app/helpers";
 import { choose, openDeck, ownDecks, savedDeck } from "./decks";
+import { test } from "../quiet";
 
 declare const Buffer: { from: (text: string) => never }; // no Node types are installed
 

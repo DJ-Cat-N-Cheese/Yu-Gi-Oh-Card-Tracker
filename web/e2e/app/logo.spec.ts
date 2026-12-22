@@ -1,5 +1,6 @@
-import { expect, test } from "@playwright/test";
+import { expect } from "@playwright/test";
 
+import { test } from "../quiet";
 import { isPhone, openSignedIn } from "./helpers";
 
 test("the icons for the browser tab and the home screen are there", async ({ page, request }) => {

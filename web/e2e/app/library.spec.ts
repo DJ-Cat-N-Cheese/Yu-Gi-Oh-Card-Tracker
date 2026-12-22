@@ -1,5 +1,6 @@
-import { expect, type Page, test } from "@playwright/test";
+import { expect, type Page } from "@playwright/test";
 
+import { test } from "../quiet";
 import { expectAccessible, expectNoSidewaysScroll, openSignedIn } from "./helpers";
 
 const copies = async (page: Page) => Number((await page.getByRole("list", { name: "Figures" }).getByRole("listitem").filter({ hasText: /cop(y|ies)/ }).textContent())!.match(/([\d,]+) cop/)![1]!.replace(",", ""));

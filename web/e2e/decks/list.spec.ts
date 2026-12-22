@@ -1,5 +1,6 @@
-import { expect, type Page, test } from "@playwright/test";
+import { expect, type Page } from "@playwright/test";
 
+import { test } from "../quiet";
 import { change, expectAccessible, expectNoSidewaysScroll, isPhone, openSignedIn, ownPreferences } from "../app/helpers";
 import { choose, ownDecks, shot } from "./decks";
 

@@ -1,7 +1,8 @@
-import { expect, type Page, test } from "@playwright/test";
+import { expect, type Page } from "@playwright/test";
 
 import { change, expectAccessible, expectNoSidewaysScroll, openSignedIn } from "../app/helpers";
 import { MAIN, openDeck, ownDecks, savedDeck, shot } from "./decks";
+import { test } from "../quiet";
 
 const suggest = (page: Page, folder: string, reason: string, changes: object[]) =>
   change(page, "POST", `/decks/Lantern.ydk/suggestions?folder=${encodeURIComponent(folder)}`, { asked: "Make it better going second", suggestions: [{ reason, changes }] });
