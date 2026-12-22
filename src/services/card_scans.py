@@ -220,7 +220,7 @@ class CardScans:
                     record = json.load(file)
                 if record["scan_id"] != scan_id or record["state"] not in ("assigned", "open"):
                     raise ValueError("unexpected content")
-                records[scan_id] = record
+                records[scan_id] = {"hidden": False, "redo": None, **record}  # an older record has neither
             except FileNotFoundError:
                 continue
             except (OSError, ValueError, KeyError, TypeError) as error:
@@ -432,15 +432,18 @@ class CardScans:
 
             return self._edit(scan_id, change, "assign" if shown else "unassign")
 
-    def link(self, scan_id: str, file: Optional[str], key: Optional[str] = None) -> Record:
-        """Say to which copy a scan belongs, or to none. An open scan gets the printing of the copy."""
+    def link(self, scan_id: str, file: Optional[str], key: Optional[str] = None, *,
+             other_printing: bool = False) -> Record:
+        """Say to which copy a scan belongs, or to none. An open scan gets the printing of the copy, and with
+        ``other_printing`` any scan of this card does."""
         if file is None or key is None:
             return self._edit(scan_id, lambda record: record.update(link=None), "unlink")
         with self._copy(file, key) as row:
             def change(record: Record) -> None:
-                self._check_copy(row, record["card_id"] if record["printing"] else None, record["printing"])
+                printing = None if other_printing else record["printing"]
+                self._check_copy(row, record["card_id"] if record["printing"] else None, printing)
                 record.update(card_id=row["card_id"], state="assigned", decided_by="person",
-                              printing=record["printing"] or printing_of(row),
+                              printing=printing or printing_of(row),
                               link=self._link({"file": file, "key": key}))
 
             return self._edit(scan_id, change, "link")

@@ -576,3 +576,12 @@ def test_undoing_a_deletion_shows_the_scan(store):
         store.delete(scan["scan_id"])
     store.undo(change_id)
     assert len(store.all()) == 1 and store.all(deleted=True) == []
+
+
+def test_a_record_from_before_scans_could_be_hidden_is_read(store, env):  # noqa: F811
+    scan = store.add(picture(), 1)
+    path = env.tmp / "scans" / "cards" / scan["scan_id"][:2] / f"{scan['scan_id']}.json"
+    path.write_text(json.dumps({name: value for name, value in scan.items() if name not in ("hidden", "redo")}))
+    module._folders.clear()
+    assert [one["scan_id"] for one in store.all()] == [scan["scan_id"]]
+    assert store.delete(scan["scan_id"])["deleted_at"]

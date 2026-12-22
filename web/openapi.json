@@ -7483,7 +7483,7 @@
           "pictures"
         ],
         "summary": "Set Scan Link",
-        "description": "Move a scan to a copy of the same printing, or to none. An open scan gets the printing of the copy.",
+        "description": "Move a scan to a copy of the same printing, or to none. An open scan gets the printing of the copy, and with\n`other_printing` any scan of this card.",
         "operationId": "set_scan_link_api_v1_card_scans__scan_id__link_put",
         "security": [
           {
@@ -13031,6 +13031,18 @@
               }
             ],
             "title": "Deleted At"
+          },
+          "undo_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Undo Id",
+            "description": "`correlation_id` for `POST /card-scans/undo`, in the answer to a change"
           }
         },
         "type": "object",
@@ -18128,6 +18140,12 @@
               }
             ],
             "title": "Key"
+          },
+          "other_printing": {
+            "type": "boolean",
+            "title": "Other Printing",
+            "description": "true: the scan gets the printing of the copy, also if it had another",
+            "default": false
           }
         },
         "additionalProperties": false,

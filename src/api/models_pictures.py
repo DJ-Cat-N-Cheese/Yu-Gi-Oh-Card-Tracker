@@ -93,6 +93,7 @@ class CardScan(BaseModel):
     reasons: List[str] = Field(..., description="Why it is open")
     suggestions: List[ScanSuggestion] = Field(..., description="The best first")
     deleted_at: Optional[str] = None
+    undo_id: Optional[str] = Field(None, description="`correlation_id` for `POST /card-scans/undo`, in the answer to a change")
 
 
 class CardPictures(BaseModel):
@@ -126,6 +127,7 @@ class ScanLinkRequest(BaseModel):
 
     file: Optional[str] = Field(..., max_length=255)
     key: Optional[str] = Field(None, max_length=1000)
+    other_printing: bool = Field(False, description="true: the scan gets the printing of the copy, also if it had another")
 
 
 class ScanUndoRequest(BaseModel):

@@ -1449,7 +1449,8 @@ export interface paths {
         get?: never;
         /**
          * Set Scan Link
-         * @description Move a scan to a copy of the same printing, or to none. An open scan gets the printing of the copy.
+         * @description Move a scan to a copy of the same printing, or to none. An open scan gets the printing of the copy, and with
+         *     `other_printing` any scan of this card.
          */
         put: operations["set_scan_link_api_v1_card_scans__scan_id__link_put"];
         post?: never;
@@ -2790,6 +2791,11 @@ export interface components {
             suggestions: components["schemas"]["ScanSuggestion"][];
             /** Deleted At */
             deleted_at?: string | null;
+            /**
+             * Undo Id
+             * @description `correlation_id` for `POST /card-scans/undo`, in the answer to a change
+             */
+            undo_id?: string | null;
         };
         /** CardScanList */
         CardScanList: {
@@ -4741,6 +4747,12 @@ export interface components {
             file: string | null;
             /** Key */
             key?: string | null;
+            /**
+             * Other Printing
+             * @description true: the scan gets the printing of the copy, also if it had another
+             * @default false
+             */
+            other_printing: boolean;
         };
         /** ScanPrinting */
         ScanPrinting: {

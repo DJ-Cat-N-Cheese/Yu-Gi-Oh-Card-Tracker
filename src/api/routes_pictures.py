@@ -45,6 +45,11 @@ async def _scans(method: Any, *args: Any, **kwargs: Any) -> Any:
         raise ApiError(422, str(error), "scan_refused") from error
 
 
+async def _change(method: Any, *args: Any, **kwargs: Any) -> Any:
+    scan = await _scans(method, *args, **kwargs)
+    return {**scan, "undo_id": scan["trail"][-1]["change"] if scan["trail"] else None}
+
+
 # --------------------------------------------------------------------------- reading
 
 
@@ -224,22 +229,23 @@ async def set_scan_printing(request: ScanPrintingRequest, scan_id: str = SCAN_ID
     """Say which exact printing a scan shows, or that it is not known. The scanner does not change it again."""
     if request.printing:
         await _check_printing(request.card_id, request.printing)
-    return await _scans(CardScans.assign, scan_id, request.card_id, request.printing and request.printing.model_dump())
+    return await _change(CardScans.assign, scan_id, request.card_id, request.printing and request.printing.model_dump())
 
 
 @router.put("/card-scans/{scan_id}/link", response_model=CardScan)
 async def set_scan_link(request: ScanLinkRequest, scan_id: str = SCAN_ID) -> Any:
-    """Move a scan to a copy of the same printing, or to none. An open scan gets the printing of the copy."""
+    """Move a scan to a copy of the same printing, or to none. An open scan gets the printing of the copy, and with
+    `other_printing` any scan of this card."""
     if request.file is not None and request.key is None:
         raise ApiError(422, "Say which copy.", "invalid", field="key")
-    return await _scans(CardScans.link, scan_id, request.file, request.key)
+    return await _change(CardScans.link, scan_id, request.file, request.key, other_printing=request.other_printing)
 
 
 @router.delete("/card-scans/{scan_id}", response_model=CardScan, dependencies=ADMIN)
 async def delete_card_scan(scan_id: str = SCAN_ID) -> Any:
     """Delete a scan. It can be brought back for 30 days, then it is removed for good. The copy stays. A picture of
     the old scan page is only hidden, never removed."""
-    return await _scans(CardScans.delete, scan_id)
+    return await _change(CardScans.delete, scan_id)
 
 
 @router.post("/card-scans/{scan_id}/bring-back", response_model=CardScan)

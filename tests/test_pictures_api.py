@@ -186,6 +186,11 @@ def test_settling_an_open_scan_linking_deleting_and_bringing_back(client, store,
     settled = client.put(f"{url}/printing", json={"card_id": 1, "printing": PRINTING}).json()
     assert settled["state"] == "assigned" and settled["link"]["key"] == box and settled["decided_by"] == "person"
     assert client.put(f"{url}/link", json={"file": FILE, "key": played}).json()["code"] == "other_printing"
+    before = client.get("/api/v1/card-scans").json()["items"]
+    moved = client.put(f"{url}/link", json={"file": FILE, "key": played, "other_printing": True}).json()
+    assert moved["link"]["key"] == played and moved["printing"] != before[0]["printing"]
+    assert client.post("/api/v1/card-scans/undo", json={"correlation_id": moved["undo_id"]}).status_code == 200
+    assert client.get("/api/v1/card-scans").json()["items"] == before
     assert client.put(f"{url}/link", json={"file": FILE}).status_code == 422
     assert client.put(f"{url}/link", json={"file": None}).json()["link"] is None
     assert client.put(f"{url}/link", json={"file": FILE, "key": box}).status_code == 200
