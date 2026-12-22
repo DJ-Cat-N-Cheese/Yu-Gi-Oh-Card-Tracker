@@ -213,6 +213,9 @@ def _sniff(data: bytes) -> Optional[str]:
     return None
 
 
+_WITH_LENGTH = {bytes([kind]) for kind in (0xC4, 0xDB, 0xDD, 0xFE, *range(0xE0, 0xF0))}  # what may stand before a JPEG's picture
+
+
 def _in_one_pass(data: bytes) -> bool:
     """Whether this is a JPEG with all its colours in one pass, as cameras save it. Only such a one can be read smaller."""
     at, colours = 2, 0
@@ -225,6 +228,8 @@ def _in_one_pass(data: bytes) -> bool:
             colours = int.from_bytes(data[at + 9:at + 10], "big")
         elif kind == b"\xda":
             return 0 < colours == int.from_bytes(data[at + 4:at + 5], "big")
+        elif kind not in _WITH_LENGTH:
+            return False
         at += 2 + int.from_bytes(data[at + 2:at + 4], "big")
     return False
 

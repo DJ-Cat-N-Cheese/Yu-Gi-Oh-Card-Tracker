@@ -170,6 +170,10 @@ def test_the_size_in_the_header_counts_before_a_picture_is_reduced(client, env, 
     kinds = {name: file.getvalue() for name, file in kinds.items()}
     several_passes = bytearray(kinds["one pass"])  # the first pass has only one of the three colours
     several_passes[several_passes.index(b"\xff\xda") + 4] = 1
+    # A marker without a length. Whoever takes the next two bytes for one goes on at 0x10002, in a comment with another picture.
+    comment = lambda body: b"\xff\xfe" + (len(body) + 2).to_bytes(2, "big") + body  # noqa: E731
+    start = b"\xff\xd8\xff\xd0" + comment(bytes(65000))
+    misleading = start + comment(bytes(0x10002 - len(start) - 4) + kinds["one pass"][2:]) + kinds["progressive"][2:]
     send = lambda data: client.post("/api/v1/collections/main.json/storage/Binder A/image", content=data, headers={"Content-Type": "image/png"})  # noqa: E731
     assert [send(data).status_code for data in kinds.values()] == [200] * 4
     for module, name in ((routes_storage, "MAX_PIXELS"), (scan_api, "MAX_PIXELS"), (set_pictures, "MAX_PIXELS"),
@@ -177,7 +181,7 @@ def test_the_size_in_the_header_counts_before_a_picture_is_reduced(client, env, 
         monkeypatch.setattr(module, name, 640 * 480 - 1)  # an eighth of each side would be far below
     assert [send(kinds[name]).status_code for name in ("one pass", "gray")] == [200, 200]
     monkeypatch.setattr("PIL.ImageFile.ImageFile.load", lambda self: pytest.fail("it was unpacked"))
-    for data in (kinds["progressive"], bytes(several_passes), kinds["png"]):
+    for data in (kinds["progressive"], bytes(several_passes), misleading, kinds["png"]):
         answer = send(data)
         assert answer.status_code == 400 and "too many pixels" in answer.json()["detail"]
     for data in kinds.values():
