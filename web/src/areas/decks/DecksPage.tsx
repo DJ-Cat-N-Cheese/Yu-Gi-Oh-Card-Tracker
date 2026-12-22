@@ -27,6 +27,7 @@ import { deckAddress, playAddress, deckName, decksCounted, decksQuery, folderNam
 import { DetailsDialog, ExportDialog, failedText, MoveDecksDialog, NewDeckDialog, RenameDeckDialog } from "./DeckDialogs";
 import { DeckRow, STAR } from "./DeckRow";
 import { allTags, type DeckFilter, type DeckItem, flatFolders, folderColor, type FolderNode, NO_FOLDER, selectDecks, type Sort, SORTS } from "./deckList";
+import { Proposals } from "./Proposals";
 import { DeleteFolderDialog, FolderDialog, useDeleteFolder } from "./FolderDialogs";
 
 type Open =
@@ -286,6 +287,7 @@ export function Component() {
           }
         />
       )}
+      <Proposals library={library} folder={here} />
       {marked && (
         <SelectionBar count={marked.length} unit="deck" onClear={() => setChosen(new Set())}>
           {marked.length < shown.length && <Button look="quiet" onClick={() => setChosen(new Set(shown.map(({ key }) => key)))}>Select all {shown.length} shown</Button>}

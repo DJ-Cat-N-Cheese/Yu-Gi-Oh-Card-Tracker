@@ -26,7 +26,7 @@ import threading
 import time
 from collections import Counter
 from dataclasses import dataclass, field
-from typing import TYPE_CHECKING, Any, Dict, Iterator, List, Mapping, Optional, Sequence, Tuple
+from typing import TYPE_CHECKING, Any, Dict, Iterator, List, Mapping, Optional, Sequence, Set, Tuple
 
 from src.core import ydk
 from src.core.audit import audit
@@ -191,6 +191,17 @@ class DeckUndo:
         if found is None:
             raise FileNotFoundError("This change is not known here any more")
         return found
+
+    def has(self, operation_id: str) -> bool:
+        return any(one.id == operation_id for one in self._all())
+
+    def undone(self) -> Set[str]:
+        """The ids of everything that was taken back."""
+        return {one.undoes for one in self._all() if one.undoes}
+
+    def name_now(self, operation: Operation, key: str) -> str:
+        """What a deck of an earlier action is called by now."""
+        return self._now(key, operation, self._all())
 
     def is_undone(self, operation: Operation) -> bool:
         return any(one.undoes == operation.id for one in self._all())

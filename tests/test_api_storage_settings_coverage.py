@@ -262,6 +262,17 @@ ROUTES = [  # (method, path, minimum scope)
     ("POST", "/api/v1/deck-folders", "write"),
     ("PATCH", "/api/v1/deck-folders", "write"),
     ("POST", "/api/v1/deck-folders/rename", "write"),
+    ("GET", "/api/v1/decks/X/suggestions", "read"),
+    ("POST", "/api/v1/decks/X/suggestions", "write"),
+    ("POST", "/api/v1/decks/X/suggestions/S/apply", "write"),
+    ("POST", "/api/v1/decks/X/suggestions/S/dismiss", "write"),
+    ("POST", "/api/v1/decks/X/suggestions/S/undo", "write"),
+    ("GET", "/api/v1/deck-proposals", "read"),
+    ("POST", "/api/v1/deck-proposals", "write"),
+    ("POST", "/api/v1/deck-proposals/P/apply", "write"),
+    ("POST", "/api/v1/deck-proposals/P/dismiss", "write"),
+    ("POST", "/api/v1/deck-proposals/P/undo", "write"),
+    ("GET", "/api/v1/deck-copies?collection=main.json", "read"),
     ("DELETE", "/api/v1/decks/X", "admin"),
     ("POST", "/api/v1/decks/bulk-delete", "admin"),
     ("DELETE", "/api/v1/deck-folders?path=X", "admin"),
@@ -340,6 +351,7 @@ def test_all_new_routes_are_listed_in_the_scope_table():
         path = path.replace("/scan/X/", "/scan/{scan_id}/").replace("/images/89631139.jpg", "/images/{filename}")
         path = path.replace("/catalog/V/", "/catalog/{version}/").replace("/prices/V", "/prices/{version}")
         path = path.replace("/events/E", "/events/{event_id}").replace("/duels/D", "/duels/{duel_id}")
+        path = path.replace("/suggestions/S/", "/suggestions/{suggestion_id}/").replace("/deck-proposals/P/", "/deck-proposals/{proposal_id}/")
         path = path.replace("/jobs/J", "/jobs/{job_id}").replace("/recovery/K.unsaved", "/recovery/{name}")
         return re.sub(r"/decks/X(?=/|$)", "/decks/{filename}", path)
 

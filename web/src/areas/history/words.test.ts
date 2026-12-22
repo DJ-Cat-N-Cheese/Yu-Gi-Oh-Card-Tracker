@@ -150,3 +150,11 @@ describe("the full log", () => {
     expect(asLines([{ a: 1 }])).toBe("-\n  a: 1");
   });
 });
+
+const titleOfDeck = (kind: HistoryEvent["kind"], summary: string) => titleOf([event({ kind, summary, decks: ["main/Tide.ydk"] })]);
+it("says what was undone, and names what came from an assistant", () => {
+  expect(titleOfDeck("undo", "Undone: Deleted the deck Tide; Created deck main/Tide.ydk")).toBe("Undone: deleted the deck Tide");
+  expect(titleOfDeck("undo", "Restored something")).toBe("Undone");
+  expect(titleOfDeck("deck", "Created deck main/Tide (Main Deck +40); Made a deck of the proposed deck Tide")).toBe("Created the deck Tide from a proposal");
+  expect(titleOfDeck("deck", "Applied a suggestion to deck main/Tide.ydk; Saved deck main/Tide.ydk")).toBe("Applied a suggestion to deck Tide");
+});

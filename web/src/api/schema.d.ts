@@ -1298,6 +1298,109 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/deck-proposals": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * List Deck Proposals
+         * @description New decks an assistant proposed. None of them is a deck before a person applies it.
+         */
+        get: operations["list_deck_proposals_api_v1_deck_proposals_get"];
+        put?: never;
+        /**
+         * Propose Deck
+         * @description Propose a whole new deck. Nothing is saved among the decks; a person sees it with its reason and decides.
+         *
+         *     At most 10 may be open. 400 names every card that is unknown, in the wrong part or there more than three times.
+         */
+        post: operations["propose_deck_api_v1_deck_proposals_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/deck-proposals/{proposal_id}/apply": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Apply Deck Proposal
+         * @description Make a deck of it, for the person who decided it. It never replaces a deck.
+         */
+        post: operations["apply_deck_proposal_api_v1_deck_proposals__proposal_id__apply_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/deck-proposals/{proposal_id}/dismiss": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Dismiss Deck Proposal */
+        post: operations["dismiss_deck_proposal_api_v1_deck_proposals__proposal_id__dismiss_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/deck-proposals/{proposal_id}/undo": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Undo Deck Proposal
+         * @description The proposal is open again. The deck that was made of it is removed; 409 if anything about it was changed since.
+         */
+        post: operations["undo_deck_proposal_api_v1_deck_proposals__proposal_id__undo_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/deck-copies": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * List Card Copies
+         * @description The cards of a collection with the copies that no other deck uses.
+         */
+        get: operations["list_card_copies_api_v1_deck_copies_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/decks/{filename}/ownership": {
         parameters: {
             query?: never;
@@ -4232,6 +4335,47 @@ export interface components {
              */
             expected_quantity?: number | null;
         };
+        /** CardCopies */
+        CardCopies: {
+            /** Card Id */
+            card_id: number;
+            /**
+             * Name
+             * @description null: the card catalog does not know this card
+             */
+            name: string | null;
+            /** Type */
+            type: string | null;
+            /** Archetype */
+            archetype: string | null;
+            /** Owned */
+            owned: number;
+            /**
+             * In Decks
+             * @description Copies in all saved decks, as if every one of them were built
+             */
+            in_decks: number;
+            /**
+             * Free
+             * @description Owned copies no other deck needs
+             */
+            free: number;
+        };
+        /** CardCopiesPage */
+        CardCopiesPage: {
+            /**
+             * Total
+             * @description Different cards that match, not only those in `cards`
+             */
+            total: number;
+            /**
+             * Unreadable Decks
+             * @description Decks whose file could not be read; their cards count as free
+             */
+            unreadable_decks: number;
+            /** Cards */
+            cards: components["schemas"]["CardCopies"][];
+        };
         /** CardCountOut */
         CardCountOut: {
             /** Recorded */
@@ -5999,6 +6143,94 @@ export interface components {
              * @description The most copies, cards or points; for `too_few_cards` the fewest
              */
             allowed?: number | null;
+        };
+        /**
+         * DeckProposal
+         * @description `name`, `asked`, `reason` and `by` are words of an assistant or a person: show them as plain text only.
+         */
+        DeckProposal: {
+            /** Main */
+            main?: number[];
+            /** Extra */
+            extra?: number[];
+            /** Side */
+            side?: number[];
+            /** Id */
+            id: string;
+            /** Name */
+            name: string;
+            /** Asked */
+            asked: string;
+            /** Reason */
+            reason: string;
+            /**
+             * By
+             * @description Name of the user or API key that added it
+             */
+            by: string;
+            /** By Key */
+            by_key: boolean;
+            /** At */
+            at: number;
+            /**
+             * State
+             * @enum {string}
+             */
+            state: "open" | "applied" | "dismissed";
+            /** Decided At */
+            decided_at: number | null;
+            /** @description The deck that was made of it, under its name of today */
+            deck: components["schemas"]["src__api__models_decks__DeckRef"] | null;
+            /**
+             * Problem
+             * @description Why it cannot be undone (applied)
+             */
+            problem: string | null;
+        };
+        /** DeckProposalDone */
+        DeckProposalDone: {
+            /**
+             * Proposals
+             * @description Open ones first, then the latest decisions
+             */
+            proposals: components["schemas"]["DeckProposal"][];
+            deck: components["schemas"]["DeckPage"];
+        };
+        /**
+         * DeckProposalInput
+         * @description A whole new deck. It may still have too few cards, but none that no deck may have.
+         */
+        DeckProposalInput: {
+            /** Main */
+            main?: number[];
+            /** Extra */
+            extra?: number[];
+            /** Side */
+            side?: number[];
+            /**
+             * Name
+             * @description Plain text
+             */
+            name: string;
+            /**
+             * Asked
+             * @description What the person asked for. Plain text
+             * @default
+             */
+            asked: string;
+            /**
+             * Reason
+             * @description How the deck works, for a person. Plain text
+             */
+            reason: string;
+        };
+        /** DeckProposalList */
+        DeckProposalList: {
+            /**
+             * Proposals
+             * @description Open ones first, then the latest decisions
+             */
+            proposals: components["schemas"]["DeckProposal"][];
         };
         /** DeckRenameRequest */
         DeckRenameRequest: {
@@ -8783,6 +9015,19 @@ export interface components {
             missing: string[];
             stock: components["schemas"]["StockOut"];
             price: components["schemas"]["PriceOut"] | null;
+        };
+        /** ProposalApplyRequest */
+        ProposalApplyRequest: {
+            /**
+             * Name
+             * @description 409 if a deck has it. Left out: the proposed name, with a number if a deck has it
+             */
+            name?: string | null;
+            /**
+             * Folder
+             * @default main
+             */
+            folder: string;
         };
         /** PullEntry */
         PullEntry: {
@@ -14460,6 +14705,266 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["DeckSuggestionDone"];
+                };
+            };
+            /** @description The request was refused */
+            "4XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description The server failed */
+            "5XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
+    list_deck_proposals_api_v1_deck_proposals_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["DeckProposalList"];
+                };
+            };
+            /** @description The request was refused */
+            "4XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description The server failed */
+            "5XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
+    propose_deck_api_v1_deck_proposals_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["DeckProposalInput"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["DeckProposalList"];
+                };
+            };
+            /** @description The request was refused */
+            "4XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description The server failed */
+            "5XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
+    apply_deck_proposal_api_v1_deck_proposals__proposal_id__apply_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                proposal_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ProposalApplyRequest"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["DeckProposalDone"];
+                };
+            };
+            /** @description The request was refused */
+            "4XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description The server failed */
+            "5XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
+    dismiss_deck_proposal_api_v1_deck_proposals__proposal_id__dismiss_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                proposal_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["DeckProposalList"];
+                };
+            };
+            /** @description The request was refused */
+            "4XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description The server failed */
+            "5XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
+    undo_deck_proposal_api_v1_deck_proposals__proposal_id__undo_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                proposal_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["DeckProposalList"];
+                };
+            };
+            /** @description The request was refused */
+            "4XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description The server failed */
+            "5XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
+    list_card_copies_api_v1_deck_copies_get: {
+        parameters: {
+            query: {
+                /** @description Collection file, e.g. `main.json` */
+                collection: string;
+                /** @description Copies in this deck count as free: for changing it */
+                deck?: string | null;
+                /** @description Folder path; `main` is the root, nested as `Tournament/2026` */
+                folder?: string;
+                /** @description Part of the card name */
+                q?: string;
+                archetype?: string;
+                /** @description Part of the card type, e.g. `Trap` or `Synchro` */
+                type?: string;
+                /** @description Only these cards, also those not owned */
+                card_id?: number[];
+                /** @description Leave out cards without a free copy */
+                only_free?: boolean;
+                limit?: number;
+                offset?: number;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CardCopiesPage"];
                 };
             };
             /** @description The request was refused */

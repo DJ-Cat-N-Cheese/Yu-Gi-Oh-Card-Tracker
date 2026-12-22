@@ -91,6 +91,16 @@ export const summaryQuery = (cards: Cards, count: CountFrom, banlist: string | u
     placeholderData: keepPreviousData,
   });
 
+export const suggestionsQuery = ({ folder, filename }: Place) =>
+  queryOptions({
+    queryKey: ["decks", "suggestions", folder, filename],
+    queryFn: ({ signal }) => take(api.GET("/api/v1/decks/{filename}/suggestions", { params: { path: { filename }, query: { folder } }, signal })),
+  });
+export const proposalsQuery = queryOptions({
+  queryKey: ["decks", "proposals"],
+  queryFn: ({ signal }) => take(api.GET("/api/v1/deck-proposals", { signal })),
+});
+
 export const pullListQuery = ({ folder, filename }: Place, collection: string) =>
   queryOptions({
     queryKey: ["decks", "pull-list", folder, filename, collection],

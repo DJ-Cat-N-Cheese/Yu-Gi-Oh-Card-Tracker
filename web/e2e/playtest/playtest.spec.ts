@@ -279,3 +279,25 @@ test("without a deck there is a way to one", async ({ page }) => {
   await openSignedIn(page, "/playtest");
   await expect(page.getByRole("link", { name: "Go to the decks" })).toBeVisible();
 });
+
+test("two devices on one board: each sees the other, and Undo takes back only the own steps", async ({ page, browser }) => {
+  const duel = await openGame(page);
+  const other = await browser.newContext({ viewport: page.viewportSize()! });
+  const second = await other.newPage();
+  await openSignedIn(second, `/playtest?duel=${duel.id}`);
+  await expect(hand(second).getByRole("button")).toHaveCount(5);
+  await page.keyboard.press("d");
+  await expect(hand(page).getByRole("button")).toHaveCount(6);
+  await expect(hand(second).getByRole("button")).toHaveCount(6);
+  await change(second, "POST", `/playtest/duels/${duel.id}/actions`, { do: { action: "next_phase" }, page: "second" });
+  const { phase } = await now(page, duel);
+  await page.keyboard.press("z");
+  await expect(page.getByText("The last step came from another device").last()).toBeVisible();
+  expect(await now(page, duel)).toMatchObject({ phase });
+  await page.getByRole("button", { name: "Undo it" }).click();
+  await expect.poll(async () => (await now(page, duel)).phase).toBe(duel.phase);
+  await page.keyboard.press("z");
+  await expect.poll(async () => (await now(page, duel)).p1.hand.length).toBe(5);
+  await expect(hand(second).getByRole("button")).toHaveCount(5);
+  await other.close();
+});

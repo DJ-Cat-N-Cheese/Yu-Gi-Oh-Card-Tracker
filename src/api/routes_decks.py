@@ -51,6 +51,12 @@ from src.api.models_decks import (
     DeckListItem,
     DeckPage,
     DeckRestoreRequest,
+    CardCopies,
+    CardCopiesPage,
+    DeckProposal,
+    DeckProposalDone,
+    DeckProposalInput,
+    DeckProposalList,
     DeckSuggestion,
     DeckSuggestionDone,
     DeckSuggestionList,
@@ -58,6 +64,7 @@ from src.api.models_decks import (
     DeckSummary,
     DeckSummaryRequest,
     PullList,
+    ProposalApplyRequest,
     SuggestedChange,
     SuggestionApplyRequest,
 )
@@ -65,7 +72,7 @@ from src.core.audit import audit
 from src.core.models import ApiCard, Collection, Deck
 from src.core.persistence import RevisionError
 from src.core.ydk import MAX_CARD_ID
-from src.services import deck_export, deck_rules, deck_suggestions, deck_summary
+from src.services import deck_copies, deck_export, deck_proposals, deck_rules, deck_suggestions, deck_summary
 from src.services.deck_analytics import UNASSIGNED_STORAGE_SENTINEL, compute_filtered_owned_map
 from src.services.deck_import_service import fetch_ygoprodeck_deck, validate_ygoprodeck_url
 from src.services.deck_library import DeckDetailsUnreadable, FolderNode
@@ -627,7 +634,7 @@ async def _decide(folder: str, filename: str, func, *args) -> None:
         await _io_bound(func, folder, filename, *args)
     except RevisionError as exc:
         current = await _detail(folder, filename, await _load(folder, filename)) if exc.current else None
-        raise ApiError(status.HTTP_412_PRECONDITION_FAILED, str(exc), "revision_changed", current=current) from exc
+        raise ApiError(status.HTTP_412_PRECONDITION_FAILED, "The deck was changed since you saw it", "revision_changed", current=current) from exc
     except deck_suggestions.DeckChangedSince as exc:
         raise ApiError(status.HTTP_409_CONFLICT, str(exc), "deck_changed") from exc
     except deck_suggestions.TooMany as exc:
@@ -684,6 +691,121 @@ async def undo_deck_suggestion(filename: str, suggestion_id: str, folder: str = 
     folder, filename = _deck_path(filename, folder)
     await _decide(folder, filename, _suggestions().undo, suggestion_id)
     return await _decided(folder, filename, await _catalog())
+
+
+# --------------------------------------------------------------------------- whole new decks an assistant proposes
+
+
+def _proposals() -> deck_proposals.DeckProposals:
+    return deck_proposals.DeckProposals(common.deck_library())
+
+
+async def _on_proposals(func, *args) -> Any:
+    try:
+        return await _io_bound(func, *args)
+    except deck_proposals.ProposalsUnreadable as exc:
+        raise HTTPException(status_code=status.HTTP_503_SERVICE_UNAVAILABLE, detail=str(exc)) from exc
+    except deck_suggestions.DeckChangedSince as exc:
+        raise ApiError(status.HTTP_409_CONFLICT, str(exc), "deck_changed") from exc
+    except deck_suggestions.TooMany as exc:
+        raise ApiError(status.HTTP_409_CONFLICT, str(exc), "too_many_proposals") from exc
+    except (FileNotFoundError, FileExistsError, ValueError) as exc:
+        raise _map_errors(exc) from exc
+
+
+def _proposal_rows() -> List[DeckProposal]:
+    service = _proposals()
+    rows = service.all()
+    places = {one.id: service.place_of(one) for one in rows}
+    return [DeckProposal(
+        **one.model_dump(include={"id", "name", "asked", "reason", "by", "by_key", "at", "state", "decided_at"}), **one.cards,
+        deck={"folder": place[0], "filename": place[1]} if (place := places[one.id]) else None, problem=service.undo_problem(one),
+    ) for one in rows]
+
+
+async def _proposal_list() -> DeckProposalList:
+    return DeckProposalList(proposals=await _on_proposals(_proposal_rows))
+
+
+@router.get("/deck-proposals", response_model=DeckProposalList)
+async def list_deck_proposals() -> DeckProposalList:
+    """New decks an assistant proposed. None of them is a deck before a person applies it."""
+    return await _proposal_list()
+
+
+@router.post("/deck-proposals", response_model=DeckProposalList, status_code=status.HTTP_201_CREATED)
+async def propose_deck(request: DeckProposalInput) -> DeckProposalList:
+    """Propose a whole new deck. Nothing is saved among the decks; a person sees it with its reason and decides.
+
+    At most 10 may be open. 400 names every card that is unknown, in the wrong part or there more than three times."""
+    cards = {"main": request.main, "extra": request.extra, "side": request.side}
+    await _on_proposals(_proposals().add, request.name, request.asked, request.reason, cards, await _catalog())
+    return await _proposal_list()
+
+
+@router.post("/deck-proposals/{proposal_id}/apply", response_model=DeckProposalDone)
+async def apply_deck_proposal(proposal_id: str, request: ProposalApplyRequest) -> DeckProposalDone:
+    """Make a deck of it, for the person who decided it. It never replaces a deck."""
+    folder = _folder(request.folder)
+    if request.name is not None:
+        filename = _new_name(request.name)
+    else:
+        proposed = next((row.name for row in (await _proposal_list()).proposals if row.id == proposal_id), "")
+        filename = await _io_bound(_free_filename, folder, _new_name(_clean_deck_name(proposed)))
+    folder, filename = await _on_proposals(_proposals().apply, proposal_id, filename, folder)
+    left = await _proposal_list()
+    return DeckProposalDone(**dict(left), deck=await _detail(folder, filename, await _load(folder, filename)))
+
+
+@router.post("/deck-proposals/{proposal_id}/dismiss", response_model=DeckProposalList)
+async def dismiss_deck_proposal(proposal_id: str) -> DeckProposalList:
+    await _on_proposals(_proposals().dismiss, proposal_id)
+    return await _proposal_list()
+
+
+@router.post("/deck-proposals/{proposal_id}/undo", response_model=DeckProposalList)
+async def undo_deck_proposal(proposal_id: str) -> DeckProposalList:
+    """The proposal is open again. The deck that was made of it is removed; 409 if anything about it was changed since."""
+    await _on_proposals(_proposals().undo, proposal_id)
+    return await _proposal_list()
+
+
+@router.get("/deck-copies", response_model=CardCopiesPage)
+async def list_card_copies(
+    collection: str = Query(..., description="Collection file, e.g. `main.json`"),
+    deck: Optional[str] = Query(None, description="Copies in this deck count as free: for changing it"),
+    folder: str = FOLDER_QUERY,
+    q: str = Query("", max_length=200, description="Part of the card name"),
+    archetype: str = Query("", max_length=200),
+    type: str = Query("", max_length=100, description="Part of the card type, e.g. `Trap` or `Synchro`"),
+    card_id: List[int] = Query([], max_length=200, description="Only these cards, also those not owned"),
+    only_free: bool = Query(False, description="Leave out cards without a free copy"),
+    limit: int = Query(200, ge=1, le=1000),
+    offset: int = Query(0, ge=0),
+) -> CardCopiesPage:
+    """The cards of a collection with the copies that no other deck uses."""
+    without = _deck_path(deck, folder) if deck is not None else None
+    if without is not None and not await _io_bound(_deck_exists, *without):
+        raise not_found("Deck not found")
+    loaded, catalog = await common.load_collection(collection), await _catalog()
+
+    def count() -> CardCopiesPage:
+        decks, unreadable = [], 0
+        for entry in common.deck_library().list_deck_entries():
+            if (entry.folder, entry.filename) == without:
+                continue
+            try:
+                decks.append(common.persistence_manager().load_deck(entry.filename, entry.folder))
+            except FileNotFoundError:  # deleted since the list was read
+                continue
+            except (OSError, ValueError):
+                unreadable += 1
+        rows = deck_copies.count(compute_filtered_owned_map(loaded, None, catalog.alt_art), decks, catalog, query=q,
+                                 archetype=archetype, card_type=type, card_ids=card_id, only_free=only_free)
+        return CardCopiesPage(total=len(rows), unreadable_decks=unreadable, cards=[
+            CardCopies(**asdict(row), free=row.free) for row in rows[offset:offset + limit]])
+
+    return await _io_bound(count)
 
 
 # --------------------------------------------------------------------------- ownership and export

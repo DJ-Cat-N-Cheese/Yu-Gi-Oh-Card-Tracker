@@ -151,6 +151,21 @@ export class DeckSession {
     return step;
   }
 
+  /** The server changed the cards for somebody on this page, such as a suggestion. It is a step like any other. */
+  readonly adopt = (deck: Deck, text: string): void => {
+    const undoId = deck.last_change?.undo_id;
+    const step: Own = { from: this.saved, to: cardsOf(deck), about: "", undoId: undoId ?? null, undo: () => this.takeBack(step) };
+    const isNew = !!undoId && !sameCards(step.from, step.to);
+    [this.saved, this.revision, this.undone, this.earlier] = [step.to, deck.revision, [], undefined];
+    this.client.setQueryData<Deck>(deckKey(this.place), deck);
+    if (isNew) {
+      this.steps = [...this.steps, step].slice(-KEPT_STEPS);
+      setLastUndo(step.undo);
+      this.tell(step, text);
+    } else say(text);
+    this.changed();
+  };
+
   /** The message about a step. It goes when the step is taken back another way. */
   readonly tell = (step: Step, text: string): void => {
     const own = step as Own;

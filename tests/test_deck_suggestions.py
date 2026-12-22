@@ -121,14 +121,40 @@ def test_one_decision_is_one_event_with_one_undo(client, deck):
     assert applied["summary"].startswith("Applied a suggestion to deck main/Tide.ydk") and applied["entries"] == 2
     assert added["summary"] == "Added 1 suggestion for deck main/Tide.ydk"
     way = client.get(f"/api/v1/history/events/{applied['id']}").json()["undo"]
-    assert way["possible"] and way["suggestion"] == {"folder": "main", "filename": "Tide.ydk", "id": one["id"]}
+    assert way["possible"] and way["operation_id"].startswith("deck-")
     assert not client.get(f"/api/v1/history/events/{added['id']}").json()["undo"]["possible"]
     client.post(f"{DECK}/rename", json={"new_name": "Wave"})
-    assert client.get(f"/api/v1/history/events/{applied['id']}").json()["undo"]["suggestion"]["filename"] == "Wave.ydk"
+    assert client.get(f"/api/v1/history/events/{applied['id']}").json()["undo"]["possible"]
     assert client.post(f"/api/v1/decks/Wave/suggestions/{one['id']}/undo").status_code == 200
     events = client.get("/api/v1/history/events").json()["events"]
     assert events[0]["kind"] == "undo" and next(event for event in events if event["id"] == applied["id"])["undone"]
     assert not client.get(f"/api/v1/history/events/{applied['id']}").json()["undo"]["possible"]
+
+
+@pytest.mark.parametrize("scope", [False, True])
+def test_a_suggestion_waits_again_when_its_change_is_undone_from_the_history(client, deck, scope):
+    first, second = suggest(client, change(2, to="main"), change(1, **{"from": "main"}))["suggestions"]
+    apply(client, first)
+    event = client.get("/api/v1/history/events").json()["events"][0]["id"]
+    way = client.get(f"/api/v1/history/events/{event}").json()["undo"]["operation_id"]
+    answer = client.post("/api/v1/undo", json={"scope": "deck:main/Tide"} if scope else {"operation_id": way})
+    assert answer.status_code == 200, answer.text
+    assert cards(client) == ([1, 1, 2], [], [2]) and client.get("/api/v1/decks").json()[0]["open_suggestions"] == 2
+    assert not any(one["deck_changed"] for one in client.get(f"{DECK}/suggestions").json()["suggestions"])
+    undo(client, first, status=409)
+    assert client.get(f"/api/v1/history/events/{event}").json()["undo"]["reason"] == "It was undone already."
+
+
+def test_an_undo_among_later_changes_says_that_the_deck_is_another_one(client, deck):
+    [one] = suggest(client, change(2, to="main"))["suggestions"]
+    apply(client, one)
+    way = client.get(f"/api/v1/history/events/{client.get('/api/v1/history/events').json()['events'][0]['id']}").json()["undo"]["operation_id"]
+    main, extra, side = cards(client)
+    client.put(DECK, json={"main": [*main, 3], "extra": extra, "side": side})
+    assert client.post("/api/v1/undo", json={"operation_id": way}).status_code == 200
+    assert sorted(cards(client)[0]) == [1, 1, 2, 3]
+    [row] = client.get(f"{DECK}/suggestions").json()["suggestions"]
+    assert row["state"] == "open" and row["deck_changed"]
 
 
 def test_they_follow_the_deck(client, deck, env):

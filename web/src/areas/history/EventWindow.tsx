@@ -44,9 +44,14 @@ function Details({ event, file, onClose }: { event: HistoryEvent; file: string |
   const { data, error, refetch } = useQuery(eventQuery(event.id));
   const undo = useChange({
     /** The reason why a deck did not come back, or nothing. */
-    send: async ({ operation_id, decks = [] }: EventDetail["undo"], once): Promise<string | null> => {
+    send: async ({ operation_id, suggestion, decks = [] }: EventDetail["undo"], once): Promise<string | null> => {
       if (operation_id) {
         await take(api.POST("/api/v1/undo", { body: { operation_id }, headers: once }));
+        return null;
+      }
+      if (suggestion) {
+        const { folder, filename, id } = suggestion;
+        await take(api.POST("/api/v1/decks/{filename}/suggestions/{suggestion_id}/undo", { params: { path: { filename, suggestion_id: id }, query: { folder } }, headers: once }));
         return null;
       }
       const { errors: [first] } = await take(api.POST("/api/v1/decks/restore", { body: { undo: decks }, headers: once }));

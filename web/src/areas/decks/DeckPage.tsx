@@ -36,6 +36,7 @@ import { Kinds } from "./DeckRow";
 import { PullListTab, StatsTab, TestHandTab } from "./DeckTabs";
 import { BanListDialog, CountDialog, SaveListDialog } from "./DeckTools";
 import { limitsOf, NO_LIMITS, problemText, verdict } from "./rules";
+import { SuggestionsTab } from "./Suggestions";
 import type { TestHand } from "./testHand";
 import { useDeckCards } from "./useDeckCards";
 
@@ -78,7 +79,7 @@ const watchWide = (listener: () => void) => {
 
 const copiesIn = (cards: readonly number[], passcode: number) => cards.filter((other) => other === passcode).length;
 
-const TABS = ["deck", "hand", "pull", "stats"] as const;
+const TABS = ["deck", "hand", "pull", "stats", "suggestions"] as const;
 type Open = "adding" | "rename" | "move" | "details" | "export" | "list" | "save-list" | "count";
 
 function Editor({ place, deck, library }: { place: Place; deck: Deck; library: Library }) {
@@ -291,6 +292,10 @@ function Editor({ place, deck, library }: { place: Place; deck: Deck; library: L
                 { value: "hand", label: "Test hand", content: <TestHandTab main={cards.main} hand={hand?.main === cards.main ? hand.hand : undefined} onHand={(next) => setHand({ main: cards.main, hand: next })} look={look} summary={summary} /> },
                 { value: "pull", label: "Pull list", content: <PullListTab deck={place} collection={from.collection === ALL_COLLECTIONS ? undefined : from.collection} saving={!settled} /> },
                 { value: "stats", label: "Stats", content: <StatsTab summary={summary} /> },
+                {
+                  value: "suggestions", label: about?.open_suggestions ? `Suggestions ${about.open_suggestions}` : "Suggestions",
+                  content: <SuggestionsTab place={place} revision={deck.revision} settled={settled} owned={collection ? ownedIn(library, storage) : undefined} onApplied={(next, text) => session.adopt(next, text)} />,
+                },
               ]}
             />
           </div>

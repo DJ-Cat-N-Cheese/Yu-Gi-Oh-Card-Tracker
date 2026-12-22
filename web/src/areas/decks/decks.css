@@ -217,6 +217,16 @@
 .decks-curve-bar { display: flex; gap: 2px; height: 8px; }
 .decks-curve-bar i { border-radius: 3px; background: var(--mon); }
 .decks-curve-bar .decks-curve-extra { background: var(--ext); }
+.decks-suggested { display: grid; gap: var(--s4); max-width: 760px; }
+.decks-suggested-head { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
+.decks-suggested-head .btn { white-space: nowrap; }
+.decks-suggested-head h2, .decks-suggested > p { margin: 0; }
+.decks-suggestions { display: grid; gap: var(--s5); margin: 0; padding: 0; list-style: none; }
+.decks-suggestions .decks-text { margin: 8px 0; overflow-wrap: anywhere; }
+.decks-suggested-do { display: flex; align-items: center; justify-content: flex-end; gap: 8px; }
+.decks-suggested-do small { flex: 1; color: var(--mute); overflow-wrap: anywhere; }
+.decks-assistant { margin-top: var(--s6); }
+.decks-steps { display: grid; gap: 10px; margin: 0 0 var(--s4); padding-left: 20px; }
 @media (max-width: 699px) {
   .decks-about { grid-template-columns: minmax(0, 1fr); margin-bottom: 14px; padding: 0 14px; }
   .decks-about--open { padding-bottom: 16px; }

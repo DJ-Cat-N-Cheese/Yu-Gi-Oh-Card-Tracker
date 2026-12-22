@@ -14,7 +14,7 @@ from src.api import common
 from src.api.ledger_common import IdempotencyKey, _error, call, ledger_router, nothing_saved
 from src.core.persistence import SaveConflictError, sanitize_collection_filename
 from src.core.process_lock import LockTimeout
-from src.services import deck_undo, operations as combined
+from src.services import deck_suggestions, deck_undo, operations as combined
 from src.services.deck_library import DeckDetailsUnreadable
 from src.services.ledger.service import CombinedOperation, ConflictError, NotFoundError
 from src.services.undo_service import UndoError, UndoService
@@ -162,6 +162,7 @@ def _undo_decks(target: str) -> UndoDone:
     undo = common.deck_library().undo
     try:
         done = undo.undo(target)
+        deck_suggestions.follow_undo(common.deck_library())
         return UndoDone(undone_operation_id=target, operation_id=done.id, summary=undo.find(target).summary)
     except deck_undo.AlreadyUndone as exc:
         raise _error(409, "already_undone", str(exc)) from None

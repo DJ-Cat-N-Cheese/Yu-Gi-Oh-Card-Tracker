@@ -172,7 +172,9 @@ class HistoryEvents:
         event.entries += 1
         event.operation = event.operation or entry.get("operation")
         summary = entry.get("summary")
-        if summary and len(event.summaries) < 3 and summary not in event.summaries:
+        if summary and str(summary).startswith("Undone: ") and summary not in event.summaries:
+            event.summaries.insert(0, str(summary))  # what was undone says more than what that did
+        elif summary and len(event.summaries) < 3 and summary not in event.summaries:
             # What was done to a deck or a folder says more than that its notes or its style followed.
             first = str(entry.get("entity_type") or "").startswith("deck") and not str(summary).startswith("Updated ")
             behind = bool(event.summaries) and event.summaries[0].startswith("Updated ")

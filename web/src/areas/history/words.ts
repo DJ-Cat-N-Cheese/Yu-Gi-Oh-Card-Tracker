@@ -128,7 +128,10 @@ export function titleOf(entry: Entry): string {
 }
 
 /** `Undone: deleted the deck Tide` */
-const undoneWords = (summary: string) => (/^Undone: ./.test(summary) ? `Undone: ${plain(summary.slice(8, 9).toLowerCase() + summary.slice(9))}` : "Undone");
+const undoneWords = (summary: string) => {
+  const [, done] = /^Undone: ([^;]+)/.exec(summary) ?? [];
+  return done ? `Undone: ${plain(done[0]!.toLowerCase() + done.slice(1))}` : "Undone";
+};
 
 const times = (number: number) => (number === 1 ? "" : ` ${number} times`);
 
@@ -140,6 +143,9 @@ function deckTitle(entry: Entry): string {
     if (summary.startsWith("Updated ")) return `Changed the folder ${folder}${times(entry.length)}`;
     return plain(summary.split("; Updated ")[0]!).replace("deck folder", "the folder");
   }
+  const proposal = /\bproposed deck (.+)$/.exec(summary);
+  if (proposal && summary.startsWith("Created")) return `Created the deck ${proposal[1]} from a proposal`;
+  if (/\b(suggest|propos)/i.test(summary)) return plain(summary.split("; ")[0]!);
   const verb = summary.startsWith("Brought back") ? "Brought back" : (summary.split(" ")[0]!.replace(/^(Saved|Updated)$/, "Changed") || "Changed");
   if (verb === "Created" || verb === "Imported" || decks.length > 1) {
     const number = new Set(entry.flatMap((event) => event.decks)).size;

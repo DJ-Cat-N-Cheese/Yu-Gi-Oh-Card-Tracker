@@ -183,6 +183,33 @@ def test_deck_tools(app_env):
     assert "Give url or ydk" in _error(run(_call(api, "deck_import", {})))
 
 
+def test_an_assistant_can_look_check_and_propose_but_not_decide(app_env):
+    api = app_env.api("write")
+    run(_call(api, "deck_create", {"name": "Dragons", "main": [1, 1, 2]}))
+    free, own, checked, unsaved, suggested, there, proposed, waiting, decks = run(_calls(
+        api,
+        ("deck_free_copies", {"collection": "main.json", "card_ids": [1, 2]}),
+        ("deck_free_copies", {"collection": "main.json", "card_ids": [1, 2], "for_deck": "Dragons"}),
+        ("deck_check", {"name": "Dragons", "collection": "main.json"}),
+        ("deck_check", {"main": [1, 1, 1, 1]}),
+        ("deck_suggest", {"name": "Dragons", "suggestions": [{"reason": "One is enough", "changes": [{"card_id": 1, "from_section": "main"}]}]}),
+        ("deck_suggestions", {"name": "Dragons"}),
+        ("deck_propose", {"name": "Wave", "reason": "Two cards you own", "main": [1, 2]}),
+        ("deck_proposals", {}),
+        ("deck_list", {}),
+    ))
+    rows = {row["card_id"]: row for row in _data(free)["cards"]}
+    assert rows[1]["in_decks"] == 2 and rows[1]["free"] == max(0, rows[1]["owned"] - 2)
+    assert {row["in_decks"] for row in _data(own)["cards"]} == {0}
+    assert [card["name"] for card in _data(checked)["cards"]] and _data(checked)["owned"]["needed"] == 3
+    assert "too_many" in {problem["code"] for problem in _data(unsaved)["legality"]["problems"]}
+    assert _data(suggested)["ok"] and _data(there)["suggestions"][0]["state"] == "open"
+    assert _data(proposed)["ok"] and _data(waiting)["proposals"][0]["main"] == [1, 2]
+    assert [deck["display_name"] for deck in _data(decks)] == ["Dragons"] and _data(decks)[0]["total_count"] == 3
+    assert "either name or cards" in _error(run(_call(api, "deck_check", {})))
+    assert "scope" in _error(run(_call(app_env.api("read"), "deck_propose", {"name": "Wave", "reason": "r", "main": [1]})))
+
+
 def test_catalog_read_tools_and_feature_detection_on_the_real_app(app_env, monkeypatch):
     from src.services import ygo_api
 

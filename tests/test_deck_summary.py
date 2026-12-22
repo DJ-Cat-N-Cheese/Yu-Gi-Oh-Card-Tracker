@@ -284,6 +284,18 @@ def decks(client, env, lists, monkeypatch):
     return client
 
 
+def test_all_collections_are_counted_together(decks, env):
+    stack = CollectionEntry(quantity=2)
+    env.pm.save_collection(Collection(name="More", cards=[CollectionCard(card_id=2, name="Trade", variants=[
+        CollectionVariant(variant_id="w", set_code="LOB-002", rarity="Common", entries=[stack])])]), "more.json")
+
+    def owned(collection):
+        return decks.get("/api/v1/decks/Dragons/summary", params={"collection": collection}).json()["owned"]["owned"]
+
+    listed = {deck["filename"][:-4]: deck["summary"]["owned"]["missing"] for deck in decks.get("/api/v1/decks", params={"summary": True, "collection": "*"}).json()}
+    assert (owned("mine.json"), owned("more.json"), owned("*")) == (1, 1, 2) and listed == {"Dragons": 1, "Magic": 0}
+
+
 def test_the_list_with_and_without_summary(decks):
     plain = decks.get("/api/v1/decks").json()
     assert all("summary" not in deck for deck in plain)

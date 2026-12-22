@@ -1,7 +1,9 @@
 import { expect, type Page, test } from "@playwright/test";
 
 import { change, isPhone, openSignedIn } from "../app/helpers";
-import { openDeck, ownDecks, savedDeck } from "./decks";
+import { choose, openDeck, ownDecks, savedDeck } from "./decks";
+
+declare const Buffer: { from: (text: string) => never }; // no Node types are installed
 
 const card = (page: Page, number: number) => page.getByRole("list", { name: "Main Deck", exact: true }).getByRole("button", { name: new RegExp(` ${number}, \\d+ cop`) });
 const saved = (page: Page) => expect(page.getByText("Saved", { exact: true })).toBeVisible();
@@ -75,9 +77,9 @@ test("an import that replaces a deck gives the old one back", async ({ page }) =
     await page.getByRole("menuitem", { name: "Import a file" }).click();
   } else await page.getByRole("button", { name: "Import", exact: true }).click();
   await page.getByRole("dialog").locator("input[type=file]").setInputFiles({ name: "Lantern.ydk", mimeType: "text/plain", buffer: Buffer.from("#main\n1009\n#extra\n!side\n") });
-  await page.getByRole("dialog").getByText("Replace", { exact: true }).click();
+  await choose(page.getByRole("dialog").getByRole("radio", { name: "Replace" }));
   await page.getByRole("dialog").getByRole("button", { name: "Import", exact: true }).click();
-  await expect(page.getByText("Lantern replaced")).toBeVisible();
+  await expect(page.getByText("Lantern replaced").last()).toBeVisible();
   expect((await savedDeck(page, folder, "Lantern")).main).toEqual([1009]);
   await undoOf(page, "Lantern replaced").click();
   await expect(card(page, 3)).toBeVisible();
@@ -103,4 +105,27 @@ test("Ctrl+Z brings back a deck that was deleted from its editor", async ({ page
   await page.keyboard.press("ControlOrMeta+z");
   await expect(page.getByText("Undone", { exact: true })).toBeVisible();
   expect((await savedDeck(page, folder, "Lantern")).main).toEqual([1002]);
+});
+
+test("without a connection nothing is said to be added, and Try again saves it once", async ({ page }) => {
+  const folder = await openDeck(page, "Lantern", [1024, 1002]);
+  const sent: string[] = [];
+  page.on("request", (request) => request.method() === "PUT" && sent.push(request.url()));
+  await page.context().setOffline(true);
+  await press(page, 24, "+");
+  await expect(page.getByRole("button", { name: "Try again" }).first()).toBeVisible();
+  await expect(card(page, 24)).toHaveAccessibleName(/1 copy/);
+  await expect(page.locator(".toast").filter({ hasText: "added" })).toHaveCount(0);
+  await page.context().setOffline(false);
+  const before = sent.length;
+  await expect(async () => {
+    const again = page.locator(".decks-notes").getByRole("button", { name: "Try again" });
+    if (await again.isVisible()) await again.click();
+    await expect(card(page, 24)).toHaveAccessibleName(/2 cop/, { timeout: 1000 });
+    await saved(page);
+  }).toPass();
+  await page.waitForTimeout(1500); // a second save would come by now
+  expect((await savedDeck(page, folder, "Lantern")).main.toSorted()).toEqual([1002, 1024, 1024]);
+  expect(sent.length - before).toBe(1);
+  await expect(page.getByText("on another device")).toHaveCount(0);
 });
