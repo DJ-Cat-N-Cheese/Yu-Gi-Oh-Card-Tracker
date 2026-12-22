@@ -104,6 +104,7 @@ class Order(_Stored):
     currency: str = "EUR"
     fx_rate: Optional[str] = None
     rates: Dict[str, str] = Field(default_factory=dict)  # of the other currencies among the rows
+    missing_rates: Dict[str, str] = Field(default_factory=dict)  # entered only for prices whose day has no known rate
     shipping: int = 0
     fees: int = 0
     # Printed, but not readable for certain. "currency": of the prices that name none, while others name a foreign one.
@@ -111,10 +112,16 @@ class Order(_Stored):
     stated_articles: Optional[int] = None
     stated_total: Optional[int] = None
 
+    def _for_all(self, currency: str) -> Optional[str]:
+        return self.fx_rate if currency == self.currency else self.rates.get(currency)
+
+    def typed(self, currency: str, day: Optional[str] = None) -> Optional[str]:
+        """The rate somebody entered, if it counts on this day."""
+        return self._for_all(currency) or (None if self.listed(currency, day) else self.missing_rates.get(currency))
+
     def listed(self, currency: str, day: Optional[str] = None) -> Optional[Rate]:
         """The rate of ``day``, else of the order's day, else of today, if nobody entered one for this order."""
-        typed = self.fx_rate if currency == self.currency else self.rates.get(currency)
-        return None if typed or currency == BASE_CURRENCY else exchange_rates.find(currency, day or self.date or date_type.today().isoformat())
+        return None if self._for_all(currency) or currency == BASE_CURRENCY else exchange_rates.find(currency, day or self.date or date_type.today().isoformat())
 
     def rate(self, currency: Optional[str], day: Optional[str] = None) -> Optional[str]:
         """EUR for one unit; ``None``: not known."""
@@ -122,7 +129,7 @@ class Order(_Stored):
         if currency == BASE_CURRENCY:
             return "1"
         listed = self.listed(currency, day)
-        return listed.eur if listed else self.fx_rate if currency == self.currency else self.rates.get(currency)
+        return listed.eur if listed else self.typed(currency, day)
 
 
 class Options(_Stored):

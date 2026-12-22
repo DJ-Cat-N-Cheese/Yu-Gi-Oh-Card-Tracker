@@ -144,6 +144,29 @@ test("a save whose answer was lost is made once", async ({ page }) => {
   expect(await copiesIn(page, file)).toBe(4);
 });
 
+for (const [name, address] of [["the import", ""], ["all rows", "/rows"]] as const) {
+  test(`a save whose answer was lost can be tried again after the page of ${name} knows that it is saved`, async ({ page }) => {
+    const file = await ownFile(page, "Known", [], ["Blue Binder"]);
+    const id = await makeImport(page, file, "Name;Set code;Rarity;Quantity\nCrimson Dragon 3;DS13-EN003;Ultra Rare;2\n");
+    let tries = 0;
+    await page.route("**/commit", async (route) => {
+      if (tries++ > 0) return route.fallback();
+      await route.fetch();
+      return route.abort("connectionreset");
+    });
+    await page.goto(`/import/${id}${address}`);
+    await saveButton(page, "Import 2 copies").click();
+    await expect(saveButton(page, "Import 2 copies")).toBeHidden();
+    await expect(page.getByText("Trying again is safe: nothing is done twice.")).toBeVisible();
+    await expect(page.getByText("Look before you do it again")).toHaveCount(0);
+    await page.getByRole("button", { name: "Try again" }).click();
+    await expect(message(page).getByText(/2 copies added/)).toBeVisible();
+    await expect(page.getByRole("button", { name: "Try again" })).toHaveCount(0);
+    expect(tries).toBe(2);
+    expect(await copiesIn(page, file)).toBe(2);
+  });
+}
+
 test("another device changed the import or the collection meanwhile: nothing is saved unseen", async ({ page }) => {
   const file = await ownFile(page, "Meanwhile", [], ["Blue Binder"]);
   const id = await makeImport(page, file, TABLE);
@@ -416,6 +439,30 @@ test("each row of a table takes the rate of its own day, and the page says which
   await saveButton(page, "Import 2 copies").click();
   await expect(message(page).getByText(/2 copies added/)).toBeVisible();
   expect((await entriesIn(page, file)).map(({ purchase_price: price }) => price)).toEqual([2, 2]);
+});
+
+test("a rate entered for prices without one leaves the others the rate of their day", async ({ page }) => {
+  const file = await ownFile(page, "Some without");
+  // A currency of its own: the other tests know rates of the others.
+  await page.request.put("/api/v1/exchange-rates/NOK/2026-11-03", { data: { per_eur: "12" }, headers: { "X-OpenYuGi-Client": "web" } });
+  const id = await makeImport(page, file, `Name;Set code;Rarity;Quantity;Price;Purchase date;Comment\nCrimson Dragon 3;DS13-EN003;Ultra Rare;1;24,00 NOK;2026-11-03;${reference()}\nEmerald Dragon 5;DS15-EN005;Starlight Rare;1;24,00 NOK;2019-05-01;\n`);
+  await page.goto(`/import/${id}`);
+  const before = page.getByRole("region", { name: "Before you save" });
+  await expect(before).toContainText("1 price in NOK. What was it worth?");
+  const field = before.getByRole("textbox", { name: "NOK for 1 €" });
+  await expect(field).toHaveAccessibleDescription(/Only for the prices without a rate\. The others keep the rate of their day\./);
+  await expectAccessible(page);
+  await expectNoSidewaysScroll(page);
+  await field.fill("6");
+  await before.getByRole("button", { name: "Use this rate" }).click();
+  await before.getByRole("button", { name: "Change the entered rate" }).click();
+  await field.fill("8");
+  await before.getByRole("button", { name: "Use this rate" }).click();
+  await expect(before).toContainText("1 price in NOK, with the rate you entered: 1 € = 8 NOK");
+  await expect(before).toContainText("1 price in NOK, with the rate of 3 November 2026: 1 € = 12 NOK");
+  await saveButton(page, "Import 2 copies").click();
+  await expect(message(page).getByText(/2 copies added/)).toBeVisible();
+  expect((await entriesIn(page, file)).map(({ purchase_price: price }) => price).toSorted()).toEqual([2, 3]);
 });
 
 test("a backup brings back prices too, and the page says so", async ({ page }) => {
