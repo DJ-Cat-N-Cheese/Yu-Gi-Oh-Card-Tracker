@@ -31,6 +31,8 @@ const CARDS = {
   again: { number: 153, name: "Velvet Wizard 153", code: "DS19-EN153", rarity: "Ultra Rare" },
   places: { number: 154, name: "Iron Wizard 154", code: "DS20-EN154", rarity: "Secret Rare" },
   deleted: { number: 155, name: "Lunar Wizard 155", code: "DS21-EN155", rarity: "Starlight Rare" },
+  triedAgain: { number: 156, name: "Azure Golem 156", code: "DS22-EN156", rarity: "Common" },
+  savedAgain: { number: 157, name: "Amber Golem 157", code: "DS23-EN157", rarity: "Rare" },
 } as const;
 type Card = (typeof CARDS)[keyof typeof CARDS];
 const added = ({ number, code, rarity }: Card, quantity: number, storage?: string) =>
@@ -328,7 +330,7 @@ test("the only copy is sold on another device: the open sale asks before it is s
 
 for (const next of ["Try again", "Save sale"]) {
   test(`a sale whose answer was lost is not taken for one of another device, and ${next} saves it once`, async ({ page }) => {
-    const { file, buyer, window } = await onlyCopy(page);
+    const { file, buyer, window } = await onlyCopy(page, next === "Try again" ? CARDS.triedAgain : CARDS.savedAgain);
     await loseFirstAnswer(page);
     await button(window, "Save sale").click();
     await expect(button(window, "Try again")).toBeVisible();
