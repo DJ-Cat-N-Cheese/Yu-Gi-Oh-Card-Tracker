@@ -39,8 +39,5 @@ jobs:
       - name: Start the built app once
         run: python tools/check_build.py
 
-      - name: Upload Artifact
-        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02  # v4.6.2
-        with:
-          name: OpenYuGi-macOS
-          path: dist/OpenYuGi/
+      # Built, signed and started as a test only. The upload comes back once this package has an
+      # OpenCV without FFmpeg. Until then, OpenYuGi runs from the source on a Mac.
