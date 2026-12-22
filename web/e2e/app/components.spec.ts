@@ -46,7 +46,7 @@ test("tabs, filters and pages", async ({ page }) => {
   await open(page, "choices");
   await page.getByRole("tab", { name: "Your copies" }).focus();
   await page.keyboard.press("ArrowRight");
-  await expect(page.getByRole("tabpanel")).toHaveText("Nine printings");
+  await expect(page.locator("[role=tabpanel]:not([inert])")).toHaveText("Nine printings");
   await page.getByRole("button", { name: "Rarity" }).click();
   await expect(page.getByRole("button", { name: "Rarity: Quarter Century Secret Rare (QCScR)" })).toBeVisible();
   await page.getByRole("button", { name: "Clear rarity" }).click();
@@ -150,6 +150,8 @@ test("rows are moved with the keyboard, the buttons and the mouse", async ({ pag
   await page.getByRole("button", { name: "Move Notes up" }).click();
   await expect(order).toHaveText("Extra deck, Main deck, Notes, Side deck");
   if (isPhone(page)) return;
+  // The rows are still gliding to their new places; the mouse needs the places they end at.
+  await page.evaluate(() => Promise.allSettled(document.getAnimations().map((animation) => animation.finished)));
   const [from, to] = await Promise.all([page.getByRole("button", { name: "Move Side deck", exact: true }).boundingBox(), page.getByRole("button", { name: "Move Extra deck", exact: true }).boundingBox()]);
   await page.mouse.move(from!.x + 15, from!.y + 15);
   await page.mouse.down();
