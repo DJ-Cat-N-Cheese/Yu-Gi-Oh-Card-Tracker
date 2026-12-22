@@ -57,7 +57,9 @@ can be kept, which is the same as `PUT /prices/links`. Without any product it is
 itself never opens these addresses. They are made in one place, `src/services/market_links.py`.
 
 German, French and other printings use the price of the printing with the same number. Cardmarket has no price per
-language.
+language, and one page for all languages of a European print, so `-DE003` and `-G003` lead to the page of `-EN003`. An old
+code without letters (North America), `-AE` (Asia), `-KR` and `-JP` are other prints: they take over the price if nothing
+better is known, but such a page is only offered to look at (`same_print` in `src/services/art_sources.py`).
 
 ## Where it is shown
 
