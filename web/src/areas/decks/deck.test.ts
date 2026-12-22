@@ -1,0 +1,79 @@
+import { expect, test } from "vitest";
+
+import { add, begin, type Cards, copies, type CardFacts, missingPerStack, move, redo, sorted, stacks, step, takeOut, toYdk, undo } from "./deck";
+
+const facts = (id: number, name: string, kind = "monster", level: number | null = null, extra = false): CardFacts => ({ id, name, kind, level, extra });
+const known = new Map([
+  [1, facts(1, "Blue-Eyes White Dragon", "monster", 8)],
+  [1001, facts(1, "Blue-Eyes White Dragon", "monster", 8)],
+  [2, facts(2, "Trade-In", "spell")],
+  [3, facts(3, "Mirror Force", "trap")],
+  [4, facts(4, "Stardust Dragon", "monster", 8, true)],
+  [5, facts(5, "Kuriboh", "monster", 1)],
+  [6, facts(6, "Alexandrite Dragon", "monster", 8)],
+]);
+const look = (passcode: number) => known.get(passcode);
+const deck = (main: number[] = [], extra: number[] = [], side: number[] = []): Cards => ({ main, extra, side });
+
+test("a card goes where it belongs, and the page can say so", () => {
+  expect(add(deck([1]), 4, "main", look, 3, 0)).toEqual({ deck: deck([1], [4]), notes: [{ code: "moved", to: "extra" }] });
+  expect(add(deck(), 2, "extra", look)?.deck).toEqual(deck([2]));
+  expect(add(deck(), 4, "side", look)).toEqual({ deck: deck([], [], [4]), notes: [] });
+  expect(add(deck(), 999, "extra", look)?.deck).toEqual(deck([], [999])); // nobody knows better
+});
+
+test("a card is put in at the place where it was dropped", () => {
+  expect(add(deck([1, 2]), 3, "main", look, 3, 1)?.deck.main).toEqual([1, 3, 2]);
+});
+
+test("too many copies are named and still added; both artworks count", () => {
+  const changed = add(deck([1, 1001], [], [1]), 1001, "main", look)!;
+  expect(changed.notes).toEqual([{ code: "copies", now: 4, allowed: 3 }]);
+  expect(copies(changed.deck, 1, look)).toBe(4);
+  expect(add(deck([2]), 2, "main", look, 1)?.notes).toEqual([{ code: "copies", now: 2, allowed: 1 }]);
+  expect(add(deck([], Array(15).fill(4)), 4, "extra", look, 99)?.notes).toEqual([{ code: "full", section: "extra", now: 16 }]);
+  expect(add(deck(Array(200).fill(2)), 2, "main", look)).toBeUndefined();
+});
+
+test("taking out prefers the shown artwork", () => {
+  expect(takeOut(deck([1, 1001, 1]), 1001, "main", look).main).toEqual([1, 1]);
+  expect(takeOut(deck([1]), 1001, "main", look).main).toEqual([]);
+  const same = deck([1]);
+  expect(takeOut(same, 3, "main", look)).toBe(same);
+});
+
+test("moving keeps the number of copies", () => {
+  expect(move(deck([1, 2]), 1, "main", "side", look)).toEqual({ deck: deck([2], [], [1]), notes: [] });
+  expect(move(deck([1, 2, 3]), 1, "main", "main", look, 2)?.deck.main).toEqual([2, 3, 1]);
+  expect(move(deck([2]), 2, "main", "extra", look)).toEqual({ deck: deck([2]), notes: [{ code: "moved", to: "main" }] });
+  expect(move(deck([], [], [4]), 4, "side", "main", look)?.deck).toEqual(deck([], [4]));
+  expect(move(deck(), 1, "main", "side", look)).toBeUndefined();
+});
+
+test("sorting: monsters by level, spells, traps, each by name, unknown cards last as they were", () => {
+  expect(sorted(deck([999, 3, 2, 5, 1001, 998, 6, 1]), "main", look).main).toEqual([6, 1, 1001, 5, 2, 3, 999, 998]);
+});
+
+test("owned copies are used from the Main Deck on, whatever the artwork", () => {
+  const cards = deck([1, 1, 1001], [], [1, 2]);
+  expect(stacks(cards.main, look)).toEqual([
+    { passcode: 1, id: 1, count: 2 },
+    { passcode: 1001, id: 1, count: 1 },
+  ]);
+  expect(missingPerStack(cards, (id) => (id === 1 ? 2 : 0), look)).toEqual({ main: [0, 1], extra: [], side: [1, 1] });
+});
+
+test("undo and redo go through the steps, and a new step ends the redo", () => {
+  let steps = step(step(begin(deck()), deck([1])), deck([1, 2]));
+  steps = undo(steps);
+  expect(steps.now).toEqual(deck([1]));
+  expect(redo(steps).now).toEqual(deck([1, 2]));
+  steps = step(steps, deck([3]));
+  expect(redo(steps)).toEqual(steps);
+  expect(undo(undo(undo(steps))).now).toEqual(deck());
+  expect(step(steps, deck([3]))).toBe(steps);
+});
+
+test("the file has the three parts", () => {
+  expect(toYdk(deck([1, 1], [4], [2]))).toBe("#created by OpenYuGi\n#main\n1\n1\n#extra\n4\n!side\n2\n");
+});
