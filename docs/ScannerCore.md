@@ -8,7 +8,7 @@ session = ScanSession(CoreCatalog({"en": cards, "de": german_cards}), create_rea
 events = session.add_frame(image, FrameMeta(capture_id="c1", rotation=90, placement="7", covered=0.8))
 ```
 
-`add_frame` takes about half a second and works on the calling thread: run it on a worker, never on the event loop. One session is used by one thread. Pictures of an earlier card (same `placement`) may follow later, when nothing else waits: they improve that card. Call `forget(item_id)` once a person has saved, corrected or removed an item.
+`add_frame` takes about half a second and works on the calling thread: run it on a worker, never on the event loop, or use `ScanEngine` below. One session is used by one thread. Pictures of an earlier card (same `placement`) may follow later, when nothing else waits: they improve that card. Call `forget(item_id)` once a person has saved, corrected or removed an item.
 
 ## Input
 
@@ -43,13 +43,36 @@ An item is `ready` or `needs_review`. Reasons: `no_card`, `unconfirmed` (name re
 
 Catalogue rules: records with the same name are one card; every artwork is tried; a clear code the catalogue does not have is reported, never replaced.
 
+## The picture of the user's own card
+
+`session.picture(item_id)` (or `engine.picture`) gives the best straightened colour picture of the item: 750 x 1095 JPEG without metadata, plus `quality`, `complete` (share of the card that was in view, the rest is black), `image_id` and `capture_id`. It is `None` when the artwork could not be located.
+
+* Ask when saving, before `forget(item_id)`. The core keeps the last 12 items in memory and writes nothing.
+* It belongs to the item, not to the card name. A corrected card keeps its picture.
+* After a `copy_question` it no longer changes, because another copy may lie there.
+* For a frame kept in review, `portrait.from_frame(image, image_ids, images_dir)` straightens it once a person has said which card it is.
+
+Storing, showing and deleting it is the server's job.
+
+## Own process
+
+`ScanEngine(load_cards, images_dir, network_dir, on_status=...)` runs a session in a child process: `add_frame`, `picture`, `forget`, `clear`, `catalog_changed`, `stop`. It starts with the first picture and stops after five idle minutes; the card on the table survives that. A crash or a hang costs one picture (`EngineError`). Without a reader it raises `ReaderUnavailable`, and `status` is `unavailable` with a message for the user.
+
+## When to send a picture
+
+`follow.py` is the reference for the page. On 135 x 240 gray cells, about 15 times a second, it finds the remembered content of the card area again after shift, turn and change of size. So a moving hand-held camera does not look like a new card. `Step.new` starts a `placement`; `Step.covered` is the value for `meta.covered`. After the first card the server's outline (`located`) replaces the guide frame. A hand resting still on the card also starts a placement; the server finds no new card there.
+
+## Accuracy
+
+`src/services/scanner/accuracy.py` counts automatic accepts and later corrections in `data/scan_accuracy.json`: numbers and scan IDs only, sent nowhere. `summary()` gives the counts and the 95 % upper bound.
+
 ## Readers and models
 
 | Reader | Where | Licence |
 |---|---|---|
 | Apple Vision (`text_reader.swift`) | macOS, built in | part of macOS |
-| docTR | elsewhere, `python-doctr[torch]` | Apache-2.0 |
+| docTR | only when asked for by name | code Apache-2.0; **licence of the weights not stated by the project** |
 
-Without a reader `create_reader()` raises `ReaderUnavailable` with a message for the user.
+docTR is therefore never started by itself, and Linux and Windows report a missing reader for now. `create_reader()` then raises `ReaderUnavailable` with a message for the user.
 
-The small network is docTR's `crnn_vgg16_bn`. Its weights are not in this repository. `small_print.prepare(folder)` converts the ones docTR downloads itself; run it in a separate process, because it needs torch. The result is checked by checksum on every start. Without the network, scanning works, and more cards end in review.
+The small network is docTR's `crnn_vgg16_bn`, so the same open question applies: its weights are not in this repository and nothing prepares it by itself. `small_print.prepare(folder)` converts the ones docTR downloads itself; run it in a separate process, because it needs torch. The result is checked by checksum on every start. Without the network, scanning works, and more cards end in review.

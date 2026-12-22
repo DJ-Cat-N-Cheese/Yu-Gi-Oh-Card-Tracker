@@ -195,9 +195,10 @@ class ScanSession:
         placed = next((p for p in [self._placed, *self._earlier.values()] if p and p.id == item_id), None)
         return placed.picture if placed else None
 
-    def _photograph(self, placed, where, image, meta) -> None:
+    def _photograph(self, placed, where, image, gray, meta) -> None:
         if where is not None and not placed.picture_final:
-            placed.picture = portrait.take(image, where.matrix, where.image_id, meta.capture_id, placed.picture)
+            placed.picture = portrait.take(image, where.matrix, where.image_id, meta.capture_id, placed.picture,
+                                           gray)
 
     def _read(self, gray, image, meta) -> List[Event]:
         light = measure(gray)
@@ -233,7 +234,7 @@ class ScanSession:
             # Possibly saved already. Later pictures only tell whether this is still the same card.
             placed.where, placed.thumbnail = where or placed.where, _thumbnail(gray)
             if match is not None and match.card is placed.card:
-                self._photograph(placed, where, image, meta)
+                self._photograph(placed, where, image, gray, meta)
             return [Event("frame", meta.capture_id, item_id=placed.id, light=light)]
         placed.pictures += 1
         # Cameras refocus after every card. Those pictures may name it but do not use up its chances.
@@ -241,7 +242,7 @@ class ScanSession:
         placed.lines.append(lines)
         if match is not None:
             self._add_evidence(placed, match, where, lines, gray)
-            self._photograph(placed, where, image, meta)
+            self._photograph(placed, where, image, gray, meta)
         placed.thumbnail = _thumbnail(gray)
         item = self._item(placed)
         more = item.state != "ready" and item.reason != "rarity" and placed.pictures < self.MOST_PICTURES
@@ -262,6 +263,13 @@ class ScanSession:
         top = [line for line in ordered[:4] if not any(self._covers(line, other) for other in ordered[:8])][:3]
         return self.catalog.identify([line.text for line in lines], headings=[line.text for line in top])
 
+    def _artworks(self, card) -> Sequence[int]:
+        """All of them once; afterwards only the one that lies there."""
+        old = self._placed
+        if old is not None and old.card is card and old.where is not None and not old.where.others:
+            return [old.where.image_id]
+        return card.images[:8]
+
     @staticmethod
     def _covers(line, below) -> bool:
         """In a pile the title of the card underneath looks out right above the title of the one on top."""
@@ -274,7 +282,7 @@ class ScanSession:
         for match in matches[:3]:
             if match.score < .45:
                 break
-            where = picture.locate(match.card.images[:8], self.images_dir)
+            where = picture.locate(self._artworks(match.card), self.images_dir)
             if where is not None:
                 return match, where
         named = [match for match in matches if match.named]

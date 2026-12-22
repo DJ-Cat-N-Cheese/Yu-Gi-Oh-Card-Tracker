@@ -438,6 +438,15 @@ def test_the_best_straight_colour_picture_comes_with_the_item(table):
     assert b"Exif" not in picture.jpeg and session.picture("unknown") is None
 
 
+def test_a_card_partly_outside_loses_against_a_complete_one(table):
+    session, reader, cards = table
+    reader.show("Lantern Keeper Ondra", LANTERN)
+    for name, shift in (("outside", (-330, 0)), ("complete", (0, 0))):
+        item_id = session.add_frame(photo(cards[10000001], shift), FrameMeta(name, placement="1"))[0].item_id
+        picture = session.picture(item_id)
+        assert picture.capture_id == name and (picture.complete == 1) == (name == "complete")
+
+
 def test_the_picture_never_comes_from_a_possible_second_copy(table):
     session, reader, cards = table
     first = ready(session, reader, cards)
@@ -452,6 +461,20 @@ def test_a_review_frame_is_straightened_once_the_card_is_known(tmp_path):
     picture_of(2, tmp_path)
     assert from_frame(colour(frame), [1], str(tmp_path)).width == 750
     assert from_frame(frame, [2], str(tmp_path)) is None
+
+
+def test_only_the_first_picture_compares_all_artworks(tmp_path, monkeypatch):
+    old, _ = picture_of(501, tmp_path), picture_of(502, tmp_path)
+    cards = CoreCatalog({"en": [record(10000005, "Lantern Keeper Ondra", LANTERN, [("TSTA-EN001", "Common")],
+                                       images=[501, 502])]})
+    reader, asked = ScriptedReader(), []
+    locate = Picture.locate
+    monkeypatch.setattr(Picture, "locate", lambda self, ids, folder: asked.append(list(ids)) or locate(self, ids, folder))
+    session = ScanSession(cards, reader, str(tmp_path))
+    reader.show("Lantern Keeper Ondra", LANTERN)
+    for name in "ab":
+        session.add_frame(photo(old), FrameMeta(name))
+    assert asked == [[501, 502], [501]]
 
 
 def test_rotation_and_bad_pictures(table):

@@ -111,13 +111,13 @@ class Picture:
         return None
 
 
-def rectify(gray, matrix, box, scale: float):
+def rectify(gray, matrix, box, scale: float, border: int = cv2.BORDER_REPLICATE):
     """Cut a box given in card coordinates out of the picture, straightened."""
     x0, y0, x1, y1 = box
     to_card = np.float64([[1 / scale, 0, x0], [0, 1 / scale, y0], [0, 0, 1]])
     size = int(round((x1 - x0) * scale)), int(round((y1 - y0) * scale))
     return cv2.warpPerspective(gray, matrix @ to_card, size,
-                               flags=cv2.INTER_CUBIC | cv2.WARP_INVERSE_MAP, borderMode=cv2.BORDER_REPLICATE)
+                               flags=cv2.INTER_CUBIC | cv2.WARP_INVERSE_MAP, borderMode=border)
 
 
 def outline_shift(first: np.ndarray, second: np.ndarray) -> float:
