@@ -23,7 +23,7 @@ async function goTo(page: Page, element: Locator): Promise<void> {
 /** Nothing is empty any more and the others have glided there, so the next card stands where the last one was. */
 async function closed(page: Page): Promise<void> {
   await expect(page.locator(".kept-place")).toHaveCount(0);
-  await page.waitForTimeout(250);
+  await page.waitForTimeout(500);
 }
 /** Fast presses that a busy machine makes slowly mean something else: then a test about them says nothing. */
 function fastEnough(before: number): number {
