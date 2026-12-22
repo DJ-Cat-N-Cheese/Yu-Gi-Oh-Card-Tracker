@@ -314,6 +314,13 @@ def _read_shop_order(draft: Draft, given: ShopOrder, resolver: VariantResolver) 
         draft.rows.append(row)
 
 
+def match_card(row: Row, line: ShopLine, language: str, resolver: VariantResolver) -> None:
+    """The printing of a card that somebody describes, or the choices and why there are several."""
+    _match(row, record_of(line, language), resolver)
+    if row.printing is not None and line.code:
+        ask_again([row], resolver)
+
+
 def _warned(draft: Draft, what: str, answer: Tuple[Any, str]) -> Any:
     value, note = answer
     if note:

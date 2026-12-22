@@ -108,7 +108,7 @@ def test_tools_are_grouped_described_and_flag_destructive_ones():
         "catalog_delete_card", "catalog_delete_variant", "catalog_delete_set", "catalog_update_apply",
         "catalog_resolve_possible_deletions", "collection_remove_card", "collection_set_quantity",
         "collection_edit_entry", "collection_batch", "deck_save", "deck_import", "settings_update", "backup_export",
-        "ledger_correct", "ledger_remove", "opening_take_out_card", "opening_cancel", "undo_apply",
+        "ledger_correct", "ledger_remove", "purchases_change", "opening_take_out_card", "opening_cancel", "undo_apply",
         "import_save", "import_discard", "ledger_decide", "sealed_change", "sealed_remove", "collection_change", "storage_change",
         "storage_delete", "deck_change", "deck_delete", "deck_folders", "catalog_answer", "catalog_undo", "catalog_merge_duplicates", "prices_link",
     }

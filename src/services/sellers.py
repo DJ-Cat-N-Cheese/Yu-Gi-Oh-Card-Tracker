@@ -86,8 +86,8 @@ class Seller:
 
     @property
     def not_received(self) -> int:
-        """Copies that are missing, were not sent or were cancelled, with or without money back."""
-        return sum(line.never_came for entry in self.orders for line in entry.lines)
+        """Copies that are missing, were not sent or were cancelled, with or without money back, or for which something else came."""
+        return sum(entry.changes.replaced + sum(line.never_came for line in entry.lines) for entry in self.orders)
 
     @property
     def on_the_way(self) -> int:

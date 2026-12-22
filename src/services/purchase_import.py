@@ -23,7 +23,9 @@ from src.core.stack_cost import set_price, take_copies
 from src.services import operations
 from src.services.cardmarket_parser import CardmarketParser, OrderMeta, parse_order_meta
 from src.services.importers.models import ResolvedImportItem
-from src.services.ledger.service import ConflictError
+from src.services.changed_orders import OrderChanges
+from src.services.ledger.service import ORDER_CHANGES, ConflictError
+from src.services.purchase_orders import shown_lines
 from src.services.purchases_service import (
     PurchaseItem,
     PurchaseOrder,
@@ -201,7 +203,7 @@ def remove_order_cards(collection: Collection, order: PurchaseOrder, collection_
 
     Only copies that are certainly of this order: from the storage where it put them, or where the recorded
     ``changes`` since then moved them. The same card anywhere else is another copy and is not touched."""
-    items = [i for i in order.items if i.kind == "card" and i.collection == collection_filename and i.added_to_collection]
+    items = [i for i in order.items if i.quantity and i.kind == "card" and i.collection == collection_filename and i.added_to_collection]
     added: Dict[Printing, Dict[Stack, int]] = {}
     for item in items:
         stacks, stack = added.setdefault((item.card_id, item.variant_id), {}), _put_at(item)
@@ -261,7 +263,7 @@ def delete_order_with_cards(service: PurchasesService, order_id: str, *, remove_
 
     def prepare(first: Optional[Collection], more: Optional[Dict[str, Collection]] = None) -> operations.Parts:
         service.check_delete(order_id, release_sales)  # copies that were sold or opened: refused before a card is touched
-        now = service.get_order(order_id)
+        now = _still_there(service, service.get_order(order_id))
         if remove_cards and _files_of(now) != sorted([*files, *unread]):
             raise ConflictError("the order was changed meanwhile; nothing was deleted, try again")
         done = combined.list(limit=1_000_000)
@@ -279,6 +281,16 @@ def delete_order_with_cards(service: PurchasesService, order_id: str, *, remove_
             history=("purchase", "delete"))
 
     return _deleted(combined.run(DELETE_ORDER[remove_cards], prepare, collection=files[0] if files else None, more=files[1:], request_id=request_id, payload=payload))
+
+
+def _still_there(service: PurchasesService, order: PurchaseOrder) -> PurchaseOrder:
+    """Without the copies that left the collection when the order was changed, because the seller did not send them."""
+    changed = service.ledger.records(ORDER_CHANGES, OrderChanges).get(order.id)
+    if changed is None or not changed.taken:
+        return order
+    lines = shown_lines(service._all().parts(order.id)[1])
+    return order.model_copy(update={"items": [item.model_copy(update={"quantity": max(0, item.quantity - changed.taken.get(line.id, 0))})
+                                              for item, line in zip(order.items, lines)]})
 
 
 def _files_of(order: PurchaseOrder) -> List[str]:

@@ -109,6 +109,32 @@ def add_import_tools(tool: Callable[..., Any], call: Call) -> None:
         r = await call("POST", f"/imports/{seg(import_id)}/dates", json={"revision": revision, "base": base}, request_id=request_id)
         return changed(r, "Added dates to an order that was there", dates=r.data["dates"], entry_id=r.data["entry_id"])
 
+    @tool(destructive=True, foreign=True, needs=("POST", "/money/orders/change", "changing an order"))
+    async def purchases_change(
+        order: Annotated[Dict[str, Any], Field(description="{number} (on Cardmarket the purchase number), or {seller, date: 'YYYY-MM-DD'}, or {id}")],
+        changes: Annotated[List[Dict[str, Any]], Field(min_length=1, description=(
+            "[{do, line, quantity, to, price, refund, amount, date, note}]. do: remove (not sent; refund: what came back for it) | change (to: only what is "
+            "different, such as {language: 'DE'}, {condition: 'EX'}, {first_edition: false}; price) | replace (to: what came instead; the price stays unless "
+            "given) | add (to; price of one copy, left out if not known, '0' if free) | tip | refund | other (amount; of the whole order, or of `line`). "
+            "line: its id, or the card name or set code. quantity: copies, default all. to: {name, code: 'TDE-EN001', rarity, language, condition, "
+            "first_edition}, {kind: sealed|accessory, name} or {item: 'card:<card_id>/<variant_id>'}. date: of the money, default today. note: short, why"))],
+        answers: Annotated[Optional[Dict[str, str]], Field(description="To the `questions` of the call before: {question id: choice id}")] = None,
+        token: Annotated[Optional[str], Field(description="Of the preview the user agreed to. Without it nothing is saved")] = None,
+        request_id: REQUEST_ID = None,
+    ) -> Dict[str, Any]:
+        """DESTRUCTIVE with `token` (cards can leave the collection), else only a preview: change an order after a message from the seller
+        ("I do not have X any more", "Y is German", "Z instead of X"), with its cards and the money, in one step. First call without token: what
+        happens, in words, or `questions`; ask the user, never guess. Then the same order, changes and answers with the `token` save exactly this."""
+        body = {"order": order, "changes": changes, **given(answers=answers, token=token)}
+        r = await call("POST", "/money/orders/change", json=body, request_id=request_id if token else None)
+        if not r.data["saved"]:
+            return {"saved": False, **r.data["preview"]}
+        entry, saved = r.data["result"]["entry"], r.data["result"]
+        lines = [{"id": line["id"], "label": line["label"], "quantity": line["quantity"], "amount": line["amount"], "not_sent": line["never_came"]}
+                 for line in entry["line_list"]]
+        return changed(replace(r, data=saved), "Changed the order", entry_id=entry["id"], original_total=entry["original_total"], total=entry["total"],
+                       refunded=entry["refunded"], lines=lines, **given(warnings=saved["warnings"] or None, replayed=saved["replayed"] or None))
+
     @tool(read_only=True, foreign=True, needs=("GET", "/money/sellers", "sellers"))
     async def purchases_sellers(limit: LIMIT = 50, offset: OFFSET = 0) -> Dict[str, Any]:
         """Whom the user ordered from, the last order first: orders, copies, spent, usual days until sent and in transit, copies that did not come.

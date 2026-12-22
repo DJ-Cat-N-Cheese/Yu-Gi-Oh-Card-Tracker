@@ -49,6 +49,19 @@ Collection files are locked between OpenYuGi processes too. Whoever finds one bu
 
 `POST /ledger/transactions` accepts `apply_to {collection, entries}` for sales and for copies that were lost, damaged or given away. The named stacks shrink in the same operation, and one undo brings copies and money back. Without `entries` the stack is chosen only if there is one choice; otherwise `409` lists them. Copies of the entry that are not taken from a stack are named in `warnings`. Removing or correcting only the entry later leaves the collection as it is, and says so.
 
+### An order that was changed
+
+A seller writes: I do not have this one, that one is German, here is something else instead. `src/services/order_changes.py` changes the order, the cards and the money together:
+
+* **Not sent**: the copies stay on their line and leave through an adjustment `not_sent` with its own day and the money that came back.
+* **Changed or replaced**: the line has the new item and keeps its price unless another one is given. If only some copies are meant, they become a line of their own. What had been ordered, the day and the note are kept in a record `order_changes` next to the order.
+* **Added**: a new line. Without a price the total stays what was paid.
+* **Tip and other amounts** of the whole order are other costs with a day and a note, shared like postage. **A refund** is an adjustment `refund` on its own day, for one line or shared among all by what they cost.
+
+The total before the first change stays readable (`original_total`). For the seller, copies that were not sent or were replaced count as not received. The order number stays, so the same document read again finds the order and brings nothing back.
+
+Nothing is guessed: a copy is only taken from a stack where the history proves that it lies there. Otherwise the preview asks.
+
 ### Old storages of the type "Sealed Product"
 
 `GET /sealed/old-storages` lists them with a product each could become; nothing changes by looking. `POST /sealed/old-storages/convert` takes the owner's answer (product, number of copies, price if known) and makes product, stock and storage change together, with one undo. An empty storage goes away; one with cards in it stays as a box. Its description becomes the note of the entry. Two storages of one name are refused. A missing price means unknown cost, not free. `POST /sealed/old-storages/keep` says that it is no sealed product: it becomes a box and is not listed any more.
