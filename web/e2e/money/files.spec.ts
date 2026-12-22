@@ -190,7 +190,7 @@ test("an order of the older list: its day, note, sealed line and document; it is
   await row(page, "Fictional nodate").click();
   // The message about the document stays until it is closed. The last buttons can still be scrolled out from under it.
   await expect(message(page).getByRole("dialog")).toBeVisible();
-  await button(page, "Delete").evaluate(() => window.scrollTo(0, document.documentElement.scrollHeight));
+  await button(page, "Delete").evaluate(() => globalThis.scrollTo(0, document.documentElement.scrollHeight));
   const clear = async () => (await message(page).getByRole("dialog").boundingBox())!.y - (await button(page, "Delete").evaluate((element) => element.getBoundingClientRect().bottom));
   if (isPhone(page)) await expect.poll(clear).toBeGreaterThanOrEqual(0);
   await button(page, "Edit").click();
