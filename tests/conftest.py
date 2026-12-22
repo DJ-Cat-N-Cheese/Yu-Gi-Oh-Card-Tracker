@@ -61,6 +61,14 @@ def pytest_unconfigure(config):
         shutil.rmtree(isolated_cwd, ignore_errors=True)
 
 
+@pytest.fixture(autouse=True, scope="module")
+def no_choices_of_another_file(request):
+    """The collection that the tests of one file opened must not decide where the cards of the next file go."""
+    choices = os.path.join(request.config._openyugi_isolated_cwd, "data", "preferences.json")
+    if os.path.exists(choices):
+        os.remove(choices)
+
+
 @pytest.fixture(autouse=True)
 def no_waiting_between_requests(monkeypatch, request):
     """Requests to a source are spaced; tests replace the request and need not wait."""
