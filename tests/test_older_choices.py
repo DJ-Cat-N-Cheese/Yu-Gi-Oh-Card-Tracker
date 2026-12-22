@@ -23,7 +23,7 @@ OLD = {
 NEW = {
     "collection": "Zebra.json", "cards": {"owned": True, "view": "printings", "look": "list", "sort": "-changed"},
     "new_copies": {"language": "DE", "condition": "Good", "first_edition": True, "storage": "Oak Box"}, "decks": {"banlist": "TCG_2026-10-19"},
-    "choices": {"add.sort": "set_code", "add_collection.sort": "-copies", "storage.sort": "position", "storages.sort": "-copies", "deck_search.sort": "-attack",
+    "choices": {"add.sort": "set_code", "add_collection.sort": "-copies", "storage.sort": "position", "storages.sort": "-copies", "deck_search.sort": "attack",
                 "deck_search.owned": False, "decks.last": "Fun/Azure Lanterns.ydk", "catalog.order_printings": "-name", "catalog.look": "tiles", "scan.update": ["storage"]},
 }
 
@@ -86,6 +86,31 @@ def test_what_nobody_understands_is_left_out(start, old):
 
 def test_a_choice_that_was_never_valid_does_not_take_the_others_with_it(start):
     assert start({"bulk_default_storage": "x" * 300, "bulk_default_cond": "Good"})["new_copies"] == {"condition": "Good"}
+
+
+@pytest.mark.parametrize("by, down, taken", [("ATK", True, "attack"), ("ATK", False, "-attack"), ("Name", True, "-name"), ("Set Code", False, "set_code"),
+                                             ("Price", True, "price"), ("Quantity", False, "-copies")])
+def test_in_the_deck_search_minus_means_the_other_way_round_than_usual(start, by, down, taken):
+    assert start({"deck_builder_sort_by": by, "deck_builder_sort_desc": down})["choices"] == {"deck_search.sort": taken}
+
+
+@pytest.mark.parametrize("old, taken", [
+    ({"bulk_library_sort_desc": True}, {"add.sort": "-name"}), ({"bulk_library_sort_by": "ATK"}, {"add.sort": "attack"}),
+    ({"bulk_collection_sort_desc": False}, {"add_collection.sort": "newest"}), ({"bulk_collection_sort_by": "ATK"}, {"add_collection.sort": "-attack"}),
+])
+def test_half_an_order_is_completed_with_what_the_old_page_began_with(start, old, taken):
+    assert start(old)["choices"] == taken
+
+
+@pytest.mark.parametrize("damaged", ['{"collection": "Demo', "[]", ""])
+def test_older_choices_do_not_come_back_when_the_new_ones_are_damaged(start, tmp_path, damaged):
+    start(OLD)
+    file = tmp_path / "data" / "preferences.json"
+    file.write_text(damaged)
+    assert start(OLD) == {}
+    assert file.read_text() == damaged
+    preferences.update_preferences({"collection": "Demo.json"})  # the next choice makes the file whole again
+    assert start(OLD) == {"collection": "Demo.json"}
 
 
 @pytest.fixture

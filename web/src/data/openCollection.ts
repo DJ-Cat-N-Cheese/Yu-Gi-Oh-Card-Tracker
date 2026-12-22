@@ -3,7 +3,7 @@ import { useSyncExternalStore } from "react";
 import { useLocation } from "react-router";
 
 import { api, take } from "../api/client";
-import { preferencesQuery, useRememberChoice } from "./preferences";
+import { type Preferences, preferencesQuery, useRememberChoice } from "./preferences";
 
 export const collectionsQuery = queryOptions({
   queryKey: ["collections", "list"],
@@ -16,11 +16,19 @@ export const collectionName = (file: string): string => file.replace(/\.(json|ya
 /** Made by "Try it with sample cards", and not renamed: `Sample Collection.json`, `Sample Collection (2).json`. */
 export const isSample = (file: string): boolean => /^Sample Collection( \(\d+\))?\.json$/.test(file);
 
-/** Which file is open: the one chosen last if it is still there, otherwise the first. `null`: there is none. */
-export function openFile(chosen: string | null | undefined, files: string[] | undefined): string | null | undefined {
+/** The choice that holds the collection open before a sample collection was made; it opens again once that is deleted. */
+export const BEFORE_SAMPLE = "sample.before";
+
+/**
+ * Which file is open: the one chosen last if it is still there, otherwise the one before the sample collection, or the
+ * first. `null`: there is none.
+ */
+export function openFile(last: Preferences | undefined, files: string[] | undefined): string | null | undefined {
+  const chosen = last?.collection;
   if (!files) return chosen ?? undefined; // most likely it is there, so its cards can load already
   if (chosen && files.includes(chosen)) return chosen;
-  return files[0] ?? null;
+  const before = chosen && isSample(chosen) ? last?.choices?.[BEFORE_SAMPLE] : undefined;
+  return files.find((file) => file === before) ?? files[0] ?? null;
 }
 
 /** What counts as owned: the open collection, all of them together, or nothing. */
@@ -64,7 +72,7 @@ export function useOpenCollection(): OpenCollection {
   const ofPage = useSyncExternalStore(listen, () => (here?.page === page ? here.file : undefined));
   const known = preferences.data !== undefined || preferences.isError; // without the last choice, the first one is open
   return {
-    file: ofPage && list.data?.includes(ofPage) ? ofPage : known ? openFile(preferences.data?.collection, list.data) : undefined,
+    file: ofPage && list.data?.includes(ofPage) ? ofPage : known ? openFile(preferences.data, list.data) : undefined,
     files: list.data,
     error: list.data ? null : list.error,
     from: preferences.data?.owned_from ?? "open",

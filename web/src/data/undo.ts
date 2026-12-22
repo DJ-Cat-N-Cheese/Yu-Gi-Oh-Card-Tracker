@@ -89,7 +89,7 @@ function whereOf(client: QueryClient, changes: readonly string[]): string {
   const id = nameNow(changes.at(-1) ?? "");
   const file = id.slice(0, Math.max(0, id.lastIndexOf("#")));
   if (!file || !files || files.length < 2 || !files.includes(file)) return "";
-  return chosen?.owned_from === "all" || openFile(chosen?.collection, files) !== file ? ` in ${collectionName(file)}` : "";
+  return chosen?.owned_from === "all" || openFile(chosen, files) !== file ? ` in ${collectionName(file)}` : "";
 }
 
 /** As `sayDone`, for what is not in a collection: `send` takes it back. With an `offer` the message stays until
