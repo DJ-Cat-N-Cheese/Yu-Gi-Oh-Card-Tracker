@@ -715,7 +715,7 @@ test("the card text says what the newest ban list and the points list say, and n
     return route.fulfill({ json: name === "TCG_2026-10-19" ? { type: "classical", cards: { [CARD]: "Limited" } } : name.startsWith("Genesys") ? { type: "genesys", cards: { [CARD]: "15" } } : { type: "classical", cards: { [CARD]: "Forbidden" } } });
   });
   await page.goto(`/cards/${CARD}?tab=text`);
-  const facts = page.locator(".card-details");
+  const facts = page.locator(".card-details").filter({ hasText: "TCG ban list" });
   await expect(facts).toContainText("TCG ban list…Genesys…");
   const { height } = (await facts.boundingBox())!;
   gate.resolve();
