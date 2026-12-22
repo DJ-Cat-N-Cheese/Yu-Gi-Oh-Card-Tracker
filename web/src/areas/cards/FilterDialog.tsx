@@ -34,7 +34,7 @@ export function FilterDialog({ name, library, filter, onChange, onClose }: { nam
   );
 }
 
-function Options({ name, library, chosen, onChange }: { name: ListFilter; library: Library; chosen: string[]; onChange: (values: string[]) => void }) {
+export function Options({ name, library, chosen, onChange }: { name: ListFilter; library: Library; chosen: string[]; onChange: (values: string[]) => void }) {
   const [text, setText] = useState("");
   const [first] = useState(chosen); // chosen ones stand on top, but do not jump while ticking
   const all = useMemo(() => {

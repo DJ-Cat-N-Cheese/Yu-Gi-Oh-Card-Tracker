@@ -23,3 +23,23 @@
   .cards-top .seg label { flex: 1; }
   .cards-top .seg label > span { flex: 1; justify-content: center; }
 }
+
+/* The list: one line per card or kind of copy, in columns where there is room */
+.cards-cells { display: flex; flex-wrap: wrap; align-items: center; gap: 3px 10px; margin-top: 3px; white-space: normal; }
+.cards-end { display: flex; align-items: center; gap: 16px; }
+.cards-count { min-width: 28px; color: var(--soft); font-variant-numeric: tabular-nums; }
+.cards-end .price { min-width: 74px; text-align: right; }
+.cards-picking { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 10px; margin: 0; }
+@media (min-width: 1100px) {
+  .row .txt:has(.cards-cells) { display: grid; grid-template-columns: minmax(0, 1.1fr) minmax(0, 2fr); align-items: center; gap: 18px; }
+  .cards-cells { display: grid; grid-template-columns: 170px minmax(110px, 1fr) minmax(0, 1.5fr); margin: 0; }
+}
+@media (max-width: 699px) { .cards-end { flex-direction: column-reverse; align-items: flex-end; gap: 2px; } }
+/* Windows */
+.cards-panel, .cards-panel-group { display: grid; grid-template-columns: minmax(0, 1fr); gap: var(--s4); }
+.cards-panel h3, .cards-move h3 { margin: 0 0 var(--s2); font-size: var(--t-ui); }
+.cards-panel summary small { margin-left: 6px; color: var(--mute); font-weight: var(--w-text); }
+.cards-move { display: grid; grid-template-columns: minmax(0, 1fr); gap: var(--s5); justify-items: start; }
+.cards-move > section, .cards-move > form { width: 100%; }
+.cards-move-new { display: grid; gap: var(--s3); justify-items: start; }
+.cards-move-new > .field { width: 100%; }

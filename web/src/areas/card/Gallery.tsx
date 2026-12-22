@@ -5,13 +5,14 @@ import { useState } from "react";
 
 import { cardPicture } from "../../data/addresses";
 import { stacksOfCard } from "../../data/copies";
+import { printingOfCatalog, printingOfStack } from "../../data/exactPrinting";
 import { copiesOf, groupOf, type Library, traitsOf } from "../../data/library";
 import { type CardPictures, type CardScan, type ExactPrinting, gallery, openingPicture, type Picture } from "../../data/query/pictures";
 import { Button, IconButton } from "../../ui/Button";
 import { Icon } from "../../ui/Icon";
 import { Link } from "../../ui/Link";
 import { BigPicture, PrintingWords, Strip } from "./PictureParts";
-import { cardPicturesQuery, pictureId, POOR, printingOfCatalog, printingOfStack, scanDate, stackOfScan } from "./pictures";
+import { cardPicturesQuery, pictureId, POOR, scanDate, stackOfScan } from "./pictures";
 import { ScanViewer } from "./ScanViewer";
 
 export interface GalleryProps {

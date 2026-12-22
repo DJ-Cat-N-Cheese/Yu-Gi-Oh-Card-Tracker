@@ -4,8 +4,7 @@ import { api, take } from "../../api/client";
 import { useChange } from "../../data/change";
 import { keyOf } from "../../data/collectionChange";
 import type { Library } from "../../data/library";
-import { type CardScan, type ExactPrinting, type Picture } from "../../data/query/pictures";
-import { splitSetCode } from "../../data/setCodes";
+import { type CardScan, type Picture } from "../../data/query/pictures";
 import { say } from "../../ui/say";
 
 /** Every picture of a card: artworks, real pictures and own scans. Loaded again when a scan or a copy changes. */
@@ -17,33 +16,6 @@ export const cardPicturesQuery = (cardId: number) =>
 
 export const scanPicture = (id: string, size: "small" | "full" = "full"): string => `/api/v1/card-scans/${id}/picture?size=${size}`;
 export const scanDownload = (id: string): string => `/api/v1/card-scans/${id}/picture?download=true`;
-
-/** The exact printing of a stack, as pictures are matched. */
-export function printingOfStack(library: Library, stack: number): ExactPrinting {
-  const { stacks, printings, rarities, languages } = library;
-  const printing = stacks.printing[stack]!;
-  return {
-    set_code: stacks.code[stack]!,
-    rarity: rarities[printings.rarity[printing]!]!.label,
-    language: languages[stacks.language[stack]!]!,
-    first_edition: stacks.firstEdition[stack]!,
-    image_id: printings.image[printing]!,
-  };
-}
-
-/** A line of the catalog nobody owns: the language its code names, and unlimited. */
-export function printingOfCatalog(library: Library, printing: number): ExactPrinting {
-  const { printings, rarities, vocabulary } = library;
-  const code = printings.code[printing]!;
-  const [, region] = splitSetCode(code, vocabulary.regions);
-  return {
-    set_code: code,
-    rarity: rarities[printings.rarity[printing]!]!.label,
-    language: vocabulary.regions[region] ?? "EN",
-    first_edition: false,
-    image_id: printings.image[printing]!,
-  };
-}
 
 export const pictureId = (picture: Picture): string => (picture.kind === "scan" ? picture.scan : `${picture.kind} ${picture.picture}`);
 

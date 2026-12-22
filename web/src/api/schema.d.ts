@@ -7602,6 +7602,11 @@ export interface components {
              * @description How many of them are hard to read
              */
             poor: number;
+            /**
+             * Scan Id
+             * @description The one to show: the newest that is easy to read, else the newest
+             */
+            scan_id: string;
         };
         /** ScanLeft */
         ScanLeft: {

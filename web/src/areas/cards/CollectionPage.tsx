@@ -1,42 +1,96 @@
 import "./cards.css";
 
+import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { type ReactNode, useMemo, useState } from "react";
 
+import { api, take } from "../../api/client";
 import { messageOf } from "../../api/errors";
-import { cardAddress, cardPicture } from "../../data/addresses";
+import { cardAddress } from "../../data/addresses";
+import { takeChange, useCollectionChange } from "../../data/collectionChange";
 import { stacksOfCard, stacksOfPrinting, summarise } from "../../data/copies";
 import { useUndoEntry } from "../../data/lastUndo";
 import { type Library, printingName } from "../../data/library";
 import { useOpenLibrary } from "../../data/openLibrary";
-import { evaluate, type Result, rowPrice, SORT_LABELS, sortBy, type SortKey } from "../../data/query/evaluate";
-import { activeFilters, clearFilter, type Filter, FILTER_LABELS, filterOptions, resetFilters } from "../../data/query/filter";
+import { usePreferences, useRememberChoice } from "../../data/preferences";
+import { evaluate, type Result, rowPrice, SORT_LABELS, sortBy, type SortKey, type View } from "../../data/query/evaluate";
+import { activeFilters, clearFilter, type Filter, FILTER_LABELS, resetFilters, type ResettableFilter } from "../../data/query/filter";
+import { sayDone } from "../../data/undo";
 import { Button, ButtonLink } from "../../ui/Button";
 import { CardTile } from "../../ui/CardTile";
-import { Chips, FilterChip, MenuChip } from "../../ui/Chip";
+import { Chip, Chips, FilterChip, MenuChip } from "../../ui/Chip";
 import { SearchInput } from "../../ui/Field";
-import { CountLabel, Figures } from "../../ui/Figures";
+import { CountLabel, counted, Figures } from "../../ui/Figures";
 import { Icon } from "../../ui/Icon";
 import { Bone, LoadingWall } from "../../ui/Loading";
+import { loadLater } from "../../ui/loadLater";
 import { MenuButton } from "../../ui/Menu";
+import { NotSavedNote } from "../../ui/NotSavedNote";
 import { Note } from "../../ui/Note";
 import { Empty, Page } from "../../ui/Page";
+import { say } from "../../ui/say";
 import { Segmented } from "../../ui/Segmented";
+import { SelectionBar } from "../../ui/SelectionBar";
 import { VirtualWall } from "../../ui/Virtual";
-import { FilterDialog, type ListFilter } from "./FilterDialog";
+import { CardsList } from "./CardsList";
+import type { ListFilter } from "./FilterDialog";
+import { filterWords } from "./filterWords";
+import { overviewQuery, type RowPicture, rowPicture } from "./pictures";
 import { type CardsQuestion, type CardsView, useCardsQuestion } from "./question";
+import { chosenStacks, copiesIn, MOST_AT_ONCE, removeOperations, rowKey } from "./selection";
 
 /** The filters with a chip of their own. Any other that is set gets one as well. */
 const CHIPS: ListFilter[] = ["sets", "rarities", "storages", "languages"];
 const OWNED: Record<Filter["owned"], string> = { owned: "Owned", all: "All cards", missing: "Not owned" };
 
-/** The collection as pictures. The pattern for a page with cards: see docs/Architecture.md, "A page with data". */
+/** Windows and the export are loaded when they are used. */
+const windows = loadLater(() => import("./windows"));
+
+/** What one row shows, as a picture or as a line. */
+export interface RowParts {
+  key: string;
+  name: string;
+  to: string;
+  picture: RowPicture;
+  /** The copies behind it. */
+  stacks: readonly number[];
+  select: { checked: boolean; onChange: (checked: boolean) => void } | undefined;
+  nearMint: boolean;
+}
+
+/** The collection as pictures or lines. The pattern for a page with cards: see docs/Architecture.md, "A page with data". */
 export function Component() {
   const { library, error, pricesError, retry, open } = useOpenLibrary();
   const { question, search, setFilter, setView, setSort } = useCardsQuestion();
   const { filter, view, sort, serverHits, typed } = question;
   const [choosing, setChoosing] = useState<ListFilter>();
+  const [window_, setWindow] = useState<"filters" | "breakdown" | "move">();
+  const [picked, setPicked] = useState<ReadonlySet<string>>(); // undefined: not selecting
   const undo = useUndoEntry();
-  const result = useMemo(() => library && evaluate(library, { filter, sort, view, serverHits }), [library, filter, sort, view, serverHits]);
+  const client = useQueryClient();
+  const choices = usePreferences()?.cards;
+  const remember = useRememberChoice();
+  const overview = useQuery(overviewQuery).data;
+  const { module: more, failed } = windows.useLater(choosing !== undefined || window_ !== undefined);
+  const asList = choices?.look === "list";
+  const rowView: View = asList && view === "printings" ? "stacks" : view;
+  const result = useMemo(() => library && evaluate(library, { filter, sort, view: rowView, serverHits }), [library, filter, sort, rowView, serverHits]);
+  const needsStacks = picked !== undefined || window_ === "breakdown";
+  const inStacks = useMemo(() => (needsStacks && library ? evaluate(library, { filter, sort, view: "stacks", serverHits }) : undefined), [needsStacks, library, filter, sort, serverHits]);
+  const chosen = useMemo(() => (library && picked && inStacks ? chosenStacks(library, rowView, inStacks, picked) : []), [library, picked, inStacks, rowView]);
+  const file = open.file;
+  const remove = useCollectionChange<{ library: Library; stacks: number[] }>({
+    send: ({ library: seen, stacks }, once) =>
+      takeChange(take(api.POST("/api/v1/collections/{filename}/batch", {
+        params: { path: { filename: file ?? "" }, query: { response: "summary" } },
+        body: { operations: removeOperations(seen, stacks), description: `Remove ${counted(copiesIn(seen, stacks), "copy")}` },
+        headers: once,
+      }))),
+    onSaved: (saved, { library: seen, stacks }) => {
+      const count = copiesIn(seen, stacks);
+      setPicked(new Set());
+      sayDone(client, `${counted(count, "copy")} removed`, saved, { kind: "removed", count, all: (all) => `${counted(all, "copy")} removed` });
+    },
+  });
 
   if (error) {
     return (
@@ -55,6 +109,51 @@ export function Component() {
   }
 
   const { totals } = result;
+  const { cards } = library;
+  const nearMint = choices?.near_mint ?? false;
+  const parts = (row: number): RowParts => {
+    const [card, printing, stack] = [result.card[row]!, result.printing[row]!, result.stack[row]!];
+    const isCard = rowView === "cards";
+    const stacks = isCard ? stacksOfCard(library, card) : stack >= 0 ? [stack] : [...stacksOfPrinting(library, printing)];
+    const key = rowKey(library, rowView, card, printing, stack);
+    return {
+      key,
+      name: cards.name[card]!,
+      to: cardAddress(cards.id[card]!, printing < 0 ? undefined : printingName(library, printing), isCard ? "card" : "printing"),
+      picture: rowPicture(library, overview, card, printing, stacks, { asCard: isCard, ownScans: choices?.scans ?? false }),
+      stacks,
+      nearMint,
+      select: picked && result.copies[row]! > 0 ? {
+        checked: picked.has(key),
+        onChange: (checked) => setPicked((before) => {
+          const next = new Set(before);
+          if (checked) next.add(key);
+          else next.delete(key);
+          return next;
+        }),
+      } : undefined,
+    };
+  };
+  const setLook = (look: "tiles" | "list") => {
+    setPicked((before) => before && new Set()); // a line is not the same as a picture
+    remember({ cards: { look } });
+  };
+  const changeView = (next: CardsView) => {
+    setPicked((before) => before && new Set());
+    setView(next);
+  };
+  const pickAll = () => setPicked(new Set(Array.from({ length: totals.rows }, (_, row) => row).filter((row) => result.copies[row]! > 0).map((row) => rowKey(library, rowView, result.card[row]!, result.printing[row]!, result.stack[row]!))));
+  const save = (format: "csv" | "json") => {
+    const stacks = evaluate(library, { filter, sort, view: "stacks", serverHits });
+    void import("./exportList").then(
+      ({ asCsv, exportLines, saveFile }) => {
+        const lines = exportLines(library, stacks);
+        const name = (file ?? "cards.json").replace(/\.json$/, "");
+        saveFile(`${name}.${format}`, format === "csv" ? asCsv(lines) : JSON.stringify(lines, null, 2), format === "csv" ? "text/csv" : "application/json");
+      },
+      () => say("The export could not be loaded. Reload the page.", { bad: true }),
+    );
+  };
   const views: { value: CardsView; label: ReactNode }[] = [
     { value: "cards", label: <CountLabel number={totals.cards} what="card" /> },
     { value: "printings", label: <CountLabel number={totals.printings} what="printing" /> },
@@ -64,8 +163,8 @@ export function Component() {
       title="Collection"
       actions={
         <div className="cards-top">
-          <Figures totals={totals} />
-          <Segmented label="Show" value={view} onChange={setView} options={views} />
+          <Figures totals={totals} onOpen={() => setWindow("breakdown")} />
+          <Segmented label="Show" value={view} onChange={changeView} options={views} />
         </div>
       }
     >
@@ -80,7 +179,8 @@ export function Component() {
           >
             {OWNED[filter.owned]}
           </MenuChip>
-          <FilterChips library={library} filter={filter} onOpen={setChoosing} onChange={setFilter} />
+          <FilterChips library={library} filter={filter} onOpen={(name) => (name === "all" ? setWindow("filters") : setChoosing(name))} onChange={setFilter} />
+          <Chip on={false} icon="filter" onChange={() => setWindow("filters")}>More filters</Chip>
         </Chips>
         <MenuButton
           label={`Sort: ${SORT_LABELS[sort.key]}`}
@@ -95,59 +195,117 @@ export function Component() {
           <Icon name="sort" />
           <span className="cards-sort">{SORT_LABELS[sort.key]}</span>
         </MenuButton>
-        <MenuButton label="More" entries={[undo]} />
+        <MenuButton
+          label="What is shown"
+          icon="eye"
+          entries={[
+            { label: "Pictures", icon: "tiles", checked: !asList, onSelect: () => setLook("tiles") },
+            { label: "List", icon: "list", checked: asList, onSelect: () => setLook("list") },
+            "line",
+            { label: "My scans", hint: view === "cards" ? "With printings only" : "Instead of catalog pictures", icon: "camera", checked: choices?.scans ?? false, onSelect: () => remember({ cards: { scans: !choices?.scans } }) },
+            { label: "Mark Near Mint too", icon: "check", checked: nearMint, onSelect: () => remember({ cards: { near_mint: !nearMint } }) },
+          ]}
+        />
+        <MenuButton
+          label="More"
+          entries={[
+            undo,
+            { label: picked ? "Stop selecting" : "Select several", icon: "check", disabled: file === null, onSelect: () => setPicked(picked ? undefined : new Set()) },
+            "line",
+            { label: "Export as CSV", hint: "What is shown", icon: "download", onSelect: () => save("csv") },
+            { label: "Export as JSON", hint: "What is shown", icon: "download", onSelect: () => save("json") },
+          ]}
+        />
       </div>
       {totals.rows > 0
-        ? <CardsWall library={library} result={result} view={view} />
+        ? asList ? <CardsList library={library} result={result} parts={parts} /> : <CardsWall library={library} result={result} parts={parts} />
         : <NothingThere question={question} hasCollection={open.file !== null} hasCopies={library.stacks.printing.length > 0} onFilter={setFilter} onSearch={search} />}
-      <FilterDialog name={choosing} library={library} filter={filter} onChange={setFilter} onClose={() => setChoosing(undefined)} />
+      <NotSavedNote change={remove} />
+      {picked && (
+        <>
+          {picked.size === 0 && <p className="cards-picking" role="status">Tap the cards you want to move or remove. <Button small onClick={pickAll}>Select all</Button> <Button small look="quiet" onClick={() => setPicked(undefined)}>Done</Button></p>}
+          <SelectionBar count={chosen.length === 0 ? 0 : copiesIn(library, chosen)} onClear={() => setPicked(new Set())}>
+            <Button small look="quiet" onClick={pickAll}>Select all</Button>
+            <Button small look="main" onClick={() => setWindow("move")}>Move</Button>
+            <Button
+              small
+              busy={remove.busy}
+              onClick={() => (chosen.length > MOST_AT_ONCE
+                ? say(`At most ${MOST_AT_ONCE.toLocaleString("en-US")} kinds of copies can be removed in one step. Filter the list first.`, { bad: true })
+                : remove.run({ library, stacks: chosen }))}
+            >
+              Remove
+            </Button>
+          </SelectionBar>
+        </>
+      )}
+      {failed && (choosing || window_) && <Note kind="bad" action={<Button small onClick={() => window.location.reload()}>Reload the page</Button>}>This window could not be loaded.</Note>}
+      {more && (
+        <>
+          <more.FilterDialog name={choosing} library={library} filter={filter} onChange={setFilter} onClose={() => setChoosing(undefined)} />
+          <more.FilterPanel open={window_ === "filters"} library={library} filter={filter} rows={counted(view === "cards" ? totals.cards : totals.printings, view === "cards" ? "card" : "printing")} onChange={setFilter} onClose={() => setWindow(undefined)} />
+          <more.Breakdown open={window_ === "breakdown"} library={library} stacks={inStacks} filter={filter} onFilter={setFilter} onClose={() => setWindow(undefined)} />
+          {file && (
+            <more.MoveDialog
+              open={window_ === "move"}
+              library={library}
+              file={file}
+              stacks={chosen}
+              onClose={() => setWindow(undefined)}
+              onDone={() => {
+                setWindow(undefined);
+                setPicked(new Set());
+              }}
+            />
+          )}
+        </>
+      )}
     </Page>
   );
 }
 
-function FilterChips({ library, filter, onOpen, onChange }: { library: Library; filter: Filter; onOpen: (name: ListFilter) => void; onChange: (filter: Filter) => void }) {
+function FilterChips({ library, filter, onOpen, onChange }: { library: Library; filter: Filter; onOpen: (name: ListFilter | "all") => void; onChange: (filter: Filter) => void }) {
   const active = activeFilters(filter);
-  const options = useMemo(() => filterOptions(library), [library]);
-  const value = (name: ListFilter): string | undefined => {
-    const [first, ...more] = filter[name];
-    if (first === undefined) return undefined;
-    const label = options[name].find((option) => option.value === first)?.label ?? first;
-    return more.length > 0 ? `${label} +${more.length}` : label;
-  };
-  const isList = (name: string): name is ListFilter => name in options;
+  const isList = (name: ResettableFilter): name is ListFilter => Array.isArray(filter[name]);
   return (
     <>
-      {[...CHIPS, ...active.filter((name) => isList(name) && !CHIPS.includes(name))].filter(isList).map((name) => (
-        <FilterChip key={name} label={FILTER_LABELS[name]} value={value(name)} onOpen={() => onOpen(name)} onClear={() => onChange(clearFilter(filter, name))} />
+      {[...CHIPS, ...active.filter((name) => !(CHIPS as string[]).includes(name))].map((name) => (
+        <FilterChip
+          key={name}
+          label={FILTER_LABELS[name]}
+          value={active.includes(name) ? filterWords(library, filter, name) : undefined}
+          onOpen={() => onOpen(isList(name) ? name : "all")}
+          onClear={() => onChange(clearFilter(filter, name))}
+        />
       ))}
       {active.length > 1 && <Button look="quiet" small onClick={() => onChange(resetFilters(filter))}>Clear filters</Button>}
     </>
   );
 }
 
-function CardsWall({ library, result, view }: { library: Library; result: Result; view: CardsView }) {
-  const { cards, printings, rarities } = library;
+function CardsWall({ library, result, parts }: { library: Library; result: Result; parts: (row: number) => RowParts }) {
+  const { printings, rarities } = library;
   return (
     <VirtualWall
-      id={`collection-${view}`}
-      label={view === "cards" ? "Cards" : "Printings"}
+      id={`collection-${result.view}`}
+      label={result.view === "cards" ? "Cards" : "Printings"}
       count={result.totals.rows}
       render={(row) => {
-        const card = result.card[row]!;
         const printing = result.printing[row]!;
-        const images = cards.images[card]!;
-        const image = view === "printings" ? (printings.image[printing] ?? images[0]) : images[0];
+        const { key, name, to, picture, stacks, select, nearMint } = parts(row);
         return (
           <CardTile
-            key={view === "cards" ? `card ${card}` : printing}
-            name={cards.name[card]!}
-            to={cardAddress(cards.id[card]!, printing < 0 ? undefined : printingName(library, printing), view === "cards" ? "card" : "printing")}
-            picture={image === undefined ? undefined : cardPicture(image)}
+            key={key}
+            name={name}
+            to={to}
+            picture={picture.address}
+            scans={picture.scans}
+            select={select}
             count={result.copies[row]!}
             price={rowPrice(library, result, row)}
-            copies={summarise(library, view === "cards" ? stacksOfCard(library, card) : stacksOfPrinting(library, printing))}
+            copies={summarise(library, stacks, nearMint)}
             first={row < 14}
-            {...(view === "printings" && { code: printings.code[printing]!, rarity: rarities[printings.rarity[printing]!]! })}
+            {...(result.view !== "cards" && { code: printings.code[printing]!, rarity: rarities[printings.rarity[printing]!]! })}
           />
         );
       }}

@@ -29123,6 +29123,11 @@
             "type": "integer",
             "title": "Poor",
             "description": "How many of them are hard to read"
+          },
+          "scan_id": {
+            "type": "string",
+            "title": "Scan Id",
+            "description": "The one to show: the newest that is easy to read, else the newest"
           }
         },
         "type": "object",
@@ -29131,7 +29136,8 @@
           "rarity",
           "card_id",
           "scans",
-          "poor"
+          "poor",
+          "scan_id"
         ],
         "title": "ScanCount"
       },
