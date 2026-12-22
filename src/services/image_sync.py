@@ -49,6 +49,7 @@ from urllib.parse import urlsplit
 
 from src.core import rarities
 from src.core.file_locks import lock_for
+from src.services.sources import reason as plain_reason
 
 logger = logging.getLogger(__name__)
 
@@ -1364,7 +1365,7 @@ class SyncJob:
                            "dry_run": options.dry_run, "finished_at": report.get("finished_at")}
             return report
         except Exception as exc:
-            self.status = {"state": "failed", "error": str(exc)[:300]}
+            self.status = {"state": "failed", "error": plain_reason(exc)[:300]}
             raise
         finally:
             self.running = self._cancel_asked = False
