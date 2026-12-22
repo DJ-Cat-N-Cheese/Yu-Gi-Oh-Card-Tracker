@@ -299,7 +299,7 @@ test("the only copy is sold on another device: the open sale asks before it is s
   const { file, buyer, window, sellElsewhere } = await onlyCopy(page, CARDS.elsewhere);
   await sellElsewhere();
   expect(await copiesIn(page, file)).toBe(0);
-  const question = window.getByRole("alert").filter({ hasText: "This copy was sold or changed on another device." });
+  const question = window.getByRole("alert").filter({ hasText: "This copy was sold or changed meanwhile." });
   await expect(question).toBeVisible();
   await expect(window).toContainText("None of it is in Sale");
   await button(window, "Save sale").click();
@@ -322,7 +322,7 @@ test("a line of a sale that was closed asks too when it is opened again", async 
   await sellElsewhere(null); // only the card is gone
   await button(window, "Remove").click(); // the second one, still empty
   await button(window, `Change ${CARDS.again.name}`).click();
-  await expect(window.getByRole("alert").filter({ hasText: "This copy was sold or changed on another device." })).toBeVisible();
+  await expect(window.getByRole("alert").filter({ hasText: "This copy was sold or changed meanwhile." })).toBeVisible();
   await button(window, "Save sale").click();
   await expect(window).toBeVisible();
   expect((await entriesOf(page, buyer)).total).toBe(1);
@@ -417,7 +417,7 @@ test("an order is corrected, and never over a change from another device", async
   await send(page, "PUT", `/money/entries/${id}`, { type: "buy", date: "2026-11-02", counterparty: shop, platform: elsewhere.platform, lines: elsewhere.line_list.map((one) => ({ id: one.id, item: one.item, quantity: one.quantity, amount: one.amount })), extras: elsewhere.extras });
   await expect(page.locator(".money-rows")).toContainText("2 Nov 2026"); // the page behind the form has the newer state already
   await button(window, "Save").click();
-  const both = window.getByRole("alert").filter({ hasText: "changed on another device" });
+  const both = window.getByRole("alert").filter({ hasText: "changed meanwhile" });
   await expect(both.getByRole("button", { name: "Save mine" })).toBeInViewport();
   await expect(both.getByRole("listitem").filter({ hasText: "Items:" })).toContainText("€20.00");
   await expect(both.getByRole("listitem").filter({ hasText: "Date:" })).toContainText(/now 2 Nov 2026.*yours 1 Nov 2026/);
@@ -474,7 +474,7 @@ test("the choice after a change from another device is free of the bar and has t
   const seen = await entryOf(page, id);
   const elsewhere = (note: string) => send(page, "PUT", `/money/entries/${id}`, { type: "buy", date: "2026-11-02", counterparty: `${shop} again`, platform: "eBay", note, lines: seen.line_list.map((one) => ({ id: one.id, item: one.item, quantity: one.quantity, amount: "5.00" })), extras: [] });
   await elsewhere("Theirs");
-  const both = window.getByRole("alert").filter({ hasText: "changed on another device" });
+  const both = window.getByRole("alert").filter({ hasText: "changed meanwhile" });
   for (const again of [false, true]) {
     if (again) await window.evaluate((one) => { (one.closest(".dialog") ?? one).scrollTop = 0; });
     await button(window, "Save").click();

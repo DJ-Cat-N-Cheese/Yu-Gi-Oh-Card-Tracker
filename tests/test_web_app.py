@@ -284,6 +284,21 @@ def test_the_card_back(server, pictures, monkeypatch):
     assert client.get("/media/card-back").content == JPEG
 
 
+def test_the_picture_somebody_chose_for_a_set_is_shown_wherever_its_code_is(server, pictures, monkeypatch):
+    name = "a" * 24 + ".jpg"
+
+    async def info(code):
+        return {"code": code, "picture": name}
+
+    monkeypatch.setattr(media.ygo_service, "get_set_info", info)
+    monkeypatch.setattr(media.image_manager, "sets_dir", str(pictures / "sets"))
+    client = server.browser()
+    assert client.get(f"/media/own-sets/{name}").status_code == 404
+    (pictures / "sets" / "own").mkdir(parents=True)
+    (pictures / "sets" / "own" / name).write_bytes(JPEG)
+    assert client.get(f"/media/own-sets/{name}").content == client.get("/media/sets/LOB").content == JPEG
+
+
 @pytest.mark.asyncio
 async def test_a_picture_is_fetched_once_and_failures_are_remembered():
     import asyncio
@@ -303,7 +318,7 @@ async def test_a_picture_is_fetched_once_and_failures_are_remembered():
 
 
 @pytest.mark.parametrize("address", [
-    "/media/cards/0", "/media/cards/abc", "/media/cards/..%2f7", "/media/cards/7?size=../x", "/media/sets/..",
+    "/media/cards/0", "/media/cards/abc", "/media/cards/..%2f7", "/media/cards/7?size=../x", "/media/sets/..", "/media/own-sets/..%2fsecret.txt",
     "/media/sets/a%2fb", "/media/flags/deu", "/media/flags/..", "/media/storage/..%2f..%2fsecret.txt",
     "/media/storage/.hidden.jpg", "/media/storage/Main.json", "/media/storage/link.jpg",
 ])

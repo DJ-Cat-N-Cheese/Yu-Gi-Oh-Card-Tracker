@@ -52,8 +52,8 @@ test("closed packs have a value only if somebody knows one", () => {
 
 test("what another device changed is said in one line", () => {
   const seen = { name: "Box", type: "booster_box", packs_per_box: 24, set_codes: ["DS22"] } as Parameters<typeof changedText>[1];
-  expect(changedText(seen, { ...seen, name: "New", packs_per_box: 36, set_codes: ["DS10"], note: "a" })).toBe("Changed on another device (Name: New, Set, Packs: 36, Note). Close this and look again.");
-  expect(changedText(undefined, seen)).toBe("Changed on another device. Close this and look again.");
+  expect(changedText(seen, { ...seen, name: "New", packs_per_box: 36, set_codes: ["DS10"], note: "a" })).toBe("Changed meanwhile (Name: New, Set, Packs: 36, Note). Close this and look again.");
+  expect(changedText(undefined, seen)).toBe("Changed meanwhile. Close this and look again.");
 });
 
 test("packs that nobody scanned leave no verdict", () => {

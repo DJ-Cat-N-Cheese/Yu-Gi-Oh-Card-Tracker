@@ -71,7 +71,7 @@ export function DeleteCollection({ file, was, onClose }: Props) {
         <p>{data ? <>This takes <b>{what}</b> out of what you own.</> : error ? "How many copies it holds could not be loaded." : "Counting the copies …"}</p>
         <p>Your scans and purchases stay. Undo brings everything back, and later “Deleted collections” in the menu of the collections.</p>
         {!change.busy && !change.problem && <NowCalled file={file} was={was} />}
-        {change.problem?.conflict ? <div role="alert"><Note kind="warn">It was changed just now on another device. Look at the number again.</Note></div> : <NotSavedNote change={change} />}
+        {change.problem?.conflict ? <div role="alert"><Note kind="warn">The collection has just changed. Look at the number again.</Note></div> : <NotSavedNote change={change} />}
       </div>
     </Dialog>
   );

@@ -642,6 +642,8 @@ Every change is kept in the catalog overlay so it survives database refreshes (s
 | `POST /api/v1/db/cards/{id}/variants` | Add a variant (`set_code`, `set_rarity`, optional `set_name`, `image_id`) |
 | `PATCH /api/v1/db/cards/{id}/variants/{variant_id}` | Edit a variant (`set_code`, `set_rarity`, `image_id`, `cardmarket_url`); `409` if it would duplicate another printing |
 | `DELETE /api/v1/db/cards/{id}/variants/{variant_id}` | Delete a variant |
+| `PATCH /api/v1/db/sets/{prefix}` | Correct the name or the day of one set (`{"set_name": "Name now", "name": "...", "date": "2002-03-08"}`). `set_name` tells sets with the same prefix apart |
+| `POST /api/v1/db/sets/{prefix}/picture` | Another picture for one set: form with `set_name` and `file` or `link` |
 | `POST /api/v1/db/sets/{prefix}/rename` | Rename a set prefix (`{"new_prefix": "LOB2"}`); `409` if it would duplicate printings |
 | `POST /api/v1/db/sets/{prefix}/rarities` | Add a rarity to every card of a set (`{"rarity": "Starlight Rare"}`) |
 | `DELETE /api/v1/db/sets/{prefix}` | Delete every variant of a set |

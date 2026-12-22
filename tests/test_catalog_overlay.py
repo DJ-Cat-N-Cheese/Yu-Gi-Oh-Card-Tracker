@@ -351,6 +351,8 @@ ADMIN_CALLS = [
     ("POST", "/api/v1/db/sets/LOB/rename", {"new_prefix": "X"}),
     ("POST", "/api/v1/db/sets/LOB/rarities", {"rarity": "Common"}),
     ("DELETE", "/api/v1/db/sets/LOB", None),
+    ("PATCH", "/api/v1/db/sets/LOB", {"set_name": "x", "name": "y"}),
+    ("POST", "/api/v1/db/sets/LOB/picture", None),
     ("PUT", "/api/v1/banlists/TCG", {"cards": {}}),
     ("POST", "/api/v1/banlists/refresh", None),
     ("POST", "/api/v1/db/overlay/migration", None),

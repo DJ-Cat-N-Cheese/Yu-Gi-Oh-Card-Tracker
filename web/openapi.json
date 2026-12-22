@@ -3449,6 +3449,254 @@
         }
       }
     },
+    "/api/v1/db/sets/{prefix}": {
+      "patch": {
+        "tags": [
+          "catalog"
+        ],
+        "summary": "Correct Set",
+        "description": "Correct the name or the day of one set. It stays so after every update.",
+        "operationId": "correct_set_api_v1_db_sets__prefix__patch",
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "prefix",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Prefix"
+            }
+          },
+          {
+            "name": "language",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "pattern": "^[a-z]{2}$",
+              "description": "Card database language",
+              "default": "en",
+              "title": "Language"
+            },
+            "description": "Card database language"
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/SetData"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SetCorrected"
+                }
+              }
+            }
+          },
+          "4XX": {
+            "description": "The request was refused",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "5XX": {
+            "description": "The server failed",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          }
+        }
+      },
+      "delete": {
+        "tags": [
+          "catalog"
+        ],
+        "summary": "Delete Set",
+        "operationId": "delete_set_api_v1_db_sets__prefix__delete",
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "prefix",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Prefix"
+            }
+          },
+          {
+            "name": "language",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "pattern": "^[a-z]{2}$",
+              "description": "Card database language",
+              "default": "en",
+              "title": "Language"
+            },
+            "description": "Card database language"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CountResponse"
+                }
+              }
+            }
+          },
+          "4XX": {
+            "description": "The request was refused",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "5XX": {
+            "description": "The server failed",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/db/sets/{prefix}/picture": {
+      "post": {
+        "tags": [
+          "catalog"
+        ],
+        "summary": "Change Set Picture",
+        "description": "Another picture for one set, from a file or a link (JPEG, PNG, WebP or GIF, at most 15 MB).",
+        "operationId": "change_set_picture_api_v1_db_sets__prefix__picture_post",
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "prefix",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Prefix"
+            }
+          },
+          {
+            "name": "language",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "pattern": "^[a-z]{2}$",
+              "description": "Card database language",
+              "default": "en",
+              "title": "Language"
+            },
+            "description": "Card database language"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SetCorrected"
+                }
+              }
+            }
+          },
+          "4XX": {
+            "description": "The request was refused",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "5XX": {
+            "description": "The server failed",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          }
+        },
+        "requestBody": {
+          "required": true,
+          "content": {
+            "multipart/form-data": {
+              "schema": {
+                "type": "object",
+                "required": [
+                  "set_name"
+                ],
+                "properties": {
+                  "set_name": {
+                    "type": "string",
+                    "description": "What the set is called; several can share a code"
+                  },
+                  "file": {
+                    "type": "string",
+                    "format": "binary",
+                    "description": "The picture; or `link`"
+                  },
+                  "link": {
+                    "type": "string",
+                    "description": "Address of the picture on the internet"
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/v1/db/sets/{prefix}/rarities": {
       "post": {
         "tags": [
@@ -3495,76 +3743,6 @@
             }
           }
         },
-        "responses": {
-          "200": {
-            "description": "Successful Response",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/CountResponse"
-                }
-              }
-            }
-          },
-          "4XX": {
-            "description": "The request was refused",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorResponse"
-                }
-              }
-            }
-          },
-          "5XX": {
-            "description": "The server failed",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorResponse"
-                }
-              }
-            }
-          }
-        }
-      }
-    },
-    "/api/v1/db/sets/{prefix}": {
-      "delete": {
-        "tags": [
-          "catalog"
-        ],
-        "summary": "Delete Set",
-        "operationId": "delete_set_api_v1_db_sets__prefix__delete",
-        "security": [
-          {
-            "HTTPBearer": []
-          }
-        ],
-        "parameters": [
-          {
-            "name": "prefix",
-            "in": "path",
-            "required": true,
-            "schema": {
-              "type": "string",
-              "title": "Prefix"
-            }
-          },
-          {
-            "name": "language",
-            "in": "query",
-            "required": false,
-            "schema": {
-              "type": "string",
-              "pattern": "^[a-z]{2}$",
-              "description": "Card database language",
-              "default": "en",
-              "title": "Language"
-            },
-            "description": "Card database language"
-          }
-        ],
         "responses": {
           "200": {
             "description": "Successful Response",
@@ -6472,7 +6650,7 @@
           "content": {
             "application/json": {
               "schema": {
-                "$ref": "#/components/schemas/ImportUrlRequest"
+                "$ref": "#/components/schemas/ImportSetRequest"
               }
             }
           },
@@ -36476,6 +36654,30 @@
             ],
             "title": "Code Released",
             "description": "Day of release of the main set with this code; for sorting"
+          },
+          "picture": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Picture",
+            "description": "File name of the picture somebody chose for exactly this set, for `/media/own-sets`"
+          },
+          "source_name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Source Name",
+            "description": "What the sources call it, if somebody gave it another name"
           }
         },
         "type": "object",
@@ -46170,6 +46372,31 @@
               }
             ]
           },
+          "card_questions": {
+            "anyOf": [
+              {
+                "additionalProperties": {
+                  "type": "integer"
+                },
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Card Questions",
+            "description": "Open questions about the card database, by the kind of an update or the topic of a correction"
+          },
+          "to_claim": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/ToClaim"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
           "money": {
             "anyOf": [
               {
@@ -46189,6 +46416,8 @@
                 "imports",
                 "failed_updates",
                 "own_changes",
+                "card_questions",
+                "to_claim",
                 "money"
               ]
             },
@@ -46203,6 +46432,8 @@
           "imports",
           "failed_updates",
           "own_changes",
+          "card_questions",
+          "to_claim",
           "money",
           "failed"
         ],
@@ -46731,6 +46962,34 @@
           "message"
         ],
         "title": "ImportResponse"
+      },
+      "ImportSetRequest": {
+        "properties": {
+          "url": {
+            "type": "string",
+            "minLength": 1,
+            "title": "Url"
+          },
+          "set_name": {
+            "anyOf": [
+              {
+                "type": "string",
+                "maxLength": 200,
+                "minLength": 1
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Set Name",
+            "description": "The set here that gets the printings, if it has another name than the page"
+          }
+        },
+        "type": "object",
+        "required": [
+          "url"
+        ],
+        "title": "ImportSetRequest"
       },
       "ImportUrlRequest": {
         "properties": {
@@ -53756,7 +54015,29 @@
               }
             ],
             "title": "Renamed To",
-            "description": "Null: deleted"
+            "description": "The new code. Null, and nothing corrected: deleted"
+          },
+          "name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Name",
+            "description": "Of a corrected set: what it was called"
+          },
+          "corrected": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/SetCorrection"
+              },
+              {
+                "type": "null"
+              }
+            ]
           },
           "at": {
             "anyOf": [
@@ -66320,6 +66601,108 @@
         ],
         "title": "SessionsEnded"
       },
+      "SetCorrected": {
+        "properties": {
+          "undo_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Undo Id"
+          }
+        },
+        "type": "object",
+        "required": [
+          "undo_id"
+        ],
+        "title": "SetCorrected"
+      },
+      "SetCorrection": {
+        "properties": {
+          "name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Name"
+          },
+          "date": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Date"
+          },
+          "picture": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Picture"
+          }
+        },
+        "type": "object",
+        "title": "SetCorrection",
+        "description": "Only what was corrected is there."
+      },
+      "SetData": {
+        "properties": {
+          "set_name": {
+            "type": "string",
+            "maxLength": 200,
+            "minLength": 1,
+            "title": "Set Name",
+            "description": "What the set is called now; several can share a code"
+          },
+          "name": {
+            "anyOf": [
+              {
+                "type": "string",
+                "maxLength": 200
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Name"
+          },
+          "date": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Date",
+            "description": "Day of release; null: not known"
+          }
+        },
+        "type": "object",
+        "required": [
+          "set_name"
+        ],
+        "title": "SetData",
+        "description": "What is not sent stays as it is."
+      },
       "SetDetailResponse": {
         "properties": {
           "set": {
@@ -68975,6 +69358,44 @@
           "lost_for_good"
         ],
         "title": "ThinningPreview"
+      },
+      "ToClaim": {
+        "properties": {
+          "copies": {
+            "type": "integer",
+            "title": "Copies"
+          },
+          "shops": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Shops",
+            "description": "Each once, the newest purchase first"
+          },
+          "amounts": {
+            "additionalProperties": {
+              "type": "number"
+            },
+            "type": "object",
+            "title": "Amounts",
+            "description": "What these copies cost, by currency, without postage"
+          },
+          "without_price": {
+            "type": "integer",
+            "title": "Without Price",
+            "description": "Copies whose price is not known, so they are in no amount"
+          }
+        },
+        "type": "object",
+        "required": [
+          "copies",
+          "shops",
+          "amounts",
+          "without_price"
+        ],
+        "title": "ToClaim",
+        "description": "Copies that never came and for which nobody recorded money back. Those still on their way do not count."
       },
       "TotalsOut": {
         "properties": {

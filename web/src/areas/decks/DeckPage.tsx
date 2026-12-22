@@ -439,7 +439,7 @@ function About({ deck, summary, rules, counting, onList, onNote, onCount }: { de
         <b>{main ? archetypes.slice(0, 2).map(({ name, copies: number }) => `${name} ${number}`).join(", ") : summary.counts.main > 0 ? "No main archetype" : "Empty"}</b>
         <Kinds counts={summary.counts} />
         <p>{notes ? <><b>Your note:</b> {notes} </> : null}<button type="button" className="decks-text-button" onClick={onNote}>{notes ? "Edit" : "Add a note"}</button></p>
-        {automatic && <p>{automatic} <span className="decks-deck-auto" data-tip="Counted from the cards">automatic</span></p>}
+        {automatic && <p className="decks-automatic">{automatic} <span className="decks-deck-auto" data-tip="Counted from the cards">automatic</span></p>}
       </div>
       <dl className="decks-facts">
         <dt>Rules</dt><dd>{rules.list} <button type="button" className="decks-text-button" onClick={onList}>Change<span className="sr"> the ban list</span></button></dd>

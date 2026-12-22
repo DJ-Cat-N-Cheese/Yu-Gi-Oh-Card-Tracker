@@ -8,9 +8,18 @@ import pytest
 from src.api import routes_home
 from src.core.changelog_manager import ChangelogManager
 from src.services.catalog_overlay import OverlayStore
+from src.services.money_entries import Claim
 from src.services.sealed.openings import OpeningService
 from tests.ledger_helpers import world  # noqa: F401
 from tests.web_helpers import WEB, server  # noqa: F401
+
+
+def asks(questions=(), groups=()):
+    return Fake(questions=lambda: [{"kind": kind} for kind in questions],
+                repair=Fake(status=lambda: {"groups": [{"topic": topic, "entries": [{}] * count} for topic, count in groups]}))
+
+
+NO_QUESTIONS = asks()
 
 
 @pytest.fixture
@@ -19,7 +28,8 @@ def home(server, tmp_path, monkeypatch):  # noqa: F811
     monkeypatch.setattr(routes_home, "scanning", Fake(scan_session=Fake(counts=lambda: {"needs_review": 0})))
     monkeypatch.setattr(routes_home, "openings", Fake(opening_service=Fake(views=lambda running: [])))
     monkeypatch.setattr(routes_home, "drafts", Fake(import_draft_service=Fake(list=list)))
-    monkeypatch.setattr(routes_home, "updates", Fake(update_scheduler=Fake(status=lambda: {"sources": []})))
+    monkeypatch.setattr(routes_home, "updates", Fake(update_scheduler=Fake(status=lambda: {"sources": []}), catalog_updates=NO_QUESTIONS))
+    monkeypatch.setattr(routes_home, "MoneyEntries", lambda _: Fake(to_claim=lambda: Claim(0, [], {}, 0)))
     monkeypatch.setattr(routes_home, "purchases_service", Fake(spend_summary=lambda: {"orders": 0, "per_currency": {}, "per_month": {}}))
     monkeypatch.setattr(routes_home, "ygo_service", Fake(overlay=OverlayStore(lambda: str(tmp_path / "overlay.json"))))
     client = server.browser()
@@ -34,6 +44,7 @@ def home(server, tmp_path, monkeypatch):  # noqa: F811
 
 def test_nothing_waits(home):
     assert home.ask() == {"scans_to_check": 0, "openings": [], "imports": [], "failed_updates": [], "own_changes": {"missing": 0, "damaged": False}, "failed": [],
+                          "card_questions": {}, "to_claim": {"copies": 0, "shops": [], "amounts": {}, "without_price": 0},
                           "money": {"orders": 0, "total": {}, "this_month": {}}}
 
 
@@ -48,7 +59,8 @@ def test_what_waits_and_what_was_spent(home, world):  # noqa: F811
     home.patch("drafts", Fake(import_draft_service=Fake(list=lambda: [draft, saved])))
     home.patch("updates", Fake(update_scheduler=Fake(status=lambda: {"sources": [
         {"title": "Prices", "on": True, "last_error": "HTTP 503"}, {"title": "Off", "on": False, "last_error": "old"},
-        {"title": "Cards", "on": True, "last_error": None}]})))
+        {"title": "Cards", "on": True, "last_error": None}]}), catalog_updates=asks(["artwork", "artwork", "printing"], [("rarity", 3)])))
+    home.patch("MoneyEntries", lambda _: Fake(to_claim=lambda: Claim(2, ["Slow Shop"], {"EUR": 270}, 1)))
     month = date.today().isoformat()[:7]
     home.patch("purchases_service", Fake(spend_summary=lambda: {
         "orders": 3, "per_currency": {"EUR": {"total": 20.5}, "USD": {"total": 4}}, "per_month": {month: {"EUR": 10.0}, "2020-01": {"USD": 4}}}))
@@ -58,6 +70,8 @@ def test_what_waits_and_what_was_spent(home, world):  # noqa: F811
     assert (opening["pack"], opening["packs_closed"]) == (1, 24) and opening["name"]
     assert answer["imports"] == [{"id": "a" * 32, "filename": "order.pdf", "kind": "cardmarket_pdf", "rows": 2}]
     assert answer["failed_updates"] == ["Prices"]
+    assert answer["card_questions"] == {"artwork": 2, "printing": 1, "rarity": 3}
+    assert answer["to_claim"] == {"copies": 2, "shops": ["Slow Shop"], "amounts": {"EUR": 2.7}, "without_price": 1}
     assert answer["money"] == {"orders": 3, "total": {"EUR": 20.5, "USD": 4.0}, "this_month": {"EUR": 10.0}}
 
 

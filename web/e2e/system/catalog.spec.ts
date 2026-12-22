@@ -57,6 +57,34 @@ test("a printing is found, changed and changed back", async ({ page }) => {
   expect((await stored(page, id)).card_sets.map((one: { set_code: string; set_rarity: string }) => [one.set_code, one.set_rarity]).toSorted()).toEqual([[`${code}-EN001`, "Common"], [`${code}-EN002`, "Common"]]);
 });
 
+test("a refused change of a card leads to Updates", async ({ page }) => {
+  const { id, code } = await ownCard(page, 1);
+  await page.route("**/api/v1/db/cards/*/variants/*", (route) => route.fulfill({ status: 409, json: { detail: "The file with your own catalog changes is damaged. Go to Updates to repair it.", code: "own_changes_damaged" } }));
+  await open(page, { view: "printings", card: `${id}`, printing: printing(`${code}-EN001`) });
+  await editor(page).getByLabel("Rarity").selectOption("Ultra Rare");
+  await editor(page).getByRole("button", { name: "Save", exact: true }).click();
+  const note = editor(page).getByRole("alert").filter({ hasText: "Go to Updates" });
+  await expect(note.getByRole("button", { name: "Try again" })).toHaveCount(0);
+  await expect(note.getByRole("link", { name: "Updates" })).toHaveAttribute("href", "/updates");
+  await expectAccessible(page);
+});
+
+test("cards by most printings, sets by the last change", async ({ page }) => {
+  const { name, code } = await ownCard(page, 9);
+  const sort = async (entry: string) => {
+    await page.getByRole("main").getByRole("button", { name: /^Sort:/ }).click();
+    await page.getByRole("menuitemcheckbox", { name: entry }).click();
+  };
+  await open(page, { view: "cards" });
+  await sort("Most printings");
+  await expect(page).toHaveURL(/sort=-printings/);
+  await expect(rows(page, "Cards").filter({ hasText: name })).toBeVisible();
+  await change(page, "PATCH", `/db/sets/${code}`, { set_name: name.replace("Lantern Keeper", "Test Set"), name: `Changed ${code}` });
+  await open(page, { view: "sets" });
+  await sort("Last changed");
+  await expect(rows(page, "Sets").filter({ hasText: `Changed ${code}` })).toBeVisible();
+});
+
 test("a printing is added, deleted, and comes back", async ({ page }) => {
   const { id, code } = await ownCard(page);
   await open(page, { card: `${id}`, printing: printing(`${code}-EN001`) });

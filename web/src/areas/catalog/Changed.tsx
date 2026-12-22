@@ -32,6 +32,10 @@ interface Props {
   selected: number | undefined;
 }
 
+/** `LOB, was Legend, date, picture`. */
+const correctedWords = (code: string | null, was: string | null | undefined, { name, date, picture }: { name?: string | null; date?: string | null; picture?: string | null }): string =>
+  [code, name && `was ${was}`, date && "date", picture && "picture"].filter(Boolean).join(", ");
+
 /** Everything that is different from the sources because somebody changed it by hand. */
 export function Changed({ own, error, library, to, selected }: Props) {
   if (!own) return error ? <Note kind="bad">{messageOf(error)}</Note> : <LoadingRows label="Loading your changes" />;
@@ -40,7 +44,7 @@ export function Changed({ own, error, library, to, selected }: Props) {
       <OldVersion />
       {own.sets.length > 0 && (
         <List label="Changed sets">
-          {own.sets.map(({ set, renamed_to }, at) => <Row key={`${set}${at}`} title={set ?? "Set"} before={<Thumb icon="sets" />} detail={renamed_to ? `Now ${renamed_to}` : "Deleted"} />)}
+          {own.sets.map(({ set, renamed_to, name, corrected }, at) => <Row key={`${set}${at}`} title={corrected ? (corrected.name ?? name ?? set ?? "Set") : (set ?? "Set")} before={<Thumb icon="sets" />} detail={corrected ? correctedWords(set, name, corrected) : renamed_to ? `Now ${renamed_to}` : "Deleted"} />)}
         </List>
       )}
       {own.cards.length > 0 && (

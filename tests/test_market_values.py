@@ -78,7 +78,7 @@ def world(tmp_path, monkeypatch):
 
     service = SimpleNamespace(load_card_database=load, get_card=lambda number, language="en": next((c for c in cards if c.id == number), None),
                               database_languages=lambda: ["en"], _get_db_file=lambda language: str(db),
-                              overlay=SimpleNamespace(path=str(tmp_path / "overlay.json")))
+                              overlay=SimpleNamespace(path=str(tmp_path / "overlay.json")), source_set_names=dict)
     job = ValueJob(book, totals, lambda: service)
     monkeypatch.setattr(updates, "price_book", book)
     monkeypatch.setattr(updates, "collection_totals", totals)

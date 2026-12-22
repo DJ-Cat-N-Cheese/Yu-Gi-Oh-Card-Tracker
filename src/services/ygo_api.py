@@ -19,7 +19,7 @@ try:
 except ImportError:
     aiofiles = None
     HAS_AIOFILES = False
-from typing import List, Optional, Callable, Dict, Any, FrozenSet, Iterable, Iterator, Set, Tuple, Union
+from typing import List, Optional, Callable, Dict, Any, FrozenSet, Iterable, Iterator, Mapping, Set, Tuple, Union
 from src.core.models import ApiCard, ApiCardSet
 from src.services.image_manager import image_manager
 from src.services.yugipedia_service import yugipedia_service
@@ -2277,6 +2277,10 @@ class YugiohService:
         if self._set_registry:
             self._rebuild_set_views()
 
+    def source_set_names(self, language: str = "en") -> Dict[Tuple[str, str], str]:
+        """What the sources call the sets that somebody gave another name; see ``catalog_overlay.source_names``."""
+        return catalog_overlay.source_names(self.overlay.load_with_fallback()[0]["languages"].get(language, {}).get("set_rules") or [])
+
     def _rebuild_set_views(self) -> None:
         doc, _ = self.overlay.load_with_fallback()
         rules = {lang: d.get("set_rules") or [] for lang, d in doc["languages"].items()}
@@ -2504,6 +2508,41 @@ class YugiohService:
         if language not in self._set_card_counts:
             self._rebuild_card_metadata(language, cards)
         return self._set_card_counts[language]
+
+    @audited("Correct set")
+    @_catalog_mutation
+    async def edit_set(self, prefix: str, name: str, data: Mapping[str, Any], language: str = "en") -> int:
+        """Correct the name, the day of release or the picture of one set. Returns its printings, 0 if there is none.
+
+        ``data`` has only what changes. ``LookupError``: the list of sets does not have this one, so nothing but its
+        name, which stands in the printings, can be corrected. ``ValueError``: another set with this code has the name.
+        """
+        cards = await self.load_card_database(language)
+        await self.fetch_all_sets()
+        named = catalog_sets.name_key(name)
+        coded = [s for card in cards for s in card.card_sets or [] if (s.set_code or "").split("-")[0] == prefix]
+        names = {catalog_sets.name_key(s.set_name) for s in coded}
+        its = [s for s in coded if catalog_sets.name_key(s.set_name) == named]
+        if not its:
+            return 0
+        same = [entry for entry in self._all_sets if entry["code"] == prefix]
+        entry = next((e for e in same if named in map(catalog_sets.name_key, [e["name"], *e["names"]])), None)
+        if entry is None and len(same) == 1 and names == {named}:  # one set, which the list calls something else
+            entry = same[0]
+        if entry is not None and catalog_sets.name_key(entry["name"]) != named:
+            data = {"name": its[0].set_name, **data}  # list and printings have one name from now on, so that they are found together
+        if entry is None and set(data) - {"name"}:
+            raise LookupError(name)
+        if "name" in data and catalog_sets.name_key(data["name"]) != named:
+            if catalog_sets.name_key(data["name"]) in names:
+                raise ValueError(f"There is a set {prefix} with this name already.")
+        await self._record_overlay(language, lambda doc: catalog_overlay.record_set_edit(doc, prefix, name, entry and entry["id"], data),
+                                   summary=f"Corrected the set {name}")
+        for printing in its if "name" in data else ():
+            printing.set_name = data["name"]
+        await self.save_card_database(cards, language)
+        await self._run_off_loop(self._refresh_set_views)
+        return len(its)
 
     @audited("Rename set prefix")
     @_catalog_mutation

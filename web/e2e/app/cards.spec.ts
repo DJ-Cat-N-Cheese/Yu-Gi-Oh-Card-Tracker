@@ -283,7 +283,7 @@ test.describe("Card", () => {
       await route.continue();
     });
     await copies(page).getByRole("button", { name: "One more" }).click();
-    await expect(page.getByText("This changed on another device. Now 6 copies.")).toBeVisible();
+    await expect(page.getByText("Not saved. Now 6 copies. Try again.")).toBeVisible();
     await expect(copies(page).getByRole("textbox")).toHaveValue("6");
     await page.getByRole("button", { name: "OK", exact: true }).click();
     await copies(page).getByRole("button", { name: "One more" }).click();

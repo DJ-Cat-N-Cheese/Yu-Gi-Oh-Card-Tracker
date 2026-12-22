@@ -105,6 +105,10 @@ class ImportUrlRequest(BaseModel):
     url: str = Field(..., min_length=1)
 
 
+class ImportSetRequest(ImportUrlRequest):
+    set_name: Optional[str] = Field(None, min_length=1, max_length=200, description="The set here that gets the printings, if it has another name than the page")
+
+
 class PrintingChoice(BaseModel):
     set_code: str
     set_rarity: str

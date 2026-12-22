@@ -119,10 +119,10 @@ def test_printings_name_exact_sets_and_their_day(app):
     assert body["code"] == ["AAA-EN001", "AAA-EN001", "AAA-SE1", "BBB-DE002"]
     assert body["image"] == [None, 11, None, None]
     assert body["sets"] == [
-        {"code": "AAA", "name": "Alpha Set", "released": "2024-05-01", "code_released": "2024-05-01"},
+        {"code": "AAA", "name": "Alpha Set", "released": "2024-05-01", "code_released": "2024-05-01", "picture": None, "source_name": None},
         # Shares the code with another set, so its own day is not known.
-        {"code": "AAA", "name": "Alpha Set: Special Edition", "released": None, "code_released": "2024-05-01"},
-        {"code": "BBB", "name": "Beta", "released": None, "code_released": None}]
+        {"code": "AAA", "name": "Alpha Set: Special Edition", "released": None, "code_released": "2024-05-01", "picture": None, "source_name": None},
+        {"code": "BBB", "name": "Beta", "released": None, "code_released": None, "picture": None, "source_name": None}]
 
 
 def test_texts_come_in_the_order_of_the_cards_and_are_never_downloaded(app):

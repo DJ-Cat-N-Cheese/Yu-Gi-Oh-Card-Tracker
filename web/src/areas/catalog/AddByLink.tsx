@@ -10,10 +10,10 @@ import { Button } from "../../ui/Button";
 import { Dialog } from "../../ui/Dialog";
 import { TextField } from "../../ui/Field";
 import { counted } from "../../ui/Figures";
-import { Note } from "../../ui/Note";
 import { NotSavedNote } from "../../ui/NotSavedNote";
 import { List, Row } from "../../ui/Row";
 import { Segmented } from "../../ui/Segmented";
+import { SetFound } from "../../ui/SetWindows";
 import { valueText } from "./data";
 
 type CardPreview = components["schemas"]["CardPreview"];
@@ -108,39 +108,6 @@ function CardFound({ url, card, onClose }: { url: string; card: CardPreview; onC
       <div className="actions">
         <Button onClick={onClose}>{isNothing ? "Close" : "Cancel"}</Button>
         {!isNothing && <Button look="main" busy={add.busy} onClick={() => add.run(chosen.map(({ set_code, set_rarity }) => ({ set_code, set_rarity })))}>{isKnown ? `Add ${counted(chosen.length, "printing")}` : `Add card with ${counted(chosen.length, "printing")}`}</Button>}
-      </div>
-    </>
-  );
-}
-
-function SetFound({ url, set, onClose }: { url: string; set: SetPreview; onClose: () => void }) {
-  const client = useQueryClient();
-  const add = useChange({
-    send: (_: null, once) => take(api.POST("/api/v1/db/import/set", { body: { url }, headers: once })),
-    refreshes: ["app"],
-    onSaved: (saved) => {
-      sayDone(client, `${set.name} added`, { undo_id: saved?.undo_id ?? null });
-      onClose();
-    },
-  });
-  const fresh = set.cards.filter(({ is_known }) => !is_known);
-  const cards = new Set(fresh.filter(({ is_new_card }) => is_new_card).map(({ name }) => name)).size;
-  return (
-    <>
-      <div className="catalog-preview">
-        <h3>{set.name}</h3>
-        <p className="small">{[set.code, set.date, `${counted(fresh.length, "printing")} to add`, cards > 0 && `${counted(cards, "card")} new`].filter(Boolean).join(" · ")}</p>
-      </div>
-      {fresh.length === 0 ? <p>{set.cards.length === 0 ? "This page lists no cards." : "The card database has all of it already."}</p> : (
-        <div className="catalog-deletions">
-          <List label="New printings">{fresh.map(({ set_code, name, set_rarity, is_new_card }, at) => <Row key={`${set_code}${at}`} title={name} detail={`${set_code}, ${set_rarity}`} state={is_new_card ? "new" : undefined} />)}</List>
-        </div>
-      )}
-      {fresh.length > 0 && set.released === "announced" && <Note kind="warn">This set is not released yet. Its cards and rarities may still change, and you would have to correct them by hand.</Note>}
-      <NotSavedNote change={add} />
-      <div className="actions">
-        <Button onClick={onClose}>{fresh.length === 0 ? "Close" : "Cancel"}</Button>
-        {fresh.length > 0 && <Button look="main" busy={add.busy} onClick={() => add.run(null)}>Add {counted(fresh.length, "printing")}</Button>}
       </div>
     </>
   );

@@ -8,7 +8,7 @@
 .playtest-points { min-height: var(--h); padding: 0 4px; border: 0; border-radius: var(--r-s); background: none; color: var(--ink); font: 700 var(--t-figure)/1 var(--font); font-variant-numeric: tabular-nums; cursor: pointer; }
 .playtest-points:hover { background: var(--up); }
 
-.playtest-mat { display: grid; grid-template-columns: repeat(7, minmax(0, 1fr)); gap: 7px; width: 100%; max-width: clamp(560px, calc((100dvh - 420px) * 1.25), 760px); margin: auto; padding: 12px; border-radius: var(--r2); background: var(--bar); }
+.playtest-mat { display: grid; grid-template-columns: repeat(7, minmax(0, 1fr)); gap: 7px; width: 100%; max-width: clamp(480px, calc((100dvh - 496px) * 1.25), 760px); margin: auto; padding: 12px; border-radius: var(--r2); background: var(--bar); }
 .playtest-slot { position: relative; display: grid; place-items: center; aspect-ratio: 98 / 110; border: 1px solid var(--line2); border-radius: 7px; }
 .playtest-slot-name { padding: 2px; color: var(--mute); font-size: var(--t-small); text-align: center; }
 .playtest-slot.board-area--over { outline-offset: 0; }

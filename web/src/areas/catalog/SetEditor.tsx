@@ -20,6 +20,7 @@ import { Note } from "../../ui/Note";
 import { NotSavedNote } from "../../ui/NotSavedNote";
 import { rarityName } from "../../ui/Rarity";
 import { Thumb } from "../../ui/Row";
+import { type SetTask, SetWindow } from "../../ui/SetWindows";
 
 interface Props {
   library: Library;
@@ -34,19 +35,21 @@ export function SetEditor({ library, id, to }: Props) {
 }
 
 function Editor({ library, set, to }: Omit<Props, "id"> & { set: CardSet }) {
+  const navigate = useNavigate();
   const { code } = set;
   const { printings, cards, example } = useMemo(() => {
     const prefix = `${code}-`.toUpperCase();
     const found = library.printings.code.flatMap((one, printing) => (printing < library.printings.listed && one.toUpperCase().startsWith(prefix) ? [printing] : []));
     return { printings: found.length, cards: new Set(found.map((printing) => library.printings.card[printing]!)).size, example: found[0] === undefined ? undefined : library.printings.code[found[0]]! };
   }, [library, code]);
+  const [task, setTask] = useState<SetTask>();
   const day = dayOfSet(set);
   const shared = library.sets.filter((one) => one.code === set.code).length;
   const about = { library, code: set.code, printings, cards };
   return (
     <>
       <div className="catalog-head catalog-head--set">
-        <Thumb picture={setPicture(set.code)} icon="sets" />
+        <Thumb picture={setPicture(set.code, set.picture)} icon="sets" />
         <div>
           <h2>{set.name}</h2>
           <p>{set.code} · {counted(cards, "card")} · {counted(printings, "printing")}</p>
@@ -54,7 +57,14 @@ function Editor({ library, set, to }: Omit<Props, "id"> & { set: CardSet }) {
           <ButtonLink look="quiet" small to={setAddress(set.id)}>Set page<Icon name="forward" /></ButtonLink>
         </div>
       </div>
-      {shared > 1 && <Note>{shared} sets have the code {set.code}. A change here applies to all of them.</Note>}
+      {code !== "" && (
+        <div className="catalog-actions">
+          <Button onClick={() => setTask("data")}>Name and date</Button>
+          <Button onClick={() => setTask("picture")}>Picture</Button>
+        </div>
+      )}
+      <SetWindow task={task} set={set} onClose={() => setTask(undefined)} onRenamed={(now) => set.id !== code && void navigate(to({ set: `${now.code}:${now.name}` }), { replace: true, preventScrollReset: true })} />
+      {shared > 1 && <Note>{shared} sets have the code {set.code}. What follows applies to all of them.</Note>}
       <CodeForm {...about} example={example} onRenamed={() => to({})} />
       <div className="catalog-folds">
         <Fold title="Add a printing"><AddPrinting {...about} /></Fold>

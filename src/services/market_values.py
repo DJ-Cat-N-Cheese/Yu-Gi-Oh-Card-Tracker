@@ -24,6 +24,7 @@ from bisect import bisect_right
 from collections import defaultdict
 from dataclasses import dataclass, replace
 from datetime import date, timedelta
+from types import MappingProxyType
 from typing import Any, Callable, Dict, Iterable, List, Mapping, Optional, Sequence, Tuple
 
 from src.core import rarities
@@ -196,19 +197,19 @@ class PriceBook:
         return hashlib.sha256(json.dumps(parts).encode()).hexdigest()[:20]
 
     def build(self, cards: Iterable[Any], signature: str, owned: Iterable[CardRef] = (),
-              check: Check = never) -> Dict[str, Any]:
+              source_names: Mapping[Tuple[str, str], str] = MappingProxyType({}), check: Check = never) -> Dict[str, Any]:
         """Links and today's values for the whole catalog. ``cards``: the English catalog as the app shows it,
         ``owned``: printings of other languages that should have a value too."""
         self.recorded()  # raises if it cannot be read: better yesterday's values than values without the stated links
         self.series.catch_up(check)
-        self._build_links(cards, check)  # its product lists are gone from memory before the values are calculated
+        self._build_links(cards, source_names, check)  # its product lists are gone from memory before the values are calculated
         return self._build_current(signature, owned, self._recorded_printings([
             ref for ref in (*references(cards), *owned) if not rarities.is_junk(ref.rarity)]), check)
 
-    def _build_links(self, cards: Iterable[Any], check: Check) -> None:
+    def _build_links(self, cards: Iterable[Any], source_names: Mapping[Tuple[str, str], str], check: Check) -> None:
         # One list after the other: each is large as Python objects and only needed for its own step.
         day, us_day = (max(self.series.days(s), default=None) for s in ("cardmarket", "tcgplayer"))
-        sets = market_links.sets_of(cards)
+        sets = market_links.sets_of(cards, source_names)
         check()
         theirs = self.sources.read("tcgplayer_products") or {"products": [], "sets": {}}
         tcg = market_links.tcgplayer_links(sets, theirs["products"], theirs["sets"])

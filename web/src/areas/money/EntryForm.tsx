@@ -260,7 +260,7 @@ function Outdated({ reason, now, mine, busy, onTheirs, onMine }: { reason: unkno
   const found = differences(now, mine);
   return (
     <Decision reason={reason} action={<><Button small onClick={onTheirs}>Use the other one</Button><Button small busy={busy} onClick={onMine}>Save mine</Button></>}>
-      <b>This entry was changed on another device.</b> Nothing is saved yet.
+      <b>This entry was changed meanwhile.</b> Nothing is saved yet.
       {found.length === 0 ? " Both say the same." : (
         <ul className="money-bullets">{found.map((one) => <li key={one.label}><b>{one.label}:</b> now {one.now || "empty"}<small>yours {one.mine || "empty"}</small></li>)}</ul>
       )}

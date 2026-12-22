@@ -206,7 +206,7 @@ test("never more is deleted than the button says", async ({ page }) => {
   await expect(button).toBeVisible();
   await change(page, "POST", `/collections/${encodeURIComponent(file)}/cards`, { ...CARD, quantity: 4 });
   await button.click();
-  await expect(dialog(page)).toContainText("changed just now on another device");
+  await expect(dialog(page)).toContainText("has just changed");
   expect(await files(page)).toContain(file);
   await dialog(page).getByRole("button", { name: "Delete 7 copies" }).click();
   await expect(toast(page, `'${nameOf(file)}' was deleted.`)).toBeVisible();

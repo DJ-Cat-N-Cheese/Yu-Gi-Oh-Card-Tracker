@@ -31,10 +31,14 @@ import { Note } from "../../ui/Note";
 import { Empty, Page } from "../../ui/Page";
 import { Segmented } from "../../ui/Segmented";
 import { VirtualWall } from "../../ui/Virtual";
+import { loadLater } from "../../ui/loadLater";
+import { reloadPage } from "../../ui/reloadPage";
+import type { SetTask } from "../../ui/SetWindows";
 import { Cover } from "./Cover";
 import { isSoon, rarestOf } from "./list";
 import { Owned } from "./Owned";
 
+const windows = loadLater(() => import("./windows"));
 const CHIPS: ListFilter[] = ["rarities"];
 const ORDERS: SortKey[] = ["set_code", "name", "rarity", "price", "copies"];
 const OWNED = ["all", "owned", "missing"] as const;
@@ -75,6 +79,8 @@ function SetView({ state: { open, isOld, pricesError, retry }, library, set, pos
   const navigate = useNavigate();
   const overview = useQuery(overviewQuery).data;
   const [noPicture, setNoPicture] = useState(false);
+  const [task, setTask] = useState<SetTask>();
+  const { module: more, failed } = windows.useWindows(task !== undefined);
   const counts = open.from === "all" || (open.from === "open" && open.file !== null);
   const fixed = useMemo<Partial<Filter>>(() => ({ sets: [set.id], owned: "all" }), [set.id]);
   const { params, put, typed, search, filter: withSet, setFilter, serverHits } = useAddressFilter(fixed);
@@ -110,7 +116,7 @@ function SetView({ state: { open, isOld, pricesError, retry }, library, set, pos
       band={{
         className: "sets-hero",
         before: <>
-          {!noPicture && <img className="sets-blur" src={setPicture(set.code)} alt="" onError={() => setNoPicture(true)} />}
+          {!noPicture && <img key={set.picture} className="sets-blur" src={setPicture(set.code, set.picture)} alt="" onError={() => setNoPicture(true)} />}
           <Cover set={set} rarest={rarestOf(library)} first />
         </>,
         below: (
@@ -123,7 +129,17 @@ function SetView({ state: { open, isOld, pricesError, retry }, library, set, pos
             </p>
             {counts && part.total > 0 && <Owned {...part} unit={`${unit}s`} exact />}
             {counts && byCard && progress.elsewhere > 0 && <small>{progress.elsewhere.toLocaleString("en-US")} more owned from other sets</small>}
-            {progress.cards > 0 && <div className="sets-actions"><ButtonLink to={`/add?${new URLSearchParams({ sets: set.id })}`}><Icon name="plus" />Add cards</ButtonLink></div>}
+            {set.code !== "" && (
+              <div className="sets-actions">
+                {progress.cards > 0 && <ButtonLink to={`/add?${new URLSearchParams({ sets: set.id })}`}><Icon name="plus" />Add cards</ButtonLink>}
+                <MenuButton label="More for this set" entries={[
+                  { label: "Check this set for updates", icon: "refresh", onSelect: () => setTask("check") },
+                  { label: "Change set picture", icon: "sets", onSelect: () => setTask("picture") },
+                  { label: "Correct set data", icon: "edit", onSelect: () => setTask("data") },
+                  { label: "Add a printing", icon: "plus", to: `/catalog?${new URLSearchParams({ view: "sets", set: set.id })}` },
+                ]} />
+              </div>
+            )}
           </>
         ),
       }}
@@ -190,6 +206,8 @@ function SetView({ state: { open, isOld, pricesError, retry }, library, set, pos
           />
         ))}
       {filters.dialogs}
+      {failed && task && <Note kind="bad" action={<Button small onClick={reloadPage}>Reload the page</Button>}>This window could not be loaded.</Note>}
+      {more && <more.SetWindow task={task} set={set} onClose={() => setTask(undefined)} onRenamed={({ code, name }) => set.id !== set.code && void navigate(setAddress(`${code}:${name}`), { replace: true })} />}
     </Page>
   );
 }

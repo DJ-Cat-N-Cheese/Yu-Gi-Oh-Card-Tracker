@@ -16,7 +16,7 @@ import { copiesIn, useMove } from "../../data/move";
 import { useOtherCollection } from "../../data/openCollection";
 import { useOwnedLibrary } from "../../data/openLibrary";
 import { usePreferences, useRememberChoice } from "../../data/preferences";
-import { evaluate, type Result, rowPrice, SORT_LABELS, sortBy, type SortKey, type View } from "../../data/query/evaluate";
+import { COLLECTION_SORTS, evaluate, type Result, rowPrice, SORT_LABELS, sortBy, type View } from "../../data/query/evaluate";
 import { activeFilters, type Filter, resetFilters } from "../../data/query/filter";
 import { overviewQuery, rowPicture } from "../../data/rowPicture";
 import { Button, ButtonLink } from "../../ui/Button";
@@ -199,7 +199,7 @@ export function Component() {
         <MenuButton
           label={`Sort: ${SORT_LABELS[sort.key]}`}
           entries={[
-            ...(Object.keys(SORT_LABELS) as SortKey[])
+            ...COLLECTION_SORTS
               .filter((name) => (name !== "relevance" || filter.text.trim()) && (name !== "changed" || file))
               .map((name) => ({ label: SORT_LABELS[name], checked: name === sort.key, onSelect: () => setSort(sortBy(name)) })),
             "line",

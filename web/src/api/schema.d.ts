@@ -848,23 +848,6 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
-    "/api/v1/db/sets/{prefix}/rarities": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        get?: never;
-        put?: never;
-        /** Add Rarity To Set */
-        post: operations["add_rarity_to_set_api_v1_db_sets__prefix__rarities_post"];
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
     "/api/v1/db/sets/{prefix}": {
         parameters: {
             query?: never;
@@ -877,6 +860,47 @@ export interface paths {
         post?: never;
         /** Delete Set */
         delete: operations["delete_set_api_v1_db_sets__prefix__delete"];
+        options?: never;
+        head?: never;
+        /**
+         * Correct Set
+         * @description Correct the name or the day of one set. It stays so after every update.
+         */
+        patch: operations["correct_set_api_v1_db_sets__prefix__patch"];
+        trace?: never;
+    };
+    "/api/v1/db/sets/{prefix}/picture": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Change Set Picture
+         * @description Another picture for one set, from a file or a link (JPEG, PNG, WebP or GIF, at most 15 MB).
+         */
+        post: operations["change_set_picture_api_v1_db_sets__prefix__picture_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/db/sets/{prefix}/rarities": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Add Rarity To Set */
+        post: operations["add_rarity_to_set_api_v1_db_sets__prefix__rarities_post"];
+        delete?: never;
         options?: never;
         head?: never;
         patch?: never;
@@ -8515,6 +8539,16 @@ export interface components {
              * @description Day of release of the main set with this code; for sorting
              */
             code_released?: string | null;
+            /**
+             * Picture
+             * @description File name of the picture somebody chose for exactly this set, for `/media/own-sets`
+             */
+            picture?: string | null;
+            /**
+             * Source Name
+             * @description What the sources call it, if somebody gave it another name
+             */
+            source_name?: string | null;
         };
         /** CatalogStatus */
         CatalogStatus: {
@@ -12412,9 +12446,17 @@ export interface components {
              */
             failed_updates: string[] | null;
             own_changes: components["schemas"]["OwnChangesOpen"] | null;
+            /**
+             * Card Questions
+             * @description Open questions about the card database, by the kind of an update or the topic of a correction
+             */
+            card_questions: {
+                [key: string]: number;
+            } | null;
+            to_claim: components["schemas"]["ToClaim"] | null;
             money: components["schemas"]["HomeMoney"] | null;
             /** Failed */
-            failed: ("scans_to_check" | "openings" | "imports" | "failed_updates" | "own_changes" | "money")[];
+            failed: ("scans_to_check" | "openings" | "imports" | "failed_updates" | "own_changes" | "card_questions" | "to_claim" | "money")[];
         };
         /** ImageSyncCancelled */
         ImageSyncCancelled: {
@@ -12611,6 +12653,16 @@ export interface components {
             undo_id?: string | null;
             /** Warnings */
             warnings?: string[];
+        };
+        /** ImportSetRequest */
+        ImportSetRequest: {
+            /** Url */
+            url: string;
+            /**
+             * Set Name
+             * @description The set here that gets the printings, if it has another name than the page
+             */
+            set_name?: string | null;
         };
         /** ImportUrlRequest */
         ImportUrlRequest: {
@@ -15218,9 +15270,15 @@ export interface components {
             set: string | null;
             /**
              * Renamed To
-             * @description Null: deleted
+             * @description The new code. Null, and nothing corrected: deleted
              */
             renamed_to: string | null;
+            /**
+             * Name
+             * @description Of a corrected set: what it was called
+             */
+            name?: string | null;
+            corrected?: components["schemas"]["SetCorrection"] | null;
             /** At */
             at: string | null;
         };
@@ -19723,6 +19781,41 @@ export interface components {
             /** Ended */
             ended: number;
         };
+        /** SetCorrected */
+        SetCorrected: {
+            /** Undo Id */
+            undo_id: string | null;
+        };
+        /**
+         * SetCorrection
+         * @description Only what was corrected is there.
+         */
+        SetCorrection: {
+            /** Name */
+            name?: string | null;
+            /** Date */
+            date?: string | null;
+            /** Picture */
+            picture?: string | null;
+        };
+        /**
+         * SetData
+         * @description What is not sent stays as it is.
+         */
+        SetData: {
+            /**
+             * Set Name
+             * @description What the set is called now; several can share a code
+             */
+            set_name: string;
+            /** Name */
+            name?: string | null;
+            /**
+             * Date
+             * @description Day of release; null: not known
+             */
+            date?: string | null;
+        };
         /** SetDetailResponse */
         SetDetailResponse: {
             /** Set */
@@ -20698,6 +20791,31 @@ export interface components {
              * @description Text for people, to show next to the setting
              */
             lost_for_good: string;
+        };
+        /**
+         * ToClaim
+         * @description Copies that never came and for which nobody recorded money back. Those still on their way do not count.
+         */
+        ToClaim: {
+            /** Copies */
+            copies: number;
+            /**
+             * Shops
+             * @description Each once, the newest purchase first
+             */
+            shops: string[];
+            /**
+             * Amounts
+             * @description What these copies cost, by currency, without postage
+             */
+            amounts: {
+                [key: string]: number;
+            };
+            /**
+             * Without Price
+             * @description Copies whose price is not known, so they are in no amount
+             */
+            without_price: number;
         };
         /** TotalsOut */
         TotalsOut: {
@@ -23799,7 +23917,7 @@ export interface operations {
             };
         };
     };
-    add_rarity_to_set_api_v1_db_sets__prefix__rarities_post: {
+    delete_set_api_v1_db_sets__prefix__delete: {
         parameters: {
             query?: {
                 /** @description Card database language */
@@ -23811,11 +23929,7 @@ export interface operations {
             };
             cookie?: never;
         };
-        requestBody: {
-            content: {
-                "application/json": components["schemas"]["RarityAdd"];
-            };
-        };
+        requestBody?: never;
         responses: {
             /** @description Successful Response */
             200: {
@@ -23846,7 +23960,7 @@ export interface operations {
             };
         };
     };
-    delete_set_api_v1_db_sets__prefix__delete: {
+    correct_set_api_v1_db_sets__prefix__patch: {
         parameters: {
             query?: {
                 /** @description Card database language */
@@ -23858,7 +23972,115 @@ export interface operations {
             };
             cookie?: never;
         };
-        requestBody?: never;
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["SetData"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SetCorrected"];
+                };
+            };
+            /** @description The request was refused */
+            "4XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description The server failed */
+            "5XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
+    change_set_picture_api_v1_db_sets__prefix__picture_post: {
+        parameters: {
+            query?: {
+                /** @description Card database language */
+                language?: string;
+            };
+            header?: never;
+            path: {
+                prefix: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "multipart/form-data": {
+                    /** @description What the set is called; several can share a code */
+                    set_name: string;
+                    /**
+                     * Format: binary
+                     * @description The picture; or `link`
+                     */
+                    file?: string;
+                    /** @description Address of the picture on the internet */
+                    link?: string;
+                };
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SetCorrected"];
+                };
+            };
+            /** @description The request was refused */
+            "4XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description The server failed */
+            "5XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
+    add_rarity_to_set_api_v1_db_sets__prefix__rarities_post: {
+        parameters: {
+            query?: {
+                /** @description Card database language */
+                language?: string;
+            };
+            header?: never;
+            path: {
+                prefix: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["RarityAdd"];
+            };
+        };
         responses: {
             /** @description Successful Response */
             200: {
@@ -25372,7 +25594,7 @@ export interface operations {
         };
         requestBody: {
             content: {
-                "application/json": components["schemas"]["ImportUrlRequest"];
+                "application/json": components["schemas"]["ImportSetRequest"];
             };
         };
         responses: {

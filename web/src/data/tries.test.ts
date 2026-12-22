@@ -124,10 +124,10 @@ function textWhenStackIs(current: unknown, field?: string): string {
   return tries.failed(tries.attempt("a", undefined), new ApiError(409, { detail: "Changed", code: "stack_changed", current, field } as never)).text;
 }
 
-test("a stack that changed elsewhere is said with its copies of now", () => {
-  expect(textWhenStackIs({ quantity: 3 })).toBe("This changed on another device. Now 3 copies.");
-  expect(textWhenStackIs({ quantity: 1 })).toBe("This changed on another device. Now 1 copy.");
-  expect(textWhenStackIs(null)).toBe("This changed on another device. Look at the copies there are now.");
+test("a stack that changed meanwhile is said with its copies of now, and nobody is blamed", () => {
+  expect(textWhenStackIs({ quantity: 3 })).toBe("Not saved. Now 3 copies. Try again.");
+  expect(textWhenStackIs({ quantity: 1 })).toBe("Not saved. Now 1 copy. Try again.");
+  expect(textWhenStackIs(null)).toBe("Not saved. Look at the copies there are now.");
   expect(textWhenStackIs({ quantity: 3 }, "operations.4")).toBe("Not saved. Changed"); // one of many: the server names the card
 });
 

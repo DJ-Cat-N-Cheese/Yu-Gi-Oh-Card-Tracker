@@ -170,6 +170,11 @@ class VariantResolver:
                 if card_set.set_name and card_set.set_code and "-" in card_set.set_code:
                     prefix = card_set.set_code.split("-", 1)[0].upper()
                     mapping.setdefault(card_set.set_name.strip().lower(), prefix)
+        renamed = getattr(self.ygo_service, "source_set_names", None)
+        names = renamed(self.default_language) if callable(renamed) else None
+        if isinstance(names, dict):  # a file has the name of the sources, not a corrected one
+            for (prefix, _), name in names.items():
+                mapping.setdefault(name.strip().lower(), prefix.upper())
 
         self._set_name_cache_key = cache_key
         self._set_name_to_prefix = mapping

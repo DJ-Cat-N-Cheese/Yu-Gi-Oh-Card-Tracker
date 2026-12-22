@@ -68,8 +68,8 @@
 .storage-preview img { width: 120px; height: 84px; border-radius: var(--r); object-fit: cover; }
 
 @media (max-width: 699px) {
-  .storage-top { width: 100%; }
-  .storage-top { flex-wrap: nowrap; justify-content: space-between; gap: var(--s3); }
+  .storage-top { width: 100%; flex-wrap: nowrap; justify-content: space-between; gap: var(--s3); }
+  .storage-top > .btn { flex: none; white-space: nowrap; }
   .storage-add-what { display: none; }
   .storage-bar > .input { flex: 1 1 0; min-width: 130px; }
   .storage-bar > .chips { order: 1; flex: 1 1 60%; }

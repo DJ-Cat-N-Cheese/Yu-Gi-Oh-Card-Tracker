@@ -123,7 +123,7 @@ test("a second device sees the answer, and one that comes late is told so", asyn
   await press(other, "Leave out", `${name} 2`);
   await expect(other.getByText(`Left out: ${name} 2`, { exact: true })).toBeVisible();
   await press(page, "Add", `${name} 2`);
-  await expect(page.getByText("Already answered on another device", { exact: true })).toBeVisible();
+  await expect(page.getByText("Already answered", { exact: true })).toBeVisible();
   await other.context().close();
 });
 

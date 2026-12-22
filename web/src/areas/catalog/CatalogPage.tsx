@@ -37,7 +37,7 @@ import { VirtualList, VirtualWall } from "../../ui/Virtual";
 import { AddByLink } from "./AddByLink";
 import { CardEditor } from "./CardEditor";
 import { Changed } from "./Changed";
-import { ownQuery } from "./data";
+import { ownQuery, setTimes } from "./data";
 import { SetEditor } from "./SetEditor";
 
 const VIEWS = { printings: "Printings", cards: "Cards", sets: "Sets", changed: "Changed" } as const;
@@ -47,9 +47,10 @@ const NO_COLLECTION: readonly string[] = [];
 const FIXED: Partial<Filter> = { owned: "all" };
 const NO_CHIPS: ListFilter[] = [];
 const ORDERS: Record<"printings" | "cards", SortKey[]> = {
-  printings: ["name", "newest", "set_code", "rarity", "price", "attack", "defense", "level"],
-  cards: ["name", "newest", "price", "attack", "defense", "level"],
+  printings: ["name", "newest", "set_code", "rarity", "price", "attack", "defense", "level", "printings"],
+  cards: ["name", "newest", "price", "attack", "defense", "level", "printings"],
 };
+const SET_ORDERS = { newest: "Newest", name: "Name", changed: "Last changed" } as const;
 /** As they stand in the address: `name`, `-name`. */
 const orders = (view: keyof typeof ORDERS) => ORDERS[view].flatMap((key) => [key, `-${key}`]);
 const SIDE_BY_SIDE = "(min-width: 1000px)";
@@ -238,13 +239,16 @@ function Cards({ view, library, address, to, selected }: { view: "printings" | "
 }
 
 function Sets({ library, typed, search, to, selected }: { library: Library; typed: string; search: (text: string) => void; to: To; selected: string | undefined }) {
-  const [order, setOrder] = useChoice("catalog.order_sets", "newest", ["newest", "name"]);
-  const byName = order === "name";
+  const [order, setOrder] = useChoice("catalog.order_sets", "newest", Object.keys(SET_ORDERS) as (keyof typeof SET_ORDERS)[]);
+  const own = useQuery(ownQuery).data;
   const progress = useMemo(() => setProgress(library), [library]);
   const all = useMemo(() => {
     const newest = newestSets(library);
-    return byName ? newest.toSorted((a, b) => library.sets[a]!.name.localeCompare(library.sets[b]!.name, "en", { numeric: true })) : newest;
-  }, [library, byName]);
+    if (order === "name") return newest.toSorted((a, b) => library.sets[a]!.name.localeCompare(library.sets[b]!.name, "en", { numeric: true }));
+    if (order === "newest") return newest;
+    const time = setTimes(own?.sets ?? []);
+    return newest.toSorted((a, b) => time(library.sets[b]!).localeCompare(time(library.sets[a]!)));
+  }, [library, order, own]);
   const words = fold(typed).split(" ").filter(Boolean);
   const shown = all.filter((set) => {
     const text = fold(`${library.sets[set]!.name} ${library.sets[set]!.code}`);
@@ -255,8 +259,8 @@ function Sets({ library, typed, search, to, selected }: { library: Library; type
       <div className="catalog-bar">
         <SearchInput label="Search sets" value={typed} onChange={search} />
         <div className="catalog-chips">
-          <MenuButton label={`Sort: ${byName ? "Name" : "Newest"}`} entries={[{ label: "Newest", checked: !byName, onSelect: () => setOrder("newest") }, { label: "Name", checked: byName, onSelect: () => setOrder("name") }]}>
-            <Icon name="sort" />{byName ? "Name" : "Newest"}
+          <MenuButton label={`Sort: ${SET_ORDERS[order]}`} entries={(Object.keys(SET_ORDERS) as (keyof typeof SET_ORDERS)[]).map((one) => ({ label: SET_ORDERS[one], checked: one === order, onSelect: () => setOrder(one) }))}>
+            <Icon name="sort" />{SET_ORDERS[order]}
           </MenuButton>
         </div>
         <span className="small" role="status">{`${shown.length.toLocaleString("en-US")} ${shown.length === 1 ? "set" : "sets"}`}</span>
@@ -275,7 +279,7 @@ function Sets({ library, typed, search, to, selected }: { library: Library; type
                 key={set.id}
                 title={set.id === selected ? <span className="catalog-open">{set.name}<span className="sr"> (open)</span></span> : set.name}
                 to={to({ set: set.id })}
-                before={<Thumb picture={setPicture(set.code)} icon="sets" />}
+                before={<Thumb picture={setPicture(set.code, set.picture)} icon="sets" />}
                 detail={[set.code, counted(progress[shown[row]!]!.cards, "card"), day && longDate(day)].filter(Boolean).join(" · ")}
               />
             );
