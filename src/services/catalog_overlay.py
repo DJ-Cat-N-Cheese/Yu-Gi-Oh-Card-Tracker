@@ -620,7 +620,7 @@ def apply_overlay(
     objects from the local file: when the same printing appears twice, the
     local object wins, so fields such as ``cardmarket_url`` survive (the
     upstream copy only contributes its fresh price). An entry that cannot be
-    applied is skipped and counted in ``stats["errors"]``. Returns ``(cards, stats)``.
+    applied is skipped and counted in ``stats["errors"]``. Returns ``(cards, stats)``; ``stats["error_cards"]`` names them.
     """
     stats = {"renamed": 0, "set_deleted": 0, "fields": 0, "variants_added": 0, "variants_edited": 0,
              "variants_deleted": 0, "cards_added": 0, "cards_deleted": 0, "duplicates_removed": 0}
@@ -762,6 +762,7 @@ def apply_overlay(
 
     if errors:
         stats["errors"] = len(errors)
+        stats["error_cards"] = [int(cid) for cid in errors]
 
     # 3. No duplicates: one variant per id and per (code, rarity, image).
     for cid in touched:
