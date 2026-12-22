@@ -392,9 +392,10 @@ test("prices in another currency are not lost without a word", async ({ page }) 
   expect((await entriesIn(page, file)).map(({ purchase_price: price }) => price).toSorted()).toEqual([1.5, 2.4]);
 });
 
-const twoCurrencies = (day: string) => `Name;Set code;Rarity;Quantity;Price;Purchase date;Comment\nCrimson Dragon 3;DS13-EN003;Ultra Rare;1;2400,00 HUF;${day};${reference()}\nEmerald Dragon 5;DS15-EN005;Starlight Rare;1;2400,00 JPY;${day};\n`;
+const twoCurrencies = (day: string) => `Name;Set code;Rarity;Quantity;Price;Purchase date;Comment\nCrimson Dragon 3;DS13-EN003;Ultra Rare;1;2400,00 PLN;${day};${reference()}\nEmerald Dragon 5;DS15-EN005;Starlight Rare;1;2400,00 JPY;${day};\n`;
 
 test("a rate that is being typed stays when another device enters the one of another currency", async ({ page }) => {
+  test.slow(); // two whole imports
   const file = await ownFile(page, "Two currencies");
   const elsewhere = (id: string, details: object) => change(page, "PATCH", `/imports/${id}`, { order: details });
   const before = page.getByRole("region", { name: "Before you save" });
@@ -402,26 +403,26 @@ test("a rate that is being typed stays when another device enters the one of ano
 
   const missing = await makeImport(page, file, twoCurrencies("2019-05-01")); // a day without rates
   await page.goto(`/import/${missing}`);
-  await field("HUF").fill("410");
+  await field("PLN").fill("5");
   await elsewhere(missing, { missing_rates: { JPY: "0.00625" } });
   await expect(field("JPY")).toBeHidden();
-  await expect(field("HUF")).toHaveValue("410");
+  await expect(field("PLN")).toHaveValue("5");
   await before.getByRole("button", { name: "Use this rate" }).click();
-  await expect(before).toContainText("1 € = 410 HUF");
+  await expect(before).toContainText("1 € = 5 PLN");
 
-  for (const [currency, per_eur] of [["HUF", "390"], ["JPY", "160"]]) await change(page, "PUT", `/exchange-rates/${currency}/2026-11-03`, { per_eur });
+  for (const [currency, per_eur] of [["PLN", "4"], ["JPY", "160"]]) await change(page, "PUT", `/exchange-rates/${currency}/2026-11-03`, { per_eur });
   const known = await makeImport(page, file, twoCurrencies("2026-11-03"));
   await page.goto(`/import/${known}`);
   await before.getByRole("button", { name: "Enter a rate" }).click();
-  await field("HUF").fill("410");
+  await field("PLN").fill("5");
   await elsewhere(known, { rates: { JPY: "0.00625" } });
   await expect(field("JPY")).toBeHidden();
-  await expect(field("HUF")).toHaveValue("410");
+  await expect(field("PLN")).toHaveValue("5");
   await before.getByRole("button", { name: "Use this rate" }).click();
-  await expect(before).toContainText("1 € = 410 HUF");
+  await expect(before).toContainText("1 € = 5 PLN");
   await before.getByRole("button", { name: "Use the rate of the day" }).click();
-  await expect(before).toContainText("1 € = 390 HUF");
-  await expect(field("HUF")).toBeHidden(); // it opens only when somebody asks for it
+  await expect(before).toContainText("1 € = 4 PLN");
+  await expect(field("PLN")).toBeHidden(); // it opens only when somebody asks for it
 });
 
 test("the rate of an order goes with its day, also after another detail was changed", async ({ page }) => {
