@@ -1,7 +1,7 @@
 import { expect, test } from "vitest";
 
 import cases from "./setCodes.cases.json"; // the server's own answers, see tests/test_app_data_api.py
-import { anySetCodeIn, asksLanguage, codeOnCard, knownCodes, onCard, printedCode, splitSetCode, withoutRegion } from "./setCodes";
+import { anySetCodeIn, asksLanguage, codeOnCard, knownCodes, letteredCode, onCard, printedCode, splitSetCode, withoutRegion } from "./setCodes";
 
 test.each(Object.entries(cases.stripped))("%s without its region is %s", (code, stripped) => {
   expect(withoutRegion(code, cases.regions)).toBe(stripped);
@@ -35,6 +35,15 @@ test("a printing of the catalog is shown as it is on a card of this language, an
   expect(onCard(printings, "DE", regions).map(({ id, code }) => [id, code])).toEqual([["de", "LOB-DE001"], ["rare", "LOB-DE001"]]);
   expect(onCard(printings, "EN", regions).map(({ id }) => id)).toEqual(["en", "rare"]);
   expect(onCard(printings, null, regions)).toHaveLength(4);
+});
+
+test("a code without letters means the printing of the card that the catalog lists with them", () => {
+  const regions = { E: "EN", G: "DE", EN: "EN", DE: "DE", FR: "FR" };
+  expect(letteredCode("DS11-012", ["DS11-DE012", "DS11-EN012", "DS11-EN013"], regions)).toBe("DS11-EN012");
+  expect(letteredCode("DS11-012", ["DS11-FR012"], regions)).toBe("DS11-FR012");
+  expect(letteredCode("OLD-012", ["OLD-012", "OLD-EN012"], regions)).toBe("OLD-012");
+  expect(letteredCode("ZZ99-012", ["DS11-EN012"], regions)).toBe("ZZ99-012");
+  expect(letteredCode("DS11-DE012", ["DS11-EN012"], regions)).toBe("DS11-DE012");
 });
 
 test("the letter O for a zero is asked, also in a code written in full; the same on the server", () => {

@@ -19341,7 +19341,7 @@ export interface components {
         ScanSettings: {
             /**
              * Collection
-             * @description Chosen for scanned cards; null: they go to the open one, see `target`
+             * @description Chosen for scanned cards, or kept since the first of them; null: they go to the open one, see `target`
              */
             collection: string | null;
             defaults: components["schemas"]["ScanDefaults"];
@@ -19409,7 +19409,7 @@ export interface components {
         };
         /**
          * ScanTarget
-         * @description Where the cards go: the collection chosen for them, otherwise the open one. Neither: there is no collection.
+         * @description Where the cards go: the collection chosen for them, otherwise the open one. Neither: a person has to choose, or there is no collection.
          */
         ScanTarget: {
             /** Collection */

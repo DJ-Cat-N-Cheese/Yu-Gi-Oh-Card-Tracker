@@ -65287,7 +65287,7 @@
               }
             ],
             "title": "Collection",
-            "description": "Chosen for scanned cards; null: they go to the open one, see `target`"
+            "description": "Chosen for scanned cards, or kept since the first of them; null: they go to the open one, see `target`"
           },
           "defaults": {
             "$ref": "#/components/schemas/ScanDefaults"
@@ -65466,7 +65466,7 @@
           "gone"
         ],
         "title": "ScanTarget",
-        "description": "Where the cards go: the collection chosen for them, otherwise the open one. Neither: there is no collection."
+        "description": "Where the cards go: the collection chosen for them, otherwise the open one. Neither: a person has to choose, or there is no collection."
       },
       "ScanTargetInput": {
         "properties": {

@@ -40,7 +40,7 @@ from src.core import rarities
 from src.core.audit import audit
 from src.core.file_locks import lock_for
 from src.core.models import ApiCard, Collection
-from src.core.persistence import PersistenceManager, exclusive_files, persistence
+from src.core.persistence import PersistenceManager, exclusive_files, moving_files, persistence
 from src.core.stack_cost import entry_cost
 from src.core.utils import generate_variant_id
 from src.services import catalog_base, catalog_faults, catalog_overlay
@@ -480,8 +480,14 @@ class CatalogRepair:
             from src.services.operations import operations
 
             self._operations = operations
-        self._operations.add_store(STORE, self._follow, lambda: drafts_lock(self.data_dir), self._may_undo)
+        self._operations.add_store(STORE, self._follow, self._followers, self._may_undo)
         return self._operations
+
+    @contextmanager
+    def _followers(self) -> Iterator[None]:
+        """Import drafts and scans follow while the collection is held, so their locks come before it: ``file_locks.py``."""
+        with drafts_lock(self.data_dir), moving_files():
+            yield
 
     def _may_undo(self, operation: Mapping[str, Any]) -> None:
         """Collections with the same printing share its purchases: one of them alone cannot go back."""
@@ -1063,7 +1069,7 @@ class CatalogRepair:
                          follow=[{"store": STORE, "data": {"repair": record["id"], "moves": moves.dump()}}],
                          undo_follow=[{"store": STORE, "data": {"repair": record["id"], "ids": sorted({c["id"] for c in done})}}])
 
-        self.operations.run(NAME, prepare, collection=filename, locks=[lambda: drafts_lock(self.data_dir)])
+        self.operations.run(NAME, prepare, collection=filename, locks=[self._followers])
         record["files"][path]["after"] = _digest(path)
         self._save(record)
 

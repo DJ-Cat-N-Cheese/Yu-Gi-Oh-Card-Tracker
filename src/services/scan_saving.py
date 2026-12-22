@@ -70,7 +70,7 @@ class ScanSaver:
             module = _module("src.services.operations")
             self._operations = module.operations if module else None
         if self._operations is not None and self._registered is not self._operations:
-            self._operations.add_store(STORE, self.follow)
+            self._operations.add_store(STORE, self.follow, lock=lambda: self.session.lock)
             self._registered = self._operations
         return self._operations
 
@@ -93,14 +93,19 @@ class ScanSaver:
     # ------------------------------------------------------------------ saving
     def save(self, filename: str, *, seen: Optional[Mapping[str, int]] = None, request_id: Optional[str] = None) -> Any:
         """Every ready card, or exactly those of ``seen``: the revision that was shown, by card. If one of them is another
-        by now, nothing is saved. A card that became ready meanwhile waits for the next save."""
+        by now, nothing is saved. A card that became ready meanwhile waits for the next save.
+        If the collection is renamed or merged at this moment, the cards go along with the ones that come next."""
         operations = self.operations()
         if operations is None:
             raise SessionError("saving_not_ready", "Saving scanned cards is not part of this version yet. The cards stay in the list.", status=503)
 
         parts = importlib.import_module(type(operations).__module__).Parts
 
+        subject, payload = f"scan_session#{uuid.uuid4().hex}", {"collection": filename, "cards": sorted(seen.items()) if seen is not None else None}
+
         def prepare(collection: Collection) -> Any:
+            if self.session.state.settings.before_merge == filename:
+                raise _Moved
             items = self.session.ready()  # here, under every lock: a card that was saved meanwhile is not in it
             if seen and all(self.session.is_saved(item_id) for item_id in seen):
                 raise SessionError("already_saved", "These cards were saved already, for example on another device.")
@@ -120,8 +125,16 @@ class ScanSaver:
                                follow=[{"store": STORE, "data": {"item_ids": [item.id for item in items], "collection": filename, "device": acting_device.get()}}],
                                undo_follow=[{"store": STORE, "data": {"items": [item.model_dump(mode="json") for item in items]}}])
 
-        return operations.run(NAME, prepare, collection=filename, subject=f"scan_session#{uuid.uuid4().hex}", request_id=request_id,
-                              payload={"collection": filename, "cards": sorted(seen.items()) if seen is not None else None}, uses_ledger=False, locks=[lambda: self.session.lock])
+        while True:
+            try:
+                return operations.run(NAME, prepare, collection=filename, subject=subject, request_id=request_id, payload=payload, uses_ledger=False,
+                                      locks=[lambda: self.session.lock])
+            except (_Moved, ValueError):
+                now = self.session.state.settings
+                is_gone = self.session.renamed_from == filename and not os.path.exists(os.path.join(operations.store.data_dir, filename))
+                if not now.collection or not (is_gone or now.before_merge == filename):
+                    raise
+                filename = now.collection
 
     @staticmethod
     def _add(collection: Collection, items: List[ScanItem]) -> None:
@@ -269,6 +282,10 @@ _Stacks = Dict[str, Dict[str, Dict[str, Any]]]  # file -> stack key -> its row
 
 class _Unreadable(ValueError):
     pass
+
+
+class _Moved(Exception):
+    """The collection was merged between the press and its lock."""
 
 
 def _is_picture(data: bytes) -> bool:

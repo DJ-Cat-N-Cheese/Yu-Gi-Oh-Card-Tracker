@@ -152,7 +152,7 @@ function OneForm({ id, item, library, onBusy, onDone }: FormProps & { item: Item
               </Select>
             </div>
           )}
-          {isOther && <LanguageStays code={code.value} language={language} library={library} onChange={setLanguage} />}
+          {isOther && <LanguageStays code={code.value} language={language} listed={listed} library={library} onChange={setLanguage} />}
           {isOther && !item.filed && (unknown || lacks) && <CheckBox label="It exists, add it to the catalog" checked={lacks} onChange={({ target }) => setLacks(target.checked)} />}
           <div className="scan-pair">
             <Select label="Language" value={language} onChange={({ target }) => setLanguage(target.value)}><Languages library={library} /></Select>

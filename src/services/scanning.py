@@ -48,7 +48,7 @@ scan_session = ScanSession(os.path.join(storage.DATA_DIR, "scans"), os.path.join
 
 
 def where_cards_go() -> preferences.Target:
-    return preferences.where_cards_go(scan_session.state.settings.collection)
+    return preferences.where_cards_go(scan_session.chosen_collection())
 
 
 def _collection_renamed(old: str, new: str) -> None:
@@ -62,6 +62,9 @@ def _merged(merged: str, sources: List[str], undone: bool) -> None:
 
 persistence.rename_listeners.append(_collection_renamed)
 persistence.merge_listeners.append(_merged)
+storage.locks_before_moving.append(lambda: scan_session.lock)
+scan_session.open_collection = lambda: preferences.where_cards_go().collection
+scan_session.opens_product = lambda: opening_scanner.openings.scanning_into()
 scan_session.was_read = lab_camera.finish_capture
 review_desk = ReviewDesk(scan_session, lambda: dict(ygo_service._cards_cache), _older_queue)
 scan_saver = ScanSaver(scan_session, raw_folder=os.path.join(storage.DATA_DIR, "scans", "raw_images"))

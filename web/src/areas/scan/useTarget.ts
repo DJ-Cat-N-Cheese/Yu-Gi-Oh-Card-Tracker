@@ -12,6 +12,8 @@ export interface Target {
   name: string;
   /** The one they were to go to, if it was deleted. No other one is taken for it: somebody has to choose. */
   gone: string | undefined;
+  /** Somebody has to choose one, because it is `gone` or nobody ever chose any. */
+  asks: boolean;
   files: string[] | undefined;
   /** The catalog with this collection; undefined while it loads. */
   library: Library | undefined;
@@ -28,7 +30,8 @@ export function useTarget(): Target {
   const isGone = wanted && files && !files.includes(wanted); // the session comes a moment after the list
   const gone = files?.length === 0 ? undefined : isGone ? wanted : (session?.target.gone ?? undefined);
   const file = files?.length === 0 ? null : gone ? undefined : wanted;
+  const asks = gone !== undefined || (session !== undefined && !said && (files?.length ?? 0) > 0);
   const { library, error } = useLibrary(file ?? undefined);
   const arrived = session !== undefined && (files !== undefined || noFiles !== null) && (library !== undefined || error !== null);
-  return { file, name: file ? collectionName(file) : "", gone, files, library, arrived };
+  return { file, name: file ? collectionName(file) : "", gone, asks, files, library, arrived };
 }

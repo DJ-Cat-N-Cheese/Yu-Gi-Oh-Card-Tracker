@@ -220,13 +220,16 @@ class ReviewDesk:
         return self.session.core.contradiction(top.card_id, top.set_code, top.language) is None
 
     # ------------------------------------------------------------------ the language of the card
-    def _kept(self, item: ScanItem, card_id: Optional[int], named: str, said: Optional[str], *, read: bool = False) -> Tuple[str, Optional[str]]:
+    def _kept(self, item: ScanItem, card_id: Optional[int], named: str, said: Optional[str], *, read: bool = False, bare: bool = False) -> Tuple[str, Optional[str]]:
         """The set code and the language of a card for which a person named a printing by the code ``named``: chosen or typed, on
         a page or over the API. A code only chooses the printing, never the language: the one of the card stays, unless another
         one is ``said``, and the code is written in it. ``None``: nothing is known about the language, then the code says it.
-        ``read``: the code was read on the card itself, so it is no choice against a language that is only supposed."""
+        ``read``: the code was read on the card itself, so it is no choice against a language that is only supposed.
+        ``bare``: no letters were named, those in ``named`` are of the catalog and say nothing."""
         language = said or (item.language if "language" in item.certain else None)
         listed = any(p.set_code == named for p in self.printings.of(card_id))
+        if language is None and bare:
+            raise self._needed(item, "language", first=item.language or language_of_code(item.set_code or ""))
         if language is None:
             # The letters of the code that was read count too, if a printing of the catalog is named: those are mostly English.
             supposed = () if read else (item.language, language_of_code(item.set_code or "") if listed else None)
@@ -312,7 +315,11 @@ class ReviewDesk:
         card_id = chosen.card_id if chosen else answer.card_id or item.card_id
         named = chosen.set_code if chosen else self.printings.understood(card_id, answer.set_code)
         named = printed_code(named) or named  # what is no set code is refused in _find
-        written, kept = self._kept(item, card_id, named, answer.language, read=chosen is not None and chosen.source != "catalog") if named else (None, None)
+        if not named and "printing" in item.certain and card_id == item.card_id:  # read without letters: nobody names it, and it means another one
+            read_code = code_of(item.set_code)
+            named = read_code if self.printings.lettered(card_id, read_code) != read_code else named
+        bare, named = named, self.printings.lettered(card_id, named)
+        written, kept = self._kept(item, card_id, named, answer.language, read=chosen is not None and chosen.source != "catalog", bare=bare != named) if named else (None, None)
         said: Dict[str, Any] = {
             "card": chosen.card_id if chosen else answer.card_id,
             "printing": written,
@@ -442,8 +449,11 @@ class ReviewDesk:
         if not concrete_rarity(rarity):
             raise self._needed(item, "rarity")
         answer = Answer(not_in_catalog=not_in_catalog)
-        found = self._find(item, answer, {"card": card, "printing": self.printings.understood(card, set_code), "rarity": rarity}, image_id)
-        code, kept = self._kept(item, card, found.set_code, language)
+        typed = self.printings.understood(card, set_code)
+        typed = printed_code(typed) or typed
+        named = self.printings.lettered(card, typed)
+        found = self._find(item, answer, {"card": card, "printing": named, "rarity": rarity}, image_id)
+        code, kept = self._kept(item, card, found.set_code, language, bare=named != typed)
         return self._corrected(item, self._in_code(found, code), image_id, language or kept)
 
     def _corrected(self, item: ScanItem, found: Printing, image_id: Optional[int], language: Optional[str]) -> Dict[str, Any]:

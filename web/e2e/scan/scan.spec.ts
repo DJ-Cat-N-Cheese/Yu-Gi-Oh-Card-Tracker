@@ -826,6 +826,10 @@ test("a typed set code never changes the language by itself; the page says so, a
   await expectAccessible(page, ".dialog");
   await save();
   expect(await items(page)).toMatchObject([{ set_code: german, language: "DE" }]);
+  await type(english.replace("-EN", "-")); // the catalog has it only with letters
+  await expect(dialog.getByText(`Language stays German: ${german}.`)).toBeVisible();
+  await save();
+  expect(await items(page)).toMatchObject([{ set_code: german, language: "DE", new_printing: false }]);
   await type(english);
   await dialog.getByRole("button", { name: "Change to English" }).click();
   await expect(dialog.getByText("Language stays")).toHaveCount(0);

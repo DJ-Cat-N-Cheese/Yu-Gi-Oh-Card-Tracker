@@ -3,7 +3,7 @@ import { expect, type Locator, type Page } from "@playwright/test";
 import { change, makeCollection, openSignedIn } from "../app/helpers";
 import { addScan } from "../card/helpers";
 import { entriesOf, line, ownName, record } from "../money/helpers";
-import { test } from "../quiet";
+import { test } from "../lock";
 
 const COPY = { card_id: 1002, variant_id: "v2-0", set_code: "DS12-EN002", rarity: "Super Rare" };
 const nameOf = (file: string) => file.replace(".json", "");
@@ -65,7 +65,7 @@ async function sale(page: Page, buyer: string): Promise<Locator> {
   return window;
 }
 
-test.describe.configure({ mode: "default" }); // one after the other: they share the choices of the server
+test.describe.configure({ mode: "default" }); // one after the other, so that no more than one of them waits
 
 test("a sale takes its cards out of the collection it was written for", async ({ page }) => {
   const { here, there } = await two(page);
@@ -205,3 +205,36 @@ test("a scan is moved to the copy of the collection it was chosen from", async (
   await viewer.getByRole("button", { name: "Move the scan" }).click();
   expect((await sent).postDataJSON()).toMatchObject({ file: here });
 });
+
+for (const way of ["a tap on the card", "the button on the page of the card"]) {
+  test(`a look at a card of another collection leaves nothing behind: ${way}`, async ({ page }) => {
+    const mine = await makeCollection(page, "Mine", way.startsWith("the") ? [{ ...COPY, quantity: 1 }] : []);
+    const other = await makeCollection(page, "Other", [{ ...COPY, quantity: 2 }]);
+    await change(page, "PATCH", "/preferences", { collection: mine, owned_from: "all" });
+    await openSignedIn(page, "/cards");
+    await page.getByRole("searchbox").first().fill("Silent Dragon 2");
+    await page.locator(".tile").getByRole("link", { name: /Silent Dragon 2$/ }).first().click();
+    const where = page.locator(".card-where", { hasText: /^In / });
+    if (way.startsWith("the")) {
+      await expect(where).toBeVisible();
+      await page.getByRole("button", { name: `2 in ${nameOf(other)}` }).click();
+    }
+    // The other tests may have this card in more collections, so the first one shown need not be `other`.
+    await expect(where).toBeVisible();
+    const shown = ((await where.locator("b").textContent()) ?? "").trim();
+    expect(shown).not.toBe(way.startsWith("the") ? nameOf(mine) : "");
+    if (way.startsWith("the")) expect(shown).toBe(nameOf(other));
+    await page.locator("main").getByRole("button", { name: "Add copy" }).first().click();
+    await expect(page.getByRole("dialog", { name: "Add copy" }).getByLabel("Collection")).toHaveValue(`${shown}.json`);
+    await page.keyboard.press("Escape");
+    for (const path of ["/cards", "/storage", "/scan"]) {
+      await page.locator(`a[href='${path}']`).filter({ visible: true }).first().click();
+      await expect(page).toHaveURL(new RegExp(`${path}$`));
+      if (path === "/cards") continue; // it shows all collections here
+      await expect(open(page)).toHaveText(nameOf(mine));
+      await page.waitForTimeout(300);
+      await expect(open(page)).toHaveText(nameOf(mine));
+    }
+    await expect(page.locator(".toast", { hasText: "You are now in" })).toBeHidden();
+  });
+}
