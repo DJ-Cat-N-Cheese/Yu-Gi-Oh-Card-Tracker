@@ -13904,6 +13904,11 @@ export interface components {
             collection: string | null;
             /** Added To Collection */
             added_to_collection: boolean;
+            /**
+             * Removable
+             * @description Copies that `DELETE /purchases/{id}?remove_cards=true` looks for in the collection: put there by this order, not sold
+             */
+            removable: number;
         };
         /** LineInput */
         LineInput: {

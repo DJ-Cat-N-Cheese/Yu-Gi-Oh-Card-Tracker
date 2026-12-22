@@ -70,6 +70,30 @@ test("an order on its way waits, and its cards come with the parcel", async ({ p
   expect(await copiesIn(page, file)).toBe(0);
 });
 
+test("an imported order can take its cards along when it is deleted", async ({ page }) => {
+  await openSignedIn(page, "/import");
+  const file = await ownFile(page, "Gone");
+  const reference = numbered();
+  await page.goto(`/import/${await makeImport(page, file, purchase(reference, ownName("Kartenhaus Nord"), "arrived"))}`);
+  await page.getByRole("button", { name: /^Import 4 copies/ }).click();
+  await expect(page.getByText(/^Imported: /)).toBeVisible();
+  expect(await copiesIn(page, file)).toBe(4);
+  const [entry] = (await entriesOf(page, reference)).entries;
+  await page.goto(`/money/purchases/${entry!.id}`);
+  await page.getByRole("button", { name: "Delete", exact: true }).click();
+  const window = page.getByRole("dialog", { name: "Delete this order?" });
+  await expect(window.getByRole("radio", { name: /Keep the cards/ })).toBeChecked();
+  await window.getByRole("radio", { name: /Remove the cards too/ }).check();
+  await expect(window.getByText("4 copies leave the collection")).toBeVisible();
+  await expectAccessible(page);
+  await window.getByRole("button", { name: "Delete order" }).click();
+  await expect(window).toHaveCount(0);
+  await expect.poll(() => copiesIn(page, file)).toBe(0);
+  await message(page).getByRole("button", { name: "Undo" }).first().click();
+  await expect.poll(() => copiesIn(page, file)).toBe(4);
+  expect((await entriesOf(page, reference)).entries).toHaveLength(1);
+});
+
 test("the same order again brings its new dates, and never its cards", async ({ page }) => {
   await openSignedIn(page, "/import");
   const file = await ownFile(page, "Again");

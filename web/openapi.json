@@ -50342,6 +50342,11 @@
           "added_to_collection": {
             "type": "boolean",
             "title": "Added To Collection"
+          },
+          "removable": {
+            "type": "integer",
+            "title": "Removable",
+            "description": "Copies that `DELETE /purchases/{id}?remove_cards=true` looks for in the collection: put there by this order, not sold"
           }
         },
         "type": "object",
@@ -50362,7 +50367,8 @@
           "sources",
           "unknown_quantity",
           "collection",
-          "added_to_collection"
+          "added_to_collection",
+          "removable"
         ],
         "title": "LineDetail"
       },

@@ -24,7 +24,7 @@ type Removal = Pick<ReturnType<typeof useChange<{ cards: boolean }, unknown>>, "
 export function Remove({ open, entry, change, onClose }: Asked & { change: Removal }) {
   const [cards, setCards] = useState(false);
   const all = entry.line_list.reduce((sum, { quantity }) => sum + quantity, 0);
-  const added = entry.line_list.reduce((sum, { quantity, added_to_collection: here }) => sum + (here ? quantity : 0), 0);
+  const added = entry.line_list.reduce((sum, { removable }) => sum + removable, 0);
   const gone = entry.used_by.filter(({ type }) => type !== "open").reduce((sum, { copies: some }) => sum + some, 0);
   const openings = entry.used_by.filter(({ type }) => type === "open");
   const isNote = entry.state === "undone" || entry.state === "no_date";
