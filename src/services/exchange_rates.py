@@ -193,23 +193,35 @@ def _write_table(path: str, days: Mapping[str, Mapping[str, float]], complete: b
 
 
 def merged(*documents: Any) -> Optional[Dict[str, Any]]:
-    """The days of several ``rates.json`` in one; where two have the same, the later one counts. For restoring a backup."""
+    """The days of several ``rates.json`` in one; where two have the same, the later one counts. For restoring a backup.
+    The result has every day since 1999 only if that is true of the one that reaches furthest."""
     days: Published = {}
-    complete = False
+    furthest = ("", False)
     for document in documents:
         try:
             table = _Table(document)
         except (ValueError, TypeError, KeyError, AttributeError):
             continue
-        complete = complete or table.complete
+        furthest = max(furthest, (table.days[-1] if table.days else "", table.complete))
         for name in table.columns:
             for day, value in table.of(name).items():
                 days.setdefault(day, {})[name] = value
     if not days:
         return None
     order = sorted(days)
-    return {"schema_version": 2, "source": "European Central Bank", "complete": complete, "days": order, "per_eur": {
+    return {"schema_version": 2, "source": "European Central Bank", "complete": furthest[1], "days": order, "per_eur": {
         name: [days[day].get(name) for day in order] for name in sorted({n for rates in days.values() for n in rates})}}
+
+
+def merged_by_hand(theirs: Any, here: Any) -> Dict[str, Dict[str, str]]:
+    """The rates somebody entered, of a backup and of this installation. Where both have one, that of here counts."""
+    rates: Dict[str, Dict[str, str]] = {}
+    for document in (theirs, here):
+        found = document.get("rates") if isinstance(document, dict) else None
+        for currency, days in (found if isinstance(found, dict) else {}).items():
+            if isinstance(days, dict):
+                rates.setdefault(currency, {}).update(days)
+    return rates
 
 
 _cache: Dict[str, Tuple[Any, Any]] = {}

@@ -125,5 +125,5 @@ One file per source and day, one list per value; position *n* of every list is t
 `null` means "no price published". The exchange rates come from the European Central Bank (source: ECB), which allows
 free use as long as they are not altered and the source is named. They are reference rates for information, not what
 a bank or PayPal charged. `data/sources/` holds the last download of each file and the status; it can be deleted at any time and
-is not part of a backup. `data/prices/` is part of it. Restoring a backup keeps the price days, rates, collection totals
+is not part of a backup. `data/prices/` is part of it. Restoring a backup keeps the price days, exchange rates (also those by hand; where both have one, the present one), collection totals
 and stated product links recorded since, and still remembers which sites refused the app.

@@ -84,7 +84,7 @@ def test_when_nothing_can_be_fetched_the_newest_rate_stays_for_a_month(rates):
 def test_a_rate_by_hand_wins_and_no_download_touches_it(rates):
     assert rates.set_by_hand("USD", FRIDAY, "1.3") == (None, "1.3")
     rates.keep({FRIDAY: {"USD": 1.25}, "2026-10-06": {"USD": 1.4}}, complete=True)
-    assert said(rates.find("USD", SATURDAY)) == (FRIDAY, "1.3", "hand") and rates.of_ecb("USD", SUNDAY).per_eur == "1.26"
+    assert said(rates.find("USD", SATURDAY)) == (FRIDAY, "1.3", "hand") and rates.of_ecb("USD", SUNDAY).per_eur == "1.25"
     assert said(rates.find("USD", "2026-10-06")) == ("2026-10-06", "1.4", "ecb")
     rates.set_by_hand("USD", SATURDAY, 1.31)
     assert said(rates.find("USD", SUNDAY)) == (SATURDAY, "1.31", "hand")
@@ -241,6 +241,22 @@ def test_a_restore_keeps_the_days_of_both(tmp_path):
     both = ExchangeRates(str(there / "prices"))
     assert both.series("USD") == {FRIDAY: 1.25, MONDAY: 1.28} and both.table().complete
     assert merged({}, {"days": 3}) is None
+
+
+def test_an_older_backup_replaces_no_newer_rate_and_hides_no_gap(tmp_path):
+    here, there = tmp_path / "here", tmp_path / "there"
+    old, now = ExchangeRates(str(there / "prices")), ExchangeRates(str(here / "prices"))
+    old.keep({"2026-01-05": {"USD": 1.1}, FRIDAY: {"USD": 1.2}}, complete=True)
+    old.set_by_hand("USD", FRIDAY, "1.3")
+    old.set_by_hand("TWD", FRIDAY, "36")
+    now.keep({FRIDAY: {"USD": 1.25}, MONDAY: {"USD": 1.28}})  # the days before are missing, and it knows that
+    now.set_by_hand("USD", FRIDAY, "1.24")
+    now.set_by_hand("USD", MONDAY, "1.27")
+    assert backup_service._keep_price_days(str(here), str(there))[1] is True
+    both = ExchangeRates(str(there / "prices"))
+    assert both.table().of("USD") == {"2026-01-05": 1.1, FRIDAY: 1.25, MONDAY: 1.28}
+    assert not both.table().complete  # so everything is fetched once more
+    assert both.by_hand() == {"USD": {FRIDAY: "1.24", MONDAY: "1.27"}, "TWD": {FRIDAY: "36"}}
 
 
 def test_rates_are_in_a_backup(tmp_path):

@@ -68,6 +68,7 @@ UNFINISHED_PRICES = "prices/raw/tcgplayer.partial.json.gz"
 # Recorded price days cannot be fetched again: a restore adds them to those of the bundle.
 PRICE_SERIES = "prices/series/"  # the same by product; the only place of days whose daily file was removed
 PRICE_DAYS, PRICE_RATES, SOURCE_STATUS = "prices/raw/", "prices/rates.json", "sources/status.json"
+RATES_BY_HAND = "prices/rates-by-hand.json"
 # Nobody can calculate or state these again either: a restore joins both versions.
 TOTALS, STATED_LINKS = "prices/collection_totals.json", "prices/recorded_links.json"
 FETCHED_DAYS = "prices/archive.json"  # which days came from an archive, so that nobody misses those between them
@@ -777,10 +778,15 @@ def _keep_price_days(data_dir: str, staging: str) -> Tuple[int, bool]:
             json.dump(value, handle, indent=1, sort_keys=True)
 
     here, theirs = load(data_dir, PRICE_RATES), load(staging, PRICE_RATES)
-    both = exchange_rates.merged(here, theirs)
+    both = exchange_rates.merged(theirs, here)  # what is known here is newer than the backup
     more_rates = both is not None and both != exchange_rates.merged(theirs)
     if more_rates:
         save(PRICE_RATES, both)
+    typed, theirs = load(data_dir, RATES_BY_HAND), load(staging, RATES_BY_HAND)
+    entered = exchange_rates.merged_by_hand(theirs, typed)
+    if entered != exchange_rates.merged_by_hand(theirs, {}):
+        save(RATES_BY_HAND, {**theirs, **typed, "rates": entered})
+        more_rates = True
     resting = {name: {k: entry[k] for k in ("not_before", "last_error", "last_error_at", "failures") if k in entry}
                for name, entry in load(data_dir, SOURCE_STATUS).items() if isinstance(entry, dict) and entry.get("not_before")}
     if resting:
@@ -1133,7 +1139,7 @@ def _finish(bundle_path: str, data_dir: str, report: Dict[str, Any], convert_leg
         manifest = read_manifest(bundle)
     restored = _local_files(data_dir)
     completed = {*JOINED, OVERLAY_QUESTION} | {item["path"] for item in manifest["files"] if item["path"].startswith(f"{REVIEW_PHOTOS}/")
-                               and item["path"] not in restored} | ({PRICE_RATES} if mode == "replace" and report.pop("more_rates", False) else set())
+                               and item["path"] not in restored} | ({PRICE_RATES, RATES_BY_HAND} if mode == "replace" and report.pop("more_rates", False) else set())
     completed |= set(plan.get("conflicts") or [])  # `merge`: they stay as they are here, on purpose
 
     def is_there(item: Dict[str, Any]) -> bool:
