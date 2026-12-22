@@ -45835,6 +45835,11 @@
             "title": "Changed",
             "description": "Copies with another condition, edition, language or printing"
           },
+          "ban_cards": {
+            "type": "integer",
+            "title": "Ban Cards",
+            "description": "Cards that changed on ban lists"
+          },
           "cards": {
             "items": {
               "$ref": "#/components/schemas/EventCard"
@@ -45895,6 +45900,7 @@
           "removed",
           "moved",
           "changed",
+          "ban_cards",
           "cards",
           "card_count",
           "summary",
@@ -46034,6 +46040,11 @@
             "title": "Changed",
             "description": "Copies with another condition, edition, language or printing"
           },
+          "ban_cards": {
+            "type": "integer",
+            "title": "Ban Cards",
+            "description": "Cards that changed on ban lists"
+          },
           "cards": {
             "items": {
               "$ref": "#/components/schemas/EventCard"
@@ -46105,6 +46116,7 @@
           "removed",
           "moved",
           "changed",
+          "ban_cards",
           "cards",
           "card_count",
           "summary",

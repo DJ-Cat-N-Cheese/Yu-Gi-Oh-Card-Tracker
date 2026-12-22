@@ -6,10 +6,11 @@ card is the same copy: it was moved if only its place is another one, else it wa
 
 from __future__ import annotations
 
-from typing import Any, Callable, Dict, Iterator, List, Mapping, NamedTuple, Optional, Tuple
+from typing import Any, Callable, Dict, Iterator, List, Mapping, NamedTuple, Optional, Sequence, Tuple
 
 KINDS = ("added", "removed", "moved", "changed")
 Row = Mapping[str, Any]
+_Way = Tuple[str, Callable[[Row], Tuple[Any, ...]]]
 _Open = List[Any]  # [copies that are not explained yet, their stack]
 
 
@@ -37,16 +38,18 @@ def _place(row: Row) -> Tuple[Any, ...]:
 
 
 # What has to be the same for two stacks to hold the same copies, the surest first.
-_SAME: Tuple[Tuple[str, Callable[[Row], Tuple[Any, ...]]], ...] = (
+_SAME: Tuple[_Way, ...] = (
     ("moved", lambda row: (_printing(row), _traits(row))),
     ("changed", lambda row: (_printing(row), _place(row))),
-    ("changed", lambda row: (_traits(row), _place(row))),  # another printing was written down for them
     ("changed", _printing),
 )
+# In a correction the same copies get another printing. Anywhere else those are other copies.
+_CORRECTED: _Way = ("changed", lambda row: (_traits(row), _place(row)))
 
 
-def lines_between(before: Mapping[str, Row], after: Mapping[str, Row]) -> List[Line]:
-    """One line per stack, what is new first. Stacks with as many copies as before have none."""
+def lines_between(before: Mapping[str, Row], after: Mapping[str, Row], corrected: bool = False) -> List[Line]:
+    """One line per stack, what is new first. Stacks with as many copies as before have none.
+    ``corrected``: it was a correction of printings, or takes one back."""
     gained: List[_Open] = []
     lost: List[_Open] = []
     for key, row in after.items():
@@ -56,12 +59,12 @@ def lines_between(before: Mapping[str, Row], after: Mapping[str, Row]) -> List[L
     for key, row in before.items():
         if key not in after and number(row.get("quantity")):
             lost.append([number(row.get("quantity")), row])
-    same = list(_same_copies(gained, lost)) if gained and lost else []
+    same = list(_same_copies(gained, lost, (*_SAME, _CORRECTED) if corrected else _SAME)) if gained and lost else []
     return [*(Line("added", copies, row) for copies, row in gained if copies), *(Line("removed", copies, row) for copies, row in lost if copies), *same]
 
 
-def _same_copies(gained: List[_Open], lost: List[_Open]) -> Iterator[Line]:
-    for kind, sameness in _SAME:
+def _same_copies(gained: List[_Open], lost: List[_Open], ways: Sequence[_Way]) -> Iterator[Line]:
+    for kind, sameness in ways:
         left: Dict[Tuple[Any, ...], List[_Open]] = {}
         for one in lost:
             if one[0]:

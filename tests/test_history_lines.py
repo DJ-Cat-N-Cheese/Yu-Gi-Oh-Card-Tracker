@@ -2,7 +2,9 @@
 
 import time
 
+from src.core import audit_snapshots
 from src.core.audit import AuditLog, audit
+from src.services import catalog_repair, history_events, printing_correction
 from src.services.history_events import CARDS_KEPT, HistoryEvents
 from src.services.history_lines import joined, lines_between, lines_of_old
 from tests.api_coverage_helpers import client, env  # noqa: F401
@@ -14,10 +16,10 @@ def stack(card=1, copies=1, place="Box", condition="Near Mint", language="EN", f
             "language": language, "first_edition": first, "storage_location": place, "storage_position": None, "quantity": copies, **more}
 
 
-def told(before, after):
+def told(before, after, corrected=False):
     rows = [{str(at if row is None else tuple(row[key] for key in ("card_id", "variant_id", "condition", "language", "first_edition", "storage_location"))): row
              for at, row in enumerate(side)} for side in (before, after)]
-    return [(line.kind, line.copies) for line in lines_between(*rows)]
+    return [(line.kind, line.copies) for line in lines_between(*rows, corrected)]
 
 
 def test_the_same_copies_are_found_again():
@@ -26,7 +28,8 @@ def test_the_same_copies_are_found_again():
     assert told([stack(copies=3)], [stack(copies=1), stack(copies=2, place="Binder")]) == [("moved", 2)]
     assert told([stack()], [stack(condition="Played")]) == [("changed", 1)]
     assert told([stack()], [stack(condition="Played", place="Binder")]) == [("changed", 1)]
-    assert told([stack()], [stack(variant="w", set_code="DS-2")]) == [("changed", 1)], "another printing was written down for the same copy"
+    assert told([stack()], [stack(variant="w", set_code="DS-2")]) == [("added", 1), ("removed", 1)], "another printing is another copy"
+    assert told([stack()], [stack(variant="w", set_code="DS-2")], True) == [("changed", 1)], "unless it was corrected"
     assert told([stack()], [stack(variant="w", place="Binder", condition="Played")]) == [("added", 1), ("removed", 1)]
     assert told([stack(1)], [stack(2)]) == [("added", 1), ("removed", 1)], "another card is no change"
     assert told([stack(copies=2, purchase_price=1)], [stack(copies=2, purchase_price=2)]) == []
@@ -105,6 +108,33 @@ def test_a_changed_copy_and_its_undo_are_about_cards_and_a_new_price_is_not(web)
     row = stack()
     audit.record("collection", "Main.json", "update", before={"cards": {"a": row}}, after={"cards": {"a": {**row, "market_value": 3}}})
     assert newest(web)["kind"] == "edited" and newest(web, view="cards")["id"] == undo["id"]
+
+
+def test_a_corrected_printing_is_a_change_and_so_is_its_undo(web):
+    assert history_events._CORRECTIONS == {printing_correction.NAME, catalog_repair.NAME}
+    add(web, (1, 2))
+    was, now = {"card_id": 1, "set_code": "LOB-001", "rarity": "Ultra Rare"}, {"set_code": "SDK-001", "rarity": "Ultra Rare"}
+    send = lambda *operations: web("POST", "/collections/Main.json/batch", {"operations": operations})  # noqa: E731
+    figures = lambda: [newest(web)[key] for key in ("added", "removed", "changed")]  # noqa: E731
+    send({"op": "edit", "entry": was, "changes": {}, "printing": now})
+    assert figures() == [0, 0, 2]
+    detail = web("GET", f"/history/events/{newest(web)['id']}")
+    assert [(line["before"]["set_code"], line["set_code"]) for line in detail["lines"]] == [("LOB-001", "SDK-001")]
+    web("POST", "/undo", {"operation_id": detail["undo"]["operation_id"]})
+    assert figures() == [0, 0, 2] and newest(web)["kind"] == "undo"
+    assert [(line["kind"], line["set_code"]) for line in web("GET", f"/history/events/{newest(web)['id']}")["lines"]] == [("changed", "LOB-001")]
+
+    send({"op": "remove", "quantity": 1, "entry": was}, {"op": "add", "card_id": 1, "quantity": 1, **now})
+    assert figures() == [1, 1, 0], "one was taken out and another one put in"
+    web("POST", "/undo", {"operation_id": web("GET", f"/history/events/{newest(web)['id']}")["undo"]["operation_id"]})
+    assert figures() == [1, 1, 0]
+
+
+def test_ban_lists_say_how_many_cards_changed(env):  # noqa: F811
+    old, new = ({"date": day, "cards": {str(card): "Limited" for card in cards}} for day, cards in (("1", range(300)), ("2", range(1, 302))))
+    audit_snapshots.record_document_change("banlist", "TCG", old, new, summary="Saved banlist TCG")
+    audit_snapshots.record_document_change("banlist", "OCG", None, new, summary="Created banlist OCG")
+    assert [event.ban_cards for event in history_events.history_events.page(kind="banlists").events] == [301, 3]
 
 
 def test_old_lines_say_what_they_know(tmp_path):

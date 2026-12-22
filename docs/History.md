@@ -213,8 +213,8 @@ superseded, blank, unreadable with reason). The original files stay.
 `GET /history/events` tells the same log as a person would: everything written under one correlation id is one
 event ("3 cards added", "Bought from a shop"), newest first, with its kind, copies added, removed and moved, the
 first pictures, purchase or sale, and whether it was undone. Copies that left one stack and came to another of the
-same card count as moved if only their place is another one, else as changed (condition, edition, language or
-printing); only what is left counts as added or removed. Filters: `kind` (`added`, `removed`, `moved`, `changed`,
+same card count as moved if only their place is another one, else as changed (condition, edition, language, or
+the printing in a correction); only what is left counts as added or removed. Filters: `kind` (`added`, `removed`, `moved`, `changed`,
 `bought`, `sold`, `opened`, `banlists`, `decks`, `updates`, which has the ban lists too) and `collection`, which
 leaves out what only concerns other collections. Without `view` the answer has everything. `view=cards` leaves out
 what is not about cards or ban lists (prices, exchange rates, sets, decks, settings, empty storages, new prices of
@@ -224,7 +224,8 @@ Pages go on with `before=<next>`, so new events do not shift them. `GET /history
 `lines`, what happened to the copies of each stack with set code, rarity, condition, language, edition and storage, up
 to 500 of each kind, with `before` for moved and changed copies (`null`: older entries do not know it); and
 `undo`: an `operation_id` for `POST /undo`, `decks` for `POST /decks/restore`, or the reason why not.
-`GET /history/totals?start=...&start=...` counts the copies added and removed in each period.
+`GET /history/totals?start=...&start=...` counts the copies added and removed in each period. A move or a corrected set
+code or rarity is in neither number, also if it was done together with something else.
 
 `src/services/history_events.py` keeps the events in memory and reads only what was appended to the log since. The
 first reading takes about 1.4 seconds for 100,000 entries (110 MB) and is done in the background when the app starts;

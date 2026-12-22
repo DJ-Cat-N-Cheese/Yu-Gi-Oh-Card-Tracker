@@ -12235,6 +12235,11 @@ export interface components {
              */
             changed: number;
             /**
+             * Ban Cards
+             * @description Cards that changed on ban lists
+             */
+            ban_cards: number;
+            /**
              * Cards
              * @description The first ones of each kind; all in GET /history/events/{id}
              */
@@ -12324,6 +12329,11 @@ export interface components {
              * @description Copies with another condition, edition, language or printing
              */
             changed: number;
+            /**
+             * Ban Cards
+             * @description Cards that changed on ban lists
+             */
+            ban_cards: number;
             /**
              * Cards
              * @description The first ones of each kind; all in GET /history/events/{id}

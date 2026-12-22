@@ -72,7 +72,7 @@ def _event(event: Event, every_card: bool = False) -> Dict[str, Any]:
         "actor": event.actor, "by_key": event.key, "collections": sorted(event.collections), "storages": event.storages, "storage_gone": event.storage_gone,
         "decks": event.decks, "folders": event.folders, "product": event.product,
         "deal": EventDeal(partner=deal["with"], copies=deal["copies"], total=deal["total"], currency=deal["currency"]) if deal else None,
-        "added": event.added, "removed": event.removed, "moved": event.moved, "changed": event.altered,
+        "added": event.added, "removed": event.removed, "moved": event.moved, "changed": event.altered, "ban_cards": event.ban_cards,
         "cards": _cards(event, every_card),
         "card_count": len(event.cards) + event.more_cards, "summary": "; ".join(event.summaries), "operation": event.operation,
         "entries": event.entries, "undone": event.undone,
@@ -204,7 +204,7 @@ def _undo_of(event: Event) -> EventUndo:
         problem = deck_suggestions.undo_problem(deck, one)
         return EventUndo(possible=problem is None, reason=f"{problem}." if problem else "",
                          suggestion=EventSuggestion(folder=folder, filename=filename, id=one.id))
-    if event.added or event.removed or event.moved:
+    if event.added or event.removed or event.moved or event.altered:
         return EventUndo(possible=False, reason="This change is too old, or it was made in a way that cannot be undone from here.")
     return EventUndo(possible=False, reason=_why_not(event))
 

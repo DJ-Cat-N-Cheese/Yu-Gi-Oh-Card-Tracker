@@ -138,6 +138,7 @@ class HistoryEvent(BaseModel):
     removed: int
     moved: int
     changed: int = Field(description="Copies with another condition, edition, language or printing")
+    ban_cards: int = Field(description="Cards that changed on ban lists")
     cards: List[EventCard] = Field(description="The first ones of each kind; all in GET /history/events/{id}")
     card_count: int = Field(description="Different cards")
     summary: str

@@ -35,6 +35,7 @@ _UPDATES = {"catalog", "catalog_set", "catalog_sets", "catalog_overlay", "card",
 _SETTINGS = {"settings", "api_key", "backup"}
 _OPENINGS = {"start opening", "finish opening", "close pack", "reopen pack", "assign cards", "tick contents", "take packs",
              "return packs", "unpack case", "change opening", "release cards", "move cards", "correct card"}
+_CORRECTIONS = {"correct printing", "Catalog repair"}  # NAME of printing_correction.py and catalog_repair.py
 _Card = Tuple[int, Optional[int]]
 _DeckCards = Tuple[array, array]  # Main and Extra Deck
 
@@ -73,6 +74,8 @@ class Event:
     deals: List[Dict[str, Any]] = field(default_factory=list)  # the purchase or sale itself, as the ledger has it
     product: str = ""  # the sealed product that was opened
     undone: bool = False
+    corrected: bool = False  # other printings were written down for the same copies, or that was taken back
+    ban_cards: int = 0  # on the ban lists that changed
     undid_cards: bool = False  # an undo of something about cards
 
     @property
@@ -213,7 +216,7 @@ class HistoryEvents:
                 self._mark_undone(event, undone.get("operation_id"), undone.get("correlation_id"), *(undone.get("undone_again") or ()), *(self._deleted.get(one) for one in undone.get("restore_ids") or ()))
             elif not metadata.get("part"):
                 self._mark_undone(event, undone.get("operation_id"))
-                self._cards_undone(undone.get("correlation_id"), item)
+                self._cards_undone(event, undone.get("correlation_id"), item)
         if what == "collection":
             renamed = metadata.get("renamed_from")
             if action == "rename" and renamed and renamed != item:
@@ -254,7 +257,11 @@ class HistoryEvents:
                 event.restore_ids.append(str(metadata["restore_id"]))
                 self._deleted[str(metadata["restore_id"])] = event.id
         elif what in _UPDATES:
-            event.kinds.update(("banlist", "update") if what == "banlist" else ("update",))
+            event.kinds.add("update")
+            if what == "banlist":
+                event.kinds.add("banlist")
+                sides = (self._full(entry) if (metadata.get("stats") or {}).get("truncated") else None) or entry
+                event.ban_cards += len({key for side in ("before", "after") for key in sides.get(side) or () if str(key).startswith("cards/")})
         elif what in _SETTINGS:
             event.kinds.add("settings")
         elif what == "purchase":
@@ -280,13 +287,27 @@ class HistoryEvents:
             if event is not None:
                 event.undone = True
                 undo.undid_cards = undo.undid_cards or event.about_cards
+                self._undoes_correction(undo, event)
 
-    def _cards_undone(self, event_id: Any, collection: str) -> None:
+    def _cards_undone(self, undo: Event, event_id: Any, collection: str) -> None:
         """An event that changed several collections is undone when each of them is."""
         event = self._by_id.get(event_id) if isinstance(event_id, str) else None
         if event is not None:
             event.changed.discard(collection)
             event.undone = not event.changed
+            self._undoes_correction(undo, event)
+
+    def _undoes_correction(self, undo: Event, event: Event) -> None:
+        """What an undo did stands in the log before the line that says what it undoes: count it again."""
+        if not event.corrected or undo.corrected:
+            return
+        undo.corrected = True
+        entries, undo.lines_at = undo.lines_at, []
+        undo.added = undo.removed = undo.moved = undo.altered = undo.more_cards = 0
+        undo.cards.clear()
+        undo.kinds.difference_update(("added", "removed", "moved", "edited"))
+        for place in entries:
+            self._count(undo, self._entry_at(undo, place), place)
 
     def _of_ledger(self, event: Event, entry: Dict[str, Any], metadata: Mapping[str, Any]) -> None:
         event.ledger_ids.append(str(metadata["operation_id"]))
@@ -312,21 +333,35 @@ class HistoryEvents:
                     event.deals.append(_deal(record))
                 event.kinds.update({"buy": {"bought"}, "sell": {"sold"}, "open": {"opened"}}.get(str(record.get("type")), ()))
 
-    def _changes(self, entry: Dict[str, Any]) -> Tuple[Dict[str, Mapping[str, Any]], List[Line]]:
+    def _full(self, entry: Dict[str, Any]) -> Optional[Dict[str, Any]]:
+        try:
+            return self.log.load_blob(entry)
+        except (OSError, ValueError):
+            logger.warning("History: the complete change of %s cannot be read", entry.get("id"))
+            return None
+
+    @staticmethod
+    def _entry_at(event: Event, place: Tuple[str, int]) -> Dict[str, Any]:
+        with open(place[0], "rb") as handle:
+            handle.seek(place[1])
+            entry = orjson.loads(handle.readline())
+        if event.id not in (entry.get("correlation_id"), entry.get("id")):
+            raise ValueError("another entry stands there")  # the log was replaced a moment ago
+        return entry
+
+    def _changes(self, entry: Dict[str, Any], corrected: bool) -> Tuple[Dict[str, Mapping[str, Any]], List[Line]]:
         """The stacks an entry of the log is about, and what happened to their copies."""
         before, after = _rows(entry.get("before")), _rows(entry.get("after"))
         if ((entry.get("metadata") or {}).get("stats") or {}).get("truncated"):
-            try:
-                full = self.log.load_blob(entry) or {}
-                before, after = _rows(full.get("before")) or before, _rows(full.get("after")) or after
-            except (OSError, ValueError):
-                logger.warning("History: the complete change of %s cannot be read", entry.get("id"))
+            full = self._full(entry) or {}
+            before, after = _rows(full.get("before")) or before, _rows(full.get("after")) or after
         if not before and not after:
             return {}, lines_of_old(entry.get("after")) if entry.get("source") == "legacy" else []
-        return {**before, **after}, lines_between(before, after)
+        return {**before, **after}, lines_between(before, after, corrected)
 
     def _count(self, event: Event, entry: Dict[str, Any], place: Tuple[str, int]) -> None:
-        rows, lines = self._changes(entry)
+        event.corrected = event.corrected or entry.get("operation") in _CORRECTIONS
+        rows, lines = self._changes(entry, event.corrected)
         if lines:
             event.lines_at.append(place)
         for kind, copies, row, _ in lines:
@@ -407,14 +442,9 @@ class HistoryEvents:
     def lines(self, event: Event) -> List[Line]:
         """What happened to its copies, read from the log again. At most ``CARDS_KEPT`` lines of each kind."""
         found: List[Line] = []
-        for path, offset in list(event.lines_at):
+        for place in list(event.lines_at):
             try:
-                with open(path, "rb") as handle:
-                    handle.seek(offset)
-                    entry = orjson.loads(handle.readline())
-                if event.id not in (entry.get("correlation_id"), entry.get("id")):
-                    raise ValueError("another entry stands there")  # the log was replaced a moment ago
-                found += self._changes(entry)[1]
+                found += self._changes(self._entry_at(event, place), event.corrected)[1]
             except (OSError, ValueError, TypeError, AttributeError):
                 logger.warning("History: cards of the event %s cannot be read again", event.id)
         return joined(found, CARDS_KEPT)
