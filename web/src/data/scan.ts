@@ -115,7 +115,9 @@ export function undoHere(client: QueryClient, page: "scan" | "review"): void {
     undoing = true;
     try {
       await reload(client, { queryKey: sessionQuery.queryKey });
-      const step = stepOf(client.getQueryData(sessionQuery.queryKey), page);
+      const { status, error, data } = client.getQueryState(sessionQuery.queryKey) ?? {};
+      if (status === "error") return void say(`Not undone. ${messageOf(error)}`, { bad: true }); // the last step known here may not be the last one
+      const step = stepOf(data, page);
       if (!step) return;
       const { id, operation_id: save, summary, possible, reason } = step;
       if (save) rememberDone(client, [save])();
