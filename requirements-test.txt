@@ -1,5 +1,6 @@
 # Lightweight runtime and test dependencies for fast CI and local pytest runs.
-# Excludes the text reader (PyTorch, DocTR), which is mocked in unit tests.
+# Excludes heavy optional CV/ML scanner stacks (PyTorch, DocTR, OpenCV)
+# which are mocked in unit tests.
 fastapi==0.168.3
 uvicorn==0.58.0
 websockets==17.4
@@ -15,7 +16,6 @@ httpx
 Pillow
 pypdf
 numpy<2
-opencv-python>=4.8,<4.10  # the scanner tests draw their pictures with it (same as requirements.txt)
 orjson
 rapidfuzz
 beautifulsoup4

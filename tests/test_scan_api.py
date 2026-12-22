@@ -194,6 +194,7 @@ class PhotoEngine(FakeEngine):
 
 @pytest.fixture
 def engine(monkeypatch):
+    pytest.importorskip("cv2")  # without it the photo scan says so before it asks the engine
     engine = PhotoEngine()
     core = ScanCore(SimpleNamespace(_cards_cache=catalog()), make_engine=lambda *_a, **_k: engine)
     monkeypatch.setattr(scan_api, "_core", lambda: core)
