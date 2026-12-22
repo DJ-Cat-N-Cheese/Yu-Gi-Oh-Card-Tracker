@@ -99,15 +99,20 @@ def labelled_frames(raw_dir: str = RAW_DIR) -> List[tuple]:
 def save_label(content: bytes, card_id: int, raw_dir: str = RAW_DIR) -> str:
     """Store an image as a labelled frame ``<card_id>.jpg`` / ``<card_id>(n).jpg``; returns its path."""
     os.makedirs(raw_dir, exist_ok=True)
-    path = os.path.join(raw_dir, f"{int(card_id)}.jpg")
-    n = 1
-    while os.path.exists(path):
-        path = os.path.join(raw_dir, f"{int(card_id)}({n}).jpg")
-        n += 1
-    tmp = path + ".tmp"
-    with open(tmp, "wb") as f:
-        f.write(content)
-    os.replace(tmp, path)
+    n = 0
+    while True:
+        path = os.path.join(raw_dir, f"{int(card_id)}({n}).jpg" if n else f"{int(card_id)}.jpg")
+        try:
+            handle = open(path, "xb")  # the name belongs to whoever makes the file, also of two at the same moment
+            break
+        except FileExistsError:
+            n += 1
+    try:
+        with handle:
+            handle.write(content)
+    except BaseException:
+        os.remove(path)
+        raise
     return path
 
 
