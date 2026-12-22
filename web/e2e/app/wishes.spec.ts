@@ -97,3 +97,19 @@ test("without a connection a change says so at once and nothing is sent", async 
   await page.getByRole("button", { name: "Try again" }).first().click();
   await expect(copies.getByRole("textbox")).toHaveValue("3");
 });
+
+test("a card pressed right after typing opens, and the search is there on the way back", async ({ page }) => {
+  await ownCollection(page, "Typed", [DRAGON]);
+  await openSignedIn(page, "/cards");
+  const name = (await page.locator(".tile .name").textContent())!;
+  await page.route("**/assets/CardPage*", async (route) => {
+    await new Promise((done) => setTimeout(done, 600)); // longer than the address waits
+    await route.continue();
+  });
+  const search = page.getByRole("searchbox", { name: "Search" });
+  await search.fill(name);
+  await cards(page).first().click();
+  await expect(page).toHaveURL(/\/cards\/1024/);
+  await page.goBack();
+  await expect(search).toHaveValue(name);
+});
