@@ -12297,7 +12297,7 @@ export interface components {
         HomeStatus: {
             /**
              * Scans To Check
-             * @description Cards of Review without an answer, scanned and imported
+             * @description Cards of Review without an answer, scanned and imported, without the skipped ones
              */
             scans_to_check: number | null;
             /**

@@ -7,12 +7,6 @@ import type { Library } from "../../data/library";
 export type Status = components["schemas"]["HomeStatus"];
 type Added = components["schemas"]["AddedCopies"];
 
-/** What waits and what was spent. Every change of anything can be about it, and "history" is loaded again after each. */
-export const statusQuery = queryOptions({
-  queryKey: ["history", "home"],
-  queryFn: ({ signal }) => take(api.GET("/api/v1/home", { signal })),
-});
-
 export const addedQuery = (file: string) =>
   queryOptions({
     queryKey: ["history", "added", file],
