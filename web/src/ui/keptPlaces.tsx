@@ -1,9 +1,7 @@
-import { createContext, type HTMLAttributes, type PointerEvent, type ReactElement, type ReactNode, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { createContext, type HTMLAttributes, type ReactElement, type ReactNode, type RefObject, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 
-/** The pointer has rested when nothing was pressed or moved for so long. */
-const REST_MS = 500;
-/** So long an empty place shows at least, so that a press just then does not reach what comes there. */
-const SEEN_MS = 250;
+import { Glide } from "./Glide";
+import { Rest } from "./rest";
 
 interface Rows {
   count: number;
@@ -67,13 +65,13 @@ function useStayingRows({ count, render, keyAt }: Rows): Rows & { stay: Stay } {
 
 /**
  * Nothing moves under the finger: from the first press on, the rows keep their order. The place of one that goes stays,
- * empty, until the pointer has rested or left the list. So fast presses never reach the next card, and every press means
- * the card that is seen there.
+ * empty, until a moment after the last press or until the mouse is clearly away; then the others glide there. So fast
+ * presses never reach the next card, and every press means the card that is seen there. `root` belongs on the list.
  */
 export function useKeptPlaces(all: Rows) {
   const { count, render, keyAt, stay } = useStayingRows(all);
   const [order, setOrder] = useState<readonly string[]>();
-  const root = useRef<Element>(null);
+  const root = useRef<HTMLElement>(null);
   const [gapHeight, setGapHeight] = useState(0);
   /** For every place the row that is there now. */
   const places = useMemo(() => {
@@ -110,17 +108,14 @@ export function useKeptPlaces(all: Rows) {
     onPointerDownCapture: (event) => {
       const row = event.target instanceof Element && event.currentTarget.contains(event.target) ? event.target.closest("li") : null;
       if (!row) return;
-      root.current = event.currentTarget;
       setGapHeight(row.offsetHeight);
       if (!isKept) setOrder(Array.from({ length: count }, (_, index) => keyAt(index)));
-      rest.pressed(event);
+      rest.pressed(row.getBoundingClientRect());
     },
     onPointerUpCapture: () => rest.released(),
     onPointerCancelCapture: () => rest.released(),
-    onPointerMove: (event) => rest.moved(event),
-    onPointerLeave: ({ pointerType }) => {
-      if (pointerType === "mouse") setOrder(undefined);
-    },
+    onPointerMove: (event) => event.pointerType === "mouse" && rest.moved(event),
+    onPointerLeave: ({ pointerType }) => pointerType === "mouse" && rest.away(),
   } : {};
   return {
     count: places?.length ?? count,
@@ -129,61 +124,14 @@ export function useKeptPlaces(all: Rows) {
       return row === undefined ? <li key={`gone ${order![at]}`} className="kept-place" aria-hidden="true" style={{ minHeight: gapHeight }} /> : render(row);
     },
     list,
-    around: (children: ReactNode) => <Staying value={stay}>{children}</Staying>,
+    root,
+    around: (children: ReactNode) => <Staying value={stay}>{keyAt ? <Glide root={root} keyAt={(at) => (places ? order![at] : at < count ? keyAt(at) : undefined)}>{children}</Glide> : children}</Staying>,
   };
-}
-
-/** Says when the places that are kept may close. */
-class Rest {
-  private at = 0;
-  private x = 0;
-  private y = 0;
-  private isDown = false;
-  private isKept = false;
-  private changedAt = 0;
-  private timer: ReturnType<typeof setTimeout> | undefined;
-  private readonly close: () => void;
-
-  constructor(close: () => void) {
-    this.close = close;
-  }
-
-  pressed({ clientX, clientY }: PointerEvent): void {
-    this.isDown = true;
-    this.use(clientX, clientY);
-  }
-  released(): void {
-    this.isDown = false;
-    this.use(this.x, this.y);
-  }
-  moved({ clientX, clientY, buttons }: PointerEvent): void {
-    // A browser also reports a move when only the page under the pointer has changed.
-    if (clientX === this.x && clientY === this.y) return;
-    this.isDown = buttons !== 0;
-    this.use(clientX, clientY);
-  }
-  changed(isKept: boolean): void {
-    this.isKept = isKept;
-    this.changedAt = performance.now();
-    this.wait();
-  }
-  stop(): void {
-    clearTimeout(this.timer);
-  }
-
-  private use(x: number, y: number): void {
-    [this.at, this.x, this.y] = [performance.now(), x, y];
-    this.wait();
-  }
-  private wait(): void {
-    clearTimeout(this.timer);
-    if (this.isKept && !this.isDown) this.timer = setTimeout(this.close, Math.max(this.at + REST_MS, this.changedAt + SEEN_MS) - performance.now());
-  }
 }
 
 /** A short list whose rows can go by a press. `empty`: shows once the last one has really gone. */
 export function KeptList({ label, className = "list", empty, ...rows }: Rows & { label: string; className?: string; empty?: ReactNode }) {
-  const { count, render, list, around } = useKeptPlaces(rows);
+  const { count, render, list, root, around } = useKeptPlaces(rows);
   if (count === 0 && empty) return around(empty);
-  return around(<ul className={className} aria-label={label} {...list}>{Array.from({ length: count }, (_, at) => render(at))}</ul>);
+  return around(<ul className={className} aria-label={label} {...list} ref={root as RefObject<HTMLUListElement | null>}>{Array.from({ length: count }, (_, at) => render(at))}</ul>);
 }

@@ -28,6 +28,9 @@ export function keyOf({ entries, conditions, languages, storages }: Collection, 
   ].join("|");
 }
 
+/** The card in the key of a stack. */
+export const cardOfKey = (key: string): number => Number(key.slice(0, key.indexOf("|")));
+
 function numberIn(words: string[], word: string): number {
   const at = words.indexOf(word);
   return at >= 0 ? at : words.push(word) - 1;
@@ -69,22 +72,33 @@ export function patched(collection: Collection, change: CollectionChange): Colle
   });
   type Row = ReturnType<typeof row>;
   const columns = Object.keys(entries) as (keyof Row)[];
-  const rows: Row[] = [];
+  // Only stacks of these cards can be meant. Of the others nothing is looked at: a large collection has thousands.
+  const cards = new Set([...next.keys(), ...removed].map(cardOfKey));
+  /** What stays by its number, what is new as a row. */
+  const rows: (number | Row)[] = [];
   const seen = new Set<string>();
-  entries.card_id.forEach((_, stack) => {
+  entries.card_id.forEach((card, stack) => {
+    if (!cards.has(card)) {
+      rows.push(stack);
+      return;
+    }
     const key = keyOf(collection, stack);
     if (removed.has(key) || (seen.has(key) && next.has(key))) return; // the change adds up what the file lists twice
     seen.add(key);
     const now = next.get(key);
-    if (now) {
-      rows.push(row(now));
-      return;
-    }
-    const kept = Object.fromEntries(columns.map((column) => [column, entries[column][stack]])) as Row;
-    const storage = entries.storage[stack] ?? null;
-    rows.push(change.storages && storage !== null ? { ...kept, storage: storageNumber(collection.storages[storage]!.name) } : kept);
+    rows.push(now ? row(now) : stack);
   });
   for (const stack of next.values()) if (!seen.has(stack.key)) rows.push(row(stack));
+  const columnOf = (column: keyof Row) => {
+    const before = entries[column] as Row[keyof Row][];
+    return rows.map((one) => (typeof one === "number" ? before[one]! : one[column]));
+  };
+  const all = Object.fromEntries(columns.map((column) => [column, columnOf(column)])) as unknown as Collection["entries"];
+  if (change.storages) {
+    const numbers = new Map<number, number>();
+    const numberOf = (old: number) => numbers.get(old) ?? numbers.set(old, storageNumber(collection.storages[old]!.name)).get(old)!;
+    all.storage = rows.map((one) => (typeof one !== "number" ? one.storage : (entries.storage[one] ?? null) === null ? null : numberOf(entries.storage[one]!)));
+  }
   for (const stack of change.changed) names[stack.card_id] = stack.name;
   return {
     ...collection,
@@ -95,7 +109,7 @@ export function patched(collection: Collection, change: CollectionChange): Colle
     languages,
     storages,
     names,
-    entries: Object.fromEntries(columns.map((column) => [column, rows.map((one) => one[column])])) as unknown as Collection["entries"],
+    entries: all,
   };
 }
 

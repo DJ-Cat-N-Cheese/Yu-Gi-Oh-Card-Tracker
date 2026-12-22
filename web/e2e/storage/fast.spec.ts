@@ -1,7 +1,7 @@
 import { expect, type Locator, type Page } from "@playwright/test";
 
 import { test } from "../quiet";
-import { openSignedIn } from "../app/helpers";
+import { later, openSignedIn } from "../app/helpers";
 import { demoCopies, places, stored } from "./helpers";
 
 const isWide = (page: Page) => page.viewportSize()!.width >= 1100;
@@ -20,10 +20,15 @@ async function goTo(page: Page, element: Locator): Promise<void> {
   await page.mouse.move(x + 30, y - 30);
   await page.mouse.move(x, y);
 }
+/** Nothing is empty any more and the others have glided there, so the next card stands where the last one was. */
+async function closed(page: Page): Promise<void> {
+  await expect(page.locator(".kept-place")).toHaveCount(0);
+  await page.waitForTimeout(250);
+}
 /** Fast presses that a busy machine makes slowly mean something else: then a test about them says nothing. */
 function fastEnough(before: number): number {
   const now = Date.now();
-  test.skip(now - before > 450, "this machine is too busy to press fast");
+  test.skip(now - before > 280, "this machine is too busy to press fast");
   return now;
 }
 /** At one place, without moving the mouse. */
@@ -51,7 +56,7 @@ test("fast right clicks in a box only take copies of the first card, as a pictur
   await expect.poll(() => count(page, file, "Staples - x2")).toBe(5);
   expect(await count(page, file, ": - - x2")).toBe(1);
   // The place of the first card closes after a moment, and then the next press means the card that is there now ...
-  await expect(page.locator(".kept-place")).toHaveCount(0);
+  await closed(page);
   await presses(page, 1, 0, "right");
   await expect.poll(() => count(page, file, "Staples - x1")).toBe(1);
   // ... and at once for another card when the mouse has moved there.
@@ -97,13 +102,15 @@ test("in the whole collection fast presses stay with the first card: right butto
   const lines = main(page).getByRole("list", { name: "Copies" }).getByRole("listitem");
   await expect(lines).toHaveCount(8);
   await goTo(page, lines.first().locator(".add-line"));
-  await presses(page, 12, 200, "right");
+  await presses(page, 12, 120, "right");
   await expect(lines).toHaveCount(7);
+  await closed(page);
   expect(await count(page, file, "x2")).toBe(7);
 
   await goTo(page, lines.first().getByRole("button", { name: "One less" }));
-  await presses(page, 12, 200, "left");
+  await presses(page, 12, 120, "left");
   await expect(lines).toHaveCount(6);
+  await closed(page);
   await page.waitForTimeout(600);
   expect(await count(page, file, "x2")).toBe(6);
 
@@ -113,8 +120,9 @@ test("in the whole collection fast presses stay with the first card: right butto
     await route.continue();
   });
   await goTo(page, lines.first().getByRole("button", { name: "One less" }));
-  await presses(page, 12, 200, "left"); // some before the line goes, some after it
+  await presses(page, 18, 120, "left"); // some before the line goes, some after it
   await expect(lines).toHaveCount(5);
+  await closed(page);
   await page.waitForTimeout(700);
   expect(await count(page, file, "x2")).toBe(5);
   await page.unroute("**/entries?*");
@@ -147,6 +155,7 @@ test("in Added now fast presses stay with the first line", async ({ page }) => {
   await goTo(page, lines.first().locator(".add-line"));
   await presses(page, 9, 150, "right");
   await expect(lines).toHaveCount(3);
+  await closed(page);
   await goTo(page, lines.first().getByRole("button", { name: "One less" }));
   await presses(page, 9, 150, "left");
   await expect(lines).toHaveCount(2);
@@ -175,9 +184,6 @@ test("Undo of the last copy, pressed before the answer is there, brings it back"
   await expect.poll(async () => (await places(page, file)).length).toBe(1);
   await expect(line.getByRole("textbox")).toHaveValue("1");
 });
-
-/** Nothing is empty any more, so the next card stands where the last one was. */
-const closed = (page: Page) => expect(page.locator(".kept-place")).toHaveCount(0);
 
 test("a press at the same place counts as soon as the next card is there", async ({ page }) => {
   test.skip(!isWide(page), "a mouse");
@@ -285,6 +291,89 @@ test("plus while the last copy is being saved brings it back and counts, every p
   await expect.poll(async () => (await places(page, file)).map((one) => one.split(" ").at(-1)), { timeout: 20_000 }).toEqual(["x8"]);
   await expect(line.getByRole("textbox")).toHaveValue("8");
   await expect(page.locator(".toast")).toHaveCount(0);
+});
+
+/** What the mouse does, from inside the page: at this point, whatever is there now. */
+const pressInPage = (page: Page, x: number, y: number) => page.evaluate(([left, top]) => {
+  const at = { clientX: left, clientY: top, bubbles: true, cancelable: true, composed: true, button: 2 };
+  const target = document.elementFromPoint(left, top)!;
+  target.dispatchEvent(new PointerEvent("pointerdown", { ...at, buttons: 2, pointerType: "mouse" }));
+  target.dispatchEvent(new PointerEvent("pointerup", { ...at, pointerType: "mouse" }));
+  target.dispatchEvent(new MouseEvent("contextmenu", at));
+}, [x, y] as const);
+
+test("an empty place closes soon although the mouse moves on it, and a press while the others glide there means none of them", async ({ page }) => {
+  test.skip(!isWide(page), "a mouse");
+  const copies = await demoCopies(page, 6);
+  const file = await stored(page, "Glide", [{ name: "Staples", type: "Box" }], copies.map((copy) => ({ copy, storage: "Staples" })));
+  await openSignedIn(page, "/storage/Staples");
+  const tiles = page.locator(".wall:not(.wall--measure) .tile");
+  await expect(tiles).toHaveCount(6);
+  const [x, y] = await middle(tiles.first().locator(".art"));
+  await page.mouse.move(x, y);
+  // The first press is a real one; what comes after it is measured in the page, where the test itself costs no time.
+  const seen = page.evaluate(([left, top]) => new Promise<{ open: number; gliding: number; moved: number }>((resolve) => {
+    // oxlint-disable-next-line unicorn/consistent-function-scoping -- it runs in the page
+    const gap = () => document.querySelector(".kept-place");
+    let opened = 0;
+    let step = 0;
+    const move = setInterval(() => gap()?.dispatchEvent(new PointerEvent("pointermove", { clientX: left + (step++ % 9), clientY: top, bubbles: true, pointerType: "mouse" })), 16);
+    new MutationObserver((_, observer) => {
+      if (gap()) opened ||= performance.now();
+      else if (opened) {
+        observer.disconnect();
+        clearInterval(move);
+        requestAnimationFrame(() => {
+          const running = document.getAnimations().filter((one) => one instanceof Animation && (one.effect as KeyframeEffect).target?.matches(".tile")).length;
+          const at = { clientX: left, clientY: top, bubbles: true, cancelable: true, composed: true, button: 2 };
+          const target = document.elementFromPoint(left, top)!;
+          target.dispatchEvent(new PointerEvent("pointerdown", { ...at, buttons: 2, pointerType: "mouse" }));
+          target.dispatchEvent(new PointerEvent("pointerup", { ...at, pointerType: "mouse" }));
+          target.dispatchEvent(new MouseEvent("contextmenu", at));
+          resolve({ open: performance.now() - opened, gliding: running, moved: step });
+        });
+      }
+    }).observe(document.querySelector("main")!, { childList: true, subtree: true });
+  }), [x, y] as const);
+  await page.mouse.click(x, y, { button: "right" });
+  const { open, gliding, moved } = await seen;
+  expect(moved).toBeGreaterThan(3);
+  expect(open).toBeLessThan(1000); // about 300 ms; before, it stayed as long as the mouse moved
+  expect(gliding).toBe(5);
+  await page.waitForTimeout(400);
+  await expect(tiles).toHaveCount(5);
+  // Afterwards a press means the card that is there now.
+  await pressInPage(page, x, y);
+  await expect(tiles).toHaveCount(4);
+  await expect.poll(() => count(page, file, ": Staples")).toBe(4);
+});
+
+test("cards that are taken out go at once, with the numbers, however slow the server is", async ({ page }) => {
+  test.skip(!isWide(page), "a mouse");
+  const copies = await demoCopies(page, 6);
+  const file = await stored(page, "Behind", [{ name: "Staples", type: "Box" }], copies.map((copy) => ({ copy, storage: "Staples" })));
+  await openSignedIn(page, "/storage/Staples");
+  const tiles = page.locator(".wall:not(.wall--measure) .tile");
+  await expect(tiles).toHaveCount(6);
+  const gate = later();
+  let asked = 0;
+  await page.route("**/batch?*", async (route) => {
+    await gate.promise;
+    await (asked++ === 1 ? route.fulfill({ status: 409, json: { detail: "Somebody else has this card", code: "conflict" } }) : route.continue());
+  });
+  const figures = main(page).locator(".storage-top");
+  for (const left of [5, 4, 3]) {
+    await goTo(page, tiles.last().locator(".art"));
+    await page.mouse.click(...(await middle(tiles.last().locator(".art"))), { button: "right" });
+    await expect(tiles).toHaveCount(left);
+    await expect(figures).toContainText(`${left} copies`);
+  }
+  expect(asked).toBe(0);
+  gate.resolve();
+  // The second was refused: only that card is back, and it is said.
+  await expect.poll(() => count(page, file, ": Staples")).toBe(4);
+  await expect(tiles).toHaveCount(4);
+  await expect(page.getByText(/Not saved\. Somebody else has this card/).first()).toBeVisible();
 });
 
 test("the search finds the name of a section", async ({ page }) => {
