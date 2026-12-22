@@ -15,7 +15,7 @@ from typing import Any, Dict, Iterable, List, Mapping, Sequence
 from src.core.file_locks import lock_for
 from src.services.catalog_repair import RepairRefused
 from src.services.offload import io_bound
-from src.services.sources import iso, now, read_original, write_json
+from src.services.sources import Unreadable, iso, now, read_original, write_json
 
 logger = logging.getLogger(__name__)
 KEEP = 50
@@ -74,7 +74,12 @@ class CatalogAnswers:
         async with self._turn:
             open_ = (await io_bound(self.updates.repair.state)).get("questions") or []
             before = await io_bound(self._decided)
-            done = await self.updates.repair.answer(answers)
+            try:
+                done = await self.updates.repair.answer(answers)
+            except (Unreadable, RepairRefused) as exc:
+                if (await io_bound(lambda: self._keep(before, open_, about="repair")))["answered"]:
+                    raise type(exc)(f"Your answer is saved, but the correction could not be made: {exc}") from exc
+                raise
             repair = done.pop("repair", None)
             kept = await io_bound(lambda: self._keep(before, open_, about="repair", repair=repair))
         return {**done, "undo_id": kept["undo_id"]}

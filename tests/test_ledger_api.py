@@ -252,10 +252,14 @@ def test_open_pages_hear_of_every_change_of_an_opening(api, world):  # noqa: F81
     receiver = lambda topic, kind, data: topic == "openings" and heard.append((kind, data))  # noqa: E731
     live.connect(receiver)
     opening_news.start()
+    sent = lambda: opening_news._sender.submit(lambda: None).result()  # noqa: E731  (one thread: all before it are done)
     try:
-        # Another device assigns, a third moves the card out again, then somebody undoes that.
+        # Another device assigns, a third moves the card out again, then somebody undoes that. A message shows the
+        # opening at the time of sending, so each one is sent before the next change.
         world.assign(card(1), card(2))
+        sent()
         world.openings.release(["scan-1"])
+        sent()
         world.ledger.undo()
         api("POST", "/openings/assign", {"cards": [{"card": dump(card(1, "XYZ")), "source_ref": "odd"}]})
         ok(api("PUT", "/openings/scan-target", {"opening_id": opening}))

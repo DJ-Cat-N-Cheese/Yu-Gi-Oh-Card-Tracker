@@ -19,6 +19,7 @@ from collections import defaultdict
 from typing import Any, Container, Dict, Iterable, Iterator, List, Mapping, Optional, Sequence, Tuple
 
 from src.core.file_locks import lock_for
+from src.core.work_done import note_saved
 from src.services import catalog_sets
 from src.services.catalog_base import Texts
 from src.services.yugipedia_sets import ENGLISH_REGIONS, Row
@@ -288,6 +289,7 @@ class PrintingStore:
             write_json(self.path("review"), {"schema_version": SCHEMA_VERSION,
                                              "items": [i for i in data["items"] if i not in gone],
                                              "decided": data["decided"]})
+            note_saved()
         return gone
 
     def take_back(self, keys: Iterable[str], items: Sequence[Mapping[str, Any]]) -> None:
@@ -305,3 +307,4 @@ class PrintingStore:
             data = self.review()
             data["decided"].update({key: {**value, "at": when} for key, value in decisions.items()})
             write_json(self.path("review"), {"schema_version": SCHEMA_VERSION, **data})
+            note_saved()  # whatever fails after this, the decision counts

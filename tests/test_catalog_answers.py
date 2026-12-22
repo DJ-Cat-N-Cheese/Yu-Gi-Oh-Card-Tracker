@@ -4,6 +4,7 @@ import pytest
 
 from src.services import catalog_answers
 from src.services.catalog_repair import RepairRefused
+from src.services.sources import Unreadable
 from tests.test_catalog_auto import _add, _changed, _codes, _marks, _restore_rows, _rows, _view, env  # noqa: F401 (fixtures)
 from tests.test_catalog_auto import UPSTREAM, _card
 from tests.test_catalog_base import _base, run
@@ -120,6 +121,22 @@ def test_an_undo_that_was_interrupted_does_the_rest_later(api, monkeypatch, step
     api.get("/api/v1/updates/catalog/questions")  # whoever looks next ends it, if it had begun
     assert _back(api, done).status_code == (200 if step == "write_json" else 409)
     assert env.updates.questions() == questions and _base(env.service) == before
+
+
+def test_an_answer_that_was_saved_before_a_failure_is_not_called_unsaved(world, monkeypatch):  # noqa: F811
+    saved = []
+    monkeypatch.setattr("src.services.catalog_printings.note_saved", lambda: saved.append(1))
+    _faulty(world)
+    world.go()
+    saved.clear()
+
+    async def broken(*_, **__):
+        raise Unreadable("a record is damaged")
+
+    monkeypatch.setattr(world.repair, "run", broken)
+    with pytest.raises(Unreadable, match="Your answer is saved.*a record is damaged"):
+        run(world.updates.answers.about_repair([{"topic": "stock", "decision": "fix"}]))
+    assert saved  # the server then does not say "nothing saved"
 
 
 def test_a_correction_undone_on_its_own_page_first(world):  # noqa: F811
