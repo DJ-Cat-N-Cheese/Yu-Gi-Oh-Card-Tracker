@@ -7,7 +7,6 @@ network is optional. Without it more cards end in review, none is read wrong.
 import hashlib
 import json
 import logging
-import os
 import re
 from collections import Counter
 from pathlib import Path
@@ -104,10 +103,10 @@ def ctc_score(log_probs: np.ndarray, symbols: Sequence[int], blank: int) -> floa
 
 
 class GlyphNet:
-    """docTR's small recognition network, run by OpenCV without torch.
+    """A small recognition network for one line of print, run by OpenCV without torch.
 
-    The weights are not part of this repository. ``prepare`` converts the ones
-    docTR has loaded itself; the result is checked by checksum before use.
+    It is not part of this repository: ``network.py`` makes it on the user's
+    computer. The file is compared with its checksum before every use.
     """
     WIDTH = 256
 
@@ -285,34 +284,3 @@ class PrintEvidence:
         if self._edition_read or self._edition * min(1., self.MAX_WEIGHT / max(1, self.pictures)) >= self.EDITION_MARGIN:
             return True
         return False if self._absent >= self.ABSENT_READS else None
-
-
-def prepare(folder: str) -> bool:
-    """Convert docTR's installed recognition network once. Needs torch; run it in a separate process."""
-    import torch
-    from doctr.models import ocr_predictor
-
-    network = ocr_predictor(det_arch="db_resnet50", reco_arch="crnn_vgg16_bn",
-                            pretrained=True).reco_predictor.model.eval()
-
-    class Plain(torch.nn.Module):
-        def __init__(self, inner):
-            super().__init__()
-            self.inner = inner
-
-        def forward(self, picture):
-            features = self.inner.feat_extractor(picture)
-            channels, height, width = features.shape[1:]
-            features = features.reshape(-1, height * channels, width).transpose(1, 2)
-            return self.inner.linear(self.inner.decoder(features)[0])
-
-    target = Path(folder)
-    target.mkdir(parents=True, exist_ok=True)
-    part = target / "glyphs.onnx.part"
-    torch.onnx.export(Plain(network).cpu(), torch.zeros(1, 3, 32, GlyphNet.WIDTH), str(part),
-                      input_names=["picture"], output_names=["letters"], opset_version=13, dynamo=False)
-    info = dict(vocabulary=network.vocab, mean=list(network.cfg["mean"]), std=list(network.cfg["std"]),
-                source=network.cfg["url"], sha256=hashlib.sha256(part.read_bytes()).hexdigest())
-    os.replace(part, target / "glyphs.onnx")
-    Path(target, "glyphs.json").write_text(json.dumps(info), encoding="utf-8")
-    return True

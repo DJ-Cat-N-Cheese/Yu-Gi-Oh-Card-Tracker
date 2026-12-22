@@ -8,9 +8,11 @@ import pytest
 pytest.importorskip("cv2")
 
 from src.services.scanner.core.engine import EngineError, ScanEngine, slim
+from src.services.scanner.core import network
+from src.services.scanner.core.network import NetworkSetup, NetworkUnavailable, convert
 from src.services.scanner.core.readers import ReaderUnavailable
 from src.services.scanner.core.session import FrameMeta
-from tests_support_scanner import crashing, real, unavailable
+from tests_support_scanner import crashing, network_crashes, network_download_fails, network_works, real, unavailable
 
 PICTURE = np.zeros((300, 300), np.uint8)
 
@@ -125,3 +127,52 @@ def test_only_the_needed_catalogue_fields_are_sent():
     card = slim({"en": [record(1, "Lantern Keeper Ondra", "text", [("TSTA-EN001", "Common")])]})["en"][0]
     assert (card.card_sets[0].set_code, card.card_images[0].id) == ("TSTA-EN001", 1)
     assert not hasattr(card, "atk")
+
+
+def wait_for(condition):
+    end = time.monotonic() + 20
+    while not condition() and time.monotonic() < end:
+        time.sleep(.02)
+    assert condition()
+
+
+def test_the_network_is_prepared_beside_scanning_and_then_used(engine, tmp_path):
+    folder, seen = str(tmp_path / "network"), []
+    scanner = engine(network_dir=folder, network=NetworkSetup(folder, work=network_works),
+                     on_status=lambda status, message: seen.append(scanner.details()["network"]["state"]))
+    child = pid(scanner.add_frame(PICTURE, FrameMeta("a")))            # not held up
+    assert scanner.reader == "stand-in"
+    wait_for(lambda: scanner.network.state == "ready" and "ready" in seen)
+    assert pid(scanner.add_frame(PICTURE, FrameMeta("b"))) == child
+    assert scanner.details()["network"] == dict(state="ready", reason=None, source="test")
+
+
+@pytest.mark.parametrize("work, reason", [(network_download_fails, "download_failed"), (network_crashes, "failed")])
+def test_without_the_network_scanning_goes_on_and_the_status_says_why(engine, tmp_path, work, reason):
+    folder = str(tmp_path / "network")
+    scanner = engine(network_dir=folder, network=NetworkSetup(folder, work=work))
+    child = pid(scanner.add_frame(PICTURE, FrameMeta("a")))
+    wait_for(lambda: scanner.network.state == "missing")
+    assert scanner.details()["network"]["reason"] == reason
+    assert pid(scanner.add_frame(PICTURE, FrameMeta("b"))) == child
+    scanner.network.found(False)
+    assert scanner.network.state == "missing"                         # not again and again
+
+
+def test_a_download_with_another_checksum_is_never_opened(tmp_path, monkeypatch):
+    torch = pytest.importorskip("torch")
+    data = pytest.importorskip("doctr.utils.data")
+    wrong = tmp_path / "weights.pt"
+    wrong.write_bytes(b"something else")
+    monkeypatch.setattr(data, "download_from_url", lambda *a, **k: wrong)
+    monkeypatch.setattr(torch, "load", lambda *a, **k: pytest.fail("opened"))
+    with pytest.raises(NetworkUnavailable) as error:
+        convert(str(tmp_path / "out"))
+    assert error.value.reason == "checksum" and not (tmp_path / "out").exists()
+
+
+def test_nothing_is_tried_without_the_packages(tmp_path, monkeypatch):
+    monkeypatch.setattr(network.importlib.util, "find_spec", lambda name: None)
+    with pytest.raises(NetworkUnavailable) as error:
+        convert(str(tmp_path))
+    assert error.value.reason == "not_installed"

@@ -60,7 +60,7 @@ Storing, showing and deleting it is the server's job.
 
 ## When to send a picture
 
-`follow.py` is the reference for the page. On 135 x 240 gray cells, about 15 times a second, it finds the remembered content of the card area again after shift, turn and change of size. So a moving hand-held camera does not look like a new card. `Step.new` starts a `placement`; `Step.covered` is the value for `meta.covered`. After the first card the server's outline (`located`) replaces the guide frame. A hand resting still on the card also starts a placement; the server finds no new card there.
+`follow.py` is the reference for the page. On 135 x 240 gray cells, about 15 times a second, it finds the remembered content of the card area again after shift, turn and change of size. So a moving hand-held camera does not look like a new card. `Step.new` starts a `placement`; `Step.covered` is the value for `meta.covered`. After the first card the server's outline (`located`) replaces the guide frame. `SharpestPicture` chooses which picture to send: the first one soon, later ones once the focus has settled, always the sharpest not sent yet. A hand resting still on the card also starts a placement; the server finds no new card there.
 
 ## Accuracy
 
@@ -75,4 +75,8 @@ Storing, showing and deleting it is the server's job.
 
 docTR is therefore never started by itself, and Linux and Windows report a missing reader for now. `create_reader()` then raises `ReaderUnavailable` with a message for the user.
 
-The small network is docTR's `crnn_vgg16_bn`, so the same open question applies: its weights are not in this repository and nothing prepares it by itself. `small_print.prepare(folder)` converts the ones docTR downloads itself; run it in a separate process, because it needs torch. The result is checked by checksum on every start. Without the network, scanning works, and more cards end in review.
+The small print network is optional; without it more cards end in review. It is made on the user's computer: the first scan starts a separate low-priority process that downloads docTR's `crnn_vgg16_bn` weights from their makers, compares the full checksum before opening the file, converts them and stores the result in `network_dir`. Scanning goes on meanwhile. The converted file is compared with its checksum at every start.
+
+**Licence:** docTR's code is Apache-2.0. For these weights and the data they were trained on, the project states no licence. That is why neither the weights nor anything made from them is in this repository or its packages.
+
+`engine.details()` gives the status for the page: `reader`, and `network` with `state` (`unknown`, `preparing`, `ready`, `missing`), `source` and `reason` (`not_installed`, `download_failed`, `checksum`, `failed`). After a failure it tries again after six hours or the next start of the app.

@@ -4,13 +4,15 @@ import time
 
 
 class _Reader:
+    name = "stand-in"
+
     def close(self):
         pass
 
 
 class CrashingSession:
     def __init__(self):
-        self.reader, self.count = _Reader(), 0
+        self.reader, self.net, self.count = _Reader(), None, 0
 
     def add_frame(self, image, meta):
         from src.services.scanner.core.session import Event
@@ -31,6 +33,10 @@ class CrashingSession:
 
     def restore(self, state):
         self.count = state
+
+    def use_network(self, folder):
+        self.net = folder
+        return True
 
     def forget(self, item_id):
         pass
@@ -56,3 +62,18 @@ def real(cards, images_dir, network_dir):
     reader = ScriptedReader()
     reader.show("Lantern Keeper Ondra", LANTERN, "TSTA-EN001")
     return ScanSession(CoreCatalog(cards), reader, images_dir)
+
+
+def network_works(folder):
+    os.makedirs(folder, exist_ok=True)
+    with open(os.path.join(folder, "glyphs.json"), "w") as file:
+        file.write('{"source": "test"}')
+
+
+def network_download_fails(folder):
+    from src.services.scanner.core.network import NetworkUnavailable
+    raise NetworkUnavailable("download_failed")
+
+
+def network_crashes(folder):
+    os._exit(1)

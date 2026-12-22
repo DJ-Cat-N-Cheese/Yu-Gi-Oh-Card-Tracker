@@ -11,8 +11,9 @@ can do the same. The outline comes from the server once a card is located;
 until then the guide frame stands in. Looking for the card's edges instead was
 tried and fails on piles, sleeves and dark borders.
 """
+from collections import deque
 from dataclasses import dataclass
-from typing import Optional
+from typing import Any, Deque, Optional, Tuple
 
 import numpy as np
 
@@ -187,3 +188,59 @@ class PlacementFollower:
             self._card, self._pose = self._before, (0., 0., 1., 0.)
             self._changed, self._covered, outline = False, 0., self._area
         return Step(self.placement, new, steady, covered, outline)
+
+
+def sharpness(gray: np.ndarray) -> float:
+    """Detail of the lower card in a full-size gray picture: mean square of the second difference.
+
+    Moving and unfocused pictures lose it first, and with it the small print. Compare values of one card only.
+    """
+    height, width = gray.shape
+    part = gray[int(height * .5):int(height * .8):2, int(width * .15):int(width * .88):2].astype(np.float32)
+    centre = part[1:-1, 1:-1] * 4
+    return float(((centre - part[:-2, 1:-1] - part[2:, 1:-1] - part[1:-1, :-2] - part[1:-1, 2:]) ** 2).mean())
+
+
+class SharpestPicture:
+    """Which picture of a placement to send. Reading costs the same for a blurred one and brings nothing.
+
+    The first goes out soon, because a soft picture is enough for the name.
+    Later ones wait while the camera is still getting sharper, and are always
+    the sharpest not sent yet. The core adds up what it reads in all of them.
+    """
+    FIRST_WAIT, LONGEST_WAIT = .12, 1.2     # seconds
+    RISING, POOR = 1.1, .5                  # against the pictures before; against the best one seen
+
+    def __init__(self, keep: int = 8):
+        self._waiting: Deque[Tuple[float, float, Any]] = deque(maxlen=keep)
+        self._since: Optional[float] = None
+        self._sent = 0
+        self._last = self._best = 0.
+        self._newest: Deque[float] = deque(maxlen=3)
+
+    def add(self, picture: Any, sharp: float, at: float) -> None:
+        if self._since is None:
+            self._since = at
+        self._waiting.append((sharp, at, picture))
+        self._newest.append(sharp)
+        self._best = max(self._best, sharp)
+
+    def take(self, now: float) -> Optional[Any]:
+        """The next picture to send, or None to wait. Ask when the server is free and wants one more."""
+        if not self._waiting:
+            return None
+        start = self._since if not self._sent else self._last
+        if self._sent == 0:
+            if now - start < self.FIRST_WAIT:
+                return None
+        best = max(self._waiting, key=lambda one: one[0])
+        if self._sent and now - start < self.LONGEST_WAIT and (
+                self._getting_sharper() or best[0] < self.POOR * self._best):
+            return None
+        self._waiting.remove(best)
+        self._sent, self._last = self._sent + 1, now
+        return best[2]
+
+    def _getting_sharper(self) -> bool:
+        newest = self._newest
+        return newest[-1] >= self._best and newest[-1] > self.RISING * newest[0]

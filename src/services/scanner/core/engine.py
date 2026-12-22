@@ -16,6 +16,7 @@ from typing import Any, Callable, Dict, Iterable, List, Optional
 
 import numpy as np
 
+from .network import NetworkSetup
 from .portrait import CardPicture
 from .readers import ReaderUnavailable
 from .session import Event, FrameMeta
@@ -70,7 +71,7 @@ def _serve(pipe, make_session, cards, images_dir, network_dir, state) -> None:
         except ReaderUnavailable as error:
             pipe.send(("unavailable", error.code, str(error)))
             return
-        pipe.send(("ready",))
+        pipe.send(("ready", session.reader.name, session.net is not None))
         while True:
             command, *values = pipe.recv()
             if command == "stop":
@@ -97,7 +98,8 @@ class ScanEngine:
     def __init__(self, load_cards: Callable[[], Dict[str, Iterable]], images_dir: str, network_dir: str = "",
                  *, idle_seconds: float = 300., start_timeout: float = 240., timeout: float = 30.,
                  on_status: Callable[[str, Optional[str]], None] = lambda status, message: None,
-                 make_session: Callable = _default_session):
+                 make_session: Callable = _default_session,
+                 network: Optional[NetworkSetup] = None):
         self._load_cards, self._images_dir, self._network_dir = load_cards, images_dir, network_dir
         self._idle, self._start_timeout, self._timeout = idle_seconds, start_timeout, timeout
         self._on_status, self._make_session = on_status, make_session
@@ -106,6 +108,18 @@ class ScanEngine:
         self._state: Any = None
         self._used = 0.
         self.status, self.message = "stopped", None
+        self.reader: Optional[str] = None
+        self._new_network = False
+        self.network = network or NetworkSetup(network_dir)
+        self.network._on_change = self._network_changed
+
+    def details(self) -> Dict[str, Any]:
+        """For the status line of the page: which reader works, and what became of the small print network."""
+        return dict(status=self.status, message=self.message, reader=self.reader, network=self.network.details())
+
+    def _network_changed(self) -> None:
+        self._new_network = self.network.state == "ready"
+        self._set_status(self.status, self.message)
 
     # -- pictures ---------------------------------------------------------
 
@@ -138,6 +152,9 @@ class ScanEngine:
     def _ask(self, command, *values):
         with self._lock:
             self._start()
+            if self._new_network:
+                self._new_network = False
+                self.network.found(bool(self._exchange(("use_network", self._network_dir), self._timeout)[1]))
             answer = self._exchange((command, *values), self._timeout)
             self._used = time.monotonic()
             kind = answer[0]
@@ -193,6 +210,9 @@ class ScanEngine:
             raise ReaderUnavailable(answer[1], answer[2])
         self._state = None
         self._used = time.monotonic()
+        self.reader, self._new_network = answer[1], False
+        if self._network_dir:
+            self.network.found(answer[2])
         self._set_status("ready")
         self._watch()
 

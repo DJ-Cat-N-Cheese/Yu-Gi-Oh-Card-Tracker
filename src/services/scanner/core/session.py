@@ -163,6 +163,14 @@ class ScanSession:
         for key in [k for k, placed in self._earlier.items() if placed.id == item_id]:
             self._earlier[key] = None
 
+    def use_network(self, folder: str) -> bool:
+        """Load the small print network that was prepared meanwhile. Counts from the next picture on."""
+        self.net = GlyphNet.load(folder)
+        for placed in [self._placed, *self._earlier.values()]:
+            if placed is not None and placed.evidence is not None:
+                placed.evidence.connect(self.net, placed.evidence.spellings)
+        return self.net is not None
+
     def state(self) -> Dict[str, Any]:
         """The memory of this session, to go on with in another process."""
         return dict(placed=self._placed, earlier=self._earlier, answered=self._answered)

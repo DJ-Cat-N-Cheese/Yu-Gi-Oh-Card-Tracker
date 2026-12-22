@@ -4,7 +4,7 @@ import pytest
 
 cv2 = pytest.importorskip("cv2")
 
-from src.services.scanner.core.follow import GUIDE, Patch, PlacementFollower
+from src.services.scanner.core.follow import GUIDE, Patch, PlacementFollower, SharpestPicture, sharpness
 
 
 def drawn(seed):
@@ -92,3 +92,42 @@ def test_a_hand_resting_on_the_card_starts_a_placement_too():
     for _ in range(4):
         follower.add(seen(big, hand=20))
     assert follower.placement == 2
+
+
+def test_the_first_picture_goes_soon_and_later_ones_wait_for_the_focus():
+    choice, sent = SharpestPicture(), []
+    # The camera refocuses for a second: sharpness rises from picture 3 to 14, then stays.
+    levels = [20, 20, 20] + [20 + 30 * i for i in range(1, 12)] + [350, 340, 352, 345, 350, 341]
+    for number, level in enumerate(levels):
+        now = number / 15
+        choice.add(number, level, now)
+        picture = choice.take(now)
+        if picture is not None:
+            sent.append(picture)
+    assert sent[0] <= 2 and sent[1] >= 13                 # nothing blurred in between
+    assert len(set(sent)) == len(sent)
+
+
+def test_a_shaking_hand_sends_the_sharpest_picture():
+    choice = SharpestPicture()
+    for number, level in enumerate([40, 300, 35, 60, 50]):
+        choice.add(number, level, number / 15)
+    assert [choice.take(1.), choice.take(1.1)] == [1, None]        # the others are far worse: rather wait
+    choice.add(5, 280, 1.2)
+    assert choice.take(1.2) == 5
+    assert [choice.take(1.3), choice.take(2.5)] == [None, 3]       # but not forever
+
+
+def test_a_card_that_never_gets_sharp_is_still_sent():
+    choice = SharpestPicture()
+    sent = 0
+    for number in range(60):
+        choice.add(number, 5 * 1.08 ** number, number / 15)
+        sent += choice.take(number / 15) is not None
+    assert 3 <= sent <= 5
+
+
+def test_sharpness_falls_with_motion_and_defocus():
+    big = cv2.resize(drawn(3), (1080, 1920), interpolation=cv2.INTER_NEAREST)
+    moved = cv2.blur(big, (15, 1))
+    assert sharpness(big) > 2 * sharpness(moved) > 2 * sharpness(cv2.GaussianBlur(big, (0, 0), 9))
