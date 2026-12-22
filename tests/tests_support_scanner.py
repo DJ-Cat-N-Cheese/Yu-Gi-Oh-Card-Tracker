@@ -50,7 +50,7 @@ class CrashingSession:
         self.net = folder
         return True
 
-    def forget(self, item_id):
+    def forget(self, item_id, again=False):
         pass
 
     def clear(self):
@@ -137,7 +137,7 @@ class ReadingSession(CrashingSession):
     def match_crop(self, crop, card_id, owned, limit):
         raise OSError("the reader does not answer")
 
-    def forget(self, item_id):
+    def forget(self, item_id, again=False):
         self.forgotten.append(item_id)
 
 
