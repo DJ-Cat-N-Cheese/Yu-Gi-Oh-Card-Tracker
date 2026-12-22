@@ -1,7 +1,7 @@
 import { expect, test } from "vitest";
 
 import type { components } from "../../api/schema";
-import { besides, costsOf, dayIn, detailOf, extrasOf, figureOf, figuresOf, lineWords, periodWords, platformName, putInByMonth, signed, sum, textOf, timeIn, titleOf, valueByDay, yearPeriod } from "./words";
+import { besides, costsOf, dayIn, detailOf, extrasOf, figureOf, figuresOf, lineWords, periodWords, platformName, putInByMonth, signed, stepsOf, sum, textOf, timeIn, titleOf, valueByDay, yearPeriod } from "./words";
 
 type Entry = components["schemas"]["EntryRow"];
 const card = { kind: "card", key: "1001/v1-0", game: "yugioh", label: "Azure Dragon 1 DS10-EN001", facets: { language: "DE" }, info: { set_code: "DS10-EN001", rarity: "Rare" } };
@@ -119,4 +119,13 @@ test("the time in an address is put the right way round", () => {
 
 test("a platform has one name, however it was written", () => {
   expect(["cardmarket", "card-market", "Card Market", "EBAY", "corner_shop", ""].map(platformName)).toEqual(["Cardmarket", "Cardmarket", "Cardmarket", "eBay", "Corner shop", ""]);
+});
+
+test("the way of an order: not yet is only said while something is on its way and a document gave times", () => {
+  const moments = { ordered: "2026-11-03T14:02", paid: "2026-11-04T09:15", sent: null, arrived: null, tracking: null, days_until_sent: null, days_in_transit: null };
+  const words = (entry: Parameters<typeof stepsOf>[0]) => stepsOf(entry).map(({ at, words: missing }) => at ?? missing);
+  expect(words({ moments, on_the_way: 4 })).toEqual(["2026-11-03T14:02", "2026-11-04T09:15", "not yet", "not yet"]);
+  expect(words({ moments, on_the_way: 0 })).toEqual(["2026-11-03T14:02", "2026-11-04T09:15", "unknown", "unknown"]);
+  expect(words({ moments: { ...moments, ordered: "2026-11-03", paid: null }, on_the_way: 4 })).toEqual(["2026-11-03", "unknown", "unknown", "not yet"]);
+  expect(words({ moments: { ...moments, arrived: "2026-11-09T12:10" }, on_the_way: 4 })).toEqual(["2026-11-03T14:02", "2026-11-04T09:15", "unknown", "2026-11-09T12:10"]);
 });

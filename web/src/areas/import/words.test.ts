@@ -1,6 +1,6 @@
 import { expect, test } from "vitest";
 
-import { amountOf, askedElsewhere, askWords, centsOf, checkWords, ratesUsed, readWords, rowRate, rowWords, saveLabel, savedWords } from "./words";
+import { amountOf, askedElsewhere, askWords, centsOf, checkWords, ratesUsed, readWords, rowRate, rowWords, saveLabel, savedWords, stepWords } from "./words";
 
 const saves = { copies: 0, removed: 0, removed_stacks: 0, prices: 0, expected: 0, sealed: 0, purchase: false, open_rows: 0, left_out: 0, new_storages: 0, new_prices: 0, kept_storages: 0 } as unknown as Parameters<typeof savedWords>[0];
 const label = (mode: string, more: object = {}, before = 5) => saveLabel({ options: { mode }, saves: { ...saves, ...more }, preview: { before, after: 7 } } as Parameters<typeof saveLabel>[0]);
@@ -55,4 +55,9 @@ test("an unclear price is asked, and unknown is never 0", () => {
   expect(centsOf("1234.56")).toBe(123456);
   expect(amountOf(null)).toBeNull();
   expect(amountOf(5)).toBe("0.05");
+});
+
+test("the dates of a document are named in their order, with the time if it is known", () => {
+  expect(stepWords({ arrived: "2026-11-09", ordered: "2026-11-03T14:02", sent: null, tracking: "LX000000000DE" })).toEqual([["Ordered", "3 November 2026, 14:02"], ["Arrived", "9 November 2026"]]);
+  expect(askedElsewhere("This order was saved before. Its cards would be added a second time.")).toBe(true);
 });
