@@ -4,6 +4,8 @@ import { test } from "../quiet";
 import { change, expectAccessible, expectNoSidewaysScroll, isPhone, makeCollection, openSignedIn, ownCollection, type TestCopy } from "../app/helpers";
 import { addScan } from "../card/helpers";
 
+declare const process: { env: Record<string, string | undefined> }; // no Node types are installed
+
 // Card 1024 is "Azure Wizard 24": DS18-EN024 Common, DS23-EN024 Rare, DS12-EN024 Super Rare.
 const WIZARD: TestCopy = { card_id: 1024, set_code: "DS18-EN024", rarity: "Common", language: "EN", condition: "Near Mint", first_edition: false };
 const RARE: TestCopy = { ...WIZARD, set_code: "DS23-EN024", rarity: "Rare" };
@@ -267,4 +269,59 @@ test("a new storage goes with the undo of the move, and Ctrl+Z closes the messag
   await expect(page.locator(".toast").filter({ hasText: /^Moved/ })).toHaveCount(0);
   expect(await stored(page, file)).toEqual([]);
   await expect(lines(page)).not.toContainText("Tin");
+});
+
+test("the search finds the copies in a storage, its place, and a part of a rarity", async ({ page }) => {
+  await start(page, "Places", [{ ...WIZARD, quantity: 2, storage_location: "Quartz Case" }, { ...RARE, quantity: 3 }, KNIGHT, { ...WIZARD, set_code: "DS12-EN024", rarity: "Super Rare" }], ["Quartz Case"]);
+  const search = page.locator("main").getByRole("searchbox");
+  const figures = page.getByRole("list", { name: "Figures" });
+  await search.fill("quartz");
+  await expect(tiles(page)).toHaveCount(1);
+  await expect(figures).toContainText("2 copies");
+  await search.fill("supe");
+  await expect(tiles(page).filter({ hasText: "DS12-EN024" })).toHaveCount(1);
+  await expect(tiles(page).filter({ hasText: "DS18-EN024" })).toHaveCount(0);
+});
+
+test("from a line and from a tile to the place in the storage", async ({ page }) => {
+  await start(page, "Lead", [{ ...WIZARD, quantity: 2, storage_location: "Quartz Case" }, { ...WIZARD, condition: "Played", storage_location: "Tin" }, { ...RARE, storage_location: "Tin" }, KNIGHT], ["Quartz Case", "Tin"]);
+  if (!isPhone(page)) {
+    // One place: there. Several: which one.
+    const rare = tiles(page).filter({ hasText: "DS23-EN024" });
+    await rare.hover();
+    await rare.getByRole("link", { name: "Where Azure Wizard 24 is: Tin" }).click();
+    await expect(page).toHaveURL(/\/storage\/Tin\?card=1024/);
+    await expect(page.locator("[data-here]").first()).toBeInViewport();
+    await page.goBack();
+    const several = tiles(page).filter({ hasText: "DS18-EN024" });
+    await several.getByRole("button", { name: "Where Azure Wizard 24 is: 2 places" }).focus();
+    await page.keyboard.press("Enter");
+    await expect(page.getByRole("menu").getByRole("menuitem")).toHaveCount(2);
+    await page.keyboard.press("Escape");
+  }
+  await choose(page, "What is shown", "List");
+  const line = lines(page).filter({ hasText: "Quartz Case" });
+  await expectAccessible(page);
+  await line.getByRole("link", { name: "Quartz Case" }).click();
+  await expect(page).toHaveURL(/\/storage\/Quartz%20Case\?card=1024/);
+  await expect(page.locator(".row--here")).toHaveCount(1);
+});
+
+test("type, race and level: a column of the list, on tiles only by choice, and remembered apart", async ({ page }) => {
+  await start(page, "Facts", [WIZARD, KNIGHT]);
+  const facts = page.locator("main .tile-facts, main .lines-facts");
+  await expect(facts).toHaveCount(0);
+  await choose(page, "What is shown", "Type, race and level");
+  await expect(facts).toHaveCount(2);
+  await expect(facts.first()).toHaveText(/\w+, \w+/);
+  await expectNoSidewaysScroll(page);
+  if (process.env.SHOTS) await page.screenshot({ path: `${process.env.SHOTS}/facts-tiles-${test.info().project.name}.png` });
+  await choose(page, "What is shown", "List");
+  const isWide = page.viewportSize()!.width >= 1400;
+  await expect(facts).toHaveCount(isWide ? 2 : 0);
+  if (!isWide) await choose(page, "What is shown", "Type, race and level");
+  await expect(facts).toHaveCount(2);
+  await expectNoSidewaysScroll(page);
+  await expectAccessible(page);
+  if (process.env.SHOTS) await page.screenshot({ path: `${process.env.SHOTS}/facts-list-${test.info().project.name}.png` });
 });

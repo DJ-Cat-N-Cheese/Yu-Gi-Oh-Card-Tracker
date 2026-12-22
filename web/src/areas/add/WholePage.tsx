@@ -30,14 +30,14 @@ import { MenuButton } from "../../ui/Menu";
 import { NotSavedNote } from "../../ui/NotSavedNote";
 import { Empty, Page } from "../../ui/Page";
 import { PartsSaved } from "../../ui/PartsSaved";
+import { RightClick } from "../../ui/RightClick";
 import { say } from "../../ui/say";
 import { fieldsReady } from "../../ui/useField";
 import { useMedia } from "../../ui/useMedia";
 import { VirtualList } from "../../ui/Virtual";
-import { type Changes, changeOperations } from "./copies";
+import { type Changes, changeOperations, changeWords } from "./copies";
 import { useGuard } from "./Guard";
-import { takeFrom, useLines } from "./lines";
-import { RightClick } from "./RightClick";
+import { lineOf, takeFrom, useLines } from "./lines";
 import { StackLine } from "./StackLine";
 import { useSort } from "./useSort";
 
@@ -88,7 +88,7 @@ export function Component() {
         <div className="add-main">
           <p className="add-match" role="status"><b>{counted(copies, "copy")}</b> in {rows === 1 ? "1 line" : `${rows.toLocaleString("en-US")} lines`}{isFiltered && (rows === 1 ? " matches" : " match")}</p>
           {rows === 0 ? <Empty icon="search" title="No card matches" action={<Button onClick={clear}>Clear search and filters</Button>} /> : (
-            <RightClick run={takeFrom(lines)}><LargePicture>
+            <RightClick run={takeFrom(lines)} whatIs={lineOf}><LargePicture>
               <VirtualList
                 id="add-collection"
                 label="Copies"
@@ -139,18 +139,16 @@ function ChangeAll({ library, file, stacks, isFiltered }: { library: Library; fi
     ...(storage !== KEEP && { storage: storage === NONE ? null : storage.slice(1) }),
   };
   const chosen = Object.keys(changes);
-  const moves = storage !== KEEP;
-  const onlyMoves = chosen.length === 1 && moves;
   const operations = chosen.length === 0 ? [] : changeOperations(library, stacks, changes, (stack) => entryOf(library, stack));
   // Those that are like this already are not counted.
-  const changing = operations.reduce((sum, one) => sum + (one.op === "edit" ? (one.entry.expected_quantity ?? 0) : 0), 0);
+  const words = changeWords(operations);
   const submit = (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault();
     if (chosen.length === 0) {
       say("Choose what to change first");
       return;
     }
-    run(event.currentTarget, operations, `${onlyMoves ? "Moved" : moves ? "Changed and moved" : "Changed"} ${counted(changing, "copy")}`);
+    run(event.currentTarget, operations, words.done);
   };
   return (
     <form className="add-form add-beside" aria-labelledby="change-all" onSubmit={submit}>
@@ -174,7 +172,7 @@ function ChangeAll({ library, file, stacks, isFiltered }: { library: Library; fi
         {library.storages.map(({ name }) => <option key={name} value={placeOf(name)}>{name}</option>)}
       </Select>
       {note(`change your whole collection, ${counted(copies, "copy")}`)}
-      <Button look="main" type="submit" busy={send.waiting > 0}>{onlyMoves ? "Move" : moves ? "Change and move" : "Change"} {counted(chosen.length === 0 ? copies : changing, "copy")}</Button>
+      <Button look="main" type="submit" busy={send.waiting > 0}>{chosen.length === 0 ? `Change ${counted(copies, "copy")}` : words.button}</Button>
       <Button
         look="danger"
         busy={send.waiting > 0}

@@ -4,6 +4,8 @@ import { test } from "../quiet";
 import { expectAccessible, expectNoSidewaysScroll, isPhone, makeCollection, openSignedIn, ownCollection, ownPreferences } from "../app/helpers";
 import { CARD, printingsOf, type TestPrinting } from "../card/helpers";
 
+declare const process: { env: Record<string, string | undefined> }; // no Node types are installed
+
 const tiles = (page: Page) => page.getByRole("list", { name: "Sets" }).getByRole("listitem");
 const tile = (page: Page, set: string) => tiles(page).filter({ has: page.getByText(set, { exact: true }) });
 const chip = (page: Page, name: string | RegExp) => page.getByRole("group", { name: "Filters" }).getByRole("button", { name });
@@ -186,4 +188,17 @@ test("the mouse resting on a card of a set shows it large", async ({ page }) => 
   await expect(page.locator(".large-picture")).toHaveAttribute("src", /\/media\/cards\/\d+\?size=large/);
   await page.mouse.move(2, 2);
   await expect(page.locator(".large-picture")).toHaveCount(0);
+});
+
+test("a set without a picture shows its rarest cards, and the import by link is one press away", async ({ page }) => {
+  await start(page);
+  await page.route("**/media/sets/**", (route) => route.fulfill({ status: 404 }));
+  await page.goto("/sets");
+  const fan = tiles(page).first().locator(".sets-fan img");
+  await expect.poll(() => fan.count()).toBeGreaterThan(1);
+  await expect(tiles(page).first().locator(".sets-plain")).toContainText("DS");
+  await expectAccessible(page);
+  await expectNoSidewaysScroll(page);
+  if (process.env.SHOTS) await page.screenshot({ path: `${process.env.SHOTS}/sets-fan-${test.info().project.name}.png` });
+  await expect(page.getByRole("link", { name: "Import from a link" })).toHaveAttribute("href", "/catalog?add=set");
 });

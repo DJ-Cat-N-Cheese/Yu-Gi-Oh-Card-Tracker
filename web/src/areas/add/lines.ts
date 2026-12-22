@@ -19,9 +19,12 @@ function newLines(): Lines {
 
 export const useLines = (): Lines => useState(newLines)[0];
 
+/** The key of the line that something belongs to. */
+export const lineOf = (target: Element): string | undefined => target.closest("li")?.querySelector<HTMLElement>("[data-line]")?.dataset.line;
+
 /** For `RightClick`: one copy less of the line that was pressed. */
 export const takeFrom = (lines: Lines) => (target: Element): boolean => {
-  const key = target.closest("li")?.querySelector<HTMLElement>("[data-line]")?.dataset.line;
+  const key = lineOf(target);
   if (key !== undefined) lines.takeOne(key);
   return key !== undefined;
 };

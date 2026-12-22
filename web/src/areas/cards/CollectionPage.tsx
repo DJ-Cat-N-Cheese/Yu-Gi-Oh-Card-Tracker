@@ -6,7 +6,9 @@ import { type ReactNode, useMemo, useState } from "react";
 import { messageOf } from "../../api/errors";
 import { cardAddress } from "../../data/addresses";
 import { useBatches } from "../../data/batches";
+import { useChoice } from "../../data/choice";
 import { sharedCode, stacksOfCard, stacksOfPrinting, summarise } from "../../data/copies";
+import { factsOf } from "../../data/facts";
 import { lastChangesQuery } from "../../data/history";
 import { useUndoEntry } from "../../data/lastUndo";
 import { type Library, printingName } from "../../data/library";
@@ -30,6 +32,7 @@ import { Bone, LoadingWall } from "../../ui/Loading";
 import { loadLater } from "../../ui/loadLater";
 import { LargePicture } from "../../ui/LargePicture";
 import { MenuButton } from "../../ui/Menu";
+import { PlacesOf } from "../../ui/PlacesOf";
 import { reloadPage } from "../../ui/reloadPage";
 import { NotSavedNote } from "../../ui/NotSavedNote";
 import { PartsSaved } from "../../ui/PartsSaved";
@@ -38,6 +41,7 @@ import { Empty, Page } from "../../ui/Page";
 import { say } from "../../ui/say";
 import { Segmented } from "../../ui/Segmented";
 import { SelectionBar } from "../../ui/SelectionBar";
+import { useMedia } from "../../ui/useMedia";
 import { VirtualWall } from "../../ui/Virtual";
 import { collectionWindows } from "./collectionTasks";
 import { type CardsQuestion, type CardsView, useCardsQuestion } from "./question";
@@ -66,13 +70,16 @@ export function Component() {
   const overview = useQuery(overviewQuery).data;
   const { module: more, failed } = windows.useLater(window_ !== undefined);
   const asList = choices?.look === "list";
+  const [factsInList, setFactsInList] = useChoice("cards.facts_list", useMedia("(min-width: 1400px)")); // where they have a column
+  const [factsOnTiles, setFactsOnTiles] = useChoice("cards.facts_tiles", false);
+  const showFacts = asList ? factsInList : factsOnTiles;
   const rowView: View = asList && view === "printings" ? "stacks" : view;
   const changes = useQuery({ ...lastChangesQuery(open.file ?? ""), enabled: Boolean(open.file) && sort.key === "changed" });
   const lastChanges = changes.data;
   const waits = changes.isPending && changes.isEnabled; // else the cards would jump
-  const result = useMemo(() => (library && !waits ? evaluate(library, { filter, sort, view: rowView, serverHits, lastChanges }) : undefined), [library, filter, sort, rowView, serverHits, lastChanges, waits]);
+  const result = useMemo(() => (library && !waits ? evaluate(library, { filter, sort, view: rowView, serverHits, lastChanges, places: true }) : undefined), [library, filter, sort, rowView, serverHits, lastChanges, waits]);
   const needsStacks = picked !== undefined || window_ === "breakdown";
-  const inStacks = useMemo(() => (needsStacks && library ? evaluate(library, { filter, sort, view: "stacks", serverHits }) : undefined), [needsStacks, library, filter, sort, serverHits]);
+  const inStacks = useMemo(() => (needsStacks && library ? evaluate(library, { filter, sort, view: "stacks", serverHits, places: true }) : undefined), [needsStacks, library, filter, sort, serverHits]);
   const chosen = useMemo(() => (library && picked && inStacks ? chosenStacks(library, rowView, inStacks, picked) : []), [library, picked, inStacks, rowView]);
   const file = open.file;
   const byCard = view === "cards";
@@ -122,6 +129,8 @@ export function Component() {
       stacks,
       nearMint,
       showPrices,
+      facts: showFacts ? factsOf(library, card) : undefined,
+      leads: Boolean(file), // the storages of the open collection
       select: picked && result.copies[row]! > 0 ? {
         checked: picked.has(key),
         onChange: (checked) => setPicked((before) => {
@@ -143,7 +152,7 @@ export function Component() {
   };
   const pickAll = () => setPicked(new Set(Array.from({ length: totals.rows }, (_, row) => row).filter((row) => result.copies[row]! > 0).map((row) => rowKey(library, rowView, result.card[row]!, result.printing[row]!, result.stack[row]!))));
   const save = (format: "csv" | "json") => {
-    const stacks = evaluate(library, { filter, sort, view: "stacks", serverHits });
+    const stacks = evaluate(library, { filter, sort, view: "stacks", serverHits, places: true });
     void import("./exportList").then(
       ({ asCsv, exportLines, saveFile }) => {
         const lines = exportLines(library, stacks);
@@ -203,6 +212,7 @@ export function Component() {
             "line",
             { label: "My scans", hint: view === "cards" ? "With printings only" : "Instead of catalog pictures", icon: "camera", checked: choices?.scans ?? false, onSelect: () => remember({ cards: { scans: !choices?.scans } }) },
             { label: "Prices and value", icon: "value", checked: showPrices, onSelect: () => remember({ cards: { prices: !showPrices } }) },
+            { label: "Type, race and level", icon: "cards", checked: showFacts, onSelect: () => (asList ? setFactsInList : setFactsOnTiles)(!showFacts) },
             { label: "Mark Near Mint too", icon: "check", checked: nearMint, onSelect: () => remember({ cards: { near_mint: !nearMint } }) },
           ]}
         />
@@ -278,7 +288,7 @@ function CardsWall({ library, result, parts }: { library: Library; result: Resul
       count={result.totals.rows}
       render={(row) => {
         const printing = result.printing[row]!;
-        const { key, name, to, picture, stacks, select, nearMint, showPrices } = parts(row);
+        const { key, name, to, picture, stacks, select, nearMint, showPrices, facts, leads } = parts(row);
         return (
           <CardTile
             key={key}
@@ -287,6 +297,8 @@ function CardsWall({ library, result, parts }: { library: Library; result: Resul
             picture={picture.address}
             scans={picture.scans}
             select={select}
+            facts={facts}
+            place={leads && <PlacesOf library={library} stacks={stacks} name={name} small />}
             count={result.copies[row]!}
             price={rowPrice(library, result, row)}
             showPrice={showPrices}

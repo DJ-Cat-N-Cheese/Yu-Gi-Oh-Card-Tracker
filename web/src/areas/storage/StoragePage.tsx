@@ -38,6 +38,7 @@ import { NotSavedNote } from "../../ui/NotSavedNote";
 import { Note } from "../../ui/Note";
 import { Empty, Page } from "../../ui/Page";
 import { PartsSaved } from "../../ui/PartsSaved";
+import { RightClick } from "../../ui/RightClick";
 import { say } from "../../ui/say";
 import { Segmented } from "../../ui/Segmented";
 import { SelectionBar } from "../../ui/SelectionBar";
@@ -46,8 +47,7 @@ import { Tabs } from "../../ui/Tabs";
 import { useMedia } from "../../ui/useMedia";
 import { BinderPages } from "./BinderPages";
 import { binderOf, freeSlots, placeSearch, sectionsOf, slotsOf } from "./layout";
-import { startSort, STORAGE_SORTS, type StorageSort, type StorageSortKey, useStorageQuestion } from "./question";
-import { RightClick } from "./RightClick";
+import { isNamed, startSort, STORAGE_SORTS, type StorageSort, type StorageSortKey, useStorageQuestion } from "./question";
 import { StackWall } from "./StackWall";
 import { useDeleteStorage } from "./useDeleteStorage";
 
@@ -87,12 +87,13 @@ function StorageView({ name }: { name: string }) {
   const storage = storages.data?.find((one) => one.name === name);
   const binder = useMemo(() => binderOf(storage), [storage]);
   const at = params.get("at");
+  const passcode = params.get("card");
   const elsewhere = params.get("from") === NONE; // the cards without a storage, to put them in here
   const asPages = binder !== undefined && params.get("look") !== "list" && !elsewhere;
   const inside = useMemo(() => (library ? [...library.stacks.printing.keys()].filter((stack) => library.stacks.quantity[stack]! > 0 && storageOf(library, stack) === name) : []), [library, name]);
   const sections = useMemo(() => (library ? sectionsOf(storage, library, inside) : []), [library, storage, inside]);
-  const named = readSection(at);
-  const wantedTab = params.get("section") ?? (named === undefined ? ALL : tabOf(named));
+  const linkedSection = readSection(at);
+  const wantedTab = params.get("section") ?? (linkedSection === undefined ? ALL : tabOf(linkedSection));
   const tab = !elsewhere && (wantedTab === NONE || sections.some((one) => tabOf(one) === wantedTab)) ? wantedTab : ALL;
 
   // What the list shows: the same library with only the copies of this storage, or of this section, or of none.
@@ -114,11 +115,17 @@ function StorageView({ name }: { name: string }) {
   }, [library, name, elsewhere, tab, place, filter, sortKey, descending, serverHits, lastChanges]);
   const filters = useFilters({ library, filter, onChange: setFilter, own: OWN_FILTERS, rows: result ? counted(result.totals.copies, "copy") : "" });
 
-  // To the slot that a link named.
+  const named = useMemo(() => new Set(library && (at || passcode) ? inside.filter((stack) => isNamed(library, stack, at, passcode)) : []), [library, inside, at, passcode]);
+  const goTo = useMemo(() => {
+    const row = named.size > 0 && result ? result.stack.findIndex((stack) => named.has(stack)) : -1;
+    return row < 0 ? undefined : row;
+  }, [named, result]);
+
+  // To the slot that a link named. Walls and lists go there by themselves.
   const ready = library !== undefined && storages.data !== undefined;
   useEffect(() => {
-    if (ready && at) document.querySelector(".storage-here, [data-here]")?.scrollIntoView({ block: "center" });
-  }, [ready, at]);
+    if (ready && (at || passcode)) document.querySelector(".storage-here")?.scrollIntoView({ block: "center" });
+  }, [ready, at, passcode]);
 
   // The button that was pressed is gone, and with it the place of the keyboard.
   const moving = picked !== undefined;
@@ -241,11 +248,11 @@ function StorageView({ name }: { name: string }) {
   const moveOne = (stack: number) =>
     move.place(library, [{ stack, to: elsewhere ? name : null, copies: 1 }], `${elsewhere ? "Put" : "Took"} 1 copy of ${nameOf(stack)} ${elsewhere ? `into ${name}` : "out"}`);
   const rightClick = (target: Element): boolean => {
+    // While cards are being chosen it would act at once. "In no storage" begins that way, so there only with a card chosen.
+    if (picked && (picked.size > 0 || !elsewhere)) return false;
     const slot = target.closest<HTMLElement>("[data-slot]");
-    const key = target.closest<HTMLElement>("[data-stack]")?.dataset.stack;
-    const line = target.closest<HTMLElement>(".lines-list li");
     if (!slot) {
-      const stack = key !== undefined ? stackOf.get(key) : line ? result.stack[rowOf(line)] : undefined;
+      const stack = stackOf.get(keyAt(target) ?? "");
       if (stack !== undefined) moveOne(stack);
       return stack !== undefined;
     }
@@ -281,14 +288,15 @@ function StorageView({ name }: { name: string }) {
       nearMint,
       showPrices,
       select: picked && { checked: picked.has(key), onChange: (on) => tick([key], on) },
+      isHere: named.has(stack),
     };
   };
   const isFiltered = filter.text.trim() !== "" || activeFilters(filter).length > 0;
   const list = result.totals.rows === 0
     ? <NothingHere elsewhere={elsewhere} filtered={isFiltered} name={name} kind={tab === ALL ? kind : "section"} onClear={clear} />
     : asList
-      ? <CardLines id={`storage-${name}`} library={library} result={result} parts={parts} />
-      : <StackWall id={`storage-${name}-${tab}`} library={library} result={result} parts={parts} lifts={!picked && !elsewhere && sections.length > 0} at={at} />;
+      ? <CardLines id={`storage-${name}`} library={library} result={result} parts={parts} goTo={goTo} />
+      : <StackWall id={`storage-${name}-${tab}`} library={library} result={result} parts={parts} lifts={!picked && !elsewhere && sections.length > 0} goTo={goTo} />;
   const inSection = (test: (section: string | undefined) => boolean) => copiesIn(library, inside.filter((stack) => test(readSection(stacks.position[stack])))).toLocaleString("en-US");
   const tabs = [
     { value: ALL, label: <>All <small>{inSection(() => true)}</small></>, content: tab === ALL && list },
@@ -322,7 +330,7 @@ function StorageView({ name }: { name: string }) {
         </div>
       }
     >
-      <Places lifted={lifted} onDrop={drop} onRest={(target) => target.startsWith("page:") && put({ page: target.slice(5), at: undefined })}>
+      <Places lifted={lifted} onDrop={drop} onRest={(target) => target.startsWith("page:") && put({ page: target.slice(5), at: undefined, card: undefined })}>
         <div className="storage-bar">
           <SearchInput label={`Search this ${kind}`} value={typed} onChange={search} />
           {binder && !elsewhere && phone && <IconButton icon={asPages ? "list" : "tiles"} label={asPages ? "Show as a list" : "Show the pages"} onClick={() => setLook(asPages ? "list" : "pages")} />}
@@ -386,7 +394,7 @@ function StorageView({ name }: { name: string }) {
             ]}
           />
         </div>
-        <RightClick run={rightClick}><LargePicture>
+        <RightClick run={rightClick} whatIs={whatIs} className="storage-cards"><LargePicture>
           {asPages ? (
             <BinderPages
               library={library}
@@ -396,8 +404,9 @@ function StorageView({ name }: { name: string }) {
               slots={slots}
               without={without}
               at={at}
+              isHere={(stack) => named.has(stack)}
               page={params.get("page")}
-              onPage={(page) => put({ page: `${page}`, at: undefined })}
+              onPage={(page) => put({ page: `${page}`, at: undefined, card: undefined })}
               matching={isFiltered ? new Set(result.stack) : undefined}
               byPlace={place !== undefined}
               picked={picked}
@@ -406,7 +415,7 @@ function StorageView({ name }: { name: string }) {
               onFill={fillFree}
             />
           ) : sections.length > 0 && !elsewhere ? (
-            <Tabs label="Sections" value={tab} onChange={(next) => { pick(picked && new Set()); put({ section: next === ALL ? undefined : next, at: undefined }); }} tabs={tabs} />
+            <Tabs label="Sections" value={tab} onChange={(next) => { pick(picked && new Set()); put({ section: next === ALL ? undefined : next, at: undefined, card: undefined }); }} tabs={tabs} />
           ) : list}
         </LargePicture></RightClick>
       </Places>
@@ -472,8 +481,14 @@ function StorageView({ name }: { name: string }) {
   );
 }
 
-/** The number of a line in `CardLines`. In a long list only some of them are in the page. */
-const rowOf = (line: HTMLElement): number => Number(line.closest<HTMLElement>("[data-index]")?.dataset.index ?? [...line.parentElement!.children].indexOf(line));
+/** The key of the stack that a picture or a line shows. */
+const keyAt = (target: Element): string | undefined =>
+  (target.closest<HTMLElement>("[data-stack]") ?? target.closest(".lines-list li")?.querySelector<HTMLElement>("[data-stack]"))?.dataset.stack;
+/** The same for a slot: with what is in it, because it stays when that has gone. */
+const whatIs = (target: Element): string | undefined => {
+  const slot = target.closest<HTMLElement>("[data-slot]");
+  return slot ? `${slot.dataset.slot}: ${slot.dataset.holds}` : keyAt(target);
+};
 
 function DropLabel({ place, children }: { place: string; children: ReactNode }) {
   return <span className="storage-tab" {...useDrop(place)}>{children}</span>;

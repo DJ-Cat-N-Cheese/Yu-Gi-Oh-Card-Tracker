@@ -222,7 +222,7 @@ test("a box: sections, renaming one, putting cards in from no storage, and takin
   await bar(page).getByRole("spinbutton").or(bar(page).getByRole("textbox")).fill("1");
   await page.keyboard.press("Enter");
   await bar(page).getByRole("button", { name: "Take out" }).click();
-  await expect(toast(page, /Took 1 copy out|Moved/)).toBeVisible(); // one message for all moves while it is open
+  await expect(toast(page, "Took 1 copy out").first()).toBeVisible();
   await expect.poll(() => places(page, file)).toEqual(expect.arrayContaining(["Azure Knight 12: - - x1", "Azure Knight 12: Staples Div: Spells x1"]));
 });
 
@@ -386,6 +386,8 @@ test("the slots show language, condition, edition and code, until that is switch
   await expect(first.locator(".code")).toContainText("DS18-DE024");
   await expect(first.locator(".art .marks")).toContainText("GD");
   await expect(first.locator(".art .marks")).toContainText("1st");
+  await expect(first.locator(".code .stamp")).toBeVisible();
+  await expect(first.getByRole("link", { name: `DS18-DE024, ${copies[23]!.rarity}` })).toBeVisible();
   await expect(first.getByRole("link", { name: /Good/ })).toBeVisible();
   await expect(slot(page, "P1-S2").locator(".art .marks")).toHaveCount(0); // near mint is not said
   await expectAccessible(page);
@@ -431,4 +433,26 @@ test("a link to a place marks it in a box and in the list of a binder too", asyn
   await page.goto(`/storage/Staples?at=${encodeURIComponent("Div: Spells")}`);
   await expect(page.getByRole("tab", { name: "Spells 1" })).toHaveAttribute("aria-selected", "true");
   await expect(tiles(page)).toHaveCount(1);
+});
+
+test("a link finds its card far down a long list, as pictures and as lines, and marks it", async ({ page }) => {
+  const many = await demoCopies(page, 140);
+  await stored(page, "Long", [BOX], many.map((copy) => ({ copy, storage: "Staples" })));
+  const wanted = 1100; // the hundredth
+  await openSignedIn(page, `/storage/Staples?card=${wanted}`);
+  const marked = page.locator("[data-here]");
+  await expect(marked).toHaveCount(1);
+  await expect(marked).toBeInViewport({ ratio: 0.5 });
+  await expect(marked.getByRole("link")).toHaveAttribute("href", new RegExp(`/cards/${wanted}\\?`));
+  await menu(page, "What is shown", "List");
+  const line = page.locator(".row--here");
+  await expect(line).toHaveCount(1);
+  await expect(line).toBeInViewport({ ratio: 1 });
+  await remembered(page, '"look":"list"');
+  await page.reload();
+  await expect(line).toBeInViewport({ ratio: 1 });
+  await expect(line.getByRole("link").first()).toHaveAttribute("href", new RegExp(`/cards/${wanted}\\?`));
+  await expectAccessible(page);
+  await expectNoSidewaysScroll(page);
+  if (process.env.SHOTS) await page.screenshot({ path: `${process.env.SHOTS}/here-line-${test.info().project.name}.png` });
 });

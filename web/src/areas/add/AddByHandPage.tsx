@@ -35,13 +35,13 @@ import { Note } from "../../ui/Note";
 import { Empty, Page } from "../../ui/Page";
 import { PartsSaved } from "../../ui/PartsSaved";
 import { reloadPage } from "../../ui/reloadPage";
+import { RightClick } from "../../ui/RightClick";
 import { useMedia } from "../../ui/useMedia";
 import { VirtualWall } from "../../ui/Virtual";
 import { useAdded } from "./added";
 import { type AddedLine, addedLines, AddedMenu, AddedNow } from "./AddedNow";
 import { addOperation, type NewCopies, oncePerPrinting, onePerPrinting, stacksInAllLanguages, withoutPrinting } from "./copies";
 import { useLines } from "./lines";
-import { RightClick } from "./RightClick";
 import { type Addition, useAddCopies } from "./useAddCopies";
 import { useNewCopies } from "./useNewCopies";
 import { useSort } from "./useSort";
@@ -100,7 +100,7 @@ export function Component() {
     else if (item.startsWith("line:") && place === "cards") known.takeOne(item.slice(at));
   };
   const rightClick = (target: Element): boolean => {
-    const printing = target.closest(".tile-look") ? undefined : target.closest<HTMLElement>("[data-printing]")?.dataset.printing;
+    const printing = printingOf(target);
     if (printing === undefined || !open.file) return false;
     addOne(Number(printing));
     return true;
@@ -151,7 +151,7 @@ export function Component() {
           )}
           {rows > 0
             ? (
-              <RightClick run={rightClick}><LargePicture>
+              <RightClick run={rightClick} whatIs={printingOf}><LargePicture>
                 <VirtualWall
                   id="add"
                   label="Printings"
@@ -193,6 +193,8 @@ export function Component() {
     </Page>
   );
 }
+
+const printingOf = (target: Element) => (target.closest(".tile-look") ? undefined : target.closest<HTMLElement>("[data-printing]")?.dataset.printing);
 
 const Main = ({ children }: { children: ReactNode }) => <div className="add-main" {...useDrop("cards")}>{children}</div>;
 const Beside = ({ children }: { children: ReactNode }) => <aside className="add-beside" aria-labelledby="added-now" {...useDrop("added")}>{children}</aside>;

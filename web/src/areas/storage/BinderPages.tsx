@@ -3,7 +3,7 @@ import { type ReactNode, useState } from "react";
 import { cardAddress } from "../../data/addresses";
 import { keyOf } from "../../data/collectionChange";
 import { type CopySummary, copyWords, sharedCode, summarise } from "../../data/copies";
-import { type Library, printingName, traitsOf } from "../../data/library";
+import { type Library, type Rarity, printingName, traitsOf } from "../../data/library";
 import { positionWords, readSlot, slotName } from "../../data/positions";
 import type { PictureOverview } from "../../data/query/pictures";
 import { rowPicture } from "../../data/rowPicture";
@@ -14,6 +14,7 @@ import { counted } from "../../ui/Figures";
 import { Icon } from "../../ui/Icon";
 import { Link } from "../../ui/Link";
 import { MenuAt } from "../../ui/Menu";
+import { RarityStamp } from "../../ui/Rarity";
 import { useMedia } from "../../ui/useMedia";
 import { type Binder, freeSlots } from "./layout";
 
@@ -33,6 +34,8 @@ interface BinderPagesProps {
   without: number[];
   /** The place that a link named. */
   at: string | null;
+  /** Whether a link led to this one without a slot. */
+  isHere: (stack: number) => boolean;
   page: string | null;
   onPage: (page: number) => void;
   /** With a search or filter the stacks it finds; the others are faded. */
@@ -51,9 +54,9 @@ const PAGES_NAMED = 12;
 
 /** The pages of a binder, two beside each other where there is room. A tap opens the card; while moving it takes the card, then the place. */
 export function BinderPages(props: BinderPagesProps) {
-  const { library, binder, slots, without, at, matching, byPlace, onPage, onFill } = props;
+  const { library, binder, slots, without, at, matching, byPlace, isHere, onPage, onFill } = props;
   const spread = useMedia("(min-width: 1100px)") && binder.pages > 1;
-  const [all, setAll] = useState(false);
+  const [all, setAll] = useState(() => without.findIndex((stack) => isHere(stack)) >= WITHOUT_AT_ONCE);
   const foundPages = matching && [...new Set([...slots].filter(([, stacks]) => stacks.some((stack) => matching.has(stack))).map(([slot]) => readSlot(slot)!.page))].toSorted((a, b) => a - b);
   const wanted = Number(props.page) || readSlot(at)?.page || (byPlace ? foundPages?.[0] : undefined) || 1;
   const now = Math.min(Math.max(1, Math.trunc(wanted)), binder.pages);
@@ -143,18 +146,19 @@ function pictureOf(library: Library, overview: PictureOverview | undefined, stac
   const { printings, stacks, cards, rarities } = library;
   const printing = stacks.printing[stack]!;
   const card = printings.card[printing]!;
+  const rarity = rarities[printings.rarity[printing]!]!;
   const quantity = stacks.quantity[stack]!;
   const { language, condition, firstEdition, limited = false } = traitsOf(library, stack);
   const name = cards.name[card]!;
   const words = copyWords({ language, condition, firstEdition, limited });
   return {
     name,
-    code: stacks.code[stack]!,
+    code: `${stacks.code[stack]!}, ${rarity.label}`,
     words,
     quantity,
     to: cardAddress(cards.id[card]!, printingName(library, printing)),
     address: rowPicture(library, overview, card, printing, [stack], { asCard: false, ownScans: false }).address,
-    tip: `${name}\n${stacks.code[stack]!}, ${rarities[printings.rarity[printing]!]!.label}\n${quantity > 1 ? `${quantity} x ` : ""}${words}`,
+    tip: `${name}\n${stacks.code[stack]!}, ${rarity.label}\n${quantity > 1 ? `${quantity} x ` : ""}${words}`,
   };
 }
 
@@ -162,9 +166,14 @@ interface FaceSigns {
   copies: CopySummary;
   /** Undefined if the copies have several. */
   code: string | undefined;
+  /** The same. */
+  rarity: Rarity | undefined;
 }
-const signsOf = (library: Library, stacks: number[], signs: Signs | undefined): FaceSigns | undefined =>
-  signs && { copies: summarise(library, stacks, signs.nearMint), code: sharedCode(library, stacks) };
+const signsOf = (library: Library, stacks: number[], signs: Signs | undefined): FaceSigns | undefined => {
+  const { printings, rarities } = library;
+  const [rarity, ...others] = new Set(stacks.map((stack) => printings.rarity[library.stacks.printing[stack]!]!));
+  return signs && { copies: summarise(library, stacks, signs.nearMint), code: sharedCode(library, stacks), rarity: others.length > 0 || rarity === undefined ? undefined : rarities[rarity] };
+};
 
 /** `labelled`: what is around it says the code and language itself. */
 function Face({ address, name, quantity, signs, labelled = false }: { address: string | undefined; name: string; quantity: number; signs: FaceSigns | undefined; labelled?: boolean }) {
@@ -177,7 +186,7 @@ function Face({ address, name, quantity, signs, labelled = false }: { address: s
         {signs && <span aria-hidden={labelled || undefined}><SharedMarks marks={signs.copies.marks} /></span>}
       </span>
       {quantity > 1 && <span className="count" aria-hidden="true">{quantity}</span>}
-      {signs && <span className="code" aria-hidden={labelled || undefined}><LanguageFlags languages={signs.copies.languages} />{signs.code && <span>{signs.code}</span>}</span>}
+      {signs && <span className="code" aria-hidden={labelled || undefined}><LanguageFlags languages={signs.copies.languages} />{signs.code && <span>{signs.code}</span>}{signs.rarity && <RarityStamp rarity={signs.rarity} />}</span>}
     </>
   );
 }
@@ -220,6 +229,7 @@ function SlotPlace({ slot, library, overview, slots, at, matching, picked, signs
     <li
       className={classes("storage-slot tile", !first && "storage-empty", here && "storage-here", isPicked && "storage-picked", first && matching && !stacks.some((stack) => matching.has(stack)) && "storage-faded")}
       data-slot={slot}
+      data-holds={keys.join(" ")}
       data-tip={first && [words, first.tip, ...others.map((one) => one.tip)].join("\n")}
       ref={ref}
       {...over}
@@ -230,13 +240,13 @@ function SlotPlace({ slot, library, overview, slots, at, matching, picked, signs
   );
 }
 
-function Loose({ stack, item, library, overview, matching, picked, signs, onPick }: BinderPagesProps & { stack: number; item: string }) {
+function Loose({ stack, item, library, overview, matching, picked, signs, isHere, onPick }: BinderPagesProps & { stack: number; item: string }) {
   const { tip, name, address, quantity, to } = pictureOf(library, overview, stack);
   const isPicked = picked?.has(item) ?? false;
   const drag = useDrag(picked ? undefined : item);
   const look = <><Face name={name} address={address} quantity={quantity} signs={signsOf(library, [stack], signs)} />{quantity > 1 && <span className="sr">{counted(quantity, "copy")}</span>}<span className="name">{name}</span></>;
   return (
-    <li className={classes("storage-slot tile", isPicked && "storage-picked", matching && !matching.has(stack) && "storage-faded")} data-stack={item} data-tip={tip}>
+    <li className={classes("storage-slot tile", isHere(stack) && "storage-here", isPicked && "storage-picked", matching && !matching.has(stack) && "storage-faded")} data-stack={item} data-tip={tip}>
       <div {...drag}>
         {picked ? <button type="button" className="tile-open" aria-pressed={isPicked} onClick={() => onPick([item], !isPicked)}>{look}</button> : <Link className="tile-open" to={to} draggable={false}>{look}</Link>}
       </div>

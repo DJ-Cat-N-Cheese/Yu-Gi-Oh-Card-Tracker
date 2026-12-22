@@ -45,9 +45,10 @@
 .home-own .fold small { margin-left: 6px; color: var(--mute); font-weight: var(--w-text); }
 .home-own .fold { margin-top: var(--s2); border-bottom: 1px solid var(--line); }
 .home-shares { margin: var(--s3) 0 0; padding: 0; list-style: none; }
-.home-shares a { display: grid; grid-template-columns: 120px minmax(0, 1fr) minmax(44px, auto); align-items: center; gap: 12px; min-height: 32px; margin: 0 -8px; padding: 3px 8px; border-radius: 8px; color: var(--ink); font-size: var(--t-ui); text-decoration: none; }
+.home-shares a { display: grid; grid-template-columns: 120px minmax(0, 1fr) 118px; align-items: center; gap: 12px; min-height: 32px; margin: 0 -8px; padding: 3px 8px; border-radius: 8px; color: var(--ink); font-size: var(--t-ui); text-decoration: none; }
 .home-shares a > span:first-child { display: flex; align-items: center; gap: 7px; min-width: 0; overflow-wrap: anywhere; }
 .home-shares b { text-align: right; font-weight: var(--w-text); font-variant-numeric: tabular-nums; }
+.home-shares small { display: inline-block; min-width: 68px; color: var(--mute); font-size: var(--t-small); white-space: nowrap; }
 .home-share i { display: block; min-width: 3px; height: 8px; border-radius: 0 4px 4px 0; background: var(--act); opacity: .85; }
 @media (hover: hover) { .home-shares a:hover { background: var(--up); } }
 @media (pointer: coarse) { .home-shares a { min-height: 44px; } }
@@ -81,7 +82,7 @@
   /* Moves sideways up to the edge of the screen. */
   .home-shelf { grid-template-columns: none; grid-auto-flow: column; grid-auto-columns: 104px; justify-content: start; margin: -10px calc(-1 * var(--page-x)) 0; padding: 10px var(--page-x) 4px; overflow-x: auto; scrollbar-width: none; scroll-snap-type: x proximity; scroll-padding: 0 var(--page-x); }
   .home-shelf > * { scroll-snap-align: start; }
-  .home-shares a { grid-template-columns: 104px minmax(0, 1fr) minmax(40px, auto); }
+  .home-shares a { grid-template-columns: 96px minmax(0, 1fr) 112px; }
   .home-legend { font-size: var(--t-small); }
 }
 @media (forced-colors: active) { .home-kinds > i, .home-legend i, .home-share i { forced-color-adjust: none; } }

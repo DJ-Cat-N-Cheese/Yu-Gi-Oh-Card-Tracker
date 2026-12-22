@@ -10,7 +10,7 @@ import { longDate, today } from "../../data/money";
 import { useOwnedLibrary } from "../../data/openLibrary";
 import { usePreferences, useRememberChoice } from "../../data/preferences";
 import { dayOfSet, type SetProgress, setProgress } from "../../data/query/sets";
-import { Button } from "../../ui/Button";
+import { Button, ButtonLink } from "../../ui/Button";
 import { Chip, Chips, FilterChip } from "../../ui/Chip";
 import { SearchInput } from "../../ui/Field";
 import { counted } from "../../ui/Figures";
@@ -25,7 +25,7 @@ import { reloadPage } from "../../ui/reloadPage";
 import { useAddressText } from "../../ui/useAddressText";
 import { Cover } from "./Cover";
 import type { Limits } from "./LimitsDialog";
-import { isIn, isSoon, listSets, readSort, type SetFilter, type Sort, sortBy, type SortKey, SORTS, sortText, type State, STATES } from "./list";
+import { isIn, isSoon, listSets, type Rarest, rarestOf, readSort, type SetFilter, type Sort, sortBy, type SortKey, SORTS, sortText, type State, STATES } from "./list";
 import { Owned } from "./Owned";
 
 const windows = loadLater(() => import("./windows"));
@@ -109,8 +109,9 @@ export function Component() {
   };
   const states = (Object.keys(STATES) as State[]).filter((one) => one === "all" || one === state || (one === "soon" ? soon.length > 0 : counts));
   const small = choices?.size === "small";
+  const rarest = rarestOf(library);
   return (
-    <Page title="Sets" isOld={isOld} intro={<span role="status">{isPlain ? sets(library.sets.length) : `${rows.length.toLocaleString("en-US")} of ${sets(library.sets.length)}`}</span>}>
+    <Page title="Sets" isOld={isOld} actions={<ButtonLink look="quiet" to="/catalog?add=set"><Icon name="download" />Import from a link</ButtonLink>} intro={<span role="status">{isPlain ? sets(library.sets.length) : `${rows.length.toLocaleString("en-US")} of ${sets(library.sets.length)}`}</span>}>
       <div className="sets-bar">
         <SearchInput label="Search sets or codes" value={typed} onChange={search} />
         <Chips label="Filters">
@@ -141,7 +142,7 @@ export function Component() {
       </div>
       {next !== undefined && (
         <section className="sets-soon" aria-label="Coming soon">
-          <Cover set={library.sets[next]!} soon first />
+          <Cover set={library.sets[next]!} rarest={rarest} soon first />
           <div>
             <small>Coming soon</small>
             <h2><Link to={setAddress(library.sets[next]!.id)}>{library.sets[next]!.name}</Link></h2>
@@ -152,7 +153,7 @@ export function Component() {
       )}
       {rows.length > 0 && (
         <ul className={small ? "sets-tiles sets-tiles--small" : "sets-tiles"} aria-label="Sets">
-          {rows.map((set, row) => <SetTile key={library.sets[set]!.id} set={library.sets[set]!} progress={progress[set]!} counts={counts} soon={isSoon(days[set]!, now)} first={row < 8} />)}
+          {rows.map((set, row) => <SetTile key={library.sets[set]!.id} set={library.sets[set]!} rarest={rarest} progress={progress[set]!} counts={counts} soon={isSoon(days[set]!, now)} first={row < 8} />)}
         </ul>
       )}
       {rows.length === 0 && next === undefined && (
@@ -166,12 +167,12 @@ export function Component() {
   );
 }
 
-const SetTile = memo(function SetTile({ set, progress: { cards, owned, printings }, counts, soon, first }: { set: CardSet; progress: SetProgress; counts: boolean; soon: boolean; first: boolean }) {
+const SetTile = memo(function SetTile({ set, rarest, progress: { cards, owned, printings }, counts, soon, first }: { set: CardSet; rarest: Rarest; progress: SetProgress; counts: boolean; soon: boolean; first: boolean }) {
   const day = dayOfSet(set);
   return (
     <li className="sets-tile">
       <Link to={setAddress(set.id)}>
-        <Cover set={set} first={first} />
+        <Cover set={set} rarest={rarest} first={first} />
         <b>{set.name}</b>
         <span className="sets-line">
           <span>{set.code}</span>

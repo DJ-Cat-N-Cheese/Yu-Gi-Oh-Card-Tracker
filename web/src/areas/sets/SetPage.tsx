@@ -32,7 +32,7 @@ import { Empty, Page } from "../../ui/Page";
 import { Segmented } from "../../ui/Segmented";
 import { VirtualWall } from "../../ui/Virtual";
 import { Cover } from "./Cover";
-import { isSoon } from "./list";
+import { isSoon, rarestOf } from "./list";
 import { Owned } from "./Owned";
 
 const CHIPS: ListFilter[] = ["rarities"];
@@ -111,7 +111,7 @@ function SetView({ state: { open, isOld, pricesError, retry }, library, set, pos
         className: "sets-hero",
         before: <>
           {!noPicture && <img className="sets-blur" src={setPicture(set.code)} alt="" onError={() => setNoPicture(true)} />}
-          <Cover set={set} first />
+          <Cover set={set} rarest={rarestOf(library)} first />
         </>,
         below: (
           <>

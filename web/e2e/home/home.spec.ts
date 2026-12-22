@@ -29,6 +29,7 @@ test("value, what came in, what there is; the lines lead to their cards", async 
   await own.getByRole("radio", { name: "Language" }).check();
   await expect(own.getByRole("group", { name: "Language" })).toContainText("German");
   await own.getByRole("radio", { name: "Rarity" }).check();
+  await expect(own.getByRole("link", { name: /^Rare/ })).toContainText(/\d(\.\d)? %/);
   await own.getByRole("link", { name: /^Rare/ }).click();
   await expect(page).toHaveURL(/\/cards\?owned=owned&rarities=Rare/);
   await expect(page.locator(".tile")).toHaveCount(1);

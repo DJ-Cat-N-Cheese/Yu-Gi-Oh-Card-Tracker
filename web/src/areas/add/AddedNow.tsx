@@ -8,10 +8,10 @@ import { overviewQuery } from "../../data/rowPicture";
 import { Button } from "../../ui/Button";
 import { LargePicture } from "../../ui/LargePicture";
 import { MenuButton } from "../../ui/Menu";
+import { RightClick } from "../../ui/RightClick";
 import { List } from "../../ui/Row";
 import { type Added, forgetAdded } from "./added";
-import { type Lines, takeFrom } from "./lines";
-import { RightClick } from "./RightClick";
+import { lineOf, type Lines, takeFrom } from "./lines";
 import { StackLine } from "./StackLine";
 
 export interface AddedLine {
@@ -41,7 +41,7 @@ export function AddedNow({ library, file, added, lines: known, lifts = false }: 
   const [all, setAll] = useState(false);
   if (lines.length === 0) return <p className="small">Nothing yet. Tap a card to add a copy.</p>;
   return (
-    <div className="add-now"><RightClick run={takeFrom(known)}><LargePicture>
+    <div className="add-now"><RightClick run={takeFrom(known)} whatIs={lineOf}><LargePicture>
       <List label="Added now">
         {(all ? lines : lines.slice(0, AT_ONCE)).map(({ key, stack, before }) => <StackLine key={key} library={library} overview={overview} file={file} stack={stack} line={key} lines={known} lifts={lifts} before={before} />)}
       </List>

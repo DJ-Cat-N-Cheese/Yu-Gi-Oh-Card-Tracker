@@ -341,6 +341,19 @@ test("1st edition, the order of both lists and what is changed together are reme
   await page.goto("/add");
   await expect(main(page).locator(".add-new")).toContainText("1st edition");
   await expect(button(page, "Sort: Price")).toBeVisible();
+  // A search begins with the best match all the same, and an order chosen there ends with it.
+  const search = main(page).getByRole("searchbox");
+  await search.fill("azure");
+  await button(page, "Sort: Best match").click();
+  await page.getByRole("menu").getByText("Set code", { exact: true }).click();
+  await expect(button(page, "Sort: Set code")).toBeVisible();
+  await page.reload();
+  await expect(button(page, "Sort: Set code")).toBeVisible();
+  await search.fill("");
+  await expect(button(page, "Sort: Price")).toBeVisible();
+  await expect(page).toHaveURL(/\/add$/);
+  await search.fill("crimson");
+  await expect(button(page, "Sort: Best match")).toBeVisible();
 
   await page.goto("/add/collection");
   await expect(button(page, "Sort: Name")).toBeVisible(); // an order of its own
