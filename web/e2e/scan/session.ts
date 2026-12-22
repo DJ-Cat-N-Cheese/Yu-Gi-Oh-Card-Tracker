@@ -1,5 +1,6 @@
-import { expect as plain, type Page, test as base } from "@playwright/test";
+import { expect as plain, type Page } from "@playwright/test";
 
+import { test as base } from "../quiet";
 import { change, makeCollection, ownPreferences, signIn } from "../app/helpers";
 import { fakeCamera } from "./fakeCamera";
 

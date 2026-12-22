@@ -1,5 +1,6 @@
-import { expect as plain, type Page, test } from "@playwright/test";
+import { expect as plain, type Page } from "@playwright/test";
 
+import { test } from "../quiet";
 import { change, expectAccessible, expectNoSidewaysScroll, isPhone, signIn } from "../app/helpers";
 import { copiesIn } from "../scan/session";
 import { draftOf, makeImport, order, ownFile, rowsOf, TABLE } from "./draft";

@@ -1,5 +1,6 @@
-import { expect, type Page, test } from "@playwright/test";
+import { expect, type Page } from "@playwright/test";
 
+import { test } from "../quiet";
 import { ACCOUNT, openSignedIn, signIn } from "./helpers";
 
 const name = "User name";
