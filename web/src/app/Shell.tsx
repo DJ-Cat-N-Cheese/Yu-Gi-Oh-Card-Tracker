@@ -17,6 +17,7 @@ import { CollectionChooser } from "./CollectionChooser";
 import { whenQuiet } from "./idle";
 import { AREAS, DOCUMENTATION_URL, type Here, isAt, MORE, whereIs } from "./nav";
 import { loadQuickSearch, QuickSearch } from "./QuickSearch";
+import { signInPage } from "./signIn";
 
 /** Only for a new installation, so nobody else loads it. */
 const DefaultPassword = lazy(() => import("./DefaultPassword"));
@@ -129,6 +130,7 @@ function useLoadAhead(): void {
         void loadOverlays();
         void loadQuickSearch();
         void afterStart.start();
+        void signInPage.start();
       }),
     [client],
   );
