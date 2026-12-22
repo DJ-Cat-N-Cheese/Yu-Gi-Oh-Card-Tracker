@@ -42,7 +42,13 @@ function formOf(file: File): never {
 
 /** What the scanner sees, and how often it is right. For developers. */
 export function Component() {
+  const client = useQueryClient();
   const { data: lab, error, refetch } = useQuery(labQuery);
+  // The results of the benchmark and of "Read again" are not part of their jobs, so they are loaded when these have ended.
+  useLive("jobs", ({ data }) => {
+    const job = data as Job;
+    if (["scan_lab", "scan_pictures"].includes(job.kind) && !isRunning(job)) void reload(client, { queryKey: labQuery.queryKey, exact: true });
+  });
   let content: ReactNode;
   if (error && !lab) content = <Note kind="bad" action={<Button small onClick={() => void refetch()}>Try again</Button>}>{messageOf(error)}</Note>;
   else if (!lab) content = <LoadingRows label="Loading the scan lab" />;
@@ -187,14 +193,8 @@ function Label({ file, rotation, found }: { file: File; rotation: number; found:
 
 function Benchmark({ lab: { labelled, benchmark } }: { lab: Schemas["LabState"] }) {
   const [rotation, setRotation] = useState<Rotation>("0");
-  const client = useQueryClient();
   const job = useQuery(jobsQuery).data?.jobs.find(({ kind }) => kind === "scan_lab");
   const isBusy = job !== undefined && isRunning(job);
-  // The result is not part of the job, so it is loaded when the job has ended.
-  useLive("jobs", ({ data }) => {
-    const news = data as Job;
-    if (news.kind === "scan_lab" && !isRunning(news)) void reload(client, { queryKey: labQuery.queryKey, exact: true });
-  });
   const start = useChange({
     send: (body: { rotation: number }, once) => take(api.POST("/api/v1/scan/lab/benchmark", { body, headers: once })),
     refreshes: ["jobs"],
