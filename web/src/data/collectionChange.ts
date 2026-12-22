@@ -133,6 +133,8 @@ export function takeCollectionChange(client: QueryClient, change: CollectionChan
     } else if (follows || !known.steps.has(step)) void reload(client, { queryKey });
   }
   void refreshAround(client);
+  // Scans are linked to stacks by key: a stack that moved took its scans along.
+  if (!change.complete || change.removed.length > 0) void reload(client, { queryKey: ["images"] });
 }
 
 /** Lists and counts that the server makes from collections. The collections themselves are patched. */
