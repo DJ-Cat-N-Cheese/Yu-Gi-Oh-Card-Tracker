@@ -1,0 +1,334 @@
+"""Questions about scanned cards: what is unclear, what it could be, and the answer.
+
+The questions are the ``needs_review`` cards of the scan session, so a card, its question and its answer cannot
+drift apart. An answered card is ``ready`` in the session; nothing is written to a collection here.
+
+Rules that must hold whatever a page sends:
+
+* What the scanner did not read for certain has to be said by a person: ``<part>_needed`` names what is missing.
+* The answer must be a printing the catalog knows, or the person says that the catalog lacks it.
+* One answer for several cards counts for all or none, and never against something read for certain.
+* "Accept all that are safe" leaves out every card with an open rarity, artwork, printing, language or edition.
+"""
+
+from __future__ import annotations
+
+from collections import Counter
+from dataclasses import dataclass
+from typing import Any, Callable, Dict, List, Optional, Sequence, Tuple
+
+from src.services.review_catalog import recommended_edition, recommended_index, review_options
+from src.services.review_queue import ReviewItem, ReviewQueueService, has_unresolved_rarity_or_printing
+from src.services.scan_printings import Printing, Printings, code_of
+from src.services.scan_session import PARTS, ScanItem, ScanSession, SessionError, summary_of
+from src.services.scanner.finish_evidence import concrete_rarity
+from src.services.scanner.localized import language as language_of_code
+
+MAX_CHOICES = 60
+STATUSES = ("pending", "skipped", "resolved", "discarded")
+_NEEDED = {
+    "card": "Say which card this is.", "printing": "Say which set code is printed on the card.", "rarity": "Say which rarity this card has.",
+    "artwork": "Say which artwork this card shows.", "language": "Say in which language the card is printed.",
+    "edition": "Say whether it is a 1st Edition.",
+}
+
+
+@dataclass(frozen=True)
+class Answer:
+    """What a person said. ``None`` = nothing said about it."""
+
+    choice_id: Optional[str] = None
+    card_id: Optional[int] = None
+    set_code: Optional[str] = None
+    rarity: Optional[str] = None
+    image_id: Optional[int] = None
+    variant_id: Optional[str] = None
+    language: Optional[str] = None
+    first_edition: Optional[bool] = None
+    condition: Optional[str] = None
+    storage: Optional[str] = None
+    storage_given: bool = False  # tells "no storage" from "nothing said"
+    quantity: Optional[int] = None
+    not_in_catalog: bool = False
+
+
+def status_of(item: ScanItem) -> Optional[str]:
+    if item.state == "needs_review":
+        return "skipped" if item.skipped else "pending"
+    if not item.asked:
+        return None
+    return {"ready": "resolved", "saved": "resolved", "removed": "discarded"}.get(item.state)
+
+
+class ReviewDesk:
+    def __init__(self, session: ScanSession, cards: Callable[[], Dict[str, List[Any]]],
+                 old_queue: Callable[[], Optional[ReviewQueueService]] = lambda: None) -> None:
+        self.session, self._cards, self._old_queue = session, cards, old_queue
+        self.printings = Printings(cards)
+
+    # ------------------------------------------------------------------ looking
+    def items(self, status: Optional[str] = "pending") -> List[ScanItem]:
+        """Oldest first."""
+        return [item for item in self.session.state.items.values() if status_of(item) and status in (None, status_of(item))]
+
+    def list(self, *, status: Optional[str] = "pending", question: Optional[str] = None, source: Optional[str] = None,
+             q: str = "") -> Tuple[List[ScanItem], Dict[str, Dict[str, int]]]:
+        """The cards, and the number of physical cards per question and source, each without its own filter."""
+        words = q.casefold().split()
+        found = [item for item in self.items(status) if all(word in self._text(item) for word in words)]
+        by_question: Counter[str] = Counter()
+        by_source: Counter[str] = Counter()
+        for item in found:
+            where = "import" if item.from_import else "scan"
+            if source in (None, where):
+                by_question[item.question or "card"] += item.quantity
+            if question in (None, item.question or "card"):
+                by_source[where] += item.quantity
+        chosen = [item for item in found if question in (None, item.question or "card")
+                  and source in (None, "import" if item.from_import else "scan")]
+        return chosen, {"question": dict(by_question), "source": dict(by_source)}
+
+    @staticmethod
+    def _text(item: ScanItem) -> str:
+        return " ".join(filter(None, (item.name, item.set_code, item.read_code, item.question, item.note, *item.codes, *item.rarities))).casefold()
+
+    def question(self, item_id: str) -> ScanItem:
+        item = self.session.item(item_id)
+        if status_of(item) is None:
+            raise SessionError("no_question", "There is no question about this card.", status=404)
+        return item
+
+    def _old_entry(self, item: ScanItem) -> Optional[ReviewItem]:
+        queue = self._old_queue() if item.review_entry else None
+        return queue.get_item(item.review_entry) if queue and item.review_entry else None
+
+    def choices(self, item: ScanItem) -> Tuple[List[Printing], Optional[Printing]]:
+        """The printings to choose from, and the one to offer first."""
+        entry = self._old_entry(item)
+        if entry is not None:
+            return self._old_choices(entry)
+        if item.card_id is None:
+            return [], None
+        codes = list(dict.fromkeys(code_of(code) for code in (item.set_code, item.read_code, *item.codes) if code))
+        found = self.printings.choices(item.card_id, codes, item.rarities, item.image_id)
+        # Offered first only if everything the scanner is sure of leaves exactly this one.
+        fits = [p for p in found if ("printing" not in item.certain or p.set_code == code_of(item.set_code))
+                and ("rarity" not in item.certain or p.rarity == item.rarity)]
+        return found[:MAX_CHOICES], fits[0] if len(fits) == 1 else None
+
+    def _old_choices(self, entry: ReviewItem) -> Tuple[List[Printing], Optional[Printing]]:
+        rows = [row for row in review_options(entry, self._cards()) if concrete_rarity(row["rarity"])]
+        if rows:
+            best = recommended_index(entry, rows)
+            found = [Printing(row["card_id"], row["name"], code_of(row["set_code"]), row["rarity"], row["image_id"], row["variant_id"],
+                              row.get("set_name") or "", row.get("provenance") or "saved") for row in rows]
+            return found[:MAX_CHOICES], found[best] if best is not None and best < MAX_CHOICES else None
+        found = [Printing(c.card_id, c.name, code_of(c.set_code), c.rarity, c.image_id, c.variant_id, "", "saved")
+                 for c in entry.candidates if c.card_id and c.set_code and concrete_rarity(c.rarity)]
+        return found, found[0] if self.safe(entry) else None
+
+    def offered(self, item: ScanItem, best: Optional[Printing]) -> Dict[str, Any]:
+        """Language and edition to show first. ``None``: nothing was read, so nothing is suggested as if it was."""
+        entry = self._old_entry(item)
+        first, spoken = item.first_edition, item.language
+        if entry is not None and entry.raw_metadata.get("hybrid"):
+            edition = recommended_edition(entry, {"card_id": best.card_id, "set_code": best.set_code} if best else None)
+            first = None if edition is None else edition == "1st Edition"
+            spoken = (language_of_code(best.set_code) if best else None) or spoken
+        return {"language": spoken, "first_edition": first}
+
+    def confidence(self, item: ScanItem) -> Optional[float]:
+        """Of the older queue only; the scanner of today says what is certain, not how much."""
+        entry = self._old_entry(item)
+        if entry is None or not entry.candidates:
+            return None
+        top = entry.candidates[0].confidence
+        return min(top, entry.overall_confidence) if entry.overall_confidence > 0 else top
+
+    @staticmethod
+    def safe(entry: Optional[ReviewItem]) -> bool:
+        """May be accepted together with others: nothing about it is open."""
+        if entry is None or has_unresolved_rarity_or_printing(entry):
+            return False
+        read = entry.field_confidences
+        top = entry.candidates[0]
+        return bool(top.card_id and top.set_code) and (entry.source == "import" or bool(read.get("language") and read.get("edition")))
+
+    def can_accept(self, item: ScanItem) -> bool:
+        return item.state == "needs_review" and self.safe(self._old_entry(item))
+
+    # ------------------------------------------------------------------ answering
+    def resolve(self, item_ids: Sequence[str], answer: Answer, *, revision: Optional[int] = None) -> List[ScanItem]:
+        """Answer one question, or several with the same answer: all or none."""
+        with self.session.lock:
+            items = self._pending(item_ids, revision)
+            planned = [(item, self._complete(item, answer, several=len(items) > 1)) for item in items]
+            return self._store(planned, answer.quantity)
+
+    def accept_safe(self, item_ids: Optional[Sequence[str]], min_confidence: float) -> List[ScanItem]:
+        with self.session.lock:
+            items = self._pending(item_ids) if item_ids else self.items("pending")
+            planned = []
+            for item in items:
+                if self.can_accept(item) and (self.confidence(item) or 0.0) >= min_confidence:
+                    entry = self._old_entry(item)
+                    assert entry is not None
+                    top = entry.candidates[0]
+                    planned.append((item, self._complete(item, Answer(
+                        card_id=top.card_id, set_code=top.set_code, rarity=top.rarity, image_id=top.image_id, variant_id=top.variant_id,
+                        language=top.language, first_edition=top.first_edition), several=False)))
+            return self._store(planned, None) if planned else []
+
+    def _pending(self, item_ids: Sequence[str], revision: Optional[int] = None) -> List[ScanItem]:
+        for item_id in item_ids:
+            item = self.question(item_id)
+            if item.state not in ("needs_review", "reading"):
+                raise SessionError("already_answered", "This question was already answered.",
+                                   current={"id": item.id, "revision": item.revision, "state": item.state})
+        return self.session.open_items(item_ids, revision)
+
+    def _store(self, planned: List[Tuple[ScanItem, Dict[str, Any]]], quantity: Optional[int]) -> List[ScanItem]:
+        items = [item for item, _ in planned]
+        with self.session.change(summary_of("Answered", [item.model_copy(update=fields) for item, fields in planned]), undo="review") as draft:
+            for item, fields in planned:
+                fields = {**fields, "state": "ready", "certain": PARTS, "question": item.question, "skipped": False, "edited": True}
+                answered = draft.change(item, **fields, quantity=1)
+                extra = answered.model_dump(exclude={"id", "order", "revision", "created_at", "changed_at", "position"})
+                for number in range(2, (quantity or item.quantity) + 1):  # each physical card is an item of its own
+                    draft.add(f"{item.id}-{number}", **{**extra, "source": "copy", "copy_of": item.id, "position": draft.next_position()})
+        self.session.done_with(item.id for item in items)
+        now = self.session.state.items
+        return [card for item in items for card in now.values() if card.id == item.id or (card.copy_of == item.id and card.id.startswith(f"{item.id}-"))]
+
+    def _complete(self, item: ScanItem, answer: Answer, *, several: bool) -> Dict[str, Any]:
+        """Every part of the card from the answer or from a certain reading, or an error that says what is missing."""
+        chosen = self._chosen(item, answer)
+        said: Dict[str, Any] = {
+            "card": chosen.card_id if chosen else answer.card_id,
+            "printing": code_of(chosen.set_code if chosen else answer.set_code) or None,
+            "rarity": chosen.rarity if chosen else (answer.rarity or "").strip() or None,
+            "artwork": chosen.image_id if chosen else answer.image_id,
+            "language": answer.language, "edition": answer.first_edition,
+        }
+        read = {"card": item.card_id, "printing": item.set_code, "rarity": item.rarity, "artwork": item.image_id,
+                "language": item.language, "edition": item.first_edition}
+        other_card = said["card"] is not None and said["card"] != item.card_id
+        if several:
+            against = [part for part in PARTS if part in item.certain and said[part] is not None and said[part] != read[part]]
+            if against:
+                raise SessionError("answers_differ", f"{item.name or 'One card'} was read differently ({', '.join(against)}). Answer it on its own.",
+                                   status=422, field=against[0], current={"item_id": item.id})
+        full: Dict[str, Any] = {}
+        for part in ("card", "printing", "rarity", "language", "edition"):
+            # What was read belongs to the card that was read; another card needs its own printing.
+            usable = part in item.certain and not (other_card and part in ("printing", "rarity"))
+            full[part] = said[part] if said[part] is not None else read[part] if usable else None
+            if full[part] is None or (part == "rarity" and not concrete_rarity(full[part])):
+                raise self._needed(item, part)
+        artwork = said["artwork"] if said["artwork"] is not None else read["artwork"] if "artwork" in item.certain and not other_card else None
+        printing = chosen or self._find(item, answer, full, artwork)
+        self._check_older_rules(item, full, printing, several)
+        fields = dict(card_id=full["card"], name=printing.name, set_code=printing.set_code, rarity=printing.rarity,
+                      image_id=printing.image_id if printing.image_id is not None else self._artwork(item, full["card"], artwork),
+                      variant_id=printing.variant_id, language=full["language"], first_edition=full["edition"])
+        if answer.condition:
+            fields["condition"] = answer.condition
+        if answer.storage_given:
+            fields["storage"] = answer.storage
+        return fields
+
+    @staticmethod
+    def _needed(item: ScanItem, part: str) -> SessionError:
+        return SessionError(f"{part}_needed", _NEEDED[part], status=422, field=part, current={"item_id": item.id})
+
+    def _chosen(self, item: ScanItem, answer: Answer) -> Optional[Printing]:
+        if answer.choice_id is None:
+            return None
+        found = next((p for p in self.choices(item)[0] if p.id == answer.choice_id), None)
+        if found is None:
+            raise SessionError("choices_changed", "The catalog changed, so this choice is gone. Look at the card again.", current={"item_id": item.id})
+        return found
+
+    def _artwork(self, item: ScanItem, card_id: int, said: Optional[int]) -> Optional[int]:
+        """The artwork of a printing for which the catalog names none. Guessed only if there is just one."""
+        arts = self.printings.artworks(card_id)
+        if said is not None and arts and said not in arts:
+            raise SessionError("artwork_unknown", "This card does not have that artwork.", status=422, field="artwork", current={"item_id": item.id})
+        if said is None and len(arts) > 1:
+            raise self._needed(item, "artwork")
+        return said if said is not None else next(iter(arts), None)
+
+    def _find(self, item: ScanItem, answer: Answer, full: Dict[str, Any], artwork: Optional[int]) -> Printing:
+        name = self.printings.name(full["card"])
+        if name is None:
+            raise SessionError("card_unknown", "The catalog does not have this card.", status=422, field="card", current={"item_id": item.id})
+        found = self.printings.find(full["card"], full["printing"], full["rarity"], artwork, answer.variant_id)
+        if len(found) > 1:
+            if len({p.image_id for p in found}) > 1:
+                raise self._needed(item, "artwork")
+            return found[0]
+        if found:
+            return found[0]
+        if not answer.not_in_catalog:
+            raise SessionError("printing_unknown", "The catalog does not have this printing. Choose another one, or say that it is missing there.",
+                               status=422, field="printing", current={"item_id": item.id})
+        return Printing(full["card"], name, full["printing"], full["rarity"])
+
+    def _check_older_rules(self, item: ScanItem, full: Dict[str, Any], printing: Printing, several: bool) -> None:
+        """Questions of the older scanner keep its rules (``review_queue``), which know its evidence."""
+        entry, queue = self._old_entry(item), self._old_queue()
+        if entry is None or queue is None or not entry.raw_metadata.get("hybrid"):
+            return
+        if several:
+            raise SessionError("answer_alone", f"{item.name} has to be answered on its own.", status=422, current={"item_id": item.id})
+        try:
+            queue._build_resolution_for_item(entry, resolution_mode="manual_override", manual_override={
+                "card_id": printing.card_id, "name": printing.name, "set_code": printing.set_code, "rarity": printing.rarity,
+                "image_id": printing.image_id, "variant_id": printing.variant_id, "language": full["language"],
+                "first_edition": full["edition"], "edition": "1st Edition" if full["edition"] else "Unlimited"})
+        except ValueError as error:
+            raise SessionError("printing_unknown", str(error), status=422, field="printing", current={"item_id": item.id}) from None
+
+    def corrected(self, item_id: str, printing_id: str, card_id: Optional[int] = None, image_id: Optional[int] = None) -> Dict[str, Any]:
+        """Another printing for a card without a question, as fields of the item."""
+        item = self.session.item(item_id)
+        found = next((p for p in self.printings.choices(card_id or item.card_id) if p.id == printing_id), None)
+        if found is None:
+            raise SessionError("printing_unknown", "The catalog does not have this printing any more.", status=422, field="printing_id")
+        artwork = found.image_id if found.image_id is not None else self._artwork(item, found.card_id, image_id)
+        return dict(card_id=found.card_id, name=found.name, set_code=found.set_code, rarity=found.rarity, image_id=artwork,
+                    variant_id=found.variant_id)
+
+    # ------------------------------------------------------------------ later, never, again
+    def skip(self, item_id: str) -> ScanItem:
+        with self.session.lock:
+            (item,) = self._pending([item_id])
+            with self.session.change(summary_of("Skipped", [item]), undo="review") as draft:
+                return draft.change(item, skipped=True)
+
+    def discard(self, item_ids: Sequence[str]) -> int:
+        with self.session.lock:
+            return self.session.remove([item.id for item in self._pending(item_ids)], scope="review")
+
+    def reopen(self, item_id: str) -> ScanItem:
+        """A skipped or discarded card is asked about again."""
+        with self.session.lock:
+            item = self.question(item_id)
+            if status_of(item) not in ("skipped", "discarded"):
+                raise SessionError("not_closed", "Only a skipped or discarded card can be opened again.")
+            with self.session.change(summary_of("Opened again:", [item]), undo="review") as draft:
+                return draft.change(item, state="needs_review", skipped=False, asked=True, edited=True)
+
+    def groups(self) -> List[Dict[str, Any]]:
+        """Cards with the same question, the largest group first."""
+        buckets: Dict[Tuple[Any, ...], List[ScanItem]] = {}
+        for item in self.items("pending"):
+            buckets.setdefault((item.card_id or item.name, code_of(item.set_code), item.question), []).append(item)
+        groups = []
+        for (_, code, question), items in buckets.items():
+            found = [{choice.rarity for choice in self.choices(item)[0]} for item in items]
+            groups.append({
+                "id": min(item.id for item in items), "question": question or "card", "card_id": items[0].card_id, "name": items[0].name,
+                "set_code": code or None, "image_id": items[0].image_id, "item_ids": [item.id for item in items],
+                "quantity": sum(item.quantity for item in items), "rarities": sorted(set.intersection(*found)) if found else []})
+        return sorted(groups, key=lambda group: (-group["quantity"], group["name"] or "", group["id"]))

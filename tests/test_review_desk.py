@@ -1,0 +1,161 @@
+"""Answers to questions: nothing unclear is accepted silently, nothing is counted twice."""
+
+import pytest
+
+from src.services.review_desk import Answer
+from src.services.review_queue import ReviewQueueService
+from src.services.scan_session import SessionError
+from tests.scan_helpers import Scanner, seen, shows, value
+
+CLEAR = {"card_id": 1, "set_code": "AAA-EN001", "rarity": "Common", "image_id": 1, "language": "EN", "first_edition": False}
+
+
+@pytest.fixture
+def scanner(tmp_path):
+    return Scanner(tmp_path)
+
+
+def ask(scanner, item_id="a", reason="rarity", **changes):
+    """By default everything but the rarity is certain; artwork is never, because the scanner stopped before it."""
+    if reason == "rarity":
+        changes.setdefault("rarity", value(None, options=("Ultra Rare", "Common")))
+    scanner.scan(shows(seen(item_id, reason=reason, **changes)))
+
+
+def refused(call, code):
+    with pytest.raises(SessionError) as error:
+        call()
+    assert error.value.code == code
+    return error.value
+
+
+def test_choices_are_whole_printings_with_the_likely_first(scanner):
+    ask(scanner)
+    choices, best = scanner.desk.choices(scanner.session.item("a"))
+    assert [(c.set_code, c.rarity) for c in choices] == [("AAA-EN001", "Ultra Rare"), ("AAA-EN001", "Common")] and best is None
+    (answered,) = scanner.desk.resolve(["a"], Answer(choice_id=choices[1].id))
+    assert (answered.state, answered.rarity, answered.image_id, answered.open_parts) == ("ready", "Common", 1, [])
+
+
+@pytest.mark.parametrize("missing, code", [("card_id", "card"), ("set_code", "printing"), ("rarity", "rarity"), ("language", "language"),
+                                           ("first_edition", "edition")])
+def test_every_open_part_has_to_be_said(scanner, missing, code):
+    ask(scanner, reason="no_card", card_id=None, name=None)
+    said = {name: content for name, content in CLEAR.items() if name != missing}
+    refused(lambda: scanner.desk.resolve(["a"], Answer(**said)), f"{code}_needed")
+    assert scanner.session.item("a").state == "needs_review"
+    assert scanner.desk.resolve(["a"], Answer(**CLEAR))[0].state == "ready"
+
+
+def test_the_artwork_is_asked_only_if_there_are_several(scanner):
+    ask(scanner)
+    known = {"card_id": 1, "set_code": "BBB-EN007", "rarity": "Rare", "language": "EN", "first_edition": False}
+    refused(lambda: scanner.desk.resolve(["a"], Answer(**known)), "artwork_needed")
+    assert scanner.desk.resolve(["a"], Answer(**known, image_id=11))[0].image_id == 11
+
+
+def test_a_printing_without_a_known_artwork(scanner):
+    ask(scanner)
+    twins = {"card_id": 3, "set_code": "CCC-EN003", "rarity": "Common", "language": "EN", "first_edition": False}
+    refused(lambda: scanner.desk.resolve(["a"], Answer(**twins)), "artwork_needed")
+    refused(lambda: scanner.desk.resolve(["a"], Answer(**twins, image_id=5)), "artwork_unknown")
+    assert scanner.desk.resolve(["a"], Answer(**twins, image_id=33))[0].image_id == 33
+
+
+def test_another_card_needs_its_own_printing(scanner):
+    ask(scanner)
+    refused(lambda: scanner.desk.resolve(["a"], Answer(card_id=2, rarity="Common")), "printing_needed")
+
+
+def test_a_printing_the_catalog_lacks_has_to_be_confirmed(scanner):
+    ask(scanner)
+    said = {**CLEAR, "rarity": "Secret Rare"}
+    refused(lambda: scanner.desk.resolve(["a"], Answer(**said)), "printing_unknown")
+    assert scanner.desk.resolve(["a"], Answer(**said, not_in_catalog=True))[0].rarity == "Secret Rare"
+
+
+def test_a_choice_that_is_gone_is_refused(scanner):
+    ask(scanner)
+    refused(lambda: scanner.desk.resolve(["a"], Answer(choice_id="0" * 16)), "choices_changed")
+
+
+def test_a_repeated_card_is_accepted_as_it_was_read_or_discarded(scanner):
+    scanner.scan(shows(seen("a")))
+    ask(scanner, "b", "same_card", repeats="a")
+    ask(scanner, "c", "same_card", repeats="a")
+    assert scanner.desk.resolve(["b"], Answer())[0].copy_of == "a"
+    scanner.desk.discard(["c"])
+    assert scanner.session.counts()["ready"] == 2
+
+
+def test_more_copies_are_cards_of_their_own(scanner):
+    ask(scanner)
+    items = scanner.desk.resolve(["a"], Answer(rarity="Common", image_id=1, quantity=3))
+    assert [i.id for i in items] == ["a", "a-2", "a-3"] and scanner.session.counts()["ready"] == 3
+    scanner.session.undo(scope="review")
+    assert scanner.session.counts()["ready"] == 0 and scanner.session.item("a").state == "needs_review"
+
+
+def test_answering_twice_counts_once(scanner):
+    ask(scanner)
+    scanner.desk.resolve(["a"], Answer(rarity="Common", image_id=1))
+    refused(lambda: scanner.desk.resolve(["a"], Answer(rarity="Common", image_id=1)), "already_answered")
+    assert scanner.session.counts()["ready"] == 1
+
+
+def test_one_answer_for_several_is_all_or_none(scanner):
+    ask(scanner, "a")
+    ask(scanner, "b")
+    ask(scanner, "c", "edition", first_edition=value(None))  # its rarity was read
+    refused(lambda: scanner.desk.resolve(["a", "b", "c"], Answer(rarity="Common", image_id=1, first_edition=False)), "answers_differ")
+    assert scanner.session.counts()["ready"] == 0
+    assert len(scanner.desk.resolve(["a", "b"], Answer(rarity="Common", image_id=1))) == 2
+
+
+def test_skip_discard_and_open_again(scanner):
+    ask(scanner)
+    scanner.desk.skip("a")
+    assert scanner.session.counts()["skipped"] == 1 and not scanner.desk.items("pending")
+    scanner.session.clear()
+    scanner.desk.reopen("a")
+    scanner.desk.discard(["a"])
+    assert [i.id for i in scanner.desk.items("discarded")] == ["a"]
+    scanner.desk.reopen("a")
+    refused(lambda: scanner.desk.reopen("a"), "not_closed")
+    assert scanner.session.item("a").state == "needs_review"
+
+
+def test_search_counts_and_groups(scanner):
+    ask(scanner, "a")
+    ask(scanner, "b")
+    ask(scanner, "c", "no_card", card_id=None, name=None)
+    found, counts = scanner.desk.list(question="rarity")
+    assert len(found) == 2 and counts["question"] == {"rarity": 2, "card": 1}
+    assert not scanner.desk.list(q="trap")[0] and len(scanner.desk.list(q="dragon aaa")[0]) == 2
+    first = scanner.desk.groups()[0]
+    assert (first["item_ids"], first["rarities"]) == (["a", "b"], ["Common", "Ultra Rare"])
+
+
+def test_pictures_of_skipped_questions_stay(scanner):
+    ask(scanner, "a")
+    ask(scanner, "b")
+    scanner.desk.skip("a")
+    scanner.desk.discard(["b"])
+    assert scanner.session.delete_finished_pictures() == 1
+    assert scanner.session.frame("a") and not scanner.session.frame("b")
+
+
+def test_only_older_questions_with_nothing_open_are_accepted_together(tmp_path):
+    queue = ReviewQueueService(str(tmp_path / "review_queue.json"))
+    choice = {"card_id": 1, "name": "Test Dragon", "set_code": "AAA-EN001", "rarity": "Common", "image_id": 1, "confidence": 0.97,
+              "language": "EN", "first_edition": False}
+    read = {"language": 1.0, "edition": 1.0}
+    safe = queue.enqueue(candidates=[choice], field_confidences=read, overall_confidence=0.97, reason="low_confidence")
+    queue.enqueue(candidates=[choice], overall_confidence=0.97, reason="low_confidence")  # edition and language were not read
+    queue.enqueue(candidates=[choice, {**choice, "rarity": "Rare"}], field_confidences=read, overall_confidence=0.97,
+                  rarity_candidates=["Common", "Rare"], reason="ambiguous_rarity")
+    queue.enqueue(candidates=[{**choice, "confidence": 0.5}], field_confidences=read, overall_confidence=0.5, reason="low_confidence")
+    scanner = Scanner(tmp_path, old_queue=lambda: queue)
+    scanner.scan(shows(seen("new", reason="rarity")))
+    assert [i.id for i in scanner.desk.accept_safe(None, 0.9)] == [f"review-{safe.id}"]
+    assert scanner.session.counts()["needs_review"] == 4
