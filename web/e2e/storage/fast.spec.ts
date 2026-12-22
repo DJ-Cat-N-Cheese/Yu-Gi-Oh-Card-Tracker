@@ -293,15 +293,6 @@ test("plus while the last copy is being saved brings it back and counts, every p
   await expect(page.locator(".toast")).toHaveCount(0);
 });
 
-/** What the mouse does, from inside the page: at this point, whatever is there now. */
-const pressInPage = (page: Page, x: number, y: number) => page.evaluate(([left, top]) => {
-  const at = { clientX: left, clientY: top, bubbles: true, cancelable: true, composed: true, button: 2 };
-  const target = document.elementFromPoint(left, top)!;
-  target.dispatchEvent(new PointerEvent("pointerdown", { ...at, buttons: 2, pointerType: "mouse" }));
-  target.dispatchEvent(new PointerEvent("pointerup", { ...at, pointerType: "mouse" }));
-  target.dispatchEvent(new MouseEvent("contextmenu", at));
-}, [x, y] as const);
-
 test("an empty place closes soon although the mouse moves on it, and a press while the others glide there means none of them", async ({ page }) => {
   test.skip(!isWide(page), "a mouse");
   const copies = await demoCopies(page, 6);
@@ -341,10 +332,24 @@ test("an empty place closes soon although the mouse moves on it, and a press whi
   expect(moved).toBeGreaterThan(3);
   expect(open).toBeLessThan(1000); // about 300 ms; before, it stayed as long as the mouse moved
   expect(gliding).toBe(5);
-  await page.waitForTimeout(400);
   await expect(tiles).toHaveCount(5);
-  // Afterwards a press means the card that is there now.
-  await pressInPage(page, x, y);
+  // Afterwards a press means the card that is there now: as soon as the glide has really ended, on a busy machine later than
+  // after 200 ms. Seen and pressed in the same frame.
+  await page.evaluate(([left, top]) => new Promise<void>((resolve, reject) => {
+    const since = performance.now();
+    const look = () => {
+      const running = document.getAnimations().filter((one) => one instanceof Animation && (one.effect as KeyframeEffect).target?.matches(".tile")).length;
+      if (running > 0 && performance.now() - since > 10_000) return reject(new Error(`${running} cards still glide after 10 s`));
+      if (running > 0) return requestAnimationFrame(look);
+      const at = { clientX: left, clientY: top, bubbles: true, cancelable: true, composed: true, button: 2 };
+      const target = document.elementFromPoint(left, top)!;
+      target.dispatchEvent(new PointerEvent("pointerdown", { ...at, buttons: 2, pointerType: "mouse" }));
+      target.dispatchEvent(new PointerEvent("pointerup", { ...at, pointerType: "mouse" }));
+      target.dispatchEvent(new MouseEvent("contextmenu", at));
+      resolve();
+    };
+    look();
+  }), [x, y] as const);
   await expect(tiles).toHaveCount(4);
   await expect.poll(() => count(page, file, ": Staples")).toBe(4);
 });
