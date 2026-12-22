@@ -467,6 +467,17 @@ def test_a_rate_for_prices_without_one_leaves_the_others_the_rate_of_their_day(i
     assert (paid["Box"], paid["Shelf"]) == (2.4, 1.5)
 
 
+@pytest.mark.parametrize("away", [{"rates": {"USD": None}}, {"fx_rate": None, "currency": "USD"}, {"missing_rates": {"USD": None}}])
+def test_a_rate_for_prices_without_one_can_be_taken_away_at_once(imports, rates, away):  # noqa: F811
+    view = read(imports, "name,set_code,quantity,edition,storage,price,purchase date\n"
+                         f"Test Dragon,TDE-EN001,1,1st,Box,$3.00,{FRIDAY}\nTest Dragon,TDE-EN001,1,1st,Shelf,$3.00,2019-05-01\n")
+    imports.change(view.draft.id, DraftChange(order={"currency": "USD"}))
+    before = imports.change(view.draft.id, DraftChange(order={"missing_rates": {"USD": "0.5"}}))
+    after = imports.change(view.draft.id, DraftChange(order=away))
+    assert after.draft.revision == before.draft.revision + 1 and after.plan.saves.lost_prices == {"USD": 1}
+    assert imports.get(view.draft.id).draft.order.missing_rates == {}
+
+
 def test_an_order_of_a_day_without_a_rate_is_recorded_with_the_one_entered_for_it(imports, rates):  # noqa: F811
     view = read(imports, "Order #9200019\nSeller: Fictional Cards\nPaid on: 01.05.2019\nYugioh Singles:\n1 Test Dragon 001 EN NM TDE UR First Edition 3,00 USD\nTotal: 3,00 USD\n")
     number = view.draft.id

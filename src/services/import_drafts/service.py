@@ -503,7 +503,7 @@ class ImportDraftService:
                 raise ConflictError("this import was already saved")
             # Rows are shared until one is changed (``_own``); copying all of a long list takes too long.
             draft = before.model_copy(update={
-                "order": before.order.model_copy(), "options": before.options.model_copy(deep=True), "rows": list(before.rows),
+                "order": before.order.model_copy(deep=True), "options": before.options.model_copy(deep=True), "rows": list(before.rows),
                 "requests": dict(before.requests), "warnings": list(before.warnings)})
             if revision is not None and revision != draft.revision:
                 raise RevisionChanged(f"changed meanwhile (now revision {draft.revision}); load it again", draft.id)
