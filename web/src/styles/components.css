@@ -1,4 +1,4 @@
-/* The look of the parts in src/ui. Values come from tokens.css. */
+/* The look of the parts the frame itself needs: buttons, fields, notes. The others have a style sheet beside them. */
 
 .icon {
   width: 20px; height: 20px; flex: none;
@@ -54,6 +54,11 @@
   border: 1px solid var(--field); border-radius: var(--r); background: var(--up);
   color: var(--ink); font-size: var(--t-input); font-weight: var(--w-text);
 }
+.input--search { border-radius: var(--r-full); }
+.input:has(textarea) { padding: 0; }
+.input textarea { width: 100%; min-height: 96px; padding: 11px 13px; border: 0; border-radius: inherit; background: none; color: inherit; resize: vertical; }
+.input input[type="search"]::-webkit-search-cancel-button { display: none; }
+.input input[type="date"] { min-width: 0; text-align: left; }
 .input input, .input select {
   flex: 1; min-width: 0; min-height: calc(var(--h-field) - 2px);
   border: 0; background: none; color: inherit; appearance: none;
@@ -61,8 +66,8 @@
 .input:has(select) { overflow: hidden; } /* Safari lets a long choice widen the page */
 .input select { align-self: stretch; margin-right: -29px; padding-right: 29px; text-overflow: ellipsis; }
 .input select + .icon { color: var(--mute); pointer-events: none; }
-.input :is(input, select):focus-visible { outline: none; box-shadow: none; }
-.input:has(:is(input, select):focus-visible) { outline: 2px solid var(--focus); outline-offset: 2px; }
+.input :is(input, select, textarea):focus-visible { outline: none; box-shadow: none; }
+.input:has(:is(input, select, textarea):focus-visible) { outline: 2px solid var(--focus); outline-offset: 2px; }
 .input:has([aria-invalid="true"]) { border-color: var(--bad); }
 .input:has(:disabled) { opacity: .6; }
 .input ::placeholder { color: var(--mute); opacity: 1; }
@@ -93,6 +98,27 @@
 }
 .switch input:checked + i { background: var(--act); border-color: var(--act); }
 .switch input:checked + i::after { transform: translateX(18px); background: var(--on); }
+
+/* While the part for a window or a menu is on the way */
+.waiting { position: fixed; inset: 0; z-index: var(--z-dialog); display: grid; place-items: center; padding: 16px; background: var(--shade); }
+.waiting-box { display: grid; grid-auto-flow: row; justify-items: center; gap: var(--s3); max-width: 420px; padding: var(--s6); border-radius: 18px; background: var(--up); color: var(--ink); text-align: center; }
+.menu-waiting { position: fixed; z-index: var(--z-pop); left: 50%; top: 40%; transform: translateX(-50%); padding: 10px 16px; border-radius: 12px; background: var(--up2); color: var(--ink); }
+
+/* Keys on a button: only where there is a keyboard to use them with */
+kbd { font: 650 var(--t-tiny)/1 var(--mono); padding: 3px 6px; border: 1px solid currentColor; border-radius: 5px; }
+@media (pointer: coarse) { kbd { display: none; } }
+
+.thumb {
+  display: grid; place-items: center; flex: none; width: 42px; height: 42px; border-radius: 8px; background: var(--up2); color: var(--mute);
+  object-fit: cover; object-position: 50% 30%;
+}
+
+.radios legend { padding: 0; font-size: var(--t-ui); font-weight: 560; }
+.radios { min-width: 0; margin: 0; padding: 0; border: 0; }
+.check input[type="radio"] + i { border-radius: 50%; }
+.check input[type="radio"]:checked + i { border-width: 6.5px; background: var(--bg); }
+
+.field-error:empty { display: none; }
 
 /* Note */
 .note {
@@ -127,7 +153,3 @@
   .btn, .input, .check i, .switch i, .note { border: 1px solid ButtonText; }
   .check input:checked + i, .switch input:checked + i { forced-color-adjust: none; background: Highlight; color: HighlightText; }
 }
-
-/* /dev/components */
-.dev-section { display: grid; grid-template-columns: minmax(0, 1fr); justify-items: start; gap: var(--s3); }
-.dev-section > .field, .dev-section > .note, .dev-section > .switch, .dev-section > .loading { width: 100%; max-width: 560px; }

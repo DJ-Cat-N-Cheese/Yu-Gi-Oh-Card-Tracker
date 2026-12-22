@@ -1,16 +1,22 @@
 import { useEffect, useRef } from "react";
 import { Link, Outlet, ScrollRestoration, useLocation } from "react-router";
 
+import { useQueryClient } from "@tanstack/react-query";
 import { useSignOut } from "../data/session";
 import { Icon } from "../ui/Icon";
 import { Logo } from "../ui/Logo";
+import { loadOverlays, useOverlays } from "../ui/overlays/load";
 import { HistoryWarning } from "./HistoryWarning";
+import { whenQuiet } from "./idle";
 import { AREAS, DOCUMENTATION_URL, type Here, isAt, MORE, whereIs } from "./nav";
+import { loadQuickSearch, QuickSearch } from "./QuickSearch";
 
 export function Shell() {
   const { pathname } = useLocation();
   const here = whereIs(pathname);
   useFocusOnNewPage(pathname);
+  useLoadAhead();
+  const { module: parts } = useOverlays(false);
   return (
     <div className="shell">
       <a className="skip btn btn--main" href="#content">
@@ -18,7 +24,8 @@ export function Shell() {
       </a>
       <SideMenu here={here} />
       <div className="main">
-        <AreaBar here={here} />
+        <TopBar here={here} />
+        <SubTabs here={here} />
         <HistoryWarning />
         <main id="content" tabIndex={-1}>
           <Outlet />
@@ -26,6 +33,7 @@ export function Shell() {
       </div>
       <BottomBar here={here} path={pathname} />
       <ScrollRestoration />
+      {parts && <parts.Tips />}
     </div>
   );
 }
@@ -40,13 +48,26 @@ function useFocusOnNewPage(pathname: string): void {
   }, [pathname]);
 }
 
+/** Menus, windows, messages and the quick search, while nothing else is going on. */
+function useLoadAhead(): void {
+  const client = useQueryClient();
+  useEffect(
+    () =>
+      whenQuiet(client, () => {
+        void loadOverlays();
+        void loadQuickSearch();
+      }),
+    [client],
+  );
+}
+
 function SideMenu({ here }: { here: Here }) {
   const signOut = useSignOut();
   return (
     <nav className="side" aria-label="Main">
       <Link to="/" className="brand" aria-label="OpenYuGi, home">
-        <Logo kind="wordmark" alt="" />
-        <Logo kind="mark" alt="" className="brand-mark" />
+        <Logo kind="name" alt="" />
+        <Logo kind="animal" alt="" className="brand-mark" />
       </Link>
       {AREAS.map((area) => {
         const open = area === here.area;
@@ -83,22 +104,27 @@ function SideMenu({ here }: { here: Here }) {
   );
 }
 
-/** Where the side menu does not show them: the sub-pages, and on a phone the area's name above them. */
-function AreaBar({ here }: { here: Here }) {
+function TopBar({ here }: { here: Here }) {
+  return (
+    <header className="top">
+      <span className="top-title">{here.area?.label ?? "OpenYuGi"}</span>
+      <QuickSearch look="field" />
+      <QuickSearch look="icon" />
+    </header>
+  );
+}
+
+/** Where the side menu does not show the sub-pages. */
+function SubTabs({ here }: { here: Here }) {
   if (!here.area || here.area.pages.length === 0) return null;
   return (
-    <>
-      <header className="top">
-        <span className="top-title">{here.area.label}</span>
-      </header>
-      <nav className="subtabs" aria-label={here.area.label}>
-        {here.area.pages.map((page) => (
-          <Link key={page.to} to={page.to} aria-current={page === here.page ? "page" : undefined}>
-            {page.label}
-          </Link>
-        ))}
-      </nav>
-    </>
+    <nav className="subtabs" aria-label={here.area.label}>
+      {here.area.pages.map((page) => (
+        <Link key={page.to} to={page.to} aria-current={page === here.page ? "page" : undefined}>
+          {page.label}
+        </Link>
+      ))}
+    </nav>
   );
 }
 

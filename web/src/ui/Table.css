@@ -1,0 +1,9 @@
+.table { width: 100%; border-collapse: collapse; font-size: var(--t-ui); }
+.table th { padding: 0 12px 0 0; border-bottom: 1px solid var(--line2); text-align: left; }
+.table th button { display: inline-flex; align-items: center; gap: 5px; min-height: var(--h); padding: 0; border: 0; background: none; color: var(--mute); font-size: var(--t-small); font-weight: 600; white-space: nowrap; cursor: pointer; }
+.table [aria-sort] button { color: var(--ink); }
+.table [aria-sort] button::after { content: ""; margin-top: 4px; border: 4px solid transparent; border-top-color: currentColor; }
+.table [aria-sort="ascending"] button::after { margin: -4px 0 0; border-color: transparent; border-bottom-color: currentColor; }
+.table td { padding: 9px 12px 9px 0; border-bottom: 1px solid var(--line); vertical-align: middle; }
+.table .num { text-align: right; }
+.table td b { color: var(--ink); font-weight: var(--w-strong); }

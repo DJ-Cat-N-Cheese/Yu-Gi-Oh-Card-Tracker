@@ -1,0 +1,54 @@
+import "./Row.css";
+
+import type { ReactNode } from "react";
+import { Link } from "react-router";
+
+import { Icon } from "./Icon";
+import type { IconName } from "./icons";
+import { Tick } from "./Field";
+
+/** A small picture, or an icon where there is none. */
+export function Thumb({ picture, icon = "cards" }: { picture?: string | undefined; icon?: IconName }) {
+  return picture ? <img className="thumb" src={picture} alt="" loading="lazy" decoding="async" /> : <span className="thumb"><Icon name={icon} /></span>;
+}
+
+export function List({ label, children }: { label?: string; children: ReactNode }) {
+  return <ul className="list" aria-label={label}>{children}</ul>;
+}
+
+interface RowProps {
+  title: ReactNode;
+  detail?: ReactNode;
+  before?: ReactNode;
+  /** A number or price at the end, in line with the other rows. */
+  figure?: ReactNode;
+  /** Buttons at the end. They work besides the link of the row. */
+  actions?: ReactNode;
+  /** The whole row leads there, or does this. */
+  to?: string;
+  onOpen?: () => void;
+  /** With a tick box in front; `name` is what it is called. */
+  select?: { name: string; checked: boolean; onChange: (checked: boolean) => void } | undefined;
+  /** marked: will be removed. new: just came in. */
+  state?: "marked" | "new" | undefined;
+}
+
+/** One line of a list. The link is the title, but the whole row can be pressed. */
+export function Row({ title, detail, before, figure, actions, to, onOpen, select, state }: RowProps) {
+  const name = <b>{title}</b>;
+  return (
+    // oxlint-disable-next-line jsx-a11y/no-redundant-roles -- in a long list the row stands in a part without a role
+    <li role="listitem" className={state ? `row row--${state}` : "row"}>
+      {select && <Tick {...select} />}
+      {before}
+      <span className="txt">
+        {to !== undefined ? <Link className="row-link" to={to}>{name}</Link>
+          : onOpen ? <button type="button" className="row-link" onClick={onOpen}>{name}</button> : name}
+        {detail && <small>{detail}</small>}
+        {state === "marked" && <span className="sr">, will be removed</span>}
+      </span>
+      {figure && <span className="num">{figure}</span>}
+      {actions}
+    </li>
+  );
+}

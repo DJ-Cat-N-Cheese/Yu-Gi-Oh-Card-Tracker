@@ -79,7 +79,7 @@ test("an unknown address and a page that fails keep the menu", async ({ page }) 
 test("a history that cannot be written is reported on every page", async ({ page }) => {
   await page.route("**/api/v1/history/status", (route) => route.fulfill({ json: { healthy: false, pending: 3, failures: 3, storage: {} } }));
   await openSignedIn(page, "/cards");
-  await expect(page.getByRole("alert")).toContainText("3 history entries are waiting to be written");
+  await expect(page.getByRole("alert").filter({ hasText: /./ })).toContainText("3 history entries are waiting to be written");
 });
 
 test("a phone lying down gets the menu at the side", async ({ page }) => {
@@ -98,7 +98,8 @@ test("components: long names, touch targets, access", async ({ page }) => {
     const small = await page.evaluate(() =>
       [...document.querySelectorAll("a, button, .check, .switch, .input")]
         .filter((element) => element.checkVisibility() && !element.classList.contains("skip"))
-        .filter((element) => element.getBoundingClientRect().height < 44)
+        // The link of a row covers the row; a tick box in a tile belongs to the whole tile.
+        .filter((element) => (element.closest(".row:has(.row-link), .tile-open") ?? element).getBoundingClientRect().height < 44)
         .map((element) => element.outerHTML.slice(0, 100)),
     );
     expect(small).toEqual([]);

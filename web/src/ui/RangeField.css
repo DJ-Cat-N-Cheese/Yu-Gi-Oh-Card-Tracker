@@ -1,0 +1,12 @@
+.range legend { padding: 0; font-size: var(--t-ui); font-weight: 560; }
+.range { display: grid; grid-template-columns: minmax(0, 1fr); gap: 6px; min-width: 0; margin: 0; padding: 0; border: 0; }
+.range-control { display: flex; align-items: center; height: 44px; padding: 0 11px; touch-action: none; }
+.range-track { flex: 1; height: 4px; border-radius: 2px; background: var(--field); }
+.range-fill { border-radius: 2px; background: var(--act); }
+.range-thumb { width: 22px; height: 22px; border-radius: 50%; background: var(--ink); box-shadow: 0 0 0 3px var(--bg); cursor: grab; }
+.range-thumb::before { content: ""; position: absolute; inset: -11px; }
+.range-thumb:has(:focus-visible) { outline: 2px solid var(--focus); outline-offset: 4px; }
+.range-ends { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px; }
+@media (forced-colors: active) {
+  .range-track { forced-color-adjust: none; }
+}

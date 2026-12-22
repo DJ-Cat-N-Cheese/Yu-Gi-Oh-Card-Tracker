@@ -38,7 +38,7 @@ export function Button({ look, small, wide, busy = false, onClick, children, typ
 /** A button with only an icon. `label` is its name and its tooltip. */
 export function IconButton({ look = "quiet", icon, label, type = "button", ...rest }: Omit<ButtonProps, "children" | "small" | "wide"> & { icon: IconName; label: string }) {
   return (
-    <button {...rest} type={type} className={classes({ look }, true)} aria-label={label} title={label}>
+    <button {...rest} type={type} className={classes({ look }, true)} aria-label={label} data-tip={label}>
       <Icon name={icon} />
     </button>
   );

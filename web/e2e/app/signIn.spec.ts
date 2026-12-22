@@ -52,10 +52,10 @@ test("after too many tries the button waits as long as the server says", async (
   await page.getByLabel(password, { exact: true }).fill("wrong");
   const button = page.getByRole("button", { name: "Sign in" });
   await button.click();
-  await expect(page.getByRole("alert")).toContainText("You can try again in 2 seconds");
+  await expect(page.getByRole("alert").filter({ hasText: /./ })).toContainText("You can try again in 2 seconds");
   await expect(button).toBeDisabled();
   await expect(button).toBeEnabled({ timeout: 4000 });
-  await expect(page.getByRole("alert")).toContainText("You can try again now");
+  await expect(page.getByRole("alert").filter({ hasText: /./ })).toContainText("You can try again now");
 });
 
 test("a session that ended elsewhere leads to sign-in and back to the same page", async ({ page }) => {

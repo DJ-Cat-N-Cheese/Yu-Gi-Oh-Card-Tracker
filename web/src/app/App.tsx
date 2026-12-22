@@ -4,6 +4,7 @@ import { ConnectionError, messageOf } from "../api/errors";
 import { useSession } from "../data/session";
 import { Button } from "../ui/Button";
 import { Logo } from "../ui/Logo";
+import { Messages } from "../ui/Messages";
 import { Empty } from "../ui/Page";
 import { ConnectionLine } from "./ConnectionLine";
 import { appRouter } from "./router";
@@ -14,6 +15,7 @@ export function App() {
     <>
       <ConnectionLine />
       <Gate />
+      <Messages />
     </>
   );
 }
@@ -28,7 +30,7 @@ function Gate() {
   const offline = session.error instanceof ConnectionError;
   return (
     <main className="alone">
-      <Logo kind="mark" className="alone-mark" />
+      <Logo kind="animal" className="alone-mark" />
       <Empty
         icon="warning"
         title={offline ? "OpenYuGi cannot be reached" : messageOf(session.error)}

@@ -1,0 +1,6 @@
+.fold { border-top: 1px solid var(--line); }
+.fold summary { display: flex; align-items: center; gap: 9px; min-height: var(--h-field); color: var(--ink); font-weight: 600; list-style: none; cursor: pointer; }
+.fold summary::-webkit-details-marker { display: none; }
+.fold summary::after { content: ""; flex: none; width: 8px; height: 8px; margin: -4px 6px 0 auto; border: solid var(--mute); border-width: 0 2px 2px 0; transform: rotate(45deg); transition: transform var(--d-hover); }
+.fold[open] > summary::after { margin-top: 4px; transform: rotate(225deg); }
+.fold > div { padding: 2px 0 16px; }

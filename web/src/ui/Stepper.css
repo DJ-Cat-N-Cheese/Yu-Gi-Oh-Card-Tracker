@@ -1,0 +1,9 @@
+.stepper { display: inline-flex; align-items: center; gap: 2px; flex: none; }
+.stepper-input {
+  width: 64px; min-height: var(--h); padding: 0 6px; border: 1px solid var(--field); border-radius: var(--r); background: var(--up); color: var(--ink);
+  font-size: var(--t-input); text-align: center;
+}
+.pager { display: flex; flex-wrap: wrap; align-items: center; gap: var(--s2); color: var(--mute); font-size: var(--t-ui); }
+@media (forced-colors: active) {
+  .stepper-input { border: 1px solid ButtonText; }
+}

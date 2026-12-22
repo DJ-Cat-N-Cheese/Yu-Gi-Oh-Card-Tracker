@@ -1,0 +1,71 @@
+import "./CardTile.css";
+
+import { type ReactNode, useState } from "react";
+import { Link } from "react-router";
+
+import type { Rarity } from "../data/library";
+import type { PriceValue } from "../data/money";
+import { Tick } from "./Field";
+import { Price } from "./Price";
+import { RarityStamp } from "./Rarity";
+import { useHold } from "./useHold";
+
+/** Tiles side by side, as many as fit; three on a phone. */
+export function Wall({ label, children }: { label: string; children: ReactNode }) {
+  return <ul className="wall" aria-label={label}>{children}</ul>;
+}
+
+export interface CardTileProps {
+  name: string;
+  to: string;
+  picture: string | undefined;
+  /** Copies owned. Undefined where that is no question, 0 shows the card in grey. */
+  count?: number | undefined;
+  rarity?: Rarity | undefined;
+  price?: PriceValue | undefined;
+  showPrice?: boolean;
+  /** Set code. */
+  code?: string | undefined;
+  /** Only what is unusual: another language than English, not near mint, first edition. */
+  remarks?: string | undefined;
+  /** In select mode a press ticks the card instead of opening it. */
+  select?: { checked: boolean; onChange: (checked: boolean) => void } | undefined;
+  onHold?: ((element: HTMLElement) => void) | undefined;
+  /** The first tiles of a page load at once, the others when they come near. */
+  first?: boolean;
+}
+
+/** A card. The card itself is the tile; there is no box around it. */
+export function CardTile({ name, to, picture, count, rarity, price, showPrice = true, code, remarks, select, onHold, first = false }: CardTileProps) {
+  const [failed, setFailed] = useState<string>();
+  const shown = picture !== undefined && picture !== failed;
+  const hold = useHold(onHold);
+  const inside = (
+    <>
+      <span className={shown ? "art" : "art art--none"}>
+        {shown ? <img src={picture} alt="" loading={first ? "eager" : "lazy"} decoding="async" draggable={false} onError={() => setFailed(picture)} /> : <span aria-hidden="true">{name}</span>}
+      </span>
+      {count !== undefined && count > 0 && <span className="count"><span aria-hidden="true">{count}</span><span className="sr">{count === 1 ? "1 copy" : `${count} copies`}</span></span>}
+      <span className="name">{name}</span>
+    </>
+  );
+  return (
+    // oxlint-disable-next-line jsx-a11y/no-redundant-roles -- in a long list the row stands in a part without a role
+    <li role="listitem" className={count === 0 ? "tile tile--missing" : "tile"} {...hold}>
+      {select ? (
+        <label className="tile-open">
+          <Tick name={name} {...select} bare />
+          {inside}
+        </label>
+      ) : (
+        <Link className="tile-open" to={to} draggable={false}>{inside}</Link>
+      )}
+      <span className="meta">
+        {count === 0 && <span className="sr">Not owned</span>}
+        {rarity && <RarityStamp rarity={rarity} />}
+        {showPrice && <Price price={price} narrow />}
+      </span>
+      {(code || remarks) && <span className="code">{[code, remarks].filter(Boolean).join(" · ")}</span>}
+    </li>
+  );
+}

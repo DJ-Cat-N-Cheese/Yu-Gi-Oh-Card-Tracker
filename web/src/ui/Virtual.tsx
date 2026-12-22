@@ -1,0 +1,92 @@
+import "./Row.css";
+
+import { measureElement, useWindowVirtualizer, type VirtualItem } from "@tanstack/react-virtual";
+import { type ReactNode, useCallback, useLayoutEffect, useRef, useState } from "react";
+
+/** Where a list was, so that going back shows the same place at once. Kept while the page is open. */
+const measured = new Map<string, VirtualItem[]>();
+const PLAIN_UP_TO = 100;
+
+interface VirtualProps {
+  /** Its own for every list of the app, and the same when the list is opened again. */
+  id: string;
+  label: string;
+  count: number;
+  render: (index: number) => ReactNode;
+}
+
+/** A list of `Row`s. Above 100 only those in view are in the page; the page itself scrolls. */
+export function VirtualList({ rowHeight = 60, ...props }: VirtualProps & { rowHeight?: number }) {
+  return <Virtual {...props} className="list" columns={1} estimate={rowHeight} />;
+}
+
+/** The same for `CardTile`s. */
+export function VirtualWall(props: VirtualProps) {
+  const [columns, setColumns] = useState(0);
+  const measure = useCallback((element: HTMLUListElement | null) => {
+    if (!element) return;
+    const look = () => setColumns(getComputedStyle(element).gridTemplateColumns.split(" ").length);
+    const observer = new ResizeObserver(look);
+    look();
+    observer.observe(element);
+    return () => observer.disconnect();
+  }, []);
+  return (
+    <>
+      {/* An empty wall of the same width says how many tiles fit; so the rule is only in the style sheet. */}
+      <ul className="wall wall--measure" ref={measure} aria-hidden="true" />
+      {columns > 0 && <Virtual {...props} className="wall" columns={columns} estimate={290} />}
+    </>
+  );
+}
+
+type InnerProps = VirtualProps & { className: string; columns: number; estimate: number };
+
+function Virtual(props: InnerProps) {
+  if (props.count <= PLAIN_UP_TO) {
+    return <ul className={props.className} aria-label={props.label}>{Array.from({ length: props.count }, (_, index) => props.render(index))}</ul>;
+  }
+  return <Windowed {...props} />;
+}
+
+function Windowed({ id, label, count, render, className, columns, estimate }: InnerProps) {
+  const place = useRef<HTMLDivElement>(null);
+  const [top, setTop] = useState(0);
+  const key = `${id}/${columns}`;
+  // oxlint-disable-next-line react/incompatible-library -- used only here, never handed to a memoized part
+  const virtualizer = useWindowVirtualizer({
+    count: Math.ceil(count / columns),
+    estimateSize: () => estimate,
+    overscan: 4,
+    scrollMargin: top,
+    initialMeasurementsCache: measured.get(key) ?? [],
+    // Safari sometimes reports a row that has just left the page, with a height of 0. It keeps the height it had.
+    measureElement: (element, entry, instance) =>
+      measureElement(element, entry, instance) || (instance.measurementsCache[Number(element.getAttribute("data-index"))]?.size ?? estimate),
+  });
+  useLayoutEffect(() => {
+    const element = place.current;
+    if (element) setTop(element.getBoundingClientRect().top + window.scrollY);
+  }, []);
+  useLayoutEffect(() => () => void measured.set(key, virtualizer.measurementsCache), [key, virtualizer]);
+
+  return (
+    <div ref={place} className="virtual" role="list" aria-label={label} style={{ height: virtualizer.getTotalSize() }}>
+      {virtualizer.getVirtualItems().map((row) => {
+        const start = row.index * columns;
+        return (
+          <ul
+            key={row.key}
+            ref={virtualizer.measureElement}
+            data-index={row.index}
+            className={className}
+            role="presentation"
+            style={{ transform: `translateY(${row.start - top}px)` }}
+          >
+            {Array.from({ length: Math.min(columns, count - start) }, (_, index) => render(start + index))}
+          </ul>
+        );
+      })}
+    </div>
+  );
+}

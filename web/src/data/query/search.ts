@@ -86,7 +86,7 @@ export function searchText(library: Library, text: string, server?: ServerHits):
 
   server?.forEach((points, passcode) => {
     const card = cardOf.get(passcode);
-    if (card !== undefined && score[card] === 0) foundCard(card, Math.min(points, 699));
+    if (card !== undefined && score[card] === 0) foundCard(card, Math.min(points, 1000) * 0.67); // below every own hit, in the server's order
   });
 
   if (found) {

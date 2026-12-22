@@ -1,0 +1,280 @@
+import { expect, type Page, test } from "@playwright/test";
+
+import { expectAccessible, expectNoSidewaysScroll, isPhone, openSignedIn } from "./helpers";
+
+const PARTS = ["basics", "fields", "windows", "cards", "rows", "choices", "charts"];
+const open = (page: Page, part: string) => openSignedIn(page, `/dev/components?part=${part}`);
+
+for (const part of PARTS) {
+  test(`${part}: accessible, fits, no errors`, async ({ page }) => {
+    const problems: string[] = [];
+    page.on("console", (message) => message.type() === "error" && !message.text().includes("404") && problems.push(message.text()));
+    page.on("pageerror", (error) => problems.push(String(error)));
+    await open(page, part);
+    await expect(page.locator(".dev-section").first()).toBeVisible();
+    await page.waitForTimeout(300);
+    await expectNoSidewaysScroll(page);
+    await expectAccessible(page);
+    expect(problems).toEqual([]);
+  });
+}
+
+test("a long price has room in a tile at every width (N-06), and only the mark is there (N-07)", async ({ page }) => {
+  await open(page, "cards");
+  for (const text of ["about €12,345.00, uncertain", "€12,345.00"]) {
+    const price = page.locator(".tile .price", { hasText: text }).first();
+    const [box, tile] = await Promise.all([price.boundingBox(), price.locator("xpath=ancestor::li").boundingBox()]);
+    expect(box!.x).toBeGreaterThanOrEqual(tile!.x - 0.5);
+    expect(box!.x + box!.width).toBeLessThanOrEqual(tile!.x + tile!.width + 0.5);
+  }
+  const uncertain = page.locator(".tile .price--low");
+  await expect(uncertain.locator(".sr")).toHaveText("about €12,345.00, uncertain");
+  await expect(page.locator(".wall").first()).not.toContainText("source lists");
+});
+
+test("a choice whose words do not fit scrolls inside itself (N-03)", async ({ page }) => {
+  await open(page, "choices");
+  const choice = page.getByRole("group", { name: "Long words" });
+  const box = (await choice.boundingBox())!;
+  expect(box.x + box.width).toBeLessThanOrEqual(page.viewportSize()!.width);
+  await page.getByRole("radio", { name: "Rows" }).click({ force: true });
+  await page.getByRole("radio", { name: "Rows" }).press("ArrowLeft");
+  await expect(page.getByRole("radio", { name: "Cards" })).toBeChecked();
+});
+
+test("tabs, filters and pages", async ({ page }) => {
+  await open(page, "choices");
+  await page.getByRole("tab", { name: "Your copies" }).focus();
+  await page.keyboard.press("ArrowRight");
+  await expect(page.getByRole("tabpanel")).toHaveText("Nine printings");
+  await page.getByRole("button", { name: "Rarity" }).click();
+  await expect(page.getByRole("button", { name: "Rarity: Quarter Century Secret Rare (QCScR)" })).toBeVisible();
+  await page.getByRole("button", { name: "Clear rarity" }).click();
+  await expect(page.getByRole("button", { name: "Clear rarity" })).toHaveCount(0);
+  const number = page.getByRole("textbox", { name: "Page, 1 to 24" });
+  await number.fill("99");
+  await number.press("Enter");
+  await expect(number).toHaveValue("24");
+  await expect(page.getByRole("button", { name: "Next page" })).toBeDisabled();
+});
+
+test("one of 1,200 sets is found by typing and can be cleared", async ({ page }) => {
+  await open(page, "fields");
+  const field = page.getByRole("combobox", { name: "Set" });
+  await field.click();
+  expect(await page.getByRole("option").count()).toBeLessThan(40);
+  await field.fill("set 1187");
+  await expect(page.getByRole("option")).toHaveCount(1);
+  await expectAccessible(page, ".combo");
+  await field.press("ArrowDown");
+  await field.press("Enter");
+  await expect(page.getByTestId("set")).toHaveText("Chosen: S1187");
+  await page.getByRole("button", { name: "Clear set" }).click();
+  await expect(page.getByTestId("set")).toHaveText("Chosen: any");
+});
+
+test("a range: with the keys, typed, and without a limit at its end", async ({ page }) => {
+  await open(page, "fields");
+  const from = page.getByRole("slider", { name: "Level or rank from" });
+  await from.focus();
+  await page.keyboard.press("ArrowRight");
+  await expect(page.getByTestId("level")).toHaveText("Level 5 to any");
+  await page.keyboard.press("Home");
+  await expect(page.getByTestId("level")).toHaveText("Level any to any");
+  await page.getByLabel("To", { exact: true }).fill("8");
+  await page.getByLabel("To", { exact: true }).press("Enter");
+  await expect(page.getByTestId("level")).toHaveText("Level any to 8");
+});
+
+test("a quantity is typed, stepped and kept within its limits", async ({ page }) => {
+  await open(page, "fields");
+  const field = page.getByRole("textbox", { name: "Copies" });
+  await field.fill("250");
+  await field.press("Enter");
+  await expect(page.getByTestId("copies")).toHaveText("99 copies");
+  await field.press("ArrowDown");
+  await expect(page.getByTestId("copies")).toHaveText("98 copies");
+  await field.fill("many");
+  await field.blur();
+  await expect(field).toHaveValue("98");
+  await page.getByRole("button", { name: "One more" }).click();
+  await expect(page.getByTestId("copies")).toHaveText("99 copies");
+});
+
+test("files of the wrong kind are refused, also when they are dropped", async ({ page }) => {
+  await open(page, "fields");
+  await page.locator(".file").evaluate((element) => {
+    const data = new DataTransfer();
+    data.items.add(new File(["x"], "cards.exe"));
+    element.dispatchEvent(new DragEvent("drop", { bubbles: true, cancelable: true, dataTransfer: data }));
+  });
+  await expect(page.getByText("cards.exe is not a .csv or .json file.")).toBeVisible();
+  await expect(page.getByTestId("files")).toHaveText("No file");
+  await page.locator(".file").evaluate((element) => {
+    const data = new DataTransfer();
+    data.items.add(new File(["x"], "cards.CSV"));
+    element.dispatchEvent(new DragEvent("drop", { bubbles: true, cancelable: true, dataTransfer: data }));
+  });
+  await expect(page.getByTestId("files")).toHaveText("cards.CSV");
+});
+
+test("a row leads to its page, its button does something else", async ({ page }) => {
+  await open(page, "rows");
+  await page.getByRole("button", { name: "More for Azure Dragon" }).click();
+  await expect(page.getByRole("menuitem", { name: "Edit" })).toBeVisible();
+  await page.keyboard.press("Escape");
+  await expect(page).toHaveURL(/dev\/components/);
+  const row = page.getByRole("listitem").filter({ hasText: "Azure Dragon" }).first();
+  await row.locator(".num").click({ force: true }); // the link covers it, and that is the point
+  await expect(page).toHaveURL(/\/cards\/1001$/);
+});
+
+test("rows are moved with the keyboard, the buttons and the mouse", async ({ page }) => {
+  await open(page, "rows");
+  const order = page.getByTestId("order");
+  const handle = page.getByRole("button", { name: "Move Main deck", exact: true });
+  await handle.scrollIntoViewIfNeeded();
+  await handle.focus();
+  await page.keyboard.press("Space");
+  await page.waitForTimeout(100);
+  await page.keyboard.press("ArrowDown");
+  await page.waitForTimeout(300);
+  await page.keyboard.press("Space");
+  await expect(order).toHaveText("Extra deck, Main deck, Side deck, Notes");
+  await page.keyboard.press("Space");
+  await page.waitForTimeout(100);
+  await page.keyboard.press("ArrowDown");
+  await page.waitForTimeout(300);
+  await page.keyboard.press("Escape");
+  await expect(order).toHaveText("Extra deck, Main deck, Side deck, Notes");
+  await page.getByRole("button", { name: "Move Notes up" }).click();
+  await expect(order).toHaveText("Extra deck, Main deck, Notes, Side deck");
+  if (isPhone(page)) return;
+  const [from, to] = await Promise.all([page.getByRole("button", { name: "Move Side deck", exact: true }).boundingBox(), page.getByRole("button", { name: "Move Extra deck", exact: true }).boundingBox()]);
+  await page.mouse.move(from!.x + 15, from!.y + 15);
+  await page.mouse.down();
+  await page.mouse.move(from!.x + 15, from!.y - 20, { steps: 4 });
+  await page.mouse.move(to!.x + 15, to!.y + 5, { steps: 12 });
+  await page.mouse.up();
+  await expect(order).toHaveText("Side deck, Extra deck, Main deck, Notes");
+});
+
+test("with a finger a row is moved after holding it; a swipe scrolls", async ({ page, browserName }) => {
+  test.skip(!isPhone(page) || browserName === "webkit", "Needs a real touch, which only Chromium can send here");
+  await open(page, "rows");
+  const order = page.getByTestId("order");
+  const handle = page.getByRole("button", { name: "Move Main deck", exact: true });
+  await handle.evaluate((element) => element.scrollIntoView({ block: "center" }));
+  const touch = await page.context().newCDPSession(page);
+  const move = async (wait: number, by: number) => {
+    const box = (await handle.boundingBox())!;
+    const x = box.x + 20;
+    const y = box.y + 20;
+    await touch.send("Input.dispatchTouchEvent", { type: "touchStart", touchPoints: [{ x, y }] });
+    await page.waitForTimeout(wait);
+    for (let step = 1; step <= 10; step += 1) {
+      await touch.send("Input.dispatchTouchEvent", { type: "touchMove", touchPoints: [{ x, y: y + (by * step) / 10 }] });
+      await page.waitForTimeout(20);
+    }
+    await touch.send("Input.dispatchTouchEvent", { type: "touchEnd", touchPoints: [] });
+  };
+  const before = await page.evaluate(() => window.scrollY);
+  await move(0, -120);
+  await expect.poll(() => page.evaluate(() => window.scrollY)).not.toBe(before);
+  await expect(order).toHaveText("Main deck, Extra deck, Side deck, Notes");
+  await handle.evaluate((element) => element.scrollIntoView({ block: "center" }));
+  await page.waitForTimeout(300);
+  await move(400, 70);
+  await expect(order).toHaveText("Extra deck, Main deck, Side deck, Notes");
+});
+
+test("a heading of the table sorts, and again the other way round", async ({ page }) => {
+  await open(page, "rows");
+  const names = page.getByRole("table").getByRole("cell").filter({ hasText: /[A-Z]/ });
+  await page.getByRole("button", { name: "Copies", exact: true }).click();
+  await expect(names).toHaveText(["Hollow Wizard", "Azure Dragon", "Ember Knight"]);
+  await expect(page.getByRole("columnheader", { name: "Copies" })).toHaveAttribute("aria-sort", "descending");
+  await page.getByRole("button", { name: "Copies", exact: true }).click();
+  await expect(names).toHaveText(["Ember Knight", "Azure Dragon", "Hollow Wizard"]);
+});
+
+test("a long list keeps few rows in the page and its place when coming back", async ({ page }) => {
+  await open(page, "long");
+  const rows = page.locator(".virtual .row");
+  await expect(rows.first()).toBeVisible();
+  expect(await rows.count()).toBeLessThan(60);
+  await page.evaluate(() => window.scrollTo(0, 40_000));
+  await expect(rows.first()).not.toContainText("Row 1:");
+  await page.waitForTimeout(300);
+  const first = await page.evaluate(() => [...document.querySelectorAll(".virtual .row")].find((row) => row.getBoundingClientRect().top > 100)!.textContent);
+  await page.getByRole("listitem").filter({ hasText: first! }).getByRole("link").click();
+  await expect(page).toHaveURL(/\/cards$/);
+  await page.goBack();
+  await expect(page.getByRole("listitem").filter({ hasText: first! })).toBeInViewport();
+});
+
+test("a long wall fills its columns", async ({ page }) => {
+  await open(page, "long");
+  await page.getByRole("radio", { name: "2,000 cards" }).click({ force: true });
+  const tiles = page.locator(".virtual .tile");
+  await expect(tiles.first()).toBeVisible();
+  const tops = await tiles.evaluateAll((all) => all.slice(0, 3).map((tile) => Math.round(tile.getBoundingClientRect().top)));
+  expect(new Set(tops).size).toBe(1);
+  await page.evaluate(() => window.scrollTo(0, document.documentElement.scrollHeight));
+  await page.waitForTimeout(200);
+  await page.evaluate(() => window.scrollTo(0, document.documentElement.scrollHeight));
+  await expect(page.getByRole("link", { name: "Card 2000" })).toBeInViewport();
+});
+
+test.describe("price history", () => {
+  test("the keyboard walks through the days and reads them out", async ({ page }) => {
+    await open(page, "charts");
+    const chart = page.locator(".dev-section").first();
+    const slider = chart.getByRole("slider");
+    await expect(slider).toHaveAttribute("aria-valuetext", /^22 December 2026, about €[\d.]+, between €[\d.]+ and €[\d.]+$/);
+    await slider.focus();
+    await page.keyboard.press("ArrowLeft");
+    await expect(chart.locator(".chart-tip")).toContainText("21 December 2026");
+    await expect(slider).toHaveAttribute("aria-valuetext", /^21 December 2026/);
+  });
+
+  test("another time, another currency, and the table", async ({ page }) => {
+    await open(page, "charts");
+    const chart = page.locator(".dev-section").first();
+    await chart.getByRole("radio", { name: "Compare" }).click({ force: true });
+    await expect(chart.getByRole("heading", { name: "Change in percent" })).toBeVisible();
+    await chart.getByRole("radio", { name: "US dollar" }).click({ force: true });
+    await expect(chart.locator(".chart-now b")).toContainText("$");
+    await chart.getByRole("radio", { name: "Euro" }).click({ force: true });
+    await chart.getByRole("radio", { name: "All" }).click({ force: true });
+    await chart.getByText("As a table").click();
+    await expect(chart.getByRole("row").filter({ hasText: "Sold 1 for €17.00" })).toContainText("23 October 2026");
+    await expectAccessible(page);
+  });
+
+  test("a finger shows a day, the page keeps its place below", async ({ page }) => {
+    await open(page, "charts");
+    const chart = page.locator(".dev-section").first();
+    const plot = chart.locator(".chart-plot");
+    await plot.scrollIntoViewIfNeeded();
+    const height = (await chart.boundingBox())!.height;
+    const box = (await plot.boundingBox())!;
+    if (isPhone(page)) await page.touchscreen.tap(box.x + box.width * 0.8, box.y + 60);
+    else await page.mouse.move(box.x + box.width * 0.8, box.y + 60);
+    await expect(chart.locator(".chart-tip")).toBeVisible();
+    expect((await chart.boundingBox())!.height).toBe(height);
+  });
+
+  test("an unconfirmed version is a range without comparison (N-01), and empty times offer a way out", async ({ page }) => {
+    await open(page, "charts");
+    const unsure = page.locator(".dev-section").nth(2);
+    await expect(unsure.locator(".chart-now b")).toHaveText(/^€[\d.]+ to €[\d.]+$/);
+    await expect(unsure.locator(".chart-stroke")).toHaveCount(0);
+    await expect(unsure.getByRole("radio", { name: "Compare" })).toBeDisabled();
+    const old = page.locator(".dev-section").nth(3);
+    await old.getByRole("button", { name: "Show all" }).click();
+    await expect(old.locator(".chart-svg")).toBeVisible();
+    await page.locator(".dev-section").nth(4).getByRole("button", { name: "Enter a price" }).click();
+    await expect(page.locator(".toast")).toContainText("Enter a price");
+  });
+});

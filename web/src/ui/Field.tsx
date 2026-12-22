@@ -1,4 +1,4 @@
-import { type ComponentProps, type ReactNode, useId, useState } from "react";
+import { type ComponentProps, type ReactNode, useId, useRef, useState } from "react";
 
 import { IconButton } from "./Button";
 import { Icon } from "./Icon";
@@ -45,6 +45,84 @@ export function TextField({ label, hint, error, ...input }: InputProps) {
   );
 }
 
+export function TextArea({ label, hint, error, ...area }: FieldTexts & Omit<ComponentProps<"textarea">, "id" | "className">) {
+  return (
+    <Field label={label} hint={hint} error={error}>
+      {(control) => <textarea rows={4} {...area} {...control} />}
+    </Field>
+  );
+}
+
+/** An amount of money. The value stays text, because "3," on the way to "3,50" is no number yet; see `readAmount`. */
+export function AmountField({ currency = "€", ...input }: InputProps & { currency?: string }) {
+  const { label, hint, error, ...rest } = input;
+  return (
+    <Field label={label} hint={hint} error={error}>
+      {(control) => (
+        <>
+          <span aria-hidden="true">{currency}</span>
+          <input type="text" inputMode="decimal" autoComplete="off" {...rest} {...control} />
+        </>
+      )}
+    </Field>
+  );
+}
+
+/** The amount in cents: `3`, `3.50` and `3,50`. Null for anything else, also for more than two decimals. */
+export function readAmount(text: string): number | null {
+  const parts = text.trim().match(/^(\d{1,9})(?:[.,](\d{1,2}))?$/);
+  return parts ? Number(parts[1]) * 100 + Number((parts[2] ?? "").padEnd(2, "0")) : null;
+}
+
+/** The system's own calendar. The value is `2026-12-22`. */
+export function DateField(input: Omit<InputProps, "type">) {
+  const { label, hint, error, ...rest } = input;
+  return (
+    <Field label={label} hint={hint} error={error}>
+      {(control) => <input type="date" {...rest} {...control} />}
+    </Field>
+  );
+}
+
+interface SearchInputProps {
+  /** Its name, and what it says while it is empty. */
+  label: string;
+  value: string;
+  onChange: (value: string) => void;
+}
+
+/** A field that searches while typing. The cross empties it and keeps the focus. */
+export function SearchInput({ label, value, onChange }: SearchInputProps) {
+  const input = useRef<HTMLInputElement>(null);
+  return (
+    <div className="input input--search">
+      <Icon name="search" />
+      <input
+        ref={input}
+        type="search"
+        aria-label={label}
+        placeholder={label}
+        value={value}
+        onChange={(event) => onChange(event.target.value)}
+        autoCapitalize="none"
+        autoCorrect="off"
+        spellCheck={false}
+        enterKeyHint="search"
+      />
+      {value && (
+        <IconButton
+          icon="close"
+          label="Clear search"
+          onClick={() => {
+            onChange("");
+            input.current?.focus();
+          }}
+        />
+      )}
+    </div>
+  );
+}
+
 export function PasswordField({ label, hint, error, ...input }: Omit<InputProps, "type">) {
   const [shown, setShown] = useState(false);
   return (
@@ -86,6 +164,36 @@ export function CheckBox({ label, ...input }: TickProps) {
       </i>
       <span>{label}</span>
     </label>
+  );
+}
+
+/** One of a few that need a line each. For short words use `Segmented`. */
+export function RadioList<Value extends string>({ label, value, options, onChange }: { label: string; value: Value; options: readonly { value: Value; label: ReactNode }[]; onChange: (value: Value) => void }) {
+  const name = useId();
+  return (
+    <fieldset className="radios">
+      <legend>{label}</legend>
+      {options.map((option) => (
+        <label key={option.value} className="check">
+          <input type="radio" name={name} checked={option.value === value} onChange={() => onChange(option.value)} />
+          <i />
+          <span>{option.label}</span>
+        </label>
+      ))}
+    </fieldset>
+  );
+}
+
+/** The tick box of a row or tile. `bare`: it already stands in a label. */
+export function Tick({ name, checked, onChange, bare = false }: { name: string; checked: boolean; onChange: (checked: boolean) => void; bare?: boolean }) {
+  const Frame = bare ? "span" : "label";
+  return (
+    <Frame className="check">
+      <input type="checkbox" aria-label={`Select ${name}`} checked={checked} onChange={(event) => onChange(event.target.checked)} />
+      <i>
+        <Icon name="check" />
+      </i>
+    </Frame>
   );
 }
 
