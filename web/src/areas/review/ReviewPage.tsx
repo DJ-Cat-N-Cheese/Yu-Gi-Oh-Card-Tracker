@@ -240,11 +240,13 @@ function ComeIntoView({ place }: { place: RefObject<HTMLElement | null> }) {
 function QuestionPlace({ id, question, ...rest }: PlaceProps) {
   const details = useQuery(detailsQuery(id));
   const place = useRef<HTMLElement>(null);
+  // Kept from before the card changed, e.g. was skipped: an answer to that would be refused. The new ones are on their way.
+  const shown = details.data && (details.data.revision >= question.revision || !details.isFetching) ? details.data : undefined;
   return (
     <section ref={place} className="review-one" data-decision aria-label={question.asks.text}>
       {/* Once more when the choices are there: the page grows then. */}
-      <ComeIntoView key={String(details.data !== undefined)} place={place} />
-      {details.data ? <OneQuestion details={details.data} {...rest} /> : (
+      <ComeIntoView key={String(shown !== undefined)} place={place} />
+      {shown ? <OneQuestion details={shown} {...rest} /> : (
         <>
           <h2 className="review-asks">{question.asks.text}</h2>
           {details.error ? <Empty icon="warning" title="This question could not be loaded" action={<Button onClick={() => void details.refetch()}>Try again</Button>}>{messageOf(details.error)}</Empty> : <Loading lines={6} label="Loading the choices" />}
