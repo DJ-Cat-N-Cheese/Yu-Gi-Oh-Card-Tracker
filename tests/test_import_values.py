@@ -1,6 +1,7 @@
 """Prices, days and slots of an import: none disappears, none is invented, and no copy is paid for twice. All data is invented."""
 
 import json
+import os
 from datetime import date
 
 import pytest
@@ -129,6 +130,31 @@ def test_prices_reach_the_copies_in_every_storage(imports):
 def totals(imports):
     whole = ResultsService(imports.ledger, imports.store).results().totals
     return whole.copies.get("copies_held", 0), whole.money["held_cost"] or 0
+
+
+@pytest.mark.parametrize("deleted", [False, True])
+def test_a_collection_made_or_deleted_at_the_same_moment_does_not_stop_the_save(imports, monkeypatch, deleted):
+    """It was named as one that cannot be read, so the plan was another one for a moment and the save was refused."""
+    with_entries(imports, {"quantity": 2, "storage_location": "Binder"})
+    view = read(imports, SMALL_ORDER.format(n=2), mode="prices_only")
+    if deleted:
+        imports.store.save_collection(Collection(name="Other"), "Other.json")
+    real, seen = ResultsService._read, []
+
+    def slow(self, name, mark):
+        found = real(self, name, mark)
+        if not seen:
+            seen.append(name)
+            if deleted:
+                os.remove(os.path.join(self.store.data_dir, "Other.json"))
+            else:
+                imports.store.save_collection(Collection(name="Other"), "Other.json")
+        return found
+
+    monkeypatch.setattr(ResultsService, "_read", slow)
+    imports._owned_copies = ResultsService(imports.ledger, imports.store).owned_copies  # has read nothing yet
+    save(imports, view)
+    assert seen and there(imports)[0].purchase_price is not None
 
 
 def test_an_order_pays_for_the_copies_that_are_there(imports):
