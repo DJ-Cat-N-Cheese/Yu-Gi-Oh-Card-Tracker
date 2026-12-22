@@ -2,6 +2,7 @@
 
 import json
 import re
+from contextlib import contextmanager
 
 import pytest
 from fastapi.testclient import TestClient
@@ -289,6 +290,21 @@ def test_the_schema_describes_all_answers():
     schema = get_openapi(title="t", version="1", routes=routes)
     names = set(schema["components"]["schemas"])
     assert {"OpeningDetail", "SuggestionOut", "OpeningEventOut", "TransactionOut", "ProductOut"} <= names
+
+
+def test_a_ledger_that_could_not_even_be_locked_says_that_nothing_was_saved(api, world, monkeypatch):  # noqa: F811
+    from src.services.ledger import journal
+
+    @contextmanager
+    def full(_path):
+        raise OSError(28, "No space left on device")
+        yield
+
+    sale = {"type": "buy", "date": "2026-12-01", "lines": [{"item": dump(thing("a")), "quantity": 1, "amount": "1.00"}]}
+    monkeypatch.setattr(journal, "process_lock", full)
+    refused = api("POST", "/ledger/transactions", sale)
+    assert refused.status_code == 503 and refused.headers["X-OpenYuGi-Nothing-Saved"] == "true"
+    monkeypatch.undo()
 
 
 def test_a_damaged_ledger_answers_clearly_and_can_be_repaired_over_http(api, world):  # noqa: F811

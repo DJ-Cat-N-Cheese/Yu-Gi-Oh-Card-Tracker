@@ -3,7 +3,6 @@ import type { QueryClient } from "@tanstack/react-query";
 import { api, take } from "../api/client";
 import { ApiError } from "../api/errors";
 import { isOpen, say, sayInstead } from "../ui/say";
-import type { CollectionChange } from "./collectionChange";
 import { forgetUndo, setLastUndo } from "./lastUndo";
 import { refresh } from "./refresh";
 import { Tries } from "./tries";
@@ -28,7 +27,7 @@ const shared = new Map<string, { message: number; count: number; changes: string
  * This stands in the place of "Are you sure?". Works after the page was left. Without an answer from the server there
  * is nothing to undo.
  */
-export function sayDone(client: QueryClient, text: string, change: CollectionChange | undefined, same?: SameKind): void {
+export function sayDone(client: QueryClient, text: string, change: { undo_id?: string | null } | undefined, same?: SameKind): void {
   const id = change?.undo_id;
   if (!id) {
     say(text);

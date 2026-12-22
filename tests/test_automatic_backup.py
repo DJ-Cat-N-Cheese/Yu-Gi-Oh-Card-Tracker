@@ -101,6 +101,53 @@ def test_only_the_last_three_of_its_own_stay(data):
     assert set(others) < left and {*old[2:], automatic_backup.status()["file"]} == left - set(others)
 
 
+def test_one_that_fails_its_check_does_not_stay_or_count(data, monkeypatch):
+    (data / "backups").mkdir()
+    good = [f"openyugi-before-update-2025010{day}-120000-000000.zip" for day in range(1, 4)]
+    for name in good:
+        (data / "backups" / name).write_bytes(b"")
+    with monkeypatch.context() as broken:
+        broken.setattr(backup_service, "verify_bundle", lambda _path: (_ for _ in ()).throw(backup_service.BackupError("It is damaged")))
+        for _start in range(4):
+            with pytest.raises(backup_service.BackupError):
+                automatic_backup.before_update()
+            assert sorted(set(os.listdir(data / "backups")) - {"status.json"}) == good
+    assert automatic_backup.problem() == "It is damaged"
+
+
+def test_the_one_from_before_the_update_stays_whoever_asks_for_more(data):
+    automatic_backup.before_update()
+    (first,) = _files(data)
+    noted = automatic_backup.status()
+    for _press in range(5):
+        automatic_backup.make(JobRun("backup", "Backup"))
+    files = _files(data)
+    assert first in files and len(files) == 4 and sum("after-update" in name for name in files) == 3
+    assert automatic_backup.status() == noted and noted["after_update"] is False
+
+
+def test_one_made_after_a_failed_first_try_says_so(data, monkeypatch):
+    (data / "backups").mkdir()
+    old = "openyugi-before-update-20250101-120000-000000.zip"  # from before the update before
+    (data / "backups" / old).write_bytes(b"")
+    with monkeypatch.context() as full:
+        full.setattr(automatic_backup, "_require_space", lambda _needed: (_ for _ in ()).throw(OSError(28, "No space left on device")))
+        with pytest.raises(backup_service.BackupError):
+            automatic_backup.before_update()
+    automatic_backup.make(JobRun("backup", "Backup"))
+    status = automatic_backup.status()
+    assert status["after_update"] is True and "after-update" in status["file"] and automatic_backup.problem() is None
+    for _press in range(4):
+        automatic_backup.make(JobRun("backup", "Backup"))
+    assert old in _files(data)
+
+
+def test_a_long_start_is_told_on_the_console(data, capsys):
+    automatic_backup.before_update()
+    told = capsys.readouterr().out
+    assert "Making a backup of 1 MB" in told and "The backup is finished." in told and str(data) not in told
+
+
 def test_a_damaged_note_means_another_backup(data):
     automatic_backup.before_update()
     (data / "backups" / "status.json").write_text("{")

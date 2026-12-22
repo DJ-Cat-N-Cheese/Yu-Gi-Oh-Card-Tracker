@@ -39,6 +39,7 @@ import asyncio
 import json
 import logging
 import os
+import re
 import threading
 import time
 import uuid
@@ -46,7 +47,7 @@ from collections import Counter
 from contextlib import contextmanager
 from dataclasses import dataclass, field
 from datetime import datetime, timezone
-from typing import Any, Callable, Dict, Iterator, List, Optional, Set, Union
+from typing import Any, Callable, Dict, Iterator, List, Optional, Union
 
 from src.core import live
 from src.core import persistence as persistence_module
@@ -63,6 +64,7 @@ LOOK_AGAIN_SECONDS = 0.5  # while a job is paused
 STOP_WAIT_SECONDS = 10.0  # the end of the app does not wait longer for a step
 POSITION_LIMIT = 16 * 1024
 OPEN = ("waiting", "running", "paused")
+STATES = (*OPEN, "done", "failed", "cancelled")
 
 Version = Union[int, str]
 
@@ -94,6 +96,7 @@ class JobRun:
     started_at: Optional[str] = None
     ended_at: Optional[str] = None
     can_cancel: bool = True
+    cancel_asked: bool = False  # saved, so that a job that was cancelled does not come back after a crash
     told: float = 0.0  # when the pages last heard of it
 
     def public(self) -> Dict[str, Any]:
@@ -101,20 +104,33 @@ class JobRun:
         return {**{name: getattr(self, name) for name in names}, "counts": dict(self.counts)}
 
     def saved(self) -> Dict[str, Any]:
-        return {"schema_version": 1, **self.public(), "version": self.version, "position": self.position}
+        return {"schema_version": 1, **self.public(), "version": self.version, "position": self.position,
+                "cancel_asked": self.cancel_asked}
 
 
 def _now() -> str:
     return datetime.now(timezone.utc).isoformat(timespec="seconds")
 
 
+_FOLDERS = re.compile(r"(?<![\w:/\\.])(?:[A-Za-z]:)?(?:[\\/][^\\/\s'\":]+)+[\\/]")
+
+
+def plain_reason(error: Union[BaseException, str]) -> str:
+    """An error for the pages and for every key that may read: without the folders of the server."""
+    text = str(getattr(error, "strerror", None) or error)
+    for folder in (os.path.abspath(persistence_module.DATA_DIR), os.getcwd(), os.path.expanduser("~")):
+        if len(folder) > 1:
+            text = text.replace(folder + os.sep, "")
+    return _FOLDERS.sub("", text)[:500] or type(error).__name__
+
+
 class JobService:
     def __init__(self) -> None:
         self._kinds: Dict[str, JobKind] = {}
         self._runs: Dict[str, JobRun] = {}
-        self._cancelled: Set[str] = set()  # ids
         self._cancels: Dict[str, Callable[[], Any]] = {}  # by id, for work that runs elsewhere
         self._wake = threading.Condition(threading.RLock())
+        self._file = threading.RLock()  # what is written last is the newest
         self._thread: Optional[threading.Thread] = None
         self._stopping = False
 
@@ -140,10 +156,11 @@ class JobService:
             chosen = self._kinds[kind]
             run = self._runs.get(kind)
             if run is None or run.state not in OPEN:
-                run = self._runs[kind] = JobRun(kind, chosen.title, version=chosen.version)
-                self._save(run)
+                run = JobRun(kind, chosen.title, version=chosen.version)
+                self._save(run)  # if that fails, nothing waits
+                self._runs[kind] = run
                 self._tell(run)
-                self._wake.notify_all()
+            self._wake.notify_all()
             return run
 
     def cancel(self, job_id: str) -> Optional[JobRun]:
@@ -154,8 +171,12 @@ class JobService:
                 if run.state == "waiting":
                     self._end(run, "cancelled")
                 else:
-                    self._cancelled.add(run.id)
+                    run.cancel_asked = True
                     self._wake.notify_all()
+                    try:
+                        self._save(run)
+                    except (OSError, ValueError, TypeError):  # it ends all the same, unless the app crashes first
+                        logger.exception("It could not be saved that the job %s was cancelled", run.kind)
         if elsewhere is not None:
             elsewhere()
         return run
@@ -179,7 +200,7 @@ class JobService:
     def end(self, run: JobRun, state: str = "done", error: Optional[str] = None) -> None:
         with self._wake:
             self._cancels.pop(run.id, None)
-            run.state, run.step, run.error, run.ended_at = state, None, error, _now()
+            run.state, run.step, run.error, run.ended_at = state, None, error and plain_reason(error), _now()
         self._tell(run)
 
     @contextmanager
@@ -190,7 +211,7 @@ class JobService:
             yield run
         except BaseException as error:
             stopped = isinstance(error, (asyncio.CancelledError, KeyboardInterrupt))
-            self.end(run, "cancelled" if stopped else "failed", None if stopped else str(error)[:500] or type(error).__name__)
+            self.end(run, "cancelled" if stopped else "failed", None if stopped else plain_reason(error))
             raise
         self.end(run, "cancelled" if run.state == "cancelled" else "done")
 
@@ -224,7 +245,13 @@ class JobService:
             with open(self._path(kind.kind), encoding="utf-8") as file:
                 stored = json.load(file)
             names = ("id", "version", "state", "total", "done", "position", "error", "started_at", "ended_at")
-            return JobRun(kind.kind, kind.title, counts=Counter(stored["counts"]), **{name: stored[name] for name in names})
+            run = JobRun(kind.kind, kind.title, counts=Counter(stored["counts"]), cancel_asked=stored.get("cancel_asked") is True,
+                         **{name: stored[name] for name in names})
+            texts, numbers = (run.error, run.started_at, run.ended_at), (run.done, *run.counts.values())
+            if not (run.state in STATES and isinstance(run.id, str) and all(isinstance(text, (str, type(None))) for text in texts)
+                    and all(type(number) is int for number in numbers) and type(run.total) in (int, type(None))):
+                raise ValueError("a value in it has the wrong form")
+            return run
         except FileNotFoundError:
             return None
         except (OSError, ValueError, KeyError, TypeError) as error:
@@ -232,10 +259,13 @@ class JobService:
             return None
 
     def _save(self, run: JobRun) -> None:
-        content = run.saved()
+        with self._file:
+            self._write(run.kind, run.saved())
+
+    def _write(self, kind: str, content: Dict[str, Any]) -> None:
         if len(json.dumps(content["position"]).encode()) > POSITION_LIMIT:
-            raise ValueError(f"The position of the job {run.kind} is larger than {POSITION_LIMIT} bytes")
-        path = self._path(run.kind)
+            raise ValueError(f"The position of the job {kind} is larger than {POSITION_LIMIT} bytes")
+        path = self._path(kind)
         os.makedirs(os.path.dirname(path), exist_ok=True)
         persistence._atomic_write_text(path, lambda file: json.dump(content, file, ensure_ascii=False, indent=2))
 
@@ -244,6 +274,10 @@ class JobService:
         """Go on with what was interrupted, and start what has not finished in this version."""
         run = self._load(kind)
         if run is not None and run.version == kind.version:
+            if run.state in OPEN and run.cancel_asked:  # the app ended before the job did
+                self._runs[kind.kind] = run
+                self._end(run, "cancelled")
+                return
             if run.state in OPEN or (run.state == "failed" and kind.version is not None):
                 run.state, run.error, run.ended_at = "waiting", None, None
         elif kind.version is not None:
@@ -259,7 +293,6 @@ class JobService:
     def _end(self, run: JobRun, state: str, error: Optional[str] = None) -> None:
         with self._wake:
             run.state, run.step, run.error, run.ended_at = state, None, error, _now()
-            self._cancelled.discard(run.id)
         try:
             try:
                 self._save(run)
@@ -295,7 +328,7 @@ class JobService:
                     self._end(run, state)
             except Exception as error:
                 logger.exception("The job %s failed", run.kind)
-                self._end(run, "failed", str(error)[:500] or type(error).__name__)
+                self._end(run, "failed", plain_reason(error))
 
     def _steps(self, kind: JobKind, run: JobRun) -> Optional[str]:
         """All steps. The state the run ends with, or ``None`` if the app ends first."""
@@ -321,7 +354,7 @@ class JobService:
         """Between two steps: "" to go on, otherwise how the run ends. Waits here while the kind is paused."""
         with self._wake:
             while True:
-                if run.id in self._cancelled:
+                if run.cancel_asked:
                     return "cancelled"
                 if self._stopping:
                     return None
