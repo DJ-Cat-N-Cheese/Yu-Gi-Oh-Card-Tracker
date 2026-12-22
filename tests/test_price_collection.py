@@ -341,7 +341,7 @@ def test_too_many_sets_without_prices_do_not_make_a_day(make):
 
 def test_rates_are_kept_and_carried_over_a_weekend_but_not_for_long(make):
     asyncio.run(make.c.rates())
-    make.site.pages[exchange_rates.ECB_RATES] = '<Cube time="2026-12-18"><Cube currency="USD" rate="9"/></Cube>'
+    make.site.pages[exchange_rates.ECB_RATES] = '<Cube time="2026-12-18"><Cube currency="USD" rate="0"/></Cube>'
     with pytest.raises(SourceError):
         asyncio.run(make.c.rates())
     assert make.a.rate("2026-12-20") == ("2026-12-18", 1.1) and make.a.rate("2026-12-17") == ("2026-12-17", 1.2)

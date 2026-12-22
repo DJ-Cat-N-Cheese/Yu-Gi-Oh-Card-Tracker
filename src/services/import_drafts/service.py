@@ -35,7 +35,7 @@ from src.services.exchange_rates import exchange_rates, is_close
 from src.services.import_drafts import prices_paid
 from src.services.import_drafts.commit import change_collection, included, ledger_change, saved_rows, summary
 from src.services.import_drafts.model import Draft, Kind, Mode, Options, Printing, Row, RowKind
-from src.services.import_drafts.plan import STATUSES, UNRESOLVED, Plan, RowPlan, State, make_plan
+from src.services.import_drafts.plan import STATUSES, UNRESOLVED, Plan, RowPlan, State, make_plan, only_rates_differ
 from src.services.import_drafts.reader import UnreadableSource, printings, read_source, table_lines
 from src.services.importers.resolver import VariantResolver
 from src.services.ledger.model import Transaction
@@ -735,8 +735,8 @@ class ImportDraftService:
                 raise RevisionChanged(f"changed meanwhile (now revision {draft.revision}); look at it again", draft.id)
             plan = self._plan(draft)
             if plan.base != base:
-                raise ConflictError("the collection, a product or a purchase changed meanwhile, so saving would do something "
-                                    "else than you saw; look at it again", draft.id)
+                what = "an exchange rate" if only_rates_differ(plan.base, base) else "the collection, a product or a purchase"
+                raise ConflictError(f"{what} changed meanwhile, so saving would do something else than you saw; look at it again", draft.id)
             if plan.block_reason:
                 raise ConflictError(plan.block_reason, draft.id)
             if plan.saves.open_rows and unresolved == "stop":

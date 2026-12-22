@@ -427,12 +427,21 @@ def test_a_changed_rate_is_noticed_also_among_rows_of_several_days(imports, rate
     view = read(imports, head + f"Test Dragon,TDE-EN001,1,1st,Box,$3.00,{FRIDAY}\nTest Dragon,TDE-EN001,1,1st,Shelf,$3.00,{MONDAY}\n")
     assert [(use.eur, use.day) for use in view.plan.saves.rates] == [(None, None)]  # the summary cannot name one
     rates.set_by_hand("USD", MONDAY, "1.5")
-    with pytest.raises(ConflictError):
+    with pytest.raises(ConflictError, match="^an exchange rate changed meanwhile"):
         imports.commit(view.draft.id, revision=view.draft.revision, base=view.plan.base)
     now = imports.get(view.draft.id)
     imports.commit(now.draft.id, revision=now.draft.revision, base=now.plan.base)
     paid = {e.storage_location: e.purchase_price for card in imports.store.load_collection("main.json").cards for v in card.variants for e in v.entries}
     assert (paid["Box"], paid["Shelf"]) == (2.4, 2.0)
+
+
+def test_a_refused_import_says_what_changed_also_if_a_rate_did_too(imports, rates):  # noqa: F811
+    view = read(imports, f"name,set_code,quantity,edition,storage,price,purchase date\nTest Dragon,TDE-EN001,1,1st,Box,$3.00,{MONDAY}\n")
+    other = read(imports, "name,set_code,quantity,edition,storage\nTest Dragon,TDE-EN001,1,1st,Box\n")
+    imports.commit(other.draft.id, revision=other.draft.revision, base=other.plan.base)
+    rates.set_by_hand("USD", MONDAY, "1.5")
+    with pytest.raises(ConflictError, match="^the collection, a product or a purchase changed meanwhile"):
+        imports.commit(view.draft.id, revision=view.draft.revision, base=view.plan.base)
 
 
 def test_a_rate_for_prices_without_one_leaves_the_others_the_rate_of_their_day(imports, rates, api):  # noqa: F811
