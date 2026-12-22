@@ -455,6 +455,7 @@ def _copy_together(data_dir: str, folder: str, with_photos: bool = True) -> List
                 with open(copy, "w", encoding="utf-8") as handle:
                     json.dump(question, handle, ensure_ascii=False)
                 copied.append((OVERLAY_QUESTION, copy))
+            return copied
     except LockTimeout as exc:
         raise BackupError(f"OpenYuGi is saving something right now, so no backup was made; try again in a moment ({exc})") from None
 
