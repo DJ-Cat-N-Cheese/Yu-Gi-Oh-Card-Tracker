@@ -74,7 +74,8 @@ only if no printing has one.
 An item is `card:<card id>/<variant id>` or `sealed:cm-<Cardmarket product number>`.
 
 The total of a day is written after the prices came in, and again when a collection changes on the same day (at most
-once an hour). After that day it never changes. Days on which the app did not run are missing. The totals of a deleted
+once an hour). After that day it never changes. A copy with only a cheapest offer counts with it, as an uncertain one, as
+in the lists; the file keeps these offers apart (`unpriced_offers`). Days on which the app did not run are missing. The totals of a deleted
 collection are kept in the file under `closed` and never mix with a new collection of the same name.
 
 `collection_totals.json` and `recorded_links.json` cannot be built again. If one of them cannot be read, nothing is

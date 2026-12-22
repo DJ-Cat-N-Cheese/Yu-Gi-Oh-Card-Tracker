@@ -18,6 +18,7 @@ from src.services.collection_values import CollectionTotals
 from src.services.market_values import CardRef, PriceBook
 from src.services.price_collection import PriceArchive
 from src.services.price_history import PriceHistoryStore
+from src.services.shown_price import ShownPrices
 from src.services.sources import SourceStore, write_json
 from src.services.value_job import ValueJob
 from tests.test_price_series import cardmarket, tcgplayer
@@ -247,6 +248,24 @@ def test_collection_totals_count_unknown_and_uncertain_copies_and_past_days_stay
     world.files.rename_collection("Main.json", "Renamed.json")
     assert len(world.api.get("/api/v1/collections/Renamed.json/value-history").json()["points"]) == 2
     assert world.api.get("/api/v1/collections/Main.json/value-history").status_code == 404
+
+
+def test_the_total_of_a_day_is_the_sum_of_the_list_also_with_copies_that_only_have_an_offer(world):  # AM-02
+    world.archive.store(cardmarket("2026-12-31", prices() | {2004: {"low": 4.0}, 3004: {"low": 70.0}}))
+    world.today.day = date(2026, 12, 31)
+    held = [(3, "PLN-EN003", "Ultra Rare", 2), (5, "MIX-EN005", "Secret Rare", 1), (4, "MIX-EN004", "Secret Rare", 3), (5, "XXX-1", "Rare", 4)]
+    world.files.save_collection(collection(*held), "Main.json")
+    run(world)
+    [point] = world.api.get("/api/v1/collections/Main.json/value-history").json()["points"]
+    table = ShownPrices(SimpleNamespace(market_price_info=lambda *_: None, history=world.history), world.book).table({5: 100})
+    listed = [(table.of(CardRef(card, code, rarity, None, f"own{card}")), copies) for card, code, rarity, copies in held]
+    assert [shown.state for shown, _ in listed] == ["normal", "low", "offer_only", "card"]
+    summed = sum(shown.cents * copies for shown, copies in listed if not shown.of_card)
+    uncertain = sum(shown.cents * copies for shown, copies in listed if shown.state in ("low", "offer_only"))
+    assert (point["value"], point["uncertain_value"]) == (f"{summed / 100:.2f}", f"{uncertain / 100:.2f}") == ("74.00", "14.00")
+    assert (point["copies"], point["unpriced_copies"], point["uncertain_copies"], point["unpriced_offers"]) == (10, 4, 4, "12.00")
+    assert point["states"]["offer_only"] == {"copies": 3, "value": "12.00"}
+    assert float(point["low"]) <= 74 <= float(point["high"])
 
 
 def test_an_unreadable_collection_does_not_cost_the_others_their_day(world):

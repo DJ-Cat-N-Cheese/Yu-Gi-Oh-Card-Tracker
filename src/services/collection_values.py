@@ -33,6 +33,7 @@ EXACT = "exact"  # in ``kinds``: the value has no mark
 
 def total(book: PriceBook, collection: Any, day: str) -> Dict[str, Any]:
     """Copies, value, range, and how the value came about. A copy without a price counts as unpriced, never as 0 euro.
+    One with only a cheapest offer does too, and its offer stands apart; :func:`with_offers` puts them together.
 
     ``kinds``: copies and value by mark (``market_values.MARKS``, or exact); a copy with two marks is in both.
     ``states``: copies and value by state (normal, medium, low, converted, offer_only, none); each copy once."""
@@ -72,6 +73,17 @@ def total(book: PriceBook, collection: Any, day: str) -> Dict[str, Any]:
             dates.append(value.price_date)
     return {**found, "printings": len(rows), "kinds": dict(kinds), "states": dict(states), "price_date": max(dates, default=None),
             "oldest_price_date": min(dates, default=None), "usd_per_eur": rate, "rule_version": price_rule.RULE}
+
+
+def with_offers(stored: Mapping[str, Any]) -> Dict[str, Any]:
+    """A day as it is shown: a copy with only a cheapest offer counts with it, as an uncertain one, like in every list.
+
+    The file keeps the offers apart. So this holds for the days before it was decided too, and no step comes into the chart."""
+    offers, states = stored["unpriced_offers"], stored["states"]
+    copies = states.get("offer_only", {"copies": 0})["copies"]
+    return {**stored, **{name: stored[name] + offers for name in ("value", "low", "high", "uncertain_value")},
+            "unpriced_copies": stored["unpriced_copies"] - copies, "uncertain_copies": stored["uncertain_copies"] + copies,
+            "states": {**states, **({"offer_only": {"copies": copies, "value": offers}} if copies else {})}}
 
 
 class CollectionTotals:
