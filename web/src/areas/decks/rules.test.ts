@@ -1,9 +1,10 @@
 import { expect, test } from "vitest";
 
 import type { Summary } from "./data";
-import { limitsOf, listName, verdict } from "./rules";
+import { eachText, limitsOf, listName, missingCost, verdict } from "./rules";
 
 const legality = (part: Partial<Summary["legality"]>): Summary["legality"] => ({ banlist: null, family: null, date: null, state: "not_checked", problems: [], ...part });
+const price = (exact: boolean) => ({ amount: "2.00", currency: "EUR", exact }) as NonNullable<Summary["missing"][number]["price"]>;
 
 test("allowed is said only after a check", () => {
   expect(verdict(legality({}))).toEqual({ list: "No list", kind: "open", text: "not checked" });
@@ -30,4 +31,13 @@ test("limits hold for every artwork, points only for a list with points", () => 
 
 test("a list without a date has its own name", () => {
   expect(listName({ name: "Goat, our house rules", family: "Goat, our house rules", date: null })).toBe("Goat, our house rules");
+});
+
+test("a price of the card, not of a printing, is said with from, and so is a sum that has one", () => {
+  const missing = (...exact: boolean[]) => exact.map((one, id) => ({ card_id: id, name: null, quantity: 1, price: price(one) })) as Summary["missing"];
+  const cost = { amount: "4.00", currency: "EUR" } as Summary["missing_cost"];
+  expect([eachText(price(true)), eachText(price(false))]).toEqual(["€2.00", "from €2.00"]);
+  expect(missingCost({ missing_cost: cost, missing: missing(true, true) })).toBe("€4.00");
+  expect(missingCost({ missing_cost: cost, missing: missing(true, false) })).toBe("from €4.00");
+  expect(missingCost({ missing_cost: { ...cost!, amount: null }, missing: [] })).toBeUndefined();
 });

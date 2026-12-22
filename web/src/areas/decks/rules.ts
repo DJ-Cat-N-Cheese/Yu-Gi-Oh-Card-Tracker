@@ -1,5 +1,5 @@
 import type { components } from "../../api/schema";
-import { shortDate } from "../../data/money";
+import { money, shortDate } from "../../data/money";
 import type { Library } from "../../data/library";
 import type { BanListInfo, Summary } from "./data";
 
@@ -27,6 +27,23 @@ export function problemText({ code, name, card_id: id, section, found, allowed }
     case "too_many_cards": return `${some(found, "card")} in the ${place}, at most ${allowed}`;
     case "unknown_card": return `${card} is not in the catalog`;
   }
+}
+
+type CardPrice = NonNullable<Summary["missing"][number]["price"]>;
+/** `€2.10`, or `from €2.10` where only a price of the card is known, not of one of its printings. */
+export const eachText = ({ amount, currency, exact }: CardPrice): string => `${exact ? "" : "from "}${money(Number(amount), currency)}`;
+
+/** What the missing cards cost at least; undefined if no price is known. */
+export function missingCost({ missing_cost: cost, missing }: Pick<Summary, "missing_cost" | "missing">): string | undefined {
+  return sumText(cost, missing);
+}
+
+/** What the whole deck costs at least. */
+export const worth = ({ value, cards }: Pick<Summary, "value" | "cards">): string | undefined => sumText(value, cards ?? []);
+
+function sumText(sum: Summary["value"], cards: { price?: CardPrice | null }[]): string | undefined {
+  if (!sum || sum.amount === null) return undefined;
+  return `${cards.some(({ price }) => price && !price.exact) ? "from " : ""}${money(Number(sum.amount), sum.currency)}`;
 }
 
 export interface Verdict {

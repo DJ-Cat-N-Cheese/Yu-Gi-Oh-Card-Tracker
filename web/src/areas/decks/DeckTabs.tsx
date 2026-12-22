@@ -3,7 +3,6 @@ import { useState } from "react";
 
 import { messageOf } from "../../api/errors";
 import { cardAddress, cardPicture } from "../../data/addresses";
-import { money } from "../../data/money";
 import { Button, ButtonLink } from "../../ui/Button";
 import { CheckBox } from "../../ui/Field";
 import { LoadingRows } from "../../ui/Loading";
@@ -14,6 +13,7 @@ import { cardsCounted, type Place, pullListQuery, type Summary } from "./data";
 import type { Look } from "./deck";
 import { CardPicture } from "./DeckBoard";
 import { Kinds } from "./DeckRow";
+import { eachText } from "./rules";
 import { drawOne, inHand, leftInDeck, mulligan, newHand, type TestHand } from "./testHand";
 
 const percent = (chance: number | null | undefined) => (chance === null || chance === undefined ? "-" : `${(chance * 100).toFixed(1)} %`);
@@ -162,7 +162,7 @@ export function StatsTab({ summary }: { summary: Summary | undefined }) {
       {missing.length > 0 && (
         <section>
           <h2>Missing cards</h2>
-          <dl className="decks-facts">{missing.map(({ card_id: id, name, quantity, price }) => [<dt key={`${id} t`}>{quantity}× <Link to={cardAddress(id)}>{name ?? `Card ${id}`}</Link></dt>, <dd key={id}>{price ? `${money(Number(price.amount), price.currency)} each` : "No price"}</dd>])}</dl>
+          <dl className="decks-facts">{missing.map(({ card_id: id, name, quantity, price }) => [<dt key={`${id} t`}>{quantity}× <Link to={cardAddress(id)}>{name ?? `Card ${id}`}</Link></dt>, <dd key={id}>{price ? `${eachText(price)} each` : "No price"}</dd>])}</dl>
         </section>
       )}
     </div>

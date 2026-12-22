@@ -1,5 +1,4 @@
 import { cardAddress, cardPicture } from "../../data/addresses";
-import { money } from "../../data/money";
 import { Tick } from "../../ui/Field";
 import { Icon } from "../../ui/Icon";
 import { Link } from "../../ui/Link";
@@ -7,7 +6,7 @@ import { MenuButton, type MenuEntry } from "../../ui/Menu";
 import { ButtonLink } from "../../ui/Button";
 import { changedDay, deckAddress, folderName, playAddress, type Summary } from "./data";
 import type { DeckItem } from "./deckList";
-import { verdict } from "./rules";
+import { missingCost, verdict } from "./rules";
 
 export interface DeckRowProps {
   deck: DeckItem;
@@ -68,9 +67,9 @@ export function Cover({ id, name }: { id: number | null | undefined; name: strin
 }
 
 function About({ deck, summary, tiles }: { deck: DeckItem; summary: Summary; tiles: boolean }) {
-  const { archetypes, main_archetype: main, automatic_text: automatic, key_cards: keys, owned, missing_cost: cost } = summary;
+  const { archetypes, main_archetype: main, automatic_text: automatic, key_cards: keys, owned } = summary;
   const rules = verdict(summary.legality);
-  const costs = cost && cost.amount !== null ? money(Number(cost.amount), cost.currency) : undefined;
+  const costs = missingCost(summary);
   return (
     <>
       {!tiles && (

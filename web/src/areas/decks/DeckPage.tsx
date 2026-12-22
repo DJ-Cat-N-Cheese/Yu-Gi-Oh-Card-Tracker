@@ -9,7 +9,6 @@ import { ApiError, messageOf } from "../../api/errors";
 import { useChange } from "../../data/change";
 import { stacksOfCard } from "../../data/copies";
 import type { Library } from "../../data/library";
-import { money } from "../../data/money";
 import { sayDone } from "../../data/undo";
 import { useOwnedLibrary } from "../../data/openLibrary";
 import { Button, ButtonLink, IconButton } from "../../ui/Button";
@@ -35,7 +34,7 @@ import { allTags } from "./deckList";
 import { Kinds } from "./DeckRow";
 import { PullListTab, StatsTab, TestHandTab } from "./DeckTabs";
 import { BanListDialog, CountDialog, SaveListDialog } from "./DeckTools";
-import { limitsOf, NO_LIMITS, problemText, verdict } from "./rules";
+import { limitsOf, missingCost, NO_LIMITS, problemText, verdict, worth } from "./rules";
 import { SuggestionsTab } from "./Suggestions";
 import type { TestHand } from "./testHand";
 import { useDeckCards } from "./useDeckCards";
@@ -365,14 +364,12 @@ function ownedIn(library: Library, storage: CountFrom["storage"]): (id: number) 
   };
 }
 
-const sum = (amount: Summary["value"]) => (amount && amount.amount !== null ? money(Number(amount.amount), amount.currency) : undefined);
-
 function About({ deck, summary, rules, counting, onList, onNote, onCount }: { deck: Deck; summary: Summary | undefined; rules: ReturnType<typeof verdict> | undefined; counting: boolean; onList: () => void; onNote: () => void; onCount: () => void }) {
   const notes = deck.metadata?.notes;
   const [open, setOpen] = useState(false); // on a phone; elsewhere everything is there
   if (!summary || !rules) return <div className="decks-about"><Loading lines={3} label="Counting the deck" /></div>;
   const { archetypes, main_archetype: main, automatic_text: automatic, owned, legality } = summary;
-  const cost = sum(summary.missing_cost);
+  const cost = missingCost(summary);
   const { genesys, problems } = legality;
   return (
     <div className={open ? "decks-about decks-about--open" : "decks-about"}>
@@ -383,7 +380,7 @@ function About({ deck, summary, rules, counting, onList, onNote, onCount }: { de
         </span>
         <span>
           {owned && <><b>{owned.owned}</b> of {owned.needed} yours{owned.missing > 0 && `, ${owned.missing} missing${cost ? `, ${cost}` : ""}`}</>}
-          {!owned && sum(summary.value) && `Worth ${sum(summary.value)}`}
+          {!owned && worth(summary) && `Worth ${worth(summary)}`}
         </span>
         <Icon name={open ? "up" : "down"} />
       </button>
@@ -399,7 +396,7 @@ function About({ deck, summary, rules, counting, onList, onNote, onCount }: { de
         {genesys && <><dt>Points</dt><dd className={genesys.limit !== null && genesys.points > genesys.limit ? "decks-over" : undefined}>{genesys.points}{genesys.limit !== null && ` of ${genesys.limit}`}</dd></>}
         <dt>Yours</dt><dd>{owned ? `${owned.owned} of ${owned.needed}` : counting ? "-" : "not counted"} <button type="button" className="decks-text-button" onClick={onCount}>Change<span className="sr"> where cards are counted</span></button></dd>
         {owned && owned.missing > 0 && <><dt>Missing</dt><dd>{owned.missing} {owned.missing === 1 ? "card" : "cards"}{cost && `, ${cost}`}</dd></>}
-        {sum(summary.value) && <><dt>Worth</dt><dd>{sum(summary.value)}</dd></>}
+        {worth(summary) && <><dt>Worth</dt><dd>{worth(summary)}</dd></>}
         {deck.metadata && <><dt>Changed</dt><dd>{changedDay(deck.metadata.updated_at)}</dd></>}
       </dl>
       {rules.why && <p className="decks-wide">{rules.why}</p>}
