@@ -14,7 +14,8 @@ from src.core import live
 from src.services import auth_middleware
 from src.services.api_key_service import ApiKeyService, FailedAttemptLimiter
 from src.services.ledger import service as ledger_module
-from src.services.sealed import events, openings, products
+from src.services.results_service import ResultsService
+from src.services.sealed import events, openings, prices, products
 from src.web import opening_news
 from tests.ledger_helpers import card, thing, world  # noqa: F401
 
@@ -64,6 +65,7 @@ LEDGER_SCOPE_TABLE = {
     ("GET", "/api/v1/sealed/products/{product_id}/contents-proposal"): "read",
     ("GET", "/api/v1/sealed/old-storages"): "read",
     ("POST", "/api/v1/sealed/old-storages/convert"): "write",
+    ("POST", "/api/v1/sealed/old-storages/keep"): "write",
     ("GET", "/api/v1/openings"): "read",
     ("POST", "/api/v1/openings"): "write",
     ("POST", "/api/v1/openings/suggest"): "write",
@@ -169,7 +171,7 @@ def test_a_box_from_purchase_to_settlement(api):
 
     early = api("POST", f"/openings/{opened['id']}/finish", {})
     assert early.status_code == 409 and early.json()["detail"] == {
-        "code": "not_all_recorded", "message": "not recorded yet: 1 card from recorded packs", "packs": 0, "cards": 1, "undecided": 0}
+        "code": "not_all_recorded", "message": "Not recorded yet: 1 card from recorded packs", "packs": 0, "cards": 1, "undecided": 0}
     done = ok(api("POST", f"/openings/{opened['id']}/finish", {"accept_missing_cards": True}))["opening"]
     assert (done["status"], done["cost"]["recorded_cards"], done["cost"]["not_recorded_cards"]) == ("finished", "6.75", "2.25")
     assert ok(api("GET", "/ledger/balance", scope="read"))["difference"] == "0.00"
@@ -479,6 +481,24 @@ def test_a_product_changed_elsewhere_is_not_overwritten(api):
     assert api("PUT", f"{url}?revision=other", start).json()["current"]["seen"] is None
     # Without a revision as before.
     assert ok(api("PUT", url, {**start, "note": "old client"}))["product"]["product"]["note"] == "old client"
+
+
+def test_closed_packs_that_are_kept_keep_their_value(api, world):  # noqa: F811
+    product = {"name": "Test Box", "type": "booster_box", "set_codes": ["TDE"], "packs_per_box": 4, "cards_per_pack": 1}
+    product_id = ok(api("POST", "/sealed/products", product), 201)["product"]["product"]["id"]
+    prices.price_adapter.cents[product_id] = 9600
+    ok(api("POST", f"/sealed/products/{product_id}/stock", {"quantity": 1, "date": "2026-12-01", "total": "8.00"}), 201)
+    opening = ok(api("POST", "/openings", {"product_id": product_id}), 201)["opening"]
+    assert opening["packs"]["closed_worth"]["amount"] == "96.00" and opening["packs"]["closed_worth"]["by_share"]
+    ok(api("POST", f"/openings/{opening['id']}/finish", {"packs": {"kept": 3, "sold": 1}, "sold_for": "20"}))
+
+    def pack():
+        return next(row for row in ok(api("GET", "/sealed/products", scope="read"))["products"] if row["product"]["type"] == "booster_pack")
+
+    assert (pack()["price"]["amount"], pack()["price"]["confidence"]) == ("24.00", "low"), pack()
+    assert ResultsService(world.ledger, world.store).results().totals.money["held_value"] == 7200
+    prices.price_adapter.cents[pack()["product"]["id"]] = 3000  # a price of its own counts first
+    assert pack()["price"]["amount"] == "30.00"
 
 
 def test_finishing_with_a_number_for_each_reason(api):

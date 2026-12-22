@@ -6,10 +6,11 @@ from src.api import common
 from src.core.models import Collection, StorageDefinition
 from src.services import scanning
 from src.services.scan_filing import OpeningFiler
-from src.services.scan_into_opening import OpeningScanner
+from src.services.scan_into_opening import OpeningScanner, Place
 from src.services.scan_saving import ScanSaver
 from src.services.scan_session import SessionError
-from tests.ledger_helpers import world  # noqa: F401
+from src.services.sealed.products import FixedCard, ProductInput
+from tests.ledger_helpers import card as tde_card, world  # noqa: F401
 from tests.scan_helpers import Scanner, catalog, seen, shows, value
 from tests.web_helpers import WEB, server  # noqa: F401
 
@@ -264,3 +265,44 @@ def test_the_question_which_product_is_answered_over_the_page(web, box):
     assert packs(box, other) == {"a": 1} and packs(box, one) == {} and copies(box) == 1
     web("POST", "/items/product", {"items": [{"id": "a", "revision": box.session.item("a").revision}], "opening_id": None})
     assert packs(box, other) == {} and copies(box) == 1, "it stays in the collection"
+
+
+def test_a_scan_of_a_card_that_is_ticked_off_is_asked_about(box):
+    fixed = [FixedCard(item=tde_card(number).item(), quantity=1) for number in (1, 2)]
+    product = box.products.create(ProductInput(name="Test Deck", type="structure_deck", set_codes=["TDE"], fixed_cards=fixed)).result["id"]
+    box.stock(product, 1, "10.00")
+    opening = box.start(product)
+    box.desk.scan(tde("before", 9))  # not from it
+    box.filer.scanner.tick(opening, None, Place("main.json"), condition="Near Mint", language="EN", first_edition=False)
+    box.desk.scan(tde("again", 1))
+    assert states(box) == {"before": ("ready", None), "again": ("needs_review", "product")} and copies(box) == 2
+    assert "ticked off in Test Deck" in box.session.item("again").product_note
+    box.filer.say({"again": box.session.item("again").revision}, None)  # it is one more copy
+    box.desk.work()
+    assert states(box)["again"] == ("ready", None)
+
+
+def test_a_correction_in_the_list_keeps_the_condition_the_copy_has_now(box):
+    box.running_box()
+    box.desk.scan(tde("a"))
+    collection = box.store.load_collection("main.json")
+    collection.cards[0].variants[0].entries[0].condition = "Played"
+    box.store.save_collection(collection, "main.json")
+    box.filer.correct("a", box.session.item("a").revision, {"first_edition": True})
+    [entry] = [e for c in box.store.load_collection("main.json").cards for v in c.variants for e in v.entries]
+    assert (entry.condition, entry.first_edition) == ("Played", True)
+
+
+def test_a_full_disk_at_the_undo_list_does_not_deny_what_is_saved(box, monkeypatch):
+    opening = box.running_box()
+    box.desk.scan(tde("a"))
+
+    def full(*_):
+        raise OSError(28, "No space left on device")
+
+    monkeypatch.setattr(box.session, "note_operation", full)
+    _, operation = box.filer.correct("a", box.session.item("a").revision, {"first_edition": True})
+    assert operation and box.session.item("a").first_edition
+    assert box.filer.say({"a": box.session.item("a").revision}, None) and packs(box, opening) == {}
+    box.filer.say({"a": box.session.item("a").revision}, opening)
+    assert box.filer.take_out("a", box.session.item("a").revision) and copies(box) == 0

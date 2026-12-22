@@ -75,7 +75,7 @@ def test_every_step_can_be_interrupted(tmp_path):
     assert ran.returncode == 0, ran.stderr[-3000:]
     found = json.loads(ran.stdout)
     assert found["complaints"] == []
-    assert len(found["summary"]) == 30
+    assert len(found["summary"]) == 36
     for one in found["summary"]:
         assert one["steps"] > 40 and one["after"] > 0, "it did interrupt something"
         assert one["before"] > 0 or one["case"] == "recovery", "some of it before the decision"

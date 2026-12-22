@@ -792,8 +792,9 @@ class Operations:
             self._refresh_log()
             scans: Dict[str, List[Record]] = {}
             for record in self._index.values():
-                if record["result"].get("source_ref") and record["state"] == "done" and record["id"] not in self._undone:
-                    scans.setdefault(record["result"]["source_ref"], []).append(record)
+                if record["state"] == "done" and record["id"] not in self._undone:
+                    for scan in record["result"].get("copies") or filter(None, [record["result"].get("source_ref")]):
+                        scans.setdefault(scan, []).append(record)
         out: Dict[str, Tuple[str, str]] = {}
         latest: Dict[Any, Tuple[int, str, str]] = {}  # stack: its last change
         for age, entry in enumerate(reversed(self.changelog.load_history(filename))):

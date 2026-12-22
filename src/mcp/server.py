@@ -893,7 +893,8 @@ def build_server(api: OpenYuGiApi, *, output_dir: Optional[str] = None) -> MCPSe
         changes: Annotated[Dict[str, Any], Field(description="card (the right printing), or value (EUR on opening day), or market_value: true")],
         request_id: REQUEST_ID = None,
     ) -> Dict[str, Any]:
-        """Correct the printing or value of a recorded card. A copy the scan put into the collection is corrected with it."""
+        """Correct the printing or value of a recorded card. A copy the scan put into the collection is corrected with it.
+        In `card`, leave out condition, language and first_edition to keep them as the copy is now."""
         r = await call("PATCH", f"/openings/cards/{seg(pull_id)}", json=changes, request_id=request_id)
         return _saved(r, f"Corrected card {pull_id}")
 

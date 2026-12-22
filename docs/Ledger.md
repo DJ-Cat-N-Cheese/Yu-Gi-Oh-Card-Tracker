@@ -35,7 +35,7 @@ Collection files are locked between OpenYuGi processes too. Whoever finds one bu
 
 ### Old storages of the type "Sealed Product"
 
-`GET /sealed/old-storages` lists them with a product each could become; nothing changes by looking. `POST /sealed/old-storages/convert` takes the owner's answer (product, number of copies, price if known) and makes product, stock and storage change together, with one undo. An empty storage goes away; one with cards in it stays as a box. Its description becomes the note of the entry. Two storages of one name are refused. A missing price means unknown cost, not free.
+`GET /sealed/old-storages` lists them with a product each could become; nothing changes by looking. `POST /sealed/old-storages/convert` takes the owner's answer (product, number of copies, price if known) and makes product, stock and storage change together, with one undo. An empty storage goes away; one with cards in it stays as a box. Its description becomes the note of the entry. Two storages of one name are refused. A missing price means unknown cost, not free. `POST /sealed/old-storages/keep` says that it is no sealed product: it becomes a box and is not listed any more.
 
 ### Transactions
 
@@ -90,6 +90,7 @@ A running opening fits if it contains the card's set (or lists the card), has th
 | One opening fits | `auto`: recorded, and visible with its reasons |
 | Several fit | `choose`: the one used last is suggested |
 | The language is unclear | `choose` |
+| The card fits no open product, but was ticked off in one | asked about on the scan page: discard it, or it is one more copy |
 | The scan was taken out of a product before | `choose`, nothing preselected |
 | None fits | `none`: an ordinary card. Ordered copies and products still marked as sealed that could contain it are named |
 
@@ -102,7 +103,9 @@ Ordered copies count as expected if the purchase line says so (`expected`) until
 - **Once per scan:** the same `source_ref` never records twice, whatever the second request says, after a crash or from another device. After an undo, or after the card was taken out, the scan is asked about.
 - **Not clear, not saved:** only `auto`, a named product or order, or the owner's `ordinary` is saved. Otherwise the answer is `saved: false` with the suggestion. A copy whose language or edition is unknown is refused.
 - **Not identified yet:** `POST /openings/cards/hold` keeps the place in the pack, so that the next cards go to the right one. It is no copy and has no cost, but counts as `undecided`, and the opening cannot be finished unnoticed. Scanning the same `source_ref` again puts the card there; `POST /openings/cards/drop` frees the place.
-- **Corrections:** `PATCH /openings/cards/{pull_id}` changes the printing in collection and product together. `POST /openings/cards/take-out` removes a card that was scanned twice from both, in any order. Only the scanned copy is touched: at the place where it was saved, or where the history shows it was moved. If it was sold or is not there any more, only the product changes and `warnings` says so. Moving and releasing change only the product; the card stays in the collection.
+- **Corrections:** `PATCH /openings/cards/{pull_id}` changes the printing in collection and product together. `POST /openings/cards/take-out` removes a card that was scanned twice from both, in any order. Only the scanned copy is touched: at the place where it was saved, or where the history shows it was moved. What a correction does not name (condition, language, edition) stays as the copy is now, also if it was changed on its card page since. If it was sold or is not there any more, only the product changes and `warnings` says so. Moving and releasing change only the product; the card stays in the collection.
+
+- **Cards nobody has to scan:** `POST /openings/{id}/contents` ticks cards off the list of fixed contents. With `into` (`collection`, and once for all: `storage`, `condition`, `language`, `first_edition`) the copies also go into that collection, as one operation with one undo; without it they are only recorded in the opening. Cards that were scanned or ticked off before are not added again: 409 `state_changed` if none is left. A ticked copy is corrected and taken out like a scanned one. A later scan of the same printing is asked about, because it is most likely that copy.
 
 Only the opened products a change touches are calculated again, so scanning a display does not get slower with a long history.
 
@@ -115,7 +118,7 @@ Cards already in a collection are never claimed: only a scan that is handed in w
 - **Unknown is never 0.** An amount of which nothing is known is `null`. If a part is unknown, the amount holds the known part and `unknown` counts the copies that are missing in it; show both together.
 - Shipping and fees (`of_which_shipping_fees`, `sale_fees`) and discounts (`purchase_discounts`, `sale_discounts`) are separate figures, also while they wait for a price. `money_out` and `money_in` are after both.
 - `result` = `realized` + `lost_result` + `unrealized` - `expenses` - `not_recorded_cost`. It is given without a period only: with `from` and `to` there is no value of that day.
-- Opening moves cost, it is no profit or loss. Closed packs are valued by the price of a loose pack, otherwise by their share of the box price (`estimated`).
+- Opening moves cost, it is no profit or loss. Closed packs are valued by the price of a loose pack, otherwise by their share of the box price (`estimated`). That also goes for packs that were taken out or kept when finishing.
 - Copies in a collection that the ledger does not know count as held with unknown cost. All collection files count, so the same cards in two files count twice.
 - `POST /ledger/opening-amount` spreads one amount ("about 800 for everything I had") over those copies by today's value; `preview` shows the rows, `token` saves exactly them. The amount is in EUR: an entry without any price that named another currency becomes one in EUR. An entry with other prices in a foreign currency is left out, with the reason.
 - `collection` (repeatable; in `POST /ledger/opening-amount`: `collections`) chooses whose cards count as held; default: all. With a choice, cards that lie only in other files, or in none, are neither held nor "not in collection", and are left out of the opening amount with the reason. The figures of all files add up to the whole if no file repeats another. Which file holds the copy with which cost is taken from the scan, the import or the order that put it there. Where that is not recorded, or where copies of the same printing were taken out of that file by hand since, the purchases are shared out in the order of their dates and of the file names; if another split would give other costs, `notes` says for how many cards. Money and sealed products belong to no file and are always counted. If two of the files hold the same stacks, `overlaps` and `notes` say so, because their cards may be counted twice.
@@ -123,7 +126,7 @@ Cards already in a collection are never claimed: only a scan that is handed in w
 
 ## API
 
-Request and response types are in `/api/docs`. Amounts are strings such as `"12.34"`, `null` is unknown. Errors carry `detail.code` and `detail.message`. Send an `Idempotency-Key` header with writes: repeating the same request returns the first answer with `"replayed": true`; the same key for something else gives `409`.
+Request and response types are in `/api/docs`. Amounts are strings such as `"12.34"`, `null` is unknown. Errors carry `detail.code` and `detail.message`, a sentence for people. `409` `state_changed`: something was changed meanwhile, for example the opening is already finished, so the same request cannot succeed any more; look again instead of repeating it. Send an `Idempotency-Key` header with writes: repeating the same request returns the first answer with `"replayed": true`; the same key for something else gives `409`.
 
 What happens to opened products arrives on the live channel (`docs/API.md`), topic `openings`, as an `OpeningEventOut`: `opening.changed`, `cards.unassigned` (scans that need a decision) and `scan_target.changed`. `GET /openings/events/latest` shows the last saved one.
 

@@ -33,6 +33,7 @@ from src.services.ledger.model import Hold, OpenInfo, Pull, Transaction
 from src.services.sealed.yugioh import CardInput, code_language, same_language, same_printing, set_prefix
 
 Decision = Literal["auto", "choose", "none", "assigned", "from_order"]
+TICKED = "tick:"  # start of the ``source_ref`` of a card that was ticked off instead of scanned
 LEARN_LANGUAGE_AFTER = 3  # recorded cards that agree before they speak for the box
 
 
@@ -110,6 +111,8 @@ class Suggestion:
     preselected: Optional[Literal["opening", "order"]] = None  # for "choose"
     closed: List["ClosedProduct"] = field(default_factory=list)
     twin_id: Optional[str] = None  # the same printing is already recorded in this very pack
+    note: str = ""  # for "choose": what speaks against the first candidate, for people
+    ticked: Optional[str] = None  # this opened product has the card ticked off, and its copy is in a collection already
 
 
 @dataclass
@@ -141,6 +144,15 @@ def twin(state: OpeningState, card: CardInput, unit: Optional[int]) -> Optional[
     wanted = card.item()
     return next((p for p in state.pulls if unit and p.unit == unit and not p.whole_unit and (
         p.item.key == wanted.key or same_printing(p.item.info, wanted.info))), None)
+
+
+def ticked_off(state: OpeningState, card: CardInput) -> bool:
+    """Every copy of this card is on record, and one was ticked off with its copy put into a collection: a scan of it
+    is most likely that copy."""
+    listed, slot = state.free_slot(card)
+    wanted = card.item()
+    return listed and slot is None and any(p.source_ref and p.source_ref.startswith(TICKED) and (
+        p.item.key == wanted.key or same_printing(p.item.info, wanted.info)) for p in state.pulls)
 
 
 def place(state: OpeningState, card: CardInput) -> Tuple[Optional[int], Optional[str], str]:
@@ -251,12 +263,16 @@ def suggest(card: CardInput, states: Iterable[OpeningState], orders: Iterable[Or
             "The product you are scanning into is not open (any more)."
     if not fits:
         reasons = [refused] if refused else []
+        ticked = next((s.name for s in running if ticked_off(s, card)), None)
+        if ticked:
+            reasons.append(f"It is ticked off in {ticked}, so your collection has it already.")
         reasons.append("No opened product with cards left fits this card.")
         if expected:
             reasons.append(_order_note(expected))
         reasons += [f"{c.name} is still marked as sealed and could contain it." for c in sealed]
         _share(expected, 1.0)
         return Suggestion("choose" if refused else "none", rejected=rejected, reasons=reasons, orders=expected, closed=sealed,
+                          note=refused or "", ticked=ticked,
                           preselected="order" if refused and expected else None)
 
     fits.sort(key=lambda f: (f[1].opening_id == preferred_id, f[2], f[0].last_used), reverse=True)
@@ -288,7 +304,8 @@ def suggest(card: CardInput, states: Iterable[OpeningState], orders: Iterable[Or
     first = "order" if order_first else None if released else "opening"
     return Suggestion(decision, best.opening_id, best.unit, best.slot, candidates, rejected, reasons, orders=expected,
                       preselected=None if decision == "auto" else first, closed=sealed,
-                      twin_id=double.id if double else None)
+                      twin_id=double.id if double else None,
+                      note=refused or ("You took this card out before." if released else " ".join(best.cautions)))
 
 
 def _order_note(orders: List[OrderedCopy]) -> str:

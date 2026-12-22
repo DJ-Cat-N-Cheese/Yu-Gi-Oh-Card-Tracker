@@ -154,9 +154,9 @@ def as_named_now(changes: List[Change], renamed: Renames) -> List[Change]:
 
 
 def own_copies_only(operations: Iterable[Dict[str, Any]]) -> Set[Any]:
-    """Changes by which one scanned card was saved, corrected or taken out, or an order left with its cards. Each
+    """Changes by which one scanned card was saved, corrected or taken out, cards were ticked off, or an order left with its cards. Each
     names its own copies, so they are no others."""
-    return {row["group"] for row in operations if row["result"].get("source_ref") or row["result"].get("cards_removed")}
+    return {row["group"] for row in operations if row["result"].get("source_ref") or row["result"].get("copies") or row["result"].get("cards_removed")}
 
 
 def refilled(printing: Printing, changes: List[Change], others: Set[Any]) -> Set[Stack]:

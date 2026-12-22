@@ -110,6 +110,12 @@ async def convert_old_storage(data: old_storages.Conversion, key: Optional[str] 
                        product=await _answer(outcome, outcome.result["product_id"]))
 
 
+@router.post("/sealed/old-storages/keep", response_model=ChangeOut)
+async def keep_old_storage(data: old_storages.Kept, key: Optional[str] = IdempotencyKey) -> ChangeOut:
+    """It is no sealed product: the storage becomes a box and is not listed any more. One undo."""
+    return ChangeOut(**change_fields(await guarded(old_storages.keep, data, request_id=key)))
+
+
 @router.post("/sealed/products/{product_id}/stock", response_model=StockChange, status_code=201)
 async def add_stock(product_id: str, data: StockInput, key: Optional[str] = IdempotencyKey) -> StockChange:
     """Add copies. Purchases with shipping or several items go to ``POST /ledger/transactions``."""
