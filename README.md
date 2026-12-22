@@ -164,7 +164,7 @@ npm ci --ignore-scripts
 npm run build
 ```
 
-`--host`, `--port` (or `OPENYUGI_HOST`, `OPENYUGI_PORT`) change the address; the default is `0.0.0.0:8080`, reachable from your home network. `--no-browser` keeps the browser closed. OpenYuGi normally opens it by itself. Otherwise, visit <http://localhost:8080>, sign in with `admin` / `admin`, and change the credentials in Settings. Stop the server with `Ctrl+C` in the terminal. It first finishes changes that are still being saved and says so in the log; a service manager should give it time for that (for systemd `TimeoutStopSec=300`). A second `Ctrl+C` stops it at once.
+`--host`, `--port` (or `OPENYUGI_HOST`, `OPENYUGI_PORT`) change the address; the default is `0.0.0.0:8080`, reachable from your home network. `--no-browser` keeps the browser closed. OpenYuGi normally opens it by itself. Otherwise, visit <http://localhost:8080>, sign in with `admin` / `admin`, and change the credentials in Settings. Stop the server with `Ctrl+C` in the terminal. It first finishes changes that are still being saved, and says so in the log; a second `Ctrl+C` stops it at once and names what is lost. Services and containers end it by force after a time of their own (systemd 90 seconds, Docker 10 seconds); allow it more, with `TimeoutStopSec=300` or `docker run --stop-timeout 300`.
 
 ## 🧭 First-run setup
 
