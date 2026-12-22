@@ -10,6 +10,7 @@ from pydantic import BaseModel, Field
 from src.api.common import ADMIN, bad_request, conflict, make_router, not_found
 from src.services import updates
 from src.services.offload import io_bound
+from src.services.update_scheduler import UpdatesOff
 
 router = make_router("updates")
 
@@ -28,6 +29,15 @@ class UpdateJob(BaseModel):
     result: Optional[Dict[str, Any]] = Field(None, description="Numbers of the last good run; keys depend on the job")
 
 
+class SmallerDownload(BaseModel):
+    """A file with clearly fewer entries than the last good one. It is believed on the third day with this size."""
+
+    name: str
+    count: int
+    before: int
+    days: List[str]
+
+
 class UpdateSource(BaseModel):
     key: str
     title: str
@@ -37,6 +47,7 @@ class UpdateSource(BaseModel):
     last_error: Optional[str] = None
     last_error_at: Optional[str] = None
     not_before: Optional[str] = Field(None, description="The source is not asked before this time")
+    smaller: List[SmallerDownload] = Field([], description="Held back for now; the days are recorded once believed")
 
 
 class UpdateStatus(BaseModel):
@@ -103,7 +114,7 @@ async def run_updates(body: RunUpdatesIn) -> Any:
         return {"queued": updates.update_scheduler.run_now(body.jobs)}
     except LookupError as exc:
         raise not_found(str(exc)) from exc
-    except ValueError as exc:
+    except (ValueError, UpdatesOff) as exc:
         raise conflict(str(exc)) from exc
 
 

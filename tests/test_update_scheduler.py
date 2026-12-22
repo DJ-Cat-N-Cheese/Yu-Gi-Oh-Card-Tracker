@@ -1,8 +1,12 @@
 """The scheduler: catches up, runs one job at a time, survives failures, can be switched off."""
 
+import ast
 import asyncio
+import inspect
+import os
 import subprocess
 import sys
+import textwrap
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from types import SimpleNamespace
@@ -10,8 +14,9 @@ from types import SimpleNamespace
 import pytest
 
 from src.core.actor_context import get_current_actor
+from src.core.audit import audit
 from src.services.sources import SourceError, SourceStore
-from src.services.update_scheduler import SCHEDULER_OFF_ENV, Job, UpdateScheduler
+from src.services.update_scheduler import SCHEDULER_OFF_ENV, Job, UpdateScheduler, UpdatesOff
 from tests.test_sources import settings
 
 START = datetime(2026, 12, 22, 8, tzinfo=timezone.utc)
@@ -100,6 +105,85 @@ def test_switched_off_updates_and_sources_do_nothing_but_run_now_works(make):
         s.run_now(["a"])
     with pytest.raises(LookupError):
         s.run_now(["x"])
+
+
+def test_the_environment_switch_also_stops_run_now(make, monkeypatch):
+    a = counting()
+    s = make([job("a", a)])
+    monkeypatch.setenv(SCHEDULER_OFF_ENV, "off")
+    with pytest.raises(UpdatesOff, match=SCHEDULER_OFF_ENV):
+        s.run_now(["a"])
+    assert not s.queue and not a.calls
+
+
+def test_the_same_job_named_twice_runs_once(make):
+    a = counting()
+
+    async def ask():
+        s = make([job("a", a)], {"updates": {"enabled": False}})
+        assert s.run_now(["a", "a"]) == ["a"]
+        await asyncio.sleep(0.2)
+        await s.stop()
+
+    asyncio.run(ask())
+    assert len(a.calls) == 1
+
+
+def test_a_job_that_kills_the_app_waits_longer_every_time(tmp_path):
+    """Real processes, each killed in the middle of the job."""
+    code = textwrap.dedent("""
+        import asyncio, os, signal, sys
+        from datetime import datetime, timedelta, timezone
+        from src.services import update_lock
+        from src.services.sources import SourceStore
+        from src.services.update_scheduler import Job, UpdateScheduler
+        update_lock.STALE = 0
+        async def fetch(_):
+            print("fetch", flush=True)
+            os.kill(os.getpid(), signal.SIGKILL)
+        moment = datetime(2026, 12, 22, 8, tzinfo=timezone.utc) + timedelta(minutes=int(sys.argv[2]))
+        s = UpdateScheduler([Job("a", "A", "ygoprodeck", timedelta(days=1), fetch)], SourceStore(sys.argv[1]), clock=lambda: moment)
+        asyncio.run(s.step())
+    """)
+    env = {k: v for k, v in os.environ.items() if k != SCHEDULER_OFF_ENV} | {"PYTHONPATH": str(Path(__file__).parents[1])}
+    fetched = []
+    for minute in range(0, 60, 5):  # a supervisor restarts the app every five minutes
+        done = subprocess.run([sys.executable, "-c", code, str(tmp_path), str(minute)], cwd=tmp_path, env=env, check=False,
+                              capture_output=True, text=True)
+        if done.stdout:
+            fetched.append(minute)
+        else:
+            assert done.returncode == 0, done.stderr
+    assert fetched == [0, 20, 55]  # counted at the next start (5, 25, 60): 15 minutes, 30 minutes, 60 minutes
+
+
+def test_an_orderly_stop_is_not_a_failure(make):
+    async def slow(_):
+        await asyncio.sleep(5)
+
+    s = make([job("a", slow)], start_delay=(0, 0), tick=0.01)
+
+    async def life():
+        await s.start()
+        while s.running is None:
+            await asyncio.sleep(0.01)
+        await asyncio.sleep(0.05)
+        await s.stop()
+
+    asyncio.run(life())
+    assert state(s, "a")["last_started"] and state(s, "a")["state"] == "due" and state(s, "a")["last_error"] is None
+    assert not (Path(s.store.directory) / "updates.lock").exists()
+
+
+def test_every_shutdown_handler_of_the_app_runs():
+    """NiceGUI passes the app to a handler with one parameter; one that cannot take it stops all that follow."""
+    tree = ast.parse((Path(__file__).parents[1] / "main.py").read_text(encoding="utf-8"))
+    found = [ast.unparse(call.args[0]) for call in ast.walk(tree)
+             if isinstance(call, ast.Call) and ast.unparse(call.func) == "app.on_shutdown"]
+    assert any("update_scheduler.stop" in f for f in found) and any("stop_retry_worker" in f for f in found)
+    for source in found:
+        handler = eval(source, {"audit": audit, "update_scheduler": UpdateScheduler([])})  # noqa: S307 (our own main.py)
+        assert not inspect.signature(handler).parameters, source
 
 
 def test_only_one_job_runs_at_a_time(make):

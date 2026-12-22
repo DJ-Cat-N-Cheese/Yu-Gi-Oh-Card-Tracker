@@ -43,6 +43,18 @@ def test_status_and_switches(api):
     assert api.post("/api/v1/updates/run", json={"jobs": ["nothing"]}).status_code == 404
 
 
+def test_run_now_says_why_it_does_nothing(api, monkeypatch):
+    monkeypatch.setenv(SCHEDULER_OFF_ENV, "off")
+    answer = api.post("/api/v1/updates/run", json={})
+    assert answer.status_code == 409 and "OPENYUGI_AUTO_UPDATES" in answer.json()["detail"]
+
+
+def test_a_smaller_file_is_shown(api):
+    api.scheduler.store.smaller("cardmarket", "cardmarket_guide", 30, 40, "2026-12-22")
+    source = api.get("/api/v1/updates").json()["sources"][0]
+    assert source["smaller"] == [{"name": "cardmarket_guide", "count": 30, "before": 40, "days": ["2026-12-22"]}]
+
+
 def test_collected_days_and_rate(api):
     empty = api.get("/api/v1/updates/prices").json()
     assert empty["rate"] is None and empty["collected"][0]["days"] == 0

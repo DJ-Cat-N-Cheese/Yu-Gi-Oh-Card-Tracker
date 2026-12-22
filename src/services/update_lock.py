@@ -120,11 +120,17 @@ class UpdateLock:
 
         async def beat() -> None:
             nonlocal lost
-            count = 0
+            count, last = 0, self._clock()
             while True:
                 await asyncio.sleep(self._beat)
                 count += 1
-                if not await io_bound(self._count, count):
+                try:
+                    alive = await io_bound(self._count, count)
+                    last = self._clock() if alive else last
+                except OSError as exc:  # a full disk or a network folder that is away for a moment
+                    logger.warning("Could not show that this app is updating: %s", exc)
+                    alive = self._clock() - last < STALE / 2  # stop well before somebody else takes over
+                if not alive:
                     lost = True
                     holder.cancel()
                     return
@@ -134,9 +140,12 @@ class UpdateLock:
             yield True
         except asyncio.CancelledError:
             if lost:
-                raise RuntimeError("Another process has taken over the automatic updates") from None
+                raise RuntimeError("Another process may have taken over the automatic updates") from None
             raise
         finally:
             beating.cancel()
             await asyncio.gather(beating, return_exceptions=True)
-            await io_bound(self.release)
+            try:
+                await io_bound(self.release)
+            except OSError as exc:
+                logger.warning("Could not remove %s: %s", self.path, exc)

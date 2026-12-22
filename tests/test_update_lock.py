@@ -11,6 +11,7 @@ from pathlib import Path
 
 import pytest
 
+from src.services import update_lock
 from src.services.sources import SourceStore
 from src.services.update_lock import STALE, UpdateLock
 from src.services.update_scheduler import SCHEDULER_OFF_ENV, Job, UpdateScheduler
@@ -82,6 +83,52 @@ def test_work_stops_when_the_lock_is_lost(lock):
     with pytest.raises(RuntimeError, match="taken over"):
         asyncio.run(work())
     assert Path(a.path).exists()
+
+
+def broken_writes(monkeypatch, fails):
+    real = update_lock.write_atomic
+    tries = []
+
+    def write(path, data):
+        tries.append(1)
+        if fails(len(tries)):
+            raise PermissionError("in use")
+        real(path, data)
+
+    monkeypatch.setattr(update_lock, "write_atomic", write)
+
+
+def test_one_failed_heartbeat_does_not_end_the_heartbeat(lock, monkeypatch):
+    broken_writes(monkeypatch, lambda n: n == 1)
+    a = lock(beat=0.01)
+
+    async def work():
+        async with a.hold():
+            await asyncio.sleep(0.3)
+            return json.loads(Path(a.path).read_text())["count"]
+
+    assert asyncio.run(work()) > 2
+
+
+def test_work_stops_before_somebody_else_may_take_over(lock, monkeypatch):
+    broken_writes(monkeypatch, lambda n: True)
+    a, b = lock(beat=0.01), lock()
+    reached = []
+
+    async def work():
+        async with a.hold():
+            assert not b.acquire()
+            await asyncio.sleep(0.03)
+            a.time[0] = STALE / 2 - 1
+            await asyncio.sleep(0.1)
+            reached.append("still working")
+            a.time[0] = STALE / 2 + 1
+            await asyncio.sleep(5)
+            reached.append("too long")
+
+    with pytest.raises(RuntimeError, match="taken over"):
+        asyncio.run(work())
+    assert reached == ["still working"]
 
 
 def test_a_waiting_process_finds_the_work_done(tmp_path, monkeypatch):
