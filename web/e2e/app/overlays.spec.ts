@@ -1,5 +1,6 @@
-import { expect, type Page, test } from "@playwright/test";
+import { expect, type Page } from "@playwright/test";
 
+import { test } from "../quiet";
 import { expectAccessible, isPhone, openSignedIn } from "./helpers";
 
 const OVERLAYS = /\/assets\/overlays-.*\.js/;

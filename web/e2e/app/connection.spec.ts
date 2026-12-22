@@ -1,5 +1,6 @@
-import { expect, test } from "@playwright/test";
+import { expect } from "@playwright/test";
 
+import { test } from "../quiet";
 import { openSignedIn, ownCollection } from "./helpers";
 
 const LINE = "Connection lost, trying again";
