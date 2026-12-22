@@ -33,7 +33,8 @@ class ScanCounts(BaseModel):
     waiting_pictures: int = Field(..., description="Taken in, still to be read")
     unread_pictures: int = Field(..., description="Could not be read; a person decides")
     pictures_due: int = Field(..., description="Saved cards whose picture is still to be stored; happens by itself")
-    pictures_missing: int = Field(..., description="Saved cards whose picture could not be stored")
+    pictures_missing: int = Field(..., description="Saved cards whose picture is lost or not stored yet; those still in pictures_due are tried again")
+    pictures_unlinked: int = Field(..., description="Saved cards whose picture is kept, but not linked to a copy: moved or sold before it was stored")
 
 
 class ScanEngineState(BaseModel):
@@ -244,6 +245,7 @@ class ScanItemOut(BaseModel):
     collection: Optional[str] = Field(..., description="Where it was saved")
     operation_id: Optional[str] = Field(..., description="With which operation it was saved")
     picture_problem: Optional[str] = Field(..., description="The card is saved, but its picture could not be stored")
+    picture_note: Optional[str] = Field(..., description="Its picture is kept, but without a link to the copy")
     undo_id: Optional[str] = Field(..., description="Step that takes back the latest change of this card. In the answer to a change: this change; null if nothing changed")
 
 
@@ -322,7 +324,7 @@ class ScanCleared(BaseModel):
     undo_id: Optional[str] = Field(..., description="For the undo; null if the list was empty")
 
 
-class ScanPrinting(BaseModel):
+class PossiblePrinting(BaseModel):
     id: str = Field(..., description="Made from the content: means the same printing for ever")
     card_id: int
     name: str
@@ -335,7 +337,7 @@ class ScanPrinting(BaseModel):
 
 
 class ScanPrintings(BaseModel):
-    printings: List[ScanPrinting]
+    printings: List[PossiblePrinting]
 
 
 class ScanSaveRequest(Strict):

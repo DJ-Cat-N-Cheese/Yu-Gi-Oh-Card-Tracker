@@ -12,7 +12,7 @@ from typing import Any, Dict, List, Optional, Tuple
 import pytest
 
 from src.services.review_desk import Answer
-from src.services.scan_session import SessionError
+from src.services.scan_session import PictureKept, SessionError
 from tests.scan_helpers import Scanner, seen, shows, value
 
 SHOWN = ("state", "set_code", "rarity", "language", "first_edition", "condition", "storage", "position", "skipped", "quantity")
@@ -88,7 +88,7 @@ class Checked:
             self.count += 1
             operation, before = f"op{self.count}", self.cards()
             for card in self.session.mark_saved([c.id for c in ready], operation, "main.json"):
-                self.session.pictures_stored({card.id: None}, [card])
+                self.session.pictures_stored({card.id: PictureKept()}, [card])
             self.saves.append((operation, [ready, {c.id: before[c.id] for c in ready}]))
 
     def unsave(self) -> None:

@@ -20,7 +20,8 @@ Server side of the new scan and review pages. The older pages are described in `
 - The owner can say `same_for_all`: "1st Edition" or a language for all cards of this list. It is off at the start, a chip on the page, and off again when the list is saved or cleared. It fills only what the scanner could not read. If the picture shows something else, the card becomes a question.
 - Its `id` stays the same all the way and is the `source_ref` for the ledger. Each physical card has its own.
 - What a person changed, answered or removed is not changed by later pictures.
-- An answer has to say every part in `open`; otherwise `422 <part>_needed`. If it names another set code, the language is taken from the region of the new code and stands in `derived`. `422 language_needed` if the code has no region or the picture showed another language.
+- An answer has to say every part in `open`; otherwise `422 <part>_needed`. If the language is open or the answer names another set code, the region in the code says the language, which then stands in `derived`. `422 language_needed` only if the code has no region or the text was read in another language; `current.code_language` is the one to offer first.
+- A set code and a language that exclude each other are never taken: `422 contradiction` for an answer or a correction, a question about the language if the scanner, "the same for all" or the older page says so. The rule is `contradiction()` of `card_scans`.
 - Every change names the `revision` of each card as it was shown. If a picture changed one meanwhile, nothing is done: `409 item_changed`.
 - A printing that a person chose and the catalog lacks (`new_printing`) is added to the catalog after saving, with `origin: scan, confirmed: false` in the overlay.
 
@@ -33,12 +34,18 @@ It is put aside as `session.json.damaged-*`. No picture is deleted: those not re
 ## Life of a picture
 Accepted = written to disk. It is deleted only after its result is stored, and once it was discarded and the undo step is gone. If reading fails it is tried again after newer pictures, at most three times, then it is `unread`: try again, ask in Review, or discard. A waiting picture can be discarded too, except the one being read (`409 being_read`). While the scanner does not work, pictures wait. After a restart they are read, and the scanner core is told which cards it had seen and which one lay there last (`remember`), so that it is not counted again. A card is read until another one is named, nothing lies there or five seconds passed without a useful picture; a blurry one ends nothing.
 
+A picture shows one physical card. If an answer says "3 copies", one of the three has it, and "one more copy" has none.
+
 The pictures of a card are deleted when it has left the session and no undo step needs it. Of saved cards taken off the list, the last 300 straightened pictures stay, for an undone save.
 
 ## Saving
 `POST /scan/session/commit` needs `src/services/operations.py`; without it the answer is `503 saving_not_ready` and the cards stay. `503 operation_pending`: the save finishes by itself, its cards are locked (`being_saved`) until then. The request names the cards that were shown, each with its `revision`; exactly these are saved, or none (`409 session_changed`).
 
-The scans follow afterwards, stored by the worker: `pictures_due` and `pictures_missing` in the counts. No card leaves the session before its picture is stored, also after a crash. If the save is undone, its scans are hidden (`card_scans.hide`), not put into the bin.
+The scans follow afterwards, stored by the worker: `pictures_due` and `pictures_missing` in the counts. No card leaves the session before its picture is stored, also after a crash. A picture that could not be stored stays due and is tried again after 5 seconds, then after twice as long each time, at most 15 minutes, and at once after a restart. Only one that is gone or is no picture is given up; `picture_problem` says so.
+
+If the save is undone, its scans are hidden (`card_scans.hide`), not put into the bin. If the card is saved again, the same scan is shown again, with the printing and the copy it has now (`scan_of`). It needs no file for that.
+
+A card that was moved before its picture was stored is followed if only one stack can be it. Otherwise the scan stays with the printing without a link, and `picture_note` and `pictures_unlinked` say so.
 
 With `keep_camera_pictures` whole camera pictures go to `data/scans/raw_images`, which is part of the backup.
 

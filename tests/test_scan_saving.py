@@ -1,30 +1,47 @@
 """Saving scanned cards: into the collection and off the list as one step, whatever fails in between."""
 
 import asyncio
+import os
+import time
 
 import pytest
 
 from src.core.audit_snapshots import collection_snapshot
-from src.core.models import Collection, StorageDefinition
+from src.core.models import ApiCard, Collection, StorageDefinition
 from src.core.persistence import PersistenceManager
 from src.services import scanning
+from src.services.card_scans import CardScans
+from src.services.collection_editor import CollectionEditor
 from src.services.review_desk import Answer
 from src.services.scan_saving import ScanSaver, saving_error, stack_key
-from src.services.scan_session import PARTS, SessionError, write_private
-from tests.scan_helpers import Scanner, in_threads, seen, shows, value
+from src.services.scan_session import OF_ONE_SAVE, PARTS, SessionError, write_private
+from tests.scan_helpers import Scanner, in_threads, jpeg, seen, shows, value
 from tests.scan_saving_helpers import operations_for
 
 
 class Scans:
-    """The service that keeps card scans."""
+    """The little of ``card_scans`` that saving uses. The tests at the end run with the real one."""
 
     def __init__(self):
-        self.kept, self.hidden, self.broken = {}, {}, False
+        self.kept, self.hidden, self.broken, self.tries = {}, {}, False, 0
+
+    def get(self, scan_id):
+        hidden = scan_id in self.hidden
+        return {"hidden": hidden, "deleted_at": None, "link": (self.hidden if hidden else self.kept)[scan_id][2]}
 
     def add(self, picture, card_id, printing, link, captured_at, scan_id):
+        self.tries += 1
         if self.broken:
             raise OSError("disk")
         self.kept.setdefault(scan_id, (card_id, printing, link))
+        return self.get(scan_id)
+
+    def link(self, scan_id, file, key=None, other_printing=False):
+        place = self.hidden if scan_id in self.hidden else self.kept
+        place[scan_id] = (*place[scan_id][:2], {"file": file, "key": key} if file else None)
+
+    def bring_back(self, scan_id):
+        self.kept[scan_id] = self.hidden.pop(scan_id)
 
     def hide(self, scan_ids):
         for scan_id in scan_ids:
@@ -206,14 +223,76 @@ def test_scans_that_could_not_be_hidden_are_hidden_later(desk, monkeypatch):
     assert not desk.scans.kept and not desk.session.state.hide_scans
 
 
-def test_a_picture_that_cannot_be_kept_does_not_undo_the_save(desk):
-    desk.scan(shows(seen("a")))
+def pictured(desk, *names):
+    for name in names:
+        desk.scan(shows(seen(name)))
+        write_private(desk.session.picture_path(name, card=True), jpeg(len(name)))
+
+
+def later(desk):
+    """The pause before the next try is over."""
+    desk.saver._again = {name: (tries, 0.0) for name, (tries, _) in desk.saver._again.items()}
+    desk.work()
+
+
+@pytest.mark.parametrize("restart", [False, True])
+def test_a_picture_that_could_not_be_stored_is_tried_again(desk, restart):
+    pictured(desk, "a")
     desk.scans.broken = True
     desk.saver.save("main.json")
     desk.work()
+    desk.work()
     (item,) = desk.items("saved")
-    assert desk.session.counts()["pictures_missing"] == 1
+    assert desk.scans.tries == 1  # not again before the pause is over
     assert item.picture_problem and sum(stacks(desk).values()) == 1
+    assert (desk.session.counts()["pictures_missing"], desk.session.counts()["pictures_due"]) == (1, 1)
+    pauses = []
+    for _ in range(3):
+        before = time.monotonic()
+        later(desk)
+        pauses.append(round(desk.saver._again["a"][1] - before))
+    assert pauses == [10, 20, 40]
+    desk.scans.broken = False
+    if restart:
+        desk.start()
+        desk.saver = ScanSaver(desk.session, desk.operations, desk.scans)
+        desk.work()
+    else:
+        later(desk)
+    counts = desk.session.counts()
+    assert len(desk.scans.kept) == 1 and (counts["pictures_missing"], counts["pictures_due"]) == (0, 0)
+    assert not desk.items("saved")[0].picture_problem and not desk.saver._again
+
+
+def test_a_picture_that_is_no_picture_or_gone_is_reported_and_not_tried_again(desk):
+    pictured(desk, "a", "b")
+    write_private(desk.session.picture_path("a", card=True), b"no picture")
+    os.remove(desk.session.picture_path("b", card=True))
+    desk.scans.broken = True
+    desk.saver.save("main.json")
+    desk.work()
+    assert [item.picture_problem for item in desk.items()] == ["The picture of this card cannot be read.", "The picture of this card is not there any more."]
+    counts = desk.session.counts()
+    assert (counts["pictures_missing"], counts["pictures_due"]) == (2, 0) and not desk.saver._again
+
+
+def test_a_copy_of_a_card_saved_a_moment_ago_has_no_picture_due(desk):
+    pictured(desk, "a")
+    desk.saver.save("main.json")
+    desk.session.clear()  # its picture is not stored yet
+    copy = desk.session.add_copy("a")
+    assert not [name for name in OF_ONE_SAVE if getattr(copy, name)]
+    assert (desk.session.counts()["ready"], desk.session.counts()["pictures_due"]) == (1, 1)
+    assert not [desk.session.step() for _ in range(5)][-1]  # the worker comes to rest
+    assert len(desk.scans.kept) == 1 and [item.id for item in desk.items()] == [copy.id]
+
+
+def test_a_scan_shows_one_card_and_a_copy_has_none(desk):
+    pictured(desk, "a")
+    desk.session.add_copy("a")
+    desk.saver.save("main.json")
+    desk.work()
+    assert len(desk.scans.kept) == 1 and sum(stacks(desk).values()) == 2 and desk.session.counts()["pictures_missing"] == 0
 
 
 @pytest.mark.parametrize("saved_in_between", [False, True])
@@ -288,3 +367,98 @@ def test_errors_of_the_service_keep_their_meaning():
     pending = type("OperationPending", (RuntimeError,), {})("wait")
     assert saving_error(pending).code == "operation_pending"
     assert saving_error(type("ConflictError", (RuntimeError,), {})("no")).status == 409
+
+
+# --------------------------------------------------------------------------- with the real store of the scans
+
+
+@pytest.fixture
+def real(desk):
+    desk.scans = CardScans(desk.store)
+    desk.saver = ScanSaver(desk.session, desk.operations, desk.scans)
+    return desk
+
+
+def visible(desk):
+    return [scan for scan in desk.scans.all() if not scan["hidden"]]
+
+
+def test_saving_again_after_an_undo_shows_the_same_scan_also_without_its_file(real):
+    pictured(real, "a", "b")
+    first = real.saver.save("main.json")
+    real.work()
+    ids = {scan["scan_id"] for scan in visible(real)}
+    real.operations.undo(first.operation_id)
+    real.work()
+    assert len(ids) == 2 and not visible(real)
+    os.remove(real.session.picture_path("a", card=True))
+    real.session.edit(["a"], {"rarity": "Common", "variant_id": None, "storage": "Box"})
+    second = real.saver.save("main.json")
+    real.work()
+    assert {scan["scan_id"] for scan in visible(real)} == ids and real.session.counts()["pictures_missing"] == 0
+    scan = next(scan for scan in visible(real) if scan["printing"]["rarity"] == "Common")
+    assert scan["link"]["key"] == stack_key(real.session.item("a"))
+    real.operations.undo(second.operation_id)
+    real.work()
+    assert not visible(real)
+    real.saver.save("main.json")
+    real.work()
+    assert {scan["scan_id"] for scan in visible(real)} == ids
+
+
+def test_a_scan_that_still_has_to_be_hidden_is_not_shown_and_then_hidden(real, monkeypatch):
+    pictured(real, "a")
+    first = real.saver.save("main.json")
+    real.work()
+    monkeypatch.setattr(real.scans, "hide", lambda _ids: (_ for _ in ()).throw(OSError("disk")))
+    real.operations.undo(first.operation_id)
+    real.work()
+    real.saver.save("main.json")
+    real.work()
+    assert real.session.counts()["pictures_due"] == 1
+    monkeypatch.undo()
+    real.saver._hide_after = 0.0
+    real.work()
+    assert len(visible(real)) == 1 and real.session.counts()["pictures_due"] == 0
+
+
+def moved(desk, quantity=1, storage="Box"):
+    collection = desk.store.load_collection("main.json")
+    (card,) = collection.cards
+    (variant,) = card.variants
+    entry = variant.entries[0]
+    assert CollectionEditor.move_card(collection, ApiCard(id=1, name="Test Dragon", type="", frameType="", desc=""), variant.set_code, variant.rarity,
+                                      entry.language, entry.condition, entry.first_edition, None, storage, quantity, variant.image_id, variant.variant_id)
+    desk.store.save_collection(collection, "main.json")
+
+
+def test_the_link_follows_a_card_moved_before_its_picture_was_stored(real):
+    pictured(real, "a")
+    real.saver.save("main.json")
+    moved(real)
+    real.work()
+    ((scan,), (item,)) = visible(real), real.items()
+    assert scan["link"]["key"].endswith("|Box|") and not item.picture_note
+
+
+def test_it_is_said_if_the_place_of_a_moved_card_is_not_certain(real):
+    pictured(real, "a")
+    real.session.add_copy("a")
+    real.saver.save("main.json")
+    moved(real, 1, "Box")
+    moved(real, 1, "Other")
+    real.work()
+    (scan,) = visible(real)
+    assert scan["link"] is None and scan["printing"]["set_code"] == "AAA-EN001"
+    assert real.session.item("a").picture_note and real.session.counts()["pictures_unlinked"] == 1
+
+
+def test_a_scan_in_the_bin_stays_there(real):
+    pictured(real, "a")
+    first = real.saver.save("main.json")
+    real.work()
+    real.scans.delete(visible(real)[0]["scan_id"])
+    real.operations.undo(first.operation_id)
+    real.saver.save("main.json")
+    real.work()
+    assert not visible(real) and real.session.counts()["pictures_missing"] == 0

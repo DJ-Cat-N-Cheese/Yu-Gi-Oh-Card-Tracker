@@ -4468,7 +4468,7 @@ export interface components {
              */
             state: "assigned" | "open";
             /** @description null: not known */
-            printing?: components["schemas"]["src__api__models_pictures__ScanPrinting"] | null;
+            printing?: components["schemas"]["ScanPrinting"] | null;
             link?: components["schemas"]["ScanLink"] | null;
             /**
              * Link Unclear
@@ -7142,6 +7142,34 @@ export interface components {
              */
             ids?: string[] | null;
         };
+        /** PossiblePrinting */
+        PossiblePrinting: {
+            /**
+             * Id
+             * @description Made from the content: means the same printing for ever
+             */
+            id: string;
+            /** Card Id */
+            card_id: number;
+            /** Name */
+            name: string;
+            /** Set Code */
+            set_code: string;
+            /** Rarity */
+            rarity: string;
+            /** Image Id */
+            image_id: number | null;
+            /** Variant Id */
+            variant_id: string | null;
+            /** Set Name */
+            set_name: string;
+            /**
+             * Source
+             * @description region: the rarity is known from another region of this printing
+             * @enum {string}
+             */
+            source: "catalog" | "region" | "saved";
+        };
         /**
          * Preferences
          * @description The last choices, the same on every device. Unknown or never chosen: null.
@@ -8120,6 +8148,11 @@ export interface components {
              */
             picture_problem: string | null;
             /**
+             * Picture Note
+             * @description Its picture is kept, but without a link to the copy
+             */
+            picture_note: string | null;
+            /**
              * Undo Id
              * @description Step that takes back the latest change of this card. In the answer to a change: this change; null if nothing changed
              */
@@ -8153,7 +8186,7 @@ export interface components {
              */
             can_accept: boolean;
             /** Choices */
-            choices: components["schemas"]["src__api__models_scan__ScanPrinting"][];
+            choices: components["schemas"]["PossiblePrinting"][];
             suggested: components["schemas"]["ReviewSuggested"];
             /** @description possible_copy: the card it may be a repeat of */
             pictured?: components["schemas"]["ScanItemOut"] | null;
@@ -8305,6 +8338,11 @@ export interface components {
              * @description The card is saved, but its picture could not be stored
              */
             picture_problem: string | null;
+            /**
+             * Picture Note
+             * @description Its picture is kept, but without a link to the copy
+             */
+            picture_note: string | null;
             /**
              * Undo Id
              * @description Step that takes back the latest change of this card. In the answer to a change: this change; null if nothing changed
@@ -8805,9 +8843,14 @@ export interface components {
             pictures_due: number;
             /**
              * Pictures Missing
-             * @description Saved cards whose picture could not be stored
+             * @description Saved cards whose picture is lost or not stored yet; those still in pictures_due are tried again
              */
             pictures_missing: number;
+            /**
+             * Pictures Unlinked
+             * @description Saved cards whose picture is kept, but not linked to a copy: moved or sold before it was stored
+             */
+            pictures_unlinked: number;
         };
         /** ScanDefaults */
         ScanDefaults: {
@@ -9004,6 +9047,11 @@ export interface components {
              */
             picture_problem: string | null;
             /**
+             * Picture Note
+             * @description Its picture is kept, but without a link to the copy
+             */
+            picture_note: string | null;
+            /**
              * Undo Id
              * @description Step that takes back the latest change of this card. In the answer to a change: this change; null if nothing changed
              */
@@ -9087,7 +9135,7 @@ export interface components {
             other_printing: boolean;
         };
         /** ScanPrinting */
-        "ScanPrinting-Input": {
+        ScanPrinting: {
             /**
              * Set Code
              * @description With the letters of its region
@@ -9120,12 +9168,12 @@ export interface components {
         ScanPrintingRequest: {
             /** Card Id */
             card_id: number;
-            printing: components["schemas"]["ScanPrinting-Input"] | null;
+            printing: components["schemas"]["ScanPrinting"] | null;
         };
         /** ScanPrintings */
         ScanPrintings: {
             /** Printings */
-            printings: components["schemas"]["src__api__models_scan__ScanPrinting"][];
+            printings: components["schemas"]["PossiblePrinting"][];
         };
         /**
          * ScanSameForAll
@@ -10410,65 +10458,10 @@ export interface components {
             /** Quantity */
             quantity: number;
         };
-        /** ScanPrinting */
-        src__api__models_pictures__ScanPrinting: {
-            /**
-             * Set Code
-             * @description With the letters of its region
-             */
-            set_code: string;
-            /** Rarity */
-            rarity: string;
-            /**
-             * Language
-             * @description null: not known
-             */
-            language?: string | null;
-            /**
-             * First Edition
-             * @description null: not known
-             */
-            first_edition?: boolean | null;
-            /**
-             * Image Id
-             * @description The artwork; null is the main one
-             */
-            image_id?: number | null;
-            /** Variant Id */
-            variant_id?: string | null;
-        };
         /** ScanUndoRequest */
         src__api__models_pictures__ScanUndoRequest: {
             /** Correlation Id */
             correlation_id: string;
-        };
-        /** ScanPrinting */
-        src__api__models_scan__ScanPrinting: {
-            /**
-             * Id
-             * @description Made from the content: means the same printing for ever
-             */
-            id: string;
-            /** Card Id */
-            card_id: number;
-            /** Name */
-            name: string;
-            /** Set Code */
-            set_code: string;
-            /** Rarity */
-            rarity: string;
-            /** Image Id */
-            image_id: number | null;
-            /** Variant Id */
-            variant_id: string | null;
-            /** Set Name */
-            set_name: string;
-            /**
-             * Source
-             * @description region: the rarity is known from another region of this printing
-             * @enum {string}
-             */
-            source: "catalog" | "region" | "saved";
         };
         /** ScanUndoRequest */
         src__api__models_scan__ScanUndoRequest: {

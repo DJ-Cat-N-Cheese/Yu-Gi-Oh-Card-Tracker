@@ -336,7 +336,7 @@ async def list_printings(card_id: int = Query(..., gt=0)) -> m.ScanPrintings:
     """Every printing of a card, to correct a scanned one."""
     await common.card_database()
     found = await _io_bound(scanning.review_desk.printings.choices, card_id)
-    return m.ScanPrintings(printings=[m.ScanPrinting(**printing.public()) for printing in found])
+    return m.ScanPrintings(printings=[m.PossiblePrinting(**printing.public()) for printing in found])
 
 
 @router.patch("/scan/items/{item_id}", response_model=m.ScanItemOut)

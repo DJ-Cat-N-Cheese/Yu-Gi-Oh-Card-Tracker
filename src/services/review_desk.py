@@ -18,12 +18,12 @@ from collections import Counter
 from dataclasses import dataclass
 from typing import Any, Callable, Dict, List, Mapping, Optional, Sequence, Tuple
 
+from src.core.utils import region_language
 from src.services.review_catalog import recommended_edition, recommended_index, review_options
 from src.services.review_queue import ReviewItem, ReviewQueueService, has_unresolved_rarity_or_printing
 from src.services.scan_printings import Printing, Printings, code_of
-from src.services.scan_session import PARTS, ScanItem, ScanSession, SessionError, summary_of
+from src.services.scan_session import OF_ONE_SAVE, PARTS, ScanItem, ScanSession, SessionError, summary_of
 from src.services.scanner.finish_evidence import concrete_rarity
-from src.services.scanner.localized import language as language_of_code
 
 MAX_CHOICES = 60
 STATUSES = ("pending", "skipped", "resolved", "discarded")
@@ -62,13 +62,15 @@ def status_of(item: ScanItem) -> Optional[str]:
 
 
 def language_with(item: ScanItem, new_code: str) -> Tuple[Optional[str], bool]:
-    """The language of a card whose set code a person corrected, and whether it follows from the new code. ``None``: ask.
+    """The language of a card with the set code a person chose, and whether it follows from the region in it. ``None``: ask.
     A language that came from the wrong code counts for nothing; one the picture showed must not contradict the new code."""
-    region, from_old_code = language_of_code(code_of(new_code)), item.set_code and language_of_code(code_of(item.set_code)) == item.language
-    shown = item.language if "language" in item.certain and "language" not in item.derived and not from_old_code else None
+    region, other = region_language(new_code), code_of(new_code) != code_of(item.set_code)
+    from_old_code = other and region_language(item.set_code) == item.language
+    certain = "language" in item.certain
+    shown = item.language if "language" not in item.derived and not from_old_code and (certain or not other) else None
     if region and shown in (None, region):
         return region, True
-    return (None if region else shown), False
+    return (shown if certain and not region else None), False
 
 
 class ReviewDesk:
@@ -142,12 +144,11 @@ class ReviewDesk:
     def offered(self, item: ScanItem, best: Optional[Printing]) -> Dict[str, Any]:
         """Language and edition to show first. ``None``: not read, so it is shown as open."""
         entry = self._old_entry(item)
-        first, spoken = item.first_edition if "edition" in item.certain else None, item.language
+        first = item.first_edition if "edition" in item.certain else None
         if entry is not None and entry.raw_metadata.get("hybrid"):
             edition = recommended_edition(entry, {"card_id": best.card_id, "set_code": best.set_code} if best else None)
             first = None if edition is None else edition == "1st Edition"
-            spoken = (language_of_code(best.set_code) if best else None) or spoken
-        return {"language": spoken, "first_edition": first}
+        return {"language": region_language(best.set_code if best else item.set_code) or item.language, "first_edition": first}
 
     def confidence(self, item: ScanItem) -> Optional[float]:
         """Of the older queue only; the scanner of today says what is certain, not how much."""
@@ -167,7 +168,11 @@ class ReviewDesk:
         return bool(top.card_id and top.set_code) and (entry.source == "import" or bool(read.get("language") and read.get("edition")))
 
     def can_accept(self, item: ScanItem) -> bool:
-        return item.state == "needs_review" and self.safe(self._old_entry(item))
+        entry = self._old_entry(item)
+        if item.state != "needs_review" or entry is None or not self.safe(entry):
+            return False
+        top = entry.candidates[0]
+        return self.session.core.contradiction(top.card_id, top.set_code, top.language) is None
 
     # ------------------------------------------------------------------ answering
     def resolve(self, item_ids: Sequence[str], answer: Answer, *, seen: Optional[Mapping[str, int]] = None) -> List[ScanItem]:
@@ -207,7 +212,7 @@ class ReviewDesk:
                 fields = {**fields, "state": "ready", "certain": PARTS, "question": item.question, "skipped": False, "edited": True}
                 answered = draft.change(item, **fields, quantity=1)
                 done.append(answered)
-                extra = answered.model_dump(exclude={"id", "order", "revision", "created_at", "changed_at", "position"})
+                extra = answered.model_dump(exclude={"id", "order", "revision", "created_at", "changed_at", "position", *OF_ONE_SAVE})
                 for _ in range((quantity or item.quantity) - 1):  # each physical card is an item of its own
                     done.append(draft.add(uuid.uuid4().hex, **{**extra, "source": "copy", "copy_of": item.id, "position": draft.next_position()}))
         self.session.done_with(item.id for item in items)
@@ -235,10 +240,11 @@ class ReviewDesk:
                                    status=422, field=against[0], current={"item_id": item.id})
         other_code = said["printing"] is not None and code_of(said["printing"]) != code_of(item.set_code)
         concluded = False
-        if said["language"] is None and other_code:
-            said["language"], concluded = language_with(item, said["printing"])
+        code = said["printing"] or (item.set_code if "printing" in item.certain and not other_card else None)
+        if said["language"] is None and code and (other_code or "language" not in item.certain):
+            said["language"], concluded = language_with(item, code)
             if said["language"] is None:
-                raise self._needed(item, "language")
+                raise self._needed(item, "language", code)
         full: Dict[str, Any] = {}
         for part in ("card", "printing", "rarity", "language", "edition"):
             # What was read belongs to the card that was read; another card needs its own printing.
@@ -249,6 +255,7 @@ class ReviewDesk:
         artwork = said["artwork"] if said["artwork"] is not None else read["artwork"] if "artwork" in item.certain and not other_card else None
         printing = chosen or self._find(item, answer, full, artwork)
         self._check_older_rules(item, full, printing, several)
+        self.session.refuse_contradiction(item, full["card"], printing.set_code, full["language"])
         fields = dict(card_id=full["card"], name=printing.name, set_code=printing.set_code, rarity=printing.rarity,
                       image_id=printing.image_id if printing.image_id is not None else self._artwork(item, full["card"], artwork),
                       variant_id=printing.variant_id, language=full["language"], first_edition=full["edition"], new_printing=printing.source in ("region", "said"),
@@ -260,8 +267,10 @@ class ReviewDesk:
         return fields
 
     @staticmethod
-    def _needed(item: ScanItem, part: str) -> SessionError:
-        return SessionError(f"{part}_needed", _NEEDED[part], status=422, field=part, current={"item_id": item.id})
+    def _needed(item: ScanItem, part: str, code: Optional[str] = None) -> SessionError:
+        """``code``: the set code that was chosen; the language of its region is the one to offer first."""
+        return SessionError(f"{part}_needed", _NEEDED[part], status=422, field=part,
+                            current={"item_id": item.id, **({"code_language": region_language(code)} if part == "language" else {})})
 
     def _chosen(self, item: ScanItem, answer: Answer) -> Optional[Printing]:
         if answer.choice_id is None:
@@ -322,7 +331,7 @@ class ReviewDesk:
         if language is None and code_of(found.set_code) != code_of(item.set_code):
             now, concluded = language_with(item, found.set_code)
             if now is None:
-                raise self._needed(item, "language")
+                raise self._needed(item, "language", found.set_code)
             spoken = {"language": now, "derived": ("language",) if concluded else ()}
         artwork = found.image_id if found.image_id is not None else self._artwork(item, found.card_id, image_id)
         return dict(card_id=found.card_id, name=found.name, set_code=found.set_code, rarity=found.rarity, image_id=artwork,

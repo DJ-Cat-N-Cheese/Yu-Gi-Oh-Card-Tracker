@@ -10,7 +10,8 @@ from src.core.persistence import persistence
 from src.services import scan_session as module
 from src.services.review_queue import ReviewQueueService
 from src.services.scan_core import Known
-from src.services.scan_session import SessionError
+from src.services.review_desk import Answer
+from src.services.scan_session import PictureKept, SessionError
 from tests.scan_helpers import EngineError, ReaderUnavailable, Scanner, frame, in_threads, jpeg, seen, shows, value
 
 
@@ -122,7 +123,7 @@ def test_a_picture_that_shows_something_else_wins(scanner, same, changes, questi
 
 def test_the_language_can_be_the_same_for_all(scanner):
     scanner.session.update_settings({"same_for_all": {"language": "DE"}})
-    scanner.scan(shows(seen(card_id=2, reason="language", language=value(None))))
+    scanner.scan(shows(seen(card_id=2, reason="language", set_code=value("AAA-002"), language=value(None))))
     assert (one(scanner).state, one(scanner).language) == ("ready", "DE")
 
 
@@ -513,7 +514,7 @@ def test_no_picture_stays_when_its_card_has_left(scanner, monkeypatch):
     for number in range(8):
         scanner.scan(shows(seen(f"a{number}")))
     session.mark_saved([i.id for i in session.ready()], "op", "main.json")
-    session.pictures_stored({i.id: None for i in session.pictures_due()}, session.pictures_due())
+    session.pictures_stored({i.id: PictureKept() for i in session.pictures_due()}, session.pictures_due())
     session.clear()
     monkeypatch.setattr(module, "KEPT_UNDO", 2)
     for number in range(2):
@@ -573,7 +574,7 @@ def test_steps_before_an_undone_save_can_still_be_undone(scanner):
     session.edit(["a"], {"condition": "Good"})
     before = session.item("a")
     session.mark_saved(["a"], "op", "main.json")
-    session.pictures_stored({"a": None}, [session.item("a")])
+    session.pictures_stored({"a": PictureKept()}, [session.item("a")])
     session.mark_unsaved([before], "op")
     session.undo()
     assert (session.item("a").state, session.item("a").condition) == ("ready", "Near Mint")
@@ -634,7 +635,7 @@ def test_cards_of_an_unfinished_save_cannot_be_changed(scanner):
 # ---------------------------------------------------------------- what the older pages left
 def test_older_scans_and_questions_are_taken_over_once(tmp_path):
     (tmp_path / "scans").mkdir()
-    entry = {"condition": "Good", "language": "DE", "first_edition": True, "quantity": 2, "storage_location": "Box", "storage_position": None}
+    entry = {"condition": "Good", "language": "EN", "first_edition": True, "quantity": 2, "storage_location": "Box", "storage_position": None}
     older = json.dumps({"cards": [{"card_id": 1, "name": "Test Dragon", "variants": [
         {"variant_id": "v", "set_code": "AAA-EN001", "rarity": "Ultra Rare", "image_id": 1, "entries": [entry]},
         {"variant_id": "w", "set_code": "AAA-EN001", "rarity": "Unknown", "image_id": 1, "entries": [{**entry, "quantity": 1}]}]}]})
@@ -657,6 +658,17 @@ def test_older_scans_and_questions_are_taken_over_once(tmp_path):
     (tmp_path / "scans" / "scans_temp.json").write_text(older.replace("Good", "Mint"))
     scanner.start()
     assert not scanner.items("ready") and "not taken over" in scanner.session.notice
+
+
+def test_an_older_card_whose_code_and_language_exclude_each_other_is_asked_about(tmp_path):
+    (tmp_path / "scans").mkdir()
+    row = {"card_id": 1, "name": "T", "set_code": "AAA-EN001", "rarity": "Common", "image_id": 1, "language": "DE"}
+    (tmp_path / "scans" / "scans_temp.json").write_text(json.dumps([row]))
+    scanner = Scanner(tmp_path)
+    (item,) = scanner.items()
+    assert (item.state, item.question, item.open_parts) == ("needs_review", "language", ["language"]) and "AAA-EN001" in item.note
+    (answered,) = scanner.desk.resolve([item.id], Answer(card_id=1, set_code="AAA-DE001", rarity="Common", image_id=1))
+    assert (answered.state, answered.language) == ("ready", "DE")
 
 
 def older_page(tmp_path):

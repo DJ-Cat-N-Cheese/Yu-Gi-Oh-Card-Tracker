@@ -20861,7 +20861,7 @@
           "printing": {
             "anyOf": [
               {
-                "$ref": "#/components/schemas/src__api__models_pictures__ScanPrinting"
+                "$ref": "#/components/schemas/ScanPrinting"
               },
               {
                 "type": "null"
@@ -28235,6 +28235,80 @@
         ],
         "title": "PossibleDeletionsAction"
       },
+      "PossiblePrinting": {
+        "properties": {
+          "id": {
+            "type": "string",
+            "title": "Id",
+            "description": "Made from the content: means the same printing for ever"
+          },
+          "card_id": {
+            "type": "integer",
+            "title": "Card Id"
+          },
+          "name": {
+            "type": "string",
+            "title": "Name"
+          },
+          "set_code": {
+            "type": "string",
+            "title": "Set Code"
+          },
+          "rarity": {
+            "type": "string",
+            "title": "Rarity"
+          },
+          "image_id": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Image Id"
+          },
+          "variant_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Variant Id"
+          },
+          "set_name": {
+            "type": "string",
+            "title": "Set Name"
+          },
+          "source": {
+            "type": "string",
+            "enum": [
+              "catalog",
+              "region",
+              "saved"
+            ],
+            "title": "Source",
+            "description": "region: the rarity is known from another region of this printing"
+          }
+        },
+        "type": "object",
+        "required": [
+          "id",
+          "card_id",
+          "name",
+          "set_code",
+          "rarity",
+          "image_id",
+          "variant_id",
+          "set_name",
+          "source"
+        ],
+        "title": "PossiblePrinting"
+      },
       "Preferences": {
         "properties": {
           "collection": {
@@ -30883,6 +30957,18 @@
             "title": "Picture Problem",
             "description": "The card is saved, but its picture could not be stored"
           },
+          "picture_note": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Picture Note",
+            "description": "Its picture is kept, but without a link to the copy"
+          },
           "undo_id": {
             "anyOf": [
               {
@@ -30948,7 +31034,7 @@
           },
           "choices": {
             "items": {
-              "$ref": "#/components/schemas/src__api__models_scan__ScanPrinting"
+              "$ref": "#/components/schemas/PossiblePrinting"
             },
             "type": "array",
             "title": "Choices"
@@ -31001,6 +31087,7 @@
           "collection",
           "operation_id",
           "picture_problem",
+          "picture_note",
           "undo_id",
           "status",
           "asks",
@@ -31434,6 +31521,18 @@
             "title": "Picture Problem",
             "description": "The card is saved, but its picture could not be stored"
           },
+          "picture_note": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Picture Note",
+            "description": "Its picture is kept, but without a link to the copy"
+          },
           "undo_id": {
             "anyOf": [
               {
@@ -31531,6 +31630,7 @@
           "collection",
           "operation_id",
           "picture_problem",
+          "picture_note",
           "undo_id",
           "status",
           "asks",
@@ -32933,7 +33033,12 @@
           "pictures_missing": {
             "type": "integer",
             "title": "Pictures Missing",
-            "description": "Saved cards whose picture could not be stored"
+            "description": "Saved cards whose picture is lost or not stored yet; those still in pictures_due are tried again"
+          },
+          "pictures_unlinked": {
+            "type": "integer",
+            "title": "Pictures Unlinked",
+            "description": "Saved cards whose picture is kept, but not linked to a copy: moved or sold before it was stored"
           }
         },
         "type": "object",
@@ -32946,7 +33051,8 @@
           "waiting_pictures",
           "unread_pictures",
           "pictures_due",
-          "pictures_missing"
+          "pictures_missing",
+          "pictures_unlinked"
         ],
         "title": "ScanCounts",
         "description": "Physical cards by state, and pictures."
@@ -33533,6 +33639,18 @@
             "title": "Picture Problem",
             "description": "The card is saved, but its picture could not be stored"
           },
+          "picture_note": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Picture Note",
+            "description": "Its picture is kept, but without a link to the copy"
+          },
           "undo_id": {
             "anyOf": [
               {
@@ -33579,6 +33697,7 @@
           "collection",
           "operation_id",
           "picture_problem",
+          "picture_note",
           "undo_id"
         ],
         "title": "ScanItemOut",
@@ -33794,7 +33913,7 @@
         "title": "ScanLinkRequest",
         "description": "`file: null`: the scan belongs to no copy."
       },
-      "ScanPrinting-Input": {
+      "ScanPrinting": {
         "properties": {
           "set_code": {
             "type": "string",
@@ -33870,7 +33989,7 @@
           "printing": {
             "anyOf": [
               {
-                "$ref": "#/components/schemas/ScanPrinting-Input"
+                "$ref": "#/components/schemas/ScanPrinting"
               },
               {
                 "type": "null"
@@ -33891,7 +34010,7 @@
         "properties": {
           "printings": {
             "items": {
-              "$ref": "#/components/schemas/src__api__models_scan__ScanPrinting"
+              "$ref": "#/components/schemas/PossiblePrinting"
             },
             "type": "array",
             "title": "Printings"
@@ -37476,72 +37595,6 @@
         ],
         "title": "SourceOut"
       },
-      "src__api__models_pictures__ScanPrinting": {
-        "properties": {
-          "set_code": {
-            "type": "string",
-            "title": "Set Code",
-            "description": "With the letters of its region"
-          },
-          "rarity": {
-            "type": "string",
-            "title": "Rarity"
-          },
-          "language": {
-            "anyOf": [
-              {
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Language",
-            "description": "null: not known"
-          },
-          "first_edition": {
-            "anyOf": [
-              {
-                "type": "boolean"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "First Edition",
-            "description": "null: not known"
-          },
-          "image_id": {
-            "anyOf": [
-              {
-                "type": "integer"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Image Id",
-            "description": "The artwork; null is the main one"
-          },
-          "variant_id": {
-            "anyOf": [
-              {
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Variant Id"
-          }
-        },
-        "type": "object",
-        "required": [
-          "set_code",
-          "rarity"
-        ],
-        "title": "ScanPrinting"
-      },
       "src__api__models_pictures__ScanUndoRequest": {
         "properties": {
           "correlation_id": {
@@ -37557,80 +37610,6 @@
           "correlation_id"
         ],
         "title": "ScanUndoRequest"
-      },
-      "src__api__models_scan__ScanPrinting": {
-        "properties": {
-          "id": {
-            "type": "string",
-            "title": "Id",
-            "description": "Made from the content: means the same printing for ever"
-          },
-          "card_id": {
-            "type": "integer",
-            "title": "Card Id"
-          },
-          "name": {
-            "type": "string",
-            "title": "Name"
-          },
-          "set_code": {
-            "type": "string",
-            "title": "Set Code"
-          },
-          "rarity": {
-            "type": "string",
-            "title": "Rarity"
-          },
-          "image_id": {
-            "anyOf": [
-              {
-                "type": "integer"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Image Id"
-          },
-          "variant_id": {
-            "anyOf": [
-              {
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Variant Id"
-          },
-          "set_name": {
-            "type": "string",
-            "title": "Set Name"
-          },
-          "source": {
-            "type": "string",
-            "enum": [
-              "catalog",
-              "region",
-              "saved"
-            ],
-            "title": "Source",
-            "description": "region: the rarity is known from another region of this printing"
-          }
-        },
-        "type": "object",
-        "required": [
-          "id",
-          "card_id",
-          "name",
-          "set_code",
-          "rarity",
-          "image_id",
-          "variant_id",
-          "set_name",
-          "source"
-        ],
-        "title": "ScanPrinting"
       },
       "src__api__models_scan__ScanUndoRequest": {
         "properties": {

@@ -220,6 +220,11 @@ def normalize_card_name(text: str) -> str:
         return ""
     return re.sub(r'[^a-z0-9]', '', text.translate(_CARD_NAME_TRANS_TABLE).lower())
 
+def region_language(set_code: Optional[str]) -> Optional[str]:
+    """The language that the region in a set code stands for; ``None`` if the code names none."""
+    parsed = _parse_set_code((set_code or "").strip().upper())
+    return REGION_TO_LANGUAGE_MAP.get(parsed[1]) if parsed and parsed[1] else None
+
 def extract_language_code(set_code: str) -> str:
     """
     Extracts the language code from a set code.

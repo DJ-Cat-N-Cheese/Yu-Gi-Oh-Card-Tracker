@@ -115,8 +115,13 @@ def test_correcting_and_removing(app):
     for name in "ab":
         app.scanner.scan(shows(seen(name)))
     printings = app.client.get(f"{API}/scan/printings?card_id=2").json()["printings"]
-    changed = app.client.patch(f"{API}/scan/items/a", json={"printing_id": printings[0]["id"], "card_id": 2, "language": "de", "revision": 1}).json()
-    assert (changed["name"], changed["set_code"], changed["language"], changed["image_id"]) == ("Test Trap", "AAA-EN002", "DE", 2)
+    other = {"printing_id": printings[0]["id"], "card_id": 2, "revision": 1}
+    refused = app.client.patch(f"{API}/scan/items/a", json={**other, "language": "de"})
+    assert (refused.status_code, refused.json()["code"], refused.json()["field"]) == (422, "contradiction", "language")
+    changed = app.client.patch(f"{API}/scan/items/a", json=other).json()
+    assert (changed["name"], changed["set_code"], changed["language"], changed["image_id"]) == ("Test Trap", "AAA-EN002", "EN", 2)
+    batch = {"action": "change", "items": now(app, "a", "b"), "language": "FR"}
+    assert app.client.post(f"{API}/scan/items/batch", json=batch).json()["code"] == "contradiction"
     stale = app.client.patch(f"{API}/scan/items/a", json={"revision": 1, "condition": "Good"})
     assert (stale.status_code, stale.json()["code"]) == (409, "item_changed")
     assert app.client.post(f"{API}/scan/items/b/copy").status_code == 201

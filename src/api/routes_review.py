@@ -9,7 +9,7 @@ from fastapi import Path, Query, Response
 from src.api import common
 from src.api import models_review as m
 from src.api.common import _io_bound, make_router
-from src.api.models_scan import ScanPrinting, ScanUndone, ScanUndoRequest
+from src.api.models_scan import PossiblePrinting, ScanUndone, ScanUndoRequest
 from src.api.routes_scan_session import PICTURE, answers, item_out, one_step, picture_response
 from src.services import scanning
 from src.services.review_desk import Answer, status_of
@@ -36,7 +36,7 @@ def _details(item_id: str) -> m.ReviewDetails:
     choices, best = desk.choices(item)
     other = scanning.scan_session.state.items.get(item.copy_of or "")
     return m.ReviewDetails(
-        **_fields(item), choices=[ScanPrinting(**choice.public()) for choice in choices],
+        **_fields(item), choices=[PossiblePrinting(**choice.public()) for choice in choices],
         suggested=m.ReviewSuggested(choice_id=best.id if best else None, **desk.offered(item, best)),
         pictured=item_out(other) if other and item.question == "possible_copy" else None)
 

@@ -15,6 +15,8 @@ import os
 from dataclasses import dataclass, fields
 from typing import Any, Callable, Dict, List, Optional, Tuple
 
+from src.services.card_scans import contradiction
+
 logger = logging.getLogger(__name__)
 
 PACKAGE = "src.services.scanner.core"
@@ -165,8 +167,8 @@ class ScanCore:
         self.known: Callable[[], List[Known]] = list  # the last cards, oldest first; one of them may still lie there
         self._engine: Any = None
         self._cards: Any = None  # the catalog the engine knows
-        self._counted: Any = None  # the catalog ``_artworks`` was made from
-        self._artworks: Dict[int, int] = {}
+        self._counted: Any = None  # the catalog ``_known`` was made from
+        self._known: Dict[int, Any] = {}
 
     def status(self) -> Dict[str, Any]:
         """``{status, message, reader}``; ``status`` is stopped, starting, ready or unavailable."""
@@ -182,11 +184,19 @@ class ScanCore:
 
     def one_artwork(self, card_id: Optional[int]) -> bool:
         """Whether the catalog knows exactly one artwork of this card."""
+        card = self._card(card_id)
+        return card is not None and len({image.id for image in card.card_images or ()}) == 1
+
+    def contradiction(self, card_id: Optional[int], set_code: Optional[str], language: Optional[str]) -> Optional[str]:
+        """Why a card with this set code cannot be in this language, in a sentence, or ``None``. The rule is the one of the kept scans."""
+        return contradiction(self._card(card_id), {"set_code": set_code, "language": language}) if set_code and language else None
+
+    def _card(self, card_id: Optional[int]) -> Any:
         cards = getattr(self._service, "_cards_cache", {}).get("en")
         if cards is not self._counted:
-            self._artworks = {card.id: len({image.id for image in card.card_images or ()}) for card in cards or ()}
+            self._known = {card.id: card for card in cards or ()}
             self._counted = cards
-        return card_id is not None and self._artworks.get(card_id) == 1
+        return self._known.get(card_id)
 
     def _start(self) -> Any:
         if self._engine is None:

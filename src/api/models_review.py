@@ -5,7 +5,7 @@ from typing import Annotated, Dict, List, Literal, Optional
 from pydantic import BaseModel, Field, StringConstraints, field_validator, model_validator
 
 from src.api.models import Condition, check_language
-from src.api.models_scan import MAX_IDS, ItemSeen, Place, QuestionField, ScanItemOut, ScanPrinting, Strict
+from src.api.models_scan import MAX_IDS, ItemSeen, Place, QuestionField, ScanItemOut, PossiblePrinting, Strict
 
 ReviewStatus = Literal["pending", "skipped", "resolved", "discarded"]
 
@@ -34,7 +34,7 @@ class ReviewItem(ScanItemOut):
 
 
 class ReviewDetails(ReviewItem):
-    choices: List[ScanPrinting]
+    choices: List[PossiblePrinting]
     suggested: ReviewSuggested
     pictured: Optional[ScanItemOut] = Field(None, description="possible_copy: the card it may be a repeat of")
 

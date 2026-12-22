@@ -2,6 +2,7 @@
 
 import pytest
 
+from src.core.utils import region_language
 from src.services.review_desk import Answer
 from src.services.review_queue import ReviewQueueService
 from src.services.scan_session import SessionError
@@ -42,6 +43,8 @@ def test_choices_are_whole_printings_with_the_likely_first(scanner):
 def test_every_open_part_has_to_be_said(scanner, missing, code):
     ask(scanner, reason="no_card", card_id=None, name=None)
     said = {name: content for name, content in CLEAR.items() if name != missing}
+    if missing == "language":
+        said.update(set_code="AAA-001", not_in_catalog=True)  # a code that does not say it either
     refused(lambda: scanner.desk.resolve(["a"], Answer(**said)), f"{code}_needed")
     assert scanner.session.item("a").state == "needs_review"
     assert scanner.desk.resolve(["a"], Answer(**CLEAR))[0].state == "ready"
@@ -141,7 +144,56 @@ def test_correcting_a_ready_card_to_another_region_changes_its_language(scanner)
     (item,) = scanner.session.edit(["a"], scanner.desk.corrected("a", english.id))
     assert (item.set_code, item.language, item.derived) == ("AAA-EN001", "EN", ("language",))
     said = {**scanner.desk.corrected("a", english.id, language="IT"), "language": "IT"}
-    assert scanner.session.edit(["a"], said)[0].derived == ()
+    refused(lambda: scanner.session.edit(["a"], said), "contradiction")
+
+
+@pytest.mark.parametrize("region,language", [("DE", "DE"), ("FR", "FR"), ("IT", "IT"), ("SP", "ES"), ("PT", "PT"), ("JP", "JP"), ("KR", "KR")])
+@pytest.mark.parametrize("read", [value("EN"), value(None), value("EN", "unsure")])
+def test_every_region_in_a_chosen_code_says_the_language(scanner, region, language, read):
+    ask(scanner, reason="set_code", set_code=value("AAA-EN001", "unsure") if read.value else value(None), language=read)
+    answer = Answer(set_code=f"AAA-{region}001", rarity="Ultra Rare", image_id=1, first_edition=False)
+    (answered,) = scanner.desk.resolve(["a"], answer)
+    assert (answered.language, answered.derived) == (language, ("language",))
+
+
+def test_an_open_language_follows_from_the_code_that_was_read(scanner):
+    ask(scanner, set_code=value("AAA-DE001"), language=value(None))
+    item = scanner.session.item("a")
+    assert "language" in item.open_parts and scanner.desk.offered(item, None)["language"] == "DE"
+    (answered,) = scanner.desk.resolve(["a"], Answer(rarity="Common", image_id=1))
+    assert (answered.language, answered.derived) == ("DE", ("language",))
+
+
+def test_text_in_another_language_is_asked_about_with_the_one_of_the_code_first(scanner):
+    ask(scanner, reason="set_code", set_code=value(None), language=value("DE"))
+    error = refused(lambda: scanner.desk.resolve(["a"], Answer(rarity="Ultra Rare", image_id=1, first_edition=False, set_code="AAA-FR001")), "language_needed")
+    assert error.current["code_language"] == "FR"
+
+
+@pytest.mark.parametrize("code,language", [("AAA-DE001", "EN"), ("AAA-DE001", "FR"), ("AAA-EN001", "DE"), ("AAA-JP001", "EN")])
+def test_a_code_and_a_language_that_exclude_each_other_are_refused_everywhere(scanner, code, language):
+    ask(scanner)
+    error = refused(lambda: scanner.desk.resolve(["a"], Answer(**{**CLEAR, "set_code": code, "language": language}, not_in_catalog=True)), "contradiction")
+    assert code in str(error) and language in str(error)
+    scanner.scan(shows(seen("b", set_code=value(code), language=value(region_language(code)))))
+    before = scanner.session.item("b")
+    assert before.state == "ready"
+    refused(lambda: scanner.session.edit(["b"], {"language": language}), "contradiction")
+    assert scanner.session.item("b") == before
+    scanner.scan(shows(seen("c", set_code=value(code), language=value(language))))  # the scanner itself
+    item = scanner.session.item("c")
+    assert (item.state, item.question) == ("needs_review", "language") and code in item.note
+
+
+def test_a_language_said_for_all_does_not_overrule_a_code(scanner):
+    scanner.session.update_settings({"same_for_all": {"language": "DE"}})
+    scanner.scan(shows(seen("a", language=value(None))))
+    assert (scanner.session.item("a").state, scanner.session.item("a").question) == ("needs_review", "language")
+    error = refused(lambda: scanner.desk.resolve(["a"], Answer(image_id=1)), "language_needed")  # somebody said German
+    assert error.current["code_language"] == "EN"
+    assert scanner.desk.resolve(["a"], Answer(image_id=1, language="EN"))[0].state == "ready"
+    scanner.scan(shows(seen("b", set_code=value("AAA-DE001"), language=value(None))))
+    assert scanner.session.item("b").state == "ready"
 
 
 def test_a_choice_that_is_gone_is_refused(scanner):

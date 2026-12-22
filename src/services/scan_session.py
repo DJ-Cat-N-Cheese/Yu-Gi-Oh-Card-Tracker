@@ -38,10 +38,10 @@ from pydantic import BaseModel, Field
 from src.core import live, work_done
 from src.core.audit import audit
 from src.core.persistence import persistence
+from src.core.utils import region_language
 from src.services.scan_core import CardSeen, CoreUnavailable, Known, PictureFailed, Reading, ScanCore
 from src.services.scan_printings import code_of
 from src.services.scanner.finish_evidence import concrete_rarity
-from src.services.scanner.localized import language as language_of_code
 
 logger = logging.getLogger(__name__)
 
@@ -114,6 +114,13 @@ class ScanItem(BaseModel):
     pictures_due: bool = False  # saved, and its pictures still have to be stored
     leaving: bool = False  # cleared before its pictures were stored: goes as soon as they are
     picture_problem: Optional[str] = None  # the card is saved, its picture is not
+    picture_note: Optional[str] = None  # its picture is kept, but not as expected
+    scan_of: Optional[str] = None  # the first save that kept a scan of it; saved again after an undo, it is the same scan
+
+    @property
+    def saved_as(self) -> Optional[str]:
+        """Names its scan: the first save, also when that was undone and the card saved again."""
+        return self.scan_of or self.operation_id
 
     @property
     def open_parts(self) -> List[str]:
@@ -282,6 +289,19 @@ def write_private(path: str, data: bytes) -> None:
         raise
 
 
+@dataclass(frozen=True)
+class PictureKept:
+    """What became of the picture of a saved card. ``again``: not stored yet, it stays due."""
+
+    problem: Optional[str] = None
+    note: Optional[str] = None
+    again: bool = False
+
+
+# What belongs to one card and its save, never to a copy of it.
+OF_ONE_SAVE = ("operation_id", "collection", "pictures_due", "leaving", "picture_problem", "picture_note", "scan_of")
+
+
 def _card_file(item_id: str, card: bool = False) -> str:
     return f"{item_id}{'.card' if card else ''}.jpg"
 
@@ -306,12 +326,17 @@ def _small(picture: bytes) -> bytes:
     return out.getvalue()
 
 
-def fields_of(card: CardSeen, same: Optional[SameForAll] = None, one_artwork: bool = False) -> Dict[str, Any]:
+def _never(*_values: Any) -> Optional[str]:
+    return None
+
+
+def fields_of(card: CardSeen, same: Optional[SameForAll] = None, one_artwork: bool = False,
+              contradiction: Callable[[Optional[int], Optional[str], Optional[str]], Optional[str]] = _never) -> Dict[str, Any]:
     """What the scanner saw as fields of an item. "Ready" is believed only if every part is there and certain.
 
     ``same`` is what the owner said about all cards of this session. It fills only what the scanner could not read;
     if the scanner saw something else, the card becomes a question. ``one_artwork``: the card exists with one artwork
-    only, so it cannot be another one.
+    only, so it cannot be another one. ``contradiction`` says why a set code and a language exclude each other.
     """
     fields: Dict[str, Any] = dict(
         card_id=card.card_id, name=card.name, set_code=card.set_code.value, rarity=card.rarity.value, image_id=card.image_id,
@@ -328,11 +353,16 @@ def fields_of(card: CardSeen, same: Optional[SameForAll] = None, one_artwork: bo
             against.append(part)
     language_read = "language" in said or (bool(fields["language"]) and card.language.state == "certain")
     # A set code without a region is an English one, unless the text says something else.
-    derived = (not language_read and fields["language"] == "EN" and bool(card.set_code.value) and language_of_code(code_of(card.set_code.value)) is None
+    derived = (not language_read and fields["language"] == "EN" and bool(card.set_code.value) and region_language(card.set_code.value) is None
                and not any(option != "EN" for option in card.language.options))
     fields["derived"] = ("language",) if derived else ()
     if against:
         fields["note"] = "The picture shows something else than you chose for all cards."
+    excluded = contradiction(card.card_id, fields["set_code"], fields["language"])
+    if excluded and "language" not in against:
+        fields["note"] = excluded
+        said.discard("language")
+        against.append("language")
     there = {
         "card": card.card_id is not None and bool(card.name),
         "printing": bool(card.set_code.value) and card.set_code.state == "certain",
@@ -409,7 +439,8 @@ class _Draft:
     def bring_back(self, before: ScanItem) -> None:
         """As it was, but with a new revision. It counts as edited: a person decided about it."""
         now = self.state.items.get(before.id)
-        back = self.change(before.model_copy(update={"revision": max(before.revision, now.revision if now else 0)}), edited=True)
+        back = self.change(before.model_copy(update={"revision": max(before.revision, now.revision if now else 0),
+                                                     "scan_of": before.scan_of or (now.scan_of if now else None)}), edited=True)
         self.state.gone = [gone for gone in self.state.gone if gone != before.id]
         self.state.cleared = [cleared for cleared in self.state.cleared if cleared != before.id]
         # The step before this one left the card exactly like that, so it is the next that can be undone.
@@ -691,8 +722,9 @@ class ScanSession:
             if name in counts and not item.leaving:
                 counts[name] += item.quantity
         waiting = sum(capture.state == "waiting" for capture in state.captures.values())
-        due = sum(item.pictures_due for item in state.items.values())
+        due = sum(item.pictures_due and item.state == "saved" for item in state.items.values())
         return {**counts, "waiting_pictures": waiting, "unread_pictures": len(state.captures) - waiting, "pictures_due": due,
+                "pictures_unlinked": sum(item.state == "saved" and item.picture_note is not None for item in state.items.values()),
                 "pictures_missing": sum(item.state == "saved" and item.picture_problem is not None for item in state.items.values())}
 
     def _tell(self, old: SessionState, new: SessionState, ids: Sequence[str]) -> None:
@@ -1048,7 +1080,7 @@ class ScanSession:
         old = draft.state.items.get(card.id)
         if card.id in busy or (old is None and card.id in draft.state.gone) or (old and (old.edited or old.state in ("saved", "removed"))):
             return False
-        fields = fields_of(card, draft.state.settings.same_for_all, self.core.one_artwork(card.card_id))
+        fields = fields_of(card, draft.state.settings.same_for_all, self.core.one_artwork(card.card_id), self.core.contradiction)
         if (fields["state"] == "needs_review" or not card.ready) and more and not (old and old.asked):
             fields["state"] = "reading"
         if old is None:
@@ -1120,6 +1152,8 @@ class ScanSession:
             if unclear and changes.keys() - {"condition", "storage", "position"}:
                 raise SessionError("needs_review", f"{len(unclear)} of these cards still have an open question. Answer it first.",
                                    current={"item_ids": unclear})
+            for item in items if changes.keys() & {"language", "set_code"} else ():
+                self.refuse_contradiction(item, changes.get("card_id", item.card_id), changes.get("set_code", item.set_code), changes.get("language", item.language))
             with self.change(summary_of("Changed", items), undo="scan") as draft:
                 for item in items:
                     if any(getattr(item, name) != value for name, value in changes.items()):
@@ -1144,7 +1178,7 @@ class ScanSession:
             if item.state in ("removed", "reading"):
                 raise SessionError("already_removed" if item.state == "removed" else "still_reading", f"{summary_name(item)} is {item.state}.")
             new_id = uuid.uuid4().hex
-            keep = item.model_dump(exclude={"id", "order", "revision", "created_at", "changed_at", "operation_id", "collection", "picture_problem"})
+            keep = item.model_dump(exclude={"id", "order", "revision", "created_at", "changed_at", *OF_ONE_SAVE})
             with self.change(f"One more copy of {summary_name(item)}", undo="scan") as draft:
                 draft.add(new_id, **{**keep, "state": "needs_review" if item.state == "needs_review" else "ready", "source": "copy", "quantity": 1,
                                      "copy_of": item.id, "edited": True, "skipped": False, "position": draft.next_position()})
@@ -1201,6 +1235,13 @@ class ScanSession:
             yield
         finally:
             self._mine.inside = False
+
+    def refuse_contradiction(self, item: ScanItem, card_id: Optional[int], set_code: Optional[str], language: Optional[str]) -> None:
+        """A set code and a language that exclude each other are never taken, whoever says so."""
+        excluded = self.core.contradiction(card_id, set_code, language)
+        if excluded:
+            raise SessionError("contradiction", excluded, status=422, field="language",
+                               current={"item_id": item.id, "set_code": set_code, "language": language, "code_language": region_language(set_code)})
 
     def made_now(self) -> Optional[str]:
         return self._mine.step_id
@@ -1274,19 +1315,24 @@ class ScanSession:
 
     def pictures_due(self) -> List[ScanItem]:
         """Saved cards whose pictures still have to be stored. They stay in the session until then, also after a crash."""
-        return [item for item in self.state.items.values() if item.pictures_due]
+        return [item for item in self.state.items.values() if item.pictures_due and item.state == "saved"]
 
-    def pictures_stored(self, stored: Dict[str, Optional[str]], items: Sequence[ScanItem]) -> None:
-        """What became of the pictures of ``items``: a problem or ``None``. Where the save was undone meanwhile, they are to be hidden."""
+    def pictures_stored(self, stored: Dict[str, PictureKept], items: Sequence[ScanItem]) -> None:
+        """What became of the pictures of ``items``. Where the save was undone meanwhile, they are to be hidden."""
         with self.change(by_person=False) as draft:
             for item in items:
                 now = draft.state.items.get(item.id)
                 if now and now.state == "saved" and now.operation_id == item.operation_id:
-                    now = draft.change(now, pictures_due=False, picture_problem=stored[item.id], leaving=False)
+                    kept = stored[item.id]
+                    if kept.again:  # still due; written down once, not at every try
+                        if now.picture_problem != kept.problem:
+                            draft.change(now, picture_problem=kept.problem)
+                        continue
+                    now = draft.change(now, pictures_due=False, picture_problem=kept.problem, picture_note=kept.note, leaving=False)
                     if item.leaving and not now.picture_problem:
                         draft.drop(item.id)
-                elif item.operation_id:
-                    draft.hide_scans(item.operation_id, [item.id])
+                elif item.saved_as:
+                    draft.hide_scans(item.saved_as, [item.id])
 
     def printing_added(self, printing: NewPrinting) -> None:
         with self.change(by_person=False) as draft:
@@ -1303,8 +1349,9 @@ class ScanSession:
             for item in items:
                 now = draft.state.items.get(item.id)
                 if now is None or (now.state == "saved" and now.operation_id == operation_id):
-                    draft.bring_back(item)
-                    draft.hide_scans(operation_id, [item.id])
+                    saved_as = item.scan_of or operation_id
+                    draft.bring_back(item.model_copy(update={"scan_of": saved_as}))
+                    draft.hide_scans(saved_as, [item.id])
             draft.state.new_printings = [printing for printing in draft.state.new_printings if printing.operation_id != operation_id]
         self._ensure_worker()
 
@@ -1344,9 +1391,13 @@ class ScanSession:
             return
         for place, (quantity, fields) in enumerate(rows):
             complete = bool(fields["card_id"] and fields["set_code"] and concrete_rarity(fields["rarity"]))
+            excluded = self.core.contradiction(fields["card_id"], fields["set_code"], fields["language"]) if complete else None
+            state = dict(state="needs_review", question="language", asked=True, note=excluded,
+                         certain=tuple(part for part in PARTS if part != "language")) if excluded else dict(
+                state="ready" if complete else "needs_review", question=None if complete else "printing", asked=not complete,
+                certain=PARTS if complete else ("card",))
             for copy in range(quantity):
-                draft.add(f"older-{digest}-{place}-{copy}", source="older_session", edited=True, state="ready" if complete else "needs_review",
-                          question=None if complete else "printing", asked=not complete, certain=PARTS if complete else ("card",), **fields)
+                draft.add(f"older-{digest}-{place}-{copy}", source="older_session", edited=True, **state, **fields)
         draft.touched = True
         draft.state.taken_over.append(f"scans:{digest}")
 
