@@ -10,7 +10,7 @@ import pytest
 import requests
 
 from src.services import deck_import_service as decks
-from src.services import sources
+from src.services import local_model, sources
 from src.services.pricing_service import PricingService
 
 REPO = Path(__file__).resolve().parents[1]
@@ -134,11 +134,29 @@ def test_having_been_offline_does_not_stop_a_person_from_trying_again(monkeypatc
 
 
 def test_no_other_module_asks_a_source_directly():
-    # The second look: one large download after a question, in parts that go on where they broke off, from two fixed addresses.
-    assert '"User-Agent": "OpenYuGi"' in (REPO / "src" / "services" / "local_model.py").read_text()
     for path in (REPO / "src" / "services").glob("*.py"):
-        if path.name not in ("sources.py", "local_model.py"):
+        if path.name not in ("sources.py", "local_model.py"):  # the second look: see the next test
             assert not re.search(r"requests\.(get|post|head|Session)\b", re.sub(r"#.*", "", path.read_text())), path.name
+
+
+def test_the_second_look_downloads_only_these_files_and_says_who_asks():
+    """It asks by itself, because a broken download of this size has to go on where it was. So all it may ask for stands here
+    once more: whoever changes an address or a checksum has to change it in both places."""
+    llama = "https://github.com/ggml-org/llama.cpp/releases/download/b13368/llama-b13368-bin-"
+    qwen = "https://huggingface.co/Qwen/Qwen3-VL-2B-Instruct-GGUF/resolve/52d6c8ffea26cc873ac5ad116f8631268d7eb503/"
+    assert {one.url: one.sha256 for one in (local_model.MODEL, local_model.EYES, *local_model.PROGRAMS.values())} == {
+        qwen + "Qwen3VL-2B-Instruct-Q4_K_M.gguf": "089d75c52f4b7ffc56ba998ffc50aae89fcafc755f9e7208aacca281dca6c2ae",
+        qwen + "mmproj-Qwen3VL-2B-Instruct-Q8_0.gguf": "f9a68fabba69c3b81e153367b2c7521030b0fa8bb0de400c9599c8e6725f9c82",
+        llama + "macos-arm64.tar.gz": "615d610946ca893197d29d6fe4fced29db4a65aafc06c6883617902cdf8b066c",
+        llama + "win-cpu-x64.zip": "6ddc1b22f4d41c191097cb1474e6ccc64d76f006c2b178cb04c61e64cddc103f",
+        llama + "ubuntu-x64.tar.gz": "20bc773e5520fd593df1cd7f51d9845f4b7e565296fbda940db739727358ba83",
+    }
+    files = local_model.ModelFiles("anywhere")
+    assert files.model == (local_model.MODEL, local_model.EYES) and files.program in (None, *local_model.PROGRAMS.values())
+    code = (REPO / "src" / "services" / "local_model.py").read_text()
+    assert set(re.findall(r"https?://[^\s\"']+", code)) == {llama, qwen}
+    assert re.findall(r"requests\.(?:get|post|put|head|request|Session)\b[^,]*", code) == ["requests.get(wanted.url"]
+    assert '"User-Agent": "OpenYuGi"' in code
 
 
 @pytest.mark.parametrize("error,said", [
