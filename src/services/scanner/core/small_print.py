@@ -317,14 +317,25 @@ def _trim(line):
     return line[:, max(0, run[0] - 4):run[-1] + 5] if len(run) > 60 else line
 
 
-def line_crops(gray, matrix, link: bool = False) -> List[np.ndarray]:
-    """A few tight crops of the line with the code, most likely one first."""
+# Where the code usually starts in its strip (median over recorded cards), and how much a row further off counts less.
+_CODE_ROW, _ROW_OFF = 41., 30.
+
+
+def line_crops(gray, matrix, link: bool = False, by_lines: bool = False) -> List[np.ndarray]:
+    """A few tight crops of the line with the code, most likely one first.
+
+    ``by_lines``: the place comes from printed lines and is less exact. Then the black text on its bright box just
+    below must not win over a dim code: contrast counts relative to the light, and rows close to the usual one more."""
     box = _LINK_CODE_BOX if link else _CODE_BOX
     strip = rectify(gray, matrix, box, _STRIP_SCALE)
-    edges = np.abs(np.diff(strip.astype(np.float32), axis=1))
+    light = strip.astype(np.float32)
+    edges = np.abs(np.diff(np.log(light + 12) if by_lines else light, axis=1))
     rows = np.minimum(edges, np.percentile(edges, 99)).mean(1)
     height = int(5.5 * _STRIP_SCALE)
-    top = int(np.convolve(rows, np.ones(height), "valid").argmax())
+    strength = np.convolve(rows, np.ones(height), "valid")
+    if by_lines:
+        strength *= np.exp(-.5 * ((np.arange(len(strength)) - _CODE_ROW) / _ROW_OFF) ** 2)
+    top = int(strength.argmax())
     crops = []
     for offset in (0, -4, 4):
         start = max(0, top - 3 + offset)
@@ -503,7 +514,8 @@ class PrintEvidence:
         places = [_LINK_CODE_PLACE if self._link else _CODE_PLACE] + [_PENDULUM_CODE_PLACE] * self._pendulum
         return any(x0 <= word.x <= x1 and y0 <= word.y <= y1 for x0, y0, x1, y1 in places)
 
-    def look(self, gray, matrix: Optional[np.ndarray], whole: Sequence[Line], lower: Sequence[Line]) -> PrintLook:
+    def look(self, gray, matrix: Optional[np.ndarray], whole: Sequence[Line], lower: Sequence[Line],
+             by_lines: bool = False) -> PrintLook:
         """Read one picture; nothing is counted yet. ``whole`` was read in all of it, ``lower`` in its
         ``lower_card``. ``matrix`` is None if the card was not found in it; then no place is known and nothing in
         it can prove a printing."""
@@ -527,7 +539,7 @@ class PrintEvidence:
         views = values = None
         supported = set(found)
         if self._net is not None and self.spellings:
-            views = self._net.views(line_crops(gray, matrix, self._link)[:1 if found else 3], 2.)
+            views = self._net.views(line_crops(gray, matrix, self._link, by_lines)[:1 if found else 3], 2.)
             values = self._net.explain_codes(views, self.spellings)
             best = max(values, key=values.get)
             if values[best] > self.CODE_FIT:

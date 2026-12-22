@@ -21,7 +21,7 @@ from typing import Any, Callable, Collection, Dict, List, Optional, Sequence, Tu
 import cv2
 import numpy as np
 
-from .align import Picture, Placement, place_by_text
+from .align import Picture, Placement, place_by_name, place_by_text
 from .catalog import Card, CoreCatalog, NameMatch, Printing, code_language, fold
 from .crop import Suggestion, suggest
 from .light import BLUR, Light, measure
@@ -592,6 +592,8 @@ class ScanSession:
         lower, place = (), where.matrix if where is not None else None
         if place is None and match is not None:
             place = place_by_text(lines)
+            if place is None:
+                place = place_by_name(lines, match.card.names, match.card.text_starts)
         if place is not None:
             lower = self._lines(lower_card(gray, place))        # of a finished card, too: it may be another copy
         return _Seen(gray, lines, match, where, place, lower, measure(gray, where.matrix if where is not None else None))
@@ -654,7 +656,7 @@ class ScanSession:
 
     @staticmethod
     def _print_look(evidence, seen) -> PrintLook:
-        return evidence.look(seen.gray, seen.place, seen.lines, seen.lower)
+        return evidence.look(seen.gray, seen.place, seen.lines, seen.lower, seen.where is None)
 
     def _other_copy(self, placed, seen, look, meta) -> Optional[_Placed]:
         """Another code than before is read on the same card, and the device noticed no change.

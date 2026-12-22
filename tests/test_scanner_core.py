@@ -16,7 +16,7 @@ cv2 = pytest.importorskip("cv2")
 from src.core.models import ApiCard
 from src.services.scanner.core import readers
 from src.services.scanner.core import second as second_module
-from src.services.scanner.core.align import CARD_H, CARD_W, Picture, outline_shift, place_by_text
+from src.services.scanner.core.align import CARD_H, CARD_W, Picture, outline_shift, place_by_name, place_by_text
 from src.services.scanner.core.catalog import CoreCatalog, code_language, fold
 from src.services.scanner.core.light import measure
 from src.services.scanner.core.portrait import from_frame
@@ -1669,6 +1669,97 @@ def test_two_printed_lines_place_the_lower_card_when_the_artwork_is_hidden(tmp_p
     reader.show("Lantern Keeper Ondra", LANTERN)                    # placed, but nothing confirms the name
     reader.whole += [kind, values]
     assert [items(session.add_frame(blank, FrameMeta(name)))[-1].reason for name in "c"] == ["unconfirmed"]
+
+
+SONAR = "Add one invented card from your deck to your hand, then shuffle it."
+
+
+def off_place(place, matrix):
+    """How many card pixels the code and the edition line are off."""
+    points = np.float64([[[224, 286], [72, 380]]])
+    seen = cv2.perspectiveTransform(cv2.perspectiveTransform(points, matrix), np.linalg.inv(place))
+    return np.linalg.norm(seen - points, axis=2).max()
+
+
+@pytest.mark.parametrize("angle", [0, 12, -20])
+def test_the_known_name_and_text_place_a_card_whose_other_lines_are_unreadable(angle):
+    matrix = np.vstack([cv2.getRotationMatrix2D((134, 195), angle, 2.6) + [[0, 0, 400], [0, 0, 600]], [0, 0, 1]])
+    names, starts = {"FR0ZEN50NAR"}, {fold(SONAR)}
+    title = printed(matrix, "FROZEN S0NAR", 18.2, 120, 30.4)
+    text = printed(matrix, "Add one invented card from your deck to", 19.3, 249, 301.6)
+    second = printed(matrix, "your hand, then shuffle it.", 19.3, 180, 312)
+    noise = printed(matrix, "20-", 200, 215, 250)
+    assert off_place(place_by_name([noise, title, second, text], names, starts), matrix) < 1
+    assert place_by_text([noise, title, second, text]) is None
+    kind = printed(matrix, "[MACHINE/SYNCHRO/EFFECT]", 19.1, 160, 301)
+    values = printed(matrix, "ATK/2800 DEF/1600", 142, 249.1, 364.3)
+    for lines in ([title, kind], [title, values], [title, kind, values]):
+        assert off_place(place_by_name(lines, names, ()), matrix) < 1
+
+    far = printed(np.diag([2.6, 2.6, 1.]), "ATK/2800 DEF/1600", 300, 407, 700)        # of a card lying elsewhere
+    low = printed(matrix, "[MACHINE/SYNCHRO/EFFECT]", 19.1, 160, 350)
+    small = np.diag([.25, .25, 1.]) @ matrix
+    start, _, end = cv2.perspectiveTransform(np.float64([[[19.3, 301.6], [0, 0], [249, 301.6]]]), matrix)[0]
+    side = cv2.getRotationMatrix2D(tuple(start), 8, 1.) @ [*end, 1.]
+    slanted = Line(SONAR, 1., tuple(map(float, (*start, *side, *side, *start))))
+    for lines in ([title], [text], [second, title], [title, title, text], [title, text, text], [title, kind, far],
+                  [title, low, values], [title, slanted],
+                  [printed(matrix, "BURNING HARBOUR", 18.2, 120, 30.4), text],
+                  [title, printed(matrix, "Banish every spring found in the observatory", 19.3, 249, 301.6)],
+                  [printed(small, "FROZEN SONAR", 18.2, 120, 30.4), printed(small, SONAR, 19.3, 249, 301.6)]):
+        assert place_by_name(lines, names, starts) is None
+
+
+def test_a_place_from_the_name_shows_the_printing_and_is_known_to_be_rough(tmp_path, monkeypatch):
+    from src.services.scanner.core import small_print
+    matrix, rough = np.array([[2.6, 0., 200.], [0., 2.6, 300.], [0., 0., 1.]]), []
+    crops = small_print.line_crops
+    monkeypatch.setattr(small_print, "line_crops", lambda *a: rough.append(a[3]) or crops(*a))
+    reader, name = ScriptedReader(), "Frozen Sonar"
+    spell = record(7, name, SONAR, [("TSTA-EN001", "Common")], "Spell Card")
+    session = ScanSession(CoreCatalog({"en": [spell, record(8, "Tin Owl", LANTERN, [])]}), reader, str(tmp_path),
+                          net=SeesText({"TSTA-EN001": -1.}))
+    reader.show(name, SONAR, "TSTA-EN001")
+    reader.whole = [printed(matrix, name.upper(), 18.2, 120, 30.4), printed(matrix, SONAR, 19.3, 249, 301.6),
+                    printed(matrix, "20-", 200, 215, 250), printed(matrix, "15-", 200, 215, 230)]
+    blank = np.full((1920, 1080), 140, np.uint8)
+    shown = items(session.add_frame(blank, FrameMeta("a")))[-1]
+    assert (shown.set_code.value, shown.set_code.state, rough) == ("TSTA-EN001", "certain", [True])
+    card = picture_of(7, tmp_path)                                  # its artwork is seen: the place is exact
+    session.clear()
+    session.add_frame(photo(card), FrameMeta("c"))
+    assert rough[1:] == [False]
+
+
+def test_the_slant_of_the_lines_shows_the_tilt_of_the_card():
+    """A picture taken from the side leans the card: a turn and a size alone would miss the code."""
+    lean = np.array([[2.6, 0., 400.], [.13, 2.6, 600.], [0., 0., 1.]])
+    lines = [printed(lean, "FROZEN SONAR", 18.2, 120, 30.4), printed(lean, SONAR, 19.3, 249, 301.6)]
+    assert off_place(place_by_name(lines, {fold("Frozen Sonar")}, {fold(SONAR)}), lean) < 4
+
+
+def test_the_catalogue_knows_names_in_every_language_and_how_spells_begin():
+    spell = record(1, "Frozen Sonar", SONAR, [("TSTA-EN001", "Common")], "Spell Card")
+    german = record(1, "Eisiges Echolot", "Füge eine Karte hinzu.", [], "Spell Card")
+    beast = record(2, "Tin Owl", LANTERN, [("TSTA-EN002", "Common")])
+    catalog = CoreCatalog({"en": [spell, beast], "de": [german]})
+    assert catalog.by_id[1].names == {fold("Frozen Sonar"), fold("Eisiges Echolot")}
+    assert len(catalog.by_id[1].text_starts) == 2 and any(start.startswith(fold(SONAR)[:20]) for start in catalog.by_id[1].text_starts)
+    assert not catalog.by_id[2].text_starts            # above its text stands the type line
+
+
+@pytest.mark.parametrize("by_lines", [True, False])
+def test_black_text_on_the_bright_box_does_not_hide_a_dim_code_where_the_place_is_rough(by_lines):
+    from src.services.scanner.core.small_print import line_crops
+    code = np.full((391 * 4, 268 * 4), 40, np.uint8)
+    for x in range(180 * 4, 246 * 4, 12):
+        code[281 * 4:286 * 4, x:x + 5] = 8              # dark on a dark frame
+    both = code.copy()
+    both[1158:] = 230
+    for x in range(180 * 4, 246 * 4, 20):
+        both[1162:1184, x:x + 9] = 10                   # the text below: black on white
+    only, seen = (line_crops(picture, np.diag([4., 4., 1.]), by_lines=by_lines)[1][6:26] for picture in (code, both))
+    assert (np.corrcoef(only.ravel(), seen.ravel())[0, 1] > .8) == by_lines
 
 
 def test_few_reference_pictures_are_kept_in_memory():

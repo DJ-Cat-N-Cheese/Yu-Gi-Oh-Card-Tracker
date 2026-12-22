@@ -66,6 +66,8 @@ class Card:
     link: bool = False
     pendulum: bool = False
     printings: Dict[str, List[Printing]] = field(default_factory=dict)
+    names: Set[str] = field(default_factory=set)              # folded, in every language
+    text_starts: Set[str] = field(default_factory=set)        # the same for the first words of a spell or trap
     _spellings: Optional[Dict[str, str]] = None
 
     def spellings(self) -> Dict[str, str]:
@@ -188,6 +190,9 @@ class CoreCatalog:
                     card.ids.append(record.id)
                 self._add_printings(card, record)
                 facts.setdefault(id(card), facts_of(record))
+                card.names.add(fold(record.name))
+                if any(kind in (record.type or "").lower() for kind in ("spell", "trap")):
+                    card.text_starts.add(fold((record.desc or "")[:80]))
                 title = normalize_card_name(record.name)
                 if len(title) >= 3:
                     titles[title].append((card, language))
