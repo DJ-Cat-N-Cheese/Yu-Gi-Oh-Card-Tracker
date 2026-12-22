@@ -6,6 +6,7 @@ import { ApiError } from "../api/errors";
 import type { components } from "../api/schema";
 import { say } from "../ui/say";
 import { useChange } from "./change";
+import { productPhoto } from "./addresses";
 import type { QueryArea } from "./keys";
 import { useLive } from "./live";
 import { cardsOf, type Item, mine, sayStep } from "./scan";
@@ -28,6 +29,8 @@ export const openingQuery = (id: string) => queryOptions({
   queryKey: ["sealed", "opening", id],
   queryFn: ({ signal }) => take(api.GET("/api/v1/openings/{opening_id}", { params: { path: { opening_id: id } }, signal })),
 });
+/** The address of the own picture of the product that an opening is from. */
+export const ownPicture = ({ product_id: product, picture }: Pick<Opening, "product_id" | "picture">): string | undefined => (product && picture ? productPhoto(product, picture) : undefined);
 export const isRunning = ({ status }: Pick<Opening, "status">): boolean => status !== "finished";
 export const openingAddress = (id: string): string => `/sealed/openings/${encodeURIComponent(id)}`;
 

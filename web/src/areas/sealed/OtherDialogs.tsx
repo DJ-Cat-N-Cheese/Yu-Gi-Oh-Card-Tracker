@@ -4,6 +4,7 @@ import { useState } from "react";
 import { api, take } from "../../api/client";
 import { messageOf } from "../../api/errors";
 import type { components } from "../../api/schema";
+import { storagePhoto } from "../../data/addresses";
 import { collectionName } from "../../data/openCollection";
 import { useOpenLibrary } from "../../data/openLibrary";
 import { onceKnown, useHeld, useLedgerChange } from "../../data/openings";
@@ -13,6 +14,7 @@ import { Select, TextField } from "../../ui/Field";
 import { LoadingRows } from "../../ui/Loading";
 import { Note } from "../../ui/Note";
 import { NotSavedNote } from "../../ui/NotSavedNote";
+import { ProductPicture } from "../../ui/ProductPicture";
 import { List, Row } from "../../ui/Row";
 import { fieldsReady, useField } from "../../ui/useField";
 import { useCopies } from "./CopiesFields";
@@ -42,7 +44,7 @@ export function OldStorages({ storages, onMove }: { storages: readonly OldStorag
           <List label="Storages of the old kind">
             {storages.map((one) => (
               <Row
-                key={oldKey(one)} title={one.storage} detail={[several && collectionName(one.collection), one.cards > 0 ? `holds ${countOf(one.cards, "card")}` : "holds no cards"].filter(Boolean).join(", ")}
+                key={oldKey(one)} title={one.storage} {...(one.image_path && { before: <ProductPicture own={storagePhoto(one.collection, one.storage, one.image_path)} codes={one.proposal.set_codes ?? []} name={one.storage} /> })} detail={[several && collectionName(one.collection), one.cards > 0 ? `holds ${countOf(one.cards, "card")}` : "holds no cards"].filter(Boolean).join(", ")}
                 actions={<span className="sealed-buttons">
                   <Button small busy={keep.busy} onClick={() => keep.run({ collection: one.collection, storage: one.storage })}>Keep as storage<span className="sr">: {one.storage}</span></Button>
                   <Button small onClick={() => onMove(oldKey(one))}>Move to Sealed<span className="sr">: {one.storage}</span></Button>
@@ -84,7 +86,7 @@ function OldForm({ storage, products, onSave }: { storage: OldStorage; products:
   };
   return (
     <form id={OLD} className="sealed-form" noValidate onSubmit={(event) => { event.preventDefault(); if (fieldsReady(event.currentTarget, [...(known ? [] : form.fields), ...copies.fields])) save(); }}>
-      <p className="small">{storage.cards > 0 ? `${countOf(storage.cards, "card")} in it stay where they are; the storage becomes a box.` : "The storage goes, the product comes."}</p>
+      <p className="small">{storage.cards > 0 ? `${countOf(storage.cards, "card")} in it stay where they are; the storage becomes a box.` : "The storage goes, the product comes."}{storage.image_path && " Its photo comes along."}</p>
       {products.length > 0 && (
         <Select label="Product" value={known} onChange={({ target }) => setKnown(target.value)}>
           <option value="">New product</option>
