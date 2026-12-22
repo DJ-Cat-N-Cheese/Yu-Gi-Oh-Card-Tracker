@@ -688,6 +688,21 @@ def build_server(api: OpenYuGiApi, *, output_dir: Optional[str] = None) -> MCPSe
             return (await call("GET", "/prices/latest", params=params)).data
         return (await call("GET", "/prices/history", params={**params, "since": since})).data
 
+    @tool(read_only=True, needs=("GET", "/prices/value", PRICES))
+    async def prices_value(
+        item: Annotated[str, Field(description="card:<card id>/<variant id> or sealed:cm-<Cardmarket product number>")],
+        day: Annotated[Optional[str], Field(description="YYYY-MM-DD; default today")] = None,
+        products: Annotated[bool, Field(description="Also the market products behind the value")] = False,
+    ) -> Dict[str, Any]:
+        """What one printing or sealed product is worth, in EUR, with range and certainty. amount null means unknown,
+        not 0. link_confirmed false: it is not proven which version of the card the prices belong to; the amount is
+        then the cheapest version. products=true lists the possible ones with their values."""
+        data = (await call("GET", "/prices/value", params={"item": item, "day": day})).data
+        if products:
+            await api.require("GET", "/prices/links", PRICES)
+            data = {**data, "products": (await call("GET", "/prices/links", params={"item": item})).data}
+        return data
+
     # ------------------------------------------------------------------ purchases (feature-detected, #603)
 
     PURCHASES = "purchases"
@@ -745,7 +760,7 @@ def build_server(api: OpenYuGiApi, *, output_dir: Optional[str] = None) -> MCPSe
         if not report:
             return None
         keys = ("dry_run", "high_res", "catalog", "images", "printings", "download", "requests", "seconds",
-                "konami_blocked", "art_check", "attribution", "notes")
+                "art_check", "attribution", "notes")
         out = {k: report[k] for k in keys if k in report}
         for key in ("missing", "ambiguous", "pending", "local_only", "failed", "printings_missing",
                     "printings_art_mismatch", "printings_ambiguous", "printings_unmatched", "would_replace", "replaced"):

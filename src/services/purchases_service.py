@@ -20,7 +20,7 @@ import tempfile
 import threading
 import uuid
 from datetime import date, datetime, timezone
-from typing import Any, Dict, List, Literal, Optional, Tuple
+from typing import Any, Dict, Iterable, List, Literal, Optional, Tuple
 
 from pydantic import BaseModel, Field, field_validator, model_validator
 
@@ -170,6 +170,22 @@ def order_fingerprint(platform: str, seller: Optional[str], order_date: Optional
     )
     raw = json.dumps([platform, (seller or "").lower(), order_date, rows])
     return hashlib.sha256(raw.encode("utf-8")).hexdigest()[:24]
+
+
+def _content_mark(raw: Dict[str, Any]) -> str:
+    return order_fingerprint(raw.get("platform") or "other", raw.get("seller"), raw.get("order_date"),
+                             [PurchaseItem(**item) for item in raw.get("items") or []])
+
+
+def fingerprinted(doc: Dict[str, Any]) -> List[str]:
+    """The orders whose stored fingerprint is that of their present content."""
+    return [oid for oid, raw in doc["orders"].items() if raw.get("import_fingerprint") and raw["import_fingerprint"] == _content_mark(raw)]
+
+
+def renew_fingerprints(doc: Dict[str, Any], order_ids: Iterable[str]) -> None:
+    """After the printings in them got other names: the same order is still recognised when it is imported again."""
+    for oid in order_ids:
+        doc["orders"][oid]["import_fingerprint"] = _content_mark(doc["orders"][oid])
 
 
 class PurchasesService:

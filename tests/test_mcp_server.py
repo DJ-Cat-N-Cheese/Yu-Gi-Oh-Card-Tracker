@@ -268,6 +268,8 @@ OPTIONAL_ROUTES = {
     "/api/v1/prices/points/batch": ["post"],
     "/api/v1/prices/history": ["get"],
     "/api/v1/prices/latest": ["get"],
+    "/api/v1/prices/value": ["get"],
+    "/api/v1/prices/links": ["get", "put", "delete"],
     "/api/v1/purchases": ["get", "post"],
     "/api/v1/scan": ["post"],
     "/api/v1/scan/{scan_id}/commit": ["post"],
@@ -306,6 +308,8 @@ def fake():
             return httpx.Response(200, json={"count": 2, "message": "ok"}, headers=headers)
         if path.startswith("/api/v1/prices/points"):
             return httpx.Response(201, json={"accepted": 1, "unchanged": 0, "rejected": []}, headers=headers)
+        if path in ("/api/v1/prices/value", "/api/v1/prices/links"):
+            return httpx.Response(200, json={"asked": path.rsplit("/", 1)[1], **dict(request.url.params)})
         if path.startswith("/api/v1/db/update"):
             return httpx.Response(200, json={"report": {"counts": {"rename": 1}}, "items": [], "total": 0,
                                              "dry_run": True, "would_apply": 0}, headers=headers)
@@ -404,6 +408,16 @@ def test_price_purchase_scan_and_backup_tools(fake, tmp_path):
     assert _data(run(_call(api, "prices_query", {"card_id": 1})))  # R1-07: an integer id works too
     assert _sent(seen, "GET", "/api/v1/prices/latest")[1] == {"card_id": "1"}
     assert "not valid base64" in _error(run(_call(api, "scan_photo", {"image_base64": "***"})))
+
+
+def test_prices_value_reads_only(fake):
+    api, seen = fake
+    item = "card:1/v1"
+    value, both = run(_calls(api, ("prices_value", {"item": item, "day": "2026-12-01"}),
+                             ("prices_value", {"item": item, "products": True})))
+    assert _data(value) == {"asked": "value", "item": item, "day": "2026-12-01"}
+    assert _data(both)["products"] == {"asked": "links", "item": item}
+    assert {r.method for r in seen} == {"GET"}
 
 
 def test_optional_tools_say_when_the_server_lacks_the_feature():

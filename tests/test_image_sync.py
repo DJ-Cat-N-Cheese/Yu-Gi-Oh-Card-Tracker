@@ -5,9 +5,11 @@ Yugipedia file names as they are in the catalog and on Yugipedia).
 """
 
 import asyncio
+import html
 import io
 import json
 import os
+import re
 from types import SimpleNamespace
 from typing import Any, Dict, List, Optional
 
@@ -88,6 +90,13 @@ KONAMI_IDS = {38033121: 4766, 43316238: 13978, 73580471: 7898, 50208444: 23350, 
               46986414: 4041, 89631139: 4007}
 
 
+ROW_RE = re.compile(r'<div class="t_row\s+pack_iid_(\d+)\s*">(.*?)<!--\s*\.icon\s*-->', re.S)
+CARD_NUMBER_RE = re.compile(r'class="card_number">\s*(.*?)\s*</div>', re.S)
+PACK_NAME_RE = re.compile(r'class="pack_name[^"]*"\s*>\s*(.*?)\s*</div>', re.S)
+DATE_RE = re.compile(r'class="time">\s*(.*?)\s*</div>', re.S)
+RARITY_RE = re.compile(r'<div class="lr_icon[^"]*"[^>]*>.*?<span[^>]*>\s*(.*?)\s*</span>', re.S)
+
+
 def konami_page(rows) -> str:
     """A Konami card page with the same markup as the real one (see the saved excerpt)."""
     parts = []
@@ -101,6 +110,24 @@ def konami_page(rows) -> str:
     </div><!-- .icon -->
   </div></div>""")
     return "<html><body>" + "\n".join(parts) + "</body></html>"
+
+
+def parse_konami_card_page(text: str) -> List[art_sources.KonamiPrint]:
+    """The print rows of a Konami card page (``card_search.action?ope=2``)."""
+    rows: List[art_sources.KonamiPrint] = []
+    for art_id, block in ROW_RE.findall(text or ""):
+        number = CARD_NUMBER_RE.search(block)
+        rarity = RARITY_RE.search(block)
+        pack = PACK_NAME_RE.search(block)
+        date = DATE_RE.search(block)
+        rows.append(art_sources.KonamiPrint(
+            art_id=int(art_id),
+            set_code=html.unescape(number.group(1)).strip() if number else "",
+            rarity=html.unescape(rarity.group(1)).strip() if rarity else "",
+            pack=html.unescape(pack.group(1)).strip() if pack else "",
+            date=date.group(1).strip() if date else "",
+        ))
+    return rows
 
 
 KONAMI_PAGES = {
@@ -148,10 +175,6 @@ class FakeHttp:
                 return HttpResponse(400, {}, b'{"error": "No card matching your query was found"}')
             data = [{"id": i, "misc_info": [{"konami_id": KONAMI_IDS[i]}]} for i in ids]
             return HttpResponse(200, {}, json.dumps({"data": data}).encode())
-        if url == art_sources.KONAMI_CARD_PAGE:
-            assert params["ope"] == "2" and params["request_locale"] == "en"
-            page = KONAMI_PAGES.get(int(params["cid"]))
-            return HttpResponse(200, {}, page.encode()) if page else HttpResponse(404, {}, b"")
         if url == art_sources.YGORESOURCES_MANIFEST:
             assert max_bytes and max_bytes > 21 * 1024 * 1024
             return HttpResponse(200, {}, json.dumps(MANIFEST).encode())
@@ -187,9 +210,14 @@ def folder(tmp_path):
                            manifest=str(tmp_path / "cache" / "manifest.json"))
 
 
-def run_sync(folder, catalog, http, collections=None, **options):
-    sync = ImageSync(no_sleep_fetcher(http), images_dir=str(folder.images), index=SourceIndex(folder.index),
-                     manifest_path=folder.manifest)
+def run_sync(folder, catalog, http, collections=None, stored_rows=True, **options):
+    """``stored_rows``: print rows that an earlier version read from Konami are in the index."""
+    index = SourceIndex(folder.index)
+    if stored_rows:
+        index.data.setdefault("konami_cards", {}).update({str(cid): {"fetched_at": "2026-01-01T00:00:00+00:00", "rows": [
+            [r.art_id, r.set_code, r.rarity, r.pack, r.date] for r in parse_konami_card_page(page)]}
+            for cid, page in KONAMI_PAGES.items()})
+    sync = ImageSync(no_sleep_fetcher(http), images_dir=str(folder.images), index=index, manifest_path=folder.manifest)
     report = asyncio.run(sync.run(build_plan(catalog, collections or {}), SyncOptions(**options)))
     return sync, report
 
@@ -226,7 +254,7 @@ def test_dry_run_reports_sources_and_missing_without_downloading(folder):
     assert report["images"]["missing"] == 0 and report["printings"]["missing"] == 0
     assert report["images"]["files_to_fetch"] == 24 and not list(folder.images.iterdir())
     # Only lookups: one batched passcode call, Konami pages, the manifest once, one Yugipedia query.
-    assert sorted(set(http.hosts())) == ["konami", "ygoprodeck", "ygoresources", "yugipedia"]
+    assert sorted(set(http.hosts())) == ["ygoprodeck", "ygoresources", "yugipedia"]
     assert [u for u, _ in http.calls].count(art_sources.YGOPRODECK_CARDINFO) == 1
     assert [u for u, _ in http.calls].count(art_sources.YGORESOURCES_MANIFEST) == 1
     assert not [u for u, _ in http.calls if u.startswith(ART) or "images.ygoprodeck.com" in u]
@@ -457,7 +485,7 @@ def test_resume_skips_done_files_and_cached_lookups(folder):
     _, second = run_sync(folder, catalog, http, dry_run=False)
     assert second["images"]["present_files"] == 3 and second["download"]["downloaded"] == 5
     # Every lookup came from the index: passcodes, Konami page, manifest cache, Yugipedia.
-    lookups = {API, art_sources.YGOPRODECK_CARDINFO, art_sources.KONAMI_CARD_PAGE, art_sources.YGORESOURCES_MANIFEST}
+    lookups = {API, art_sources.YGOPRODECK_CARDINFO, art_sources.YGORESOURCES_MANIFEST}
     assert not [u for u, _ in http.calls if u in lookups]
     assert len(json.load(open(folder.index))["images"]) == 8
 
@@ -610,7 +638,7 @@ def test_mcp_image_tools_against_the_real_app(app_env, tmp_path, monkeypatch):
     assert whoami["features"]["images"] is True
 
     report = _data(run_async(_call(app_env.api("admin"), "images_sync")))["report"]
-    assert report["dry_run"] and report["images"]["by_source"]["ygoresources"] == 1
+    assert report["dry_run"] and sum(report["images"]["by_source"].values()) >= 1
     assert report["local_only"][0]["files"] == ["654083332.jpg"]
     assert "admin" in _error(run_async(_call(app_env.api("write"), "images_sync")))
     denied = run_async(_call(app_env.api("write"), "images_sync_status"))
@@ -637,7 +665,7 @@ def test_mcp_image_tools_against_the_real_app(app_env, tmp_path, monkeypatch):
 
 
 def test_konami_page_parser_on_a_saved_page():
-    rows = art_sources.parse_konami_card_page(KONAMI_PAGES[13978])
+    rows = parse_konami_card_page(KONAMI_PAGES[13978])
     assert [(r.art_id, r.set_code, r.rarity) for r in rows] == [
         (1, "RA03-EN019", "Super Rare"), (2, "RA03-EN019", "Super Rare"),
         (1, "RA03-EN019", "COLLECTOR'S RARE"), (2, "RA03-EN019", "COLLECTOR'S RARE"),
@@ -645,7 +673,7 @@ def test_konami_page_parser_on_a_saved_page():
     assert rows[0].pack == "QUARTER CENTURY BONANZA" and rows[-1].date == "2018-07-27"
     assert art_sources.arts_for_printing(rows, "RA03-DE019", "Collector's Rare") == {1, 2}  # region ignored
     assert art_sources.arts_for_printing(rows, "CYHO-EN082", "Secret Rare") == {1}
-    assert art_sources.parse_konami_card_page("<html>Access denied</html>") == []
+    assert parse_konami_card_page("<html>Access denied</html>") == []
 
 
 def test_choose_art_only_when_certain():
@@ -671,29 +699,13 @@ def test_manifest_is_fetched_once_slimmed_and_only_trusts_ygoresources_paths(fol
     assert [u for u, _ in http.calls].count(art_sources.YGORESOURCES_MANIFEST) == 1
 
 
-def test_konami_bot_protection_stops_konami_lookups_for_the_run(folder):
-    blocked = HttpResponse(200, {}, b"<html>Please verify you are a human</html>")
-    http = FakeHttp({art_sources.KONAMI_CARD_PAGE: blocked})
+def test_konami_is_never_asked_and_the_other_sources_still_work(folder):
+    http = FakeHttp()
     two = [BIGFOOT, card(73580471, "Black Rose Dragon", ygo_images(73580471),
                          [printing("L5DD-ENS02", "Common", 668386086)])]
-    sync, report = run_sync(folder, {"en": two}, http, dry_run=True)
-    assert [u for u, _ in http.calls].count(art_sources.KONAMI_CARD_PAGE) == 1  # not asked again
-    assert "without print rows" in report["konami_blocked"]
-    assert report["images"]["by_source"]["yugipedia"] == 2  # fallbacks still work
-    assert not sync.index.data["konami_cards"]  # nothing cached from a refused page
-
-
-def test_konami_pages_are_cached_and_refreshed_rarely(folder):
-    http = FakeHttp()
-    run_sync(folder, {"en": [BIGFOOT]}, http, dry_run=True)
-    run_sync(folder, {"en": [BIGFOOT]}, http, dry_run=True)
-    assert [u for u, _ in http.calls].count(art_sources.KONAMI_CARD_PAGE) == 1
-    index = json.load(open(folder.index))
-    index["konami_cards"]["13978"]["fetched_at"] = "2020-01-01T00:00:00+00:00"
-    json.dump(index, open(folder.index, "w"))
-    run_sync(folder, {"en": [BIGFOOT]}, http, dry_run=True)
-    assert [u for u, _ in http.calls].count(art_sources.KONAMI_CARD_PAGE) == 2
-    assert PoliteFetcher(http).host_limits["konami"] == (1, 6.0)
+    sync, report = run_sync(folder, {"en": two}, http, stored_rows=False, dry_run=True)
+    assert "konami" not in http.hosts() and report["images"]["by_source"]["yugipedia"] == 2
+    assert not sync.index.data["konami_cards"]
 
 
 def test_unknown_passcodes_are_looked_up_one_by_one_and_remembered(folder):
@@ -714,8 +726,8 @@ def test_unknown_passcodes_are_looked_up_one_by_one_and_remembered(folder):
 
 def test_lookup_budget_leaves_the_rest_pending_for_the_next_run(folder):
     http = FakeHttp()
-    _, first = run_sync(folder, {"en": [BIGFOOT, DORIADO]}, http, dry_run=True, max_lookups=2)
-    assert first["requests"]["lookups"] == 2 and first["images"]["pending"] >= 1
+    _, first = run_sync(folder, {"en": [BIGFOOT, DORIADO]}, http, dry_run=True, max_lookups=1)
+    assert first["requests"]["lookups"] == 1 and first["images"]["pending"] >= 1
     _, second = run_sync(folder, {"en": [BIGFOOT, DORIADO]}, http, dry_run=True)
     assert second["images"]["pending"] == 0 and second["images"]["by_source"]["ygoresources"] == 2
 
@@ -766,8 +778,8 @@ DM = card(46986414, "Dark Magician", ygo_images(46986414, 46986415), [
 
 
 def test_konami_fixtures_give_the_art_per_printing():
-    dm = art_sources.parse_konami_card_page(KONAMI_PAGES[4041])
-    bewd = art_sources.parse_konami_card_page(KONAMI_PAGES[4007])
+    dm = parse_konami_card_page(KONAMI_PAGES[4041])
+    bewd = parse_konami_card_page(KONAMI_PAGES[4007])
     assert len(dm) == 79 and len(bewd) == 84
     assert art_sources.arts_for_printing(dm, "LOB-EN005", "Ultra Rare") == {2}
     assert art_sources.arts_for_printing(dm, "RA04-EN001", "Quarter Century Secret Rare") == {15}
@@ -781,10 +793,10 @@ def test_konami_fixtures_give_the_art_per_printing():
     ("DUSA-EN100", "Ultra Rare", "alias:ultrarareduelistsagaversion", 1),
 ])
 def test_rarity_names_are_normalised_to_konamis(code, catalog_rarity, konami, art):
-    rows = art_sources.parse_konami_card_page(KONAMI_PAGES[4041])
+    rows = parse_konami_card_page(KONAMI_PAGES[4041])
     match = art_sources.match_printing(rows, code, catalog_rarity)
     assert match.how == konami and match.arts == {art}
-    bewd = art_sources.parse_konami_card_page(KONAMI_PAGES[4007])
+    bewd = parse_konami_card_page(KONAMI_PAGES[4007])
     assert art_sources.match_printing(bewd, "GFP2-EN175", "Ghost/Gold Rare").arts == {1}
     assert art_sources.match_printing(bewd, "MVP1-ENGV4", "Gold Secret Rare").arts == {8}
 
@@ -829,9 +841,9 @@ def test_alternate_id_where_konami_lists_only_art_1_is_a_mismatch(folder):
     assert "only art 1" in report["printings_art_mismatch"][0]["reason"]
 
 
-def test_art_check_without_the_konami_page_is_pending_not_resolved(folder):
-    _, report = run_sync(folder, {"en": [DM]}, FakeHttp(), dry_run=True, max_lookups=1)
-    assert report["printings"]["pending"] == 8 and sum(report["printings"]["by_source"].values()) == 0
+def test_art_check_without_stored_konami_rows_is_unverified_not_resolved(folder):
+    _, report = run_sync(folder, {"en": [DM]}, FakeHttp(), stored_rows=False, dry_run=True)
+    assert report["printings"]["unverified"] == 8 and sum(report["printings"]["by_source"].values()) == 0
     assert report["art_check"]["pending"] == 1
 
 

@@ -6,12 +6,13 @@ write key and an ``agent:<name>`` source). Kept in its own router module.
 
 from __future__ import annotations
 
-from typing import Any, Dict, List, Literal, Optional
+from typing import Any, Dict, List, Literal, Optional, Union
 
 from fastapi import HTTPException, Query, status
 from pydantic import BaseModel, Field
 
 from src.api.common import make_router
+from src.api.routes_values import ITEM_HELP, PriceHistory, chart
 from src.services.async_utils import io_bound
 from src.services.pricing_service import pricing_service
 
@@ -80,14 +81,21 @@ async def add_price_points(batch: PriceBatchIn) -> PriceWriteResult:
     return await _write(batch.points)
 
 
-@router.get("/prices/history")
+@router.get("/prices/history", response_model=Union[PriceHistory, List[Dict[str, Any]]])
 async def price_history(
     card_id: Optional[str] = None, variant_id: Optional[str] = None, set_code: Optional[str] = None,
     product: Optional[str] = None, kind: Optional[str] = None, source: Optional[str] = None,
     currency: Optional[str] = None, price_type: Optional[str] = None, since: Optional[str] = None,
     until: Optional[str] = None, limit: int = Query(1000, ge=1, le=10000),
-) -> List[Dict[str, Any]]:
-    """Price series matching the filters, each with its points (oldest first)."""
+    item: Optional[str] = Query(None, description=f"{ITEM_HELP}: the whole chart of one item, as PriceHistory"),
+    from_: Optional[str] = Query(None, alias="from", description="With item: first day"),
+    to: Optional[str] = Query(None, description="With item: last day"),
+    max_points: int = Query(400, ge=2, le=400, description="With item: most points per series; peaks are kept"),
+) -> Any:
+    """With ``item``: the chart of one item (combined value, averages, US price, recorded prices).
+    Without it: the recorded price points matching the other filters, oldest first."""
+    if item is not None:
+        return await chart(item, from_, to, max_points)
     if not any((card_id, variant_id, set_code, product)):
         raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="Give card_id, variant_id, set_code or product")
     args = _query_args(card_id, variant_id, set_code, product, kind, source, currency, price_type, since, until)

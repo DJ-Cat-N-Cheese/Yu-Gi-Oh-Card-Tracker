@@ -5,7 +5,7 @@ import logging
 from src.core import audit_snapshots
 from src.core.file_locks import lock_for
 from src.services.async_utils import io_bound
-from src.services.sources import app_user_agent, refused_until, remember_refusal
+from src.services.sources import SOURCES, app_user_agent, refused_until, remember_refusal, source_enabled
 from typing import Dict, List, Optional
 from datetime import datetime
 import re
@@ -31,13 +31,17 @@ class BanlistService:
     def _request(self, method, url: str):
         """One request under the app's own name. A site that refused it is not asked again for a day."""
         host = urlsplit(url).hostname
+        if host in SOURCES["konami"].hosts and not source_enabled("konami"):
+            return self._refuse("Konami is switched off in the automatic updates, so its page was not asked")
         until = refused_until(url)
         if not until:
             response = method(url, headers={"User-Agent": app_user_agent()}, timeout=60)
             if response.status_code not in (401, 403):
                 return response
             until = remember_refusal(url, response.status_code)
-        problem = f"{host} refused the app and is not asked again before {until}"
+        self._refuse(f"{host} refused the app and is not asked again before {until}")
+
+    def _refuse(self, problem: str):
         if problem not in self.problems:
             self.problems.append(problem)
         raise ConnectionError(problem)

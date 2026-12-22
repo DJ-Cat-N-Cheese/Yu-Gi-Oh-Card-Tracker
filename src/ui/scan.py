@@ -35,6 +35,7 @@ from src.ui.save_conflict import error_text, save_collection_from_ui
 from src.core.models import Collection, CollectionCard, CollectionVariant, CollectionEntry, ApiCard
 from src.services.collection_editor import CollectionEditor, EditError
 from src.services.undo_service import UndoError, UndoService, log_records, record_change
+from src.services.printing_moves import open_scan_pages
 from src.services.ygo_api import ygo_service
 from src.services.image_manager import image_manager
 from src.services.scanner.previews import CapturePreviews
@@ -2180,6 +2181,7 @@ class ScanPage:
     def load_recent_scans(self):
         """Loads scans from temp file, handling migration from list to Collection."""
         temp_path = self.temp_scans_path
+        open_scan_pages.add(self)  # loaded again when the catalog repair changes the file
 
         if not os.path.exists(temp_path):
             self.recent_collection = Collection(name="Recent Scans")

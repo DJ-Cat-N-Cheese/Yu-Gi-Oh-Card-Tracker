@@ -17,7 +17,6 @@ The caller falls back to a Yugipedia gallery file, then a YGOPRODeck image.
 
 from __future__ import annotations
 
-import html
 import json
 import logging
 import os
@@ -33,23 +32,16 @@ from src.core.file_locks import lock_for
 logger = logging.getLogger(__name__)
 
 YGOPRODECK_CARDINFO = "https://db.ygoprodeck.com/api/v7/cardinfo.php"
-KONAMI_CARD_PAGE = "https://www.db.yugioh-card.com/yugiohdb/card_search.action"
 YGORESOURCES_MANIFEST = "https://artworks.ygoresources.com/manifest.json"
 
 MANIFEST_CACHE = os.path.join("data", "image_cache", "ygoresources_manifest.json")
 MANIFEST_MAX_AGE = 30 * 24 * 3600
-KONAMI_MAX_AGE = 180 * 24 * 3600
 MANIFEST_MAX_BYTES = 64 * 1024 * 1024
 MISC_BATCH = 50
 FULL_LIST_FROM = 200  # more passcodes than this: fetch YGOPRODeck's whole list once
 MISC_ALL_MAX_BYTES = 80 * 1024 * 1024
 CUSTOM_ID_START = 100_000_000  # real passcodes have at most 8 digits
 
-ROW_RE = re.compile(r'<div class="t_row\s+pack_iid_(\d+)\s*">(.*?)<!--\s*\.icon\s*-->', re.S)
-CARD_NUMBER_RE = re.compile(r'class="card_number">\s*(.*?)\s*</div>', re.S)
-PACK_NAME_RE = re.compile(r'class="pack_name[^"]*"\s*>\s*(.*?)\s*</div>', re.S)
-DATE_RE = re.compile(r'class="time">\s*(.*?)\s*</div>', re.S)
-RARITY_RE = re.compile(r'<div class="lr_icon[^"]*"[^>]*>.*?<span[^>]*>\s*(.*?)\s*</span>', re.S)
 CODE_RE = re.compile(r"^(?P<prefix>[A-Za-z0-9]+)-(?P<region>[A-Za-z]{0,2})(?P<num>[A-Za-z]?[0-9]+[A-Za-z]?)$")
 
 
@@ -60,28 +52,6 @@ class KonamiPrint:
     rarity: str
     pack: str = ""
     date: str = ""
-
-
-def parse_konami_card_page(text: str) -> List[KonamiPrint]:
-    """The print rows of a Konami card page (``card_search.action?ope=2``)."""
-    rows: List[KonamiPrint] = []
-    for art_id, block in ROW_RE.findall(text or ""):
-        number = CARD_NUMBER_RE.search(block)
-        rarity = RARITY_RE.search(block)
-        pack = PACK_NAME_RE.search(block)
-        date = DATE_RE.search(block)
-        rows.append(KonamiPrint(
-            art_id=int(art_id),
-            set_code=html.unescape(number.group(1)).strip() if number else "",
-            rarity=html.unescape(rarity.group(1)).strip() if rarity else "",
-            pack=html.unescape(pack.group(1)).strip() if pack else "",
-            date=date.group(1).strip() if date else "",
-        ))
-    return rows
-
-
-def looks_like_konami_card_page(text: str) -> bool:
-    return "t_row" in (text or "") and "card_number" in text
 
 
 def code_key(set_code: str) -> str:
@@ -242,7 +212,6 @@ class ArtSources:
         self.index = index
         self.manifest_path = manifest_path or MANIFEST_CACHE
         self._manifest: Optional[Dict[str, Dict[str, str]]] = None
-        self.konami_blocked: Optional[str] = None  # set when the Konami site refuses us
         self.lookups = 0  # network lookups made (for the lookup budget)
         self.manifest_failed = False
         index.data.setdefault("konami_ids", {})
@@ -332,24 +301,10 @@ class ArtSources:
 
     # ---- 2. Konami card page -> print rows
 
-    async def konami_prints(self, konami_id: int, budget: Optional[int] = None) -> Optional[List[KonamiPrint]]:
-        cache = self.index.data["konami_cards"]
-        cached = cache.get(str(konami_id))
-        if cached and _age_seconds(cached.get("fetched_at")) < KONAMI_MAX_AGE:
-            return [KonamiPrint(*row) for row in cached.get("rows") or []]
-        if self.konami_blocked or (budget is not None and self.lookups >= budget):
-            return [KonamiPrint(*row) for row in cached["rows"]] if cached else None
-        self.lookups += 1
-        response = await self.fetcher.get(KONAMI_CARD_PAGE, {"ope": "2", "cid": str(konami_id), "request_locale": "en"})
-        text = response.body.decode("utf-8", "replace") if response.status == 200 else ""
-        if not looks_like_konami_card_page(text):
-            # Bot protection, maintenance or a changed page: stop asking for this run.
-            self.konami_blocked = f"Konami card database answered {response.status} without print rows"
-            return [KonamiPrint(*row) for row in cached["rows"]] if cached else None
-        rows = parse_konami_card_page(text)
-        cache[str(konami_id)] = {"fetched_at": _now(),
-                                 "rows": [[r.art_id, r.set_code, r.rarity, r.pack, r.date] for r in rows]}
-        return rows
+    async def konami_prints(self, konami_id: int) -> Optional[List[KonamiPrint]]:
+        """Print rows read by earlier versions. The app no longer reads Konami's card pages."""
+        cached = self.index.data["konami_cards"].get(str(konami_id))
+        return [KonamiPrint(*row) for row in cached.get("rows") or []] if cached else None
 
     # ---- 3. art id -> image URL
 

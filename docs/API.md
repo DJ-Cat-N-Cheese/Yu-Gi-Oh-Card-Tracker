@@ -295,9 +295,9 @@ Storage: `data/prices/price_history.json`. The legacy `daily_card_pricing.json` 
 
 ## Automatic updates (`/api/v1/updates`)
 
-`GET /updates` (read) shows jobs and sources; `PATCH /updates` (admin) sets `enabled`, `contact` and `sources`;
+`GET /updates` (read) shows jobs and sources; `PATCH /updates` (admin) sets `enabled`, `catalog` (automatic card database updates), `contact`, `sources` and `thin_prices_after_days`;
 `POST /updates/run` (admin) queues `{"jobs": ["prices_cardmarket"]}` or, with `{}`, all jobs; `GET /updates/prices`
-(read) lists collected price days, gaps and the newest exchange rate. Details: [Updates.md](Updates.md).
+(read) lists collected price days, gaps, the space used and the newest exchange rate. Details: [Updates.md](Updates.md).
 
 ## Purchases (`/api/v1/purchases`)
 
