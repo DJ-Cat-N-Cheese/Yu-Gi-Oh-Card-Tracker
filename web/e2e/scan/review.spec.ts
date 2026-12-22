@@ -255,6 +255,7 @@ test("equal cards get one answer, others are selected and discarded together", a
   await waiting(page).nth(0).getByRole("checkbox").check();
   await page.getByRole("group", { name: "Selection" }).getByRole("button", { name: "Discard" }).click();
   await expect(page.getByRole("heading", { name: "Nothing to review" })).toBeVisible();
+  await expect(page.getByRole("region", { name: "Messages" }).getByText(/discarded$/)).toBeVisible(); // before, Undo belongs to the answer above
   await undo(page).click();
   await expect(waiting(page)).toHaveCount(1);
 });
