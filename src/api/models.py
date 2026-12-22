@@ -306,10 +306,13 @@ DeckCardList = List[int]
 MAX_SECTION = 200  # hard cap per section; play limits (60/15/15) only produce warnings
 
 
+CardId = Annotated[int, Field(ge=1, le=2**31)]
+
+
 class DeckContent(BaseModel):
-    main: List[int] = Field(default_factory=list, max_length=MAX_SECTION)
-    extra: List[int] = Field(default_factory=list, max_length=MAX_SECTION)
-    side: List[int] = Field(default_factory=list, max_length=MAX_SECTION)
+    main: List[CardId] = Field(default_factory=list, max_length=MAX_SECTION)
+    extra: List[CardId] = Field(default_factory=list, max_length=MAX_SECTION)
+    side: List[CardId] = Field(default_factory=list, max_length=MAX_SECTION)
 
 
 class DeckCreateRequest(DeckContent):

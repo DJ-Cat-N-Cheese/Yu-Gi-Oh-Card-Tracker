@@ -400,6 +400,40 @@ def test_a_preview_saves_nothing_and_both_decks_can_be_kept(decks):
     assert decks.get("/api/v1/decks/Dragons").json()["main"] == [1, 1001, 2]
 
 
+@pytest.mark.parametrize("card_id", [-5, 0, 2**31 + 1, 10**30])
+def test_a_number_that_is_no_card_id_is_refused(decks, card_id):
+    assert decks.post("/api/v1/decks", json={"name": "New", "main": [card_id]}).status_code == 422
+    assert decks.put("/api/v1/decks/Dragons", json={"side": [card_id]}).status_code == 422
+    assert decks.get("/api/v1/decks/Dragons").json()["main"] == [1, 1001, 2]
+
+
+def test_names_that_no_disk_can_store_are_refused(decks):
+    for name in ("\u30d6" * 120, "\U0001F525" * 70):
+        assert decks.post("/api/v1/decks", json={"name": name[:120], "main": [1]}).status_code == 400
+    assert decks.post("/api/v1/decks", content=b'{"name": "\\ud800", "main": [1]}').status_code in (400, 422)
+    assert decks.post("/api/v1/deck-folders", json={"path": "y" * 300}).status_code == 400
+    assert decks.post("/api/v1/deck-folders", json={"path": "\u30d6" * 85}).status_code == 201
+
+
+def test_a_long_name_leaves_room_for_the_number(decks):
+    name = "\u30d6" * 66
+    body = {"ydk": "#main\n1\n", "name": "\u30d6" * 120, "keep_both": True}
+    assert [decks.post("/api/v1/decks/import", json=body).json()["name"] for _ in range(2)] == [name, f"{name} (2)"]
+    longest = "\u30d6" * 83
+    assert decks.post("/api/v1/decks", json={"name": longest, "main": [1]}).status_code == 201
+    assert decks.post(f"/api/v1/decks/{longest}/duplicate", json={}).json()["name"].endswith(" (Copy)")
+
+
+@pytest.mark.parametrize("title, name", [
+    ("A: B/C", "A BC"), ("Wait\u2026 what", "Wait what"), ("100%2F", "100 2F"), ("100% Burn", "100% Burn"),
+    ("...", "Imported Deck"), ("v1..v2", "v1.v2"), ("a\nb", "a b"), (" .x", "x"), ("\uff0e\uff0e/etc", "etc"),
+    ("Pok\u00e9mon \U0001F525", "Pok\u00e9mon \U0001F525"),
+])
+def test_any_title_can_be_imported(decks, title, name):
+    answer = decks.post("/api/v1/decks/import", json={"ydk": "#main\n1\n", "name": title})
+    assert answer.status_code == 201 and answer.json()["name"] == name
+
+
 def test_several_decks_at_once(decks):
     both = [{"filename": "Dragons"}, {"folder": "Casual", "filename": "Magic.ydk"}, {"filename": "Dragons.ydk"}]
     moved = decks.post("/api/v1/decks/bulk-move", json={"decks": both, "destination_folder": "Casual"}).json()

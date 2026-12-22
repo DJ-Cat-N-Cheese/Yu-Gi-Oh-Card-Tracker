@@ -11,9 +11,10 @@ the per-file locks and record the history.
 from __future__ import annotations
 
 import logging
+import unicodedata
 from dataclasses import asdict
 from typing import Any, Dict, List, Literal, Mapping, Optional, Tuple, Union
-from urllib.parse import quote
+from urllib.parse import quote, unquote
 
 from fastapi import Header, HTTPException, Query, status
 from fastapi.responses import Response
@@ -54,6 +55,7 @@ from src.api.models_decks import (
 from src.core.audit import audit
 from src.core.models import ApiCard, Deck
 from src.core.persistence import RevisionError
+from src.core.ydk import MAX_CARD_ID
 from src.services import deck_export, deck_rules, deck_summary
 from src.services.deck_analytics import UNASSIGNED_STORAGE_SENTINEL, compute_filtered_owned_map
 from src.services.deck_import_service import fetch_ygoprodeck_deck, validate_ygoprodeck_url
@@ -345,15 +347,13 @@ async def _deck_to_import(request: DeckImportOptions) -> Tuple[Deck, str]:
         name = request.name or "Imported Deck"
     if any(len(getattr(deck, s)) > 200 for s in deck_export.SECTIONS):
         raise bad_request("Deck is too large")
+    if any(not 1 <= card <= MAX_CARD_ID for s in deck_export.SECTIONS for card in getattr(deck, s)):
+        raise bad_request("The deck has numbers that are not card ids")
     return deck, _clean_deck_name(name)
 
 
 def _free_filename(folder: str, filename: str) -> str:
-    """``filename``, or with a number if the folder has it already."""
-    stem, number = filename[:-4], 2
-    while common.persistence_manager().deck_name_is_taken(folder, filename):
-        filename, number = f"{stem} ({number}).ydk", number + 1
-    return filename
+    return common.persistence_manager().free_deck_name(folder, filename)
 
 
 @router.post("/decks/import", response_model=Union[DeckPage, DeckImportPreview], status_code=status.HTTP_201_CREATED,
@@ -446,11 +446,20 @@ async def restore_decks(request: DeckRestoreRequest) -> DeckBulkResult:
 
 def _clean_deck_name(name: str) -> str:
     """A file-safe deck name from a free title (YGOPRODeck titles may contain ':' or '/')."""
-    cleaned = "".join(c for c in str(name) if c not in '/\\:*?"<>|\0' and c.isprintable())
-    while ".." in cleaned:
-        cleaned = cleaned.replace("..", ".")
-    cleaned = cleaned.strip().lstrip(".").strip()[:120]
-    return cleaned or "Imported Deck"
+    # Letters that stand for a path sign, such as "…" for "..", are refused in a name as well.
+    text = "".join(c if unicodedata.normalize("NFKC", c).isprintable() else " " for c in str(name) if c not in '/\\:*?"<>|')
+    text = "".join(" " if any(sign in unicodedata.normalize("NFKC", c) for sign in ("/", "\\", ":", "..")) else c for c in text)
+    if unquote(text) != text:
+        text = text.replace("%", " ")
+    while ".." in unicodedata.normalize("NFKC", text):
+        text = text.replace("..", ".") if ".." in text else unicodedata.normalize("NFKC", text)
+    cleaned = " ".join(text.split()).lstrip(". ")[:120]
+    cleaned = cleaned.encode("utf-8", "ignore")[:200].decode("utf-8", "ignore").strip()
+    try:
+        common.persistence_manager().new_deck_filename(cleaned)
+    except ValueError:
+        return "Imported Deck"
+    return cleaned
 
 
 # --------------------------------------------------------------------------- one deck

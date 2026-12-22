@@ -25,6 +25,7 @@ DATA_DIR = "data"
 COLLECTIONS_DIR = os.path.join(DATA_DIR, "collections")
 DECKS_DIR = os.path.join(DATA_DIR, "decks")
 MAX_DECK_FOLDER_DEPTH = 5
+MAX_NAME_BYTES = 255
 # Exact copies of deleted decks, below the decks folder; hidden, so no list shows it.
 DELETED_DECKS_DIR = ".deleted"
 logger = logging.getLogger(__name__)
@@ -88,10 +89,27 @@ def _name_on_disk(directory: str, wanted: str) -> Optional[str]:
     return wanted if wanted in like else like[0] if len(like) == 1 else None
 
 
+def _check_length(name: str) -> None:
+    """Files and folders can have 255 bytes in their names nearly everywhere; one letter can be up to four."""
+    try:
+        length = len(name.encode("utf-8"))
+    except UnicodeEncodeError:
+        raise ValueError("The name has characters that cannot be stored") from None
+    if length > MAX_NAME_BYTES:
+        raise ValueError("The name is too long")
+
+
+def _numbered(stem: str, addition: str) -> str:
+    """``stem`` and an addition such as `` (2)`` as a file name, the stem shortened if need be."""
+    room = MAX_NAME_BYTES - len(f"{addition}.ydk")
+    return stem.encode("utf-8")[:room].decode("utf-8", "ignore") + f"{addition}.ydk"
+
+
 def _new_folder_name(name: str) -> str:
     clean = unicodedata.normalize('NFC', name.strip())
     if not clean or not all(c.isalnum() or c in " -_" or unicodedata.category(c).startswith('M') for c in clean):
         raise ValueError(f"Invalid deck group name '{name.strip()}': only letters, digits, spaces, - and _ are allowed")
+    _check_length(clean)
     return clean
 
 
@@ -602,6 +620,13 @@ class PersistenceManager:
                 return clean_group, known, True
         return clean_group, self.new_deck_filename(raw), False
 
+    def free_deck_name(self, group: str, filename: str) -> str:
+        """``filename``, or with a number if the folder has it already."""
+        stem, number = filename[:-4], 2
+        while self.deck_name_is_taken(group, filename):
+            filename, number = _numbered(stem, f" ({number})"), number + 1
+        return filename
+
     def deck_name_is_taken(self, group: str, filename: str) -> bool:
         """Whether a new deck of this name would be refused in a folder."""
         folder = self.decks_dir if group == 'main' else self._resolve_safe_deck_path(*group.split('/'))
@@ -693,6 +718,7 @@ class PersistenceManager:
             raise ValueError("Deck filename cannot include path separators")
         if not clean_filename.lower().endswith('.ydk'):
             raise ValueError("Deck filename must end with .ydk")
+        _check_length(clean_filename)
         return clean_filename
 
     def _get_group_dir(self, group: str, *, create: bool = True) -> str:
@@ -875,7 +901,7 @@ class PersistenceManager:
         for old_dir, name, _path in self._decks_below(group_dir):
             new_name, suffix = name, 2
             while _same_name(new_name) in taken:
-                new_name = f"{name[:-4]} ({suffix}).ydk"
+                new_name = _numbered(name[:-4], f" ({suffix})")
                 suffix += 1
             taken.add(_same_name(new_name))
             found.append((old_dir, name, new_name))
@@ -1182,10 +1208,10 @@ class PersistenceManager:
 
         if new_filename is None:
             stem = clean_src[:-4] if clean_src.lower().endswith('.ydk') else clean_src
-            candidate = f"{stem} (Copy).ydk"
+            candidate = _numbered(stem, " (Copy)")
             counter = 2
             while _names_like(dest_dir, candidate):
-                candidate = f"{stem} (Copy {counter}).ydk"
+                candidate = _numbered(stem, f" (Copy {counter})")
                 counter += 1
             clean_dest = candidate
         else:

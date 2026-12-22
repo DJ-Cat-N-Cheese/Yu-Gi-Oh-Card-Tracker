@@ -21184,7 +21184,9 @@
         "properties": {
           "main": {
             "items": {
-              "type": "integer"
+              "type": "integer",
+              "maximum": 2147483648.0,
+              "minimum": 1.0
             },
             "type": "array",
             "maxItems": 200,
@@ -21192,7 +21194,9 @@
           },
           "extra": {
             "items": {
-              "type": "integer"
+              "type": "integer",
+              "maximum": 2147483648.0,
+              "minimum": 1.0
             },
             "type": "array",
             "maxItems": 200,
@@ -21200,7 +21204,9 @@
           },
           "side": {
             "items": {
-              "type": "integer"
+              "type": "integer",
+              "maximum": 2147483648.0,
+              "minimum": 1.0
             },
             "type": "array",
             "maxItems": 200,
@@ -21259,7 +21265,9 @@
         "properties": {
           "main": {
             "items": {
-              "type": "integer"
+              "type": "integer",
+              "maximum": 2147483648.0,
+              "minimum": 1.0
             },
             "type": "array",
             "maxItems": 200,
@@ -21267,7 +21275,9 @@
           },
           "extra": {
             "items": {
-              "type": "integer"
+              "type": "integer",
+              "maximum": 2147483648.0,
+              "minimum": 1.0
             },
             "type": "array",
             "maxItems": 200,
@@ -21275,7 +21285,9 @@
           },
           "side": {
             "items": {
-              "type": "integer"
+              "type": "integer",
+              "maximum": 2147483648.0,
+              "minimum": 1.0
             },
             "type": "array",
             "maxItems": 200,
@@ -21550,7 +21562,9 @@
         "properties": {
           "main": {
             "items": {
-              "type": "integer"
+              "type": "integer",
+              "maximum": 2147483648.0,
+              "minimum": 1.0
             },
             "type": "array",
             "maxItems": 200,
@@ -21558,7 +21572,9 @@
           },
           "extra": {
             "items": {
-              "type": "integer"
+              "type": "integer",
+              "maximum": 2147483648.0,
+              "minimum": 1.0
             },
             "type": "array",
             "maxItems": 200,
@@ -21566,7 +21582,9 @@
           },
           "side": {
             "items": {
-              "type": "integer"
+              "type": "integer",
+              "maximum": 2147483648.0,
+              "minimum": 1.0
             },
             "type": "array",
             "maxItems": 200,
@@ -22071,7 +22089,9 @@
         "properties": {
           "main": {
             "items": {
-              "type": "integer"
+              "type": "integer",
+              "maximum": 2147483648.0,
+              "minimum": 1.0
             },
             "type": "array",
             "maxItems": 200,
@@ -22079,7 +22099,9 @@
           },
           "extra": {
             "items": {
-              "type": "integer"
+              "type": "integer",
+              "maximum": 2147483648.0,
+              "minimum": 1.0
             },
             "type": "array",
             "maxItems": 200,
@@ -22087,7 +22109,9 @@
           },
           "side": {
             "items": {
-              "type": "integer"
+              "type": "integer",
+              "maximum": 2147483648.0,
+              "minimum": 1.0
             },
             "type": "array",
             "maxItems": 200,
@@ -22415,7 +22439,9 @@
         "properties": {
           "main": {
             "items": {
-              "type": "integer"
+              "type": "integer",
+              "maximum": 2147483648.0,
+              "minimum": 1.0
             },
             "type": "array",
             "maxItems": 200,
@@ -22423,7 +22449,9 @@
           },
           "extra": {
             "items": {
-              "type": "integer"
+              "type": "integer",
+              "maximum": 2147483648.0,
+              "minimum": 1.0
             },
             "type": "array",
             "maxItems": 200,
@@ -22431,7 +22459,9 @@
           },
           "side": {
             "items": {
-              "type": "integer"
+              "type": "integer",
+              "maximum": 2147483648.0,
+              "minimum": 1.0
             },
             "type": "array",
             "maxItems": 200,
