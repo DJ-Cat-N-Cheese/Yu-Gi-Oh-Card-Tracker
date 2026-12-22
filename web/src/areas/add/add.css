@@ -57,9 +57,10 @@
 
 @media (max-width: 699px) {
   /* One line above the cards, however long the names are. The mark for a 1st edition says the edition. */
-  .add-new { flex-wrap: nowrap; gap: 8px; }
+  .add-new { contain: inline-size; flex-wrap: nowrap; gap: 8px; }
   .add-new > * { flex: none; }
-  .add-new > :first-child, .add-new-place { flex: 0 1 auto; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .add-new > :first-child, .add-new > .add-new-place { flex: 0 1 auto; min-width: 0; }
+  .add-new > :first-child, .add-new-place > span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   .add-new-place .icon { flex: none; }
   .add-edition { display: none; }
   .add-new .btn { margin-left: auto; padding-inline: 6px; }

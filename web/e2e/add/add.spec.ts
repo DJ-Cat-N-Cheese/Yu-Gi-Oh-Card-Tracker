@@ -390,7 +390,7 @@ test("with a mouse: a click adds one, the right button takes one out, and draggi
   // The last one out, and back with Undo.
   await row.click({ button: "right", position: { x: 80, y: 20 } });
   await has(0);
-  await page.locator(".toast", { hasText: "removed" }).getByRole("button", { name: "Undo" }).click();
+  await toast(page, "Azure Wizard 24 removed").getByRole("button", { name: "Undo" }).click();
   await has(1);
 
   await page.goto("/add/collection");
@@ -427,7 +427,7 @@ test("the minus takes copies out, fast and never too many; the list shows them, 
   await expect(list.getByRole("heading", { name: "Removed −1 card" })).toBeVisible();
   await line.getByRole("button", { name: "One less" }).click();
   await expect(list.getByRole("heading", { name: "Removed −2 cards" })).toBeVisible();
-  await expect(line.getByRole("button", { name: "Undo" })).toBeVisible();
+  await expect.poll(async () => (await places(page, file)).filter((one) => one.endsWith("Blue - x1")).length).toBe(2);
 });
 
 test("several kinds of a card, none like the new copies: the app asks which one goes, once", async ({ page }) => {
@@ -466,7 +466,7 @@ test("a copy that another device has taken meanwhile is not taken twice", async 
   const { card_id, set_code, rarity } = copy!;
   await change(page, "POST", `/collections/${encodeURIComponent(file)}/batch`, { operations: [{ op: "remove", entry: { card_id, set_code, rarity } }] });
   await minus.click();
-  await expect(main(page).getByRole("alert")).toBeVisible();
+  await expect(main(page).getByRole("alert").filter({ hasText: "Not saved" })).toBeVisible();
   expect(await places(page, file)).toEqual([]);
   await expect(page.locator(".wall:not(.wall--measure) .tile")).toHaveCount(0);
 });

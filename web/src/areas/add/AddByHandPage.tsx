@@ -283,7 +283,7 @@ function NewIn({ library, file, copies: { language, condition, firstEdition, sto
   return (
     <div className="add-new">
       {file ? <span>New in <b>{collectionName(file)}</b></span> : <span>There is no collection yet.</span>}
-      {file && <><CopyMarks traits={traits} always /><span className="add-edition">{firstEdition ? "1st edition" : "Unlimited"}</span><span className="add-new-place"><Icon name="storage" />{storage ?? "No storage"}</span></>}
+      {file && <><CopyMarks traits={traits} always /><span className="add-edition">{firstEdition ? "1st edition" : "Unlimited"}</span><span className="add-new-place"><Icon name="storage" /><span>{storage ?? "No storage"}</span></span></>}
       <Button small look="quiet" onClick={onChange}>{file ? "Change" : "Create one"}</Button>
     </div>
   );

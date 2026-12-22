@@ -101,7 +101,7 @@ export function StackLine({ library, overview, file, stack, line, lines, lifts =
 
 /** The same words in every list of this page: language, code, rarity, condition, edition, and where the copy is. */
 export const Facts = ({ code, rarity, traits }: { code: string; rarity: Rarity; traits: CopyTraits }) => (
-  <><span>{code} <RarityStamp rarity={rarity} /></span><CopyMarks traits={traits} />{traits.storage && <StoragePlace traits={traits} />}</>
+  <><span>{code} <RarityStamp rarity={rarity} /></span><CopyMarks traits={traits} always />{traits.storage && <StoragePlace traits={traits} />}</>
 );
 
 /** The last copy was taken out. It can be put back. */
