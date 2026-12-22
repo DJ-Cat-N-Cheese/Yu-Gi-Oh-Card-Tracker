@@ -12,7 +12,7 @@ import { Icon } from "../../ui/Icon";
 import { NotSavedNote } from "../../ui/NotSavedNote";
 import { List, Row, Thumb } from "../../ui/Row";
 import { BigPicture, PrintingWords, Strip } from "./PictureParts";
-import { COMPARE, DOWNLOAD, MOVE, TRASH } from "./icons";
+import { MOVE } from "./icons";
 import { dayText, goneOn, pictureId, POOR, scanDate, scanDownload, scanPicture, stackOfScan, useScanAction } from "./pictures";
 
 interface ViewerProps {
@@ -86,11 +86,11 @@ function Viewer({ library, card, file, pictures, shown, active, onPick, onClose 
             <OtherCopy library={library} card={card} file={file} scan={scan} action={action} onClose={() => setMoving(false)} />
           ) : (
             <div className="viewer-actions">
-              <Button aria-pressed={compare} onClick={() => setCompare(!compare)}><Icon name={COMPARE} />Side by side</Button>
+              <Button aria-pressed={compare} onClick={() => setCompare(!compare)}><Icon name="compare" />Side by side</Button>
               <Button onClick={() => setMoving(true)}><Icon name={MOVE} />Other copy</Button>
               <Link className="btn" to="/scan" onClick={onClose}><Icon name="camera" />Scan again</Link>
-              <a className="btn" href={scanDownload(scan.scan_id)} download><Icon name={DOWNLOAD} />Save file</a>
-              <Button look="danger" busy={action.busy} onClick={() => action.run({ do: "delete", scan })}><Icon name={TRASH} />Delete</Button>
+              <a className="btn" href={scanDownload(scan.scan_id)} download><Icon name="download" />Save file</a>
+              <Button look="danger" busy={action.busy} onClick={() => action.run({ do: "delete", scan })}><Icon name="trash" />Delete</Button>
               <p className="small">{scan.source_file ? "Deleting only hides it. The old file stays." : "A deleted scan is removed for good after 30 days. The copy stays."}</p>
             </div>
           )}

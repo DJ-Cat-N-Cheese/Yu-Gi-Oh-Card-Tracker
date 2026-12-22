@@ -2,6 +2,7 @@ import { cardPicture } from "../../data/addresses";
 import { copyWords } from "../../data/copies";
 import { entryOf, type Library, printingPrice, traitsOf } from "../../data/library";
 import { useQuantity } from "../../data/quantity";
+import { IconButton } from "../../ui/Button";
 import { CopyMarks, StoragePlace } from "../../ui/CopyMarks";
 import { NotSavedNote } from "../../ui/NotSavedNote";
 import { Price } from "../../ui/Price";
@@ -9,8 +10,16 @@ import { RarityStamp } from "../../ui/Rarity";
 import { Row, Thumb } from "../../ui/Row";
 import { Stepper, UndoPlace } from "../../ui/Stepper";
 
+interface CopyRowProps {
+  library: Library;
+  stack: number;
+  file: string;
+  onOpen: () => void;
+  onEdit: () => void;
+}
+
 /** Equal copies: what they are, where they are and how many. The number is saved a moment after the last press. */
-export function CopyRow({ library, stack, file, onOpen }: { library: Library; stack: number; file: string; onOpen: () => void }) {
+export function CopyRow({ library, stack, file, onOpen, onEdit }: CopyRowProps) {
   const { printings, rarities, stacks, cards } = library;
   const printing = stacks.printing[stack]!;
   const code = stacks.code[stack]!;
@@ -30,6 +39,7 @@ export function CopyRow({ library, stack, file, onOpen }: { library: Library; st
           <span className="card-copy-end">
             <UndoPlace undo={undo}><Price price={printingPrice(library, printing)} /></UndoPlace>
             <Stepper label={`Copies of ${words}`} value={quantity} disabled={locked} onChange={set} />
+            <IconButton icon="edit" label={`Edit ${words}`} look="quiet" onClick={onEdit} disabled={locked} />
           </span>
         }
       />

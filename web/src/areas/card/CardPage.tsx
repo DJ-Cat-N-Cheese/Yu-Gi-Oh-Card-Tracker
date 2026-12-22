@@ -5,29 +5,31 @@ import { type ReactNode, useState } from "react";
 import { useParams, useSearchParams } from "react-router";
 
 import { messageOf } from "../../api/errors";
-import { cardPicture, printingParams } from "../../data/addresses";
-import { manifestQuery, textsQuery } from "../../data/catalog";
-import { openPrinting, stacksOfCard, stacksOfPrinting, summarise } from "../../data/copies";
-import { copiesOf, entryOf, groupOf, type Library, printingName, printingPrice } from "../../data/library";
+import { printingParams } from "../../data/addresses";
+import { openPrinting, stacksOfCard } from "../../data/copies";
+import { entryOf, groupOf, type Library, printingName, printingPrice } from "../../data/library";
 import { useOpenLibrary } from "../../data/openLibrary";
 import { Button, ButtonLink } from "../../ui/Button";
-import { counted } from "../../ui/Figures";
 import { Icon } from "../../ui/Icon";
 import { Bone, Loading } from "../../ui/Loading";
 import { loadLater } from "../../ui/loadLater";
+import { MenuButton, type MenuEntry } from "../../ui/Menu";
 import { Note } from "../../ui/Note";
 import { Empty, Page } from "../../ui/Page";
 import { Price } from "../../ui/Price";
 import { RarityStamp } from "../../ui/Rarity";
-import { List, Row, Thumb } from "../../ui/Row";
+import { List } from "../../ui/Row";
 import { Tabs } from "../../ui/Tabs";
-import { VirtualList } from "../../ui/Virtual";
-import { AddCopyDialog } from "./AddCopyDialog";
+import { CardTextTab } from "./CardTextTab";
 import { CopyRow } from "./CopyRow";
 import { priceChartQuery } from "./data";
+import { Gallery } from "./Gallery";
+import { PricesToday, WhatYouPaid } from "./PaidAndPrices";
+import { PrintingsTab } from "./PrintingsTab";
 
 /** Drawing the prices needs code that no other part of the page waits for. */
 const chart = loadLater(() => import("../../ui/chart/PriceChart"));
+const later = loadLater(() => import("./windows"));
 
 export function Component() {
   const { cardId = "" } = useParams();
@@ -66,25 +68,47 @@ export function Component() {
 }
 
 type Tab = "copies" | "printings" | "text";
+/** Which window is open. The printing it is about stays the same while it is open. */
+type Window = { is: "add"; printing: number } | { is: "edit"; stack: number } | { is: "deck" | "correct" } | { is: "price" | "artwork"; printing: number };
 
 function CardView({ library, card, file, problem }: { library: Library; card: number; file: string | undefined; problem: ReactNode }) {
   const { cards, printings, rarities } = library;
   const [params, setParams] = useSearchParams();
-  const [adding, setAdding] = useState(false);
   const code = params.get("code");
   const image = params.get("image");
+  // The price and the actions need a printing also if the page was opened for the card as such; its pictures do not.
   const printing = openPrinting(library, card, code ? { code, rarity: params.get("rarity") ?? "", image: image ? Number(image) : null } : undefined);
-  const show = (next: number) => setParams(printingParams(printingName(library, next)), { replace: true, preventScrollReset: true });
+  const chosen = code && printing >= 0 ? printing : undefined;
+  const [stack, setStack] = useState<number>();
+  const show = (next: number, copies?: number) => {
+    setStack(copies);
+    setParams(printingParams(printingName(library, next)), { replace: true, preventScrollReset: true });
+  };
+  const showAll = () => {
+    setStack(undefined);
+    setParams({}, { replace: true, preventScrollReset: true });
+  };
+  const [open, setOpen] = useState<Window>();
 
   const name = cards.name[card]!;
-  const stacks = stacksOfCard(library, card).filter((stack) => library.stacks.quantity[stack]! > 0);
-  const copies = stacks.reduce((sum, stack) => sum + library.stacks.quantity[stack]!, 0);
+  const stacks = stacksOfCard(library, card).filter((one) => library.stacks.quantity[one]! > 0);
+  const copies = stacks.reduce((sum, one) => sum + library.stacks.quantity[one]!, 0);
   const all = groupOf(library.printingsOfCard, card);
   const [tab, setTab] = useState<Tab>(copies > 0 ? "copies" : "printings");
+  // A stack is a position in the library; after a change it can be another copy.
+  const shownStack = stack !== undefined && stacks.includes(stack) && library.stacks.printing[stack] === chosen ? stack : undefined;
+  const ofPrinting = (entry: MenuEntry): MenuEntry[] => (printing >= 0 ? [entry] : []);
+  const more: MenuEntry[] = [
+    { label: "Add to a deck", icon: "decks", onSelect: () => setOpen({ is: "deck" }) },
+    ...ofPrinting({ label: "Enter a price", icon: "tag", onSelect: () => setOpen({ is: "price", printing }) }),
+    "line",
+    ...ofPrinting({ label: "Add artwork", icon: "plus", onSelect: () => setOpen({ is: "artwork", printing }) }),
+    { label: "Correct card", icon: "edit", onSelect: () => setOpen({ is: "correct" }) },
+  ];
   return (
     <Page
       title={name}
-      beside={<CardPicture key={printing} library={library} card={card} printing={printing} />}
+      beside={<Gallery library={library} card={card} file={file} printing={chosen} stack={shownStack} onPrinting={(one) => show(one)} />}
       intro={<Facts library={library} card={card} />}
     >
       {printing >= 0 && (
@@ -92,14 +116,14 @@ function CardView({ library, card, file, problem }: { library: Library; card: nu
           <Price price={printingPrice(library, printing)} />
           <span>{printings.code[printing]}</span>
           <RarityStamp rarity={rarities[printings.rarity[printing]!]!} />
+          {chosen !== undefined && all.length > 1 && <Button small look="quiet" onClick={showAll}>Show all printings</Button>}
         </p>
       )}
       {problem}
-      {file && printing >= 0 && (
-        <div className="card-actions">
-          <Button look="main" onClick={() => setAdding(true)}><Icon name="plus" />Add copy</Button>
-        </div>
-      )}
+      <div className="card-actions">
+        {file && printing >= 0 && <Button look="main" onClick={() => setOpen({ is: "add", printing })}><Icon name="plus" />Add copy</Button>}
+        <MenuButton label="More for this card" entries={more} />
+      </div>
       <Tabs
         label="About the card"
         value={tab}
@@ -110,51 +134,66 @@ function CardView({ library, card, file, problem }: { library: Library; card: nu
             label: `My copies ${copies.toLocaleString("en-US")}`,
             content: copies === 0 || !file ? <p>You have no copy of this card.</p> : (
               <List label="My copies">
-                {stacks.map((stack) => {
-                  const { expected_quantity: _, ...entry } = entryOf(library, stack);
-                  return <CopyRow key={`${file} ${JSON.stringify(entry)}`} library={library} stack={stack} file={file} onOpen={() => show(library.stacks.printing[stack]!)} />;
+                {stacks.map((one) => {
+                  const { expected_quantity: _, ...entry } = entryOf(library, one);
+                  return (
+                    <CopyRow
+                      key={`${file} ${JSON.stringify(entry)}`}
+                      library={library}
+                      stack={one}
+                      file={file}
+                      onOpen={() => show(library.stacks.printing[one]!, one)}
+                      onEdit={() => setOpen({ is: "edit", stack: one })}
+                    />
+                  );
                 })}
               </List>
             ),
           },
-          { value: "printings", label: `Printings ${all.length.toLocaleString("en-US")}`, content: <Printings library={library} card={card} all={all} onOpen={show} /> },
-          { value: "text", label: "Card text", content: <CardText card={card} /> },
+          {
+            value: "printings",
+            label: `Printings ${all.length.toLocaleString("en-US")}`,
+            content: <PrintingsTab library={library} card={card} onOpen={(one) => show(one)} onAdd={file ? (one) => setOpen({ is: "add", printing: one }) : undefined} />,
+          },
+          { value: "text", label: "Card text", content: <CardTextTab library={library} card={card} /> },
         ]}
       />
       {printing >= 0 && <Prices key={printing} library={library} card={card} printing={printing} />}
-      {file && printing >= 0 && <AddCopyDialog open={adding} onClose={() => setAdding(false)} library={library} file={file} card={card} printing={printing} />}
+      {printing >= 0 && <PricesToday library={library} card={card} printing={printing} />}
+      <WhatYouPaid library={library} card={card} />
+      <Windows library={library} card={card} file={file} printing={printing} image={library.printings.image[printing] ?? cards.images[card]![0] ?? cards.id[card]!} open={open} onClose={() => setOpen(undefined)} />
     </Page>
   );
 }
 
-/** The picture of the catalog; a scan is never what opens. Below it in words which copies of this printing there are. */
-function CardPicture({ library, card, printing }: { library: Library; card: number; printing: number }) {
-  const images = library.cards.images[card]!;
-  const [shown, setShown] = useState(library.printings.image[printing] ?? images[0]);
-  const [failed, setFailed] = useState<string[]>([]);
-  // The large picture may not be there yet, and then the normal one is.
-  const source = shown === undefined ? undefined : [cardPicture(shown, "large"), cardPicture(shown)].find((address) => !failed.includes(address));
-  const own = printing < 0 ? undefined : summarise(library, stacksOfPrinting(library, printing));
-  const name = library.cards.name[card]!;
+interface WindowsProps {
+  library: Library;
+  card: number;
+  file: string | undefined;
+  printing: number;
+  image: number;
+  open: Window | undefined;
+  onClose: () => void;
+}
+
+function Windows({ library, card, file, printing, image, open, onClose }: WindowsProps) {
+  const { module: windows, failed } = later.useLater(open !== undefined);
+  if (!windows) {
+    return failed && open ? (
+      <Note kind="bad" action={<Button small onClick={() => window.location.reload()}>Reload the page</Button>}>This window could not be loaded.</Note>
+    ) : null;
+  }
+  const about = { library, card, onClose };
+  const of = open && "printing" in open ? open.printing : printing;
   return (
-    <figure className="card-picture">
-      <span className={source ? "card-art" : "card-art card-art--none"}>
-        {source ? <img src={source} alt={name} onError={() => setFailed([...failed, source])} /> : name}
-      </span>
-      <figcaption>
-        <b>Catalog picture</b>
-        {own?.words.map((words) => <span key={words}>{words}</span>)}
-      </figcaption>
-      {images.length > 1 && (
-        <div className="card-artworks" role="group" aria-label="Artworks">
-          {images.map((image, index) => (
-            <button key={image} type="button" aria-pressed={image === shown} aria-label={`Artwork ${index + 1}`} onClick={() => setShown(image)}>
-              <img src={cardPicture(image)} alt="" loading="lazy" />
-            </button>
-          ))}
-        </div>
-      )}
-    </figure>
+    <>
+      {file && of >= 0 && <windows.AddCopyDialog {...about} file={file} printing={of} open={open?.is === "add"} />}
+      {file && <windows.EditCopyDialog {...about} file={file} stack={open?.is === "edit" ? open.stack : undefined} />}
+      <windows.AddToDeckDialog {...about} image={image} open={open?.is === "deck"} />
+      <windows.CorrectCardDialog {...about} open={open?.is === "correct"} />
+      {of >= 0 && <windows.EnterPriceDialog {...about} printing={of} open={open?.is === "price"} />}
+      {of >= 0 && <windows.AddArtworkDialog {...about} printing={of} open={open?.is === "artwork"} />}
+    </>
   );
 }
 
@@ -176,41 +215,6 @@ function Facts({ library: { cards }, card }: { library: Library; card: number })
       {facts.map((fact) => <li key={fact}>{fact}</li>)}
     </ul>
   );
-}
-
-function Printings({ library, card, all, onOpen }: { library: Library; card: number; all: Int32Array; onOpen: (printing: number) => void }) {
-  const { printings, sets, rarities, cards } = library;
-  if (all.length === 0) return <p>The catalog lists no printing of this card.</p>;
-  return (
-    <VirtualList
-      id={`printings-${cards.id[card]}`}
-      label="Printings"
-      count={all.length}
-      render={(row) => {
-        const printing = all[row]!;
-        const image = printings.image[printing] ?? cards.images[card]![0];
-        const copies = copiesOf(library, printing);
-        return (
-          <Row
-            key={printing}
-            title={<>{printings.code[printing]} <RarityStamp rarity={rarities[printings.rarity[printing]!]!} /></>}
-            detail={[sets[printings.set[printing]!]!.name, copies > 0 && counted(copies, "copy")].filter(Boolean).join(" · ")}
-            before={<Thumb picture={image === undefined ? undefined : cardPicture(image)} />}
-            figure={<Price price={printingPrice(library, printing)} />}
-            onOpen={() => onOpen(printing)}
-          />
-        );
-      }}
-    />
-  );
-}
-
-function CardText({ card }: { card: number }) {
-  const version = useQuery(manifestQuery).data?.catalog.version;
-  const { data, error, refetch } = useQuery({ ...textsQuery(version ?? ""), enabled: version !== undefined });
-  if (error && !data) return <Note kind="bad" action={<Button small onClick={() => void refetch()}>Try again</Button>}>{messageOf(error)}</Note>;
-  if (!data) return <Loading lines={4} label="Loading the text" />;
-  return <p className="card-text">{data.text[card] || "There is no text for this card."}</p>;
 }
 
 /** Comes after the rest of the page and has its place from the start, so nothing moves. */

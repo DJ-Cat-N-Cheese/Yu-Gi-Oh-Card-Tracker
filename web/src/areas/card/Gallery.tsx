@@ -10,7 +10,6 @@ import { copiesOf, groupOf, type Library, traitsOf } from "../../data/library";
 import { type CardPictures, type CardScan, type ExactPrinting, gallery, openingPicture, type Picture } from "../../data/query/pictures";
 import { Button, IconButton } from "../../ui/Button";
 import { Icon } from "../../ui/Icon";
-import { EXPAND } from "./icons";
 import { BigPicture, PrintingWords, Strip } from "./PictureParts";
 import { cardPicturesQuery, pictureId, POOR, printingOfCatalog, printingOfStack, scanDate, stackOfScan } from "./pictures";
 import { ScanViewer } from "./ScanViewer";
@@ -77,7 +76,7 @@ function Pictures({ library, card, file, chosen, onPrinting }: GalleryProps & { 
         <BigPicture key={pictureId(active)} picture={active} name={name} onOpen={() => setLarge(true)} />
         <figcaption>
           <div>{scan ? <ScanCaption library={library} card={card} file={file} scan={scan} /> : <PictureCaption picture={active} library={library} />}</div>
-          <IconButton icon={EXPAND} label="Enlarge" look="quiet" onClick={() => setLarge(true)} />
+          <IconButton icon="expand" label="Enlarge" look="quiet" onClick={() => setLarge(true)} />
         </figcaption>
       </figure>
 
