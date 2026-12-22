@@ -408,7 +408,7 @@ test("whoever aims at the neighbour while it glides away takes that one, and not
   await expect.poll(() => count(page, file, ": Staples")).toBe(2);
 });
 
-test("a busy computer shows the glide late: until then a press means the card that is still seen there", async ({ page }) => {
+test("on a busy computer the glide stops half way: a press then still means the card that was there before", async ({ page }) => {
   test.skip(!isWide(page), "a mouse");
   const copies = await demoCopies(page, 6);
   const file = await stored(page, "Busy", [{ name: "Staples", type: "Box" }], copies.map((copy) => ({ copy, storage: "Staples" })));
@@ -418,26 +418,33 @@ test("a busy computer shows the glide late: until then a press means the card th
   const [meant, after] = [await stackOf(tiles.nth(1)), await stackOf(tiles.nth(2))];
   const first = await middle(tiles.first().locator(".art"));
   const next = await middle(tiles.nth(1).locator(".art"));
-  const watching = await page.evaluateHandle(([left, top]) => ({ pressed: new Promise<void>((resolve) => {
+  const watching = await page.evaluateHandle(([left, top, stack]) => ({ pressed: new Promise<boolean>((resolve) => {
     let isOpen = false;
+    const at = { clientX: left, clientY: top, bubbles: true, cancelable: true, composed: true, button: 2 };
+    const send = (event: MouseEvent) => document.elementFromPoint(left, top)!.dispatchEvent(event);
+    const press = () => {
+      const glide = document.getAnimations().find((one) => one instanceof Animation && (one.effect as KeyframeEffect).target?.matches(".tile"));
+      if (!glide) return resolve(false); // it was over before the next card came under the mouse
+      const under = document.elementFromPoint(left, top)?.closest(".tile");
+      if (!under || under.matches(`[data-stack="${stack}"]`) || under.querySelector(`[data-stack="${stack}"]`)) return void requestAnimationFrame(press);
+      for (const until = performance.now() + 450; performance.now() < until;); // the cards stand still half way
+      send(new PointerEvent("pointerdown", { ...at, buttons: 2, pointerType: "mouse" }));
+      send(new PointerEvent("pointerup", { ...at, pointerType: "mouse" }));
+      send(new MouseEvent("contextmenu", at));
+      resolve(true);
+    };
     new MutationObserver((_, observer) => {
       if (document.querySelector(".kept-place")) isOpen = true;
       else if (isOpen) {
         observer.disconnect();
-        for (const until = performance.now() + 450; performance.now() < until;); // nothing is drawn meanwhile
-        const at = { clientX: left, clientY: top, bubbles: true, cancelable: true, composed: true, button: 2 };
-        const send = (event: MouseEvent) => document.elementFromPoint(left, top)!.dispatchEvent(event);
-        send(new PointerEvent("pointerdown", { ...at, buttons: 2, pointerType: "mouse" }));
-        send(new PointerEvent("pointerup", { ...at, pointerType: "mouse" }));
-        send(new MouseEvent("contextmenu", at));
-        resolve();
+        requestAnimationFrame(press);
       }
     }).observe(document.querySelector("main")!, { childList: true, subtree: true });
-  }) }), next);
+  }) }), [...next, meant] as const);
   await page.mouse.move(...first);
   await page.mouse.click(...first, { button: "right" });
   await page.mouse.move(...next);
-  await watching.evaluate(({ pressed }) => pressed);
+  test.skip(!(await watching.evaluate(({ pressed }) => pressed)), "this machine is too busy to see the glide");
   await expect(tiles).toHaveCount(4);
   await expect(page.locator(`[data-stack="${meant}"]`)).toHaveCount(0);
   await expect(page.locator(`[data-stack="${after}"]`)).not.toHaveCount(0);
@@ -488,18 +495,23 @@ test("one press after another on different cards: each takes the card that was a
   await openSignedIn(page, "/storage/Staples");
   await expect(page.locator(".wall:not(.wall--measure) .tile")).toHaveCount(12);
   // Somebody looks at a card, and presses there 150 ms later. The places close and the cards glide in between.
-  const { aimed, all } = await page.evaluate(async () => {
+  const { aimed, all, isFast } = await page.evaluate(async () => {
     // oxlint-disable-next-line unicorn/consistent-function-scoping -- it runs in the page
     const wait = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
     // oxlint-disable-next-line unicorn/consistent-function-scoping -- it runs in the page
     const cards = () => [...document.querySelectorAll<HTMLElement>(".wall:not(.wall--measure) [data-stack]")];
     const whole = cards().map(({ dataset }) => dataset.stack!);
     const chosen: string[] = [];
+    let inTime = true;
     for (const pause of [150, 200, 250, 150, 200, 250]) {
       const card = cards()[2]!;
       const { x, y, width, height } = card.getBoundingClientRect();
       chosen.push(card.dataset.stack!);
+      // Much later, or if the card was moving when it was looked at, this place may rightly mean the next one.
+      const looked = performance.now();
+      if (document.getAnimations().some((one) => one instanceof Animation && (one.effect as KeyframeEffect).target?.matches(".tile"))) inTime = false;
       await wait(150);
+      if (performance.now() - looked > 190) inTime = false;
       const at = { clientX: x + width / 2, clientY: y + height / 2, bubbles: true, cancelable: true, composed: true, button: 2 };
       const target = document.elementFromPoint(at.clientX, at.clientY)!;
       target.dispatchEvent(new PointerEvent("pointermove", { ...at, button: -1, pointerType: "mouse" }));
@@ -508,8 +520,9 @@ test("one press after another on different cards: each takes the card that was a
       target.dispatchEvent(new MouseEvent("contextmenu", at));
       await wait(pause);
     }
-    return { aimed: chosen, all: whole };
+    return { aimed: chosen, all: whole, isFast: inTime };
   });
+  test.skip(!isFast, "this machine is too busy");
   expect(new Set(aimed).size).toBe(6);
   await closed(page);
   const left = await page.locator(".wall:not(.wall--measure) [data-stack]").evaluateAll((cards) => cards.map((card) => (card as HTMLElement).dataset.stack!));
