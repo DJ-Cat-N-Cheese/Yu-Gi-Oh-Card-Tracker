@@ -30,7 +30,7 @@ interface RowProps {
   onOpen?: () => void;
   /** In words what the marks of the row mean, for the keyboard. */
   tip?: string | undefined;
-  /** With a tick box in front; `name` is what it is called. */
+  /** With a tick box in front; `name` is what it is called. Without `to` and `onOpen` the whole row ticks it. */
   select?: { name: string; checked: boolean; onChange: (checked: boolean) => void } | undefined;
   /** marked: will be removed. new: just came in; the word stays. */
   state?: "marked" | "new" | undefined;
@@ -39,9 +39,10 @@ interface RowProps {
 /** One line of a list. The link is the title, but the whole row can be pressed. */
 export function Row({ title, detail, before, figure, actions, to, onOpen, tip, select, state }: RowProps) {
   const name = <b>{title}</b>;
+  const ticks = select !== undefined && to === undefined && !onOpen;
   return (
     // oxlint-disable-next-line jsx-a11y/no-redundant-roles -- in a long list the row stands in a part without a role
-    <li role="listitem" className={state ? `row row--${state}` : "row"} data-tip={tip}>
+    <li role="listitem" className={["row", state && `row--${state}`, ticks && "row--ticks"].filter(Boolean).join(" ")} data-tip={tip}>
       {select && <Tick {...select} />}
       {before}
       <span className="txt">

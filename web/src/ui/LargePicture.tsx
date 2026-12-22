@@ -2,13 +2,11 @@ import "./LargePicture.css";
 
 import { type PointerEvent, type ReactNode, useEffect, useEffectEvent, useRef, useState } from "react";
 
+import { largePicture } from "../data/addresses";
+
 const WAIT_MS = 600; // after the words, so moving over a list stays calm
 const WIDTH = 340;
 const GAP = 14;
-
-/** The same picture in the size for looking at. */
-const largeOf = (address: string): string =>
-  address.startsWith("/media/cards/") ? `${address.split("?")[0]}?size=large` : address.replace("size=small", "size=full");
 
 /**
  * Around tiles or rows with small card pictures: the mouse resting on one shows it large beside it. An extra for the
@@ -52,7 +50,7 @@ export function LargePicture({ children }: { children: ReactNode }) {
         <img
           className="large-picture"
           alt=""
-          src={largeOf(new URL(shown.small).pathname + new URL(shown.small).search)}
+          src={largePicture(new URL(shown.small).pathname + new URL(shown.small).search)}
           style={{ left: shown.left, top: shown.top, width: WIDTH, backgroundImage: `url("${shown.small}")` }}
         />
       )}

@@ -29,6 +29,7 @@ import { AmountField, CheckBox, DateField, PasswordField, RadioList, readAmount,
 import { Figures } from "../ui/Figures";
 import { FileDrop } from "../ui/FileDrop";
 import { Fold } from "../ui/Fold";
+import { LargePicture } from "../ui/LargePicture";
 import { JobStatus } from "../ui/JobStatus";
 import { Bone, Loading, LoadingRows, LoadingWall } from "../ui/Loading";
 import { MenuAt, MenuButton, type MenuEntry } from "../ui/Menu";
@@ -263,6 +264,7 @@ function Cards() {
   return (
     <>
       <Section title="Card tiles">
+        <LargePicture>
         <Wall label="Cards">
           <CardTile name="Azure Dragon" to="/cards/1001" picture={picture(1)} count={3} rarity={RARITIES[3]} price={{ ...eur(12345), from: true }} code="DS10-EN001" />
           <CardTile name={LONG_NAME} to="/cards/1002" picture={picture(2)} count={1} rarity={RARITIES[4]} price={eur(12345, "low")} code="DS10-EN002" copies={SEVERAL} />
@@ -271,6 +273,7 @@ function Cards() {
           <CardTile name="Not owned" to="/cards/1005" picture={picture(5)} count={0} rarity={RARITIES[2]} price={eur(0, "none")} />
           <CardTile name="Price on its way" to="/cards/1006" picture={picture(6)} count={2} rarity={RARITIES[2]} price={undefined} />
         </Wall>
+        </LargePicture>
       </Section>
       <Section title="Selecting">
         <Wall label="Cards to select">
