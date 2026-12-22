@@ -2,7 +2,7 @@
 
 import pytest
 
-from src.core.utils import region_language
+from src.core.utils import language_of_code
 from src.services.review_desk import Answer
 from src.services.review_queue import ReviewQueueService
 from src.services.scan_session import SessionError
@@ -175,7 +175,7 @@ def test_a_code_and_a_language_that_exclude_each_other_are_refused_everywhere(sc
     ask(scanner)
     error = refused(lambda: scanner.desk.resolve(["a"], Answer(**{**CLEAR, "set_code": code, "language": language}, not_in_catalog=True)), "contradiction")
     assert code in str(error) and language in str(error)
-    scanner.scan(shows(seen("b", set_code=value(code), language=value(region_language(code)))))
+    scanner.scan(shows(seen("b", set_code=value(code), language=value(language_of_code(code)))))
     before = scanner.session.item("b")
     assert before.state == "ready"
     refused(lambda: scanner.session.edit(["b"], {"language": language}), "contradiction")

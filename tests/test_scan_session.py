@@ -57,6 +57,7 @@ def test_a_doubt_becomes_a_question(scanner, reason, question):
 
 @pytest.mark.parametrize("code, spoken, state, derived", [
     ("AAA-001", value("EN", "suggested"), "ready", ("language",)),  # an English card of the first years
+    ("IOC-SE1", value("EN", "suggested"), "ready", ("language",)), ("TAMA-IN051", value("EN", "suggested"), "ready", ("language",)),
     ("AAA-001", value("EN", "suggested", ("DE",)), "needs_review", ()), ("AAA-001", value("DE", "suggested"), "needs_review", ()),
     ("AAA-EN001", value("EN", "suggested"), "needs_review", ()), ("AAA-EN001", value("EN"), "ready", ()), ("AAA-SP001", value("SP"), "ready", ())])
 def test_a_language_that_was_not_read_counts_only_where_the_code_implies_it(scanner, code, spoken, state, derived):

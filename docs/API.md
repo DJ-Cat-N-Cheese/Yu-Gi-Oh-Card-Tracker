@@ -272,6 +272,19 @@ Limits: works best with the whole card visible on a contrasting background. A ti
 retried with an added border. A card whose edges are cut off by the photo is often not detected;
 send a wider shot.
 
+
+## Own scans
+
+`/card-scans` keeps pictures of the owner's own cards, each with the exact printing it shows and a link to the copy.
+The link follows the copy through moves, edits and undo. If nobody can tell any more which copy it is, the link is
+dropped and `link_unclear` is set; it is never guessed. `gone_at` is only set when the copies were sold or removed.
+
+A deleted scan can be brought back as long as its files exist. They are removed when 30 days have passed by the calendar
+and the app has also run for 30 days since: the clock of a computer can be wrong. Pictures of the old scan page stay.
+
+Known limit: all copies of a stack are sold and new ones are added in the same place in one save, a scan is linked to a
+new one, and that save is undone. The scan then stays with the old copies that came back.
+
 ## Examples
 
 ```bash

@@ -225,7 +225,7 @@ class ScanSaver:
         elif known["hidden"]:
             scans.link(scan_id, None)  # which of several equal copies it is would be a guess
         if known["hidden"]:
-            scans.bring_back(scan_id)
+            scans.bring_back(scan_id, only_hidden=True)
         return PictureKept(note=None if key else "Its picture is kept without a link to a copy: the card was moved or sold since.")
 
     def _place(self, item: ScanItem, stacks: "_Stacks") -> Optional[str]:

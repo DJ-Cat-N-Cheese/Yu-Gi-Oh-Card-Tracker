@@ -44,7 +44,7 @@ class Scans:
         place = self.hidden if scan_id in self.hidden else self.kept
         place[scan_id] = (card_id, printing, None)
 
-    def bring_back(self, scan_id):
+    def bring_back(self, scan_id, only_hidden=False):
         self.kept[scan_id] = self.hidden.pop(scan_id)
 
     def hide(self, scan_ids):

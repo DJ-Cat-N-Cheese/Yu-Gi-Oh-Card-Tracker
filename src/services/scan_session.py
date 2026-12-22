@@ -38,7 +38,7 @@ from pydantic import BaseModel, Field
 from src.core import live, work_done
 from src.core.audit import audit
 from src.core.persistence import persistence
-from src.core.utils import region_language
+from src.core.utils import language_of_code
 from src.services.scan_core import CardSeen, CoreUnavailable, Known, PictureFailed, Reading, ScanCore
 from src.services.scan_printings import code_of
 from src.services.scanner.finish_evidence import concrete_rarity
@@ -358,7 +358,7 @@ def fields_of(card: CardSeen, same: Optional[SameForAll] = None, one_artwork: bo
             against.append(part)
     language_read = "language" in said or (bool(fields["language"]) and card.language.state == "certain")
     # A set code without a region is an English one, unless the text says something else.
-    derived = (not language_read and fields["language"] == "EN" and bool(card.set_code.value) and region_language(card.set_code.value) is None
+    derived = (not language_read and fields["language"] == "EN" and bool(card.set_code.value) and language_of_code(card.set_code.value) is None
                and not any(option != "EN" for option in card.language.options))
     fields["derived"] = ("language",) if derived else ()
     if against:
@@ -1287,7 +1287,7 @@ class ScanSession:
         excluded = self.core.contradiction(card_id, set_code, language)
         if excluded:
             raise SessionError("contradiction", excluded, status=422, field="language",
-                               current={"item_id": item.id, "set_code": set_code, "language": language, "code_language": region_language(set_code)})
+                               current={"item_id": item.id, "set_code": set_code, "language": language, "code_language": language_of_code(set_code or "")})
 
     def made_now(self) -> Optional[str]:
         return self._mine.step_id

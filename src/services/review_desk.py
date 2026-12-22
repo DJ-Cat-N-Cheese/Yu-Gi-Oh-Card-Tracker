@@ -18,7 +18,7 @@ from collections import Counter
 from dataclasses import dataclass
 from typing import Any, Callable, Dict, List, Mapping, Optional, Sequence, Tuple
 
-from src.core.utils import region_language
+from src.core.utils import language_of_code
 from src.services.review_catalog import recommended_edition, recommended_index, review_options
 from src.services.review_queue import ReviewItem, ReviewQueueService, has_unresolved_rarity_or_printing
 from src.services.scan_printings import Printing, Printings, code_of
@@ -64,8 +64,8 @@ def status_of(item: ScanItem) -> Optional[str]:
 def language_with(item: ScanItem, new_code: str) -> Tuple[Optional[str], bool]:
     """The language of a card with the set code a person chose, and whether it follows from the region in it. ``None``: ask.
     A language that came from the wrong code counts for nothing; one the picture showed must not contradict the new code."""
-    region, other = region_language(new_code), code_of(new_code) != code_of(item.set_code)
-    from_old_code = other and region_language(item.set_code) == item.language
+    region, other = language_of_code(new_code), code_of(new_code) != code_of(item.set_code)
+    from_old_code = other and language_of_code(item.set_code or "") == item.language
     certain = "language" in item.certain
     shown = item.language if "language" not in item.derived and not from_old_code and (certain or not other) else None
     if region and shown in (None, region):
@@ -148,7 +148,7 @@ class ReviewDesk:
         if entry is not None and entry.raw_metadata.get("hybrid"):
             edition = recommended_edition(entry, {"card_id": best.card_id, "set_code": best.set_code} if best else None)
             first = None if edition is None else edition == "1st Edition"
-        return {"language": region_language(best.set_code if best else item.set_code) or item.language, "first_edition": first}
+        return {"language": language_of_code((best.set_code if best else item.set_code) or "") or item.language, "first_edition": first}
 
     def confidence(self, item: ScanItem) -> Optional[float]:
         """Of the older queue only; the scanner of today says what is certain, not how much."""
@@ -270,7 +270,7 @@ class ReviewDesk:
     def _needed(item: ScanItem, part: str, code: Optional[str] = None) -> SessionError:
         """``code``: the set code that was chosen; the language of its region is the one to offer first."""
         return SessionError(f"{part}_needed", _NEEDED[part], status=422, field=part,
-                            current={"item_id": item.id, **({"code_language": region_language(code)} if part == "language" else {})})
+                            current={"item_id": item.id, **({"code_language": language_of_code(code or "")} if part == "language" else {})})
 
     def _chosen(self, item: ScanItem, answer: Answer) -> Optional[Printing]:
         if answer.choice_id is None:

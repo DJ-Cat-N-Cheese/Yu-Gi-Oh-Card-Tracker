@@ -20,7 +20,7 @@ const scan = (id: string, printing: ExactPrinting | null, more: Partial<CardScan
 const card = (more: Partial<CardPictures> = {}): CardPictures => ({
   card_id: 1, catalog: [{ picture_id: 1, source: "ygoprodeck", photo: false }, { picture_id: 11, photo: false }], real: [], confirmed: [], scans: [], open_scans: 0, deleted_scans: [], ...more,
 });
-const overview = (more: Partial<PictureOverview>): PictureOverview => ({ real: [], confirmed: [], photos: [], scans: [], open_scans: 0, damaged_scans: 0, ...more });
+const overview = (more: Partial<PictureOverview>): PictureOverview => ({ real: [], confirmed: [], photos: [], neutral: [], scans: [], open_scans: 0, damaged_scans: 0, ...more });
 
 describe("exactly the same printing", () => {
   test.each(OTHERS)("another %s is another printing", (_, change) => {
@@ -88,6 +88,13 @@ describe("an artwork of the catalog that is a photo of one printing", () => {
     expect(openingPicture(photographed, printing)).toBe(1);
     expect(gallery(photographed, printing).map((one) => one.kind)).toEqual(["catalog"]);
     expect(tilePicture(overview({ real: photographed.real, photos: [11] }), 1, 11, 1, [printing])).toEqual({ picture: 1, real: false });
+  });
+  test("stands for no other one either if it is the main picture and the card has a neutral one", () => {
+    const main = overview({ real: photographed.real, photos: [11], neutral: [{ card_id: 1, picture_id: 1 }] });
+    expect(tilePicture(main, 1, 11, 11, [])).toEqual({ picture: 1, real: false }); // the view by card
+    for (const printing of others) expect(tilePicture(main, 1, 11, 11, [printing])).toEqual({ picture: 1, real: false });
+    expect(tilePicture(main, 1, 11, 11, [OF])).toEqual({ picture: 11, real: true });
+    expect(tilePicture(main, 2, 11, 11, [others[0]!]).picture).toBe(11); // nothing else is there
   });
   test("is there once in the view by card, and never opens it", () => {
     expect(gallery(photographed).map((one) => one.kind !== "scan" && [one.kind, one.picture])).toEqual([["catalog", 1], ["real", 11]]);

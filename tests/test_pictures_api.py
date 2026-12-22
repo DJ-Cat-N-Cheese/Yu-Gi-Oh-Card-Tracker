@@ -95,6 +95,20 @@ def test_a_photo_is_named_with_its_printing(client, pictures, monkeypatch):  # n
     assert client.get(f"{API}/card-pictures").json()["photos"] == [1001, 1002]
 
 
+def test_a_card_whose_main_picture_is_a_photo_names_a_neutral_one(client, pictures, monkeypatch):  # noqa: F811
+    """G1-R2-06: a tile of another printing shows that one instead of the photo."""
+    card = card_with(("LOB-EN001", "Ultra Rare", 1))
+    main = card.get_best_image_id()
+    use_cards(monkeypatch, card)
+    neutral = lambda: client.get(f"{API}/card-pictures").json()["neutral"]  # noqa: E731
+    pictures.write({"1002.jpg": "BlueEyes-SDK-EN-UR-1E.png"})
+    assert neutral() == []  # the main picture is neutral itself
+    pictures.write({f"{main}.jpg": "BlueEyes-LOB-EN-UR-1E.png", "1001.jpg": "BlueEyes-SDK-EN-UR-1E.png"})
+    assert neutral() == [{"card_id": 1, "picture_id": 1002}]
+    pictures.write({f"{one}.jpg": "BlueEyes-LOB-EN-UR-1E.png" for one in (main, 1001, 1002, 1003)})
+    assert neutral() == []  # there is nothing else
+
+
 def test_a_real_picture_whose_file_is_gone_is_not_offered(client, pictures, monkeypatch):  # noqa: F811
     use_cards(monkeypatch, card_with(("LOB-EN001", "Ultra Rare", 1001)))
     pictures.write({"1001.jpg": "BlueEyes-LOB-EN-UR-1E.png"})
