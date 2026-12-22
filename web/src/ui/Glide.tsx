@@ -197,8 +197,8 @@ class Guard {
       if (!old) return { target: undefined, isDown: true };
       spot = { key, x: x - old.box.x, y: y - old.box.y };
     }
+    this.series = { spot, place, at }; // also if it hits what it means: the row may glide away before the next press
     if (now.drawn.get(spot.key)?.element.contains(target)) return undefined;
-    this.series = { spot, place, at };
     return { target: this.part(spot), spot, isDown: true };
   }
 
@@ -208,11 +208,15 @@ class Guard {
     if (type === "pointerdown") {
       this.press = this.meant(event as PointerEvent);
       if (this.press) clearTimeout(this.timer);
-      else this.stopAfter(Math.max(0, AIM_MS - this.passed));
+      else this.stopAfter(Math.max(this.series ? REST_MS : 0, AIM_MS - this.passed));
     }
     const { press } = this;
-    if (!press || (type === "pointermove" && !press.isDown)) return;
     const isEnd = type === "pointerup" || type === "pointercancel";
+    if (isEnd && !press && this.series) {
+      this.series.at = performance.now();
+      this.stopAfter(Math.max(REST_MS, AIM_MS - this.passed));
+    }
+    if (!press || (type === "pointermove" && !press.isDown)) return;
     if (isEnd) {
       press.isDown = false;
       if (this.series) this.series.at = performance.now();
