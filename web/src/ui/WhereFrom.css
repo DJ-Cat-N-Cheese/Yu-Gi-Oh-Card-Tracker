@@ -1,0 +1,6 @@
+.where-from { display: grid; grid-template-columns: minmax(0, 1fr); gap: 14px; }
+.where-from .row small { white-space: normal; }
+.where-from > div[role="alert"]:empty { display: none; }
+.where-from form { display: grid; gap: 14px; }
+.where-from form > div { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 12px; }
+.where-from kbd { flex: none; }
