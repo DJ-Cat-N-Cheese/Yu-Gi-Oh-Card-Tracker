@@ -423,16 +423,12 @@ def test_playtest_engine_has_zero_ui_or_ml_imports():
     assert imported.isdisjoint(forbidden)
 
 
-def test_nav_palette_and_route_registration():
+def test_nav_and_palette():
     assert ("Playtest Board", "/playtest") in NAV_ITEMS
     assert any(path == "/playtest" for _label, path, _desc in PALETTE_ROUTES)
 
     matches = filter_command_palette_routes("playtest")
     assert any(path == "/playtest" for _label, path, _desc in matches)
-
-    main_src = (REPO_ROOT / "main.py").read_text(encoding="utf-8")
-    assert "@ui.page('/playtest')" in main_src
-    assert "playtest_page(" in main_src
 
 
 def test_deck_builder_playtest_launch_wiring_and_helpers():

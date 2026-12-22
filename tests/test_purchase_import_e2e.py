@@ -19,7 +19,6 @@ import pytest
 from src.core.audit import audit
 from src.core.models import Collection, StorageDefinition
 from src.core.persistence import PersistenceManager
-from src.services import async_utils
 from src.services.cardmarket_parser import parse_order_meta
 from src.services.import_session import ImportSession
 from src.services.price_history import PriceHistoryStore
@@ -67,7 +66,7 @@ def env(tmp_path, monkeypatch):
         (import_tools, "persistence", pm), (save_conflict, "persistence", pm),
         (import_tools, "purchases_service", purchases), (import_tools, "pricing_service", SimpleNamespace(history=history)),
         (import_tools, "ui", MagicMock()), (save_conflict, "ui", MagicMock()), (import_tools, "run", fake_run),
-        (async_utils, "run", fake_run), (import_tools, "changelog_manager", MagicMock()),
+        (import_tools, "changelog_manager", MagicMock()),
     ):
         monkeypatch.setattr(module, name, value)
 

@@ -12,6 +12,10 @@ def pytest_configure(config):
     if repo_root not in sys.path:
         sys.path.insert(0, repo_root)
 
+    # Several tests of the old pages replace NiceGUI while they are collected. Loaded first, it is
+    # the real one for all others, in any order. Goes away together with the old pages.
+    import nicegui  # noqa: F401
+
     config._openyugi_original_cwd = os.getcwd()
     config._openyugi_isolated_cwd = tempfile.mkdtemp(prefix="openyugi-pytest-")
     os.chdir(config._openyugi_isolated_cwd)
