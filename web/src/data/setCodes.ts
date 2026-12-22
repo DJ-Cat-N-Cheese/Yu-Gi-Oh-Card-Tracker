@@ -35,6 +35,16 @@ export function codeOnCard(code: string, language: string | null | undefined, re
   return !language || !region || regions[region] === (regions[language] ?? language) ? code : codeForLanguage(code, language, regions);
 }
 
+/**
+ * `DS11-012` means DS11-EN012 if the catalog has only that for the card: a code without letters is no printing of its own
+ * unless `codes`, those of the card, list it. As `lettered` on the server.
+ */
+export function letteredCode(code: string, codes: readonly string[], regions: Regions): string {
+  if (splitSetCode(code, regions)[1] || codes.includes(code)) return code;
+  const sisters = codes.filter((one) => splitSetCode(one, regions)[1] && withoutRegion(one, regions) === code).toSorted();
+  return sisters.find((one) => regions[splitSetCode(one, regions)[1]] === "EN") ?? sisters[0] ?? code;
+}
+
 const keyOf = ({ code, rarity, image_id: image }: { code: string; rarity: string; image_id: number | null }) => `${code}|${rarity}|${image}`;
 
 /**

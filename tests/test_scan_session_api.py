@@ -225,6 +225,8 @@ def test_correcting_and_removing(app):
     typed = {"set_code": "AAA-EN002", "rarity": "Common"}
     german = app.client.patch(f"{API}/scan/items/b", json={**typed, "revision": german["revision"]}).json()
     assert (german["set_code"], german["language"], german["condition"]) == ("AAA-DE002", "DE", "Good")  # only `language` changes the language
+    german = app.client.patch(f"{API}/scan/items/b", json={"set_code": "AAA-002", "rarity": "Common", "revision": german["revision"]}).json()
+    assert (german["set_code"], german["language"], german["new_printing"]) == ("AAA-DE002", "DE", False)  # it means AAA-EN002
     refused = app.client.patch(f"{API}/scan/items/b", json={"language": "FR", "revision": german["revision"]})
     assert (refused.status_code, refused.json()["code"], refused.json()["field"]) == (422, "contradiction", "language")
     changed = app.client.patch(f"{API}/scan/items/a", json=other).json()

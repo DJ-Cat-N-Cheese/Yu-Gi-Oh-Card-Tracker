@@ -168,6 +168,10 @@ test("a set code typed by hand keeps the language of the card, and says so", asy
   await page.goto("/review");
   await page.getByRole("button", { name: "None of these" }).click();
   await page.getByRole("switch", { name: "The catalog does not have this printing" }).click();
+  const [read] = await items(page);
+  await page.getByLabel("Set code").fill((read!.set_code as string).replace("-EN", "-")); // the catalog has it only with letters
+  await page.getByLabel("Set code").blur();
+  await expect(page.getByText(`Language stays English: ${read!.set_code}.`)).toBeVisible();
   await page.getByLabel("Set code").fill("ZZ99-DE004");
   await page.getByLabel("Set code").blur();
   await page.getByLabel("Rarity", { exact: true }).selectOption({ label: "Common" });
