@@ -329,6 +329,19 @@ def test_money_that_came_back_before_counts_for_the_line(order, api):  # noqa: F
     assert look(api, {"do": "remove", "line": "TDE-EN001", "refund": "6.40"})["warnings"] == []
 
 
+def test_every_amount_of_an_order_is_what_was_paid(order, api):  # noqa: F811
+    change(api, {"do": "remove", "line": "TLK-EN004", "quantity": 1, "refund": "1.05"}, {"do": "refund", "amount": "1.00"}, {"do": "tip", "amount": "0.50"})
+    def shown(query=""):
+        return ok(api("GET", f"/money/entries?q=Kartenhaus%20Nord{query}", scope="read"))
+    [row] = shown("&type=buy")["entries"]
+    assert (row["total"], row["paid"], row["original_total"]) == ("10.25", "8.20", "9.75")
+    for found in (shown("&type=buy"), shown()):  # the entries of the money are among them, or not: it counts once
+        [sums] = found["totals"]
+        assert (sums["bought"], sums["money_back"]) == ("10.25", "2.05")
+    [seller] = [s for s in ok(api("GET", "/money/sellers", scope="read"))["sellers"] if s["name"] == "Kartenhaus Nord"]
+    assert [one["amount"] for one in seller["spent"]] == ["8.20"]
+
+
 def test_sealed_products_of_an_order(imports, order, api):  # noqa: F811
     box = {"kind": "sealed", "name": "Test Defenders Booster Box", "language": "EN"}
     change(api, {"do": "add", "to": box, "price": "50"}, answers={"1.product": "new"})
