@@ -31,6 +31,7 @@ from src.core.persistence import (
     persistence as default_persistence,
     same_name,
 )
+from src.core.seen import check_seen
 from src.core.ydk import card_id
 from src.services.deck_undo import DeckUndo, Operation, deck_words
 
@@ -863,10 +864,12 @@ class DeckLibraryService:
         color: Optional[str] = None,
         icon: Optional[str] = None,
         description: Optional[str] = None,
+        expected: Optional[Mapping[str, Any]] = None,
     ) -> Dict[str, str]:
         with self._lock, self.undo.operation(f"Changed the folder {path}") as operation:
             clean_path = self.persistence.normalize_deck_group(path)
             before = self.folder_style(clean_path)
+            check_seen(expected, before or {})
             meta = self._load_metadata()
             style = dict(meta["folders"].get(clean_path) or {"color": "", "icon": "folder", "description": ""})
             if color is not None:
@@ -882,10 +885,12 @@ class DeckLibraryService:
                 operation.add("style", folder=clean_path, before=before, after=dict(style))
             return style
 
-    def rename_folder(self, old_path: str, new_path: str) -> str:
+    def rename_folder(self, old_path: str, new_path: str, expected: Optional[Mapping[str, Any]] = None) -> str:
+        """``expected``: the look it has to have still."""
         with self._change(f"Renamed the folder {old_path} to {new_path}") as operation:
             clean_old = self.persistence.normalize_deck_group(old_path)
             clean_new = self.persistence.new_place_of_group(clean_old, new_path)
+            check_seen(expected, self.folder_style(clean_old) or {})
             _, files = self._scan_filesystem()
 
             def renamed(paths: Iterable[str]) -> Dict[str, str]:
@@ -1205,7 +1210,8 @@ class DeckLibraryService:
         self.update_details(filename, folder, {"notes": cleaned, **({"format_label": str(format_label).strip()} if format_label is not None else {})})
         return cleaned
 
-    def update_details(self, filename: str, folder: str, changes: Mapping[str, Any]) -> None:
+    def update_details(self, filename: str, folder: str, changes: Mapping[str, Any],
+                       expected: Optional[Mapping[str, Any]] = None) -> None:
         """Change several details of a deck with one save, so the history has one entry for them."""
         unknown = set(changes) - set(_KEPT_DECK_FIELDS)
         if unknown:
@@ -1214,6 +1220,7 @@ class DeckLibraryService:
             meta = copy.deepcopy(self._load_metadata())
             key, entry = self._ensure_deck_meta_entry(meta, folder, filename)
             before = self.details(key)
+            check_seen(expected, before)
             entry.update(changes)
             if "tags" in changes:
                 entry["tags"] = _normalize_tags(changes["tags"])

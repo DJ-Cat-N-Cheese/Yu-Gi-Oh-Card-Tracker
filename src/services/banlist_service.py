@@ -1,13 +1,15 @@
+import hashlib
 import os
 import json
 import requests
 import logging
 from src.core import audit_snapshots
 from src.core.file_locks import lock_for
+from src.core.seen import ChangedMeanwhile
 from src.services.async_utils import io_bound
 from src.services.sources import SOURCES, SourceError, app_user_agent, now, reason, refused_until, remember_refusal, source_enabled
 from src.services.update_scheduler import Job
-from typing import Dict, List, Optional
+from typing import Any, Dict, List, Optional
 from datetime import datetime, timedelta
 import re
 import email.utils
@@ -24,6 +26,13 @@ API_URL = "https://db.ygoprodeck.com/api/v7/cardinfo.php"
 GENESYS_URL = "https://www.yugioh-card.com/en/genesys/"
 
 KONAMI_OFF = "Konami is switched off in the automatic updates, so its page was not asked"
+
+ANY = object()  # whatever is there is replaced
+
+
+def revision_of(content: Dict[str, Any]) -> str:
+    """Names exactly this content of a list."""
+    return hashlib.sha256(json.dumps(content, sort_keys=True).encode()).hexdigest()[:16]
 
 
 class BanlistService:
@@ -299,10 +308,12 @@ class BanlistService:
             logger.error(f"Error fetching Genesys: {e}")
             self._not_read("Genesys", e)
 
-    async def save_banlist(self, name: str, data: Dict[str, str], date: Optional[str] = None, banlist_type: Optional[str] = None, max_points: int = 100):
+    async def save_banlist(self, name: str, data: Dict[str, str], date: Optional[str] = None, banlist_type: Optional[str] = None, max_points: int = 100,
+                           expected: Any = ANY):
         """
         Saves a banlist (id -> status map) to a JSON file.
         If date is provided, appends it to the filename and includes it in JSON.
+        ``expected``: ``revision_of`` the list that is replaced, ``None`` for a new one. ``ChangedMeanwhile`` if it is another by now.
         """
         self._ensure_directory()
 
@@ -330,11 +341,13 @@ class BanlistService:
         if date:
             content["date"] = date
 
-        await io_bound(self._write_json, filepath, content)
+        await io_bound(self._write_json, filepath, content, expected)
 
-    def _write_json(self, filepath, content):
+    def _write_json(self, filepath, content, expected=ANY):
         with lock_for(filepath):
             before = audit_snapshots.read_json_document(filepath)
+            if expected is not ANY and expected != (None if before is None else revision_of(before)):
+                raise ChangedMeanwhile()
             with open(filepath, 'w', encoding='utf-8') as f:
                 json.dump(content, f, indent=2)
             name = os.path.splitext(os.path.basename(filepath))[0]

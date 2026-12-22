@@ -286,7 +286,7 @@ test("an own price, a deck and a correction are sent as entered", async ({ page 
   await correct.getByLabel("Card text").fill("A corrected text.");
   await correct.getByRole("button", { name: "Save", exact: true }).click();
   await done(page, "Card corrected");
-  expect(sent).toEqual({ desc: "A corrected text." });
+  expect(sent).toEqual({ desc: "A corrected text.", expected: { desc: `Fictional text of card ${CARD - 1000}.` } });
 
   await page.getByRole("button", { name: "Add to deck" }).click();
   await expect(page.getByRole("dialog", { name: "Add to deck" })).toContainText(/Deck|There is no deck yet/);

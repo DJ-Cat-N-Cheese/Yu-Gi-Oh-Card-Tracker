@@ -25,6 +25,7 @@ from starlette.requests import ClientDisconnect
 from starlette.types import ASGIApp, Message, Receive, Scope, Send
 
 from src.core.persistence import CollectionBusyError
+from src.core.seen import ChangedMeanwhile
 
 logger = logging.getLogger(__name__)
 
@@ -178,7 +179,12 @@ async def _collection_busy(_request: Request, exc: CollectionBusyError) -> Respo
     return JSONResponse(error_body(503, str(exc)), status_code=503, headers={"Retry-After": "2", **NOTHING_SAVED})
 
 
+async def _changed_meanwhile(_request: Request, exc: ChangedMeanwhile) -> Response:
+    return JSONResponse(error_body(409, str(exc), "revision_changed", current=exc.current), status_code=409)
+
+
 def install_error_handlers(app: FastAPI) -> None:
+    app.add_exception_handler(ChangedMeanwhile, _changed_meanwhile)
     app.add_exception_handler(CollectionBusyError, _collection_busy)
     app.add_exception_handler(StarletteHTTPException, _http_error)
     app.add_exception_handler(RequestValidationError, _validation_error)

@@ -155,6 +155,12 @@ the deck as it is now in `current`.
 stack's `expected_quantity`; if it has another number of copies now, nothing is changed and the answer is 409 with
 `code: stack_changed` and the stack in `current` (missing: it is gone). In a batch it means the state before the batch. Leave it out when you add copies.
 
+**What you saw (`expected`, `revision`).** `PATCH /db/cards/{id}`, `PATCH /decks/{name}/metadata`, `PATCH /deck-folders` and
+`POST /deck-folders/rename` take `expected`: the values you saw, best of the fields you change. If one of them is another by now,
+nothing is changed and the answer is 409 with `code: revision_changed` and the present values in `current`. `PUT /banlists/{name}`
+takes the `revision` of the list that is replaced in the same way, or `null` for a name that is new. Changes of an import take
+`?revision=`; `GET /imports/{id}/rows/{row}` answers with one row and the revision it belongs to. All of it can be left out.
+
 **Short answers (`?response=summary`).** Changes to a collection answer with the whole collection. With this parameter
 they answer only with the change: `{file, previous_revision, revision, complete, changed, removed, name, storages,
 correlation_id}`. `complete: false` means that too much changed to list it; load the collection again.

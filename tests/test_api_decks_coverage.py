@@ -165,3 +165,32 @@ def test_ownership_and_exports(client, env):
 
     listing = client.get("/api/v1/decks", params={"collection": "main.json"}).json()
     assert listing[0]["owned_count"] == 1
+
+
+def _refused(answer, **current):
+    assert answer.status_code == 409, answer.text
+    assert answer.json()["code"] == "revision_changed" and answer.json()["current"] == current
+
+
+def test_details_change_only_while_they_are_as_they_were_seen(client, env):
+    _create(client)
+    path = "/api/v1/decks/Dragons/metadata"
+    seen = {"notes": "", "tags": [], "cover_card_id": None}
+    assert client.patch(path, json={"notes": "First", "expected": seen}).status_code == 200
+    _refused(client.patch(path, json={"notes": "Second", "tags": ["Late"], "expected": {"notes": ""}}), notes="First")
+    assert client.patch(path, json={"tags": ["Fun"], "expected": {"tags": []}}).status_code == 200  # another one was changed
+    entry = client.patch(path, json={"favorite": True}).json()
+    assert (entry["notes"], entry["tags"]) == ("First", ["Fun"])
+    assert client.patch(path, json={"expected": {"notes": "First"}}).status_code == 400
+
+
+def test_a_folder_changes_only_while_it_is_as_it_was_seen(client, env):
+    path, look = "/api/v1/deck-folders", {"path": "A", "color": "#111111", "description": ""}
+    assert client.post(path, json=look).status_code == 201
+    assert client.patch(path, json={"path": "A", "description": "Mine", "expected": {"description": ""}}).status_code == 200
+    _refused(client.patch(path, json={"path": "A", "description": "Late", "expected": {"description": ""}}), description="Mine")
+    late = {"path": "A", "new_path": "B", "color": "#222222", "expected": {"color": "#333333"}}
+    _refused(client.post(f"{path}/rename", json=late), color="#111111")
+    assert "A" in [node["path"] for node in client.get(path).json()]
+    renamed = client.post(f"{path}/rename", json={**late, "expected": {"color": "#111111"}}).json()
+    assert (renamed["path"], renamed["color"], renamed["description"]) == ("B", "#222222", "Mine")

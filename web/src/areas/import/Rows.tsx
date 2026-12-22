@@ -55,7 +55,6 @@ export function Rows({ draft, library }: { draft: Draft; library: Library | unde
   const total = data?.pages.at(-1)?.total ?? 0;
   const counts = partCounts(draft, noted);
   const sets = Object.entries(data?.pages[0]?.facets.set ?? {}).toSorted(([a], [b]) => a.localeCompare(b));
-  const chosen = rows?.find(({ id }) => id === open);
   const ready = draft.state === "ready";
   const narrowed = q !== "" || part !== undefined || set !== null;
   return (
@@ -90,7 +89,7 @@ export function Rows({ draft, library }: { draft: Draft; library: Library | unde
         />
       )}
       {hasNextPage && rows && <div><Button busy={isFetchingNextPage} onClick={() => void fetchNextPage()}>Show more, {some(total - rows.length, "row")} left</Button></div>}
-      <RowDialog row={chosen} draft={draft} library={library} onClose={() => setOpen(undefined)} />
+      <RowDialog row={open} pages={data?.pages} draft={draft} library={library} onClose={() => setOpen(undefined)} />
       <ChangeShown open={changing} draft={draft} library={library} filter={filter} count={total} onClose={() => setChanging(false)} />
     </section>
   );

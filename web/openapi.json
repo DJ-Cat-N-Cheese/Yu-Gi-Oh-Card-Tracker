@@ -2240,7 +2240,7 @@
           "content": {
             "application/json": {
               "schema": {
-                "$ref": "#/components/schemas/CardFieldsUpdate"
+                "$ref": "#/components/schemas/CardFieldsChange"
               }
             }
           }
@@ -8663,7 +8663,7 @@
           "content": {
             "application/json": {
               "schema": {
-                "$ref": "#/components/schemas/FolderStyleRequest"
+                "$ref": "#/components/schemas/DeckFolderStyle"
               }
             }
           }
@@ -10862,6 +10862,83 @@
       }
     },
     "/api/v1/imports/{import_id}/rows/{row_id}": {
+      "get": {
+        "tags": [
+          "imports"
+        ],
+        "summary": "Get Row",
+        "description": "One row, whatever became of it, together with the revision it belongs to.",
+        "operationId": "get_row_api_v1_imports__import_id__rows__row_id__get",
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "import_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Import Id"
+            }
+          },
+          {
+            "name": "row_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "title": "Row Id"
+            }
+          },
+          {
+            "name": "allow_incomplete",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "boolean",
+              "description": "If the ledger is damaged: answer with what comes before the damaged line. The header X-Ledger-Incomplete then names that line; figures are incomplete.",
+              "default": false,
+              "title": "Allow Incomplete"
+            },
+            "description": "If the ledger is damaged: answer with what comes before the damaged line. The header X-Ledger-Incomplete then names that line; figures are incomplete."
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RowSeen"
+                }
+              }
+            }
+          },
+          "4XX": {
+            "description": "The request was refused",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "5XX": {
+            "description": "The server failed",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          }
+        }
+      },
       "patch": {
         "tags": [
           "imports"
@@ -28952,6 +29029,18 @@
             ],
             "title": "Max Points"
           },
+          "revision": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Revision",
+            "description": "Of exactly this content. Send it when you replace the list"
+          },
           "cards": {
             "additionalProperties": {
               "type": "string"
@@ -29090,6 +29179,18 @@
             "minimum": 0.0,
             "title": "Max Points",
             "default": 100
+          },
+          "revision": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Revision",
+            "description": "`revision` of the list you replace; null: there is none with this name. If that is no longer so: 409. Leave it out to replace whatever is there"
           }
         },
         "additionalProperties": false,
@@ -30518,6 +30619,187 @@
           "in_collections"
         ],
         "title": "CardEntry"
+      },
+      "CardFieldsChange": {
+        "properties": {
+          "name": {
+            "anyOf": [
+              {
+                "type": "string",
+                "minLength": 1
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Name"
+          },
+          "type": {
+            "anyOf": [
+              {
+                "type": "string",
+                "minLength": 1
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Type"
+          },
+          "frameType": {
+            "anyOf": [
+              {
+                "type": "string",
+                "minLength": 1
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Frametype"
+          },
+          "desc": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Desc"
+          },
+          "typeline": {
+            "anyOf": [
+              {
+                "items": {
+                  "type": "string"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Typeline"
+          },
+          "race": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Race"
+          },
+          "atk": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Atk"
+          },
+          "def": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Def"
+          },
+          "level": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Level"
+          },
+          "scale": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Scale"
+          },
+          "linkval": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Linkval"
+          },
+          "linkmarkers": {
+            "anyOf": [
+              {
+                "items": {
+                  "type": "string"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Linkmarkers"
+          },
+          "attribute": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Attribute"
+          },
+          "archetype": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Archetype"
+          },
+          "expected": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/CardFieldsUpdate"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The values you saw, best of the fields you change. If the card has others by now, nothing is changed: 409"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "title": "CardFieldsChange"
       },
       "CardFieldsUpdate": {
         "properties": {
@@ -35962,6 +36244,17 @@
             ],
             "title": "Banlist",
             "description": "A list, or a family such as `TCG` for its newest list; empty: no list; null: back to never chosen"
+          },
+          "expected": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/DeckMetadataRequest"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The details you saw, best those you change. If the deck has others by now, nothing is changed: 409"
           }
         },
         "type": "object",
@@ -36196,6 +36489,17 @@
               }
             ],
             "title": "Description"
+          },
+          "expected": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/FolderLook"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The look you saw, best of what you change. If the folder has another one by now, nothing is changed: 409"
           }
         },
         "type": "object",
@@ -36204,6 +36508,64 @@
           "new_path"
         ],
         "title": "DeckFolderRename"
+      },
+      "DeckFolderStyle": {
+        "properties": {
+          "path": {
+            "type": "string",
+            "minLength": 1,
+            "title": "Path"
+          },
+          "color": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Color"
+          },
+          "icon": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Icon"
+          },
+          "description": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Description"
+          },
+          "expected": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/FolderLook"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The look you saw, best of what you change. If the folder has another one by now, nothing is changed: 409"
+          }
+        },
+        "type": "object",
+        "required": [
+          "path"
+        ],
+        "title": "DeckFolderStyle"
       },
       "DeckImportOptions": {
         "properties": {
@@ -36926,6 +37288,74 @@
           "summary"
         ],
         "title": "DeckListItem"
+      },
+      "DeckMetadataRequest": {
+        "properties": {
+          "favorite": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Favorite"
+          },
+          "tags": {
+            "anyOf": [
+              {
+                "items": {
+                  "type": "string"
+                },
+                "type": "array",
+                "maxItems": 50
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Tags"
+          },
+          "notes": {
+            "anyOf": [
+              {
+                "type": "string",
+                "maxLength": 20000
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Notes"
+          },
+          "format_label": {
+            "anyOf": [
+              {
+                "type": "string",
+                "maxLength": 100
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Format Label"
+          },
+          "cover_card_id": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Cover Card Id",
+            "description": "null resets to the default cover"
+          }
+        },
+        "type": "object",
+        "title": "DeckMetadataRequest"
       },
       "DeckMoney": {
         "properties": {
@@ -39850,6 +40280,45 @@
         ],
         "title": "FolderCreateRequest"
       },
+      "FolderLook": {
+        "properties": {
+          "color": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Color"
+          },
+          "icon": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Icon"
+          },
+          "description": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Description"
+          }
+        },
+        "type": "object",
+        "title": "FolderLook"
+      },
       "FolderNodeModel": {
         "properties": {
           "path": {
@@ -39916,53 +40385,6 @@
           "total_count"
         ],
         "title": "FolderNodeModel"
-      },
-      "FolderStyleRequest": {
-        "properties": {
-          "path": {
-            "type": "string",
-            "minLength": 1,
-            "title": "Path"
-          },
-          "color": {
-            "anyOf": [
-              {
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Color"
-          },
-          "icon": {
-            "anyOf": [
-              {
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Icon"
-          },
-          "description": {
-            "anyOf": [
-              {
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Description"
-          }
-        },
-        "type": "object",
-        "required": [
-          "path"
-        ],
-        "title": "FolderStyleRequest"
       },
       "GenesysPoints": {
         "properties": {
@@ -55527,6 +55949,24 @@
           "saved_by"
         ],
         "title": "RowOut"
+      },
+      "RowSeen": {
+        "properties": {
+          "revision": {
+            "type": "integer",
+            "title": "Revision",
+            "description": "Of the import. Send it with a change that is made from these values"
+          },
+          "row": {
+            "$ref": "#/components/schemas/RowOut"
+          }
+        },
+        "type": "object",
+        "required": [
+          "revision",
+          "row"
+        ],
+        "title": "RowSeen"
       },
       "RunUpdatesIn": {
         "properties": {

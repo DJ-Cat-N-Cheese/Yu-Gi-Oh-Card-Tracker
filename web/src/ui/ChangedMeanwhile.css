@@ -1,0 +1,6 @@
+.changed { display: grid; gap: 10px; outline: 0; }
+.changed:empty { display: none; }
+.changed dl { display: grid; gap: 4px; margin: 6px 0 0; }
+.changed dt { color: var(--mute); }
+.changed dd { max-height: 7.5em; margin: 0; overflow: auto; color: var(--ink); white-space: pre-line; overflow-wrap: anywhere; }
+.changed dd small { display: block; color: var(--mute); }

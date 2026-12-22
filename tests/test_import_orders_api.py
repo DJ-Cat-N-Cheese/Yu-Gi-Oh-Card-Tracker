@@ -122,3 +122,13 @@ def test_a_save_or_an_undo_that_fails_changes_nothing(imports, api, monkeypatch)
     monkeypatch.setattr(imports.store, "_atomic_write_text", real)
     ok(api("POST", "/undo", {"operation_id": done["operation_id"]}))
     assert stacks(imports) == OWNED and purchases(imports) == []
+
+
+def test_one_row_is_read_with_its_revision(imports, api):  # noqa: F811
+    path, draft = made(api)
+    row = ok(api("GET", f"{path}/rows"))["rows"][0]
+    assert ok(api("GET", f"{path}/rows/{row['id']}")) == {"revision": draft["revision"], "row": row}
+    ok(api("PATCH", f"{path}/rows/{row['id']}", {"quantity": 7}))
+    assert ok(api("GET", f"{path}/rows/{row['id']}"))["revision"] == draft["revision"] + 1
+    assert api("PATCH", f"{path}/rows/{row['id']}", {"condition": "Good"}, revision=draft["revision"]).status_code == 409
+    assert api("GET", f"{path}/rows/999").status_code == 404

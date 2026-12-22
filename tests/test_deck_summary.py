@@ -657,13 +657,27 @@ def test_a_ban_list_is_saved_in_the_words_todays_app_knows(decks, lists):
     assert points["cards"] == {"1": "30"}
 
 
+def test_a_ban_list_is_only_replaced_while_it_is_the_one_that_was_read(decks, lists):
+    def put(cards, **more):
+        return decks.put("/api/v1/banlists/House", json={"cards": cards, "type": "classical", **more})
+
+    first = put({"1": "Limited"}, revision=None).json()["revision"]
+    assert put({"9": "Limited"}, revision=None).status_code == 409  # another device was faster with a new one
+    assert decks.get("/api/v1/banlists/House").json()["revision"] == first
+    second = put({"1": "Forbidden"}, revision=first).json()["revision"]
+    late = put({"9": "Limited"}, revision=first)
+    assert (late.status_code, late.json()["code"]) == (409, "revision_changed")
+    assert decks.get("/api/v1/banlists/House").json()["cards"] == {"1": "Forbidden"} and second != first
+    assert put({"2": "Limited"}).status_code == 200  # as before, for whoever does not say what they saw
+
+
 def test_ban_lists_with_details_and_a_name_with_a_comma(decks, lists):
     assert "TCG_2026-10-19" in decks.get("/api/v1/banlists").json()  # agents still get the names
     details = decks.get("/api/v1/banlists", params={"details": True}).json()
     assert {entry["name"]: entry["own"] for entry in details}["Goat, our house rules"] is True
     copy = decks.put("/api/v1/banlists/Goat, for friends", json={"cards": {"1": "Limited"}, "type": "classical"})
     assert copy.status_code == 200
-    assert copy.json() == {"name": "Goat, for friends", "type": "classical", "cards": {"1": "Limited"}}
+    assert copy.json() == {"name": "Goat, for friends", "type": "classical", "cards": {"1": "Limited"}, "revision": copy.json()["revision"]}
     for name in ("TCG", "tcg", "Goat", "TCG_2099-01-01"):
         assert decks.put(f"/api/v1/banlists/{name}", json={"cards": {"1": "Limited"}}).status_code == 400
     assert decks.put("/api/v1/banlists/Goat", json={"cards": {"1": "Limited"}, "date": "2099-01-01"}).status_code == 400

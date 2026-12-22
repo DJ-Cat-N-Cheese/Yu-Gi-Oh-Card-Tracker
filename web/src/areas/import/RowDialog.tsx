@@ -1,10 +1,15 @@
 import { useQuery } from "@tanstack/react-query";
 import { type FormEvent, useId, useState } from "react";
 
+import { ApiError } from "../../api/errors";
 import { signOf } from "../../data/currency";
+import { useFormStart } from "../../data/formStart";
 import type { Library } from "../../data/library";
+import { longDate } from "../../data/money";
 import type { CardPrinting } from "../../data/printings";
+import { plain } from "../../data/reading";
 import { Button } from "../../ui/Button";
+import { ChangedMeanwhile } from "../../ui/ChangedMeanwhile";
 import { Dialog } from "../../ui/Dialog";
 import { AmountField, DateField, Select, TextField } from "../../ui/Field";
 import { Note } from "../../ui/Note";
@@ -13,31 +18,37 @@ import { PrintingPicker } from "../../ui/PrintingPicker";
 import { Stepper } from "../../ui/Stepper";
 import { fieldsReady, useField } from "../../ui/useField";
 import { useAmount, useDay } from "../../ui/useReadField";
-import { type Draft, type ImportRow, type RowChange, rowPrintingsQuery, useDraftChange } from "./data";
+import { type Draft, type ImportRow, type RowChange, rowPrintingsQuery, rowQuery, type SeenRow, useDraftChange } from "./data";
 import { storageNames } from "./Options";
-import { amount, amountOf, centsOf, isLeftOut, isOrder } from "./words";
+import { amount, amountOf, centsOf, isLeftOut, isOrder, typedAmount } from "./words";
 
 interface Props { draft: Draft; library: Library | undefined }
 
 /** One row in full: what the file says, what it was taken for, and everything that can be put right. */
-export function RowDialog({ row, onClose, ...rest }: Props & { row: ImportRow | undefined; onClose: () => void }) {
+export function RowDialog({ row, pages, onClose, ...rest }: Props & { row: number | undefined; pages: readonly { revision: number; rows: ImportRow[] }[] | undefined; onClose: () => void }) {
   const form = useId();
   const change = useDraftChange(rest.draft.id, onClose);
-  // A row that was decided may no longer belong to the list behind; its window stays until it is closed.
-  const [last, setLast] = useState(row);
-  if (row && row !== last) setLast(row);
-  const shown = row ?? last;
+  // Asked for by itself: a row that was decided elsewhere may no longer belong to the list behind, and what is typed here stays.
+  const { data, error } = useQuery({
+    ...rowQuery(rest.draft.id, row ?? 0), enabled: row !== undefined,
+    placeholderData: (): SeenRow | undefined => pages?.flatMap(({ revision, rows }) => rows.filter(({ id }) => id === row).map((one) => ({ revision, row: one })))[0],
+  });
+  const [last, setLast] = useState(data);
+  if (row !== undefined && data && data !== last) setLast(data);
+  const seen = row === undefined || !data ? last : data;
+  const shown = row === undefined || seen?.row.id === row ? seen?.row : undefined;
   const out = shown && isLeftOut(shown);
   return (
     <Dialog
-      open={row !== undefined} onClose={onClose} title={shown?.printing?.name || shown?.name || "Line"}
+      open={row !== undefined && shown !== undefined} onClose={onClose} title={shown?.printing?.name || shown?.name || "Line"}
       actions={<>
         {shown && <Button look="quiet" disabled={change.busy} onClick={() => change.run({ row: shown.id, change: { exclude: !out } })}>{out ? "Take it in" : "Leave out"}</Button>}
         <Button onClick={onClose}>Cancel</Button>
         <Button look="main" type="submit" form={form} busy={change.busy}>Keep</Button>
       </>}
     >
-      {shown && <Form key={shown.id} id={form} row={shown} change={change} onNothing={onClose} {...rest} />}
+      {error instanceof ApiError && error.status === 404 && <Note kind="warn">This line is not in the import any more. The file was read again.</Note>}
+      {shown && <Form key={shown.id} id={form} row={shown} revision={seen!.revision} change={change} onNothing={onClose} {...rest} />}
     </Dialog>
   );
 }
@@ -46,7 +57,20 @@ const printingId = (one: { card_id: number; variant_id: string | null }) => `${o
 type Kind = "card" | "sealed" | "accessory";
 const NEW = "\nnew";
 
-function Form({ id, row, draft, library, change, onNothing }: Props & { id: string; row: ImportRow; change: ReturnType<typeof useDraftChange>; onNothing: () => void }) {
+/** The row in the form of its fields, to see what was changed here and what elsewhere. */
+const fieldsOf = (row: ImportRow) => ({
+  kind: (row.kind === "sealed" || row.kind === "accessory" ? row.kind : "card") as Kind,
+  printing: row.printing ? printingId(row.printing) : "",
+  product: row.new_product ? NEW : (row.product?.id ?? ""),
+  name: row.name, condition: row.condition ?? "Near Mint", language: row.language ?? "EN", edition: row.first_edition, storage: row.storage ?? "",
+  copies: row.quantity > 0 ? `${row.quantity}` : "",
+  price: textOf(row.unit_amount), market: textOf(row.market_amount), bought: row.purchase_date ?? "", refunded: textOf(row.not_received.refunded),
+  missing: row.not_received.missing, not_sent: row.not_received.not_sent, cancelled: row.not_received.cancelled,
+});
+const textOf = (from: string | null): string => (from === null ? "" : plain(centsOf(from)!));
+const printingWords = (one: CardPrinting | null): string => (one ? [one.name, one.set_code, one.rarity].filter(Boolean).join(", ") : "");
+
+function Form({ id, row, revision, draft, library, change, onNothing }: Props & { id: string; row: ImportRow; revision: number; change: ReturnType<typeof useDraftChange>; onNothing: () => void }) {
   const order = isOrder(draft) || draft.options.record_purchase;
   const [kind, setKind] = useState<Kind>(row.kind === "sealed" || row.kind === "accessory" ? row.kind : "card");
   const own = row.printing?.card_id ?? row.alternatives[0]?.card_id ?? null;
@@ -68,10 +92,35 @@ function Form({ id, row, draft, library, change, onNothing }: Props & { id: stri
   const refunded = useAmount({ currency: sign, strict: true, optional: true, start: centsOf(row.not_received.refunded) });
 
   const ofRow = useQuery({ ...rowPrintingsQuery(draft.id, row.id), enabled: kind === "card" && own !== null });
+  const [picker, setPicker] = useState(0); // it keeps its own choice, so for another one it starts anew
+  const form = useFormStart(fieldsOf(row), {
+    kind, printing: chosen ? printingId(chosen) : "", product, name, condition, language, edition, storage, copies: count.value.trim(),
+    price: typedAmount(price), market: typedAmount(market), bought: bought.value ?? bought.text.trim(), refunded: typedAmount(refunded), ...lost,
+  }, (put) => {
+    if (put.kind !== undefined) setKind(put.kind);
+    if (put.printing !== undefined) {
+      setChosen(row.printing);
+      setPicker((before) => before + 1);
+    }
+    if (put.product !== undefined) setProduct(put.product);
+    if (put.name !== undefined) setName(put.name);
+    if (put.condition !== undefined) setCondition(put.condition);
+    if (put.language !== undefined) setLanguage(put.language);
+    if (put.edition !== undefined) setEdition(put.edition);
+    if (put.storage !== undefined) setStorage(put.storage);
+    if (put.copies !== undefined) count.set(put.copies);
+    if (put.price !== undefined) price.set(put.price);
+    if (put.market !== undefined) market.set(put.market);
+    if (put.bought !== undefined) bought.set(put.bought && longDate(put.bought));
+    if (put.refunded !== undefined) refunded.set(put.refunded);
+    setLost((all) => ({ missing: put.missing ?? all.missing, not_sent: put.not_sent ?? all.not_sent, cancelled: put.cancelled ?? all.cancelled }));
+  });
   const offered = own === null ? [] : [...row.alternatives, ...(ofRow.data ?? [])];
 
   const submit = (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault();
+    if (change.problem?.saved === "unknown") return change.again(); // first it has to be known
+    if (!form.isClear()) return;
     if (!fieldsReady(event.currentTarget, [count, price, ...(kind === "card" ? [market, bought] : []), refunded])) return;
     const what: RowChange = {
       ...(kind === "card" && chosen && printingId(chosen) !== now && { printing: { card_id: chosen.card_id, variant_id: chosen.variant_id! } }),
@@ -90,7 +139,7 @@ function Form({ id, row, draft, library, change, onNothing }: Props & { id: stri
       ...(["missing", "not_sent", "cancelled"] as const).filter((one) => lost[one] !== row.not_received[one]).reduce((sum, one) => ({ ...sum, [one]: lost[one] }), {}),
     };
     if (Object.keys(what).length === 0) return onNothing();
-    change.run({ row: row.id, change: what });
+    change.run({ row: row.id, change: what, revision });
   };
   const names = [...new Set([...storageNames(draft, library), ...(row.storage ? [row.storage] : [])])];
   const usual = draft.options.default_storage;
@@ -103,7 +152,7 @@ function Form({ id, row, draft, library, change, onNothing }: Props & { id: stri
         <Select label="This is" value={kind} onChange={({ target }) => setKind(target.value as Kind)}><option value="card">A card</option><option value="sealed">A sealed product</option><option value="accessory">An accessory, e.g. sleeves</option></Select>
       )}
       {kind === "card" && (
-        <PrintingPicker library={library} start={row.printing} offered={offered} offersLoading={ofRow.isLoading} onChoose={setChosen} />
+        <PrintingPicker key={picker} library={library} start={row.printing} offered={offered} offersLoading={ofRow.isLoading} onChoose={setChosen} />
       )}
       {kind === "sealed" && (
         <Select label="Product" value={product} onChange={({ target }) => setProduct(target.value)}>
@@ -144,7 +193,19 @@ function Form({ id, row, draft, library, change, onNothing }: Props & { id: stri
           <AmountField label="Money back" hint={row.not_received.suggested_refund ? `They cost ${amount(row.not_received.suggested_refund, row.currency)}` : undefined} {...refunded.props} />
         </fieldset>
       )}
-      {row.edited.length > 0 && <div><Button look="quiet" small disabled={change.busy} onClick={() => change.run({ row: row.id, change: { reset: true } })}>Back to what the file says</Button></div>}
+      {row.edited.length > 0 && <div><Button look="quiet" small disabled={change.busy} onClick={() => change.run({ row: row.id, change: { reset: true }, revision })}>Back to what the file says</Button></div>}
+      <ChangedMeanwhile
+        form={form}
+        fields={{
+          kind: ["Kind", (value) => ({ card: "Card", sealed: "Sealed product", accessory: "Accessory" })[value]],
+          printing: ["Printing", (value) => printingWords([row.printing, chosen, ...offered].find((one) => one && printingId(one) === value) ?? null)],
+          product: ["Product", (value) => (value === NEW ? "New product" : ([row.product, ...row.product_alternatives].find((one) => one?.id === value)?.name ?? value))],
+          name: ["Name"], condition: ["Condition"], language: ["Language"], edition: ["Edition", (first) => (first ? "1st Edition" : "Unlimited")],
+          storage: ["Storage", (value) => value || (usual ? `The usual one, ${usual}` : "No storage")],
+          copies: ["Copies"], price: ["Price per copy"], market: ["Market price"], bought: ["Bought on", (value) => (/^\d{4}-/.test(value) ? longDate(value) : value)], refunded: ["Money back"],
+          missing: ["Missing"], not_sent: ["Not sent"], cancelled: ["Cancelled"],
+        }}
+      />
       <NotSavedNote change={change} />
     </form>
   );

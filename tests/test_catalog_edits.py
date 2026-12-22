@@ -11,7 +11,7 @@ from PIL import Image
 
 from src.api import routes_catalog, routes_db
 from src.api.auth import Principal, get_principal
-from src.api.errors import ApiError
+from src.api.errors import ApiError, install_error_handlers
 from src.services import card_pictures, catalog_edits
 from src.services.catalog_edits import AlreadyUndone, EditRefused
 from tests.test_catalog_auto import _restore_rows, env  # noqa: F401 (fixtures)
@@ -314,3 +314,17 @@ def test_changes_of_a_card_made_by_hand_can_be_taken_back(hand, name, in_base):
     assert _view(service) != view
     run(hand.edits.undo(edit))
     assert _normal(_view(service)) == _normal(view) == _normal(_reloaded(service))
+
+
+def test_a_card_is_corrected_only_while_it_is_as_it_was_seen(api, hand):
+    install_error_handlers(api.app)
+    card = "/api/v1/db/cards/1"
+    seen = {"desc": _view(hand.service)[1]["desc"]}
+    _ok(api.patch(card, json={"desc": "Other device.", "expected": {"desc": seen["desc"]}}))
+    before = _view(hand.service)
+    late = api.patch(card, json={"desc": "Mine.", "archetype": "Mine", "expected": {"desc": seen["desc"], "archetype": ""}})
+    assert late.status_code == 409 and late.json()["code"] == "revision_changed"
+    assert late.json()["current"] == {"desc": "Other device.", "archetype": None}
+    assert _view(hand.service) == before
+    assert _ok(api.patch(card, json={"archetype": "Mine", "expected": {"archetype": None}}))["desc"] == "Other device."
+    assert _ok(api.patch(card, json={"desc": "As before."}))["desc"] == "As before."  # without it, as before
