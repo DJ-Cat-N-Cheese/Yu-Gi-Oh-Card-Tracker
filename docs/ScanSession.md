@@ -66,6 +66,9 @@ With `keep_camera_pictures` whole camera pictures go to `data/scans/raw_images`,
 
 The undo of a save goes through the operation and brings the cards back to the list, with what was said for all of them. If two devices save the same cards, the slower one gets `409 already_saved` and nothing is saved twice.
 
+## Order of reading
+One picture at a time. Every card that was put down is read once, in their order, before any is read a second time; then more pictures of the card that lies there now, and those of earlier cards last. So a slow computer still has an entry for each card soon, and only its open questions wait.
+
 ## Events (`/api/v1/live`)
 Topic `scan`: `session.changed`, `capture.queued`, `capture.done`, `capture.failed`, `item.changed`, `item.removed`, `engine.changed`, `camera.changed`. Topic `review`: `review.changed` with `pending` and `skipped`. Events carry ids and counts, never pictures. `lamp` of `capture.done` says that a lamp mirrors on the card and its edition is still open: the camera page asks to move the lamp, until the white is gone from its live picture; then it sends one more picture of the same card, at most three times.
 

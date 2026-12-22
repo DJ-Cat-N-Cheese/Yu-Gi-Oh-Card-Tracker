@@ -611,6 +611,20 @@ def test_a_mirrored_lamp_is_only_told_while_it_hides_the_edition(scanner, monkey
     assert [result.lamp for result in scanner.session.state.results.values()] == [lamp]
 
 
+def test_every_card_is_read_once_before_any_is_read_again(scanner):
+    """On a slow computer the next cards come while earlier ones are still read."""
+    for placement in ("1", "2"):
+        scanner.engine.answers.append(shows(seen(placement, reason="set_code")))
+        scanner.send(placement=placement)
+        scanner.work()
+    for name, meta in {"old": {"placement": "1"}, "now": {"placement": "2"}, "new": {"placement": "3"}, "newer": {"placement": "4"},
+                       "pressed": {"placement": "2", "force": True}}.items():
+        scanner.engine.answers.append(shows(seen(f"{len(scanner.engine.answers)}", card_id=2)))
+        scanner.send(capture_id=name, **meta)
+    scanner.work()
+    assert [meta.capture_id for meta in scanner.engine.metas][2:] == ["new", "newer", "pressed", "now", "old"]
+
+
 def test_events_name_what_changed(scanner, monkeypatch):
     told = []
     monkeypatch.setattr(live, "publish", lambda topic, kind, data=None: told.append((topic, kind)))

@@ -28,7 +28,7 @@ import threading
 import time
 import uuid
 import weakref
-from collections import deque
+from collections import OrderedDict, deque
 from contextlib import contextmanager
 from contextvars import ContextVar
 from dataclasses import dataclass, replace
@@ -673,6 +673,7 @@ class ScanSession:
         self._unstored: Optional[_Result] = None
         self._errands: Deque[Callable[[], None]] = deque()
         self._blocked_until = 0.0
+        self._looked_at: "OrderedDict[Tuple[Any, Any], None]" = OrderedDict()  # cards that were put down and read once, newest last
         self._busy_at = time.monotonic()
         self._worker: Optional[threading.Thread] = None
         self._stopped = False
@@ -1187,8 +1188,17 @@ class ScanSession:
         if time.monotonic() < self._blocked_until or self.state.settings.reading_paused:
             return None
         waiting = [capture for capture in self.state.captures.values() if capture.state == "waiting"]
-        # A picture that failed is read again when nothing newer waits: the core knows by ``placement`` where it belongs.
-        return min(waiting, key=lambda capture: (capture.tries, capture.order), default=None)
+        # Each card once, in the order they were put down; only then more pictures, of the card that lies there now before
+        # those that are gone. Read by arrival, a slow computer falls further behind with every card. A picture that failed
+        # is read again when nothing newer waits. The core knows by ``placement`` where each belongs.
+        rank = {card: -place for place, card in enumerate(self._looked_at, 1)}
+        return min(waiting, key=lambda capture: (capture.tries, rank.get(self._put_down(capture), -len(rank) - 1), capture.order), default=None)
+
+    @staticmethod
+    def _put_down(capture: Capture) -> Optional[Tuple[Any, Any]]:
+        """The card of this picture. ``None``: a card of its own, such as one that a person added with the button."""
+        placement = capture.meta.get("placement")
+        return None if placement is None or capture.meta.get("force") else (capture.meta.get("device"), placement)
 
     def _read(self, capture: Capture) -> None:
         try:
@@ -1215,6 +1225,10 @@ class ScanSession:
         assert result is not None
         capture, reading = result.capture, result.reading
         with self.lock:
+            if card := self._put_down(capture):
+                self._looked_at.setdefault(card)
+                while len(self._looked_at) > 100:
+                    self._looked_at.popitem(last=False)
             busy = set(self.being_saved())
             with self.change(by_person=False) as draft:
                 shown = [card.id for card in reading.cards if self._put_card(draft, card, reading.more, busy, capture)]
