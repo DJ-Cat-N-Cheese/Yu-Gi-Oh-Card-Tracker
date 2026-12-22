@@ -1,3 +1,4 @@
+import asyncio
 import aiohttp
 import re
 import json
@@ -6,6 +7,7 @@ import html
 from typing import Optional
 from urllib.parse import urljoin, urlsplit
 from src.core.models import Deck
+from src.services.sources import app_user_agent, refused_until, remember_refusal
 
 logger = logging.getLogger(__name__)
 
@@ -42,6 +44,8 @@ async def _fetch_page(session, url: str, headers: dict) -> str:
                     raise ValueError("YGOPRODeck redirected to another site")
                 url = next_url
                 continue
+            if response.status in (401, 403):
+                await asyncio.to_thread(remember_refusal, url, response.status)
             if response.status != 200:
                 raise Exception(f"Failed to fetch URL: Status {response.status}")
             body = await response.content.read(MAX_PAGE_BYTES + 1)
@@ -58,11 +62,12 @@ async def fetch_ygoprodeck_deck(url: str) -> Optional[Deck]:
     """
     url = validate_ygoprodeck_url(url)
 
-    headers = {
-        "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/91.0.4472.124 Safari/537.36"
-    }
+    headers = {"User-Agent": app_user_agent()}
 
     try:
+        until = await asyncio.to_thread(refused_until, url)
+        if until:
+            raise ValueError(f"YGOPRODeck does not let the app read its pages. It is not asked again before {until}.")
         timeout = aiohttp.ClientTimeout(total=FETCH_TIMEOUT_SECONDS)
         async with aiohttp.ClientSession(timeout=timeout) as session:
             content = await _fetch_page(session, url, headers)

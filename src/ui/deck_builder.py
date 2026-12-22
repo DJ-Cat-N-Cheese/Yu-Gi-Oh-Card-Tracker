@@ -1745,7 +1745,10 @@ class DeckBuilderPage:
                     self.state['available_banlists'] = banlist_service.get_banlists()
                     self.render_header.refresh()
                     n.dismiss()
-                    ui.notify('Banlists updated.', type='positive')
+                    if banlist_service.problems:
+                        ui.notify('Not everything was updated: ' + '; '.join(banlist_service.problems), type='warning')
+                    else:
+                        ui.notify('Banlists updated.', type='positive')
                 except Exception as e:
                     n.dismiss()
                     ui.notify(f'Failed to fetch banlists: {e}', type='negative')

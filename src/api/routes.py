@@ -22,6 +22,7 @@ from src.api import (
     routes_scan,
     routes_settings,
     routes_storage,
+    routes_updates,
 )
 from src.api.common import ADMIN, _io_bound  # noqa: F401  (re-exported for older imports)
 
@@ -37,6 +38,7 @@ AREA_ROUTERS = [
     routes_scan.router,
     routes_settings.router,
     routes_storage.router,
+    routes_updates.router,
 ]
 
 router = APIRouter()
