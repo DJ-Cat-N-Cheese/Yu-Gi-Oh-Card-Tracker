@@ -232,7 +232,7 @@ test("ticked one by one: where is asked once, a lost answer adds nothing twice, 
   expect(await recorded(page)).toEqual([1]);
 });
 
-interface Pulls { pulls: { item: { key: string; facets: Record<string, string> } }[] }
+interface Pulls { pulls: { id: string; item: { key: string; facets: Record<string, string>; info: Record<"set_code" | "rarity", string> } }[] }
 test("another printing of a pulled card leaves the condition of the copy alone", async ({ page }) => {
   const id = await opened(page, "Condition Box");
   await scanned(page, { number: 12 });
@@ -254,6 +254,65 @@ test("another printing of a pulled card leaves the condition of the copy alone",
   const copies = await get<Record<string, unknown>>(page, `/collections/${encodeURIComponent(file)}`);
   expect(JSON.stringify(copies)).toContain('"Played"');
   expect(JSON.stringify(copies)).not.toContain('"condition":"Near Mint"');
+});
+
+interface Shelf { cards: { variants: { set_code: string; entries: Record<string, unknown>[] }[] }[] }
+test("a German copy stays German when its printing is corrected", async ({ page }) => {
+  const id = await opened(page, "German Box");
+  await scanned(page, { number: 12 });
+  await expect.poll(() => recorded(page)).toEqual([1]);
+  const pull = async () => (await get<Pulls>(page, `/openings/${id}`)).pulls[0]!;
+  const [card, variant] = (await pull()).item.key.split("/");
+  const code = async () => (await pull()).item.info.set_code;
+  const german = (await code()).replace("-EN", "-DE");
+  await change(page, "PATCH", `/openings/cards/${(await pull()).id}`, { card: { card_id: Number(card), variant_id: variant, set_code: await code(), rarity: (await pull()).item.info.rarity, language: "DE" } });
+  expect(await code()).toBe(german);
+  await page.goto(`/sealed/openings/${id}/cards`);
+  await page.getByRole("button", { name: /^Change / }).first().click();
+  await page.getByRole("menuitem", { name: "Wrong printing or value" }).click();
+  const printing = dialog(page).getByLabel("Printing", { exact: true });
+  await expect.poll(() => printing.locator("option").count()).toBeGreaterThan(1);
+  const options = await printing.locator("option").allTextContents();
+  expect(options.filter((one) => one.includes("-EN"))).toEqual([]); // as on a card in the language of the copy
+  expect(new Set(options).size).toBe(options.length); // the printing it has now is there once
+  await printing.selectOption({ index: 1 });
+  await expect(dialog(page).getByLabel("Language", { exact: true })).toHaveCount(0);
+  await dialog(page).getByRole("button", { name: "Save" }).click();
+  await expect(dialog(page)).toHaveCount(0);
+  await expect.poll(async () => `${await code()}, ${(await pull()).item.info.rarity}`).toBe(options[1]);
+  expect((await pull()).item.facets).toMatchObject({ language: "DE" });
+  const shelf = await get<Shelf>(page, `/collections/${encodeURIComponent(file)}`);
+  expect(shelf.cards.flatMap(({ variants }) => variants.map(({ set_code: now, entries }) => [now, entries.map(({ language }) => language)]))).toEqual([[await code(), ["DE"]]]);
+});
+
+test("a printing that is only English asks for the language of a German copy", async ({ page }) => {
+  const id = await opened(page, "English Box");
+  await scanned(page, { number: 12 });
+  await expect.poll(() => recorded(page)).toEqual([1]);
+  const pull = async () => (await get<Pulls>(page, `/openings/${id}`)).pulls[0]!;
+  const { id: ref, item } = await pull();
+  const [card, variant] = item.key.split("/");
+  const body = { card_id: Number(card), variant_id: variant, set_code: item.info.set_code, rarity: item.info.rarity };
+  await change(page, "PATCH", `/openings/cards/${ref}`, { card: { ...body, language: "DE" } });
+  await page.route("**/api/v1/scan/printings?*", async (route) => {
+    const answer = await route.fetch();
+    const data = (await answer.json()) as { printings: Record<string, unknown>[] };
+    await route.fulfill({ response: answer, json: { ...data, printings: [...data.printings, { ...data.printings[0], variant_id: "old-one", set_code: "OLD-001" }] } });
+  });
+  await page.goto(`/sealed/openings/${id}/cards`);
+  await page.getByRole("button", { name: /^Change / }).first().click();
+  await page.getByRole("menuitem", { name: "Wrong printing or value" }).click();
+  await dialog(page).getByLabel("Printing", { exact: true }).selectOption(`${card}/old-one`);
+  const language = dialog(page).getByLabel("Language", { exact: true });
+  await expect(language).toBeVisible();
+  await expectAccessible(page);
+  await dialog(page).getByRole("button", { name: "Save" }).click();
+  await expect(language).toBeFocused();
+  expect((await pull()).item.facets).toMatchObject({ language: "DE" });
+  await language.selectOption("EN");
+  await dialog(page).getByRole("button", { name: "Save" }).click();
+  await expect(dialog(page)).toHaveCount(0);
+  await expect.poll(async () => [(await pull()).item.info.set_code, (await pull()).item.facets["language"]]).toEqual(["OLD-001", "EN"]);
 });
 
 test("each old storage has its own answer: kept as a storage, or moved to Sealed", async ({ page }) => {

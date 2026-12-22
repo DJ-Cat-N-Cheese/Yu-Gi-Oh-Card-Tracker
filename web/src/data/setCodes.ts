@@ -26,6 +26,15 @@ export function codeForLanguage(code: string, language: string, regions: Regions
   return `${prefix}-${letter ?? language}${number}`;
 }
 
+/**
+ * True if the right printing exists only in English, as its code has no letters for a language, but the copy is in
+ * another one: then its owner has to say what it is. As `corrected_to` on the server.
+ */
+export function asksLanguage(code: string, before: { code: string; language: string | undefined }, regions: Regions): boolean {
+  const named = (one: string) => splitSetCode(one, regions)[1] !== "";
+  return before.language !== undefined && before.language !== "EN" && !named(code) && (before.code === "" || named(before.code));
+}
+
 /** The code without its region, so that prints of all languages are equal: `LOB-DE001` becomes `LOB-001`. */
 export function withoutRegion(code: string, regions: Regions): string {
   const [prefix, region, number] = splitSetCode(code, regions);

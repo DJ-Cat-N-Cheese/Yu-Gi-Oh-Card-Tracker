@@ -84,7 +84,7 @@ export async function told<Output>(call: Promise<Output>): Promise<Output> {
     return await call;
   } catch (error) {
     if (!(error instanceof ApiError) || error.status >= 500) throw error;
-    const text = /^changed meanwhile/i.test(error.message) ? "This import was changed somewhere else. Look at it again." : error.message;
+    const text = error.code === "revision_changed" ? "This import was changed somewhere else. Look at it again." : error.message;
     const detail = `${text.charAt(0).toUpperCase()}${text.slice(1)}${/[.!?]$/.test(text) ? "" : "."}`;
     throw new ApiError(error.status, { code: error.code === "conflict" ? "revision_changed" : error.code, detail }, error.answersKey ? new Headers({ "Idempotency-Replayed": "true" }) : undefined);
   }

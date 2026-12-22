@@ -64,6 +64,10 @@ class ConflictError(ValueError):
         self.existing_id = existing_id
 
 
+class RevisionChanged(ConflictError):
+    """It was changed since the caller looked at it; ``existing_id`` names it."""
+
+
 class CombinedOperation(ConflictError):
     """This entry belongs to an operation that changed other stores too (``services/operations.py``)."""
 
@@ -598,7 +602,7 @@ class LedgerService:
         if old.type != data.type:
             raise ConflictError(f"this is a {old.type!r} transaction; remove it and record a {data.type!r} instead")
         if revision is not None and revision != old.revision:
-            raise ConflictError(f"changed meanwhile (now revision {old.revision}); load it again", old.id)
+            raise RevisionChanged(f"changed meanwhile (now revision {old.revision}); load it again", old.id)
         entry = complete(data, draft) if complete else data
         draft.put_transaction(self.prepare(draft, entry, old=old, allow_duplicate=allow_duplicate))
         return entry
