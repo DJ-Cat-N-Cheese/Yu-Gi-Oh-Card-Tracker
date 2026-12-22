@@ -5,17 +5,18 @@ import { api, take } from "../../api/client";
 import { useOpenLibrary } from "../../data/openLibrary";
 import { imageOf, isRunning, type OpeningDetail, openingsQuery, onceKnown, type Pull, useAsOpened, useLedgerChange } from "../../data/openings";
 import type { CardPrinting } from "../../data/printings";
+import { asksLanguage } from "../../data/setCodes";
 import { Button } from "../../ui/Button";
 import { Dialog } from "../../ui/Dialog";
 import { AmountField, Select } from "../../ui/Field";
 import { NotSavedNote } from "../../ui/NotSavedNote";
 import { PrintingPicker } from "../../ui/PrintingPicker";
 import { Stepper } from "../../ui/Stepper";
-import { fieldsReady } from "../../ui/useField";
+import { fieldsReady, useField } from "../../ui/useField";
 import { useAmount } from "../../ui/useReadField";
 import { useFresh } from "./data";
 import { useMovePulls } from "./useOpening";
-import { cardOf, codeOf, countOf, packName, pullName, rarityNameOf } from "./words";
+import { cardOf, codeOf, countOf, languageOf, packName, pullName, rarityNameOf } from "./words";
 
 export function MovePulls({ open, pulls: now, from, onClose, onMoved }: { open: boolean; pulls: Pull[] | undefined; from: OpeningDetail; onClose: () => void; onMoved: () => void }) {
   const pulls = useAsOpened(open, now) ?? [];
@@ -45,12 +46,12 @@ export function MovePulls({ open, pulls: now, from, onClose, onMoved }: { open: 
 }
 
 const FORM = "sealed-pull";
-interface Wanted { pull: Pull; card: CardPrinting | null; cents: number | null; market: boolean }
+interface Wanted { pull: Pull; card: CardPrinting | null; language: string | null; cents: number | null; market: boolean }
 
-/** Only what was changed here. Condition, language and edition stay as the copy has them now, whatever was scanned. */
-function bodyOf({ card, cents, market }: Wanted) {
+/** Only what was changed here. Condition, language and edition stay as the copy has them now, unless the language was asked for. */
+function bodyOf({ card, language, cents, market }: Wanted) {
   return {
-    ...(card && { card: { card_id: card.card_id, variant_id: card.variant_id!, name: card.name, set_code: card.set_code, rarity: card.rarity, image_id: card.image_id ?? null } }),
+    ...(card && { card: { card_id: card.card_id, variant_id: card.variant_id!, name: card.name, set_code: card.set_code, rarity: card.rarity, image_id: card.image_id ?? null, ...(language && { language }) } }),
     ...(cents !== null && { value: (cents / 100).toFixed(2) }), market_value: market,
   };
 }
@@ -79,9 +80,19 @@ function ChangeForm({ pull, onSave }: { pull: Pull; onSave: (wanted: Wanted) => 
   const [value, setValue] = useState<"keep" | "own" | "market">("keep");
   const own = useAmount({});
   const isSame = card?.card_id === id && card?.variant_id === variant;
+  const language = useField("", (text) => (text ? undefined : "Choose the language of your copy"));
+  const spoken = languageOf(pull);
+  const asks = !isSame && card !== null && library !== undefined && asksLanguage(card.set_code, { code: codeOf(pull), language: spoken }, library.vocabulary.regions);
+  const fields = [...(asks ? [language] : []), ...(value === "own" ? [own] : [])];
   return (
-    <form id={FORM} className="sealed-form" noValidate onSubmit={(event) => { event.preventDefault(); if (fieldsReady(event.currentTarget, value === "own" ? [own] : [])) onSave({ pull, card: isSame ? null : card, cents: value === "own" ? own.value : null, market: value === "market" }); }}>
-      <PrintingPicker library={library} start={start} onChoose={setCard} />
+    <form id={FORM} className="sealed-form" noValidate onSubmit={(event) => { event.preventDefault(); if (fieldsReady(event.currentTarget, fields)) onSave({ pull, card: isSame ? null : card, language: asks ? language.value : null, cents: value === "own" ? own.value : null, market: value === "market" }); }}>
+      <PrintingPicker library={library} start={start} language={spoken} onChoose={(one) => { setCard(one); language.set(""); }} />
+      {asks && (
+        <Select label="Language" hint={`${card.set_code} is the code of an English card`} value={language.value} error={language.props.error} onChange={({ target }) => language.set(target.value)}>
+          <option value="" disabled>Choose the language of your copy</option>
+          {library.vocabulary.languages.map((one) => <option key={one.id} value={one.id}>{one.label}</option>)}
+        </Select>
+      )}
       <Select label="Value on the opening day" value={value} onChange={({ target }) => setValue(target.value as typeof value)}>
         <option value="keep">As it is</option>
         <option value="own">Enter one</option>

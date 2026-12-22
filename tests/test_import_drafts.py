@@ -732,7 +732,7 @@ def test_http_file_to_corrected_draft(imports, api):  # noqa: F811
     assert changed["draft"]["saves"]["copies"] == 4 and changed["row"]["not_received"]["suggested_refund"] == "50.00"
     assert sorted(changed["row"]["edited"]) == ["missing", "new_product"]
     stale = api("PATCH", f"{path}/rows/1", {"quantity": 1}, revision=1)
-    assert stale.status_code == 409 and stale.json()["detail"]["code"] == "conflict"
+    assert stale.status_code == 409 and stale.json()["detail"]["code"] == "revision_changed"  # the page goes by it, never by the words
     batch = api("POST", f"{path}/rows/batch", {"filter": {"status": ["needs_decision"]}, "change": {"exclude": True}}).json()
     assert batch["counts"]["needs_decision"] == 0 and batch["block_reason"] is None
     assert len(api("GET", f"{path}/rows/2/printings", scope="read").json()["printings"]) == 3
@@ -800,3 +800,13 @@ def test_the_cost_of_an_import_belongs_to_the_file_it_went_into(imports):
     os.rename(changelog._get_filepath("main.json"), changelog._get_filepath("renamed.json"))
     places = results._places()
     assert all(places[lot.id] == [("renamed.json", lot.quantity)] for lot in cards)
+
+
+def test_a_german_row_stays_german_when_its_printing_is_corrected(imports):
+    """Line 2 of the order: 1 Test Mage 002 DE EX."""
+    draft = read(imports, make_pdf(ORDER.splitlines()), "order.pdf")
+    row = next(r for r in imports._load(draft.draft.id).rows if r.name.startswith("Test Mage"))
+    assert (row.language, row.condition, row.first_edition) == ("DE", "Excellent", False)
+    fix(imports, draft, row.id, printing={"card_id": 1002, "variant_id": "v1002-2"})
+    now = next(r for r in imports._load(draft.draft.id).rows if r.id == row.id)
+    assert now.printing.rarity == "Ultra Rare" and (now.language, now.condition, now.first_edition, now.storage) == ("DE", "Excellent", False, row.storage)

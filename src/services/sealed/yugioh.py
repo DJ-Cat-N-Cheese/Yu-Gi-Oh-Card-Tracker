@@ -9,7 +9,8 @@ from typing import Any, Dict, Optional
 
 from pydantic import BaseModel, ConfigDict, Field, field_validator
 
-from src.core.utils import LANGUAGE_COUNTRY_MAP, REGION_TO_LANGUAGE_MAP, _parse_set_code, normalize_set_code
+from src.core.utils import (LANGUAGE_COUNTRY_MAP, REGION_TO_LANGUAGE_MAP, _parse_set_code, generate_variant_id, language_of_code, normalize_set_code,
+                            transform_set_code)
 from src.services.ledger.model import ItemRef
 
 GAME = "yugioh"
@@ -44,7 +45,7 @@ class CardInput(BaseModel):
     set_code: str = Field(min_length=1, max_length=40, description="Printed code, e.g. AMDE-EN042")
     rarity: str = Field("", max_length=80)
     image_id: Optional[int] = None
-    language: Optional[str] = Field(None, description="Printed language; used when the set code names none")
+    language: Optional[str] = Field(None, description="Printed language; used when the set code names none. In a correction it counts before the code; without it the copy keeps its language")
     condition: Optional[str] = None
     first_edition: Optional[bool] = None
 
@@ -82,6 +83,28 @@ def code_language(set_code: str) -> Optional[str]:
     if not region:
         return None
     return "AE" if region == "AE" else REGION_TO_LANGUAGE_MAP.get(region)
+
+
+def in_language(card: CardInput, language: str) -> CardInput:
+    """This printing as a copy in ``language``: the letters in its set code say that language, like on the card."""
+    printed = code_language(card.set_code) if language_of_code(card.set_code) else None
+    if printed == "AE" and language == "EN":  # Asian English is English, but another printing
+        language = printed
+    if printed in (None, language):
+        return card.model_copy(update={"language": language})
+    code = transform_set_code(card.set_code, language)
+    return card.model_copy(update={"language": language, "set_code": code,
+                                   "variant_id": generate_variant_id(card.card_id, code, card.rarity, card.image_id)})
+
+
+def corrected_to(card: CardInput, language: Optional[str], old_code: Optional[str]) -> CardInput:
+    """The right printing for a copy that was misread. The catalog names nearly every printing with its English code, so a code
+    never says that the language was wrong too: it stays that of the copy unless the owner says another one. ``ValueError``: the
+    code has no letters for a language, as only English cards have it, so the owner has to say it."""
+    if card.language is None and language not in (None, "EN") and not language_of_code(card.set_code) and (not old_code or language_of_code(old_code)):
+        raise ValueError(f"{card.set_code} is the code of an English card, but your copy is {language}; say the language of your copy too")
+    spoken = card.language or language
+    return in_language(card, spoken) if spoken else card
 
 
 def same_printing(a: Dict[str, Any], b: Dict[str, Any]) -> bool:

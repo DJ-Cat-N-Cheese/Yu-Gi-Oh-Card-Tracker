@@ -3,6 +3,7 @@ import { useMemo, useState } from "react";
 
 import type { Library } from "../data/library";
 import { type CardPrinting, cardPrintingsQuery } from "../data/printings";
+import { codeForLanguage } from "../data/setCodes";
 import { Artworks } from "./Artworks";
 import { Button } from "./Button";
 import { Combobox } from "./Combobox";
@@ -15,6 +16,8 @@ interface PrintingPickerProps<P extends CardPrinting> {
   /** What it could be, for a line that was read: offered before the card is searched for. */
   offered?: readonly P[];
   offersLoading?: boolean;
+  /** Of the copy: the codes are shown as they are on a card in it. */
+  language?: string | null | undefined;
   /** `null` while a card without a printing is chosen. */
   onChoose: (printing: CardPrinting | null) => void;
 }
@@ -22,7 +25,7 @@ interface PrintingPickerProps<P extends CardPrinting> {
 const idOf = (one: CardPrinting) => `${one.card_id}/${one.variant_id}`;
 
 /** A card and its exact printing. A printing is never chosen by itself, not even the only one. */
-export function PrintingPicker<P extends CardPrinting>({ library, start = null, offered = [], offersLoading = false, onChoose }: PrintingPickerProps<P>) {
+export function PrintingPicker<P extends CardPrinting>({ library, start = null, offered = [], offersLoading = false, language, onChoose }: PrintingPickerProps<P>) {
   const own = start?.card_id ?? offered[0]?.card_id ?? null;
   const [card, setCard] = useState<number | null>(own);
   const [searching, setSearching] = useState(own === null);
@@ -34,7 +37,11 @@ export function PrintingPicker<P extends CardPrinting>({ library, start = null, 
   const ofCard = useQuery({ ...cardPrintingsQuery(card ?? 0), enabled: card !== null && !isOffered && !(card === own && offersLoading) });
   // A printing the catalog may lack has no id and cannot be recorded.
   const every: readonly CardPrinting[] = isOffered ? offered : (ofCard.data ?? []);
-  const all = [...new Map([...(start && card === own ? [start] : []), ...every].filter(({ variant_id: variant }) => variant !== null).map((one) => [idOf(one), one])).values()];
+  const codeOn = (one: CardPrinting) => (language && library ? codeForLanguage(one.set_code, language, library.vocabulary.regions) : one.set_code);
+  // What the copy is now stands in the catalog too, with its English code.
+  const alike = every.filter((one) => start !== null && one.card_id === start.card_id && codeOn(one) === codeOn(start) && one.rarity === start.rarity);
+  const isStart = (one: CardPrinting) => alike.includes(one) && (one.image_id === start?.image_id || (alike.length === 1 && (one.image_id ?? start?.image_id ?? null) === (start?.image_id ?? one.image_id ?? null)));
+  const all = [...new Map([...(start && card === own ? [start, ...every.filter((one) => !isStart(one))] : every)].filter(({ variant_id: variant }) => variant !== null).map((one) => [idOf(one), one])).values()];
   const several = new Set(all.map(({ card_id: one }) => one)).size > 1;
   const images = several ? [] : [...new Set(all.map(({ image_id: image }) => image))].flatMap((image) => image ?? []);
   const chosen = all.find((one) => idOf(one) === printing);
@@ -58,7 +65,7 @@ export function PrintingPicker<P extends CardPrinting>({ library, start = null, 
         <Select label="Printing" value={printing} onChange={({ target }) => choose(all.find((one) => idOf(one) === target.value))}>
           {printing === "" && <option value="" disabled>{offersLoading || ofCard.isLoading ? "Loading the printings" : "Choose the printing"}</option>}
           {options.map((one) => (
-            <option key={idOf(one)} value={idOf(one)}>{[several && one.name, one.set_code, one.rarity, images.length > 1 && shows === null && typeof one.image_id === "number" && `artwork ${images.indexOf(one.image_id) + 1}`].filter(Boolean).join(", ")}</option>
+            <option key={idOf(one)} value={idOf(one)}>{[several && one.name, codeOn(one), one.rarity, images.length > 1 && shows === null && typeof one.image_id === "number" && `artwork ${images.indexOf(one.image_id) + 1}`].filter(Boolean).join(", ")}</option>
           ))}
         </Select>
       )}
