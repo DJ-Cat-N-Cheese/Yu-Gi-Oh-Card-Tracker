@@ -1,6 +1,7 @@
 """Catalog overlay (#570): local card database edits survive refreshes; catalog admin API."""
 
 import asyncio
+import contextvars
 import json
 from types import SimpleNamespace
 from unittest.mock import patch
@@ -669,6 +670,27 @@ def _lack(*keys):
 # How a file that can be read lacks something: how many changes.
 SMALLER = {"no cards, one rule left": (3, _lack(["cards"])), "one card": (1, _lack(["cards", "2"])), "one field": (1, _lack(["cards", "3", "fields"])),
            "two cards": (2, _lack(["cards", "2"], ["cards", "3"])), "the rule": (1, _lack(["set_rules", 0]))}
+
+
+@pytest.mark.parametrize("way", ["import", "undo"])
+def test_taking_over_own_changes_waits_for_every_language(svc, monkeypatch, way):
+    asyncio.run(svc.update_card_fields(1, {"desc": "Mine 1."}))
+    svc._cards_cache["de"] = []
+    doc, order = svc.overlay.load(), []
+    replaced = {"import": "save", "undo": "put_damaged_back"}[way]
+    monkeypatch.setattr(svc.overlay, replaced, lambda *_, **__: order.append("written"))
+
+    async def main():
+        change = svc.import_overlay(doc) if way == "import" else svc.undo_good_overlay("kept", "then")
+        async with svc._catalog_write("en"):
+            waiting = asyncio.create_task(change, context=contextvars.Context())  # as another request
+            await asyncio.sleep(0.2)
+            async with svc._catalog_write("en"):  # what a task holds already does not make it wait
+                order.append("English done")
+        await asyncio.wait_for(waiting, 10)
+
+    asyncio.run(main())
+    assert order == ["English done", "written"]
 
 
 def _partly(api, tmp_path, shape):
