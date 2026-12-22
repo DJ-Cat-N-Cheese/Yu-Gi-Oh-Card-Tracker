@@ -325,7 +325,9 @@ export const CARD_FROM = 0.3;
 const NEAR = { match: 0.97, shift: 1.5 }; // as alike and as near: nobody touched it
 const SEEN = 0.72; // this card, wherever it is
 const UNSEEN_LEAST = 2; // pictures without either of the two
-const STRANGE = 0.2; // strange print in one of them. Real pictures: hands up to .15, cards from .23
+const CLEAR = 0.9; // at least this alike: nothing lies over it
+const A_HAND = 0.15; // strange print: less is a hand, and from A_CARD on a card; between them nothing is said
+const A_CARD = 0.2;
 const LONGEST = 45; // pictures
 
 /**
@@ -362,23 +364,29 @@ class Movement {
   }
 
   was(now: Patch): Step["began"] {
-    const { outline, match } = this.card.find(this.pictures.at(-1)!.gray, START, 24);
-    const shift = Math.max(...outline.map(([x, y], at) => Math.max(Math.abs(x - this.card.outline[at]![0]), Math.abs(y - this.card.outline[at]![1]))));
-    if (match >= NEAR.match && shift <= NEAR.shift) return "moved";
-    const first = this.pictures.findIndex((picture) => picture.match < SEEN);
+    const last = this.pictures.at(-1)!.gray;
+    const first = this.pictures.findIndex(({ match }) => match < CLEAR);
     let pose = START;
     let unseen = 0;
+    let over = 0;
     let strange = 0;
-    const last = this.pictures.at(-1)!.gray;
-    for (const picture of first < 0 ? [] : this.pictures.slice(first).toReversed()) {
-      const found = now.follow(picture.gray, pose);
+    for (const { gray, match } of first < 0 ? [] : this.pictures.slice(first).toReversed()) {
+      const found = now.follow(gray, pose);
       if (found.match >= GONE) pose = found.pose;
-      if (Math.max(picture.match, found.match) >= SEEN) continue;
+      const best = Math.max(match, found.match);
+      if (best >= CLEAR) continue;
+      const print = foreign(gray, this.rest, last);
+      strange = Math.max(strange, print);
+      if (best >= SEEN) continue;
       unseen++;
-      strange = Math.max(strange, foreign(picture.gray, this.rest, last));
+      over = Math.max(over, print);
     }
-    if (this.lost || (unseen > 0 && unseen < UNSEEN_LEAST)) return undefined;
-    return unseen === 0 ? "moved" : strange >= STRANGE ? "laid" : undefined;
+    if (unseen >= UNSEEN_LEAST && over >= A_CARD) return this.lost ? undefined : "laid";
+    if (this.lost || strange >= A_HAND) return undefined; // nobody knows: the person is asked
+    if (unseen === 0) return "moved";
+    const { outline, match } = this.card.find(last, START, 24);
+    const shift = Math.max(...outline.map(([x, y], at) => Math.max(Math.abs(x - this.card.outline[at]![0]), Math.abs(y - this.card.outline[at]![1]))));
+    return match >= NEAR.match && shift <= NEAR.shift ? "moved" : undefined;
   }
 }
 const AT_REST = 8; // pictures in which nothing moved

@@ -183,7 +183,8 @@ class _Movement:
     """
     SEEN = .72                          # correlation: this card, wherever it is
     LEAST = 2                           # pictures without either of the two
-    CARD = .2                           # strange print in one of them. Real pictures: hands up to .15, cards from .23
+    CLEAR = .9                          # at least this alike: nothing lies over it
+    HAND, CARD = .15, .2                # strange print: less is a hand, more a card; between them nothing is said
     THERE = .97, 1.5                    # as alike and as near: nobody touched it
     LONGEST = 45
 
@@ -209,12 +210,9 @@ class _Movement:
             self._lost |= self._pictures.popleft()[1] < self.SEEN
 
     def was(self, now: Patch) -> Optional[str]:
-        found, pose = self.card.find(self._pictures[-1][0], reach=24)
-        moved = float(np.abs(found.outline - self.card.outline).max())
-        if found.match >= self.THERE[0] and moved <= self.THERE[1]:
-            return "moved"
-        unseen, strange = 0, 0.
-        first = next((at for at, (_, match) in enumerate(self._pictures) if match < self.SEEN), None)
+        last = self._pictures[-1][0]
+        unseen, over, strange = 0, 0., 0.
+        first = next((at for at, (_, match) in enumerate(self._pictures) if match < self.CLEAR), None)
         pose = 0., 0., 1., 0.
         for gray, match in reversed(list(self._pictures)[first:] if first is not None else []):
             found, other = now.find(gray, pose)
@@ -224,11 +222,21 @@ class _Movement:
                     found, other = again, wide
             if found.match >= PlacementFollower.GONE:
                 pose = other
-            if max(match, found.match) < self.SEEN:
-                unseen, strange = unseen + 1, max(strange, foreign(gray, self.rest, self._pictures[-1][0]))
-        if self._lost or 0 < unseen < self.LEAST:
-            return None
-        return "moved" if not unseen else "laid" if strange >= self.CARD else None
+            best = max(match, found.match)
+            if best < self.CLEAR:
+                print_there = foreign(gray, self.rest, last)
+                strange = max(strange, print_there)
+                if best < self.SEEN:
+                    unseen, over = unseen + 1, max(over, print_there)
+        if unseen >= self.LEAST and over >= self.CARD:
+            return None if self._lost else "laid"
+        if self._lost or strange >= self.HAND:
+            return None                 # nobody knows: the person is asked
+        if not unseen:
+            return "moved"
+        found, _ = self.card.find(last, reach=24)
+        shift = float(np.abs(found.outline - self.card.outline).max())
+        return "moved" if found.match >= self.THERE[0] and shift <= self.THERE[1] else None
 
 
 class PlacementFollower:
