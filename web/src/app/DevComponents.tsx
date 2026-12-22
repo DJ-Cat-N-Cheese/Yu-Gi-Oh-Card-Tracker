@@ -259,6 +259,7 @@ function Windows() {
       <Section title="Short messages">
         <Button onClick={() => { setCount(count - 1); say("1 copy removed", { undo: () => { setCount(count); say("1 copy is back"); } }); }}>Remove one</Button>
         <Button onClick={() => say("The card could not be saved. Try again.", { bad: true })}>Fail</Button>
+        <Button onClick={() => say(`${LONG_NAME} could not be moved to ${LONG_NAME}. It lies where it was before. Look at the storage, then try again.`, { bad: true })}>Fail at length</Button>
         <p data-testid="count">{count} copies</p>
       </Section>
       <Dialog open={open === "form"} onClose={close} title="Move 3 cards" actions={<><Button onClick={close}>Cancel</Button><Button look="main" onClick={() => { close(); say("3 cards moved"); }}>Move</Button></>}>

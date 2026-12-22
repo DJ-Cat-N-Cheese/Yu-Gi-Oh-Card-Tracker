@@ -92,7 +92,7 @@
 @media (max-width: 559px), (max-width: 699px) and (min-height: 500px) {
   .shell { display: block; padding-bottom: calc(var(--tabbar) + env(safe-area-inset-bottom)); }
   /* A message that stays until it is closed: the last buttons of the page can still be scrolled out from under it. */
-  body:has(.toast--bad) .shell { padding-bottom: calc(var(--tabbar) + 120px + env(safe-area-inset-bottom)); }
+  body:has(.toast--bad) .shell { padding-bottom: calc(var(--tabbar) + 24px + var(--selbar, 0px) + var(--msgs, 0px) + env(safe-area-inset-bottom)); }
   .side { display: none; }
   .top {
     gap: 4px; height: calc(56px + env(safe-area-inset-top)); padding: env(safe-area-inset-top) var(--page-x) 0; border: 0;

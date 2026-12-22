@@ -182,6 +182,30 @@ test("a failure is urgent, stays, and stands at the top while a window is open",
   await expect(page.getByRole("dialog", { name: "Move 3 cards" })).toBeVisible();
 });
 
+test("on a phone the end of the page can be scrolled out from under all failures, also long ones", async ({ page }) => {
+  test.skip(!isPhone(page), "On a phone messages have the whole width");
+  await open(page);
+  const under = async () => {
+    await page.evaluate(() => scrollTo(0, document.documentElement.scrollHeight));
+    const last = (await page.getByTestId("count").boundingBox())!;
+    return (await page.locator(".msgs").boundingBox())!.y - last.y - last.height;
+  };
+  await press(page, "Fail");
+  await expect(page.locator(".toast--bad")).toHaveCount(1);
+  await expect.poll(under).toBeGreaterThan(0);
+  await press(page, "Fail at length");
+  await expect(page.locator(".toast--bad")).toHaveCount(2);
+  expect((await page.locator(".msgs").boundingBox())!.height).toBeGreaterThan(200); // more than there used to be room for
+  await expect.poll(under).toBeGreaterThan(0);
+  const pageHeight = () => page.evaluate(() => document.documentElement.scrollHeight);
+  const tall = await pageHeight();
+  for (const left of [1, 0]) {
+    await page.getByRole("button", { name: "Close message" }).first().click();
+    await expect(page.locator(".toast--bad")).toHaveCount(left);
+  }
+  await expect.poll(pageHeight).toBeLessThan(tall - 200); // and the room goes again
+});
+
 test("there is one polite and one urgent area, there from the start (N-05)", async ({ page }) => {
   await open(page);
   for (const role of ["status", "alert"]) {

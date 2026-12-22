@@ -1,5 +1,5 @@
 import { Toast } from "@base-ui/react/toast";
-import { type RefObject, useEffect, useRef } from "react";
+import { type RefObject, useCallback, useEffect, useRef } from "react";
 
 import { Icon } from "../Icon";
 import { closeMessage, type Message } from "../say";
@@ -23,6 +23,18 @@ function List({ messages }: { messages: readonly Message[] }) {
   const viewport = useRef<HTMLDivElement>(null);
   const shown = useRef(new Map<number, Message>());
   const endedAt = useRef(-Infinity);
+  // On a phone the page leaves as much room at its end as the messages take, however many and long they are: see shell.css.
+  const makeRoom = useCallback((list: HTMLDivElement) => {
+    viewport.current = list;
+    const { style } = document.documentElement;
+    const observer = new ResizeObserver(() => style.setProperty("--msgs", `${list.offsetHeight}px`));
+    observer.observe(list);
+    return () => {
+      viewport.current = null;
+      observer.disconnect();
+      style.removeProperty("--msgs");
+    };
+  }, []);
   useFocusByKey(viewport, endedAt);
   useClock(messages, viewport);
   useEffect(() => {
@@ -53,7 +65,7 @@ function List({ messages }: { messages: readonly Message[] }) {
     <Toast.Portal>
       {/* Read out by the areas in Messages.tsx, so not a second time here. The library hides the close button of a
           stack until it is opened; here all messages are always open. */}
-      <Toast.Viewport ref={viewport} className="msgs" aria-live="off" aria-label="Messages">
+      <Toast.Viewport ref={makeRoom} className="msgs" aria-live="off" aria-label="Messages">
         {toasts.map((toast) => (
           <Toast.Root key={toast.id} toast={toast} className={toast.data?.bad ? "toast toast--bad" : toast.data?.also ? "toast toast--two" : "toast"} swipeDirection={["down", "right"]}>
             {toast.data?.bad && <Icon name="warning" />}
