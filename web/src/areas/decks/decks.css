@@ -139,14 +139,16 @@
 .decks-about { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 340px); gap: 16px 40px; margin-bottom: 26px; padding: 20px; border-radius: var(--r2); background: var(--bar); }
 .decks-brief { display: none; }
 .decks-about p { margin: 6px 0 0; color: var(--mute); font-size: var(--t-small); overflow-wrap: anywhere; }
-.decks-facts { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 7px 16px; margin: 0; font-size: var(--t-ui); }
+.decks-facts { display: grid; grid-template-columns: minmax(0, 1fr) auto; grid-auto-rows: minmax(24px, auto); align-content: start; align-items: center; gap: 4px 16px; margin: 0; font-size: var(--t-ui); }
 .decks-facts dt { color: var(--mute); }
 .decks-facts dd { margin: 0; text-align: right; font-variant-numeric: tabular-nums; }
 .decks-about .decks-deck-verdict--good { color: var(--good); }
 .decks-about .decks-deck-verdict--warn, .decks-over, .decks-main h2 .decks-over { color: var(--warn); }
 .decks-text-button { min-height: 24px; padding: 0 2px; border: 0; background: none; color: var(--act); font: inherit; cursor: pointer; }
-.decks-wide, .decks-problems { grid-column: 1 / -1; }
-.decks-problems { display: grid; gap: 5px; margin: 0; padding: 0; list-style: none; color: var(--soft); font-size: var(--t-small); }
+.decks-problems { margin-top: 26px; padding: 16px 20px; border-radius: var(--r2); background: var(--bar); color: var(--soft); font-size: var(--t-small); }
+.decks-problems p { margin: 0; }
+.decks-problems p + ul { margin-top: 8px; }
+.decks-problems ul { display: grid; gap: 5px; margin: 0; padding: 0; list-style: none; }
 .decks-problems li { display: flex; align-items: center; gap: 7px; }
 .decks-problems svg { flex: none; width: 15px; height: 15px; color: var(--warn); }
 
@@ -254,6 +256,7 @@
   .decks-about--open { padding-bottom: 16px; }
   .decks-about:not(.decks-about--open) > :not(.decks-brief) { display: none; }
   .decks-brief { position: relative; display: grid; gap: 2px; margin: 0 -14px; padding: 9px 40px 9px 14px; border: 0; background: none; color: var(--soft); font: inherit; font-size: var(--t-small); text-align: left; cursor: pointer; }
+  .decks-brief > span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; } /* one line each: they change with every copy */
   .decks-brief svg { position: absolute; top: calc(50% - 9px); right: 14px; width: 18px; height: 18px; color: var(--mute); }
   .decks-board { grid-template-columns: minmax(0, 1fr); }
   .decks-stacks { grid-template-columns: repeat(5, minmax(0, 1fr)); gap: 10px 8px; }

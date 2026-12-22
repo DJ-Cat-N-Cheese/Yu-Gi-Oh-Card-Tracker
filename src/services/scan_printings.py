@@ -12,7 +12,7 @@ import re
 from dataclasses import asdict, dataclass
 from typing import Any, Callable, Dict, Iterable, List, Optional, Sequence, Tuple
 
-from src.core.utils import _parse_set_code, language_of_code
+from src.core.utils import REGION_TO_LANGUAGE_MAP, _parse_set_code, language_of_code, transform_set_code
 from src.services.scanner.finish_evidence import concrete_rarity
 
 Cards = Dict[str, List[Any]]
@@ -65,6 +65,17 @@ def _family(code: str) -> Optional[Tuple[str, str]]:
     """The same for every region of one printing: LOB-EN001, LOB-DE001, LOB-001."""
     parsed = _parse_set_code(code)
     return (parsed[0], parsed[2]) if parsed else None
+
+
+def without_letters(code: str) -> bool:
+    """LOB-001, not LOB-EN001."""
+    family = _family(code)
+    return family is not None and f"{family[0]}-{family[1]}" == code
+
+
+def is_in(code: str, language: str) -> bool:
+    """Do the letters of this code fit the language? Asian English is English, and a code without letters too, as in ``contradiction``."""
+    return (language_of_code(code) or "EN") == REGION_TO_LANGUAGE_MAP.get(language, language)
 
 
 def _unique(printings: Iterable[Printing]) -> List[Printing]:
@@ -120,11 +131,21 @@ class Printings:
     def lettered(self, card_id: Optional[int], code: str) -> str:
         """``DS11-012`` means DS11-EN012 if the catalog has only that: a code without letters is no printing of its own unless
         the catalog lists it. English first, because that is how the catalog names a printing. Any other code stays as it is."""
-        known, family = {p.set_code for p in self.of(card_id)}, _family(code)
-        if code in known or family is None or f"{family[0]}-{family[1]}" != code:
+        if not without_letters(code):
             return code
-        sisters = sorted((one for one in known if language_of_code(one) and _family(one) == family), key=lambda one: (language_of_code(one) != "EN", one))
+        known = {p.set_code for p in self.of(card_id)}
+        if code in known:
+            return code
+        sisters = sorted((one for one in known if language_of_code(one) and _family(one) == _family(code)), key=lambda one: (language_of_code(one) != "EN", one))
         return sisters[0] if sisters else code
+
+    def on_copy(self, card_id: int, typed: str, language: str) -> str:
+        """The code to store for a copy in this language: as typed, or for a code without letters as :meth:`lettered` means it."""
+        code = code_of(typed)
+        meant = self.lettered(card_id, code)
+        if meant == code:
+            return typed
+        return meant if is_in(meant, language) else transform_set_code(meant, language)
 
     def with_code(self, card_id: Optional[int], code: str) -> List[Printing]:
         """The printings under ``code``. The catalog often lists fewer rarities for a regional code than for its
@@ -150,8 +171,10 @@ class Printings:
                                             order.get(p.rarity.casefold(), len(order)), p.image_id != image_id,
                                             p.set_code, p.rarity, p.image_id or 0))
 
-    def find(self, card_id: int, set_code: str, rarity: str, image_id: Optional[int], variant_id: Optional[str]) -> List[Printing]:
-        """The printings that fit. Several: the artwork is not said."""
+    def find(self, card_id: int, set_code: str, rarity: str, image_id: Optional[int], variant_id: Optional[str], exact: bool = False) -> List[Printing]:
+        """The printings that fit. Several: the artwork is not said. ``exact``: a code without letters means no other one."""
+        if exact and self.lettered(card_id, code_of(set_code)) != code_of(set_code):
+            return []
         fits = [p for p in self.with_code(card_id, set_code) if p.rarity.casefold() == rarity.strip().casefold()]
         if variant_id:
             fits = [p for p in fits if p.variant_id == variant_id]

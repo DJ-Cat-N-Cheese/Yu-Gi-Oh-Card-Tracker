@@ -303,6 +303,7 @@ function Editor({ place, deck, library }: { place: Place; deck: Deck; library: L
                           setMoving({ picked: undefined });
                         }}
                       /></CardHint>
+                      {summary && <Problems legality={summary.legality} why={rules?.why} />}
                     </>
                   ),
                 },
@@ -438,15 +439,31 @@ function About({ deck, summary, rules, counting, onList, onNote, onCount }: { de
       </div>
       <dl className="decks-facts">
         <dt>Rules</dt><dd>{rules.list} <button type="button" className="decks-text-button" onClick={onList}>Change<span className="sr"> the ban list</span></button></dd>
-        <dt>Allowed</dt><dd className={`decks-deck-verdict--${rules.kind}`}>{rules.kind === "good" ? "Yes" : problems.length > 0 ? "No" : rules.text}</dd>
+        <dt>Allowed</dt><dd className={`decks-deck-verdict--${rules.kind}`}>{rules.kind === "good" ? "Yes" : problems.length > 0 ? <>No <button type="button" className="decks-text-button" onClick={showProblems}>Why</button></> : rules.text}</dd>
         {genesys && <><dt>Points</dt><dd className={genesys.limit !== null && genesys.points > genesys.limit ? "decks-over" : undefined}>{genesys.points}{genesys.limit !== null && ` of ${genesys.limit}`}</dd></>}
         <dt>Yours</dt><dd>{owned ? `${owned.owned} of ${owned.needed}` : counting ? "-" : "not counted"} <button type="button" className="decks-text-button" onClick={onCount}>Change<span className="sr"> where cards are counted</span></button></dd>
-        {owned && owned.missing > 0 && <><dt>Missing</dt><dd>{owned.missing} {owned.missing === 1 ? "card" : "cards"}{cost && `, ${cost}`}</dd></>}
+        {owned && <><dt>Missing</dt><dd>{owned.missing === 0 ? "None" : <>{owned.missing} {owned.missing === 1 ? "card" : "cards"}{cost && `, ${cost}`}</>}</dd></>}
         {worth(summary) && <><dt>Worth</dt><dd>{worth(summary)}</dd></>}
         {deck.metadata && <><dt>Changed</dt><dd>{changedDay(deck.metadata.updated_at)}</dd></>}
       </dl>
-      {rules.why && <p className="decks-wide">{rules.why}</p>}
-      {problems.length > 0 && <ul className="decks-problems" aria-label="Problems">{problems.slice(0, 12).map((problem) => <li key={problemText(problem)}><Icon name="warning" />{problemText(problem)}</li>)}</ul>}
+    </div>
+  );
+}
+
+const PROBLEMS = "deck-problems";
+const showProblems = () => {
+  const list = document.querySelector<HTMLElement>(`#${PROBLEMS}`);
+  list?.scrollIntoView({ block: "center" });
+  list?.focus({ preventScroll: true });
+};
+
+/** Below the cards: it changes with every copy that is taken out or put in, and must not push them under the pointer. */
+function Problems({ legality: { problems }, why }: { legality: Summary["legality"]; why: string | undefined }) {
+  if (problems.length === 0 && !why) return null;
+  return (
+    <div className="decks-problems" id={PROBLEMS} tabIndex={-1}>
+      {why && <p>{why}</p>}
+      {problems.length > 0 && <ul aria-label="Problems">{problems.slice(0, 12).map((problem) => <li key={problemText(problem)}><Icon name="warning" />{problemText(problem)}</li>)}</ul>}
     </div>
   );
 }

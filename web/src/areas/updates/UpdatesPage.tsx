@@ -9,6 +9,7 @@ import { useChange } from "../../data/change";
 import { isRunning, jobsQuery } from "../../data/jobs";
 import { useUndoEntry } from "../../data/lastUndo";
 import { dayNumber, longDate, today } from "../../data/money";
+import { migrationQuery } from "../../data/ownChanges";
 import { Button, ButtonLink } from "../../ui/Button";
 import { Switch } from "../../ui/Field";
 import { counted } from "../../ui/Figures";
@@ -22,9 +23,10 @@ import { OwnChangesNote } from "../../ui/OwnChangesNote";
 import { Page } from "../../ui/Page";
 import { List, Row } from "../../ui/Row";
 import { say } from "../../ui/say";
+import { useArrived } from "../../ui/useArrived";
 import { ByHand } from "./ByHand";
 import { allChanges, ONLY_PRICES } from "./changes";
-import { LOOK_FOR_PICTURES, picturesQuery, QUESTIONS, questionsQuery, repairQuery, runsQuery, scansQuery, statusQuery, type UpdateJob, type UpdateStatus } from "./data";
+import { banListsQuery, catalogQuery, LOOK_FOR_PICTURES, picturesQuery, QUESTIONS, questionsQuery, repairQuery, repairsQuery, runsQuery, scansQuery, statusQuery, type UpdateJob, type UpdateStatus } from "./data";
 import { PriceSpace } from "./PriceSpace";
 import { Rates } from "./Rates";
 import { RefusedBanLists } from "./RefusedBanLists";
@@ -64,6 +66,11 @@ export function Component() {
 }
 
 function Loaded({ status, onRun }: { status: UpdateStatus; onRun: (key: string) => void }) {
+  // The notes first; then nothing below them moves any more, not even what is folded open.
+  const isListPending = useQuery(banListsQuery).isPending;
+  const arrived = useArrived(isListPending, useQuery(migrationQuery).isPending, useQuery(questionsQuery).isPending, useQuery(repairQuery).isPending);
+  const hasChanges = useArrived(isListPending, useQuery(runsQuery).isPending, useQuery(repairsQuery).isPending, useQuery(catalogQuery).isPending);
+  if (!arrived) return <LoadingRows label="Loading the updates" />;
   return (
     <>
       <Summary status={status} />
@@ -81,11 +88,15 @@ function Loaded({ status, onRun }: { status: UpdateStatus; onRun: (key: string) 
         </section>
       </div>
       <div>
-        <WhatChanged />
-        <Fold title="Do it by hand"><ByHand /></Fold>
-        <Fold title="Switches"><Switches status={status} /></Fold>
-        <Fold title="Exchange rates"><Rates /></Fold>
-        <Fold title="Price history"><PriceSpace /></Fold>
+        {hasChanges ? (
+          <>
+            <WhatChanged />
+            <Fold title="Do it by hand"><ByHand /></Fold>
+            <Fold title="Switches"><Switches status={status} /></Fold>
+            <Fold title="Exchange rates"><Rates /></Fold>
+            <Fold title="Price history"><PriceSpace /></Fold>
+          </>
+        ) : <LoadingRows count={3} />}
       </div>
     </>
   );

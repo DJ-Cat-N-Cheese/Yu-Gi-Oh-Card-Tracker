@@ -18,6 +18,7 @@ import { Note } from "../../ui/Note";
 import { NotSavedNote } from "../../ui/NotSavedNote";
 import { Empty, Page } from "../../ui/Page";
 import { List, Row, Thumb } from "../../ui/Row";
+import { useArrived } from "../../ui/useArrived";
 import { questionsQuery, repairQuery } from "./data";
 import { type Answers, type Choice, type Group, groupQuestions, type Question, scanOf, someText, withImages } from "./questions";
 import { useAnswers } from "./useAnswers";
@@ -31,6 +32,7 @@ type OnAnswer = (answers: Answers, label: string, name?: string) => void;
 export function Component() {
   const updates = useQuery(questionsQuery);
   const repairs = useQuery(repairQuery);
+  const arrived = useArrived(useQuery(overviewQuery).isPending); // "Your card" stands before the answers
   const { change, answer, hidden } = useAnswers();
   const undo = useUndoEntry();
   const groups = useMemo(() => {
@@ -45,7 +47,7 @@ export function Component() {
     <Page title="Questions" actions={<MenuButton label="More" entries={[undo]} />}>
       <NotSavedNote change={change} />
       {failed ? <Note kind="bad" action={<Button small onClick={() => void failed.refetch()}>Try again</Button>}>{messageOf(failed.error)}</Note>
-        : !groups ? <LoadingRows label="Loading the questions" />
+        : !groups || !arrived ? <LoadingRows label="Loading the questions" />
           : groups.length === 0 ? <Empty icon="check" title="No open questions" />
             : <LargePicture>{groups.map((group) => <GroupOf key={group.id} group={group} onAnswer={answer} />)}</LargePicture>}
     </Page>

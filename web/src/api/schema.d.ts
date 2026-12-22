@@ -7202,6 +7202,12 @@ export interface components {
             /** Variant Id */
             variant_id?: string | null;
             /**
+             * Exact Code
+             * @description Store `set_code` as it is written. Otherwise a code without letters that neither the catalog nor this collection has (DS11-012) means the one the catalog lists with them (DS11-EN012), written in the language of the copy
+             * @default false
+             */
+            exact_code: boolean;
+            /**
              * Expected Quantity
              * @description Copies you saw in this stack, 0 for none. If there is another number now, nothing is changed, and the answer is 409 with `code: stack_changed` and the stack in `current` (null: it is gone)
              */
@@ -7297,6 +7303,11 @@ export interface components {
             /** Applied */
             applied: number;
             collection: components["schemas"]["Collection"];
+            /**
+             * Warnings
+             * @description Codes that were stored in another way than they were sent, see `exact_code`
+             */
+            warnings?: string[];
         };
         /** BatchSet */
         BatchSet: {
@@ -7329,6 +7340,12 @@ export interface components {
             image_id?: number | null;
             /** Variant Id */
             variant_id?: string | null;
+            /**
+             * Exact Code
+             * @description Store `set_code` as it is written. Otherwise a code without letters that neither the catalog nor this collection has (DS11-012) means the one the catalog lists with them (DS11-EN012), written in the language of the copy
+             * @default false
+             */
+            exact_code: boolean;
             /**
              * Expected Quantity
              * @description Copies you saw in this stack, 0 for none. If there is another number now, nothing is changed, and the answer is 409 with `code: stack_changed` and the stack in `current` (null: it is gone)
@@ -7590,6 +7607,12 @@ export interface components {
             image_id?: number | null;
             /** Variant Id */
             variant_id?: string | null;
+            /**
+             * Exact Code
+             * @description Store `set_code` as it is written. Otherwise a code without letters that neither the catalog nor this collection has (DS11-012) means the one the catalog lists with them (DS11-EN012), written in the language of the copy
+             * @default false
+             */
+            exact_code: boolean;
             /**
              * Expected Quantity
              * @description Copies you saw in this stack, 0 for none. If there is another number now, nothing is changed, and the answer is 409 with `code: stack_changed` and the stack in `current` (null: it is gone)
@@ -8151,6 +8174,12 @@ export interface components {
             image_id?: number | null;
             /** Variant Id */
             variant_id?: string | null;
+            /**
+             * Exact Code
+             * @description Store `set_code` as it is written. Otherwise a code without letters that neither the catalog nor this collection has (DS11-012) means the one the catalog lists with them (DS11-EN012), written in the language of the copy
+             * @default false
+             */
+            exact_code: boolean;
             /**
              * Expected Quantity
              * @description Copies you saw in this stack, 0 for none. If there is another number now, nothing is changed, and the answer is 409 with `code: stack_changed` and the stack in `current` (null: it is gone)
@@ -14162,6 +14191,11 @@ export interface components {
             /** Modified */
             modified: boolean;
             collection: components["schemas"]["Collection"];
+            /**
+             * Warnings
+             * @description Codes that were stored in another way than they were sent, see `exact_code`
+             */
+            warnings?: string[];
         };
         /** NamedCopies */
         NamedCopies: {
@@ -15923,6 +15957,12 @@ export interface components {
             rarity: string;
             /** Image Id */
             image_id?: number | null;
+            /**
+             * Exact Code
+             * @description Store `set_code` as it is written. Otherwise a code without letters that neither the catalog nor this collection has (DS11-012) means the one the catalog lists with them (DS11-EN012), written in the language of the copy
+             * @default false
+             */
+            exact_code: boolean;
         };
         /** PrintingPrices */
         PrintingPrices: {
@@ -17212,7 +17252,7 @@ export interface components {
             storage?: string | null;
             /**
              * Not In Catalog
-             * @description The person says: this printing exists, the catalog lacks it
+             * @description The person says: this printing exists as `set_code` is written, the catalog lacks it. Only then is it added there
              * @default false
              */
             not_in_catalog: boolean;
@@ -17565,7 +17605,7 @@ export interface components {
             storage?: string | null;
             /**
              * Not In Catalog
-             * @description The person says: this printing exists, the catalog lacks it
+             * @description The person says: this printing exists as `set_code` is written, the catalog lacks it. Only then is it added there
              * @default false
              */
             not_in_catalog: boolean;
@@ -18658,6 +18698,11 @@ export interface components {
             modified: boolean;
             collection: components["schemas"]["Collection"];
             /**
+             * Warnings
+             * @description Codes that were stored in another way than they were sent, see `exact_code`
+             */
+            warnings?: string[];
+            /**
              * Already Committed
              * @description True when this scan was committed before: nothing changed
              * @default false
@@ -18861,7 +18906,7 @@ export interface components {
             rarity?: string | null;
             /**
              * Not In Catalog
-             * @description The person says: this set code and rarity exist, the catalog lacks them. Not for a card that is saved already
+             * @description The person says: this set code and rarity exist, the catalog lacks them. Only then are they added there. Not for a card that is saved already
              * @default false
              */
             not_in_catalog: boolean;

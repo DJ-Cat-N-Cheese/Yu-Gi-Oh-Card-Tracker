@@ -15,6 +15,7 @@ import { dayOfSet, newestSets, setProgress } from "../../data/query/sets";
 import { fold } from "../../data/text";
 import { useAddressFilter } from "../../data/useAddressFilter";
 import { useUndoEntry } from "../../data/lastUndo";
+import { migrationQuery } from "../../data/ownChanges";
 import { Button, ButtonLink } from "../../ui/Button";
 import { CardTile } from "../../ui/CardTile";
 import { SearchInput } from "../../ui/Field";
@@ -24,6 +25,7 @@ import { useFilters } from "../../ui/filters/useFilters";
 import { Icon } from "../../ui/Icon";
 import { LoadingRows } from "../../ui/Loading";
 import { MenuButton } from "../../ui/Menu";
+import { useArrived } from "../../ui/useArrived";
 import { OwnChangesNote } from "../../ui/OwnChangesNote";
 import { Empty, Page } from "../../ui/Page";
 import { Price } from "../../ui/Price";
@@ -56,6 +58,7 @@ const SIDE_BY_SIDE = "(min-width: 1000px)";
 export function Component() {
   const { library, error, retry } = useLibrary(NO_COLLECTION);
   const own = useQuery(ownQuery);
+  const arrived = useArrived(useQuery(migrationQuery).isPending); // its note stands above everything
   const address = useAddressFilter(FIXED);
   const { params, typed, search } = address;
   const undo = useUndoEntry();
@@ -91,7 +94,7 @@ export function Component() {
       <MenuButton label="More" entries={[undo]} />
     </>
   );
-  if (!library) return <Page title="Card catalog" actions={actions}><LoadingRows label="Loading the cards" /></Page>;
+  if (!library || !arrived) return <Page title="Card catalog" actions={actions}><LoadingRows label="Loading the cards" /></Page>;
   const list = (
     <div className="catalog-list">
       {view === "changed" ? <Changed own={own.data} error={own.error} library={library} to={to} selected={card} />
