@@ -39,8 +39,14 @@ def _tell_jobs(news: Dict[str, Any]) -> None:
     numbers = {name: value for name, value in (news["result"] or {}).items() if isinstance(value, int) and not isinstance(value, bool)}
     run.counts.update(numbers)
     jobs.end(run, news["state"], news["error"])
+    tell_pages()
     if key == "values":  # calculated, so nothing in the history says it
         live.publish("changes", "changed", {"areas": ["app", "decks", "sealed"]})
+
+
+def tell_pages() -> None:
+    """For open pages: questions, settings or results of the updates changed, which no entry of the history says."""
+    live.publish("changes", "changed", {"areas": ["updates"]})
 
 
 def _history() -> Any:

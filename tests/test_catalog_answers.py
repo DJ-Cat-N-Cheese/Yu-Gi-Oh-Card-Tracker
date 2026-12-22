@@ -32,6 +32,15 @@ def test_an_accepted_and_a_dismissed_question_come_back(api):  # noqa: F811
     assert api.post("/api/v1/updates/catalog/answers/ca-0/undo").status_code == 404
 
 
+def test_open_pages_hear_of_an_answer_and_of_its_undo(api, monkeypatch):  # noqa: F811
+    api.env.go(_changed(c2=_add("Undated", "UND-EN001", "Common")))
+    told = []
+    monkeypatch.setattr("src.services.updates.live.publish", lambda *news: told.append(news))
+    done = _answer(api, "dismiss", *api.env.updates.questions())
+    _back(api, done)
+    assert told == [("changes", "changed", {"areas": ["updates"]})] * 2
+
+
 def test_somebody_else_was_faster(api):  # noqa: F811
     api.env.go(_changed(c2=_add("Undated", "UND-EN001", "Common")))
     question = api.env.updates.questions()[0]
@@ -108,7 +117,8 @@ def test_an_undo_that_was_interrupted_does_the_rest_later(api, monkeypatch, step
         broken.setattr(where, step, stop)
         with pytest.raises(KeyboardInterrupt):
             run(env.updates.answers.undo(done["undo_id"]))
-    assert run(env.updates.answers.undo(done["undo_id"]))["kept"] == 0
+    api.get("/api/v1/updates/catalog/questions")  # whoever looks next ends it, if it had begun
+    assert _back(api, done).status_code == (200 if step == "write_json" else 409)
     assert env.updates.questions() == questions and _base(env.service) == before
 
 

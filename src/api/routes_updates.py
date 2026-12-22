@@ -10,8 +10,9 @@ from fastapi import HTTPException, Query, status
 from pydantic import BaseModel, Field
 
 from src.api.common import ADMIN, bad_request, conflict, make_router, not_found
-from src.api.errors import NOTHING_SAVED
+from src.api.errors import NOTHING_SAVED, ApiError
 from src.services import updates
+from src.services.catalog_answers import AlreadyTakenBack
 from src.services.catalog_base import CatalogGuardError
 from src.services.catalog_overlay import OverlayError
 from src.services.catalog_repair import RepairRefused
@@ -136,6 +137,7 @@ async def change_update_settings(body: UpdateSettingsIn) -> Any:
         await io_bound(updates.update_scheduler.settings.update, **body.model_dump(exclude_none=True))
     except ValueError as exc:
         raise bad_request(str(exc)) from exc
+    updates.tell_pages()
     return await io_bound(updates.update_scheduler.status)
 
 
@@ -407,6 +409,12 @@ class AnswerUndone(BaseModel):
     kept: int = Field(description="Cards that stay as they are, because they were changed since")
 
 
+async def _change(work: Any, *args: Any) -> Any:
+    done = await _catalog(work, *args)
+    updates.tell_pages()
+    return done
+
+
 async def _catalog(work: Any, *args: Any) -> Any:
     """A damaged file with the owner's decisions is 503 with the way out, never an empty list."""
     try:
@@ -415,6 +423,8 @@ async def _catalog(work: Any, *args: Any) -> Any:
         raise HTTPException(status_code=503, detail=str(exc), headers=NOTHING_SAVED) from exc
     except LookupError as exc:
         raise not_found(str(exc.args[0]) if exc.args else "Not found") from exc
+    except AlreadyTakenBack as exc:
+        raise ApiError(409, "already_undone", str(exc)) from exc
     except (UpdateRefused, RepairRefused, CatalogGuardError, OverlayError) as exc:
         raise conflict(str(exc)) from exc
 
@@ -433,7 +443,8 @@ async def catalog_update_status() -> Any:
 
 @router.get("/updates/catalog/questions", response_model=CatalogQuestions)
 async def catalog_questions(kind: Optional[QuestionKind] = None,
-                            offset: int = Query(0, ge=0), limit: int = Query(100, ge=1, le=500)) -> Any:
+                            offset: int = Query(0, ge=0), limit: int = Query(100, ge=1, le=5000)) -> Any:
+    await _catalog(updates.catalog_updates.answers.resume)
     found = await _catalog(updates.catalog_updates.questions)
     kinds: Dict[str, int] = {}
     for item in found:
@@ -445,7 +456,7 @@ async def catalog_questions(kind: Optional[QuestionKind] = None,
 @router.post("/updates/catalog/questions", response_model=AnswersResult, dependencies=ADMIN)
 async def answer_catalog_questions(body: AnswersIn) -> Any:
     catalog = updates.catalog_updates
-    done = await _catalog(catalog.answers.about_updates, body.answers)
+    done = await _change(catalog.answers.about_updates, body.answers)
     if done.pop("run_again"):
         with contextlib.suppress(LookupError, ValueError, UpdatesOff):  # else the next daily run does it
             updates.update_scheduler.run_now(["catalog"])
@@ -455,7 +466,7 @@ async def answer_catalog_questions(body: AnswersIn) -> Any:
 @router.post("/updates/catalog/answers/{answer_id}/undo", response_model=AnswerUndone, dependencies=ADMIN)
 async def undo_catalog_answer(answer_id: str) -> Any:
     """Takes an answer back, also one about the corrections: its questions are open again."""
-    return await _catalog(updates.catalog_updates.answers.undo, answer_id)
+    return await _change(updates.catalog_updates.answers.undo, answer_id)
 
 
 @router.get("/updates/catalog/doubts", response_model=List[RarityDoubt])
@@ -486,18 +497,19 @@ async def catalog_update_run(update_id: str, offset: int = Query(0, ge=0), limit
 @router.post("/updates/catalog/runs/{update_id}/undo", response_model=CatalogUndo, dependencies=ADMIN)
 async def undo_catalog_update(update_id: str) -> Any:
     """Takes back what an update added, but nothing that is used or edited. The same changes do not return."""
-    return await _catalog(updates.catalog_updates.undo, update_id)
+    return await _change(updates.catalog_updates.undo, update_id)
 
 
 @router.get("/updates/catalog/repair", response_model=RepairStatus)
 async def catalog_repair_status() -> Any:
     """What the last correction of existing entries did, and what only the owner can decide, grouped by kind of fault."""
+    await _catalog(updates.catalog_updates.answers.resume)
     return await _catalog(updates.catalog_updates.repair.status)
 
 
 @router.post("/updates/catalog/repair/answers", response_model=RepairAnswered, dependencies=ADMIN)
 async def answer_catalog_repair(body: RepairAnswersIn) -> Any:
-    return await _catalog(updates.catalog_updates.answers.about_repair, [a.model_dump() for a in body.answers])
+    return await _change(updates.catalog_updates.answers.about_repair, [a.model_dump() for a in body.answers])
 
 
 @router.get("/updates/catalog/repairs", response_model=List[RepairResult])
@@ -515,4 +527,4 @@ async def catalog_repair(repair_id: str, offset: int = Query(0, ge=0), limit: in
 @router.post("/updates/catalog/repairs/{repair_id}/undo", response_model=RepairUndo, dependencies=ADMIN)
 async def undo_catalog_repair(repair_id: str) -> Any:
     """Puts every file back as it was before. What was changed since stays. The same corrections are not made again."""
-    return await _catalog(updates.catalog_updates.repair.undo, repair_id)
+    return await _change(updates.catalog_updates.repair.undo, repair_id)

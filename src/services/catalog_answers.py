@@ -1,13 +1,14 @@
 """Answers to the questions of the card database, and the way back: the questions are open again and everything their
 answer changed is as before.
 
-``answers.json`` in the catalog store keeps the last ones. An answer is only marked as taken back after everything else,
-so an undo that was interrupted can be sent again and does the rest.
+``answers.json`` in the catalog store keeps the last ones. An undo is noted before it begins and marked as done after
+everything else: if the app was stopped in between, :meth:`CatalogAnswers.resume` does the rest.
 """
 
 from __future__ import annotations
 
 import asyncio
+import logging
 import uuid
 from typing import Any, Dict, Iterable, List, Mapping, Sequence
 
@@ -16,7 +17,12 @@ from src.services.catalog_repair import RepairRefused
 from src.services.offload import io_bound
 from src.services.sources import iso, now, read_original, write_json
 
+logger = logging.getLogger(__name__)
 KEEP = 50
+
+
+class AlreadyTakenBack(RepairRefused):
+    pass
 
 
 class CatalogAnswers:
@@ -86,11 +92,34 @@ class CatalogAnswers:
         async with self._turn:
             record = await io_bound(self._record, answer_id)
             if record.get("undone"):
-                raise RepairRefused("This answer is already taken back")
-            await io_bound(self._still_possible, record)
-            kept = await (self._undo_repair(record) if record["about"] == "repair" else self._undo_updates(record))
-            await io_bound(self._ask_again, record)
-        return {"id": answer_id, "kept": kept}
+                raise AlreadyTakenBack("This answer is already taken back")
+            if not record.get("begun"):
+                await io_bound(self._still_possible, record)
+                await io_bound(self._note, answer_id, "begun")
+            return {"id": answer_id, "kept": await self._take_back(record)}
+
+    async def resume(self) -> None:
+        """Ends an undo that a stop of the app interrupted."""
+        def waiting() -> List[Dict[str, Any]]:
+            return [r for r in read_original(self.path, list) or [] if r.get("begun") and not r.get("undone")]
+
+        if self._turn.locked() or not await io_bound(waiting):
+            return
+        async with self._turn:
+            for record in await io_bound(waiting):
+                try:
+                    await self._take_back(record)
+                except Exception:  # the page still opens, and the next look tries again
+                    logger.exception("An answer could not be taken back completely")
+
+    async def _take_back(self, record: Mapping[str, Any]) -> int:
+        kept = await (self._undo_repair(record) if record["about"] == "repair" else self._undo_updates(record))
+        await io_bound(self._ask_again, record)
+        return kept
+
+    def _note(self, answer_id: str, what: str) -> None:
+        with lock_for(self.path):
+            write_json(self.path, [{**r, what: iso(now())} if r["id"] == answer_id else r for r in read_original(self.path, list) or []])
 
     def _still_possible(self, record: Mapping[str, Any]) -> None:
         """An answer that the next run carries out can only go back before that run."""
@@ -127,7 +156,6 @@ class CatalogAnswers:
         self.store.take_back(record["keys"], [] if repair else record["questions"])
         if repair:
             self.updates.repair.ask_again(record["questions"])
-        with lock_for(self.path):
-            write_json(self.path, [{**r, "undone": iso(now())} if r["id"] == record["id"] else r for r in read_original(self.path, list) or []])
+        self._note(record["id"], "undone")
 
 
