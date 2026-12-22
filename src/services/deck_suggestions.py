@@ -24,6 +24,7 @@ from src.core.models import Deck
 from src.core.persistence import RevisionError
 from src.services.deck_library import DeckLibraryService, _deck_key, _suggestion_rows
 from src.services.deck_summary import Catalog
+from src.services.deck_undo import CannotUndo
 
 logger = logging.getLogger(__name__)
 
@@ -74,6 +75,7 @@ class Suggestion(BaseModel):
     event: Optional[str] = None  # correlation id of the decision
     before: Optional[Dict[Section, List[int]]] = None  # the deck, before it was applied
     after_revision: Optional[str] = None
+    undo_id: Optional[str] = None  # what ``deck_undo`` takes the change of the deck back with
     unfinished: Optional[Unfinished] = None
     together: List[str] = []  # open suggestions that were made for the same deck and still fit it afterwards
 
@@ -159,6 +161,24 @@ def _check(deck: Deck, changes: Sequence[DeckChange], catalog: Catalog) -> None:
         raise ValueError("This changes nothing")
 
 
+def _reopen(suggestions: List[Suggestion], one: Suggestion, deck: Deck) -> None:
+    """The deck does not have it any more. If it has other new cards, the suggestion was made for an older deck."""
+    now, same, one.unfinished = deck._revision or "", _sections(deck) == one.before, None
+    for other in suggestions:
+        if same and other.id in one.together and other.state == "open" and other.revision == one.after_revision:
+            other.revision = now
+    one.state, one.decided_at, one.event, one.before, one.after_revision, one.undo_id, one.together = "open", None, None, None, None, None, []
+    one.revision = now if same else ""
+
+
+def _taken_back(library: DeckLibraryService, suggestions: List[Suggestion]) -> List[Suggestion]:
+    """Applied ones whose change of the deck was undone from the history or in the deck."""
+    if not any(one.undo_id and one.state == "applied" for one in suggestions):
+        return []
+    undone = library.undo.undone()
+    return [one for one in suggestions if one.state == "applied" and one.undo_id in undone]
+
+
 class DeckSuggestions:
     def __init__(self, library: DeckLibraryService):
         self.library = library
@@ -169,7 +189,7 @@ class DeckSuggestions:
             raise FileNotFoundError("Deck not found")
         details = self.library._load_metadata()["decks"].get(_deck_key(folder, filename)) or {}
         deck, suggestions = self.library.persistence.load_deck(filename, folder), stored(details)
-        if any(one.unfinished for one in suggestions):
+        if any(one.unfinished for one in suggestions) or _taken_back(self.library, suggestions):
             self._after_a_stop(folder, filename, deck, suggestions)
         return folder, filename, deck, suggestions
 
@@ -260,36 +280,45 @@ class DeckSuggestions:
         one.unfinished = step
         self._save(folder, filename, suggestions)
         deck.main, deck.extra, deck.side = (list(step.cards[name]) for name in SECTIONS)
+        told = False
         try:
-            self.library.persistence.save_deck(deck, filename, folder, expected=[step.revision])
-        except BaseException:
+            if step.to == "open" and one.undo_id and self.library.undo.has(one.undo_id):
+                self.library.undo.undo(one.undo_id)
+                deck, told = self.library.persistence.load_deck(filename, folder), True
+            else:
+                with self.library.undo.operation(f"{'Applied' if step.to == 'applied' else 'Took back'} a suggestion for {filename[:-4]}"):
+                    self.library.save_cards(deck, filename, folder, expected=[step.revision])
+        except BaseException as exc:
             one.unfinished = None
             with contextlib.suppress(OSError):  # still there it does no harm: the deck does not have these cards
                 self._save(folder, filename, suggestions)
+            if isinstance(exc, CannotUndo):
+                raise DeckChangedSince(str(exc)) from exc
             raise
-        self._finish(folder, filename, deck, suggestions, one, step)
+        self._finish(folder, filename, deck, suggestions, one, step, told=told)
         self._save_later(folder, filename, suggestions)
 
     def _finish(self, folder: str, filename: str, deck: Deck, suggestions: List[Suggestion], one: Suggestion, step: Unfinished,
                 *, told: bool = False) -> None:
         """The deck has the cards: the history gets its entry, unless it was ``told``, and the suggestion its new state."""
-        undone, made_for, after = one.event, one.revision, deck._revision or ""
         one.unfinished = None
-        if step.to == "applied":
-            # The others were made together with it. That this one was applied does not make them old.
-            together = [other for other in suggestions if other.state == "open" and other is not one and other.revision == made_for == step.revision]
-            one.state, one.decided_at, one.event = "applied", step.at, step.event
-            one.before, one.after_revision, one.together = step.before, after, [other.id for other in together]
-            if not told:
-                self._record(folder, filename, "update", "Applied a suggestion to", [one], decided=True, event=step.event)
-        else:
-            together = [other for other in suggestions if other.id in one.together and other.state == "open" and other.revision == step.revision]
-            one.state, one.decided_at, one.event, one.before, one.after_revision, one.together = "open", None, None, None, None, []
-            one.revision = after
+        if step.to == "open":
+            undone = one.event
+            _reopen(suggestions, one, deck)
             if not told:
                 self._record(folder, filename, "undo", "Undone: a suggestion was applied to", [one], undone=undone, event=step.event)
+            return
+        # The others were made together with it. That this one was applied does not make them old.
+        together = [other for other in suggestions if other.state == "open" and other is not one and other.revision == one.revision == step.revision]
+        one.state, one.decided_at, one.event = "applied", step.at, step.event
+        one.before, one.after_revision, one.together = step.before, deck._revision or "", [other.id for other in together]
+        key = _deck_key(folder, filename)
+        one.undo_id = next((change.id for change in reversed(self.library.undo.of_event(step.event)) if not change.undoes
+                            and any(part["k"] == "cards" and part["deck"] == key for part in change.parts)), None)
         for other in together:
-            other.revision = after
+            other.revision = one.after_revision
+        if not told:
+            self._record(folder, filename, "update", "Applied a suggestion to", [one], decided=True, event=step.event)
 
     def _save_later(self, folder: str, filename: str, suggestions: List[Suggestion]) -> None:
         """The change is made and what is on the disk tells so; a full disk must not turn it into a failure."""
@@ -299,7 +328,9 @@ class DeckSuggestions:
             logger.warning("A decision about a suggestion is written down later: %s", exc)
 
     def _after_a_stop(self, folder: str, filename: str, deck: Deck, suggestions: List[Suggestion]) -> None:
-        """Finish or drop what was cut off between the two files."""
+        """Finish or drop what was cut off between the two files, and follow an undo that was made for the deck itself."""
+        for one in _taken_back(self.library, suggestions):
+            _reopen(suggestions, one, deck)
         for one in [one for one in suggestions if one.unfinished]:
             step, key = one.unfinished, _deck_key(folder, filename)
             if _sections(deck) != step.cards:
@@ -309,15 +340,15 @@ class DeckSuggestions:
             if not any(entry.get("entity_id") == key and entry.get("after") == step.cards for entry in known):
                 audit_snapshots.record_deck_save(key, step.before, step.cards, correlation_id=step.event)
             told = any((entry.get("metadata") or {}).get("suggestion") == one.id if step.to == "applied" else
-                       entry["action"] == "undo" and one.id in (entry.get("metadata") or {}).get("suggestions", []) for entry in known)
+                       entry["action"] == "undo" and entry.get("entity_id") == key for entry in known)
             self._finish(folder, filename, deck, suggestions, one, step, told=told)
         self._save_later(folder, filename, suggestions)
 
     def finish_all(self) -> None:
-        """At the start of the app, before anybody changes one of the decks."""
+        """At the start of the app, before anybody changes one of the decks, and after an undo."""
         with self.library._names_locked():
             for key, details in list(self.library._load_metadata()["decks"].items()):
-                if any(row.get("unfinished") for row in _suggestion_rows(details)):
+                if any(row.get("unfinished") or row.get("undo_id") for row in _suggestion_rows(details)):
                     folder, _, filename = key.rpartition("/")
                     try:
                         self._load(folder or "main", filename)
@@ -354,6 +385,14 @@ def apply_problem(deck: Deck, one: Suggestion, catalog: Catalog) -> Optional[str
     except ValueError as exc:
         return str(exc)
     return None
+
+
+def follow_undo(library: DeckLibraryService) -> None:
+    """After an undo of a deck: the suggestion that made the change waits again, also in the counts of the deck list."""
+    try:
+        DeckSuggestions(library).finish_all()
+    except (OSError, ValueError) as exc:  # the undo is made; they follow when the deck is opened
+        logger.warning("The suggestions follow an undo later: %s", exc)
 
 
 def undo_problem(deck: Deck, one: Suggestion) -> Optional[str]:

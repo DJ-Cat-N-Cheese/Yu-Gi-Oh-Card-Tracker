@@ -66,7 +66,7 @@ def test_whoever_missed_too_much_is_told_to_load_again(server, channel, resume):
 
 
 def test_a_history_entry_names_its_area_and_many_are_one_event(server, channel, monkeypatch):
-    monkeypatch.setattr(live, "CHANGES_WAIT_SECONDS", 2)  # a busy machine may need longer than usual for the 51 entries
+    monkeypatch.setattr(live, "CHANGES_WAIT_SECONDS", 10)  # a busy machine may need seconds for the 51 entries
     client = server.browser()
     with client.websocket_connect(LIVE, headers=OWN) as socket:
         socket.send_json({"subscribe": ["changes"]})

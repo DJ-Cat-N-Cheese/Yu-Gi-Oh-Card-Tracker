@@ -1,14 +1,16 @@
-import { useMemo } from "react";
+import { useMemo, useState } from "react";
 import { useNavigate } from "react-router";
 
 import { messageOf } from "../api/errors";
 import { useLibrary, useServerHits } from "../data/catalog";
 import { usePreferences } from "../data/preferences";
 import { quickResults } from "../data/query/quick";
+import { forgetRecent, recent, rememberSearch } from "../data/recent";
 import { cardAddress, cardPicture, setAddress } from "../data/addresses";
 import { SearchList, type SearchGroup } from "../ui/SearchList";
 import { AREAS, PLACES_UNDER_MORE } from "./nav";
 
+const CLEAR = "clear";
 const PLACES = [...new Map([...AREAS.flatMap((area) => [...(area.pages.length > 0 ? area.pages : [area])]), ...PLACES_UNDER_MORE].map((place) => [place.to, place])).values()];
 
 /** The results of the quick search. Loaded ahead when the browser is idle, together with the menus. */
@@ -16,7 +18,8 @@ export function QuickSearchList({ label, text, onText, onDone }: { label: string
   const navigate = useNavigate();
   const { library, error } = useLibrary(usePreferences()?.collection ?? undefined);
   const serverHits = useServerHits(text);
-  const groups = useMemo((): SearchGroup[] => {
+  const [last, setLast] = useState(recent);
+  const found = useMemo((): SearchGroup[] => {
     const wanted = text.trim().toLowerCase();
     const pages = wanted ? PLACES.filter((place) => place.label.toLowerCase().includes(wanted)).slice(0, 4) : [];
     const { cards, sets } = library ? quickResults(library, text, serverHits) : { cards: [], sets: [] };
@@ -33,7 +36,17 @@ export function QuickSearchList({ label, text, onText, onDone }: { label: string
     ].filter((group) => group.items.length > 0);
   }, [library, text, serverHits]);
 
-  const status = error ? messageOf(error) : !text.trim() ? "Type a name, a set code or a page." : !library ? "Loading the card list" : groups.length === 0 ? `Nothing found for "${text.trim()}"` : undefined;
+  const before = useMemo((): SearchGroup[] => [
+    { label: "Last searches", items: last.searches.map((search) => ({ key: `search-${search}`, label: search, icon: "search" as const })) },
+    { label: "Last opened", items: last.cards.flatMap((id) => {
+      const card = library?.cardOf.get(id);
+      return card === undefined ? [] : [{ key: `card-${id}`, label: library!.cards.name[card]!, picture: cardPicture(library!.cards.images[card]![0]!), to: cardAddress(id) }];
+    }) },
+    { label: "This list", items: last.searches.length + last.cards.length > 0 ? [{ key: CLEAR, label: "Clear", icon: "close" as const }] : [] },
+  ].filter((group) => group.items.length > 0), [library, last]);
+  const groups = text.trim() ? found : before;
+
+  const status = error ? messageOf(error) : !text.trim() ? (before.length > 0 ? undefined : "Type a name, a set code or a page.") : !library ? "Loading the card list" : groups.length === 0 ? `Nothing found for "${text.trim()}"` : undefined;
   return (
     <SearchList
       label={label}
@@ -42,8 +55,15 @@ export function QuickSearchList({ label, text, onText, onDone }: { label: string
       groups={groups}
       status={status}
       onChoose={(item) => {
-        onDone();
-        void navigate(item.to);
+        if (item.key === CLEAR) {
+          forgetRecent();
+          setLast(recent());
+        } else if (item.to === undefined) onText(item.label);
+        else {
+          rememberSearch(text);
+          onDone();
+          void navigate(item.to);
+        }
       }}
     />
   );

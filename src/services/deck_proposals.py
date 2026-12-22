@@ -26,6 +26,7 @@ from src.services import deck_rules
 from src.services.deck_library import DeckLibraryService, _deck_key, _has_details, deck_library_service
 from src.services.deck_suggestions import SECTION_NAMES, SECTIONS, DeckChangedSince, DeckSuggestions, Section, TooMany, _sections, plain_text
 from src.services.deck_summary import Catalog
+from src.services.deck_undo import CannotUndo, Operation, split
 
 logger = logging.getLogger(__name__)
 
@@ -63,6 +64,7 @@ class Proposal(BaseModel):
     event: Optional[str] = None  # correlation id of the decision
     folder: str = ""  # of the deck that was made of it
     filename: str = ""
+    undo_id: Optional[str] = None  # what ``deck_undo`` takes the new deck back with
     unfinished: Optional[Unfinished] = None
 
 
@@ -84,6 +86,11 @@ def _check(cards: Mapping[Section, Sequence[int]], catalog: Catalog) -> None:
             problems.append(f"The {where} would have {one.found} cards, more than {one.allowed}")
     if problems:
         raise ValueError("; ".join(problems[:20]))
+
+
+def _reopen(one: Proposal) -> None:
+    one.unfinished = None
+    one.state, one.decided_at, one.event, one.folder, one.filename, one.undo_id = "open", None, None, "", "", None
 
 
 class DeckProposals:
@@ -112,7 +119,11 @@ class DeckProposals:
             except OSError as failed:
                 raise ProposalsUnreadable("The proposed decks cannot be read right now. Try again in a moment") from failed
             logger.error("The proposed decks are damaged (%s); the file is kept as %s", type(exc).__name__, os.path.basename(aside))
-        if any(one.unfinished for one in found):
+        undone = self.library.undo.undone() if any(one.undo_id for one in found) else set()
+        if any(one.unfinished or one.undo_id in undone for one in found):
+            for one in found:
+                if one.undo_id in undone:  # the deck was taken back from the history
+                    _reopen(one)
             self._after_a_stop(found)
         return found
 
@@ -179,7 +190,8 @@ class DeckProposals:
             one.unfinished = Unfinished(to="applied", at=time.time(), event=event)
             self._save(proposals)
             try:
-                self.library.add_deck(Deck(name=filename[:-4], **one.cards), filename, folder)
+                with self.library.undo.operation(f"Made the proposed deck {filename[:-4]}"):
+                    self.library.add_deck(Deck(name=filename[:-4], **one.cards), filename, folder)
             except BaseException:
                 self._drop(proposals, one)
                 raise
@@ -197,6 +209,9 @@ class DeckProposals:
         """Why the deck that was made of it cannot be taken back."""
         if one.state != "applied":
             return None
+        made = self._made(one)
+        if made:
+            return self.library.undo.problem(made)
         deck = self._deck_of(one)
         details = self.library._load_metadata()["decks"].get(_deck_key(one.folder, one.filename)) or {}
         if deck is None or deck != one.cards or _has_details(details):
@@ -215,13 +230,22 @@ class DeckProposals:
                 self._save(proposals)
                 self._record(one, "undo", "Brought back the proposed deck", undone=undone)
                 return
+            made = self._made(one)
+            if made:
+                one.folder, one.filename = split(self.library.undo.name_now(made, _deck_key(one.folder, one.filename)))
             one.unfinished = Unfinished(to="open", at=time.time(), event=event)
             self._save(proposals)
-            result = self.library.bulk_delete_decks([(one.folder, one.filename)])
-            if result["errors"]:
+            try:
+                if made:
+                    self.library.undo.undo(made.id or "")
+                elif self.library.bulk_delete_decks([(one.folder, one.filename)])["errors"]:
+                    raise ProposalsUnreadable("The deck could not be removed, so nothing was changed. Try again in a moment")
+            except BaseException as exc:
                 self._drop(proposals, one)
-                raise ProposalsUnreadable("The deck could not be removed, so nothing was changed. Try again in a moment")
-            self._finish(one)
+                if isinstance(exc, CannotUndo):
+                    raise DeckChangedSince(str(exc)) from exc
+                raise
+            self._finish(one, told=made is not None)
             self._save_later(proposals)
 
     def finish_all(self) -> None:
@@ -241,6 +265,15 @@ class DeckProposals:
                                         "open": "This proposed deck is open; there is nothing to undo"}[one.state])
             yield proposals, one, event
 
+    def _made(self, one: Proposal) -> Optional[Operation]:
+        """The lasting undo of the deck that was made of it, unless the record of it is gone."""
+        return next((change for change in self.library.undo.of_event(one.event or "") if change.id == one.undo_id), None) if one.undo_id else None
+
+    def place_of(self, one: Proposal) -> Optional[Tuple[str, str]]:
+        """Where the deck that was made of it is by now."""
+        made = self._made(one)
+        return split(self.library.undo.name_now(made, _deck_key(one.folder, one.filename))) if made else (one.folder, one.filename) if one.filename else None
+
     def _deck_of(self, one: Proposal) -> Optional[Dict[Section, List[int]]]:
         try:
             return _sections(self.library.persistence.load_deck(one.filename, one.folder))
@@ -259,10 +292,13 @@ class DeckProposals:
         one.unfinished = None
         if step.to == "applied":
             one.state, one.decided_at, one.event = "applied", step.at, step.event
+            key = _deck_key(one.folder, one.filename)
+            one.undo_id = next((change.id for change in reversed(self.library.undo.of_event(step.event)) if not change.undoes
+                                and any(part["k"] == "new" and part["deck"] == key for part in change.parts)), None)
             if not told:
                 self._record(one, "update", "Made a deck of the proposed deck", event=step.event)
         else:
-            one.state, one.decided_at, one.event, one.folder, one.filename = "open", None, None, "", ""
+            _reopen(one)
             if not told:
                 self._record(one, "undo", "Undone: a deck was made of the proposed deck", undone=undone, event=step.event)
 
@@ -280,8 +316,8 @@ class DeckProposals:
             if not any(entry.get("entity_type") == "deck" and entry.get("entity_id") == key for entry in known):
                 audit.record("deck", key, "create" if made else "delete", before=None if made else one.cards, after=one.cards if made else None,
                              summary=f"{'Created' if made else 'Deleted'} deck {key}", correlation_id=step.event)
-            self._finish(one, told=any(entry["action"] == ("update" if made else "undo") and (entry.get("metadata") or {}).get("proposal") == one.id
-                                       for entry in known))
+            self._finish(one, told=any(entry["action"] == "update" and (entry.get("metadata") or {}).get("proposal") == one.id if made else
+                                       entry["action"] == "undo" and entry.get("entity_id") in (one.id, key) for entry in known))
         self._save_later(proposals)
 
     @staticmethod

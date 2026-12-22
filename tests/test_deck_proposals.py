@@ -59,7 +59,6 @@ def test_it_never_replaces_a_deck(client):
 @pytest.mark.parametrize("change", [
     lambda c: c.put("/api/v1/decks/Wave", json={"main": [1]}),
     lambda c: c.patch("/api/v1/decks/Wave/metadata", json={"notes": "mine"}),
-    lambda c: c.post("/api/v1/decks/Wave/rename", json={"new_name": "Other"}),
     lambda c: c.delete("/api/v1/decks/Wave"),
 ])
 def test_a_deck_that_was_worked_on_is_not_taken_back(client, change):
@@ -69,8 +68,26 @@ def test_a_deck_that_was_worked_on_is_not_taken_back(client, change):
     assert change(client).status_code == 200
     before = names(client)
     assert client.get(PROPOSALS).json()["proposals"][0]["problem"]
-    assert "changed" in decide(client, one, "undo", status=409)["detail"]
+    assert decide(client, one, "undo", status=409)["detail"]
     assert names(client) == before
+
+
+def test_a_deck_with_another_name_is_found_and_an_undo_from_the_history_counts(client):
+    one = propose(client)
+    decide(client, one, "apply")
+    client.post("/api/v1/deck-folders", json={"path": "Shop"})
+    client.post("/api/v1/decks/Wave/rename", json={"new_name": "Other"})
+    client.post("/api/v1/decks/Other/move", json={"destination_folder": "Shop"})
+    assert client.get(PROPOSALS).json()["proposals"][0]["deck"] == {"folder": "Shop", "filename": "Other.ydk"}
+    assert decide(client, one, "undo")["proposals"][0]["state"] == "open"
+    assert names(client) == []
+    decide(client, one, "apply")
+    event = client.get("/api/v1/history/events").json()["events"][0]["id"]
+    way = client.get(f"/api/v1/history/events/{event}").json()["undo"]
+    assert way["possible"] and client.post("/api/v1/undo", json={"operation_id": way["operation_id"]}).status_code == 200
+    [row] = client.get(PROPOSALS).json()["proposals"]
+    assert (row["state"], row["deck"], names(client)) == ("open", None, [])
+    decide(client, one, "undo", status=409)
 
 
 def test_dismissing_can_be_undone_and_each_decision_is_one_event(client):

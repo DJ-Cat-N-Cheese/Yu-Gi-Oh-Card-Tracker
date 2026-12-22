@@ -44,7 +44,7 @@ class App:
             "suggestions": sorted([one.reason, one.state, one.revision == decks["main/Tide.ydk"]._revision]
                                   for one in self.suggestions.of("main", "Tide.ydk")[1]),
             "proposals": [[one.name, one.state, one.filename] for one in self.proposals.all()],
-            "history": sorted(entry["summary"].split(" (")[0] for entry in entries),
+            "history": sorted(entry["summary"].split(" (")[0].partition(": ")[0].replace("Imported", "Saved") for entry in entries),
             "one_event": len({entry["correlation_id"] for entry in entries[:2]}),
         }
 

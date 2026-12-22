@@ -34,6 +34,11 @@ import { priceChartQuery } from "./data";
 /** Drawing the prices needs code that no other part of the page waits for. */
 const chart = loadLater(() => import("../../ui/chart/PriceChart"));
 
+/** The large picture is on its way before the page is. */
+export function ahead({ cardId }: { cardId?: string | undefined }, search: URLSearchParams): void {
+  new Image().src = cardPicture(Number(search.get("image") ?? cardId), "large");
+}
+
 export function Component() {
   const { cardId = "" } = useParams();
   const { library, error, pricesError, retry, open, isOld } = useOpenLibrary();
@@ -168,7 +173,7 @@ function CardPicture({ library, card, printing }: { library: Library; card: numb
   const name = library.cards.name[card]!;
   return (
     <figure className="card-picture">
-      <span className={source ? "card-art" : "card-art card-art--none"}>
+      <span className={source ? "card-art grown" : "card-art card-art--none"}>
         {source ? <img src={source} alt={name} onError={() => setFailed([...failed, source])} /> : name}
       </span>
       <figcaption>

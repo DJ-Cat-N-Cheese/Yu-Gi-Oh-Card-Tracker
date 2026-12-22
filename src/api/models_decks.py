@@ -7,7 +7,7 @@ from typing import Dict, List, Literal, Optional
 from pydantic import BaseModel, ConfigDict, Field
 
 from src.api.models import (DeckContent, DeckDetail, DeckImportRequest, DeckMetadataRequest, DeckSummaryModel,
-                            FolderDeleteResponse)
+                            FolderDeleteResponse, FolderNodeModel)
 from src.services.deck_proposals import MAX_NAME as MAX_PROPOSED_NAME
 from src.services.deck_suggestions import MAX_AT_ONCE, MAX_CHANGES, MAX_TEXT, DeckChange
 
@@ -162,13 +162,25 @@ class DeckInfo(DeckSummaryModel):
     open_suggestions: int = Field(0, description="Suggestions of an assistant that wait for a decision")
 
 
+class DeckInfoChanged(DeckInfo):
+    undo_id: Optional[str] = Field(None, description="`operation_id` for `POST /undo`; null: nothing was changed, or it cannot be undone")
+
+
 class DeckListItem(DeckInfo):
     summary: Optional[DeckSummary] = Field(..., description="null: see `unreadable`")
     unreadable: Optional[str] = Field(None, description="Why the file of this deck cannot be read")
 
 
+class DeckLastChange(BaseModel):
+    undo_id: str = Field(..., description="`operation_id` for `POST /undo`")
+    summary: str
+    reason: Optional[str] = Field(..., description="Why it cannot be undone")
+
+
 class DeckPage(DeckDetail):
     metadata: Optional[DeckInfo] = None
+    undo_id: Optional[str] = Field(None, description="`operation_id` for `POST /undo`; null: nothing was changed, or it cannot be undone")
+    last_change: Optional[DeckLastChange] = Field(None, description="The latest change of its cards that is not undone, also of an earlier visit")
 
 
 class DeckDetailsRequest(DeckMetadataRequest):
@@ -226,11 +238,13 @@ class DeckBulkResult(BaseModel):
     done: List[DeckRef] = Field(..., description="Where the decks are now, or were")
     errors: List[DeckBulkError] = Field(..., description="These decks are unchanged")
     undo: List[str] = Field([], description="After deleting: what `POST /decks/restore` takes to bring the decks back")
+    undo_id: Optional[str] = Field(None, description="`operation_id` for `POST /undo`; null: nothing was changed, or it cannot be undone")
 
 
 class DeckDeleted(BaseModel):
     message: str
     undo: List[str] = Field(..., description="What `POST /decks/restore` takes to bring the deck back")
+    undo_id: Optional[str] = Field(None, description="`operation_id` for `POST /undo`; null: nothing was changed, or it cannot be undone")
 
 
 class DeckFolderDeleted(FolderDeleteResponse):
@@ -238,6 +252,11 @@ class DeckFolderDeleted(FolderDeleteResponse):
                                                 "Nothing of that was deleted")
     left: List[str] = Field(..., description="What is still in the folder, as paths inside it")
     undo: List[str] = Field(..., description="What `POST /decks/restore` takes to bring the deleted decks and their folders back")
+    undo_id: Optional[str] = Field(None, description="`operation_id` for `POST /undo`; null: nothing was changed, or it cannot be undone")
+
+
+class DeckFolderChanged(FolderNodeModel):
+    undo_id: Optional[str] = Field(None, description="`operation_id` for `POST /undo`; null: nothing was changed, or it cannot be undone")
 
 
 class DeckRestoreRequest(BaseModel):
@@ -320,7 +339,7 @@ class DeckProposal(DeckContent):
     at: float
     state: Literal["open", "applied", "dismissed"]
     decided_at: Optional[float]
-    deck: Optional[DeckRef] = Field(..., description="The deck that was made of it, under the name it got then")
+    deck: Optional[DeckRef] = Field(..., description="The deck that was made of it, under its name of today")
     problem: Optional[str] = Field(..., description="Why it cannot be undone (applied)")
 
 

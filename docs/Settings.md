@@ -147,7 +147,9 @@ run (`0`: cached answers only); the rest are reported as pending. API and MCP: `
   have changed the data already. The last three stay, and those from before an update until there is one from before
   the present update; other files in that folder are never touched. API (admin): `GET` and `POST /api/v1/backup/automatic`.
   *Limit*: there is one such backup per version of the data. If you go back to an older OpenYuGi and forward again, no
-  second one is made, so download a backup yourself before you go forward.
+  second one is made, so download a backup yourself before you go forward. If the disk was completely full at the
+  first start, there was no backup folder yet, and OpenYuGi is started again before anybody opened a page, the later
+  backup is still called "before".
 - **Restore**: choose a bundle; it is fully verified (manifest, sizes, checksums, no unsafe or
   secret paths) and a preview compares counts before anything changes. *Replace everything* swaps
   in the bundle and keeps the old data as `data.pre-restore-<time>/` (local secrets, sessions and,

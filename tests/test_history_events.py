@@ -4,6 +4,7 @@ import json
 import os
 import time
 from datetime import datetime, timedelta, timezone
+from unittest.mock import patch
 
 import pytest
 
@@ -105,9 +106,81 @@ def test_a_deleted_deck_comes_back_from_its_event(web):
     web("DELETE", "/decks/Tide.ydk")
     event = newest(web, kind="decks")
     undo = web("GET", f"/history/events/{event['id']}")["undo"]
-    assert undo["possible"] and undo["operation_id"] is None
-    assert web("POST", "/decks/restore", {"undo": undo["decks"]})["errors"] == []
+    assert undo["possible"] and undo["operation_id"]
+    web("POST", "/undo", {"operation_id": undo["operation_id"]})
     assert web("GET", "/decks/Tide.ydk")["main"] == [1, 2]
+    assert web("GET", f"/history/events/{event['id']}")["undone"]
+
+
+def test_a_deck_brought_back_by_its_message_is_undone_in_the_history(web, env):  # noqa: F811
+    for with_record in (True, False):
+        web("POST", "/decks", {"name": "Tide", "main": [1, 2], "extra": [], "side": []}, 201)
+        answer = web("DELETE", "/decks/Tide.ydk")
+        event = newest(web, kind="decks")
+        if not with_record:  # deleted before there were records
+            os.remove(os.path.join(env.pm.decks_dir, ".undo", f"{answer['undo_id']}.json"))
+            assert web("GET", f"/history/events/{event['id']}")["undo"]["decks"] == answer["undo"]
+        web("POST", "/decks/restore", {"undo": answer["undo"]})
+        detail = web("GET", f"/history/events/{event['id']}")
+        assert detail["undone"] and not detail["undo"]["possible"] and "already" in detail["undo"]["reason"]
+        web("DELETE", "/decks/Tide.ydk")
+
+
+def grouped(web, *requests):
+    """Several requests of one program under one id."""
+    with patch("src.core.audit.new_correlation_id", return_value="one-run"):
+        for path, body in requests:
+            web("POST", path, body)
+
+
+ADD = {"op": "add", "card_id": 1, "set_code": "LOB-001", "rarity": "Ultra Rare", "quantity": 2}
+
+
+def test_an_event_of_two_collections_is_not_undone_by_half(web):
+    web("POST", "/collections", {"name": "Other"}, 201)
+    grouped(web, *((f"/collections/{file}/batch", {"operations": [ADD]}) for file in ("Main.json", "Other.json")))
+    event = newest(web)
+    detail = web("GET", f"/history/events/{event['id']}")
+    assert detail["added"] == 4 and not detail["undo"]["possible"]
+    assert detail["undo"]["reason"] == "These are 2 changes in Main and Other that were made one after the other. They cannot be undone together."
+    web("POST", "/undo", {"scope": "collection:Main.json"})
+    rest = web("GET", f"/history/events/{event['id']}")
+    assert not rest["undone"] and rest["undo"]["possible"], "one half is left, and Undo takes exactly that back"
+    web("POST", "/undo", {"operation_id": rest["undo"]["operation_id"]})
+    assert web("GET", f"/history/events/{event['id']}")["undone"]
+
+
+def test_three_requests_of_one_program_say_why_they_cannot_be_undone(web):
+    grouped(web, *[("/collections/Main.json/batch", {"operations": [ADD]})] * 3)
+    event = newest(web)
+    assert web("GET", f"/history/events/{event['id']}")["undo"]["reason"] == "These are 3 changes that were made one after the other. They cannot be undone together."
+    for left in (True, True, False):
+        web("POST", "/undo", {"scope": "collection:Main.json"})
+        assert web("GET", f"/history/events/{event['id']}")["undone"] is not left
+
+
+def test_events_follow_a_renamed_collection(web):
+    add(web, (1, 2))
+    event = newest(web)
+    web("POST", "/collections/Main.json/rename", {"new_name": "Binder one.json"})
+    file = web("GET", "/history/events", kind="added")["events"][0]["collections"][0]
+    assert file != "Main.json" and newest(web, kind="added", collection=file)["id"] == event["id"]
+    assert web("GET", "/history/totals", start=["2020-01-01T00:00:00Z"], collection=file)[0]["added"] == 2
+    web("POST", "/undo", {"operation_id": web("GET", f"/history/events/{event['id']}")["undo"]["operation_id"]})
+    web("POST", "/collections", {"name": "Main"}, 201)
+    assert web("GET", "/history/totals", start=["2020-01-01T00:00:00Z"], collection="Main.json")[0]["added"] == 0
+
+
+def test_every_event_that_cannot_be_undone_says_why(web):
+    add(web, (1, 2), storage_location="Box")
+    web("DELETE", "/collections/Main.json/storage/Box")
+    gone = newest(web)
+    assert gone["storage_gone"] == "Box"
+    web("PATCH", "/collections/Main.json", {"description": "Mine"}, None)
+    web("PATCH", "/preferences", {"collection": "Main.json"}, None)
+    for event in web("GET", "/history/events")["events"]:
+        undo = web("GET", f"/history/events/{event['id']}")["undo"]
+        assert undo["possible"] or undo["reason"], event["summary"]
 
 
 def test_totals_per_week(web):

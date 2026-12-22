@@ -48,7 +48,9 @@ class Event:
     entries: int = 0
     kinds: Set[str] = field(default_factory=set)
     collections: Set[str] = field(default_factory=set)
+    changed: Set[str] = field(default_factory=set)  # collections whose cards it changed and that are not taken back
     storages: List[str] = field(default_factory=list)
+    storage_gone: str = ""  # its name
     summaries: List[str] = field(default_factory=list)
     operation: Optional[str] = None
     added: int = 0
@@ -117,6 +119,7 @@ class HistoryEvents:
         self._ledger: Dict[str, str] = {}  # operation of the ledger -> event
         self._products: Dict[str, str] = {}  # opening -> name of its product
         self._deck_cards: Dict[str, _DeckCards] = {}  # by deck, as last seen
+        self._deleted: Dict[str, str] = {}  # what brings a deck back -> event
         self._sorted = True
 
     # ------------------------------------------------------------------ reading the log
@@ -183,16 +186,31 @@ class HistoryEvents:
         if action == "undo":
             event.kinds.add("undo")
             undone = entry.get("before") or {}
-            self._mark_undone(undone.get("operation_id"), undone.get("correlation_id"))
+            if what != "collection":
+                self._mark_undone(undone.get("operation_id"), undone.get("correlation_id"), *(self._deleted.get(one) for one in undone.get("restore_ids") or ()))
+            elif not metadata.get("part"):
+                self._mark_undone(undone.get("operation_id"))
+                self._cards_undone(undone.get("correlation_id"), item)
         if what == "collection":
-            event.collections.add(item)
+            renamed = metadata.get("renamed_from")
+            if action == "rename" and renamed and renamed != item:
+                for one in self._events:  # what was done under the old name belongs to this collection
+                    for files in (one.collections, one.changed):
+                        if renamed in files:
+                            files.remove(renamed)
+                            files.add(item)
+            event.collections.add(str(metadata.get("renamed_to") or item))
             if action in ("create", "delete", "rename"):
                 event.kinds.add("collection")
             if action != "undo":  # what the undo did to the cards has a line of its own
                 self._count(event, entry, metadata)
+                if action not in ("create", "delete", "rename") and (event.added or event.removed or event.moved or "edited" in event.kinds):
+                    event.changed.add(item)
         elif what in ("storage", "storage_image"):
             event.collections.add(item.partition("/")[0])
             event.kinds.add("storage")
+            if what == "storage" and action == "delete":
+                event.storage_gone = item.partition("/")[2]
         elif what in ("deck", "deck_folder"):
             event.kinds.add("deck")
             new = (entry.get("after") or {}).get("deck" if what == "deck" else "folder")
@@ -211,6 +229,7 @@ class HistoryEvents:
                 event.suggestion = str(metadata["suggestion"])
             if metadata.get("restore_id"):
                 event.restore_ids.append(str(metadata["restore_id"]))
+                self._deleted[str(metadata["restore_id"])] = event.id
         elif what in _UPDATES:
             event.kinds.add("update")
         elif what in _SETTINGS:
@@ -237,6 +256,13 @@ class HistoryEvents:
             event = self._by_id.get(self._ledger.get(one) or one) if isinstance(one, str) else None
             if event is not None:
                 event.undone = True
+
+    def _cards_undone(self, event_id: Any, collection: str) -> None:
+        """An event that changed several collections is undone when each of them is."""
+        event = self._by_id.get(event_id) if isinstance(event_id, str) else None
+        if event is not None:
+            event.changed.discard(collection)
+            event.undone = not event.changed
 
     def _of_ledger(self, event: Event, entry: Dict[str, Any], metadata: Mapping[str, Any]) -> None:
         event.ledger_ids.append(str(metadata["operation_id"]))

@@ -11,7 +11,8 @@ export interface SearchItem {
   detail?: string | undefined;
   picture?: string | undefined;
   icon?: IconShape | undefined;
-  to: string;
+  /** Where it leads. Without it the page does something else with it. */
+  to?: string | undefined;
 }
 export interface SearchGroup {
   label: string;
