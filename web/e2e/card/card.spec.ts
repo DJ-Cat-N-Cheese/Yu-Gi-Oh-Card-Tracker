@@ -1,5 +1,6 @@
-import { expect, type Page, test } from "@playwright/test";
+import { expect, type Page } from "@playwright/test";
 
+import { test } from "../quiet";
 import { change, expectAccessible, expectNoSidewaysScroll, isPhone, openSignedIn, ownCollection } from "../app/helpers";
 import { addScan, CARD, printingsOf, type TestPrinting } from "./helpers";
 
@@ -318,6 +319,28 @@ test("an artwork that the card has already can be given to another printing", as
   await done(page, "Artwork added");
   expect(sent).toMatchObject({ image_id: 1001 });
   expect(sent.set_code).toMatch(/^DS/);
+});
+
+test("a picture file becomes an artwork, and another kind of file is refused", async ({ page }) => {
+  await start(page);
+  let sent = "";
+  await page.route(`**/api/v1/db/cards/${CARD}/artworks`, async (route) => {
+    sent = route.request().postDataBuffer()?.toString("latin1") ?? "";
+    await route.fulfill({ status: 201, json: {} });
+  });
+  await page.goto(`/cards/${CARD}`);
+  await more(page, "Add artwork");
+  const form = page.getByRole("dialog", { name: "Add artwork" });
+  const field = form.getByLabel("Choose a picture or drop it here").first();
+  const picture = await (await page.request.get("/media/cards/1001")).body();
+  await field.setInputFiles({ name: "notes.txt", mimeType: "text/plain", buffer: picture });
+  await expect(form.getByText("notes.txt is not a")).toBeVisible();
+  await field.setInputFiles({ name: "Artwork.PNG", mimeType: "image/png", buffer: picture });
+  await expect(form.getByText("notes.txt is not a")).toHaveCount(0);
+  await form.getByRole("button", { name: "Add artwork" }).click();
+  await done(page, "Artwork added");
+  expect(sent).toContain('name="variant_id"');
+  expect(sent).toContain('filename="Artwork.PNG"');
 });
 
 test("back closes a window and keeps the page", async ({ page }) => {

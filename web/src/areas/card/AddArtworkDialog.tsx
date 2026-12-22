@@ -17,7 +17,7 @@ import { say } from "../../ui/say";
 import { Segmented } from "../../ui/Segmented";
 import { fullCardQuery, printingWords, type Schemas, variantOf } from "./queries";
 
-const KINDS = "image/jpeg,image/png,image/webp,image/gif";
+const KINDS = ".jpg,.jpeg,.png,.webp,.gif";
 type From = "file" | "link" | "paste" | "card";
 
 /** Another artwork for a printing of this card: a picture the catalog does not have, or one of another printing. */
