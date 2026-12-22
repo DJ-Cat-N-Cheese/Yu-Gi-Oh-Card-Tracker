@@ -343,6 +343,16 @@ class ScanCore:
             raise self._translated(error) from error
         return seen, self._card(seen.card_id)
 
+    def read_with_each(self, pixels: Any) -> List[Dict[str, Any]]:
+        """For the lab: what each text reader of this computer sees in the photo. Decides nothing."""
+        try:
+            engine = self._start()
+            return list(engine.read_with_each(pixels)) if hasattr(engine, "read_with_each") else []
+        except CoreUnavailable:
+            raise
+        except Exception as error:
+            raise self._translated(error) from error
+
     def _meta_type(self) -> Any:
         return importlib.import_module(f"{PACKAGE}.session").FrameMeta
 

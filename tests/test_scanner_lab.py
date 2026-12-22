@@ -7,7 +7,11 @@ import pytest
 from types import SimpleNamespace
 
 from src.services import scan_api
+from src.services.scan_core import PictureFailed
 from src.services.scanner import lab
+
+
+READ = {"reader": "fast", "ms": 20.0, "lines": [{"text": "Lantern Keeper Ondra", "confidence": 0.5}], "error": None}
 
 
 def answer(card_id=1, certain=False, confidence=1.0):
@@ -31,6 +35,7 @@ def photo(tmp_path, monkeypatch):
     """A photo of the card with id 1, whose catalogue picture is there."""
     cv2.imwrite(str(tmp_path / "1.jpg"), picture())
     monkeypatch.setattr(lab, "IMAGES_DIR", str(tmp_path))
+    monkeypatch.setattr(scan_api, "_core", lambda: SimpleNamespace(read_with_each=lambda pixels: [READ]))
     monkeypatch.setattr(lab, "_card", lambda card_id: card_id and SimpleNamespace(id=1, card_images=[SimpleNamespace(id=1)]))
     canvas = np.full((1500, 1100, 3), 90, np.uint8)
     canvas[150:150 + 1173, 140:140 + 804] = picture()
@@ -46,6 +51,17 @@ def test_the_steps_show_where_the_card_lies_and_what_was_read(photo, monkeypatch
     assert [row["card_id"] for row in result["methods"][0]["top"]] == [1], "one card, however many printings"
     assert (result["decision"]["set_code"], result["decision"]["auto_accept"], result["decision"]["review_reason"]) == (
         "TSTA-EN001", False, "set_code")
+
+
+def test_the_lab_shows_what_each_text_reader_saw_and_does_without_it(photo, monkeypatch):
+    monkeypatch.setattr(scan_api, "identify", lambda data, rotation=0: answer())
+    assert lab.analyze(photo)["steps"]["readers"] == [READ]
+
+    def busy(pixels):
+        raise PictureFailed("engine_timeout", "Recognition took too long and was restarted.", again=True)
+    monkeypatch.setattr(scan_api, "_core", lambda: SimpleNamespace(read_with_each=busy))
+    result = lab.analyze(photo)
+    assert result["steps"]["readers"] == [] and result["decision"]["card_id"] == 1
 
 
 def test_a_photo_without_a_card_still_shows_the_photo(photo, monkeypatch):

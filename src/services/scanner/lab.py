@@ -6,10 +6,13 @@ from __future__ import annotations
 
 import base64
 import json
+import logging
 import os
 import re
 import time
 from typing import Any, Callable, Dict, List, Optional
+
+logger = logging.getLogger(__name__)
 
 IMAGES_DIR = os.path.join("data", "images")
 RAW_DIR = os.path.join("data", "scans", "raw_images")
@@ -52,6 +55,17 @@ def _picture_steps(pixels: Any, card: Any) -> Dict[str, Any]:
     return steps
 
 
+def _each_reader(pixels: Any) -> List[Dict[str, Any]]:
+    """What every text reader saw, for people to compare. The analysis is right without it."""
+    from src.services import scan_api
+
+    try:
+        return scan_api._core().read_with_each(pixels)
+    except RuntimeError as error:
+        logger.warning("The text readers were not compared (%s)", error)
+        return []
+
+
 def analyze(content: bytes, rotation: int = 0) -> Dict[str, Any]:
     """Read one photo by itself. Returns pictures of the steps, what was read, and the decision."""
     from src.services import scan_api
@@ -60,7 +74,9 @@ def analyze(content: bytes, rotation: int = 0) -> Dict[str, Any]:
     result = scan_api.identify(content, rotation=rotation)
     total_ms = (time.perf_counter() - started) * 1000
     best, certain = result["best"] or {}, result["auto_accept"]
-    steps = _picture_steps(scan_api._decode(content, rotation), _card(best.get("card_id")))
+    pixels = scan_api._decode(content, rotation)
+    steps = _picture_steps(pixels, _card(best.get("card_id")))
+    steps["readers"] = _each_reader(pixels)
     steps["ocr"] = {"set_code": result["read_code"] or best.get("set_code"), "name": best.get("name"),
                     "raw": "; ".join(best.get("why") or ())}
     top = list({one["card_id"]: {"card_id": one["card_id"], "name": one["name"], "score": one["confidence"]}
