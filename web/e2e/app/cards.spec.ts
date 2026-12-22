@@ -77,12 +77,13 @@ test.describe("Collection", () => {
     await wall(page).first().waitFor();
     await page.evaluate(() => window.scrollTo(0, 3000));
     await expect.poll(() => page.evaluate(() => window.scrollY)).toBeGreaterThan(2500);
-    await page.waitForTimeout(300); // the wall draws what came into view
-    // One that is in view: the list may still hold cards of the place before.
-    const address = await page.locator(".tile-open").evaluateAll((all) => all.find((one) => {
+    // One that is in view: the wall first has to draw what came there, and may still hold cards of the place before.
+    const inView = () => page.locator(".tile-open").evaluateAll((all) => all.find((one) => {
       const { top, bottom } = one.getBoundingClientRect();
       return top >= 0 && bottom <= window.innerHeight;
-    })!.getAttribute("href"));
+    })?.getAttribute("href"));
+    await expect.poll(inView).toBeTruthy();
+    const address = await inView();
     const link = page.locator(`.tile-open[href="${address}"]`).first();
     const name = await link.locator(".name").textContent();
     const before = await page.evaluate(() => window.scrollY);
@@ -91,7 +92,31 @@ test.describe("Collection", () => {
     await page.goBack();
     await expect(page.locator(".name", { hasText: name! }).first()).toBeAttached();
     expect(Math.abs((await page.evaluate(() => window.scrollY)) - before)).toBeLessThan(5);
+    await expect(link).toBeInViewport({ ratio: 1 });
   });
+
+  for (const [when, arrives] of [["before the Undo arrived", false], ["after it was done", true]] as const) {
+    test(`a connection that breaks ${when} never loses the Undo and never does it twice`, async ({ page }) => {
+      const file = await ownCollection(page, `Cut ${arrives}`, [{ ...WIZARD, quantity: 2 }]);
+      await openSignedIn(page, "/cards/1024");
+      await copies(page).getByRole("button", { name: "One less" }).click();
+      const messages = page.getByRole("region", { name: "Messages" });
+      const stored = async () => ((await (await page.request.get(`/api/v1/collections/${encodeURIComponent(file)}/compact`)).json()) as { entries: { quantity: number[] } }).entries.quantity;
+      await expect.poll(stored).toEqual([1]);
+      let sent = 0;
+      await page.route("**/api/v1/undo", async (route) => {
+        if (sent++ > 0) return route.fallback();
+        if (arrives) await route.fetch();
+        await route.abort("connectionreset");
+      });
+      await page.keyboard.press("ControlOrMeta+z");
+      await messages.getByRole("button", { name: "Try again" }).click();
+      await expect.poll(stored).toEqual([2]);
+      await expect(messages).toContainText("Undone");
+      expect(sent).toBe(2);
+      await expect(copies(page).getByRole("spinbutton").or(copies(page).getByRole("textbox")).first()).toHaveValue("2");
+    });
+  }
 
   test("while loading, grey shapes keep the place, but not for a fast answer", async ({ page }) => {
     await ownCollection(page, "Slow", [WIZARD]);

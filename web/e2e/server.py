@@ -105,7 +105,10 @@ def main() -> None:
         app.router.routes.insert(0, APIRoute("/e2e/keep-edits", _keep_edits, methods=["POST"]))
         app.router.routes.insert(0, APIRoute("/e2e/ask", _ask, methods=["POST"]))
         install_money_scenes(app)
-        GracefulServer(server_config(app, host=HOST, port=PORT, log_level="warning")).run()
+        # The requests of the tests themselves use a connection again without looking whether the server closes it just then
+        # (after 5 s), and fail with "socket hang up". What the page does when an answer is lost is tested in cards.spec.
+        config = server_config(app, host=HOST, port=PORT, log_level="warning", timeout_keep_alive=int(os.environ.get("KEEP_ALIVE", "300")))
+        GracefulServer(config).run()
         os.chdir("/")
 
 

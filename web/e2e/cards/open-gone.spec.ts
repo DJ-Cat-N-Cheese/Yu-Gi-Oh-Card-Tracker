@@ -211,6 +211,20 @@ scanTest("new cards stay with the collection of the first one, whatever a second
   await look.context().close();
 });
 
+scanTest("with several collections and none chosen, the scan page asks and does not say that there is none", async ({ page }) => {
+  const file = await emptySession(page, "One of several");
+  await makeCollection(page, "Another one");
+  await page.route("**/api/v1/scan/session?*", async (route) => {
+    if (route.request().method() !== "GET") return route.fallback();
+    const response = await route.fetch();
+    await route.fulfill({ response, json: { ...(await response.json()), target: { collection: null, gone: null } } });
+  });
+  await scanned(page, { number: 12 });
+  await page.goto("/scan");
+  await expect(page.getByLabel("Save these cards to").getByRole("option", { name: nameOf(file), exact: true })).toBeAttached();
+  await expect(page.getByText("There is no collection yet")).toHaveCount(0);
+});
+
 scanTest("cards for an opened product go to the open collection as long as none was chosen for scans, and ask when that is deleted", async ({ page }) => {
   const file = await emptySession(page, "Never chosen");
   await noSealed(page);
