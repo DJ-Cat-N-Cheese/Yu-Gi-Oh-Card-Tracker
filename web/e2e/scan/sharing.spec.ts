@@ -1,8 +1,8 @@
 import { expect, type Page } from "@playwright/test";
 
 import { openSignedIn } from "../app/helpers";
-import { test } from "../quiet";
 import { fakeCamera } from "./fakeCamera";
+import { test } from "./session"; // these tests hold the camera, and only one device can
 
 const view = (page: Page) => page.getByRole("region", { name: "Camera" });
 const asked = (page: Page) => page.evaluate(() => window.fakeCamera.asked);
