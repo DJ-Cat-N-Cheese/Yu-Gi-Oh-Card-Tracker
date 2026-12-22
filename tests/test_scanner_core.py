@@ -56,6 +56,13 @@ def line(text, x=0., y=0., width=100., height=10.):
     return Line(text, 1., (x, y, x + width, y, x + width, y + height, x, y + height))
 
 
+def code_line(text, x=220., y=286.):
+    """A code at its place, as read in the straightened lower part of the card."""
+    from src.services.scanner.core.small_print import _LOWER_SCALE, _LOWER_TOP
+    width, height = 50 * _LOWER_SCALE, 9 * _LOWER_SCALE
+    return line(text, x * _LOWER_SCALE - width / 2, (y - _LOWER_TOP) * _LOWER_SCALE - height / 2, width, height)
+
+
 def picture_of(card_id, tmp_path):
     """A drawn catalogue picture with plenty of detail, unique per card."""
     rng = np.random.default_rng(card_id)
@@ -1175,6 +1182,18 @@ def test_a_code_of_another_card_is_no_rival_once_the_artwork_says_which_card_it_
 def test_a_code_of_a_set_the_catalogue_lacks_makes_a_question_if_it_is_seen_better(tmp_path, missing, accepted):
     net = SeesText({"TSTA-EN023": -3., "TSTB-EN044": -19., "TSTX-EN023": missing})
     evidence = evidence_of(tmp_path, ["TSTA-EN023", "TSTB-EN044"], net, impossible=lambda code: code.startswith("TSTX"))
+    evidence.located = True
+    assert evidence.code() == accepted
+
+
+@pytest.mark.parametrize("read, proof, accepted", [
+    ("TSTA-EN023", True, "TSTA-EN023"), ("TSTA-EN023", False, None),    # only of a reader that may prove something
+    ("TSTX-EN023", True, None), (None, True, None)])
+def test_a_reader_that_read_the_code_settles_it_against_a_set_nobody_lists(tmp_path, read, proof, accepted):
+    from dataclasses import replace as changed
+    net = SeesText({"TSTA-EN023": -3., "TSTB-EN044": -19., "TSTX-EN023": 5.})
+    evidence = evidence_of(tmp_path, ["TSTA-EN023", "TSTB-EN044"], net, impossible=lambda code: code.startswith("TSTX"),
+                           lower=[changed(code_line(read), proof=proof)] if read else [])
     evidence.located = True
     assert evidence.code() == accepted
 

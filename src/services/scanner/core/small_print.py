@@ -577,8 +577,11 @@ class PrintEvidence:
         lead = self.NEIGHBOUR_LEAD if self._proofs[code] else self.NEIGHBOUR_LEAD_UNREAD
         if self.located and self._cannot_be is not None and self._best_fit > self.CLEAR_FIT:
             lead = self.CLEAR_LEAD
-        # The catalogue may lack a whole set. If a code of such a set is seen clearly better, it is a question.
-        return code if fits and self._lead(code) > lead and self._lead(code, True) > -self.IMPOSSIBLE_LEAD else None
+        if not fits or self._lead(code) <= lead:
+            return None
+        # The catalogue may lack a whole set. If a code of such a set is seen clearly better, it is a question, unless
+        # the reader, which knows nothing of the catalogue, read this very code.
+        return code if self._proofs[code] or self._lead(code, True) > -self.IMPOSSIBLE_LEAD else None
 
     def _edition_looks(self) -> List[PrintLook]:
         """Only pictures that show the same copy: a line seen before another code came to light proves nothing."""
