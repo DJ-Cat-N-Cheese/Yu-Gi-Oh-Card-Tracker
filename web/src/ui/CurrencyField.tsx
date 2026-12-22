@@ -1,10 +1,13 @@
 import "./CurrencyField.css";
 
+import { useRef } from "react";
+
 import { CURRENCIES, type KnownRate, readRate } from "../data/currency";
 import { Button } from "./Button";
 import { Select } from "./Field";
 import { Field, type InputProps } from "./FieldFrame";
 import { Icon } from "./Icon";
+import { useInSight } from "./useInSight";
 
 interface CurrencySelectProps {
   label?: string;
@@ -33,8 +36,10 @@ export function RateField({ currency, amount, known, onUse, error, hint, ...inpu
   currency: string; amount: number | null; known?: KnownRate | null | undefined; onUse?: (() => void) | undefined; value: string;
 } & Omit<InputProps, "label" | "value">) {
   const reading = readRate(input.value, currency, amount, known);
+  const place = useRef<HTMLDivElement>(null);
+  useInSight(place, reading?.doubt, { only: ".dialog" }); // not under the bar of the window while somebody types
   return (
-    <div className="rate">
+    <div className="rate" ref={place}>
       <Field
         label={`${currency} for 1 €`} hint={hint} error={error}
         answer={reading && (reading.doubt ? <span className="rate-doubt"><Icon name="warning" /><span>{reading.doubt}</span></span> : reading.result)}

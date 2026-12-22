@@ -116,6 +116,7 @@ test("the exchange rate fills itself, follows the day until somebody types, and 
   await expect(rate).toHaveValue("1.0823");
   await rate.fill("0,92");
   await expect(window).toContainText("Is this the wrong way round? $35.00 becomes €38.04, the other way round €32.20.");
+  await expect.poll(() => isFree(window.getByRole("button", { name: "Use 1.0823" }))).toBe(true);
   await expectNoSidewaysScroll(page);
   await expectAccessible(page, "[role=dialog]");
   await window.getByLabel("Date", { exact: true }).fill("2.11.2026"); // what was typed stays
