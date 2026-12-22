@@ -822,6 +822,7 @@ test("reading can wait: the pictures are seen, one is taken away, the others are
 
 test("the second look is downloaded only after a question, and the download can be cancelled and deleted", async ({ page }) => {
   await emptySession(page, "Second look");
+  await startScanning(page);
   await page.getByRole("button", { name: "Scan settings" }).click();
   const window = page.getByRole("dialog", { name: "Scan settings" });
   const look = window.getByRole("switch", { name: /^Second look at hard cards/ });

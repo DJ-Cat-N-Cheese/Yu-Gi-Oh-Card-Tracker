@@ -233,7 +233,8 @@ class Model:
         # One question at a time, each far below 2048 pieces of text. Without the memory of earlier questions, which grew by
         # 2.5 GB over 30 cards, it stays at 1 GB beside the 1.5 GB of the model itself, with the same answers.
         return [str(self._files.server.resolve()), "--model", model, "--mmproj", eyes, "--host", "127.0.0.1", "--port", str(port), "--offline",
-                "--ctx-size", "2048", "--cache-ram", "0", "--image-max-tokens", "512", "--parallel", "1", "--threads", str(max(1, (os.cpu_count() or 2) // 2)), "--no-webui"]
+                "--ctx-size", "2048", "--cache-ram", "0", "--image-max-tokens", "512", "--parallel", "1",
+                "--threads", str(max(1, (os.cpu_count() or 2) // 2)), "--no-webui"]
 
     def start(self) -> None:
         with socket.socket() as free:
