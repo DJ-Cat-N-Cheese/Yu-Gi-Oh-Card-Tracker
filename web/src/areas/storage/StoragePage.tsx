@@ -18,7 +18,7 @@ import { evaluate, type Result, sortBy } from "../../data/query/evaluate";
 import { activeFilters } from "../../data/query/filter";
 import { overviewQuery, rowPicture } from "../../data/rowPicture";
 import { contentsOf, NO_CONTENTS, onlyStacks, storagesQuery, storageOf } from "../../data/storages";
-import { Button, ButtonLink } from "../../ui/Button";
+import { Button, ButtonLink, IconButton } from "../../ui/Button";
 import { CardLines, type RowParts } from "../../ui/CardLines";
 import { Chips, MenuChip } from "../../ui/Chip";
 import { Places, useDrop } from "../../ui/dnd/Places";
@@ -40,6 +40,7 @@ import { Segmented } from "../../ui/Segmented";
 import { SelectionBar } from "../../ui/SelectionBar";
 import { Stepper } from "../../ui/Stepper";
 import { Tabs } from "../../ui/Tabs";
+import { useMedia } from "../../ui/useMedia";
 import { BinderPages } from "./BinderPages";
 import { binderOf, freeSlots, placeSearch, sectionsOf, slotsOf } from "./layout";
 import { startSort, STORAGE_SORTS, type StorageSort, type StorageSortKey, useStorageQuestion } from "./question";
@@ -69,6 +70,7 @@ function StorageView({ name }: { name: string }) {
   const [window_, setWindow] = useState<"move" | "edit" | "delete">();
   const [asked, setAsked] = useState<{ anchor: HTMLElement; entries: MenuEntry[] }>();
   const navigate = useNavigate();
+  const phone = useMedia("(max-width: 699px)");
   const undo = useUndoEntry();
   const choices = usePreferences()?.cards;
   const remember = useRememberChoice();
@@ -228,6 +230,10 @@ function StorageView({ name }: { name: string }) {
     send(free.map((slot, index) => ({ stack: going[index]!, to: name, position: slot })), `Gave ${counted(free.length, "card")} a slot`);
   };
 
+  const setLook = (next: "pages" | "list") => {
+    pick(undefined);
+    put({ look: next === "list" ? "list" : undefined });
+  };
   const parts = (row: number): RowParts => {
     const stack = result.stack[row]!;
     const printing = stacks.printing[stack]!;
@@ -271,21 +277,22 @@ function StorageView({ name }: { name: string }) {
       actions={
         <div className="storage-top">
           <Figures totals={contentsOf(library).get(name) ?? NO_CONTENTS} showValue={showPrices} />
-          {binder && !elsewhere && (
+          {binder && !elsewhere && !phone && (
             <Segmented
               label="Look"
               value={asPages ? "pages" : "list"}
-              onChange={(next) => { pick(undefined); put({ look: next === "list" ? "list" : undefined }); }}
+              onChange={setLook}
               options={[{ value: "pages", label: <><Icon name="tiles" />Pages</> }, { value: "list", label: <><Icon name="list" />List</> }]}
             />
           )}
-          <ButtonLink to={`/add?${new URLSearchParams({ storage: name })}`}><Icon name="plus" />Add cards</ButtonLink>
+          <ButtonLink to={`/add?${new URLSearchParams({ storage: name })}`}><Icon name="plus" /><span>Add<span className="storage-add-what"> cards</span></span></ButtonLink>
         </div>
       }
     >
       <Places lifted={lifted} onDrop={drop} onRest={(target) => target.startsWith("page:") && put({ page: target.slice(5), at: undefined })}>
         <div className="storage-bar">
           <SearchInput label={`Search this ${kind}`} value={typed} onChange={search} />
+          {binder && !elsewhere && phone && <IconButton icon={asPages ? "list" : "tiles"} label={asPages ? "Show as a list" : "Show the pages"} onClick={() => setLook(asPages ? "list" : "pages")} />}
           <Chips label="Filters">
             <MenuChip
               label="Cards"

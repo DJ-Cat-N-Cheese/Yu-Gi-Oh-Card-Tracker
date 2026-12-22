@@ -53,24 +53,27 @@ export function BinderPages(props: BinderPagesProps) {
   const left = spread ? now - ((now - 1) % 2) : now;
   const step = spread ? 2 : 1;
   const shown = [left, left + 1].slice(0, step).filter((page) => page <= binder.pages);
+  const pager = (
+    <>
+      <Turn icon="back" label="Previous page" to={left - step} pages={binder.pages} onPage={onPage} />
+      <PageNumber shown={shown} pages={binder.pages} onPage={onPage} />
+      <Turn icon="forward" label="Next page" to={left + step} pages={binder.pages} onPage={onPage} />
+    </>
+  );
+  const found = foundPages && (
+    <span className="storage-found">
+      <span role="status">{matching.size === 0 ? "No card matches" : `${counted(matching.size, "card")} found`}</span>
+      {foundPages.slice(0, PAGES_NAMED).map((page) => <Button key={page} small look={shown.includes(page) ? "confirm" : "quiet"} onClick={() => onPage(page)}>Page {page}</Button>)}
+      {foundPages.length > PAGES_NAMED && `and ${foundPages.length - PAGES_NAMED} more pages`}
+    </span>
+  );
   return (
     <div className="storage-binder">
-      <div className="storage-pager">
-        <Turn icon="back" label="Previous page" to={left - step} pages={binder.pages} onPage={onPage} />
-        <PageNumber shown={shown} pages={binder.pages} onPage={onPage} />
-        <Turn icon="forward" label="Next page" to={left + step} pages={binder.pages} onPage={onPage} />
-        {foundPages && (
-          <span className="storage-found">
-            <span role="status">{matching.size === 0 ? "No card matches" : `${counted(matching.size, "card")} found`}</span>
-            {foundPages.slice(0, PAGES_NAMED).map((page) => <Button key={page} small look={shown.includes(page) ? "confirm" : "quiet"} onClick={() => onPage(page)}>Page {page}</Button>)}
-            {foundPages.length > PAGES_NAMED && `and ${foundPages.length - PAGES_NAMED} more pages`}
-          </span>
-        )}
-      </div>
+      {(spread || foundPages) && <div className="storage-pager">{spread && pager}{found}</div>}
       <div className={spread ? "storage-book storage-book--spread" : "storage-book"}>
         {shown.map((page) => (
           <section key={page} className="storage-page" aria-label={`Page ${page}`}>
-            <small>Page {page}</small>
+            {spread ? <small>Page {page}</small> : <div className="storage-pager storage-pager--page">{pager}</div>}
             <ul style={{ gridTemplateColumns: `repeat(${binder.cols}, minmax(0, 1fr))` }}>
               {Array.from({ length: binder.rows * binder.cols }, (_, index) => slotName({ page, slot: index + 1 })).map((slot) => <SlotPlace key={slot} slot={slot} {...props} />)}
             </ul>

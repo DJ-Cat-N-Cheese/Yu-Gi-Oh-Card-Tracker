@@ -114,7 +114,18 @@ function CardView({ library, card, file, isOld, problem }: { library: Library; c
     setCopy(undefined);
     go(id, true);
   };
-  const [open, setOpen] = useState<Window>();
+  // `?add=1`: from a list that names a card without a known printing, to add a copy with the code on it.
+  const [open, setOpen] = useState<Window | undefined>(() => (params.has("add") ? { is: "add", printing: undefined } : undefined));
+  const close = () => {
+    setOpen(undefined);
+    if (params.has("add")) {
+      setParams((before) => {
+        const address = new URLSearchParams(before);
+        address.delete("add");
+        return address;
+      }, { replace: true, preventScrollReset: true });
+    }
+  };
 
   const name = cards.name[card]!;
   const stacks = stacksOfCard(library, card).filter((stack) => library.stacks.quantity[stack]! > 0);
@@ -200,7 +211,7 @@ function CardView({ library, card, file, isOld, problem }: { library: Library; c
       {printing >= 0 && <Prices key={id} library={library} card={card} printing={printing} />}
       {printing >= 0 && <PricesToday library={library} card={card} printing={printing} />}
       <WhatYouPaid library={library} card={card} />
-      <Windows library={library} card={card} file={file} printing={printing} deleted={pictures?.deleted_scans ?? []} image={library.printings.image[printing] ?? cards.images[card]![0] ?? cards.id[card]!} open={open} onClose={() => setOpen(undefined)} />
+      <Windows library={library} card={card} file={file} printing={printing} deleted={pictures?.deleted_scans ?? []} image={library.printings.image[printing] ?? cards.images[card]![0] ?? cards.id[card]!} open={open} onClose={close} />
     </Page>
   );
 }

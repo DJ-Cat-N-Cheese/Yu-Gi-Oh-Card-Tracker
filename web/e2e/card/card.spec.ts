@@ -112,6 +112,30 @@ test("copies are edited in place, with one Undo", async ({ page }) => {
   await expect(copies(page)).not.toContainText("Red Binder");
 });
 
+test("another printing for a copy takes its scan along, and Undo brings both back", async ({ page }) => {
+  const { first, second } = await start(page);
+  const scan = await addScan(page, { card_id: CARD, ...first, colour: RED! });
+  type Scan = { scan_id: string; printing: { set_code: string }; link: { file: string; key: string } | null };
+  const seen = async () => ((await (await page.request.get(`/api/v1/card-scans?card_id=${CARD}`)).json()) as { items: Scan[] }).items.find((one) => one.scan_id === scan)!;
+  const { collection: file } = (await page.evaluate(async () => (await fetch("/api/v1/preferences")).json())) as { collection: string };
+  const stacks = ((await (await page.request.get(`/api/v1/collections/${encodeURIComponent(file)}/compact`)).json()) as { entries: { variant_id: string[]; set_code: string[] } }).entries;
+  const key = `${CARD}|${stacks.variant_id[stacks.set_code.indexOf(first.set_code)]}|Near Mint|EN|unl|Blue Binder|`;
+  await change(page, "PUT", `/card-scans/${scan}/link`, { file, key });
+  await page.goto(`/cards/${CARD}`);
+  await copies(page).getByRole("listitem").filter({ hasText: "Blue Binder" }).getByRole("button", { name: /^Edit / }).click();
+  const form = page.getByRole("dialog", { name: "Edit copy" });
+  const other = form.getByLabel("Printing").locator("option").filter({ hasText: second.set_code });
+  await form.getByLabel("Printing").selectOption({ label: (await other.first().textContent())! });
+  await form.getByRole("button", { name: "Save copy" }).click();
+  await done(page, "2 copies changed");
+  await expect.poll(async () => (await seen()).printing.set_code).toBe(second.set_code);
+  expect((await seen()).link!.key).not.toBe(key);
+  expect((await seen()).link!.key).toContain("Blue Binder");
+  await page.getByRole("button", { name: "Undo", exact: true }).click();
+  await expect.poll(async () => (await seen()).printing.set_code).toBe(first.set_code);
+  expect((await seen()).link!.key).toBe(key);
+});
+
 test("a copy that becomes equal to another one is counted together only if that was chosen", async ({ page }) => {
   await openSignedIn(page, "/");
   const [first] = (await printingsOf(page, CARD)) as [TestPrinting];

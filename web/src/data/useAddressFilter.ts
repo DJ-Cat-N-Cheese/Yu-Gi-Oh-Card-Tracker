@@ -1,10 +1,9 @@
-import { useDeferredValue, useEffect, useMemo, useState } from "react";
+import { useDeferredValue, useMemo } from "react";
 import { useSearchParams } from "react-router";
 
+import { useAddressText } from "../ui/useAddressText";
 import { useServerHits } from "./catalog";
 import { type Filter, filterFromParams, filterToParams } from "./query/filter";
-
-const WAIT_MS = 250;
 
 /**
  * Search and filters of a list of cards, kept in the address, so reload, back and a shared link show the same. The
@@ -13,13 +12,7 @@ const WAIT_MS = 250;
 export function useAddressFilter(fixed: Partial<Filter>) {
   const [params, setParams] = useSearchParams();
   const fromAddress = useMemo(() => filterFromParams(params), [params]);
-  const [typed, setTyped] = useState(fromAddress.text);
-  const [inAddress, setInAddress] = useState(fromAddress.text);
-  if (inAddress !== fromAddress.text) {
-    // Back, forward or a link changed it, not this field.
-    setInAddress(fromAddress.text);
-    setTyped(fromAddress.text);
-  }
+  const [typed, setTyped] = useAddressText();
   const text = useDeferredValue(typed);
   const filter = useMemo<Filter>(() => ({ ...fromAddress, ...fixed, text }), [fromAddress, fixed, text]);
 
@@ -31,20 +24,6 @@ export function useAddressFilter(fixed: Partial<Filter>) {
     }
     return next;
   }, { replace: true, preventScrollReset: true });
-  useEffect(() => {
-    if (typed === inAddress) return;
-    const timer = setTimeout(() => {
-      setInAddress(typed);
-      setParams((before) => {
-        const next = new URLSearchParams(before);
-        if (typed.trim()) next.set("q", typed);
-        else next.delete("q");
-        return next;
-      }, { replace: true, preventScrollReset: true });
-    }, WAIT_MS);
-    return () => clearTimeout(timer);
-  }, [typed, inAddress, setParams]);
-
   const setFilter = (next: Filter) =>
     setParams((before) => {
       const address = filterToParams(next, before);
@@ -63,7 +42,6 @@ export function useAddressFilter(fixed: Partial<Filter>) {
     setFilter: (next: Filter) => setFilter({ ...next, text: typed }),
     clear: () => {
       setTyped("");
-      setInAddress("");
       setFilter(filterFromParams(new URLSearchParams()));
     },
     serverHits: useServerHits(text),

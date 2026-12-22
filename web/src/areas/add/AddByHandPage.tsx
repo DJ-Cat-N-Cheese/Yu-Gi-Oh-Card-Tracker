@@ -116,8 +116,8 @@ export function Component() {
           <NotSavedNote change={add} />
           {unlisted.length > 0 && (
             <p className="small">
-              No printing is known of {unlisted.slice(0, MOST_NAMED).map((card, index) => <span key={card}>{index > 0 && ", "}<Link to={cardAddress(library.cards.id[card]!)}>{library.cards.name[card]}</Link></span>)}
-              {unlisted.length > MOST_NAMED && ` and ${(unlisted.length - MOST_NAMED).toLocaleString("en-US")} more`}. Add a copy on the page of the card, with the code printed on it.
+              No printing is known of {unlisted.slice(0, MOST_NAMED).map((card, index) => <span key={card}>{index > 0 && ", "}<Link to={`${cardAddress(library.cards.id[card]!)}?add=1`}>{library.cards.name[card]}</Link></span>)}
+              {unlisted.length > MOST_NAMED && ` and ${(unlisted.length - MOST_NAMED).toLocaleString("en-US")} more`}. Tap a name to add a copy with the code on the card.
             </p>
           )}
           {rows > 0

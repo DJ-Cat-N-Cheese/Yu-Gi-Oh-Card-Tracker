@@ -182,3 +182,23 @@ test("the whole collection: find many, change them together, remove them, each w
   await main(page).getByRole("group", { name: /^Copies of/ }).first().getByRole("button", { name: "One less" }).click();
   await expect.poll(async () => (await places(page, file)).filter((line) => line.endsWith("x1")).length).toBe(1);
 });
+
+test("a card without a known printing is one tap from being added with its code", async ({ page }) => {
+  const file = await stored(page, "Unlisted", []);
+  await page.route("**/api/v1/app/catalog/*/cards", async (route) => {
+    const answer = await route.fetch();
+    const cards = (await answer.json()) as { id: number[]; name: string[] } & Record<string, unknown[]>;
+    const count = cards.id.length;
+    // The last card once more under another number, which no printing belongs to.
+    for (const [name, column] of Object.entries(cards)) if (Array.isArray(column) && column.length === count) cards[name]!.push(name === "id" ? 999_001 : name === "name" ? "Quiet Visitor" : name === "images" ? [999_001] : column.at(-1));
+    await route.fulfill({ response: answer, json: cards });
+  });
+  await openSignedIn(page, "/add?q=quiet%20visitor");
+  await expect(main(page)).toContainText("No printing is known of Quiet Visitor");
+  await main(page).getByRole("link", { name: "Quiet Visitor" }).click();
+  const form = dialog(page, "Add copy");
+  await expect(form.getByLabel("Set code")).toBeVisible();
+  await form.getByRole("button", { name: "Cancel" }).click();
+  await expect(page).toHaveURL(/\/cards\/999001$/);
+  expect(await places(page, file)).toEqual([]);
+});
