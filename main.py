@@ -18,9 +18,16 @@ import webbrowser
 # Ensure src is in the python path
 sys.path.append(os.path.dirname(os.path.abspath(__file__)))
 
-from src.core.logging_setup import setup_logging  # noqa: E402
-from src.web.app import create_app  # noqa: E402
-from src.web.server import GracefulServer, server_config  # noqa: E402
+try:
+    from src.core.logging_setup import setup_logging
+    from src.web.app import create_app
+    from src.web.server import GracefulServer, server_config
+except ModuleNotFoundError as error:
+    if (error.name or "").split(".")[0] == "src":
+        raise
+    # After an update, or the wrong Python environment.
+    sys.exit(f"The Python package {error.name} is missing. Run this in the folder of OpenYuGi, then start it again:\n"
+             f"  {sys.executable} -m pip install -r requirements.txt")
 
 DEFAULT_HOST = "0.0.0.0"
 DEFAULT_PORT = 8080
