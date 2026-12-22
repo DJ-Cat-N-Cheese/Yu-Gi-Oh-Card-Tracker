@@ -10,14 +10,16 @@ import { type Sharing, useSharing } from "../../data/useSharing";
 import { closeMessage, isOpen, say } from "../../ui/say";
 import { Capturer, type CaptureMeta, type CaptureState, type Heard, NOTHING_YET } from "./capture";
 import { placeOfNewCard, useLeaving, useSettings } from "./data";
-import type { Outline } from "./follow";
-import { Frames, pictureOf, type Plane, planeOf } from "./frames";
-import { cameraLine, type Doing, isSameAgain, type Line } from "./line";
+import { GUIDE, type Outline, type Point } from "./follow";
+import { Frames, inCamera, onPlane, pictureOf, type Plane, planeOf } from "./frames";
+import { cameraLine, type Doing, isSameAgain, lampHint, type Line } from "./line";
 import { mayPass, outbox, send, setScanning } from "./sending";
 import { signals } from "../../ui/signals";
-import { type Camera, useCamera } from "../../ui/useCamera";
+import { aimCamera, type Camera, useCamera } from "../../ui/useCamera";
 
 const EVERY_MS = 66;
+/** Set code, text and edition line of a card in its frame: light and focus are measured there. */
+const SMALL_PRINT: Point = [(GUIDE[0][0] + GUIDE[1][0]) / 2, GUIDE[0][1] + 0.85 * (GUIDE[3][1] - GUIDE[0][1])];
 
 const ask = (id: string): Promise<Heard> => take(api.GET("/api/v1/scan/captures/{capture_id}", { params: { path: { capture_id: id } } }));
 const PAGE = `${newKey().slice(0, 8)}.`;
@@ -37,6 +39,8 @@ export interface Scanner {
   line: Line;
   /** The card that was read last, for as long as it is news. */
   latest: Item | undefined;
+  /** Said while a lamp mirrors on the card and hides its edition. */
+  hint: string | undefined;
   /** A card lies there that is not in the list yet, so "One more" would add the card before it. */
   unknown: boolean;
   /** Changes with every card, so that its frame lights up once. */
@@ -105,7 +109,7 @@ export function useScanner(video: RefObject<HTMLVideoElement | null>, onOneMore:
       const isThis = capturer.isOfThis(news.capture_id!);
       capturer.heard({
         capture_id: news.capture_id!, state: type === "capture.done" ? "done" : "unread", more: news.more ?? false, after: news.after ?? 0,
-        accepted: news.accepted ?? true, reason: news.reason ?? null, item_id: news.item_id ?? null,
+        accepted: news.accepted ?? true, reason: news.reason ?? null, item_id: news.item_id ?? null, lamp: news.lamp ?? false,
       });
       if (!isThis) return; // about a card that is gone: if it got lost, that is said
       if (news.item_id || news.reason === "no_card") setUnknown(false);
@@ -174,6 +178,11 @@ export function useScanner(video: RefObject<HTMLVideoElement | null>, onOneMore:
     return () => clearInterval(timer);
   }, [looking, video]);
 
+  const { device: opened } = camera;
+  useEffect(() => {
+    if (running && opened !== undefined && plane && video.current) void aimCamera(video.current, ...inCamera(plane, rotation, onPlane(plane, SMALL_PRINT)));
+  }, [opened, plane, rotation, running, video]);
+
   const holdCamera = useCallback(async (takeOver: boolean) => {
     try {
       await take(api.POST("/api/v1/scan/session/camera", { body: { device_id: DEVICE, name: ownName(), take_over: takeOver } }));
@@ -234,7 +243,7 @@ export function useScanner(video: RefObject<HTMLVideoElement | null>, onOneMore:
 
   const line = cameraLine({ camera: camera.status, capture, session, problem: problem?.placement === capture.placement ? problem.reason : undefined, latest });
   return {
-    recording, sharing, camera, line, latest, unknown: unknown && looking, flash, plane, start, pause, sendFiles, sendingFiles,
+    recording, sharing, camera, line, latest, hint: looking && settings?.same_for_all.first_edition !== false ? lampHint(capture) : undefined, unknown: unknown && looking, flash, plane, start, pause, sendFiles, sendingFiles,
     takePicture: () => capturer.press(),
     onOutline: useCallback((listener) => {
       outlines.current.add(listener);

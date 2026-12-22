@@ -75,6 +75,7 @@ class Reading:
     item_id: Optional[str] = None  # the card the picture belongs to
     more: bool = False  # another picture of the same card would help
     after: float = 0.0  # seconds to wait for it
+    lamp: bool = False  # a lamp mirrors on the card, and the camera leaves the rest of it dark
     cards: Tuple[CardSeen, ...] = ()
 
     @property
@@ -140,7 +141,7 @@ def reading_of(events: List[Any]) -> Reading:
     if frame is None:
         return Reading(cards=cards, item_id=cards[-1].id if cards else None)
     return Reading(accepted=frame.accepted, reason=frame.reason, item_id=frame.item_id, more=frame.more, after=frame.after,
-                   cards=cards)
+                   lamp=getattr(getattr(frame, "light", None), "advice", None) == "move_lamp", cards=cards)
 
 
 def _tell_the_lab(events: List[Any], reading: Reading) -> None:

@@ -326,6 +326,25 @@ export function sharpness(gray: ArrayLike<number>, width: number, height: number
   return count > 0 ? sum / count : 0;
 }
 
+const WHITE = 248;
+
+/** Share of the card that is burnt out: a lamp mirrors on it. The edge is left out, there may be a white table. */
+export function whiteShare(gray: ArrayLike<number>, [a, b, c, d]: Outline): number {
+  const steps = 24;
+  let white = 0;
+  for (let i = 0; i < steps; i++) {
+    for (let j = 0; j < steps; j++) {
+      const u = 0.06 + (0.88 * (i + 0.5)) / steps;
+      const v = 0.06 + (0.88 * (j + 0.5)) / steps;
+      const at = (k: 0 | 1) => (1 - v) * ((1 - u) * a[k] + u * b[k]) + v * ((1 - u) * d[k] + u * c[k]);
+      const x = Math.round(clip(at(0), 0, WIDTH - 1));
+      const y = Math.round(clip(at(1), 0, HEIGHT - 1));
+      if (gray[y * WIDTH + x]! >= WHITE) white++;
+    }
+  }
+  return white / steps ** 2;
+}
+
 const FIRST_WAIT = 0.12; // seconds
 const LONGEST_WAIT = 1.2;
 const RISING = 1.1; // against the pictures before

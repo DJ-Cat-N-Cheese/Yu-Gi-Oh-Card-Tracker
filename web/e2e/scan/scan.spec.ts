@@ -1,7 +1,7 @@
 import type { Page } from "@playwright/test";
 
 import { change, expectAccessible, expectNoSidewaysScroll, isPhone, makeCollection as emptyCollection, signIn } from "../app/helpers";
-import { fakeCamera, lay, pictureFile } from "./fakeCamera";
+import { fakeCamera, lamp, lay, pictureFile } from "./fakeCamera";
 import { copiesIn, emptySession, expect, items, scanned, test } from "./session";
 
 const messages = (page: Page) => page.getByRole("region", { name: "Messages" });
@@ -339,6 +339,35 @@ test("the edition is asked once on the scan page, and the answer can be undone",
   await page.getByRole("region", { name: "Messages" }).getByRole("button", { name: "Undo", exact: true }).first().click();
   await expect(page.getByText("Which edition are these cards?")).toBeVisible();
   expect((await items(page)).map(({ state }) => state)).toEqual(["needs_review", "needs_review"]);
+});
+
+test("a lamp that mirrors on the card is said until it is moved, and then the card is read again", async ({ page }) => {
+  await emptySession(page, "Lamp");
+  await startScanning(page);
+  const hint = page.getByText("Move the lamp to the side: the edition cannot be read");
+  await lamp(page, true);
+  await lay(page, 12);
+  await expect(hint).toBeVisible();
+  await expectAccessible(page);
+  await expectNoSidewaysScroll(page);
+  expect(await items(page)).toMatchObject([{ state: "needs_review", open: ["edition"] }]);
+  await lamp(page, false); // the card stays where it is
+  await expect(hint).toHaveCount(0);
+  await expect.poll(async () => (await items(page)).map(({ state, open }) => ({ state, open }))).toEqual([{ state: "ready", open: [] }]);
+});
+
+test("nothing is said about the lamp once the edition was answered for all cards", async ({ page }) => {
+  await emptySession(page, "Lamp, answered");
+  await startScanning(page);
+  await lamp(page, true);
+  await lay(page, 12);
+  await expect(page.getByText("Move the lamp to the side")).toBeVisible();
+  await page.getByRole("button", { name: "Unlimited", exact: true }).click(); // one press
+  await expect(page.getByText("Move the lamp to the side")).toHaveCount(0);
+  await lay(page, 13); // and it holds for the next card
+  await expect(recent(page)).toHaveCount(2);
+  await expect.poll(async () => (await items(page)).map(({ state }) => state)).toEqual(["ready", "ready"]);
+  await expect(page.getByText("Move the lamp to the side")).toHaveCount(0);
 });
 
 test("a card is told even if the list was faster than the news of it", async ({ page }) => {

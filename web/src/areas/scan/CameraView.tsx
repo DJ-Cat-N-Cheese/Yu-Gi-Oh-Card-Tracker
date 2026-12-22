@@ -42,6 +42,7 @@ export function CameraView({ scanner, video, library, rotation, sound, onSound, 
                 <i className={`scan-dot scan-dot--${line.tone}`} aria-hidden="true" />
                 <span>{line.text}</span>
               </p>
+              {scanner.hint && <p className="scan-line" role="status"><i className="scan-dot scan-dot--warn" aria-hidden="true" /><span>{scanner.hint}</span></p>}
               {recording.state && <p className="scan-line"><i className="scan-dot scan-dot--bad" aria-hidden="true" /><span>{recording.state.isEnding ? "Saving" : "Recording"} {recordingWords(recording.state)}</span></p>}
               {sharing.isOn && <p className="scan-line"><i className="scan-dot scan-dot--bad" aria-hidden="true" /><span>Sharing the picture</span><Button small onClick={sharing.stop}>Stop sharing</Button></p>}
               {line.action && <Button small onClick={() => scanner.act(line.action!.does)}>{line.action.label}</Button>}

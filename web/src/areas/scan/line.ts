@@ -66,3 +66,6 @@ export function cameraLine({ camera, capture, session, problem, latest }: Situat
   if (capture.reading) return { tone: "good", text: "Reading" };
   return { tone: "good", text: capture.placement > 0 ? "Place the next card" : "Ready, place a card" };
 }
+
+/** One sentence, only as long as the lamp is seen on the card. */
+export const lampHint = ({ lamp }: CaptureState): string | undefined => (lamp ? "Move the lamp to the side: the edition cannot be read" : undefined);

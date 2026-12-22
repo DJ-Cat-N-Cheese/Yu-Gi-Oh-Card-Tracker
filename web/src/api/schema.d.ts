@@ -7571,6 +7571,12 @@ export interface components {
              */
             after: number;
             /**
+             * Lamp
+             * @description A lamp mirrors on the card, so its edition cannot be read: the lamp should move to the side
+             * @default false
+             */
+            lamp: boolean;
+            /**
              * Undo Id
              * @description In the answer to ask and discard: the step that brings the picture back
              */

@@ -1,5 +1,5 @@
 import type { components } from "../../api/schema";
-import { PlacementFollower, SharpestPicture, type Step } from "./follow";
+import { PlacementFollower, SharpestPicture, type Step, whiteShare } from "./follow";
 import type { Outbox, Stuck } from "./outbox";
 
 type Schemas = components["schemas"];
@@ -43,6 +43,8 @@ export interface Heard {
   item_id?: string | null;
   more?: boolean;
   after?: number;
+  /** A lamp mirrors on the card, so its edition cannot be read. */
+  lamp?: boolean;
 }
 
 interface Tools {
@@ -74,11 +76,16 @@ export interface CaptureState {
   full: boolean;
   /** Rises with every card that is put down. */
   placement: number;
+  /** The mirrored lamp hides the edition, as long as it is seen on the card. */
+  lamp: boolean;
 }
-export const NOTHING_YET: CaptureState = { reading: false, stuck: undefined, waiting: 0, full: false, placement: 0 };
+export const NOTHING_YET: CaptureState = { reading: false, stuck: undefined, waiting: 0, full: false, placement: 0, lamp: false };
 
 const ASK_AFTER = 8; // seconds without news about a picture
 const BETWEEN = 0.5; // seconds the button waits for a card that is just being laid down
+const LAMP_GONE = 0.03; // of the card is still white: no lamp mirrors on it
+const LAMP_GONE_FOR = 0.3; // seconds, or a hand in front of the lamp would do
+const LAMP_TRIES = 3; // more pictures of one card because its light got better
 const KEPT = 50; // earlier placements whose pictures may still be read
 
 /** What became of a card that was laid down. */
@@ -117,6 +124,10 @@ export class Capturer {
   /** The picture about which the next news is missing, and since when. */
   private quiet: string | undefined;
   private quietSince = 0;
+  /** Share of the card that is white now, and since when that is next to nothing. */
+  private white = 0;
+  private lampGoneSince: number | undefined;
+  private lampTries = 0;
 
   private handsFree = true;
   private rotation: Rotation = 0;
@@ -165,8 +176,10 @@ export class Capturer {
       this.wanted = this.handsFree;
       this.asked = undefined;
       this.notBefore = 0;
+      this.lampTries = 0;
       this.change({ placement: this.placement, reading: this.wanted });
     }
+    if (!step.gone) this.lookForLamp(view, step, now);
     // Between two cards a picture belongs to neither: for the one before it would count the next one twice.
     if (this.pressed !== undefined && (!step.gone || now - this.pressed >= BETWEEN)) {
       this.pressed = undefined;
@@ -187,13 +200,15 @@ export class Capturer {
     this.pressed = this.now;
   }
 
-  heard({ capture_id: id, state, accepted = true, reason, item_id: itemId, more = false, after = 0 }: Heard, now = this.now): void {
+  heard({ capture_id: id, state, accepted = true, reason, item_id: itemId, more = false, after = 0, lamp = false }: Heard, now = this.now): void {
     if (state === "waiting") return;
     const card = [...this.earlier, ...(this.laid ? [this.laid] : [])].find(({ open }) => open.has(id));
     card?.open.delete(id);
     // Nothing that lies there is no lost card, and a picture that could not be read waits for a person.
     if (card && (state === "unread" || accepted || itemId || reason === "no_card")) card.good = true;
     if (card && card !== this.laid) this.settle(card);
+    // A picture of no use says nothing about the light.
+    if (this.isOfThis(id) && accepted) this.change({ lamp: lamp && this.white >= LAMP_GONE });
     if (this.asked !== id) return;
     this.asked = undefined;
     this.wanted = state === "done" && more;
@@ -224,7 +239,8 @@ export class Capturer {
     this.covered = undefined;
     this.pressed = undefined;
     this.asked = undefined;
-    this.change({ reading: false, placement: 0 });
+    this.lampGoneSince = undefined;
+    this.change({ reading: false, placement: 0, lamp: false });
   }
 
   /** The card is gone or covered. If another picture of it was wanted, the best one there is goes now; there is no later. */
@@ -253,12 +269,32 @@ export class Capturer {
     return new SharpestPicture<Shot>((shot) => shot.free());
   }
 
-  private change(changes: Partial<Pick<CaptureState, "reading" | "placement">>): void {
+  private change(changes: Partial<Pick<CaptureState, "reading" | "placement" | "lamp">>): void {
     const { stuck, count: waiting, full } = this.tools.outbox;
     const next: CaptureState = { ...this.state, ...changes, stuck, waiting, full };
     if ((Object.keys(next) as (keyof CaptureState)[]).every((key) => next[key] === this.state[key])) return;
     this.state = next;
     this.tools.onChange(next);
+  }
+
+  /** The lamp was moved: the hint goes, and the card that still lies there gets another picture. */
+  private lookForLamp(view: View, step: Step, now: number): void {
+    this.white = whiteShare(view.gray, step.outline);
+    if (!this.state.lamp || this.white >= LAMP_GONE) {
+      this.lampGoneSince = undefined;
+      return;
+    }
+    this.lampGoneSince ??= now;
+    if (now - this.lampGoneSince < LAMP_GONE_FOR) return;
+    this.lampGoneSince = undefined;
+    const again = this.handsFree && !this.asked && this.lampTries < LAMP_TRIES;
+    if (again) {
+      this.lampTries++;
+      this.pictures.clear();
+      this.wanted = true;
+      this.notBefore = now;
+    }
+    this.change({ lamp: false, ...(again && { reading: true }) });
   }
 
   private next(now: number): void {

@@ -194,6 +194,7 @@ class CaptureResult(BaseModel):
     item_id: Optional[str] = None
     more: bool = False
     after: float = 0.0
+    lamp: bool = False
 
 
 class Defaults(BaseModel):
@@ -595,7 +596,7 @@ class _Draft:
         self.touched = True
         self.state.captures.pop(capture.id, None)
         self.state.results[capture.id] = CaptureResult(digest=capture.digest, accepted=reading.accepted, reason=reading.reason,
-                                                       item_id=reading.item_id, more=reading.more, after=reading.after)
+                                                       item_id=reading.item_id, more=reading.more, after=reading.after, lamp=reading.lamp)
 
     def hide_scans(self, operation_id: str, item_ids: Sequence[str]) -> None:
         self.touched = True
@@ -1217,6 +1218,9 @@ class ScanSession:
             busy = set(self.being_saved())
             with self.change(by_person=False) as draft:
                 shown = [card.id for card in reading.cards if self._put_card(draft, card, reading.more, busy, capture)]
+                # Said only where it hides the edition, and that is not settled by what was said for all cards.
+                item = draft.state.items.get(reading.item_id or "")
+                reading = replace(reading, lamp=reading.lamp and item is not None and self._edition_open(item))
                 # Not read, but the scanner knows which card it was: that card asks for itself, the picture need not.
                 tries = capture.tries + 1
                 again = reading.unread and tries < MAX_TRIES
@@ -1242,7 +1246,7 @@ class ScanSession:
             return
         live.publish("scan", "capture.done", {
             "capture_id": capture.id, "accepted": reading.accepted, "reason": reading.reason, "item_id": reading.item_id,
-            "more": reading.more, "after": reading.after})
+            "more": reading.more, "after": reading.after, "lamp": reading.lamp})
 
     @staticmethod
     def _note_seen(draft: _Draft, capture: Capture, reading: Reading) -> None:

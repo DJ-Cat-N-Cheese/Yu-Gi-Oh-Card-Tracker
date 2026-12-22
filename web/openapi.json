@@ -33586,6 +33586,12 @@
             "description": "Seconds to wait for it",
             "default": 0.0
           },
+          "lamp": {
+            "type": "boolean",
+            "title": "Lamp",
+            "description": "A lamp mirrors on the card, so its edition cannot be read: the lamp should move to the side",
+            "default": false
+          },
           "undo_id": {
             "anyOf": [
               {

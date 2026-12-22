@@ -594,6 +594,23 @@ def test_pictures_are_private_and_unneeded_ones_go(scanner):
     assert sorted(os.listdir(scanner.session.frames)) == ["a.card.jpg", "a.jpg"]
 
 
+@pytest.mark.parametrize("advice, reason, said, lamp", [
+    ("move_lamp", "edition", None, True), ("more_light", "edition", None, False), (None, "edition", None, False),
+    ("move_lamp", None, None, False),       # the edition was read all the same
+    ("move_lamp", "edition", False, False),  # "Unlimited" for all settles the card
+    ("move_lamp", "edition", True, True),   # "1st Edition" for all needs a sign of it, which the lamp hides
+])
+def test_a_mirrored_lamp_is_only_told_while_it_hides_the_edition(scanner, monkeypatch, advice, reason, said, lamp):
+    told = []
+    monkeypatch.setattr(live, "publish", lambda topic, kind, data=None: told.append(data) if kind == "capture.done" else None)
+    if said is not None:
+        scanner.session.update_settings({"same_for_all": {"first_edition": said}})
+    edition = dict(reason="edition", first_edition=value(None), open=("edition",)) if reason else {}
+    scanner.scan(shows(seen(**edition), light=SimpleNamespace(sharpness=90.0, brightness=20.0, glare=0.1, advice=advice)))
+    assert [data["lamp"] for data in told] == [lamp]
+    assert [result.lamp for result in scanner.session.state.results.values()] == [lamp]
+
+
 def test_events_name_what_changed(scanner, monkeypatch):
     told = []
     monkeypatch.setattr(live, "publish", lambda topic, kind, data=None: told.append((topic, kind)))

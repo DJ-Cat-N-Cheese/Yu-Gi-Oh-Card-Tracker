@@ -1,6 +1,6 @@
 import { expect, test } from "vitest";
 
-import { HEIGHT, PlacementFollower, sharpness, SharpestPicture, WIDTH } from "./follow";
+import { GUIDE, HEIGHT, type Outline, PlacementFollower, sharpness, SharpestPicture, whiteShare, WIDTH } from "./follow";
 import cases from "./follow.cases.json"; // what follow.py of the scanner core says about the same pictures
 
 /** A striped card on a table, with a hand from below. */
@@ -59,4 +59,13 @@ test("the first picture goes out soon, the next when the camera has settled, alw
   expect(pictures.take(0.5)).toBe("b");
   pictures.clear();
   expect(dropped).toEqual(["a", "c", "d"]);
+});
+
+test("white is counted on the card, wherever it lies, and not on the table beside it", () => {
+  const bright = Float64Array.from({ length: WIDTH * HEIGHT }, (_, at) => (Math.floor(at / WIDTH) >= 78 && Math.floor(at / WIDTH) < 108 ? 255 : 90));
+  expect(whiteShare(bright, GUIDE)).toBeCloseTo(0.227, 1); // 30 of the 132 lines that count
+  const below: Outline = [[16, 112], [119, 112], [119, 238], [16, 238]];
+  expect(whiteShare(bright, below)).toBe(0);
+  const table = Float64Array.from({ length: WIDTH * HEIGHT }, (_, at) => (at % WIDTH < 18 || at % WIDTH > 117 ? 255 : 247));
+  expect(whiteShare(table, GUIDE)).toBe(0);
 });

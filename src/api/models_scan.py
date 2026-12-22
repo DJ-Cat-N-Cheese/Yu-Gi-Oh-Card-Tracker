@@ -263,6 +263,7 @@ class CaptureStatus(BaseModel):
     item_id: Optional[str] = None
     more: bool = Field(False, description="Another picture of the same card would help")
     after: float = Field(0.0, description="Seconds to wait for it")
+    lamp: bool = Field(False, description="A lamp mirrors on the card, so its edition cannot be read: the lamp should move to the side")
     undo_id: Optional[str] = Field(None, description="In the answer to ask and discard: the step that brings the picture back")
 
 
