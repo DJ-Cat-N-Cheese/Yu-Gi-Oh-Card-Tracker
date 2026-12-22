@@ -7,7 +7,7 @@ import { NotSavedNote } from "../../ui/NotSavedNote";
 import { Price } from "../../ui/Price";
 import { RarityStamp } from "../../ui/Rarity";
 import { Row, Thumb } from "../../ui/Row";
-import { Stepper } from "../../ui/Stepper";
+import { Stepper, UndoPlace } from "../../ui/Stepper";
 
 /** Equal copies: what they are, where they are and how many. The number is saved a moment after the last press. */
 export function CopyRow({ library, stack, file, onOpen }: { library: Library; stack: number; file: string; onOpen: () => void }) {
@@ -15,7 +15,7 @@ export function CopyRow({ library, stack, file, onOpen }: { library: Library; st
   const printing = stacks.printing[stack]!;
   const code = stacks.code[stack]!;
   const traits = traitsOf(library, stack);
-  const { quantity, set, locked, change } = useQuantity(file, entryOf(library, stack), code);
+  const { quantity, set, undo, locked, change } = useQuantity(file, entryOf(library, stack), code);
   const image = printings.image[printing] ?? cards.images[printings.card[printing]!]![0];
   const words = `${code}, ${copyWords(traits)}`;
   return (
@@ -28,7 +28,7 @@ export function CopyRow({ library, stack, file, onOpen }: { library: Library; st
         onOpen={onOpen}
         actions={
           <span className="card-copy-end">
-            <Price price={printingPrice(library, printing)} />
+            <UndoPlace undo={undo}><Price price={printingPrice(library, printing)} /></UndoPlace>
             <Stepper label={`Copies of ${words}`} value={quantity} disabled={locked} onChange={set} />
           </span>
         }

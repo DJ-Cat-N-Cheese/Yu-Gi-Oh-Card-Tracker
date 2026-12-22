@@ -1,8 +1,9 @@
 import "./Stepper.css";
 
-import { useState } from "react";
+import { type ReactNode, useState } from "react";
 
-import { IconButton } from "./Button";
+import { Button, IconButton } from "./Button";
+import { Icon } from "./Icon";
 
 interface StepperProps {
   /** What is counted, e.g. `Copies of Azure Dragon`. */
@@ -49,6 +50,31 @@ export function Stepper({ label, value, min = 0, max = 9999, disabled = false, o
         }}
       />
       <IconButton icon="plus" label="One more" disabled={disabled || value >= max} onClick={() => set(value + 1)} />
+    </span>
+  );
+}
+
+/**
+ * Beside a `Stepper`: shows Undo for a while in the place of something that does not matter just then, e.g. the price,
+ * so nothing moves. `undo` comes from `useQuantity`.
+ */
+export function UndoPlace({ undo, children }: { undo: (() => void) | undefined; children: ReactNode }) {
+  return (
+    <span className="undo-place">
+      <span className={undo ? "undo-hidden" : undefined}>{children}</span>
+      {undo && (
+        <Button
+          small
+          onClick={(event) => {
+            // The button goes, so the keyboard goes on at the number.
+            event.currentTarget.closest(".undo-place")?.parentElement?.querySelector<HTMLElement>(".stepper button:last-child")?.focus();
+            undo();
+          }}
+        >
+          <Icon name="undo" />
+          Undo
+        </Button>
+      )}
     </span>
   );
 }

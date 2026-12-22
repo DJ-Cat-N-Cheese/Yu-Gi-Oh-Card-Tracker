@@ -97,15 +97,29 @@ export function patched(collection: Collection, change: CollectionChange): Colle
   };
 }
 
-/** Brings what is loaded to the state after `change`, whoever made it. The same change may arrive twice. */
+/** The steps each collection has taken since it was loaded, as "from>to", and where the last one led. */
+const taken = new WeakMap<QueryClient, Map<string, { steps: Set<string>; at: string }>>();
+
+/**
+ * Brings what is loaded to the state after `change`, whoever made it. The same change may arrive twice, as the answer
+ * and as news, and the second time others may already have come after it.
+ */
 export function takeCollectionChange(client: QueryClient, change: CollectionChange): void {
   const queryKey = collectionKey(change.file);
   const loaded = client.getQueryState<Collection>(queryKey);
   if (loaded && loaded.data?.revision !== change.revision) {
     // An answer on its way may be from before the change.
     const next = loaded.data && loaded.fetchStatus === "idle" ? patched(loaded.data, change) : undefined;
-    if (next) client.setQueryData(queryKey, next);
-    else void reload(client, { queryKey });
+    const files = taken.get(client) ?? new Map<string, { steps: Set<string>; at: string }>();
+    taken.set(client, files);
+    const known = files.get(change.file);
+    const path = known && known.at === loaded.data?.revision ? known : { steps: new Set<string>(), at: "" };
+    const step = `${change.previous_revision}>${change.revision}`;
+    if (next) {
+      client.setQueryData(queryKey, next);
+      path.steps.add(step);
+      files.set(change.file, { steps: path.steps, at: change.revision });
+    } else if (!path.steps.has(step)) void reload(client, { queryKey });
   }
   void refreshAround(client);
 }

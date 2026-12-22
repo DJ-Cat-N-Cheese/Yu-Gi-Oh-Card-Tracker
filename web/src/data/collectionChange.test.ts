@@ -116,3 +116,15 @@ test("a change that was missed makes the collection load again", async () => {
   await new Promise((done) => setTimeout(done));
   expect(client.getQueryState(key)?.isInvalidated).toBe(true);
 });
+
+test("the answer to the own change may come after the news of later ones", async () => {
+  const client = new QueryClient();
+  const key = collectionKey("Test.json");
+  client.setQueryData(key, compact([stack(1)], "5"));
+  const own = change("5", "6", { changed: [stack(2)] });
+  takeCollectionChange(client, own); // as news
+  takeCollectionChange(client, change("6", "7", { changed: [stack(3)] }));
+  takeCollectionChange(client, own); // as the answer
+  await new Promise((done) => setTimeout(done));
+  expect([client.getQueryData<Compact>(key)?.entries.card_id, client.getQueryState(key)?.isInvalidated]).toEqual([[1, 2, 3], false]);
+});
