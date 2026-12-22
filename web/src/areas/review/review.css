@@ -10,7 +10,7 @@
 .review-asks { font-size: var(--t-bar); }
 .review-one > div[role="alert"]:empty, .page:has(.review-bar) > div[role="alert"]:empty { display: none; }
 
-.review-traits { display: grid; gap: 10px; }
+.review-traits { display: grid; grid-template-columns: minmax(0, 1fr); gap: 10px; }
 .review-traits p { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 10px; }
 .review-traits .btn { margin: -6px 0; color: var(--act); }
 .review-fields { display: grid; grid-template-columns: repeat(auto-fill, minmax(150px, 1fr)); gap: var(--s3); align-items: start; max-width: 660px; }

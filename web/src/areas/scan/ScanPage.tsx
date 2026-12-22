@@ -5,7 +5,7 @@ import { useMemo, useRef, useState } from "react";
 
 import { messageOf } from "../../api/errors";
 import type { Library } from "../../data/library";
-import { cardsOf, type Item, itemsQuery, type ScanSession, sessionQuery, takeBack } from "../../data/scan";
+import { cardsOf, type Item, itemsQuery, type ScanSession, sessionQuery, takeBack, useEditionForAll } from "../../data/scan";
 import { Button, ButtonLink } from "../../ui/Button";
 import { Dialog } from "../../ui/Dialog";
 import { Figures } from "../../ui/Figures";
@@ -70,6 +70,7 @@ function Scan({ session, items }: { session: ScanSession; items: Item[] }) {
   const video = useRef<HTMLVideoElement>(null);
   const copy = useOneMore();
   const again = useSameAgain();
+  const edition = useEditionForAll();
   const oneMore = (item: Item) => (isSameAgain(item) ? again : copy).run(item);
   const scanner = useScanner(video, oneMore);
   const [settingsOpen, setSettingsOpen] = useState(false);
@@ -101,6 +102,12 @@ function Scan({ session, items }: { session: ScanSession; items: Item[] }) {
           <div className="scan-notes">
             <NotSavedNote change={copy} />
             <NotSavedNote change={again} />
+            <NotSavedNote change={edition} />
+            {counts.asks_edition > 0 && (
+              <Note kind="warn" action={<><Button small busy={edition.busy} onClick={() => edition.run(true)}>1st Edition</Button><Button small busy={edition.busy} onClick={() => edition.run(false)}>Unlimited</Button></>}>
+                <b>Which edition are these cards?</b> Asked once for all it cannot be read on. One that looks different goes to Review.
+              </Note>
+            )}
             {counts.needs_review > 0 && (
               <Note kind="warn" action={<ButtonLink look="quiet" small to="/review">Review</ButtonLink>}>
                 <b>{cardsOf(counts.needs_review)} {counts.needs_review === 1 ? "needs" : "need"} a second look.</b> Keep scanning, {counts.needs_review === 1 ? "it waits" : "they wait"} in Review.

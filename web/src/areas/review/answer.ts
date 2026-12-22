@@ -1,3 +1,4 @@
+import { ApiError } from "../../api/errors";
 import type { components } from "../../api/schema";
 
 type Schemas = components["schemas"];
@@ -23,24 +24,23 @@ export const KINDS: Record<Asked, string> = {
 
 /** Only language or edition is open: a word is enough, no printing has to be chosen. */
 export const isOnly = ({ open }: Pick<Question, "open">, part: "language" | "edition"): boolean => open.length === 1 && open[0] === part;
-/** Everything is clear except whether it is one more copy. */
-export const isOnlyCopy = ({ question, open }: Pick<Question, "question" | "open">): boolean => question === "possible_copy" && open.length === 0;
+/** After "Yes, one more copy" no printing has to be chosen: at most a word is still open. */
+export const isPrintingClear = ({ open }: Pick<Question, "open">): boolean => open.every((part) => part === "language" || part === "edition");
 
+const FIELD_OF: Record<string, Field> = { language_needed: "language", edition_needed: "edition", artwork_needed: "artwork", contradiction: "language" };
 /**
- * What still has to be said beside the printing. Of a printing with another set code the server takes the language
- * from the code, or asks for it.
+ * What the server asks for on top of the printing. Whether the language has to be said it knows best, because the set
+ * code may say it. `first`: the language that fits the code. `why`: what the answer contradicts.
  */
-export function missing({ open, set_code: code }: Pick<Question, "open" | "set_code">, said: Said, printing?: Pick<Printing, "set_code">): Field[] {
-  const otherCode = printing !== undefined && printing.set_code !== code;
-  return [
-    ...(open.includes("language") && !said.language && !otherCode ? ["language" as const] : []),
-    ...(open.includes("edition") && typeof said.first_edition !== "boolean" ? ["edition" as const] : []),
-  ];
+export function neededBy(error: unknown): { part: Field; first?: string | undefined; why?: string | undefined } | undefined {
+  const part = error instanceof ApiError ? FIELD_OF[error.code] : undefined;
+  if (!(error instanceof ApiError) || part === undefined) return undefined;
+  const { code_language: first } = (error.current ?? {}) as { code_language?: string | null };
+  return { part, first: first ?? undefined, why: error.code === "contradiction" ? error.message : undefined };
 }
 
-const FIELD_OF: Record<string, Field> = { language_needed: "language", edition_needed: "edition", artwork_needed: "artwork" };
-/** What the server asks for on top. */
-export const neededBy = (code: string | undefined): Field | undefined => (code === undefined ? undefined : FIELD_OF[code]);
+/** The edition is the only thing the page itself asks for: nothing but a person can say it. */
+export const asksEdition = ({ open }: Pick<Question, "open">, said: Said): boolean => open.includes("edition") && typeof said.first_edition !== "boolean";
 
 /** One of the choices of the question, or another printing of the catalog. */
 export function printingAnswer(printing: Printing, choices: readonly Printing[], image?: number): Answer {

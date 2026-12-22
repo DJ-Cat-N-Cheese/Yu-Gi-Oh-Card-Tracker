@@ -3,7 +3,7 @@ import type { Page } from "@playwright/test";
 declare const Buffer: { from: (text: string, as: "base64") => never }; // no Node types are installed
 
 /** What the picture says about a card; the numbers of `stand_in.py`. */
-export const SHOWS = { card: 0, rarityUnclear: 1, blurry: 2, unreadable: 3, editionUnclear: 4, sameCard: 5, nothingClear: 6 } as const;
+export const SHOWS = { card: 0, rarityUnclear: 1, blurry: 2, unreadable: 3, editionUnclear: 4, sameCard: 5, nothingClear: 6, sameCardEditionUnclear: 7 } as const;
 type Shows = keyof typeof SHOWS;
 
 interface FakeCamera {

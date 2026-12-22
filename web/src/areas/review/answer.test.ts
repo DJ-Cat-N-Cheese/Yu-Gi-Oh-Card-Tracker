@@ -1,17 +1,22 @@
 import { expect, test } from "vitest";
 
-import { isOnly, isOnlyCopy, missing, nameOf, nextOf, type Printing, printingAnswer } from "./answer";
+import { ApiError } from "../../api/errors";
+import { asksEdition, isOnly, isPrintingClear, nameOf, neededBy, nextOf, type Printing, printingAnswer } from "./answer";
 
 const printing = (more: Partial<Printing> = {}): Printing => ({
   id: "a", card_id: 1, name: "Card", set_code: "LOB-EN001", rarity: "Common", image_id: 10, variant_id: null, set_name: "Set", source: "catalog", ...more,
 }) as Printing;
 
-test("an open language or edition has to be said; nothing is filled in", () => {
-  const item = { open: ["rarity", "language", "edition"], set_code: "LOB-EN001" } as Parameters<typeof missing>[0];
-  expect(missing(item, {}, printing())).toEqual(["language", "edition"]);
-  expect(missing(item, { language: "DE", first_edition: false }, printing())).toEqual([]);
-  // With another set code the server knows the language from it, or asks.
-  expect(missing(item, { first_edition: true }, printing({ set_code: "LOB-DE001" }))).toEqual([]);
+const refused = (code: string, current?: unknown) => neededBy(new ApiError(422, { code, detail: "Because.", current } as ConstructorParameters<typeof ApiError>[1]));
+test("the edition is asked for by the page, the rest by the server; nothing is filled in", () => {
+  expect(asksEdition({ open: ["rarity", "language", "edition"] }, {})).toBe(true);
+  expect(asksEdition({ open: ["edition"] }, { first_edition: false })).toBe(false);
+  expect(asksEdition({ open: ["language"] }, {})).toBe(false);
+  expect(refused("language_needed", { code_language: "DE" })).toEqual({ part: "language", first: "DE", why: undefined });
+  expect(refused("language_needed", { code_language: null })).toEqual({ part: "language", first: undefined, why: undefined });
+  expect(refused("contradiction", { code_language: "FR" })).toEqual({ part: "language", first: "FR", why: "Because." });
+  expect(refused("item_changed")).toBeUndefined();
+  expect(neededBy(new Error("lost"))).toBeUndefined();
 });
 
 test("a choice is sent by its id, another printing in full, with the artwork if it is known", () => {
@@ -40,6 +45,7 @@ test("the next card, or the one before at the end", () => {
 test("a word is enough only if nothing else is open", () => {
   expect(isOnly({ open: ["edition"] }, "edition")).toBe(true);
   expect(isOnly({ open: ["rarity", "edition"] }, "edition")).toBe(false);
-  expect(isOnlyCopy({ question: "possible_copy", open: [] })).toBe(true);
-  expect(isOnlyCopy({ question: "possible_copy", open: ["edition"] })).toBe(false);
+  expect(isPrintingClear({ open: [] })).toBe(true);
+  expect(isPrintingClear({ open: ["edition", "language"] })).toBe(true);
+  expect(isPrintingClear({ open: ["rarity", "edition"] })).toBe(false);
 });

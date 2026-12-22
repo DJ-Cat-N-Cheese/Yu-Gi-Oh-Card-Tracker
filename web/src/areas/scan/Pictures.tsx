@@ -25,7 +25,12 @@ export function Pictures({ session: { pictures, counts, notice, asks_about_older
           <b>{picturesOf(unread.length)} could not be read.</b> No card was added for {unread.length === 1 ? "it" : "them"}.
         </Note>
       )}
-      {counts.pictures_missing > 0 && <Note kind="warn">The cards are saved, but {picturesOf(counts.pictures_missing)} of them could not be stored.</Note>}
+      {counts.pictures_missing > 0 && (
+        <Note kind="warn"><b>The cards are saved, but {picturesOf(counts.pictures_missing)} of them could not be stored.</b>{counts.pictures_due > 0 && " This is tried again by itself."}</Note>
+      )}
+      {counts.pictures_unlinked > 0 && (
+        <Note><b>{picturesOf(counts.pictures_unlinked)} belong{counts.pictures_unlinked === 1 && "s"} to no copy.</b> The cards were moved or sold before the pictures were stored. They are kept with the printing.</Note>
+      )}
       {notice && <Note kind="warn">{notice}</Note>}
       {older && (
         <Note kind="warn" action={<><Button small busy={decide.busy} onClick={() => decide.run("take")}>Take them</Button><Button look="quiet" small onClick={() => decide.run("leave")}>Leave them</Button></>}>

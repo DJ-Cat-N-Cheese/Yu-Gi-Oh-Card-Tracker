@@ -16,9 +16,8 @@ async function startScanning(page: Page): Promise<void> {
 test("cards laid down one after the other are listed and saved, and the save can be undone", async ({ page }) => {
   const file = await emptySession(page, "Scan", ["Staples Box"]);
   await startScanning(page);
-  await lay(page, 12);
-  await expect(recent(page)).toHaveCount(1);
-  await expect(line(page)).toContainText("Got it");
+  // The words stand there for a moment only, so both are watched at once.
+  await Promise.all([lay(page, 12), expect(line(page)).toContainText("Got it"), expect(recent(page)).toHaveCount(1)]);
   await lay(page, 13);
   await expect(recent(page)).toHaveCount(2);
   await lay(page, 14, "rarityUnclear");
@@ -255,4 +254,18 @@ test("a session that cannot be loaded says so and loads again", async ({ page })
   await page.unroute("**/api/v1/scan/items?*");
   await page.getByRole("button", { name: "Try again" }).click();
   await expect(page.getByRole("button", { name: "Start scanning" })).toBeVisible();
+});
+
+test("the edition is asked once on the scan page, and the answer can be undone", async ({ page }) => {
+  await emptySession(page, "One question");
+  await scanned(page, { number: 21, shows: "editionUnclear" }, { number: 22, shows: "editionUnclear" });
+  await page.goto("/scan");
+  await expect(page.getByText("Which edition are these cards?")).toBeVisible();
+  await page.getByRole("button", { name: "Unlimited", exact: true }).click();
+  await expect(page.getByText("Which edition are these cards?")).toHaveCount(0);
+  await expect(page.getByText("All Unlimited")).toBeVisible();
+  await expect(page.getByRole("button", { name: "Save 2 cards" })).toBeVisible();
+  await page.getByRole("region", { name: "Messages" }).getByRole("button", { name: "Undo", exact: true }).first().click();
+  await expect(page.getByText("Which edition are these cards?")).toBeVisible();
+  expect((await items(page)).map(({ state }) => state)).toEqual(["needs_review", "needs_review"]);
 });

@@ -35,11 +35,18 @@ const REFRESHES = ["scan", "review"] as const;
 const seen = (items: readonly Pick<Item, "id" | "revision">[]) => items.map(({ id, revision }) => ({ id, revision }));
 const nameOf = (item: Pick<Item, "name">): string => item.name ?? "Card";
 
+export interface Given {
+  items: readonly Pick<Item, "id" | "revision" | "name">[];
+  answer: Answer;
+  /** The edition in the answer was said about all cards of the session. */
+  forAll?: boolean;
+}
+
 /** Answers one card, or several equal ones with the same words: then all or none. */
-export function useAnswer(onDone: (ids: string[]) => void) {
+export function useAnswer(onDone: (ids: string[], given: Given) => void, onNotSaved?: (error: unknown) => void) {
   const client = useQueryClient();
   return useChange({
-    send: async ({ items, answer: { quantity, ...answer } }: { items: readonly Pick<Item, "id" | "revision" | "name">[]; answer: Answer }, once) => {
+    send: async ({ items, answer: { quantity, ...answer } }: Given, once) => {
       const whole = { not_in_catalog: false, ...answer };
       const [only, ...more] = items;
       if (more.length > 0) return take(api.POST("/api/v1/review/batch", { body: { action: "resolve", items: seen(items), answer: whole, min_confidence: 1 }, headers: once }));
@@ -48,11 +55,13 @@ export function useAnswer(onDone: (ids: string[]) => void) {
       }));
     },
     refreshes: REFRESHES,
-    onSaved: (saved, { items }) => {
+    onNotSaved: ({ error }) => onNotSaved?.(error),
+    onSaved: (saved, given) => {
+      const { items } = given;
       const answered = saved?.items[0];
       const what = items.length > 1 ? `${cardsOf(items.length)} answered` : [nameOf(answered ?? items[0]!), answered?.set_code, answered?.rarity].filter(Boolean).join(", ");
       sayStep(client, what, answered?.undo_id);
-      onDone(items.map(({ id }) => id));
+      onDone(items.map(({ id }) => id), given);
     },
   });
 }

@@ -20,21 +20,43 @@ test("an answer makes the card ready and shows the next question; undo brings it
   else await page.keyboard.press("1");
   await expect(page.getByRole("heading", { name: "Is it a 1st Edition?" })).toBeVisible();
   await expect(waiting(page)).toHaveCount(1);
+  await expectAccessible(page);
   expect((await items(page)).map(({ state }) => state)).toEqual(["ready", "needs_review"]);
   await undo(page).click();
   await expect(waiting(page)).toHaveCount(2);
   expect((await items(page)).map(({ state }) => state)).toEqual(["needs_review", "needs_review"]);
 });
 
-test("edition: two words, none preselected, and at the end the way to save", async ({ page }) => {
+test("edition: one question for the whole session, and at the end the way to save", async ({ page }) => {
   await emptySession(page, "Edition");
-  await scanned(page, { number: 8, shows: "editionUnclear" });
+  await scanned(page, { number: 8, shows: "editionUnclear" }, { number: 9, shows: "editionUnclear" }, { number: 10, shows: "editionUnclear" });
   await page.goto("/review");
-  await page.getByRole("button", { name: "1st Edition" }).click();
+  if (isPhone(page)) await page.getByRole("button", { name: "All 1st Edition" }).click();
+  else {
+    await expect(page.getByRole("button", { name: "All 1st Edition" })).toBeVisible();
+    await page.keyboard.press("1");
+  }
   await expect(page.getByRole("heading", { name: "Nothing to review" })).toBeVisible();
-  expect(await items(page)).toMatchObject([{ state: "ready", first_edition: true }]);
-  await page.getByRole("link", { name: "Look at 1 card and save" }).click();
-  await expect(page.getByRole("button", { name: "Save 1 card" })).toBeVisible();
+  await expect(page.getByText("1st Edition for 2 cards", { exact: true })).toBeVisible();
+  expect((await items(page)).map(({ state, first_edition: first }) => [state, first])).toEqual([["ready", true], ["ready", true], ["ready", true]]);
+  // The next one is not a question any more.
+  await scanned(page, { number: 11, shows: "editionUnclear" });
+  expect((await items(page)).at(-1)).toMatchObject({ state: "ready", first_edition: true });
+  await page.goto("/review");
+  await page.getByRole("link", { name: "Look at 4 cards and save" }).click();
+  await expect(page.getByRole("button", { name: "Save 4 cards" })).toBeVisible();
+});
+
+test("a mixed pile: the edition is asked for each card", async ({ page }) => {
+  await emptySession(page, "Mixed");
+  await scanned(page, { number: 8, shows: "editionUnclear" }, { number: 9, shows: "editionUnclear" });
+  await page.goto("/review");
+  await page.getByRole("button", { name: "Ask for each card" }).click();
+  await page.getByRole("button", { name: "1st Edition", exact: false }).click();
+  await expect(waiting(page)).toHaveCount(1);
+  await page.getByRole("button", { name: "Unlimited" }).click();
+  await expect(page.getByRole("heading", { name: "Nothing to review" })).toBeVisible();
+  expect((await items(page)).map(({ first_edition: first }) => first)).toEqual([true, false]);
 });
 
 test("a card nobody could name is found by hand; what is still open is asked", async ({ page }) => {
@@ -50,11 +72,10 @@ test("a card nobody could name is found by hand; what is still open is asked", a
   await page.getByRole("option").first().click();
   const use = page.getByRole("button", { name: /^It is / });
   await use.click();
-  await expect(page.getByText("Say whether it is a 1st Edition.")).toBeVisible();
+  await expect(page.getByRole("heading", { name: "Is it a 1st Edition?" })).toBeFocused();
   expect(await items(page)).toMatchObject([{ state: "needs_review" }]);
   await expectAccessible(page);
-  await page.getByLabel("Edition").selectOption({ label: "Unlimited" });
-  await use.click();
+  await page.getByRole("button", { name: "All Unlimited" }).click();
   await expect(page.getByRole("heading", { name: "Nothing to review" })).toBeVisible();
   // The language follows from the region of the chosen set code, and is marked so.
   expect(await items(page)).toMatchObject([{ state: "ready", name: "Gilded Dragon 7", language: "EN", derived: ["language"], first_edition: false }]);
@@ -72,6 +93,34 @@ test("the same card again: no counts nothing, and can be taken back", async ({ p
   await page.getByRole("button", { name: "Yes, one more copy" }).click();
   await expect(page.getByRole("heading", { name: "Nothing to review" })).toBeVisible();
   expect((await items(page)).map(({ state }) => state)).toEqual(["ready", "ready"]);
+});
+
+test("the same card again with an open edition: first whether it counts, then the edition", async ({ page }) => {
+  await emptySession(page, "Same open");
+  await scanned(page, { number: 7 }, { number: 7, shows: "sameCardEditionUnclear" });
+  await page.goto("/review");
+  await expect(page.getByRole("button", { name: "Unlimited" })).toHaveCount(0);
+  await page.getByRole("button", { name: "Yes, one more copy" }).click();
+  await page.getByRole("button", { name: "All Unlimited" }).click();
+  await expect(page.getByRole("heading", { name: "Nothing to review" })).toBeVisible();
+  expect(await items(page)).toMatchObject([{ state: "ready" }, { state: "ready", first_edition: false }]);
+});
+
+test("a set code that says another language, and a language it excludes", async ({ page }) => {
+  await emptySession(page, "Language");
+  await scanned(page, { number: 4, shows: "rarityUnclear" });
+  await page.goto("/review");
+  await page.getByRole("button", { name: "Change" }).click();
+  await page.getByLabel("Language", { exact: true }).selectOption({ label: "German" });
+  await expectNoSidewaysScroll(page);
+  await choices(page).first().getByRole("button").click();
+  await expect(page.getByRole("heading", { name: "In which language is it printed?" })).toBeVisible();
+  expect(await items(page)).toMatchObject([{ state: "needs_review" }]);
+  await expect(page.locator(".review-words").getByRole("button").first()).toHaveText(/^English/);
+  await expectAccessible(page);
+  await page.locator(".review-words").getByRole("button").first().click();
+  await expect(page.getByRole("heading", { name: "Nothing to review" })).toBeVisible();
+  expect(await items(page)).toMatchObject([{ state: "ready", language: "EN" }]);
 });
 
 test("an answer to a card that changed meanwhile does nothing", async ({ page }) => {

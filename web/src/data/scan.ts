@@ -6,6 +6,7 @@ import { ApiError, ConnectionError, messageOf } from "../api/errors";
 import type { LiveEvent } from "../api/live";
 import type { components } from "../api/schema";
 import { say } from "../ui/say";
+import { useChange } from "./change";
 import { setLastUndo } from "./lastUndo";
 import type { Library, Rarity } from "./library";
 import { useLive } from "./live";
@@ -78,6 +79,22 @@ export function sayStep(client: QueryClient, text: string, id: string | null | u
   const undo = () => void takeBack(client, id);
   setLastUndo(undo);
   say(text, { undo });
+}
+
+/** The edition is one question for the whole session: the answer also counts for the cards that wait and for the next ones. */
+export function useEditionForAll() {
+  const client = useQueryClient();
+  return useChange({
+    send: (first: boolean, once) => take(api.PATCH("/api/v1/scan/session", { params: { query: { device_id: DEVICE } }, body: { same_for_all: { first_edition: first } }, headers: once })),
+    refreshes: ["scan", "review"],
+    onSaved: (session) => sayAnswered(client, session),
+  });
+}
+
+/** A setting for all cards may have answered some that waited. */
+export function sayAnswered(client: QueryClient, session: ScanSession | undefined): void {
+  const step = session?.undo.find(({ id }) => id === session.undo_id);
+  if (step) sayStep(client, step.summary, step.id);
 }
 
 export const cardsOf = (count: number): string => `${count.toLocaleString("en-US")} ${count === 1 ? "card" : "cards"}`;

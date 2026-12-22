@@ -8,7 +8,7 @@ import { useChange } from "../../data/change";
 import { groupOf, type Library, printingPrice } from "../../data/library";
 import type { PriceValue } from "../../data/money";
 import { collectionName } from "../../data/openCollection";
-import { cardsOf, DEVICE, type Item, type ScanSession, sayStep, sessionQuery } from "../../data/scan";
+import { cardsOf, DEVICE, type Item, type ScanSession, sayAnswered, sayStep, sessionQuery } from "../../data/scan";
 import { withoutRegion } from "../../data/setCodes";
 import { sayDone } from "../../data/undo";
 import { say } from "../../ui/say";
@@ -33,7 +33,9 @@ export function useSettings(): (change: SettingsChange) => void {
     // One after the other, so that the last choice wins.
     waiting.current = waiting.current.then(async () => {
       try {
-        client.setQueryData(key, await take(api.PATCH("/api/v1/scan/session", { params: { query: { device_id: DEVICE } }, body: change })));
+        const session = await take(api.PATCH("/api/v1/scan/session", { params: { query: { device_id: DEVICE } }, body: change }));
+        client.setQueryData(key, session);
+        sayAnswered(client, session);
       } catch (error) {
         say(`Not saved. ${messageOf(error)}`, { bad: true });
         await client.invalidateQueries({ queryKey: key });

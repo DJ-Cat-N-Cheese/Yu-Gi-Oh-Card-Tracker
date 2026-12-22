@@ -10,7 +10,7 @@ from dataclasses import dataclass
 from types import SimpleNamespace
 from typing import Any, Dict, List, Optional
 
-CARD, RARITY, BLURRY, UNREADABLE, EDITION, SAME_CARD, NOTHING_CLEAR = range(7)
+CARD, RARITY, BLURRY, UNREADABLE, EDITION, SAME_CARD, NOTHING_CLEAR, SAME_CARD_EDITION = range(8)
 GUIDE = (16 / 135, 18 / 240, 119 / 135, 168 / 240)  # left, top, right, bottom of the card in the upright 9:16 part
 
 
@@ -68,14 +68,14 @@ class StandIn:
     def _item(self, item_id: str, number: int, kind: int) -> Any:
         card = next(card for card in self._cards()["en"] if card.id == 1000 + number)
         printing = card.card_sets[0]
-        reason = {RARITY: "rarity", EDITION: "edition", SAME_CARD: "same_card", NOTHING_CLEAR: "no_card"}.get(kind)
+        reason = {RARITY: "rarity", EDITION: "edition", SAME_CARD: "same_card", NOTHING_CLEAR: "no_card", SAME_CARD_EDITION: "edition"}.get(kind)
         unclear = kind == NOTHING_CLEAR
         return SimpleNamespace(
             id=item_id, state="needs_review" if reason else "ready", reason=reason, card_id=None if unclear else card.id, name=None if unclear else card.name,
             image_id=None if unclear else card.id, variant_id=None, set_code=_part(None if unclear else printing.set_code),
             rarity=_part(None, printing.set_rarity, "Common") if unclear or kind == RARITY else _part(printing.set_rarity),
-            language=_part(None if unclear else "EN"), first_edition=_part(None if unclear or kind == EDITION else False), read_code=None,
-            evidence=() if unclear else ("name", "artwork", "set_code"), repeats=self._seen.get(number) if kind == SAME_CARD else None)
+            language=_part(None if unclear else "EN"), first_edition=_part(None if unclear or kind in (EDITION, SAME_CARD_EDITION) else False), read_code=None,
+            evidence=() if unclear else ("name", "artwork", "set_code"), repeats=self._seen.get(number) if kind in (SAME_CARD, SAME_CARD_EDITION) else None)
 
     @staticmethod
     def _frame(item_id: Optional[str], accepted: bool = True, reason: Optional[str] = None, more: bool = False, after: float = 0.0) -> Any:

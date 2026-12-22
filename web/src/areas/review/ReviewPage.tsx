@@ -6,7 +6,7 @@ import { useSearchParams } from "react-router";
 
 import { messageOf } from "../../api/errors";
 import { cardPicture } from "../../data/addresses";
-import { cardsOf, sessionQuery, takeBack, useScanNews } from "../../data/scan";
+import { cardsOf, sessionQuery, takeBack, useEditionForAll, useScanNews } from "../../data/scan";
 import { Button, ButtonLink } from "../../ui/Button";
 import { Chip, Chips } from "../../ui/Chip";
 import { Dialog } from "../../ui/Dialog";
@@ -22,8 +22,8 @@ import { useKeys } from "../../ui/useKeys";
 import { VirtualList } from "../../ui/Virtual";
 import { type Asked, ASKS, KINDS, nextOf, type Question } from "./answer";
 import { AnswerSeveral } from "./AnswerSeveral";
-import { detailsQuery, isClear, type ListQuestion, questionsQuery, useAcceptClear, useDeletePictures, useDiscard } from "./data";
-import { OneQuestion } from "./OneQuestion";
+import { detailsQuery, type Given, isClear, type ListQuestion, questionsQuery, useAcceptClear, useDeletePictures, useDiscard } from "./data";
+import { type EditionForAll, OneQuestion } from "./OneQuestion";
 
 const FEW = 8; // from here on a search is worth its place
 
@@ -36,6 +36,7 @@ export function Component() {
   const [ticked, setTicked] = useState<ReadonlySet<string>>();
   const [several, setSeveral] = useState<readonly Question[]>();
   const [deleting, setDeleting] = useState(false);
+  const [mixed, setMixed] = useState(false);
 
   const reason = params.get("show");
   const source = params.get("from");
@@ -78,6 +79,7 @@ export function Component() {
     leave(gone);
     setTicked((old) => old && new Set());
   });
+  const editionForAll = useEditionForAll();
   const accept = useAcceptClear();
   const deletePictures = useDeletePictures();
   const step = session.data?.undo.find(({ possible }) => possible);
@@ -130,6 +132,7 @@ export function Component() {
       }
     >
       <NotSavedNote change={accept} />
+      <NotSavedNote change={editionForAll} />
       <NotSavedNote change={discard} />
       {!nothingAtAll && (
         <div className="review-bar">
@@ -179,7 +182,15 @@ export function Component() {
               }}
             />
           </section>
-          <QuestionPlace key={current.id} id={current.id} question={current} after={items.length - 1} onDone={leave} onDiscard={(gone) => discard.run(gone)} discarding={discard.busy} />
+          <QuestionPlace
+            key={current.id} id={current.id} question={current} after={items.length - 1}
+            edition={{ open: session.data?.settings.same_for_all.first_edition === null, mixed, setMixed }}
+            onDone={(gone, given) => {
+              leave(gone);
+              if (given?.forAll && typeof given.answer.first_edition === "boolean") editionForAll.run(given.answer.first_edition);
+            }}
+            onDiscard={(gone) => discard.run(gone)} discarding={discard.busy}
+          />
         </div>
       )}
       <SelectionBar count={chosen.length} onClear={() => setTicked(new Set())}>
@@ -208,7 +219,8 @@ interface PlaceProps {
   id: string;
   question: Question;
   after: number;
-  onDone: (ids: string[]) => void;
+  edition: EditionForAll;
+  onDone: (ids: string[], given?: Given) => void;
   onDiscard: (items: readonly Question[]) => void;
   discarding: boolean;
 }
