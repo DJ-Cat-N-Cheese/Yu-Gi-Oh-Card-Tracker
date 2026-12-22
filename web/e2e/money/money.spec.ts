@@ -738,3 +738,27 @@ test("orders that are only a note stay in the list and say that they count nowhe
   await message(page).getByRole("button", { name: "Undo", exact: true }).click();
   await expect(message(page).getByText("One price could not be put back.")).toBeVisible();
 });
+
+test("what is typed right after Add another item stays", async ({ page }) => {
+  await openSignedIn(page, "/money/purchases");
+  await page.getByRole("button", { name: "Add entry" }).first().click();
+  const window = page.getByRole("dialog", { name: "Add entry" });
+  await window.getByRole("radio", { name: "Other", exact: true }).check({ force: true });
+  await window.getByLabel("Name", { exact: true }).fill("Sleeves");
+  await window.getByLabel("Paid", { exact: true }).fill("5");
+  // The field that has the focus goes with the first item. The window once took the focus back in the next frame.
+  await window.evaluate(async (popup) => {
+    const field = () => popup.querySelector<HTMLInputElement>('input[aria-label="Card"]');
+    [...popup.querySelectorAll("button")].find(({ textContent }) => textContent === "Add another item")!.click();
+    for (let turn = 0; turn < 200 && !(field() && document.activeElement === popup); turn += 1) await Promise.resolve();
+    field()!.focus();
+    document.execCommand("insertText", false, "Silent");
+    for (let frame = 0; frame < 5; frame += 1) await new Promise(requestAnimationFrame);
+  });
+  const card = window.getByRole("combobox", { name: "Card", exact: true });
+  await expect(card).toBeFocused();
+  await expect(card).toHaveValue("Silent");
+  await page.keyboard.type(" Dragon 2");
+  await page.getByRole("option", { name: "Silent Dragon 2", exact: true }).click();
+  await expect(window.getByLabel("Printing")).toBeVisible();
+});

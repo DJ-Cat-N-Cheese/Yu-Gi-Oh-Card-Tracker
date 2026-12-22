@@ -27,3 +27,19 @@ export function useKeepFocus(popup: RefObject<HTMLElement | null>): void {
     return () => document.removeEventListener("focusin", onFocus, true);
   }, [popup]);
 }
+
+/**
+ * The window never takes the focus from something inside it. When the field with the focus goes, e.g. with the item it
+ * belongs to, the library gives the focus to the window, and once more with the next frame. Whoever was typing in
+ * another field by then lost the text.
+ *
+ * Works around @base-ui/react 1.9.0: `restoreFocusFrame` in `FloatingFocusManager`, with `restoreFocus: "popup"`.
+ * Remove it once the library looks where the focus is first; "what is typed right after Add another item stays" in
+ * e2e/money/money.spec.ts then passes without it.
+ */
+export function yieldFocus(popup: HTMLElement): void {
+  popup.focus = (options) => {
+    const now = document.activeElement;
+    if (now === popup || !popup.contains(now)) HTMLElement.prototype.focus.call(popup, options);
+  };
+}
