@@ -30,6 +30,7 @@ from src.services.auth_middleware import AuthenticationMiddleware
 from src.services.scan_timestamp_migration import migrate_all
 from src.services.ygo_api import ygo_service
 from src.web import media, pages
+from src.web.idempotency import IdempotencyMiddleware
 from src.web.security import SecurityHeadersMiddleware
 from src.web.shutdown import RunningRequestsMiddleware
 
@@ -92,6 +93,7 @@ def create_app() -> FastAPI:
         app.include_router(media.debug_router)
     app.include_router(pages.router)  # last: it answers every other address
     install_error_handlers(app)
+    app.add_middleware(IdempotencyMiddleware)
     app.add_middleware(AuthenticationMiddleware)
     app.add_middleware(GZipMiddleware, minimum_size=1000, compresslevel=5)  # leaves pictures and zip files alone
     app.add_middleware(UnexpectedErrorMiddleware)

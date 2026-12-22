@@ -12,7 +12,7 @@ from src.core.config import ConfigManager
 from src.services import auth_middleware
 from src.services.api_key_service import ApiKeyService, FailedAttemptLimiter
 from src.services.auth_service import auth_service
-from src.web import sessions
+from src.web import idempotency, sessions
 from src.web.app import create_app
 from src.web.sessions import SessionStore
 
@@ -34,6 +34,7 @@ def server(tmp_path, monkeypatch):
     keys = ApiKeyService(tmp_path / "api_keys.json")
     monkeypatch.setattr(auth_middleware, "api_key_service", keys)
     monkeypatch.setattr(auth_routes, "api_key_service", keys)
+    monkeypatch.setattr(idempotency, "idempotency_store", idempotency.IdempotencyStore(tmp_path / "idempotency"))
     app = create_app()
 
     def browser(signed_in: bool = True, **options) -> TestClient:
