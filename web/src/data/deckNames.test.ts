@@ -28,3 +28,13 @@ test("its address leads to its page, whatever is in the name", () => {
   expect(deckAddress(deckPlace("Old/2020/100% #1.ydk"))).toBe("/decks/Old/2020/100%25%20%231");
   expect(deckAddress(deckPlace("Azure Tide.ydk"))).toBe("/decks/Azure%20Tide");
 });
+
+test("names in other scripts are found, and are not all the same", () => {
+  const decks = ["青眼.ydk", "ガイア 2.ydk", "Дракон.ydk"].map(deck);
+  const names = (text: string) => findDecks(decks, text).map(({ name }) => name);
+  expect(names("青")).toEqual(["青眼"]);
+  expect(names("ガイア")).toEqual(["ガイア 2"]);
+  expect(names("дракон")).toEqual(["Дракон"]);
+  expect(names("黒")).toEqual([]);
+  expect(isNamed(decks[0]!, "黒")).toBe(false);
+});
