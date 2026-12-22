@@ -1,3 +1,5 @@
+import contextlib
+import functools
 import hashlib
 import json
 import yaml
@@ -40,6 +42,26 @@ def _validate_no_traversal(raw_value: str, *, allow_slash: bool, label: str) -> 
             raise ValueError(f'{label} cannot contain drive or colon characters')
         if any(token in candidate for token in forbidden):
             raise ValueError(f"{label} cannot include path separators or '..'")
+
+
+def _deck_names_locked(method: Callable[..., Any]) -> Callable[..., Any]:
+    """Hold the lock of the decks folder for a whole change, so that a name that was free when it
+    was looked up is still free when it is used. Taken before the locks of single files."""
+    @functools.wraps(method)
+    def locked(self, *args, **kwargs):
+        with lock_for(self.decks_dir):
+            return method(self, *args, **kwargs)
+    return locked
+
+
+def _deck_names_locked_if_new(method: Callable[..., Any]) -> Callable[..., Any]:
+    """The same for a save: only a deck that is not there yet takes a name."""
+    @functools.wraps(method)
+    def locked(self, content, filename, group='main', **options):
+        known = self._deck_in(self.normalize_deck_group(group), str(filename or ''))
+        with contextlib.nullcontext() if known and not options.get("create") else lock_for(self.decks_dir):
+            return method(self, content, filename, group, **options)
+    return locked
 
 
 def _same_name(name: str) -> str:
@@ -666,6 +688,7 @@ class PersistenceManager:
             os.makedirs(group_dir, exist_ok=True)
         return group_dir
 
+    @_deck_names_locked
     def create_deck_group(self, group: str) -> str:
         """Creates a deck group folder (including nested paths) and returns the normalized group path."""
         clean_group = self.normalize_deck_group(group)
@@ -676,6 +699,7 @@ class PersistenceManager:
                          after={"folder": clean_group}, summary=f"Created deck folder {clean_group}")
         return clean_group
 
+    @_deck_names_locked
     def rename_deck_group(self, old_group: str, new_group: str) -> str:
         """Atomically rename or relocate a deck group folder."""
         clean_old = self.normalize_deck_group(old_group)
@@ -745,6 +769,7 @@ class PersistenceManager:
         else:
             os.rename(old_dir, new_dir)
 
+    @_deck_names_locked
     def delete_deck_group(self, group: str, mode: str = "move_to_main") -> List[Tuple[str, str, str]]:
         """Delete a deck group folder.
 
@@ -918,15 +943,25 @@ class PersistenceManager:
             logger.error(f"Error loading deck {filename}: {e}")
             raise
 
-    def save_deck(self, deck: Deck, filename: str, group: str = 'main', *, force: bool = False) -> Deck:
+    @staticmethod
+    def _check_name_is_free(group: str, filename: str, filepath: str) -> None:
+        if _names_like(os.path.dirname(filepath), filename):
+            raise FileExistsError(f"A deck with the name '{filename[:-4]}' already exists in the folder '{group}'")
+
+    @_deck_names_locked_if_new
+    def save_deck(self, deck: Deck, filename: str, group: str = 'main', *, force: bool = False,
+                  create: bool = False) -> Deck:
         """Atomically saves a deck to a .ydk file in a specific group.
 
         If the file changed since ``deck`` was loaded (or last saved), the other
         side's additions and removals are merged into ``deck`` (in place) before
         writing, so they are not lost (#585). ``force=True`` overwrites.
+        ``create=True`` is for a new deck: ``FileExistsError`` if one of that name is there.
         Returns ``deck``.
         """
         clean_group, filename, filepath = self._resolve_safe_deck_file(group, filename, create_dir=True)
+        if create:
+            self._check_name_is_free(clean_group, filename, filepath)
         logger.info(f"Saving deck: {filename} to group {clean_group}")
 
         def _write(f):
@@ -965,9 +1000,15 @@ class PersistenceManager:
             )
         return deck
 
-    def save_deck_content(self, content: str, filename: str, group: str = 'main'):
-        """Atomically saves raw .ydk content to a deck file in a specific group."""
+    @_deck_names_locked_if_new
+    def save_deck_content(self, content: str, filename: str, group: str = 'main', *, create: bool = False):
+        """Atomically saves raw .ydk content to a deck file in a specific group.
+
+        ``create=True`` is for a new deck: ``FileExistsError`` if one of that name is there.
+        """
         clean_group, filename, filepath = self._resolve_safe_deck_file(group, filename, create_dir=True)
+        if create:
+            self._check_name_is_free(clean_group, filename, filepath)
         logger.info(f"Saving imported deck content: {filename} to group {clean_group}")
 
         with lock_for(filepath):
@@ -982,6 +1023,7 @@ class PersistenceManager:
                 audit_snapshots.deck_entity_id(clean_group, filename), before, after, action="import"
             )
 
+    @_deck_names_locked
     def delete_deck(self, filename: str, group: str = 'main'):
         """Deletes a deck file in a specific group."""
         clean_group, filename, filepath = self._resolve_safe_deck_file(group, filename, create_dir=False)
@@ -1000,6 +1042,7 @@ class PersistenceManager:
         else:
             logger.warning(f"Deck file {filename} not found for deletion.")
 
+    @_deck_names_locked
     def rename_deck(self, old_filename: str, new_filename: str, group: str = 'main') -> str:
         """Atomically rename a deck inside a group with case-insensitive collision checks."""
         clean_group, clean_old, old_path = self._resolve_safe_deck_file(group, old_filename, create_dir=False)
@@ -1039,6 +1082,7 @@ class PersistenceManager:
                      summary=f"Renamed deck {clean_old} to {clean_new} in {clean_group}")
         return clean_new
 
+    @_deck_names_locked
     def duplicate_deck(
         self,
         filename: str,
@@ -1085,6 +1129,7 @@ class PersistenceManager:
         audit.record("deck", dest_id, "create", before=None, after=audit_snapshots.read_ydk_sections(dest_path),
                      summary=f"Duplicated deck {source_id} as {dest_id}", metadata={"duplicated_from": source_id})
 
+    @_deck_names_locked
     def move_deck(self, filename: str, source_group: str, destination_group: str):
         """Atomically move a deck between groups (including nested folders) without overwriting another deck."""
         clean_source, filename, source_path = self._resolve_safe_deck_file(

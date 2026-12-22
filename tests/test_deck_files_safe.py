@@ -1,6 +1,8 @@
 """Ways to lose a deck, its notes or other files, and what keeps them."""
 
+import threading
 import unicodedata
+from concurrent.futures import ThreadPoolExecutor
 
 import pytest
 
@@ -119,3 +121,33 @@ def test_accents_stored_either_way_are_the_same_name(client, env):  # noqa: F811
     moved = client.request("DELETE", f"{API}/deck-folders", params={"path": "Old"}).json()["moved"]
     assert moved[0]["to"] == f"main/{composed} (2).ydk"
     assert client.get(f"{API}/decks/{composed}").json()["main"] == [1, 1]
+
+
+# --------------------------------------------------------------------------- a new deck never replaces one
+
+
+@pytest.mark.parametrize("path, body", [
+    ("/decks", lambda name, card: {"name": name, "main": [card]}),
+    ("/decks/import", lambda name, card: {"name": name, "ydk": f"#main\n{card}\n"}),
+])
+@pytest.mark.parametrize("second", ["Same", "same"])
+def test_two_devices_cannot_create_the_same_deck(client, env, path, body, second):  # noqa: F811
+    for number in range(10):
+        together = threading.Barrier(2)
+
+        def create(name, card):
+            together.wait()
+            return client.post(API + path, json=body(name, card)).status_code
+
+        with ThreadPoolExecutor(2) as pool:
+            answers = sorted(pool.map(create, (f"Same {number}", f"{second} {number}"), (1, 2)))
+        assert answers == [201, 409]
+
+
+def test_import_replaces_only_when_asked(client, env):  # noqa: F811
+    make(client, "D")
+    body = {"name": "d", "ydk": "#main\n2\n"}
+    assert client.post(f"{API}/decks/import", json=body).status_code == 409
+    assert client.post(f"{API}/decks/import", json={**body, "overwrite": True}).status_code == 201
+    assert client.get(f"{API}/decks/D").json()["main"] == [2]
+    assert decks_on_disk(env) == ["D.ydk"]
