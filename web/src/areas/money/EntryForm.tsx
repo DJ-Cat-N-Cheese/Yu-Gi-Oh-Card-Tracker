@@ -11,14 +11,13 @@ import { Dialog } from "../../ui/Dialog";
 import { AmountField, CheckBox, DateField, Select, TextArea, TextField } from "../../ui/Field";
 import { Fold } from "../../ui/Fold";
 import { Link } from "../../ui/Link";
-import { Note } from "../../ui/Note";
 import { List, Row, Thumb } from "../../ui/Row";
 import { Segmented } from "../../ui/Segmented";
 import { useRate } from "../../ui/useRate";
 import { fieldsReady, useField } from "../../ui/useField";
 import { useAmount, useDay } from "../../ui/useReadField";
-import { useInSight } from "../../ui/useInSight";
 import { type EntryDetail, type EntryInput, useCorrect, useRecord } from "./data";
+import { Decision } from "./Decision";
 import { type EntryType, differences, type FormLine, inputOf, linesOf, newLine, totalOf } from "./formLines";
 import { type EditorHandle, LineEditor } from "./LineEditor";
 import { MoneyNotSaved } from "./MoneyNotSaved";
@@ -192,7 +191,7 @@ function Fields({ id, type, now, platforms, onBusy, onClose, onAgain }: { id: st
       <div className="money-items">
         {shown.map((line) => (line.key === editing ? (
           <div key={line.key} className="money-editing">
-            <LineEditor ref={editor} line={line} type={type} library={library} about={about} collection={entry ? null : from} onCents={setTyping} />
+            <LineEditor ref={editor} line={line} type={type} library={library} about={about} collection={entry ? null : from} isSaving={busy} onCents={setTyping} />
             {(lines.length > 1 || hadNone) && (
               <div className="money-buttons">
                 <Button look="danger" small onClick={() => { setLines(lines.filter((one) => one !== line)); setEditing(null); }}>Remove</Button>
@@ -254,13 +253,6 @@ function Fields({ id, type, now, platforms, onBusy, onClose, onAgain }: { id: st
       ) : <MoneyNotSaved change={change} onClose={onClose} />}
     </form>
   );
-}
-
-/** Two ways to go on, and Save alone is refused again. So it is brought into sight each time. */
-function Decision({ reason, action, children }: { reason: unknown; action: ReactNode; children: ReactNode }) {
-  const note = useRef<HTMLDivElement>(null);
-  useInSight(note, reason, { focus: true });
-  return <div role="alert" ref={note} tabIndex={-1}><Note kind="warn" action={action}>{children}</Note></div>;
 }
 
 /** Another device was faster. Nothing is written over before somebody has seen both. */
