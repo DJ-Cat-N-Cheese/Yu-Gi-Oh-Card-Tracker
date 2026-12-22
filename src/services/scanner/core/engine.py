@@ -183,8 +183,8 @@ class ScanEngine:
     are not lost: their cards stay open, and the next picture finds the same helper further on.
     """
     GETTING_READY = "Getting text recognition ready. This can take a few minutes the first time."
-    SIMPLER = ("Text recognition of this Mac does not answer at the moment. A simpler one helps out, so cards need your "
-               "confirmation. It changes back by itself.")
+    SIMPLER = ("Text recognition of this Mac does not answer at the moment. A simpler one helps out, so more cards need "
+               "your confirmation. It changes back by itself.")
     FAILURES, PAUSE = 3, 60.            # after so many unread pictures in a row, one try in so many seconds
     PREPARE_AGAIN = 5.
     TAP = 1.                            # seconds a tap waits before it is only accepted

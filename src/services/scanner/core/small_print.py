@@ -493,12 +493,13 @@ class PrintEvidence:
         return bool(self._views and clear and ranking[0][0] == code and self._best_fit > self.CODE_FIT)
 
     def may_propose(self, code: str) -> bool:
-        """Whether one tap may confirm it: read, never contradicted, and no neighbour fits the picture better."""
+        """Whether one tap may confirm it: never contradicted, and either read, unless the network clearly sees a
+        neighbour, or not read, but the network clearly prefers it to every neighbour."""
         if not self.speaks_for(code) or any(fold(read) != fold(code) for read in (*self.free, *self.reads)):
             return False
         if not self._views or self._net is None:
             return True
-        return self._lead(code) >= 0. if self.reads[code] or self.hints[code] else self._lead(code) > self.NEIGHBOUR_LEAD
+        return self._lead(code) > self.NEIGHBOUR_LEAD * (-1 if self.reads[code] or self.hints[code] else 1)
 
     def readable(self) -> bool:
         """Whether anything of the code was read, so that the first suggestion is more than the first of a list."""
