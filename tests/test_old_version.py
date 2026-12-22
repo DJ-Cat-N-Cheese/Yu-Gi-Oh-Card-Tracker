@@ -71,6 +71,13 @@ seen = {"collections": {name: len(persistence.load_collection(name).cards) for n
         "notes": next(deck.notes for deck in deck_library_service.list_deck_entries() if deck.filename == "Way back.ydk")}
 UndoService.undo_last(persistence, changelog_manager, "Way back.json")
 seen["after_undo"] = stacks("Way back.json")
+import shutil
+shutil.copytree("data", "../further/data")
+back = os.getcwd()
+os.chdir("../further")
+undone = [UndoService.undo_last(persistence, changelog_manager, "Way back.json") for _ in range(2)]
+seen["further"] = [[bool(one) for one in undone], stacks("Way back.json"), [one.name for one in persistence.load_collection("Way back.json").storage_definitions]]
+os.chdir(back)
 collection = persistence.load_collection("Way back.json")
 collection.cards[0].variants[0].entries[0].quantity = 9
 persistence.save_collection(collection, "Way back.json")
@@ -93,7 +100,8 @@ def _run(code, folder, **places):
     done = subprocess.run([sys.executable, "-c", code], cwd=folder, capture_output=True, text=True, timeout=120,
                           env={**clean, "OPENYUGI_AUTO_UPDATES": "off", **places})
     assert done.returncode == 0, done.stderr[-3000:]
-    return json.loads(done.stdout.splitlines()[-1]) if done.stdout.strip() else None
+    results = [line for line in done.stdout.splitlines() if line.startswith(("{", "["))]  # a slow backup says in words that it is finished
+    return json.loads(results[-1]) if results else None
 
 
 def test_the_version_before_reads_and_changes_the_data(tmp_path):
@@ -110,7 +118,9 @@ def test_the_version_before_reads_and_changes_the_data(tmp_path):
     seen = _run(CHANGE_WITH_THE_OLD_VERSION, home, OLD=str(old))
     assert seen["collections"]["Way back.json"] == 1 and len(seen["collections"]) > 1
     assert seen["stacks"] == [[1, "Box", "EN"], [2, None, "EN"]]
-    assert seen["changes"] == 2  # what was taken back does not count
+    assert seen["changes"] == 3  # the storage, the copies and the move; what was taken back does not count
     assert (seen["deck"], seen["notes"]) == ([1024, 1024], "From the new version")
     assert seen["after_undo"] == [[3, None, "EN"]]  # the move, which the new version had made
+    # The old version cannot take back a new storage. It must not fail or lose anything over it.
+    assert seen["further"] == [[True, True], [], ["Box"]]
     assert _run(READ_WITH_THE_NEW_VERSION, home, REPO=str(REPO)) == [9]

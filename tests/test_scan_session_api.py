@@ -284,10 +284,12 @@ def test_a_full_disk_says_so(app, monkeypatch):
 
 ROUTES = [("PATCH", "/scan/session"), ("DELETE", "/scan/session"), ("POST", "/scan/session/camera"), ("DELETE", "/scan/session/camera?device_id=x"),
           ("POST", "/scan/session/older"), ("POST", "/scan/session/commit"), ("POST", "/scan/session/undo"), ("POST", "/scan/captures"), ("POST", "/scan/captures/x"),
-          ("PATCH", "/scan/items/a"), ("POST", "/scan/items/batch"), ("POST", "/scan/items/a/copy"), ("POST", "/review/items/a/resolve"),
+          ("PATCH", "/scan/items/a"), ("POST", "/scan/items/batch"), ("POST", "/scan/items/a/copy"),
+          ("POST", "/scan/items/product"), ("POST", "/scan/items/a/take-out"), ("POST", "/review/items/a/resolve"),
           ("POST", "/review/items/a/skip"), ("POST", "/review/items/a/discard"), ("POST", "/review/items/a/reopen"), ("POST", "/review/batch"),
           ("DELETE", "/review/frames?completed=true"), ("POST", "/review/undo")]
-READS = ["/scan/session", "/scan/session/export", "/scan/items", "/scan/printings?card_id=1", "/scan/items/a/frame", "/scan/captures/x",
+READS = ["/scan/session", "/scan/session/export", "/scan/items", "/scan/printings?card_id=1", "/scan/items/a/frame", "/scan/items/a/products",
+         "/scan/captures/x",
          "/scan/captures/x/picture", "/review/items", "/review/groups", "/review/items/a", "/review/items/a/frame"]
 # For the check that no route is without such a test (tests/test_api_storage_settings_coverage.py).
 SCOPE_TABLE = {(method, API + path.partition("?")[0].replace("/items/a", "/items/{item_id}").replace("/captures/x", "/captures/{capture_id}"))

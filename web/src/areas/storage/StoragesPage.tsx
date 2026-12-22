@@ -8,7 +8,6 @@ import { messageOf } from "../../api/errors";
 import { setPicture, storageAddress, storagePhoto } from "../../data/addresses";
 import { useUndoEntry } from "../../data/lastUndo";
 import type { Library } from "../../data/library";
-import { money } from "../../data/money";
 import { useOpenLibrary } from "../../data/openLibrary";
 import { usePreferences } from "../../data/preferences";
 import { overviewQuery, rowPicture } from "../../data/rowPicture";
@@ -16,7 +15,7 @@ import { type Contents, contentsOf, NO_CONTENTS, type Storage, storagesQuery } f
 import { fold } from "../../data/text";
 import { Button } from "../../ui/Button";
 import { SearchInput } from "../../ui/Field";
-import { counted, Figures, GeneralValue } from "../../ui/Figures";
+import { counted, Figures, TotalMoney, valueNotes } from "../../ui/Figures";
 import { Icon } from "../../ui/Icon";
 import { Link } from "../../ui/Link";
 import { LoadingWall } from "../../ui/Loading";
@@ -144,7 +143,7 @@ function StorageTile({ library, file, place: { name, storage, detail, contents }
         </span>
         <span className="storage-sums">
           <span><Icon name="copies" /><b aria-hidden="true">{copies.toLocaleString("en-US")}</b><span className="sr">{counted(copies, "copy")}</span></span>
-          {showPrices && <small><span className="sr">Value today: </span>{value.uncertain > 0 && <span aria-hidden="true">≈ </span>}{money(value.amount, value.currency)}{value.copiesGeneral > 0 && <GeneralValue value={value} />}</small>}
+          {showPrices && <small><span className="sr">Value today: </span><TotalMoney of={contents} />{value.copiesGeneral > 0 && <span className="sr">, {valueNotes(value).join(", ")}</span>}</small>}
         </span>
       </Link>
     </li>

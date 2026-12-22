@@ -78,6 +78,11 @@ test("the two old ones can be deleted from the message, and come back", async ({
   await expect(toast(page, "Undone")).toBeVisible();
   expect(await files(page)).toEqual(expect.arrayContaining([first, second, `${together}.json`]));
   await page.mouse.move(5, 5);
+  // The choice of the earlier collection takes a while to arrive: an older answer must not take it back.
+  await page.route("**/api/v1/preferences", async (route) => {
+    if (route.request().method() === "PATCH") await new Promise((done) => setTimeout(done, 1000));
+    await route.fallback();
+  });
   // One step further back, the way of every change. The collection that was open before is open again.
   await expect(toast(page, "Undone")).toBeHidden({ timeout: 10_000 });
   await page.keyboard.press("ControlOrMeta+z");
