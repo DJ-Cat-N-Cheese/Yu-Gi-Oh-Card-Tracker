@@ -45,6 +45,16 @@ def prefix_of(ref: str) -> str:
     return (ref or "").split(SEPARATOR, 1)[0].split("-", 1)[0]
 
 
+_KINDS = (("structure_deck", r"structure deck"), ("starter_deck", r"starter deck|starter set"), ("tin", r"\btins?\b"),
+          ("special_edition", r"(special|deluxe|limited) edition"), ("tournament", r"tournament pack|champion pack|turbo pack|astral pack|ots"),
+          ("promotion", r"promo"), ("booster", r"booster|\bpack\b"))
+
+
+def kind_of(name: Optional[str]) -> Optional[str]:
+    """Only what the name says; most main sets do not say anything."""
+    return next((kind for kind, words in _KINDS if re.search(words, name or "", re.I)), None)
+
+
 def _count(entry: Mapping[str, Any]) -> int:
     try:
         return int(entry.get("count") or 0)

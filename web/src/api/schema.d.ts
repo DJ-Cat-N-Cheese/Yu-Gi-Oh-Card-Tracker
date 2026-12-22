@@ -3272,6 +3272,26 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/catalog/products": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Find Products
+         * @description Sealed products that Cardmarket or TCGplayer list, also those nobody here owns. The closest names come first.
+         */
+        get: operations["find_products_api_v1_catalog_products_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/sealed/products/{product_id}": {
         parameters: {
             query?: never;
@@ -12899,6 +12919,45 @@ export interface components {
              */
             sort?: string | null;
         };
+        /** SetListEntry */
+        SetListEntry: {
+            /** Code */
+            code: string;
+            /** Name */
+            name: string;
+            /**
+             * Id
+             * @description Tells sets with the same prefix apart; every route that takes a set code takes it too
+             */
+            id?: string | null;
+            /**
+             * Date
+             * @description Release date, as the source has it
+             */
+            date?: string | null;
+            /**
+             * Count
+             * @description Cards, as the source has it
+             */
+            count?: number | null;
+            /**
+             * Released
+             * @enum {string}
+             */
+            released: "yes" | "announced" | "unknown";
+            /**
+             * Kind
+             * @description Only what its name says
+             */
+            kind: ("booster" | "structure_deck" | "starter_deck" | "tin" | "special_edition" | "tournament" | "promotion") | null;
+            /**
+             * Picture
+             * @description Address on this server; null if no source has one
+             */
+            picture: string | null;
+        } & {
+            [key: string]: unknown;
+        };
         /** SetPreview */
         SetPreview: {
             /** Name */
@@ -12944,6 +13003,67 @@ export interface components {
             amount: string;
             /** Lot Id */
             lot_id: string | null;
+        };
+        /** ShopProductList */
+        ShopProductList: {
+            /**
+             * Ready
+             * @description False: the updates have not stored a product list yet
+             */
+            ready: boolean;
+            /** Total */
+            total: number;
+            /** Items */
+            items: components["schemas"]["ShopProductOut"][];
+        };
+        /**
+         * ShopProductOut
+         * @description A product of the shops' lists. Its fields can be sent on to ``POST /sealed/products``.
+         */
+        ShopProductOut: {
+            /** Id */
+            id: string;
+            /** Name */
+            name: string;
+            /**
+             * Type
+             * @enum {string}
+             */
+            type: "booster_box" | "booster_pack" | "case" | "structure_deck" | "starter_deck" | "tin" | "special_edition" | "bundle" | "other";
+            /**
+             * Foreign
+             * @description A Korean, Japanese or other Asian edition
+             */
+            foreign: boolean;
+            /**
+             * External Ids
+             * @description `cardmarket` and `tcgplayer`: the numbers of the shops
+             */
+            external_ids: {
+                [key: string]: string;
+            };
+            /**
+             * Set Code
+             * @description Only if the name of the set is in the name of the product
+             */
+            set_code: string | null;
+            /** Set Name */
+            set_name: string | null;
+            /**
+             * Packs Per Box
+             * @description Only if the name says it
+             */
+            packs_per_box: number | null;
+            /**
+             * Boxes Per Case
+             * @description Only if the name says it
+             */
+            boxes_per_case: number | null;
+            /**
+             * Known As
+             * @description Id of the own product with the same number of a shop
+             */
+            known_as: string | null;
         };
         /** ShortTerm */
         ShortTerm: {
@@ -17448,7 +17568,12 @@ export interface operations {
     };
     list_sets_api_v1_db_sets_get: {
         parameters: {
-            query?: never;
+            query?: {
+                /** @description Words of the name, or the beginning of the code */
+                q?: string;
+                released?: ("yes" | "announced" | "unknown") | null;
+                kind?: string | null;
+            };
             header?: never;
             path?: never;
             cookie?: never;
@@ -17461,9 +17586,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": {
-                        [key: string]: unknown;
-                    }[];
+                    "application/json": components["schemas"]["SetListEntry"][];
                 };
             };
             /** @description The request was refused */
@@ -23339,6 +23462,54 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["ProductChange"];
+                };
+            };
+            /** @description The request was refused */
+            "4XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description The server failed */
+            "5XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
+    find_products_api_v1_catalog_products_get: {
+        parameters: {
+            query?: {
+                /** @description Words, also only their beginning: name, set or set code */
+                q?: string;
+                /** @description Prefix such as AMDE */
+                set?: string | null;
+                type?: ("booster_box" | "booster_pack" | "case" | "structure_deck" | "starter_deck" | "tin" | "special_edition" | "bundle" | "other") | null;
+                offset?: number;
+                limit?: number;
+                /** @description If the ledger is damaged: answer with what comes before the damaged line. The header X-Ledger-Incomplete then names that line; figures are incomplete. */
+                allow_incomplete?: boolean;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ShopProductList"];
                 };
             };
             /** @description The request was refused */

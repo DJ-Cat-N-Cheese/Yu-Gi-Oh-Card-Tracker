@@ -9,6 +9,12 @@ if __name__ == "__main__" and sys.argv[1:2] == ["--read-pdf"]:
     pdf_child.run(sys.argv[2:])
     sys.exit()
 
+if __name__ == "__main__" and sys.argv[1:2] == ["--read-price-archive"]:
+    from src.services import price_archive_child
+
+    price_archive_child.run()
+    sys.exit()
+
 if __name__ == "__main__" and sys.argv[1:2] == ["--restore-waiting"]:
     # Started by the process below, which has not read any data yet.
     from src.core import waiting_restore

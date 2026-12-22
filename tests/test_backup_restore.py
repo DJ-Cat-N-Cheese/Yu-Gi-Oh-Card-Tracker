@@ -401,6 +401,7 @@ def test_api_backup_routes_need_admin(api):
     api.scope["value"] = "write"
     assert api.get("/api/v1/backup/export").status_code == 403
     assert api.get("/api/v1/backup/check").status_code == 403
+    assert api.get("/api/v1/backup/restored").status_code == 403
     assert api.post("/api/v1/backup/restore", content=b"x").status_code == 403
     assert api.post("/api/v1/history/legacy-import").status_code == 403
 

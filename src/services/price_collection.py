@@ -29,7 +29,7 @@ from src.core.audit import audit
 from src.core.file_locks import lock_for
 from src.services.offload import heavy, io_bound
 from src.services.sources import (BUSY_BACKOFF, MAX_SHRINK, SAME_SIZE, SMALLER_DAYS, Checked, SourceClient, SourceError, iso,
-                                  parse_iso, read_json, write_atomic, write_json)
+                                  parse_iso, read_json, read_original, write_atomic, write_json)
 from src.services.update_scheduler import Job
 
 logger = logging.getLogger(__name__)
@@ -107,6 +107,20 @@ class PriceArchive:
     @property
     def rates_path(self) -> str:
         return os.path.join(self.directory, "rates.json")
+
+    @property
+    def fetched_path(self) -> str:
+        return os.path.join(self.directory, "archive.json")
+
+    def fetched(self) -> Dict[str, Optional[str]]:
+        """TCGplayer days that came from TCGCSV's archive (``price_archive_import``), one per week, with the reason if
+        the file could not be used."""
+        return (read_original(self.fetched_path) or {}).get("days") or {}
+
+    def first_own_day(self, source: str) -> Optional[str]:
+        """The first day this installation collected itself."""
+        older = self.fetched() if source == "tcgplayer" else {}
+        return min((day for day in self.collected(source) if day not in older), default=None)
 
     def days(self, source: str) -> List[str]:
         try:
@@ -193,8 +207,9 @@ class PriceArchive:
     def summary(self, source: str) -> Dict[str, Any]:
         """Collected days, and the days missing between the first and the last or refused since."""
         days, thinned, missing = self.collected(source), self.thinned(source), []
-        if days:
-            have, day, last = set(days), date.fromisoformat(days[0]), date.fromisoformat(days[-1])
+        own = self.first_own_day(source)  # nobody misses the days between two weeks of the archive
+        if own:
+            have, day, last = set(days), date.fromisoformat(own), date.fromisoformat(days[-1])
             while day < last:
                 if day.isoformat() not in have:
                     missing.append(day.isoformat())
@@ -427,21 +442,22 @@ class PriceCollection:
         if not found:
             raise SourceError("ecb", "the rates have another format")
 
-        def store() -> int:
-            path = self.archive.rates_path
-            with lock_for(path):
-                known = self.archive.rates()
-                new = {d: r for d, r in found.items() if d not in known}
-                if new:
-                    write_json(path, {"schema_version": SCHEMA_VERSION, "source": "European Central Bank",
-                                      "usd_per_eur": {**known, **new}})
-                    audit.record("price", "rates", "update" if known else "create", after=new if len(new) < 10 else {"days": len(new)},
-                                 summary=f"Collected {len(new)} exchange rates (source: ECB)")
-            return len(new)
-
-        new = await io_bound(store)
+        new = await io_bound(self.keep_rates, found)
         await self.client.succeeded("ecb")
         return {"new_days": new, "last_day": max(found)}
+
+    def keep_rates(self, found: Dict[str, float]) -> int:
+        """Add the days that are not known yet. Returns how many."""
+        path = self.archive.rates_path
+        with lock_for(path):
+            known = self.archive.rates()
+            new = {d: r for d, r in found.items() if d not in known}
+            if new:
+                write_json(path, {"schema_version": SCHEMA_VERSION, "source": "European Central Bank",
+                                  "usd_per_eur": {**known, **new}})
+                audit.record("price", "rates", "update" if known else "create", after=new if len(new) < 10 else {"days": len(new)},
+                             summary=f"Collected {len(new)} exchange rates (source: ECB)")
+        return len(new)
 
     def jobs(self) -> List[Job]:
         """Most urgent first."""

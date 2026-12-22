@@ -11,6 +11,7 @@ DATA_DIR = "data"
 IMAGES_DIR = os.path.join(DATA_DIR, "images")
 SETS_DIR = os.path.join(DATA_DIR, "sets")
 FLAGS_DIR = os.path.join(DATA_DIR, "flags")
+CARD_BACK = "https://images.ygoprodeck.com/images/cards/back_high.jpg"
 
 class ImageManager:
     def __init__(self, images_dir: str = IMAGES_DIR):
@@ -138,6 +139,29 @@ class ImageManager:
             return
         results = await image_sync.fetch_images(self.images_dir, to_download, high_res, progress_callback)
         self.logger.info(f"Batch download complete. Downloaded {sum(results.values())} of {total} images.")
+
+    @property
+    def card_back_path(self) -> str:
+        return os.path.join(DATA_DIR, "img", "card_back.jpg")
+
+    async def ensure_card_back(self) -> Optional[str]:
+        """The back of a card, fetched once from the site that also has the card pictures. None: it could not be had."""
+        from src.services import image_sync
+        from src.services.remote_picture import fetch_picture
+        from src.services.sources import source_enabled, write_atomic
+
+        path = self.card_back_path
+        if await io_bound(lambda: os.path.isfile(path) and image_sync.file_is_valid(path)):
+            return path
+        try:
+            if not await io_bound(source_enabled, "ygoprodeck"):
+                return None
+            picture = await io_bound(image_sync.to_jpeg, await fetch_picture(CARD_BACK))
+            await io_bound(write_atomic, path, picture)
+        except (ValueError, OSError) as error:
+            self.logger.warning("The card back could not be fetched: %s", error)
+            return None
+        return path
 
     def _write_file(self, path: str, data: bytes):
         with open(path, 'wb') as f:

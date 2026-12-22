@@ -263,6 +263,21 @@ def test_a_missing_picture_is_fetched_by_the_server_from_the_catalog(server, pic
     assert missing.status_code == 404 and missing.headers["cache-control"] == "no-store" and len(asked) == 2
 
 
+def test_the_card_back(server, pictures, monkeypatch):
+    path, asked = pictures / "card_back.jpg", []
+
+    async def ensure():
+        asked.append(1)
+        return str(path) if path.exists() else None
+
+    monkeypatch.setattr(image_manager, "ensure_card_back", ensure)
+    client = server.browser()
+    assert client.get("/media/card-back").status_code == client.get("/media/card-back").status_code == 404 and len(asked) == 1
+    path.write_bytes(JPEG)
+    media.missing_pictures.forget_failures()
+    assert client.get("/media/card-back").content == JPEG
+
+
 @pytest.mark.asyncio
 async def test_a_picture_is_fetched_once_and_failures_are_remembered():
     import asyncio

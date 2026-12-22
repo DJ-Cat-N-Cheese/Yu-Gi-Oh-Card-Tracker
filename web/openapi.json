@@ -5363,17 +5363,74 @@
         ],
         "summary": "List Sets",
         "operationId": "list_sets_api_v1_db_sets_get",
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "q",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "maxLength": 100,
+              "description": "Words of the name, or the beginning of the code",
+              "default": "",
+              "title": "Q"
+            },
+            "description": "Words of the name, or the beginning of the code"
+          },
+          {
+            "name": "released",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "enum": [
+                    "yes",
+                    "announced",
+                    "unknown"
+                  ],
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Released"
+            }
+          },
+          {
+            "name": "kind",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string",
+                  "maxLength": 30
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Kind"
+            }
+          }
+        ],
         "responses": {
           "200": {
             "description": "Successful Response",
             "content": {
               "application/json": {
                 "schema": {
-                  "items": {
-                    "additionalProperties": true,
-                    "type": "object"
-                  },
                   "type": "array",
+                  "items": {
+                    "$ref": "#/components/schemas/SetListEntry"
+                  },
                   "title": "Response List Sets Api V1 Db Sets Get"
                 }
               }
@@ -5399,12 +5456,7 @@
               }
             }
           }
-        },
-        "security": [
-          {
-            "HTTPBearer": []
-          }
-        ]
+        }
       }
     },
     "/api/v1/db/sets/{set_code}": {
@@ -16576,6 +16628,149 @@
               "application/json": {
                 "schema": {
                   "$ref": "#/components/schemas/ProductChange"
+                }
+              }
+            }
+          },
+          "4XX": {
+            "description": "The request was refused",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "5XX": {
+            "description": "The server failed",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/catalog/products": {
+      "get": {
+        "tags": [
+          "sealed"
+        ],
+        "summary": "Find Products",
+        "description": "Sealed products that Cardmarket or TCGplayer list, also those nobody here owns. The closest names come first.",
+        "operationId": "find_products_api_v1_catalog_products_get",
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "q",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "maxLength": 200,
+              "description": "Words, also only their beginning: name, set or set code",
+              "default": "",
+              "title": "Q"
+            },
+            "description": "Words, also only their beginning: name, set or set code"
+          },
+          {
+            "name": "set",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string",
+                  "maxLength": 24
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Prefix such as AMDE",
+              "title": "Set"
+            },
+            "description": "Prefix such as AMDE"
+          },
+          {
+            "name": "type",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "enum": [
+                    "booster_box",
+                    "booster_pack",
+                    "case",
+                    "structure_deck",
+                    "starter_deck",
+                    "tin",
+                    "special_edition",
+                    "bundle",
+                    "other"
+                  ],
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Type"
+            }
+          },
+          {
+            "name": "offset",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "minimum": 0,
+              "default": 0,
+              "title": "Offset"
+            }
+          },
+          {
+            "name": "limit",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "maximum": 200,
+              "minimum": 1,
+              "default": 50,
+              "title": "Limit"
+            }
+          },
+          {
+            "name": "allow_incomplete",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "boolean",
+              "description": "If the ledger is damaged: answer with what comes before the damaged line. The header X-Ledger-Incomplete then names that line; figures are incomplete.",
+              "default": false,
+              "title": "Allow Incomplete"
+            },
+            "description": "If the ledger is damaged: answer with what comes before the damaged line. The header X-Ledger-Incomplete then names that line; figures are incomplete."
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ShopProductList"
                 }
               }
             }
@@ -45049,6 +45244,106 @@
         "type": "object",
         "title": "SetListChoices"
       },
+      "SetListEntry": {
+        "properties": {
+          "code": {
+            "type": "string",
+            "title": "Code"
+          },
+          "name": {
+            "type": "string",
+            "title": "Name"
+          },
+          "id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Id",
+            "description": "Tells sets with the same prefix apart; every route that takes a set code takes it too"
+          },
+          "date": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Date",
+            "description": "Release date, as the source has it"
+          },
+          "count": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Count",
+            "description": "Cards, as the source has it"
+          },
+          "released": {
+            "type": "string",
+            "enum": [
+              "yes",
+              "announced",
+              "unknown"
+            ],
+            "title": "Released"
+          },
+          "kind": {
+            "anyOf": [
+              {
+                "type": "string",
+                "enum": [
+                  "booster",
+                  "structure_deck",
+                  "starter_deck",
+                  "tin",
+                  "special_edition",
+                  "tournament",
+                  "promotion"
+                ]
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Kind",
+            "description": "Only what its name says"
+          },
+          "picture": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Picture",
+            "description": "Address on this server; null if no source has one"
+          }
+        },
+        "additionalProperties": true,
+        "type": "object",
+        "required": [
+          "code",
+          "name",
+          "released",
+          "kind",
+          "picture"
+        ],
+        "title": "SetListEntry"
+      },
       "SetPreview": {
         "properties": {
           "name": {
@@ -45200,6 +45495,147 @@
           "lot_id"
         ],
         "title": "ShareOut"
+      },
+      "ShopProductList": {
+        "properties": {
+          "ready": {
+            "type": "boolean",
+            "title": "Ready",
+            "description": "False: the updates have not stored a product list yet"
+          },
+          "total": {
+            "type": "integer",
+            "title": "Total"
+          },
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/ShopProductOut"
+            },
+            "type": "array",
+            "title": "Items"
+          }
+        },
+        "type": "object",
+        "required": [
+          "ready",
+          "total",
+          "items"
+        ],
+        "title": "ShopProductList"
+      },
+      "ShopProductOut": {
+        "properties": {
+          "id": {
+            "type": "string",
+            "title": "Id"
+          },
+          "name": {
+            "type": "string",
+            "title": "Name"
+          },
+          "type": {
+            "type": "string",
+            "enum": [
+              "booster_box",
+              "booster_pack",
+              "case",
+              "structure_deck",
+              "starter_deck",
+              "tin",
+              "special_edition",
+              "bundle",
+              "other"
+            ],
+            "title": "Type"
+          },
+          "foreign": {
+            "type": "boolean",
+            "title": "Foreign",
+            "description": "A Korean, Japanese or other Asian edition"
+          },
+          "external_ids": {
+            "additionalProperties": {
+              "type": "string"
+            },
+            "type": "object",
+            "title": "External Ids",
+            "description": "`cardmarket` and `tcgplayer`: the numbers of the shops"
+          },
+          "set_code": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Set Code",
+            "description": "Only if the name of the set is in the name of the product"
+          },
+          "set_name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Set Name"
+          },
+          "packs_per_box": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Packs Per Box",
+            "description": "Only if the name says it"
+          },
+          "boxes_per_case": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Boxes Per Case",
+            "description": "Only if the name says it"
+          },
+          "known_as": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Known As",
+            "description": "Id of the own product with the same number of a shop"
+          }
+        },
+        "type": "object",
+        "required": [
+          "id",
+          "name",
+          "type",
+          "foreign",
+          "external_ids",
+          "set_code",
+          "set_name",
+          "packs_per_box",
+          "boxes_per_case",
+          "known_as"
+        ],
+        "title": "ShopProductOut",
+        "description": "A product of the shops' lists. Its fields can be sent on to ``POST /sealed/products``."
       },
       "ShortTerm": {
         "properties": {

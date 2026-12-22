@@ -1,14 +1,18 @@
 """Catalog read routes and Yugipedia imports (``/api/v1/db``)."""
 
-from typing import Any, Dict, List, Optional, Tuple
+from datetime import date
+from typing import Any, Dict, List, Literal, Optional, Tuple
 
-from fastapi import HTTPException, status
+from fastapi import HTTPException, Query, status
+from pydantic import BaseModel, ConfigDict, Field
 
 from src.api.common import ADMIN, make_router, resolve_api_card as _resolve_api_card
 from src.api.models import ImportCardRequest, ImportResponse, ImportUrlRequest, SetDetailResponse
 from src.api.models_catalog import CardPreview, SetPreview
 from src.core.models import ApiCard
 from src.services import updates
+from src.services.async_utils import io_bound
+from src.services.catalog_sets import kind_of
 from src.services.ygo_api import ygo_service
 from src.services.yugipedia_service import yugipedia_service
 
@@ -49,9 +53,41 @@ async def get_database_card(card_id: int) -> ApiCard:
     return await _resolve_api_card(card_id)
 
 
-@router.get("/db/sets", response_model=List[Dict[str, Any]])
-async def list_sets() -> List[Dict[str, Any]]:
-    return await ygo_service.get_all_sets_info()
+class SetListEntry(BaseModel):
+    model_config = ConfigDict(extra="allow")
+
+    code: str
+    name: str
+    id: Optional[str] = Field(None, description="Tells sets with the same prefix apart; every route that takes a set code takes it too")
+    date: Optional[str] = Field(None, description="Release date, as the source has it")
+    count: Optional[int] = Field(None, description="Cards, as the source has it")
+    released: Literal["yes", "announced", "unknown"]
+    kind: Optional[Literal["booster", "structure_deck", "starter_deck", "tin", "special_edition", "tournament", "promotion"]] = Field(
+        description="Only what its name says")
+    picture: Optional[str] = Field(description="Address on this server; null if no source has one")
+
+
+def _set_entry(entry: Dict[str, Any], prefix: str, today: str) -> SetListEntry:
+    day, count = str(entry.get("date") or "") or None, str(entry.get("count") or "")
+    code = str(entry.get("code") or prefix)
+    return SetListEntry(**{**entry, "code": code, "name": str(entry.get("name") or code), "date": day, "count": int(count) if count.isdigit() else None,
+                           "released": "unknown" if not day or day[:4] == "0000" else "yes" if day <= today else "announced",
+                           "kind": kind_of(entry.get("name")), "picture": f"/media/sets/{code}" if entry.get("image") else None})
+
+
+@router.get("/db/sets", response_model=List[SetListEntry])
+async def list_sets(q: str = Query("", max_length=100, description="Words of the name, or the beginning of the code"),
+                    released: Optional[Literal["yes", "announced", "unknown"]] = None,
+                    kind: Optional[str] = Query(None, max_length=30)) -> List[SetListEntry]:
+    entries, today = await ygo_service.get_all_sets_info(), date.today().isoformat()
+
+    def find() -> List[SetListEntry]:
+        words = q.casefold().split()
+        rows = (_set_entry(entry, "", today) for entry in entries)
+        return [row for row in rows if (released is None or row.released == released) and (kind is None or row.kind == kind)
+                and (row.code.casefold().startswith(q.strip().casefold()) or all(word in row.name.casefold() for word in words))]
+
+    return await io_bound(find)
 
 
 @router.get("/db/sets/{set_code}", response_model=SetDetailResponse)

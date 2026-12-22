@@ -3,8 +3,9 @@
 from __future__ import annotations
 
 from datetime import date as date_type
-from typing import List, Optional
+from typing import Dict, List, Optional
 
+from fastapi import Query
 from pydantic import BaseModel, ConfigDict, Field
 
 from src.api import common
@@ -16,9 +17,33 @@ from src.api.routes_undo import guarded
 from src.services.ledger.service import Amount, NotFoundError, Outcome
 from src.services.sealed import old_storages, openings, products
 from src.services.sealed.products import FixedCard, ProductInput
+from src.services.sealed.shop_products import search
 from src.services.sealed.yugioh import CardInput, set_prefix
+from src.services.updates import shop_products
+from src.services.ygo_api import ygo_service
 
 router = ledger_router("sealed")
+
+
+class ShopProductOut(BaseModel):
+    """A product of the shops' lists. Its fields can be sent on to ``POST /sealed/products``."""
+
+    id: str
+    name: str
+    type: products.ProductType
+    foreign: bool = Field(description="A Korean, Japanese or other Asian edition")
+    external_ids: Dict[str, str] = Field(description="`cardmarket` and `tcgplayer`: the numbers of the shops")
+    set_code: Optional[str] = Field(description="Only if the name of the set is in the name of the product")
+    set_name: Optional[str]
+    packs_per_box: Optional[int] = Field(description="Only if the name says it")
+    boxes_per_case: Optional[int] = Field(description="Only if the name says it")
+    known_as: Optional[str] = Field(description="Id of the own product with the same number of a shop")
+
+
+class ShopProductList(BaseModel):
+    ready: bool = Field(description="False: the updates have not stored a product list yet")
+    total: int
+    items: List[ShopProductOut]
 
 
 def _rows(product_id: Optional[str] = None, with_prices: bool = True, *,
@@ -42,6 +67,26 @@ async def _answer(outcome: Outcome, product_id: str) -> ProductOut:
 @router.get("/sealed/products", response_model=ProductList)
 async def list_products(prices: bool = True) -> ProductList:
     return ProductList(products=await call(_rows, None, prices))
+
+
+@router.get("/catalog/products", response_model=ShopProductList)
+async def find_products(q: str = Query("", max_length=200, description="Words, also only their beginning: name, set or set code"),
+                        set_code: Optional[str] = Query(None, alias="set", max_length=24, description="Prefix such as AMDE"),
+                        kind: Optional[products.ProductType] = Query(None, alias="type"),
+                        offset: int = Query(0, ge=0), limit: int = Query(50, ge=1, le=200)) -> ShopProductList:
+    """Sealed products that Cardmarket or TCGplayer list, also those nobody here owns. The closest names come first."""
+    sets = await ygo_service.get_all_sets_info()
+
+    def find() -> ShopProductList:
+        listed = shop_products.all(sets)
+        found = search(listed or [], q, set_code, kind)
+        own = {pair: product.id for product in products.product_service.ledger.records("product", products.SealedProduct).values() for pair in product.external_ids.items()}
+        return ShopProductList(ready=listed is not None, total=len(found), items=[
+            ShopProductOut(**{name: getattr(p, name) for name in ShopProductOut.model_fields if name != "known_as"},
+                           known_as=next((own[pair] for pair in p.external_ids.items() if pair in own), None))
+            for p in found[offset:offset + limit]])
+
+    return await call(find)
 
 
 @router.post("/sealed/products", response_model=ProductChange, status_code=201)

@@ -24,7 +24,6 @@ UNTYPED = {
     "GET /api/v1/purchases", "POST /api/v1/purchases", "GET /api/v1/purchases/summary",
     "GET /api/v1/purchases/{order_id}",
     "PUT /api/v1/purchases/{order_id}", "DELETE /api/v1/purchases/{order_id}",
-    "GET /api/v1/db/sets",
     "GET /api/v1/collections/{filename}/changelog",
     "GET /api/v1/scan/status", "POST /api/v1/scan",
 }
