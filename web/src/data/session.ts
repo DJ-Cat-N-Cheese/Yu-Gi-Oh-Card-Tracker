@@ -20,6 +20,8 @@ function startOver(): void {
   forgetRecent();
   location.reload();
 }
+/** An answer was refused, and the server was not asked since who is signed in. */
+let refused = false;
 const isSomebodyElse = (before: Session | undefined, now: Session): boolean => Boolean(before?.username && before.username !== now.username);
 
 export const sessionQuery = queryOptions({
@@ -27,6 +29,8 @@ export const sessionQuery = queryOptions({
   queryFn: async ({ signal, client }): Promise<Session> => {
     const session = await take(api.GET("/api/v1/session", { signal }));
     const before = client.getQueryData<Session>(KEY);
+    const wasRefused = refused;
+    refused = false;
     if (!session.signed_in) forgetRecent(); // the next one here may be somebody else
     if (!session.signed_in) return before?.signed_in ? { ...before, signed_in: false, expired: true } : (before ?? session);
     // Signed in again in another tab.
@@ -34,7 +38,7 @@ export const sessionQuery = queryOptions({
       startOver();
       return before;
     }
-    if (before?.expired) void refreshAll(client);
+    if (before?.expired || wasRefused) void refreshAll(client); // what was refused is loaded again
     return session;
   },
 });
@@ -50,13 +54,13 @@ let pause = 0;
 let check: ReturnType<typeof setTimeout> | undefined;
 
 /**
- * The server no longer knows this browser. The open page stays as it is, behind the sign-in window. The refusal may
- * be out of date, because another tab has just signed in anew; so the server is asked once more, and then the window
- * goes away again. After every refusal it is asked, but with longer and longer pauses, or two answers that disagree
- * would go round in circles.
+ * An answer was refused. That may be out of date, because another tab has just signed in anew; so the server is asked
+ * first. Only if it no longer knows this browser, the sign-in window comes, and the open page stays as it is behind it.
+ * After every refusal it is asked, but with longer and longer pauses, or two answers that disagree would go round in
+ * circles.
  */
 export function sessionExpired(client: QueryClient): void {
-  client.setQueryData<Session>(KEY, (session) => (session?.signed_in === false ? session : { ...(session ?? NOBODY), signed_in: false, expired: true }));
+  refused = true;
   if (check !== undefined) return;
   const now = performance.now();
   if (now - checkedAt > LONGEST_PAUSE_MS) pause = 0;

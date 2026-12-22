@@ -53,7 +53,7 @@ function AccountForm({ username }: { username: string }) {
   const submit = (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault();
     const values = new FormData(event.currentTarget);
-    const [current, fresh, repeat] = ["current_password", "new_password", "repeat"].map((name) => String(values.get(name)));
+    const [current, fresh, repeat] = ["current_password", "new_password", "repeat"].map((name) => String(values.get(name) ?? "")); // "repeat" is only there with a new password
     const found: typeof wrong = {
       ...(!typed.username.trim() && { username: "Enter a user name." }),
       ...(!current && { current_password: "Enter your current password." }),

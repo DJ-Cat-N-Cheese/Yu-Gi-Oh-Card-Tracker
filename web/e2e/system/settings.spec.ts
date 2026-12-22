@@ -98,6 +98,21 @@ test("the switch for Cardmadillo works at once, without loading the page anew", 
   expect(loads).toBe(0);
 });
 
+test("only the user name is changed: Save sends it, without a new password", async ({ page }) => {
+  await openSignedIn(page, "/settings?tab=account");
+  let sent: unknown;
+  await page.route("**/api/v1/session/account", (route) => { // the other tests sign in with the old name
+    sent = route.request().postDataJSON();
+    return route.fulfill({ json: { signed_in: true, username: "somebody", default_password: false } });
+  });
+  await part(page).getByLabel("User name").fill("somebody");
+  await part(page).getByLabel("Current password", { exact: true }).fill("fictional-password");
+  await part(page).getByRole("button", { name: "Save" }).click();
+  await done(page, /^User name changed/);
+  expect(sent).toEqual({ username: "somebody", current_password: "fictional-password", new_password: null });
+  await expect(part(page).getByLabel("User name")).toHaveValue("somebody");
+});
+
 test("name and password: every mistake stands at its field, and other devices are named", async ({ page, browser }) => {
   const other = await browser.newContext();
   await signIn(await other.newPage());

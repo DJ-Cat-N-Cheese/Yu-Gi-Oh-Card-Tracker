@@ -129,7 +129,7 @@ it for good. A rarity that contradicts the list is never replaced without asking
 
 **One card never stops the others.** Everything is tried before anything is written. A card that cannot be corrected without
 losing or changing something else stays as it is in every file and becomes a question; the rest is corrected. With more than
-50 such cards the correction itself must be wrong, and nothing is written.
+50 such cards, even if only in one language, the correction itself must be wrong, and nothing is written in any.
 
 **Collections.** Owned copies follow a corrected printing. Number, price, date, condition, language, edition, storage and
 position stay. Two stacks in the same place are only joined if nothing but their number differs; else it is a question.

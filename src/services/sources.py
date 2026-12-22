@@ -227,9 +227,10 @@ class Unreadable(OSError):
     """A file that nothing can build again is there but cannot be read. Whoever wanted to change it must not write."""
 
 
-def read_original(path: str, kind: type = dict) -> Optional[Any]:
+def read_original(path: str, kind: type = dict, fits: Callable[[Any], bool] = lambda value: True) -> Optional[Any]:
     """For documents that cannot be built again: None only if there is no file. A damaged file stays where it is and is
-    also copied aside, so that neither a repair by hand nor a later write can lose it."""
+    also copied aside, so that neither a repair by hand nor a later write can lose it. One that does not have the parts
+    the caller needs (``fits``) is damaged too."""
     try:
         with open(path, "rb") as handle:
             body = handle.read()
@@ -239,7 +240,7 @@ def read_original(path: str, kind: type = dict) -> Optional[Any]:
         raise Unreadable(f"{os.path.basename(path)} cannot be read at the moment ({exc.strerror or exc}); nothing was changed") from exc
     try:
         value = json.loads(body)
-        if isinstance(value, kind):
+        if isinstance(value, kind) and fits(value):
             return value
     except ValueError:
         pass

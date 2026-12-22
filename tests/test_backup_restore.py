@@ -581,6 +581,26 @@ def test_a_damaged_total_file_never_replaces_a_good_one(instance, tmp_path, dama
     assert "damaged" in report["unreadable"][0]
 
 
+@pytest.mark.parametrize("mode", ["replace", "merge"])
+@pytest.mark.parametrize("damaged", ["here", "bundle"])
+@pytest.mark.parametrize("name, good, wrong", [
+    ("archive.json", {"days": {"2026-12-13": "2026-12-20T10:00:00Z"}}, {"days": [1]}),
+    ("recorded_links.json", {"schema_version": 1, "links": {"a": {"cardmarket": 1}}}, {"links": {"a": 1}}),
+    ("collection_totals.json", {"schema_version": 2, "collections": {"Main.json": {"2026-12-20": {"value": 1}}}, "closed": []},
+     {"collections": ["Main.json"]})])
+def test_a_joined_file_of_the_wrong_shape_is_treated_like_a_cut_off_one(instance, tmp_path, mode, damaged, name, good, wrong):
+    """V2-04. It ended the restore with a message about Python, after files had been added."""
+    path = instance / "prices" / name
+    _put(path, good if damaged == "here" else wrong)
+    bundle = tmp_path / "b.zip"
+    bs.export_bundle(str(bundle), str(instance))
+    _put(path, wrong if damaged == "here" else good)
+    report = bs.restore_bundle(str(bundle), str(instance), mode=mode)
+    assert name in report["unreadable"][0] and "damaged" in report["unreadable"][0]
+    expected = wrong if (mode, damaged) == ("merge", "here") else good  # nothing is added to it, as to a cut-off one
+    assert json.loads(path.read_text()) == expected
+
+
 def test_bundles_leave_out_what_can_be_built_again(instance, tmp_path):
     """C1-13. The recorded days travel, and months of the series whose daily files are gone."""
     prices = instance / "prices"
