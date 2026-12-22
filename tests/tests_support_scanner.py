@@ -157,3 +157,16 @@ def memory_breaks(cards, images_dir, network_dir):
         raise KeyError("another version")
     session.restore = restore
     return session
+
+
+def limited(cards, images_dir, network_dir):
+    """Answers with the limits it works with."""
+    from src.services.scanner.core.session import ScanSession
+
+    class Limited(CrashingSession):
+        ENOUGH_PICTURES, SLOW, LIMITS = ScanSession.ENOUGH_PICTURES, ScanSession.SLOW, ScanSession.LIMITS
+        check_limits, set_limits = ScanSession.check_limits, ScanSession.set_limits
+
+        def add_frame(self, image, meta):
+            return [Event("frame", meta.capture_id, item_id=f"{self.SLOW} {self.ENOUGH_PICTURES}")]
+    return Limited()

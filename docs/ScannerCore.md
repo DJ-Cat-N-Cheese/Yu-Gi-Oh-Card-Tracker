@@ -111,6 +111,8 @@ The small print network is optional; without it more cards end in review. It is 
 
 **Licence:** docTR's code is Apache-2.0. For these weights and the data they were trained on, the project states no licence. That is why neither the weights nor anything made from them is in this repository or its packages.
 
+`engine.set_limits({"SLOW": 3.})` changes how often a card is looked at, for all scans until the app ends. `ScanSession.LIMITS` names what may be changed, with bounds. The limits for certainty and for "the same card" are not among them.
+
 `engine.details()` gives the status for the page: `reader`, and `network` with `state` (`unknown`, `preparing`, `ready`, `missing`), `source` and `reason` (`not_installed`, `download_failed`, `checksum`, `failed`). After a failure it tries again after six hours or the next start of the app.
 
 ## Old saved scans
