@@ -25054,6 +25054,28 @@
         "title": "EventDeal",
         "description": "The purchase or sale of the event."
       },
+      "EventDeck": {
+        "properties": {
+          "deck": {
+            "type": "string",
+            "title": "Deck"
+          },
+          "pictures": {
+            "items": {
+              "type": "integer"
+            },
+            "type": "array",
+            "title": "Pictures",
+            "description": "The cards that stand for it as it was then, its cover first"
+          }
+        },
+        "type": "object",
+        "required": [
+          "deck",
+          "pictures"
+        ],
+        "title": "EventDeck"
+      },
       "EventOperation": {
         "properties": {
           "id": {
@@ -25858,6 +25880,22 @@
             "type": "array",
             "title": "Decks"
           },
+          "deck_pictures": {
+            "items": {
+              "$ref": "#/components/schemas/EventDeck"
+            },
+            "type": "array",
+            "title": "Deck Pictures",
+            "description": "Of the decks whose cards are known"
+          },
+          "folders": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Folders",
+            "description": "Folders of decks"
+          },
           "product": {
             "type": "string",
             "title": "Product",
@@ -25936,6 +25974,8 @@
           "collections",
           "storages",
           "decks",
+          "deck_pictures",
+          "folders",
           "product",
           "deal",
           "added",
@@ -26026,6 +26066,22 @@
             "type": "array",
             "title": "Decks"
           },
+          "deck_pictures": {
+            "items": {
+              "$ref": "#/components/schemas/EventDeck"
+            },
+            "type": "array",
+            "title": "Deck Pictures",
+            "description": "Of the decks whose cards are known"
+          },
+          "folders": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Folders",
+            "description": "Folders of decks"
+          },
           "product": {
             "type": "string",
             "title": "Product",
@@ -26107,6 +26163,8 @@
           "collections",
           "storages",
           "decks",
+          "deck_pictures",
+          "folders",
           "product",
           "deal",
           "added",

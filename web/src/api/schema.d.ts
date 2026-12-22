@@ -6168,6 +6168,16 @@ export interface components {
             /** Currency */
             currency: string;
         };
+        /** EventDeck */
+        EventDeck: {
+            /** Deck */
+            deck: string;
+            /**
+             * Pictures
+             * @description The cards that stand for it as it was then, its cover first
+             */
+            pictures: number[];
+        };
         /** EventOperation */
         EventOperation: {
             /** Id */
@@ -6508,6 +6518,16 @@ export interface components {
             /** Decks */
             decks: string[];
             /**
+             * Deck Pictures
+             * @description Of the decks whose cards are known
+             */
+            deck_pictures: components["schemas"]["EventDeck"][];
+            /**
+             * Folders
+             * @description Folders of decks
+             */
+            folders: string[];
+            /**
              * Product
              * @description The sealed product that was opened
              */
@@ -6577,6 +6597,16 @@ export interface components {
             storages: string[];
             /** Decks */
             decks: string[];
+            /**
+             * Deck Pictures
+             * @description Of the decks whose cards are known
+             */
+            deck_pictures: components["schemas"]["EventDeck"][];
+            /**
+             * Folders
+             * @description Folders of decks
+             */
+            folders: string[];
             /**
              * Product
              * @description The sealed product that was opened

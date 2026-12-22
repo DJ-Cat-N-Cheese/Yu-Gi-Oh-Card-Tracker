@@ -3,6 +3,7 @@ import { collectionName } from "../../data/openCollection";
 import { money } from "../../data/money";
 import { counted } from "../../ui/Figures";
 import type { IconName } from "../../ui/icons";
+import { deckWords, isFields } from "./changes";
 
 export type HistoryEvent = components["schemas"]["HistoryEvent"];
 export type LogEntry = components["schemas"]["HistoryEntry"];
@@ -11,30 +12,49 @@ export type LogEntry = components["schemas"]["HistoryEntry"];
 export type Entry = readonly [HistoryEvent, ...HistoryEvent[]];
 
 const TOGETHER_MS = 15 * 60_000;
-const FOLDED = new Set<HistoryEvent["kind"]>(["added", "removed", "moved", "edited", "opened", "deck", "settings"]);
 const same = (one: readonly string[], other: readonly string[]) => one.length === other.length && one.every((item, at) => item === other[at]);
 
-/** That a deck was made or deleted stands by itself; only its many small saves are one entry. */
-const isOwnEntry = ({ kind, summary }: HistoryEvent) => kind === "deck" && !/^(Saved|Updated) /.test(summary);
-
-function belongs(newer: HistoryEvent, older: HistoryEvent): boolean {
-  return (
-    !isOwnEntry(newer) && !isOwnEntry(older) &&
-    newer.kind === older.kind && FOLDED.has(newer.kind) && newer.undone === older.undone &&
-    newer.source === older.source && newer.actor === older.actor && newer.product === older.product &&
-    same(newer.collections, older.collections) && same(newer.decks, older.decks) &&
-    Date.parse(newer.at) - Date.parse(older.until) <= TOGETHER_MS && dayOf(newer.at) === dayOf(older.at)
-  );
+interface Join {
+  key: string;
+  /** Small changes to one thing are one entry also if something else happened between them. */
+  across: boolean;
 }
 
-export function folded(events: readonly HistoryEvent[]): Entry[] {
-  const out: [HistoryEvent, ...HistoryEvent[]][] = [];
-  for (const event of events) {
-    const last = out.at(-1);
-    if (last && belongs(last.at(-1)!, event)) last.push(event);
-    else out.push([event]);
+/** Events with the same key are one entry. Undefined: it stands by itself. */
+function joinOf({ kind, undone, source, actor, product, collections, decks, folders, summary }: HistoryEvent): Join | undefined {
+  const join = (across: boolean, ...parts: unknown[]) => ({ key: JSON.stringify([kind, undone, source, actor, ...parts]), across });
+  const verb = summary.split(" ", 1)[0]!;
+  switch (kind) {
+    case "added": case "removed": case "moved": case "edited": case "opened":
+      return join(false, product, collections, decks);
+    case "settings":
+      return join(true);
+    case "storage": case "collection":
+      return ["Created", "Added", "Removed"].includes(verb) ? join(kind === "storage", verb, kind === "storage" && collections) : undefined;
+    case "deck":
+      if (folders.length > 0) return ["Created", "Updated"].includes(verb) && folders.length === 1 ? join(true, "folder", folders) : undefined;
+      if (verb === "Saved" || verb === "Updated") return join(true, "changed", decks);
+      return verb === "Created" || verb === "Imported" ? join(false, verb) : undefined;
+    default:
+      return undefined;
   }
-  return out;
+}
+
+const inTime = (newer: HistoryEvent, older: HistoryEvent) => Date.parse(newer.at) - Date.parse(older.until) <= TOGETHER_MS && dayOf(newer.at) === dayOf(older.at);
+const touchesSame = (one: HistoryEvent, other: HistoryEvent) => [...one.decks, ...one.folders].some((name) => other.decks.includes(name) || other.folders.includes(name));
+
+export function folded(events: readonly HistoryEvent[]): Entry[] {
+  const out: { join: Join | undefined; events: [HistoryEvent, ...HistoryEvent[]] }[] = [];
+  for (const event of events) {
+    const join = joinOf(event);
+    let at = out.length - 1;
+    // What happened to the same deck in between keeps its place: changed, deleted, brought back, changed.
+    if (join?.across) while (at >= 0 && out[at]!.join?.key !== join.key && inTime(out[at]!.events.at(-1)!, event) && !out[at]!.events.some((one) => touchesSame(one, event))) at--;
+    const found = join && out[at];
+    if (found && found.join?.key === join.key && inTime(found.events.at(-1)!, event)) found.events.push(event);
+    else out.push({ join, events: [event] });
+  }
+  return out.map((entry) => entry.events);
 }
 
 const sum = (entry: Entry, figure: "added" | "removed" | "moved") => entry.reduce((total, event) => total + event[figure], 0);
@@ -60,7 +80,7 @@ function what(entry: Entry, copies: number): string {
 }
 
 /** `Blue-Eyes` of `Tournament/Blue-Eyes.ydk` */
-const deckName = (path: string) => path.split("/").at(-1)!.replace(/\.ydk$/i, "");
+export const deckName = (path: string) => path.split("/").at(-1)!.replace(/\.ydk$/i, "");
 
 const VERBS: Partial<Record<string, string>> = { scan: "Scanned", import: "Imported" };
 
@@ -88,18 +108,72 @@ export function titleOf(entry: Entry): string {
       return `Moved ${what(entry, moved)}${entry.every((one) => same(one.storages, storages)) && storages.length === 1 ? ` to ${storages[0]}` : ""}`;
     case "edited":
       return `Changed ${cardsOf(entry).length === 1 ? cardsOf(entry)[0]!.name : counted(entry.reduce((total, one) => total + one.card_count, 0), "card")}`;
-    case "deck": {
-      const verb = entry.length > 1 ? "Changed" : summary.startsWith("Brought back") ? "Brought back" : (summary.split(" ")[0]!.replace(/^(Saved|Updated)$/, "Changed") || "Changed");
-      const decks = event.decks;
-      return decks.length === 0 ? summary : decks.length === 1 ? `${verb} the deck ${deckName(decks[0]!)}` : `${verb} ${decks.length} decks`;
+    case "deck":
+      return deckTitle(entry);
+    case "storage": case "collection": {
+      const verb = summary.split(" ", 1)[0]!;
+      const things = kind === "storage" ? "storages" : "collections";
+      const where = kind === "storage" && event.collections.length === 1 ? ` in ${collectionName(event.collections[0]!)}` : "";
+      return entry.length > 1 ? `${verb} ${entry.length} ${things}${where}` : summary;
     }
     case "update":
       return event.operation ?? summary;
     case "settings":
-      return /^(Create|Update) settings/.test(summary) ? "Changed the settings" : summary;
+      return /^(Create|Update) settings/.test(summary) ? `Changed the settings${times(entry.length)}` : summary;
     default:
       return summary || event.operation || "A change";
   }
+}
+
+const times = (number: number) => (number === 1 ? "" : ` ${number} times`);
+
+function deckTitle(entry: Entry): string {
+  const [{ summary, decks, folders }] = entry;
+  const [folder] = folders;
+  if (folder !== undefined) {
+    if (entry.some((event) => event.summary.startsWith("Created "))) return `Created the folder ${folder}`;
+    if (summary.startsWith("Updated ")) return `Changed the folder ${folder}${times(entry.length)}`;
+    return plain(summary.split("; Updated ")[0]!).replace("deck folder", "the folder");
+  }
+  const verb = summary.startsWith("Brought back") ? "Brought back" : (summary.split(" ")[0]!.replace(/^(Saved|Updated)$/, "Changed") || "Changed");
+  if (verb === "Created" || verb === "Imported" || decks.length > 1) {
+    const number = new Set(entry.flatMap((event) => event.decks)).size;
+    if (number > 1) return `${verb} ${number} decks`;
+  }
+  if (decks.length === 0) return plain(summary);
+  const renamed = /^Renamed deck (.+)\.ydk to .+\.ydk in /.exec(summary);
+  if (renamed) return `Renamed the deck ${renamed[1]} to ${deckName(decks[0]!)}`;
+  const copied = /^Duplicated deck (.+)\.ydk as /.exec(summary);
+  if (copied) return `Copied the deck ${deckName(copied[1]!)} as ${deckName(decks[0]!)}`;
+  if (verb === "Moved") {
+    const to = decks[0]!.split("/").slice(0, -1).join("/");
+    return `Moved the deck ${deckName(decks[0]!)} to ${to === "main" || to === "" ? "the main folder" : to}`;
+  }
+  return `${verb} the deck ${deckName(decks[0]!)}${times(entry.length)}`;
+}
+
+/** The pictures of an entry: its cards, or what stands for its decks. Several decks show one card each. */
+export function picturesOf(entry: Entry): { key: string; picture: number; name: string }[] {
+  const cards = cardsOf(entry);
+  if (cards.length > 0) return cards.map(({ card_id, image_id, name }) => ({ key: `${card_id} ${image_id}`, picture: image_id ?? card_id, name }));
+  const decks = new Map<string, number[]>();
+  for (const { deck, pictures } of entry.flatMap((event) => event.deck_pictures)) if (!decks.has(deck)) decks.set(deck, pictures);
+  if (decks.size === 1) return [...decks].flatMap(([deck, pictures]) => pictures.map((picture) => ({ key: `${picture}`, picture, name: deckName(deck) })));
+  return [...decks].map(([deck, [picture]]) => ({ key: deck, picture: picture!, name: deckName(deck) }));
+}
+
+/** Older entries of the log have words of the program in them. */
+export function plain(summary: string): string {
+  const ofDecks = /\bdeck\b/i.test(summary);
+  return (ofDecks ? summary.replaceAll(/\bmain\/(?=.)/g, "").replaceAll(/\b(from|to|in) main(?= |$)/g, "$1 the main folder") : summary)
+    .replace(" (move_to_main)", ", its decks moved to the main folder")
+    .replace(" (delete_contents)", " with its decks")
+    .replace(/^(?:Create|Update) settings \w+: /, "Changed settings: ")
+    .replace(/^Updated folder style of /, "Changed the folder ")
+    .replace(/^Updated deck details of /, "Changed notes, tags or cover of ")
+    .replaceAll(/\b(main|extra|side) \+(\d+)\/-(\d+)/g, (_, section: string, more: string, less: string) =>
+      [`${section[0]!.toUpperCase()}${section.slice(1)} Deck`, more !== "0" && `+${more}`, less !== "0" && `−${less}`].filter(Boolean).join(" "))
+    .replaceAll(/\.ydk\b/gi, "");
 }
 
 const list = (names: readonly string[]) => (names.length < 2 ? (names[0] ?? "") : `${names.slice(0, -1).join(", ")} and ${names.at(-1)}`);
@@ -121,7 +195,6 @@ export function detailOf(entry: Entry, open?: string | null): string {
     storages.length > 0 && event.kind !== "undo" && !title.endsWith(` to ${storages[0]}`) && `into ${list(storages)}`,
     elsewhere.length > 0 && !["collection", "storage"].includes(event.kind) && `in ${list(elsewhere)}`,
     event.by_key && `by ${event.actor}`,
-    event.kind === "deck" && entry.length > 1 && `${entry.length} times`,
     event.kind === "update" && event.summary !== title && event.summary,
   ].filter(Boolean).join(", ");
 }
@@ -174,26 +247,32 @@ export const sourceWord = (source: string | null | undefined): string => SOURCES
 export const whoOf = ({ actor }: LogEntry): string => (actor?.kind === "api_key" ? `key: ${actor.name}` : (actor?.name ?? ""));
 
 const THINGS: Partial<Record<string, string>> = {
-  catalog: "Card catalog", catalog_overlay: "Card catalog", catalog_set: "Set", catalog_sets: "Set list", price: "Prices", banlist: "Ban list",
-  api_key: "API key", settings: "Settings", backup: "Backup", ledger: "Purchases", purchase: "Purchase", card: "Card", deck: "Deck", deck_folder: "Deck folder",
+  catalog: "Card catalog", catalog_overlay: "Own changes to cards", catalog_set: "Set", catalog_sets: "Set list", price: "Prices", banlist: "Ban list",
+  collection: "Collection", storage: "Storage", storage_image: "Picture of a storage", images: "Card pictures", opening: "Opened product",
+  sealed_product: "Sealed product", import_draft: "Import", api_key: "API key", settings: "Settings", backup: "Backup", ledger: "Money", purchase: "Purchase", card: "Card", deck: "Deck", deck_folder: "Deck folder",
 };
+export const THING_NAMES: Readonly<Record<string, string>> = THINGS as Record<string, string>;
+export const thingWord = (type: string): string => THINGS[type] ?? type.replaceAll("_", " ");
+export const ACTIONS: Readonly<Record<string, string>> = {
+  create: "Created", update: "Changed", delete: "Deleted", rename: "Renamed", move: "Moved", import: "Imported", undo: "Undone", bulk_update: "Changed together", export: "Exported",
+};
+export const actionWord = (action: string | null | undefined): string => ACTIONS[action ?? ""] ?? (action ?? "").replaceAll("_", " ");
+
 export function whereOf({ entity_type: type, entity_id: id }: LogEntry): string {
   const name = id ?? "";
   if (type === "collection") return collectionName(name);
   if (type === "storage" || type === "storage_image") return name.replace(/\.json\//, ", ");
-  if (type === "deck") return `Deck ${deckName(name)}`;
-  return [THINGS[type ?? ""] ?? type, ["card", "deck_folder", "catalog_set", "purchase", "banlist"].includes(type ?? "") && name].filter(Boolean).join(" ");
+  if (type === "deck") return `Deck ${deckWords(name)}`;
+  return [thingWord(type ?? ""), ["card", "deck_folder", "catalog_set", "purchase", "banlist"].includes(type ?? "") && name].filter(Boolean).join(" ");
 }
 
 /** What was done, without what stands under "Where" already. */
 export function entryWords({ summary, action, entity_type: type, entity_id: id }: LogEntry): string {
   if (!summary) return [action, id].filter(Boolean).join(" ");
   const start = `${collectionName(id ?? "")}: `;
-  return type === "collection" && summary.startsWith(start) ? summary.slice(start.length) : summary;
+  return type === "collection" && summary.startsWith(start) ? summary.slice(start.length) : plain(summary);
 }
 
-type Fields = Record<string, unknown>;
-const isFields = (value: unknown): value is Fields => typeof value === "object" && value !== null && !Array.isArray(value);
 const isShort = (value: unknown) => value === null || (typeof value !== "object" && String(value).length <= 24);
 const word = (value: unknown) => (value === null || value === undefined ? "nothing" : value === true ? "yes" : value === false ? "no" : String(value));
 

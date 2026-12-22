@@ -16,7 +16,7 @@ import { Note } from "../../ui/Note";
 import { Empty, Page } from "../../ui/Page";
 import { type EventFilter, eventsQuery, FILTERS, LOG_FILTERS, weeksQuery } from "./data";
 import { EventWindow } from "./EventWindow";
-import { byDay, cardsOf, dayWords, detailOf, type Entry, figuresOf, folded, iconOf, titleOf } from "./words";
+import { byDay, cardsOf, dayWords, detailOf, type Entry, figuresOf, folded, iconOf, picturesOf, titleOf } from "./words";
 
 const NAMES: Record<EventFilter, string> = {
   added: "Added", removed: "Removed", moved: "Moved", bought: "Bought", sold: "Sold", opened: "Opened", decks: "Decks", updates: "Updates",
@@ -83,6 +83,7 @@ function Weeks({ file }: { file: string | null | undefined }) {
   if (!data) return <Bone className="history-weeks-bone" />;
   const added = data.reduce((sum, week) => sum + week.added, 0);
   const removed = data.reduce((sum, week) => sum + week.removed, 0);
+  if (added + removed === 0) return null; // an empty chart says nothing
   const most = Math.max(1, ...data.map((week) => Math.max(week.added, week.removed)));
   return (
     <section className="history-weeks" aria-labelledby="history-weeks">
@@ -95,9 +96,9 @@ function Weeks({ file }: { file: string | null | undefined }) {
           <li key={week.start} className={at === data.length - 1 ? "history-now" : undefined}>
             <span className="sr">{at === data.length - 1 ? "This week" : `Week from ${dayName.format(new Date(week.start))}`}: {week.added} added, {week.removed} removed</span>
             <span aria-hidden="true">
-              <em>+{short.format(week.added)}</em>
+              <em>{week.added > 0 && `+${short.format(week.added)}`}</em>
               <i style={{ height: `${(week.added / most) * 100}px` }} />
-              <u style={{ height: `${(week.removed / most) * 30}px` }} />
+              <u style={{ height: `${(week.removed / most) * 30}px` }}>{week.removed > 0 && <em>−{short.format(week.removed)}</em>}</u>
               <small>{at === data.length - 1 ? "This week" : at % 4 === 0 && dayName.format(new Date(week.start))}</small>
             </span>
           </li>
@@ -109,17 +110,17 @@ function Weeks({ file }: { file: string | null | undefined }) {
 
 function EntryRow({ entry, file, onOpen }: { entry: Entry; file: string | null | undefined; onOpen: () => void }) {
   const { added, removed } = figuresOf(entry);
-  const cards = cardsOf(entry);
-  const more = Math.max(entry.length === 1 ? entry[0].card_count : 0, cards.length) - PICTURES;
+  const pictures = picturesOf(entry);
+  const more = cardsOf(entry).length > 0 ? Math.max(entry.length === 1 ? entry[0].card_count : 0, pictures.length) - PICTURES : 0;
   return (
     <li className={entry[0].undone ? "history-entry history-entry--undone" : "history-entry"}>
       <span className="history-icon"><Icon name={iconOf(entry)} /></span>
       <div>
         <h3><button type="button" aria-haspopup="dialog" onClick={onOpen}>{titleOf(entry)}</button></h3>
         <p className="small">{detailOf(entry, file)}</p>
-        {cards.length > 0 && (
+        {pictures.length > 0 && (
           <div className="history-strip" aria-hidden="true">
-            {cards.slice(0, PICTURES).map((card) => <Picture key={`${card.card_id} ${card.image_id}`} card={card} />)}
+            {pictures.slice(0, PICTURES).map(({ key, picture, name }) => <Picture key={key} picture={picture} name={name} />)}
             {more > 0 && <span>+{more}</span>}
           </div>
         )}
@@ -134,7 +135,7 @@ function EntryRow({ entry, file, onOpen }: { entry: Entry; file: string | null |
   );
 }
 
-function Picture({ card }: { card: Entry[0]["cards"][number] }) {
+function Picture({ picture, name }: { picture: number; name: string }) {
   const [failed, setFailed] = useState(false);
-  return failed ? <i>{card.name}</i> : <img src={cardPicture(card.image_id ?? card.card_id)} alt="" loading="lazy" decoding="async" onError={() => setFailed(true)} />;
+  return failed ? <i>{name}</i> : <img src={cardPicture(picture)} alt="" loading="lazy" decoding="async" onError={() => setFailed(true)} />;
 }

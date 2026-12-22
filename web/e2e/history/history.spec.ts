@@ -9,6 +9,7 @@ const copy = (number: number, quantity = 1, storage_location?: string) => ({ car
 const add = (page: Page, file: string, ...copies: ReturnType<typeof copy>[]) => change(page, "POST", `${path(file)}/batch`, { operations: copies.map((one) => ({ op: "add", ...one })) });
 const days = (page: Page) => page.getByRole("region", { name: /^Today/ });
 async function shot(page: Page, name: string, fullPage = false): Promise<void> {
+  if (fullPage) await page.evaluate(() => window.scrollTo(0, 0)); // else what lies outside at the top is in the picture
   if (process.env.SHOTS) await page.screenshot({ path: `${process.env.SHOTS}/${name}-${test.info().project.name}.png`, fullPage });
 }
 
@@ -30,9 +31,7 @@ test("shows what happened, and undoes it", async ({ page }) => {
   await added.click();
   const window = page.getByRole("dialog", { name: "Added 11 cards" });
   await expect(window.getByRole("listitem")).toHaveCount(10);
-  // The cards were moved since: the server says what has to go first.
-  await expect(window.getByText(/first/)).toBeVisible();
-  await expect(window.getByRole("button", { name: "Undo" })).toBeDisabled();
+  await expect(window.getByRole("button", { name: "Undo" })).toBeEnabled();
   await shot(page, "history-window");
   await window.getByRole("button", { name: "Close" }).first().click();
 
@@ -63,6 +62,22 @@ test("filters stand in the address, and what follows each other is one entry", a
   await expect(page.getByRole("heading", { name: /\+43 cards, −1 card/ })).toBeVisible();
 });
 
+test("small changes to a deck are one row with its cover cards", async ({ page }) => {
+  await ownCollection(page, "Row");
+  const name = `Row ${test.info().project.name} ${Date.now() % 100_000}`;
+  await change(page, "POST", "/deck-folders", { path: `Shop ${name}`, color: "#5e86dc" });
+  await change(page, "POST", "/decks", { name, main: [1001, 1002, 1003], extra: [], side: [] });
+  for (const notes of ["a", "b", "c"]) await change(page, "PATCH", `/decks/${encodeURIComponent(name)}.ydk/metadata`, { notes });
+  await openSignedIn(page, "/history?show=decks");
+  const changed = page.getByRole("listitem").filter({ has: page.getByRole("button", { name: `Changed the deck ${name} 3 times` }) });
+  await expect(changed.locator("img, i")).toHaveCount(3);
+  await expect(page.getByRole("button", { name: `Created the folder Shop ${name}`, exact: true })).toBeVisible();
+  await expect(page.getByRole("button", { name: /^Changed the folder/ }).filter({ hasText: name })).toHaveCount(0);
+  await shot(page, "history-decks", true);
+  await changed.getByRole("button").click();
+  await expect(page.getByRole("dialog", { name: `Changed the deck ${name} 3 times` }).getByRole("listitem")).toHaveCount(3);
+});
+
 test("a deleted deck comes back", async ({ page }) => {
   await ownCollection(page, "Deck");
   const name = `Tide ${test.info().project.name}`;
@@ -84,17 +99,26 @@ test("the full log: search, filters, before and after", async ({ page }) => {
   await expect(page).toHaveURL(/\/history\/log\?/); // an address of the old page
   const entries = page.getByRole(isPhone(page) || page.viewportSize()!.width < 1000 ? "list" : "table", { name: "Entries" });
   await expect(entries.getByRole("button")).toHaveCount(3);
+  await expect(page.getByRole("button", { name: new RegExp(`^Which one: ${name}$`) })).toBeVisible(); // the filter, without .json
   await expect(page.getByText(/^1 to 3 of 3, log size/)).toBeVisible();
   await expect(entries).toContainText("1 → 3");
   await expect(entries).toContainText(name);
   await entries.getByRole("button").first().click();
+  await expect(entries.getByText("Quantity", { exact: true })).toBeVisible();
+  await expect(entries.locator("del")).toHaveText("1");
+  await expect(entries.locator("ins")).toHaveText("3");
+  await expect(entries.getByText("First edition")).toHaveCount(0);
+  await shot(page, "log-changed");
+  await entries.getByRole("button", { name: "Show all fields" }).click();
+  await expect(entries.getByText("First edition")).toBeVisible();
+  await entries.getByText("More details").click();
   await expect(entries.getByText("quantity: 3")).toBeVisible();
   await expectNoSidewaysScroll(page);
   await expectAccessible(page);
   await shot(page, "log", true);
   await entries.getByRole("button", { name: "Everything done together" }).click();
   await expect(page).toHaveURL(/correlation_id=/);
-  await expect(entries.getByRole("button", { expanded: false }).or(entries.getByRole("button", { expanded: true }))).toHaveCount(1);
+  await expect(entries.locator("button[aria-expanded]")).toHaveCount(1);
   await page.goBack();
   await expect(page.getByText(/^1 to 3 of 3/)).toBeVisible();
 
@@ -118,10 +142,10 @@ test("older entries follow page by page", async ({ page }) => {
   const file = await ownCollection(page, "Many");
   for (let number = 0; number < 52; number++) await change(page, "POST", `${path(file)}/storage`, { name: `Box ${number}`, type: "Box" });
   await openSignedIn(page, "/history");
-  await expect(page.getByRole("button", { name: /^Added storage Box 51 / })).toBeVisible();
-  await expect(page.getByRole("button", { name: /^Added storage Box 2 / })).toHaveCount(0);
+  await expect(page.getByRole("button", { name: /^Added \d+ storages in Many/ }).first()).toBeVisible();
+  await expect(page.getByRole("button", { name: `Added 52 storages in ${file.replace(".json", "")}` })).toHaveCount(0);
   await page.getByRole("button", { name: "Show older" }).click();
-  await expect(page.getByRole("button", { name: /^Added storage Box 2 / })).toBeVisible();
+  await expect(page.getByRole("button", { name: `Added 52 storages in ${file.replace(".json", "")}` })).toBeVisible();
   await page.goto(`/history/log?entity_type=storage&entity_id=${encodeURIComponent(file)}`);
   await expect(page.getByText(/^1 to 50 of 52/)).toBeVisible();
   await page.getByRole("button", { name: "Next page" }).click();

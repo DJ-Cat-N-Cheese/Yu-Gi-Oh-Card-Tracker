@@ -84,6 +84,11 @@ class EventDeal(BaseModel):
     currency: str
 
 
+class EventDeck(BaseModel):
+    deck: str
+    pictures: List[int] = Field(description="The cards that stand for it as it was then, its cover first")
+
+
 class HistoryEvent(BaseModel):
     """Everything that was written under one correlation id."""
 
@@ -98,6 +103,8 @@ class HistoryEvent(BaseModel):
     collections: List[str]
     storages: List[str] = Field(description="Where copies went")
     decks: List[str]
+    deck_pictures: List[EventDeck] = Field(description="Of the decks whose cards are known")
+    folders: List[str] = Field(description="Folders of decks")
     product: str = Field(description="The sealed product that was opened")
     deal: Optional[EventDeal]
     added: int

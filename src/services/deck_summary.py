@@ -147,6 +147,18 @@ def _key_cards(sections: Mapping[str, List[int]], passcodes: Mapping[int, int], 
     } for card_id in ordered[:KEY_CARDS]]
 
 
+def key_passcodes(main: Iterable[int], extra: Iterable[int], catalog: Catalog, cover: Optional[int] = None) -> List[int]:
+    """The artworks that stand for a deck, the same as in ``key_cards`` of its summary."""
+    played = {"main": list(main), "extra": list(extra)}
+    sections = {name: [catalog.card_id(passcode) for passcode in ids] for name, ids in played.items()}
+    passcodes: Dict[int, int] = {}
+    for name, ids in played.items():
+        for passcode, card_id in zip(ids, sections[name]):
+            passcodes.setdefault(card_id, passcode)
+    archetypes = _archetypes(sections["main"], sections["extra"], catalog)
+    return [card["image_id"] for card in _key_cards(sections, passcodes, archetypes, cover, catalog)]
+
+
 def _automatic_text(sections: Mapping[str, List[int]], counts: Mapping[str, int], archetypes: List[Dict[str, Any]],
                     catalog: Catalog) -> str:
     """At most two sentences, built from the numbers only. Empty as long as there is too little to count."""

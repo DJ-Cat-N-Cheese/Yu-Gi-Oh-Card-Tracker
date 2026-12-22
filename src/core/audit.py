@@ -759,7 +759,8 @@ class AuditLog:
         ``since``/``until`` are inclusive ISO-8601 bounds; a bound without
         seconds or fractions covers the whole minute/second/day. ``text`` is a
         case-insensitive substring match over the entry's values. ``entity_id``
-        matches exactly or as a prefix followed by ``/``.
+        matches exactly or as a prefix followed by ``/``; ``.json`` and ``.ydk``
+        (and ``main/`` of a deck) may be left out.
         """
         for name, value in (("source", source), ("via", via)):
             if value and value not in SOURCES:
@@ -847,7 +848,9 @@ def _matches(entry, entity_type, entity_id, actor_lower, source, via, action, si
         return False
     if entity_id:
         value = str(entry.get("entity_id", ""))
-        if value != entity_id and not value.startswith(entity_id + "/"):
+        # "Main" means Main.json, "Tide" the deck main/Tide.ydk: that is what the pages call them.
+        if (value not in (entity_id, f"{entity_id}.json", f"{entity_id}.ydk", f"main/{entity_id}.ydk")
+                and not value.startswith((f"{entity_id}/", f"{entity_id}.json/"))):
             return False
     if actor_lower:
         actor = entry.get("actor") or {}

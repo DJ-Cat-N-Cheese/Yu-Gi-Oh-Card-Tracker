@@ -27,7 +27,7 @@ def web(client, env, monkeypatch):  # noqa: F811
 
     def send(method, path, body=None, status=200, **params):
         answer = client.request(method, API + path, json=body, params=params or None)
-        assert answer.status_code == status, answer.text
+        assert status is None or answer.status_code == status, answer.text
         return answer.json() if answer.content else None
 
     send("POST", "/collections", {"name": "Main"}, 201)
@@ -222,3 +222,36 @@ def test_the_log_is_read_when_the_app_starts(env):  # noqa: F811
     env.pm.save_deck(Deck(name="A", main=[1], extra=[], side=[]), "A.ydk")
     history_events.warm()
     assert history_events.page()[0]
+
+
+def test_a_deck_shows_its_cover_cards_also_when_it_is_gone(web):
+    web("POST", "/decks", {"name": "Tide", "folder": "main", "main": [1, 2, 2, 2], "extra": [], "side": []}, 201)
+    web("PATCH", "/decks/Tide.ydk/metadata", {"notes": "mine"}, folder="main")
+    web("POST", "/decks/Tide.ydk/rename", {"new_name": "Wave"}, folder="main")
+    web("PATCH", "/decks/Wave.ydk/metadata", {"cover_card_id": 1}, folder="main")
+    web("DELETE", "/decks/Wave.ydk", folder="main", status=None)
+    events = web("GET", "/history/events", kind="decks")["events"]
+    assert [(event["summary"].split(" ")[0], event["decks"]) for event in events] == [
+        ("Deleted", ["main/Wave.ydk"]), ("Updated", ["main/Wave.ydk"]), ("Renamed", ["main/Wave.ydk"]),
+        ("Updated", ["main/Tide.ydk"]), ("Created", ["main/Tide.ydk"])]
+    assert [event["deck_pictures"][0]["pictures"] for event in events] == [[2, 1]] * 5
+    assert web("GET", f"/history/events/{events[0]['id']}")["deck_pictures"] == events[0]["deck_pictures"]
+
+
+def test_decks_keep_their_cards_when_their_folder_gets_another_name(web):
+    web("POST", "/deck-folders", {"path": "Store"}, 201)
+    web("POST", "/decks", {"name": "Tide", "folder": "Store", "main": [1], "extra": [], "side": []}, 201)
+    web("PATCH", "/decks/Tide.ydk/metadata", {"notes": "mine"}, folder="Store")
+    web("POST", "/deck-folders/rename", {"path": "Store", "new_path": "Shop"})
+    event = newest(web)
+    assert (event["folders"], event["decks"]) == (["Shop"], ["Shop/Tide.ydk"]) and event["summary"].startswith("Renamed deck folder Store to Shop")
+    web("PATCH", "/decks/Tide.ydk/metadata", {"notes": "ours"}, folder="Shop")
+    assert newest(web)["deck_pictures"] == [{"deck": "Shop/Tide.ydk", "pictures": [1]}]
+
+
+def test_a_new_folder_with_its_style_is_one_event_in_plain_words(web):
+    web("POST", "/deck-folders", {"path": "Store", "color": "#5e86dc"}, 201)
+    event = newest(web)
+    assert (event["folders"], event["entries"]) == (["Store"], 2) and event["summary"].startswith("Created deck folder Store")
+    web("DELETE", "/deck-folders?path=Store")
+    assert newest(web)["summary"] == "Deleted deck folder Store, its decks moved to the main folder"

@@ -40,5 +40,6 @@ export async function choose(radio: Locator): Promise<void> {
 
 /** For looking at the pages: SHOTS=folder npm run e2e */
 export async function shot(page: Page, name: string, fullPage = false): Promise<void> {
+  if (fullPage) await page.evaluate(() => window.scrollTo(0, 0));
   if (process.env.SHOTS) await page.screenshot({ path: `${process.env.SHOTS}/${name}-${test.info().project.name}.png`, fullPage });
 }

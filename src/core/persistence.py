@@ -957,8 +957,8 @@ class PersistenceManager:
             audit.record("deck_folder", clean_group, "update" if stays else "delete",
                          before={"folder": clean_group, "mode": mode},
                          after={"folder": clean_group, "other_files": len(left) - len(errors)} if left is not None else None,
-                         summary=(f"Took the decks out of folder {clean_group} ({mode}); it stays: {reason}"
-                                  if stays else f"Deleted deck folder {clean_group} ({mode})"),
+                         summary=(f"{'Deleted the decks in' if mode == 'delete_contents' else 'Moved the decks to the main folder out of'} deck folder {clean_group}; it stays: {reason}"
+                                  if stays else f"Deleted deck folder {clean_group}{' with its decks' if mode == 'delete_contents' else ', its decks moved to the main folder'}"),
                          metadata={"moved": len(moved), "deleted_decks": len(restore_ids), **({"errors": errors} if errors else {})})
         return moved
 

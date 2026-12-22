@@ -569,6 +569,9 @@ def test_query_filters(seeded):
     assert audit.query()["total"] == 5
     assert [e["entity_id"] for e in audit.query(entity_type="card")["items"]] == ["43", "42"]
     assert audit.query(entity_id="main.json")["total"] == 2  # prefix covers storage inside the collection
+    names = {e["entity_id"] for e in audit.query(entity_id="main")["items"]}
+    assert any(name.startswith("main.json") for name in names)  # the name people know
+    assert audit.query(entity_id="mai")["total"] == 0
     assert audit.query(actor="agent")["total"] == 2
     assert audit.query(actor="k1")["total"] == 2
     assert audit.query(source="import")["total"] == 2

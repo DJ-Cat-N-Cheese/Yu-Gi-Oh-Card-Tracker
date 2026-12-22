@@ -10,6 +10,7 @@ from __future__ import annotations
 import logging
 import os
 import threading
+from array import array
 from bisect import bisect_left
 from dataclasses import dataclass, field
 from typing import Any, Dict, List, Mapping, Optional, Sequence, Set, Tuple
@@ -32,6 +33,7 @@ _SETTINGS = {"settings", "api_key", "backup"}
 _OPENINGS = {"start opening", "finish opening", "close pack", "reopen pack", "assign cards", "tick contents", "take packs",
              "return packs", "unpack case", "change opening", "release cards", "move cards", "correct card"}
 _Card = Tuple[int, Optional[int]]
+_DeckCards = Tuple[array, array]  # Main and Extra Deck
 
 
 @dataclass(slots=True)
@@ -55,6 +57,8 @@ class Event:
     cards: Dict[_Card, List[Any]] = field(default_factory=dict)  # (card, picture) -> [name, copies more or less, copies touched]
     more_cards: int = 0
     decks: List[str] = field(default_factory=list)
+    deck_cards: Dict[str, "_DeckCards"] = field(default_factory=dict)  # as they were after the event
+    folders: List[str] = field(default_factory=list)  # of decks
     ledger_ids: List[str] = field(default_factory=list)
     restore_ids: List[str] = field(default_factory=list)
     names: Set[str] = field(default_factory=set)  # of what was done in the ledger
@@ -111,6 +115,7 @@ class HistoryEvents:
         self._by_id: Dict[str, Event] = {}
         self._ledger: Dict[str, str] = {}  # operation of the ledger -> event
         self._products: Dict[str, str] = {}  # opening -> name of its product
+        self._deck_cards: Dict[str, _DeckCards] = {}  # by deck, as last seen
         self._sorted = True
 
     # ------------------------------------------------------------------ reading the log
@@ -164,7 +169,9 @@ class HistoryEvents:
         event.operation = event.operation or entry.get("operation")
         summary = entry.get("summary")
         if summary and len(event.summaries) < 3 and summary not in event.summaries:
-            event.summaries.append(str(summary))
+            # What was done to a deck or a folder says more than that its notes or its style followed.
+            first = str(entry.get("entity_type") or "").startswith("deck") and not str(summary).startswith("Updated ")
+            event.summaries.insert(0 if first and event.summaries and event.summaries[0].startswith("Updated ") else len(event.summaries), str(summary))
         self._describe(event, entry)
 
     def _describe(self, event: Event, entry: Dict[str, Any]) -> None:
@@ -185,8 +192,18 @@ class HistoryEvents:
             event.kinds.add("storage")
         elif what in ("deck", "deck_folder"):
             event.kinds.add("deck")
-            if what == "deck" and item not in event.decks and len(event.decks) < 20:
-                event.decks.append(item)
+            new = (entry.get("after") or {}).get("deck" if what == "deck" else "folder")
+            new = new if isinstance(new, str) else item  # after a move or with another name
+            names = event.decks if what == "deck" else event.folders
+            if item != new:
+                self._deck_cards.update({new + deck[len(item):]: self._deck_cards.pop(deck) for deck in list(self._deck_cards)
+                                         if deck == item or (what == "deck_folder" and deck.startswith(item + "/"))})
+                if item in names:
+                    names.remove(item)
+            if new not in names and len(names) < 20:
+                names.append(new)
+            if what == "deck":
+                self._see_cards(event, new, entry)
             if metadata.get("restore_id"):
                 event.restore_ids.append(str(metadata["restore_id"]))
         elif what in _UPDATES:
@@ -197,6 +214,18 @@ class HistoryEvents:
             event.kinds.add("bought" if action == "create" else "money")
         elif metadata.get("operation_id"):  # the ledger, whatever it calls the record
             self._of_ledger(event, entry, metadata)
+
+    def _see_cards(self, event: Event, deck: str, entry: Dict[str, Any]) -> None:
+        """Remember the cards of a deck, also for the entries that only name it: notes, a move, another name."""
+        before, after = entry.get("before") or {}, entry.get("after") or {}
+        sections = after if isinstance(after.get("main"), list) else before
+        if isinstance(sections.get("main"), list):
+            try:
+                self._deck_cards[deck] = array("q", sections["main"]), array("q", sections.get("extra") or [])
+            except (TypeError, OverflowError):  # no card numbers
+                return
+        if deck in self._deck_cards and deck in event.decks:
+            event.deck_cards[deck] = self._deck_cards[deck]
 
     def _mark_undone(self, *ids: Any) -> None:
         for one in ids:

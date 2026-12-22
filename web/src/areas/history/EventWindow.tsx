@@ -14,7 +14,7 @@ import { Note } from "../../ui/Note";
 import { List, Row, Thumb } from "../../ui/Row";
 import { say } from "../../ui/say";
 import { type EventDetail, eventQuery } from "./data";
-import { detailOf, type Entry, type HistoryEvent, titleOf } from "./words";
+import { deckName, detailOf, type Entry, type HistoryEvent, titleOf } from "./words";
 
 /** What belongs to an entry of the history: its steps, and for each its cards and Undo. */
 export function EventWindow({ entry, file, onClose }: { entry: Entry | undefined; file: string | null | undefined; onClose: () => void }) {
@@ -28,7 +28,7 @@ export function EventWindow({ entry, file, onClose }: { entry: Entry | undefined
   return (
     <>
       <Dialog open={entry !== undefined && event === undefined} onClose={onClose} title={shown ? titleOf(shown) : ""}>
-        <p className="small">Done in {shown?.length} steps. Each can be undone by itself.</p>
+        <p className="small">Done in {shown?.length} steps.</p>
         <List label="Steps">
           {shown?.map((one) => <Row key={one.id} title={titleOf([one])} detail={detailOf([one], file)} onOpen={() => setStep(one)} />)}
         </List>
@@ -79,6 +79,11 @@ function Details({ event, file, onClose }: { event: HistoryEvent; file: string |
             ))}
           </List>
         </LargePicture>
+      )}
+      {cards.length === 0 && event.deck_pictures.length > 0 && (
+        <List label="Decks">
+          {event.deck_pictures.map(({ deck, pictures }) => <Row key={deck} before={<Thumb picture={cardPicture(pictures[0]!)} />} title={deckName(deck)} detail={deck.includes("/") && !deck.startsWith("main/") ? deck.split("/").slice(0, -1).join(", ") : undefined} />)}
+        </List>
       )}
       {data && left > 0 && <p className="small">{left.toLocaleString("en-US")} more cards stand in the full log.</p>}
       {error && !data && <Note kind="warn" action={<Button small onClick={() => void refetch()}>Try again</Button>}>{messageOf(error)}</Note>}

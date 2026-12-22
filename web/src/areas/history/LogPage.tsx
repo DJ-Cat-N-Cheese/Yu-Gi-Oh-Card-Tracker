@@ -7,6 +7,7 @@ import { useSearchParams } from "react-router";
 
 import { messageOf } from "../../api/errors";
 import { historyStatusQuery } from "../../data/history";
+import { useOpenLibrary } from "../../data/openLibrary";
 import { Button } from "../../ui/Button";
 import { Chips, FilterChip } from "../../ui/Chip";
 import { Dialog } from "../../ui/Dialog";
@@ -17,18 +18,17 @@ import { LoadingRows } from "../../ui/Loading";
 import { Note } from "../../ui/Note";
 import { Empty, Page } from "../../ui/Page";
 import { Pager } from "../../ui/Pager";
+import { fieldsReady } from "../../ui/useField";
 import { useMedia } from "../../ui/useMedia";
+import { useDay } from "../../ui/useReadField";
+import { type Change, changesOf, type FieldChange, itemWords } from "./changes";
 import { LOG_FILTERS, LOG_PARAMS, type LogFilter, logCountQuery, logQuery, type LogQuestion, PAGE } from "./data";
-import { asLines, changeWords, entryWords, type LogEntry, sizeWords, SOURCES, sourceWord, whereOf, whoOf } from "./words";
+import { ACTIONS, actionWord, asLines, changeWords, entryWords, type LogEntry, sizeWords, SOURCES, sourceWord, THING_NAMES, thingWord, whereOf, whoOf } from "./words";
 
 const NAMES: Record<LogFilter, string> = {
-  entity_type: "What changed", entity_id: "Item number", actor: "Who", source: "Source", action: "Action", since: "From", until: "Until",
+  entity_type: "What changed", entity_id: "Which one", actor: "Who", source: "Source", action: "Action", since: "From", until: "Until",
 };
-/** Only offered; any other word can be typed as well. */
-const OFFERED: Partial<Record<LogFilter, string[]>> = {
-  entity_type: ["collection", "storage", "deck", "deck_folder", "card", "catalog", "catalog_set", "catalog_overlay", "price", "banlist", "settings", "api_key", "backup", "purchase", "ledger", "opening", "sealed_product", "import_draft"],
-  action: ["create", "update", "delete", "rename", "move", "import", "undo", "bulk_update", "export"],
-};
+const CHOICES: Partial<Record<LogFilter, Readonly<Record<string, string>>>> = { source: SOURCES, action: ACTIONS, entity_type: THING_NAMES };
 const WAIT_MS = 300;
 const day = new Intl.DateTimeFormat("en-GB", { day: "numeric", month: "short", year: "numeric" });
 const time = new Intl.DateTimeFormat("en-GB", { hour: "2-digit", minute: "2-digit", second: "2-digit" });
@@ -119,35 +119,47 @@ export function Component() {
 
 function shownValue(name: LogFilter, value: string): string {
   if (name === "source") return sourceWord(value);
+  if (name === "action") return actionWord(value);
+  if (name === "entity_type") return thingWord(value);
+  if (name === "entity_id") return itemWords(value);
   if (name !== "since" && name !== "until") return value;
   const date = new Date(value.length === 10 ? `${value}T00:00` : value);
   return `${NAMES[name]} ${Number.isNaN(date.getTime()) ? value : day.format(date)}`;
 }
 
 function FilterForm({ names, question, onDone }: { names: readonly LogFilter[]; question: LogQuestion; onDone: (question: LogQuestion) => void }) {
-  const [draft, setDraft] = useState(question);
-  const backwards = Boolean(draft.since && draft.until && draft.since > draft.until);
+  const [draft, setDraft] = useState<LogQuestion>({ ...question, entity_id: question.entity_id?.replace(/\.(json|ydk)$/i, "") ?? "" });
+  const from = useDay({ start: question.since?.slice(0, 10) ?? "", optional: true });
+  const until = useDay({ start: question.until?.slice(0, 10) ?? "", optional: true, check: (last) => (from.value !== null && last < from.value ? "This is before the first day." : undefined) });
+  const days = { since: from, until };
   const field = (name: LogFilter) => {
-    const common = { label: NAMES[name], value: draft[name] ?? "", onChange: (event: { currentTarget: { value: string } }) => setDraft({ ...draft, [name]: event.currentTarget.value }) };
-    if (name === "source")
-      return (
-        <Select key={name} {...common}>
-          <option value="">Any</option>
-          {Object.entries(SOURCES).map(([value, label]) => <option key={value} value={value}>{label}</option>)}
-        </Select>
-      );
-    if (name === "since" || name === "until") return <DateField key={name} {...common} value={common.value.slice(0, 10)} error={name === "until" && backwards ? "This is before the first day." : undefined} />;
-    return <TextField key={name} {...common} list={OFFERED[name] && `history-${name}`} autoComplete="off" hint={name === "entity_id" ? "The beginning is enough, for example a collection or a deck folder." : undefined} />;
+    if (name === "since" || name === "until") return <DateField key={name} label={NAMES[name]} {...days[name].props} />;
+    const value = draft[name] ?? "";
+    const common = { label: NAMES[name], value, onChange: (event: { currentTarget: { value: string } }) => setDraft({ ...draft, [name]: event.currentTarget.value }) };
+    const choices = CHOICES[name];
+    if (!choices) return <TextField key={name} {...common} autoComplete="off" hint={name === "entity_id" ? "A collection, a deck, or a deck folder. A deck in a folder: Folder/Deck." : undefined} />;
+    return (
+      <Select key={name} {...common}>
+        <option value="">Any</option>
+        {[...new Set([...Object.keys(choices), ...(value ? [value] : [])])]
+          .map((one) => ({ one, words: shownValue(name, one) }))
+          .toSorted((a, b) => a.words.localeCompare(b.words))
+          .map(({ one, words }) => <option key={one} value={one}>{words}</option>)}
+      </Select>
+    );
   };
   return (
     <form
+      noValidate
       onSubmit={(event) => {
         event.preventDefault();
-        if (!backwards) onDone(Object.fromEntries(Object.entries(draft).map(([name, value]) => [name, value.trim()])));
+        const shown = names.flatMap((name) => (name === "since" || name === "until" ? [days[name]] : []));
+        if (!fieldsReady(event.currentTarget, shown)) return;
+        const chosen = { ...draft, ...Object.fromEntries(names.flatMap((name) => (name === "since" || name === "until" ? [[name, days[name].value === question[name]?.slice(0, 10) ? question[name] : (days[name].value ?? "")]] : []))) };
+        onDone(Object.fromEntries(Object.entries(chosen).map(([name, value]) => [name, value.trim()])));
       }}
     >
       {names.map(field)}
-      {Object.entries(OFFERED).map(([name, words]) => <datalist key={name} id={`history-${name}`}>{words.map((word) => <option key={word}>{word}</option>)}</datalist>)}
       <div className="actions">
         <Button look="quiet" onClick={() => onDone({ ...question, ...Object.fromEntries(names.map((name) => [name, ""])) })}>Clear</Button>
         <Button look="main" type="submit">Show</Button>
@@ -179,7 +191,7 @@ function LogTable({ items, open, onOpen, onRelated }: LogProps) {
             <tr onClick={() => onOpen(isOpen ? undefined : entry.id)}>
               <td>{time.format(date)}</td>
               <td>{sourceWord(entry.source)}</td>
-              <td>{entry.action?.replaceAll("_", " ")}</td>
+              <td>{actionWord(entry.action)}</td>
               <td>{whereOf(entry)}</td>
               <td><button type="button" aria-expanded={isOpen} onClick={(event) => {
                 event.stopPropagation();
@@ -208,7 +220,7 @@ function LogList({ items, open, onOpen, onRelated }: LogProps) {
             <button type="button" aria-expanded={isOpen} onClick={() => onOpen(isOpen ? undefined : entry.id)}>
               <span>
                 <b>{entryWords(entry)}</b>
-                <small>{[time.format(date), sourceWord(entry.source), entry.action?.replaceAll("_", " "), whoOf(entry)].filter(Boolean).join(", ")}</small>
+                <small>{[time.format(date), sourceWord(entry.source), actionWord(entry.action), whoOf(entry)].filter(Boolean).join(", ")}</small>
                 <small>{whereOf(entry)} {changeWords(entry)}</small>
               </span>
               <Icon name={isOpen ? "up" : "down"} />
@@ -233,7 +245,19 @@ function Lines({ value }: { value: unknown }) {
   );
 }
 
+const FIRST = 20;
+
+/** First only what is different, old and new; everything else on demand, and the raw form behind "More details". */
 function EntryDetails({ entry, onRelated }: { entry: LogEntry; onRelated: (id: string) => void }) {
+  const { library } = useOpenLibrary();
+  const [all, setAll] = useState(false);
+  const [long, setLong] = useState(false);
+  const changes = changesOf(entry, (passcode) => {
+    const at = library?.cardOf.get(passcode);
+    return at === undefined ? `Card ${passcode}` : library!.cards.name[at]!;
+  });
+  const shown = changes.map((change) => ({ ...change, fields: change.fields.filter((field) => all || !field.same) })).filter(({ fields }) => fields.length > 0);
+  const hasSame = changes.some(({ fields }) => fields.some((field) => field.same));
   const { blob, ...metadata } = entry.metadata ?? {};
   const facts: [string, string | null | undefined][] = [
     ["Entry", entry.id], ["Group", entry.correlation_id], ["Came through", sourceWord(entry.via)], ["Item", [entry.entity_type, entry.entity_id].filter(Boolean).join(" ")],
@@ -241,14 +265,43 @@ function EntryDetails({ entry, onRelated }: { entry: LogEntry; onRelated: (id: s
   ];
   return (
     <div className="history-details">
-      <div><h2>Before</h2><Lines value={entry.before} /></div>
-      <div><h2>After</h2><Lines value={entry.after} /></div>
-      <div>
-        <dl>{facts.map(([name, value]) => value && <div key={name}><dt>{name}</dt><dd>{value}</dd></div>)}</dl>
-        {Object.keys(metadata).length > 0 && <details><summary>More details</summary><Lines value={metadata} /></details>}
-        {blob ? <Link to={`/api/v1/history/${encodeURIComponent(entry.id)}/full`} target="_blank" rel="noreferrer">Full change (JSON)</Link> : null}
+      {shown.length === 0 && <p className="small">{hasSame ? "Nothing is different before and after." : "No fields were written for this entry."}</p>}
+      {(long ? shown : shown.slice(0, FIRST)).map((change, at) => <ChangeList key={at} change={change} />)}
+      {!long && shown.length > FIRST && <Button small look="quiet" onClick={() => setLong(true)}>{shown.length - FIRST} more</Button>}
+      <div className="chips">
+        {hasSame && <Button small aria-pressed={all} onClick={() => setAll(!all)}>{all ? "Only what changed" : "Show all fields"}</Button>}
         {entry.correlation_id && <Button small onClick={() => onRelated(entry.correlation_id!)}>Everything done together</Button>}
       </div>
+      <details>
+        <summary>More details</summary>
+        <dl className="history-facts">{facts.map(([name, value]) => value && <div key={name}><dt>{name}</dt><dd>{value}</dd></div>)}</dl>
+        <div className="history-raw">
+          <div><h2>Before</h2><Lines value={entry.before} /></div>
+          <div><h2>After</h2><Lines value={entry.after} /></div>
+          {Object.keys(metadata).length > 0 && <div><h2>Notes of the program</h2><Lines value={metadata} /></div>}
+        </div>
+        {blob ? <Link to={`/api/v1/history/${encodeURIComponent(entry.id)}/full`} target="_blank" rel="noreferrer">Full change (JSON)</Link> : null}
+      </details>
     </div>
+  );
+}
+
+function ChangeList({ change: { title, fields } }: { change: Change }) {
+  return (
+    <div>
+      {title && <h2>{title}</h2>}
+      <dl className="history-changes">{fields.map((field) => <div key={field.name} className={field.same ? "history-same" : undefined}><dt>{field.name}</dt><dd><Value field={field} /></dd></div>)}</dl>
+    </div>
+  );
+}
+
+function Value({ field: { old, now, same } }: { field: FieldChange }) {
+  if (same) return now ?? old;
+  return (
+    <>
+      {old !== undefined && <><span className="sr">was </span><del>{old}</del></>}
+      {old !== undefined && now !== undefined && <span aria-hidden="true"> → </span>}
+      {now !== undefined ? <><span className="sr">{old === undefined ? "new: " : ", now "}</span><ins>{now}</ins></> : <span> removed</span>}
+    </>
   );
 }

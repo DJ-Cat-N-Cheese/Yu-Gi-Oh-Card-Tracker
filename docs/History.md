@@ -183,10 +183,12 @@ superseded, blank, unreadable with reason). The original files stay.
   `/history?entity_type=deck&q=Blue-Eyes`.
 - **API:** `GET /api/v1/history` with `entity_type`, `entity_id`, `actor`, `source`,
   `action`, `since`, `until` (inclusive ISO date or date-time; a bare date for `until` covers
-  the whole day), `q` (text), `correlation_id`, `limit` (1-500, default 50), `offset`.
+  the whole day),
+  `q` (text), `correlation_id`, `limit` (1-500, default 50), `offset`.
   Also `via`, and `with_total=true` to count every match. Returns
   `{items, total, limit, offset, has_more}`; `total` is `null` when the search stopped
   early, so use `has_more` for paging. Reading needs the `read` scope.
+  `entity_id` also matches everything below it, and may leave out `.json` or `.ydk`.
   `GET /api/v1/history/{id}` returns one entry, `GET /api/v1/history/{id}/full` its full
   before/after, and `GET /api/v1/history/status` the spool state and the disk space used
   (`storage`: log and blob files and bytes, also shown on the History page).
@@ -197,6 +199,7 @@ superseded, blank, unreadable with reason). The original files stay.
 event ("3 cards added", "Bought from a shop"), newest first, with its kind, copies added, removed and moved, the
 first pictures, purchase or sale, and whether it was undone. Filters: `kind` (`added`, `removed`, `moved`, `bought`,
 `sold`, `opened`, `decks`, `updates`) and `collection`, which leaves out what only concerns other collections.
+Events of decks name them in `decks` and `folders`; `deck_pictures` has the cover or key cards of each deck.
 Pages go on with `before=<next>`, so new events do not shift them. `GET /history/events/{id}` adds up to 500 cards and
 `undo`: an `operation_id` for `POST /undo`, `decks` for `POST /decks/restore`, or the reason why not.
 `GET /history/totals?start=...&start=...` counts the copies added and removed in each period.

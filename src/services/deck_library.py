@@ -299,8 +299,8 @@ class DeckLibraryService:
 
     @contextlib.contextmanager
     def _names_locked(self) -> Iterator[None]:
-        """For changes of names: nobody else takes one of them meanwhile."""
-        with self._lock, lock_for(self.persistence.decks_dir):
+        """For changes of names: nobody else takes one of them meanwhile. The file and its details are one line in the history."""
+        with self._lock, lock_for(self.persistence.decks_dir), audit.batch():
             yield
 
     def _load_metadata(self) -> Dict[str, Any]:
@@ -766,15 +766,16 @@ class DeckLibraryService:
     ) -> str:
         with self._lock:
             self._load_metadata()  # if it cannot be read, nothing is changed at all
-            clean_path = self.persistence.create_deck_group(path)
-            meta = self._load_metadata()
-            if clean_path != "main" or color or description:
-                meta["folders"][clean_path] = {
-                    "color": str(color or ""),
-                    "icon": str(icon or "folder"),
-                    "description": str(description or ""),
-                }
-                self._save_metadata(meta)
+            with audit.batch():  # one line in the history
+                clean_path = self.persistence.create_deck_group(path)
+                meta = self._load_metadata()
+                if clean_path != "main" or color or description:
+                    meta["folders"][clean_path] = {
+                        "color": str(color or ""),
+                        "icon": str(icon or "folder"),
+                        "description": str(description or ""),
+                    }
+                    self._save_metadata(meta)
             return clean_path
 
     def set_folder_style(
