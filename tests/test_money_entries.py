@@ -1,0 +1,296 @@
+"""The list of purchases, sales, expenses and losses: ``/api/v1/money``. All orders and prices are invented."""
+
+import os
+
+from src.api import routes_money
+from src.api.auth import iter_routes
+from src.services import operations, sales
+from tests.ledger_helpers import card, world  # noqa: F401
+from tests.test_ledger_api import api, ok  # noqa: F401
+from tests.test_old_orders import move, one, order, save_old, service  # noqa: F401
+
+SCOPES = {
+    ("GET", "/api/v1/money/entries"): "read",
+    ("GET", "/api/v1/money/entries/{entry_id}"): "read",
+    ("PUT", "/api/v1/money/entries/{entry_id}"): "write",
+    ("POST", "/api/v1/money/entries/{entry_id}/arrived"): "write",
+    ("GET", "/api/v1/money/entries/{entry_id}/documents/{number}"): "read",
+    ("GET", "/api/v1/money/sale-options"): "read",
+}
+
+
+def listed(api, **params):  # noqa: F811
+    return ok(api("GET", "/money/entries", scope="read", **params))
+
+
+def entry(api, entry_id):  # noqa: F811
+    return ok(api("GET", f"/money/entries/{entry_id}", scope="read"))
+
+
+def record(api, type, *lines, date="2026-11-01", query="", **more):  # noqa: F811
+    return ok(api("POST", f"/ledger/transactions{query}", {"type": type, "date": date, "lines": list(lines), **more}), 201)["transaction"]
+
+
+def line(number, quantity=1, amount=None, **more):
+    return {"item": {**card(number).item().model_dump(mode="json"), "facets": {}}, "quantity": quantity, "amount": amount, **more}
+
+
+def sent(detail, **changes):
+    """An entry as the page sends it back."""
+    return {"type": detail["type"], "date": detail["date"], "currency": detail["currency"], "fx_rate": detail["fx_rate"], "platform": detail["platform"],
+            "reference": detail["reference"], "counterparty": detail["counterparty"], "note": detail["note"], "extras": detail["extras"],
+            "received_on": detail["received_on"],
+            "lines": [{k: one[k] for k in ("id", "item", "quantity", "amount", "label", "link", "reason")} for one in detail["line_list"]], **changes}
+
+
+def balanced(api):  # noqa: F811
+    assert ok(api("GET", "/ledger/balance", scope="read"))["difference"] == "0.00"
+
+
+def test_every_route_needs_its_scope(api):  # noqa: F811
+    assert {(method, route.path) for route in iter_routes(routes_money.router.routes) for method in route.methods} == set(SCOPES)
+    for (method, path), needed in SCOPES.items():
+        path = path.removeprefix("/api/v1").replace("{entry_id}", "nothing").replace("{number}", "0")
+        assert api(method, path, scope=None).status_code == 401
+        if needed == "write":
+            assert api(method, path, {}, scope="read").status_code == 403
+
+
+def test_the_old_orders_are_listed_and_only_real_spending_is_summed(service, api):  # noqa: F811
+    for moved in (False, True):
+        if moved:
+            move(api)
+        found = listed(api)
+        states = {e["id"]: e["state"] for e in found["entries"]}
+        there = "counted" if moved else "not_moved"
+        assert states == {"nodate": "no_date", "empty": "no_date", "undone": "undone",
+                          **{i: there for i in ("plain", "sealed", "unknown", "free", "dollar", "differs", "noprinting")}}
+        assert found["counts"]["not_moved"] == (0 if moved else 7) and found["total"] == 10
+        euro, dollar = found["totals"]
+        assert (euro["currency"], euro["orders"], euro["bought"]) == ("EUR", 6, "116.45")  # 12.45 + 92 + 5 + 3 + 1.50 + 2.50
+        assert (dollar["currency"], dollar["orders"], dollar["bought"]) == ("USD", 1, "6.00")
+        # An undone import is no spending, also while somebody searches. The older page counted it then.
+        searched = listed(api, q="77undone")
+        assert [e["id"] for e in searched["entries"]] == ["undone"] and searched["totals"] == []
+
+
+def test_filters_and_the_sums_that_follow_them(service, api):  # noqa: F811
+    move(api)
+    record(api, "expense", {"label": "Sleeves", "amount": "12.00"}, platform="Corner Market")
+    record(api, "sell", line(1, 1, "5.00"), extras=[{"kind": "fee", "amount": "0.50"}])
+    found = listed(api, type="sell")
+    assert [t["sold"] for t in found["totals"]] == ["5.00"] and found["totals"][0]["bought"] == "0.00" and found["totals"][0]["sale_costs"] == "0.50"
+    assert (found["counts"]["buy"], found["counts"]["expense"], found["counts"]["all"]) == (10, 1, 12)
+    assert found["platforms"] == ["cardmarket", "corner market"]
+    assert [e["first"]["label"] for e in listed(api, platform="corner market")["entries"]] == ["Sleeves"]
+    assert {e["id"] for e in listed(api, q="TDE-EN003")["entries"]} == {"sealed"}  # by set code
+    dated = listed(api, **{"from": "2026-10-01", "to": "2026-10-31"})
+    assert dated["without_date"] == 1 and "nodate" not in {e["id"] for e in dated["entries"]}
+    assert {e["id"] for e in listed(api, only="unknown")["entries"]} == {"unknown", "nodate", "empty", "dollar"}
+    assert api("GET", "/money/entries", scope="read", **{"from": "2026-10-02", "to": "2026-10-01"}).status_code == 422
+    page = [listed(api, limit=5, offset=start)["entries"] for start in (0, 5, 10)]
+    assert [len(p) for p in page] == [5, 5, 2] and len({e["id"] for p in page for e in p}) == 12
+
+
+def test_openings_are_no_entries(world, service, api):  # noqa: F811
+    opened = world.running_box()
+    assert opened not in {e["id"] for e in listed(api, limit=1000)["entries"]}
+    assert api("GET", f"/money/entries/{opened}", scope="read").status_code == 404
+
+
+def test_one_order_by_either_id_with_everything_the_old_page_showed(service, api):  # noqa: F811
+    before = entry(api, "plain")
+    move(api)
+    after = entry(api, "plain")
+    assert after["id"] == "plain" and entry(api, after["transaction_id"]) == after
+    for shown in (before, after):
+        assert (shown["counterparty"], shown["reference"], shown["received_on"], shown["postage"], shown["fees"]) == (
+            "Fictional Shop", "77plain", "2026-10-06", "1.40", "0.10")
+        assert (shown["items"], shown["total"], shown["stated_total"], shown["collections"], shown["documents"]) == (
+            "10.95", "12.45", None, ["main.json"], ["a.pdf"])
+        assert [(one["quantity"], one["amount"], one["unit_amount"]) for one in shown["line_list"]] == [(3, "1.00", None), (1, "9.95", "9.95")]
+    assert sum(float(one["share_of_extras"]) for one in after["line_list"]) == 1.5
+    sealed = entry(api, "sealed")["line_list"]
+    assert sealed[0]["item"]["kind"] == "sealed" and sealed[0]["label"].startswith("Test Defenders") and sealed[0]["collection"] is None
+    unknown = entry(api, "unknown")
+    assert (unknown["line_list"][0]["amount"], unknown["without_price"], unknown["total"], unknown["known"]) == (None, 1, "5.00", "2.00")
+
+
+def test_a_stated_total_stays_until_somebody_changes_it(service, api):  # noqa: F811
+    move(api)
+    seen = entry(api, "differs")
+    assert (seen["total"], seen["known"], seen["stated_total"], seen["stated_difference"]) == ("1.50", "2.00", "1.50", "-0.50")
+    done = ok(api("PUT", "/money/entries/differs", sent(seen, note="Table 4"), revision=seen["revision"]))
+    assert (done["entry"]["stated_total"], done["entry"]["note"], done["entry"]["total"]) == ("1.50", "Table 4", "1.50")
+    gone = ok(api("PUT", "/money/entries/differs", sent(done["entry"], stated_total=None)))["entry"]
+    assert (gone["stated_total"], gone["total"]) == (None, "2.00")
+    # A total that was only the sum goes with the sum.
+    plain = entry(api, "plain")
+    plain["line_list"][1]["amount"] = "10.95"
+    assert ok(api("PUT", "/money/entries/plain", sent(plain)))["entry"]["total"] == "13.45"
+    balanced(api)
+
+
+def test_correcting_keeps_what_belongs_to_the_order_and_can_be_undone(service, api):  # noqa: F811
+    move(api)
+    before = entry(api, "plain")
+    changed = sent(before, received_on="2026-10-09", counterparty="Other Shop", reference="78")
+    changed["lines"][0].update(quantity=2, amount="0.80")
+    stale = api("PUT", "/money/entries/plain", changed, revision=before["revision"] + 1)
+    assert stale.status_code == 409 and entry(api, "plain") == before
+    done = ok(api("PUT", "/money/entries/plain", changed, key="edit-plain", revision=before["revision"]))
+    after = done["entry"]
+    assert (after["received_on"], after["counterparty"], after["documents"], after["collections"]) == ("2026-10-09", "Other Shop", ["a.pdf"], ["main.json"])
+    assert [one["added_to_collection"] for one in after["line_list"]] == [one["added_to_collection"] for one in before["line_list"]]
+    ok(api("PUT", "/money/entries/plain", changed, key="edit-plain", revision=before["revision"]))  # sent twice, saved once
+    assert entry(api, "plain")["revision"] == after["revision"]
+    ok(api("POST", "/undo", {"operation_id": done["operation_id"]}))
+    back = entry(api, "plain")
+    assert {k: v for k, v in back.items() if k != "revision"} == {k: v for k, v in before.items() if k != "revision"}
+    taken = api("PUT", "/money/entries/plain", sent(back, reference="77sealed"))
+    assert taken.status_code == 409 and taken.json()["detail"]["existing_id"]
+    balanced(api)
+
+
+def test_an_order_without_a_date_gets_one_and_then_counts(service, api):  # noqa: F811
+    for moved in (False, True):  # still in the old file, and as a note of the ledger
+        if moved:
+            move(api)
+        note = entry(api, "nodate")
+        assert note["state"] == "no_date" and note["transaction_id"] is None and note["line_list"][0]["id"] == "n1"
+        done = ok(api("PUT", "/money/entries/nodate", sent(note, date="2026-10-20")))
+        after = done["entry"]
+        assert (after["state"], after["id"], after["total"], after["line_list"][0]["collection"]) == ("counted", "nodate", "4.00", "main.json")
+        assert after["line_list"][0]["added_to_collection"] == note["line_list"][0]["added_to_collection"]
+        ok(api("POST", "/undo", {"operation_id": done["operation_id"]}))
+        assert entry(api, "nodate") == note
+    empty = sent(entry(api, "empty"), lines=[{k: v for k, v in line(3, 1, "7.50").items()}], date="2026-10-20")
+    assert ok(api("PUT", "/money/entries/empty", empty))["entry"]["state"] == "counted"
+    assert api("PUT", "/money/entries/undone", sent(entry(api, "undone"))).status_code == 409
+    balanced(api)
+
+
+def test_copies_on_their_way_arrive_or_never_come(service, api):  # noqa: F811
+    tx = record(api, "buy", line(1, 2, "4.00", expected=2), line(2, 1, "3.00", expected=1), counterparty="Slow Shop")["id"]
+    first, second = (one["id"] for one in entry(api, tx)["line_list"])
+    assert listed(api)["counts"]["not_received"] == 1 and entry(api, tx)["not_received"] == 3
+    done = ok(api("POST", f"/money/entries/{tx}/arrived", {"received_on": "2026-11-05", "lines": {first: 2}}))
+    assert (done["entry"]["on_the_way"], done["entry"]["received_on"]) == (1, None)
+    lot = {"lot": f"{tx}:{second}", "quantity": 1}
+    lost = record(api, "adjust", line(2, 1, None, reason="not_sent", sources=[lot]), date="2026-11-06")["id"]
+    seen = entry(api, tx)
+    assert (seen["on_the_way"], seen["not_received"], seen["line_list"][1]["never_came"]) == (0, 1, 1)
+    assert [e["id"] for e in listed(api, only="not_received")["entries"]] == [tx]
+    assert [(use["id"], use["type"], use["reason"]) for use in seen["used_by"]] == [(lost, "adjust", "not_sent")]
+    refund = sent(entry(api, lost))
+    refund["lines"][0]["amount"] = "3.00"
+    ok(api("PUT", f"/money/entries/{lost}", refund))
+    assert entry(api, tx)["not_received"] == 0 and listed(api)["counts"]["not_received"] == 0
+    early = api("POST", f"/money/entries/{tx}/arrived", {"received_on": "2026-10-01"})
+    assert early.status_code == 422
+    balanced(api)
+
+
+def test_everything_arrived_keeps_the_day(service, api):  # noqa: F811
+    tx = record(api, "buy", line(1, 2, "4.00", expected=2))["id"]
+    done = ok(api("POST", f"/money/entries/{tx}/arrived", {"received_on": "2026-11-05"}))
+    assert (done["entry"]["received_on"], done["entry"]["id"], done["entry"]["total"]) == ("2026-11-05", tx, "4.00")
+    ok(api("POST", "/undo", {"operation_id": done["operation_id"]}))
+    assert (entry(api, tx)["received_on"], entry(api, tx)["on_the_way"]) == (None, 2)
+
+
+def test_a_document_is_found_by_its_order_only(service, api, tmp_path):  # noqa: F811
+    move(api)
+    os.makedirs(service.attachments_dir)
+    kept = os.path.join(service.attachments_dir, "plain-a.pdf")
+    path = "/money/entries/plain/documents/0"
+    assert api("GET", path, scope="read").status_code == 404  # the order names it, but it is gone
+    with open(kept, "wb") as handle:
+        handle.write(b"%PDF-1.4 fictional")
+    answer = api("GET", path, scope="read")
+    assert answer.status_code == 200 and answer.content == b"%PDF-1.4 fictional"
+    assert answer.headers["content-type"] == "application/pdf" and answer.headers["content-disposition"].startswith("attachment;")
+    assert answer.headers["x-content-type-options"] == "nosniff" and "sandbox" in answer.headers["content-security-policy"]
+    for wrong in ("1", "-1", "a.pdf", "..%2Fpurchases.json"):
+        assert api("GET", f"/money/entries/plain/documents/{wrong}", scope="read").status_code in (404, 422), wrong
+    assert api("GET", "/money/entries/..%2Fplain/documents/0", scope="read").status_code == 404
+    secret = tmp_path / "secret.pdf"
+    secret.write_bytes(b"%PDF-1.4 secret")
+    os.remove(kept)
+    os.symlink(secret, kept)
+    assert api("GET", path, scope="read").status_code == 404
+    os.remove(kept)
+    with open(kept, "wb") as handle:
+        handle.write(b"<script>")
+    assert api("GET", path, scope="read").status_code == 422
+
+
+def test_an_order_that_names_a_file_elsewhere_gives_nothing_away(service, api, tmp_path):  # noqa: F811
+    (tmp_path / "secret.pdf").write_bytes(b"%PDF-1.4 secret")
+    save_old(service, [order("evil", one(1, 1, 1.0), attachments=["../../secret.pdf", str(tmp_path / "secret.pdf")])])
+    os.makedirs(service.attachments_dir)
+    for number in (0, 1):
+        assert api("GET", f"/money/entries/evil/documents/{number}", scope="read").status_code == 404
+
+
+def test_what_a_sale_can_take_and_would_earn(world, service, api):  # noqa: F811
+    first = record(api, "buy", line(1, 1, "26.00"), date="2026-02-12", counterparty="Shop A")["id"]
+    record(api, "buy", line(1, 2, "63.00"), date="2026-08-25", counterparty="Shop B")
+    record(api, "buy", line(1, 1, "1.00", expected=1), date="2026-08-26")
+    item = "card:" + card(1).item().key
+    ask = {"item": item, "date": "2026-11-21", "amount": "44.00", "costs": "4.00", "collection": "main.json"}
+    found = ok(api("GET", "/money/sale-options", scope="read", **ask))
+    assert [(c["bought_from"], c["cost"], c["result"], c["available"]) for c in found["choices"]] == [("Shop A", "26.00", "14.00", 1), ("Shop B", "31.50", "8.50", 2)]
+    assert found["on_the_way"] == 1 and [(s["storage"], s["quantity"]) for s in found["stacks"]] == [("Box", 3)]
+    assert ok(api("GET", "/money/sale-options", scope="read", **{**ask, "quantity": 2}))["choices"][0]["result"] is None  # it has only one
+    assert ok(api("GET", "/money/sale-options", scope="read", item=item, date="2026-03-01"))["choices"][0]["result"] is None
+    sold = record(api, "sell", line(1, 1, "44.00", sources=[{"lot": found["choices"][0]["lot_id"], "quantity": 1}]), date="2026-11-21",
+                  extras=[{"kind": "fee", "amount": "4.00"}])["id"]
+    row = next(e for e in listed(api)["entries"] if e["id"] == sold)
+    assert (row["total"], row["costs"], row["cost"], row["result"]) == ("44.00", "4.00", "26.00", "14.00")
+    assert entry(api, sold)["line_list"][0]["sources"][0]["entry_id"] == first
+    assert [c["bought_from"] for c in ok(api("GET", "/money/sale-options", scope="read", **ask))["choices"]] == ["Shop B"]
+    assert len(ok(api("GET", "/money/sale-options", scope="read", **{**ask, "without": sold}))["choices"]) == 2
+
+
+def test_a_sale_that_took_cards_out_says_that_they_stay_out(world, service, api, monkeypatch):  # noqa: F811
+    monkeypatch.setattr(sales, "sale_service", sales.SaleService(world.operations))
+    move(api)
+    stack = {"line": 0, "quantity": 1, "condition": "Near Mint", "language": "EN", "first_edition": False, "storage": "Box"}
+    sold = record(api, "sell", line(1, 1, "2.00"), apply_to={"collection": "main.json", "entries": [stack]})["id"]
+    assert "main.json" in entry(api, sold)["taken_from"][0]
+    assert "main.json" in ok(api("PUT", f"/money/entries/{sold}", sent(entry(api, sold), note="x")))["warnings"][-1]
+    assert "main.json" in ok(api("DELETE", f"/ledger/transactions/{sold}"))["warnings"][-1]
+
+
+def test_deleting_an_order_whose_copies_were_sold(world, service, api, monkeypatch):  # noqa: F811
+    monkeypatch.setattr(operations, "operations", world.operations)
+    move(api)
+    lot = entry(api, "plain")["transaction_id"]
+    sold = record(api, "sell", line(1, 2, "5.00"))["id"]
+    lost = record(api, "adjust", line(2, 1, None, reason="lost"))["id"]
+    before = {i: entry(api, i) for i in ("plain", sold, lost)}
+    assert {use["id"] for use in before["plain"]["used_by"]} == {sold, lost}
+    refused = api("DELETE", "/purchases/plain", remove_cards=False)
+    assert refused.status_code == 409 and entry(api, "plain") == before["plain"]
+    done = ok(api("DELETE", "/purchases/plain", remove_cards=False, release_sales=True))
+    assert api("GET", "/money/entries/plain", scope="read").status_code == api("GET", f"/money/entries/{lost}", scope="read").status_code == 404
+    after = entry(api, sold)
+    assert (after["total"], after["cost"], after["result"], after["line_list"][0]["unknown_quantity"]) == ("5.00", None, None, 2)
+    balanced(api)
+    ok(api("POST", "/undo", {"operation_id": done["operation_id"]}))
+    for i, was in before.items():
+        assert {k: v for k, v in entry(api, i).items() if k != "revision"} == {k: v for k, v in was.items() if k != "revision"}
+    assert lot == entry(api, "plain")["transaction_id"]
+    balanced(api)
+
+
+def test_an_opened_product_keeps_its_order(world, service, api):  # noqa: F811
+    product = world.product()
+    bought = world.stock(product, quantity=2, total="20.00")
+    world.start(product)
+    assert [use["type"] for use in entry(api, bought)["used_by"]] == ["open"]
+    assert api("DELETE", f"/purchases/{bought}", remove_cards=False, release_sales=True).status_code == 409
+    assert entry(api, bought)["total"] == "20.00"
+
+

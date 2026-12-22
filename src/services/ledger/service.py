@@ -494,17 +494,23 @@ class LedgerService:
 
         def change(draft: Draft) -> Dict[str, Any]:
             nonlocal entry
-            old = draft.get("tx", transaction_id, Transaction)
-            if old.type != data.type:
-                raise ConflictError(f"this is a {old.type!r} transaction; remove it and record a {data.type!r} instead")
-            if revision is not None and revision != old.revision:
-                raise ConflictError(f"changed meanwhile (now revision {old.revision}); load it again", old.id)
-            entry = complete(data, draft) if complete else data
-            draft.put_transaction(self.prepare(draft, entry, old=old, allow_duplicate=allow_duplicate))
+            entry = self.correct(draft, transaction_id, data, revision=revision, allow_duplicate=allow_duplicate, complete=complete)
             return {"id": transaction_id}
 
         return self.run(f"correct {data.type}", change, summary=lambda _: f"Corrected: {_describe(entry)}",
                         request_id=request_id, payload=[transaction_id, data, revision, allow_duplicate])
+
+    def correct(self, draft: Draft, transaction_id: str, data: TransactionInput, *, revision: Optional[int] = None,
+                allow_duplicate: bool = False, complete: Optional[Complete] = None) -> TransactionInput:
+        """The part of :meth:`update` inside an operation. Returns the completed input."""
+        old = draft.get("tx", transaction_id, Transaction)
+        if old.type != data.type:
+            raise ConflictError(f"this is a {old.type!r} transaction; remove it and record a {data.type!r} instead")
+        if revision is not None and revision != old.revision:
+            raise ConflictError(f"changed meanwhile (now revision {old.revision}); load it again", old.id)
+        entry = complete(data, draft) if complete else data
+        draft.put_transaction(self.prepare(draft, entry, old=old, allow_duplicate=allow_duplicate))
+        return entry
 
     def void(self, transaction_id: str, *, request_id: Optional[str] = None) -> Outcome:
         """Remove a transaction. Refused while sales or openings use its copies."""
@@ -520,24 +526,26 @@ class LedgerService:
     def receive(self, transaction_id: str, lines: Optional[Dict[str, int]] = None, *,
                 request_id: Optional[str] = None) -> Outcome:
         """Confirm that ordered copies arrived (``line id -> copies``; default: everything)."""
-        def change(draft: Draft) -> Dict[str, Any]:
-            tx = draft.get("tx", transaction_id, Transaction)
-            known, lots = {line.id: line for line in tx.lines}, draft.book().lots
-            # Without the copies that are known never to come.
-            waiting = {line_id: lots[f"{tx.id}:{line_id}"].expected if f"{tx.id}:{line_id}" in lots else 0 for line_id in known}
-            wanted = waiting if lines is None else lines
-            for line_id, count in wanted.items():
-                if line_id not in known:
-                    raise NotFoundError(f"line {line_id} not found")
-                if not 0 <= count <= waiting[line_id]:
-                    raise ConflictError(f"only {waiting[line_id]} copies of line {line_id} are still expected")
-                known[line_id].expected -= count
-            if any(wanted.values()):
-                draft.put_transaction(tx)
-            return {"id": tx.id, "copies": sum(wanted.values())}
+        return self.run("receive", lambda draft: self.arrived(draft, transaction_id, lines),
+                        summary=lambda r: f"{r['copies']} ordered copies arrived", request_id=request_id, payload=[transaction_id, lines])
 
-        return self.run("receive", change, summary=lambda r: f"{r['copies']} ordered copies arrived",
-                        request_id=request_id, payload=[transaction_id, lines])
+    @staticmethod
+    def arrived(draft: Draft, transaction_id: str, lines: Optional[Dict[str, int]]) -> Dict[str, Any]:
+        """The part of :meth:`receive` inside an operation."""
+        tx = draft.get("tx", transaction_id, Transaction)
+        known, lots = {line.id: line for line in tx.lines}, draft.book().lots
+        # Without the copies that are known never to come.
+        waiting = {line_id: lots[f"{tx.id}:{line_id}"].expected if f"{tx.id}:{line_id}" in lots else 0 for line_id in known}
+        wanted = waiting if lines is None else lines
+        for line_id, count in wanted.items():
+            if line_id not in known:
+                raise NotFoundError(f"line {line_id} not found")
+            if not 0 <= count <= waiting[line_id]:
+                raise ConflictError(f"only {waiting[line_id]} copies of line {line_id} are still expected")
+            known[line_id].expected -= count
+        if any(wanted.values()):
+            draft.put_transaction(tx)
+        return {"id": tx.id, "copies": sum(wanted.values())}
 
     def prepare(self, draft: Draft, data: TransactionInput, *, old: Optional[Transaction] = None,
                 allow_duplicate: bool = False) -> Transaction:

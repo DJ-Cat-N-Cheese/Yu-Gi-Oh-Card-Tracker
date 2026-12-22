@@ -16,7 +16,7 @@ from typing import Any, Callable, Dict, Iterable, List, Literal, Mapping, NamedT
 
 from pydantic import BaseModel, ConfigDict, Field
 
-from src.services.ledger.model import Extra, ItemRef, Line, Transaction
+from src.services.ledger.model import Extra, ItemRef, Line, Source, Transaction
 from src.services.ledger.money import exponent
 from src.services.ledger.service import Draft, ExtraInput, LineInput, TransactionInput, fingerprint
 from src.services.purchase_models import PLATFORMS, PurchaseItem, PurchaseOrder, PurchaseOrderInput
@@ -257,6 +257,34 @@ def show(record: Optional[OrderRecord], tx: Optional[Transaction]) -> Optional[P
     if order.total is None and to_minor(order.computed_total(), currency) != tx_total(tx):  # discounts, uneven prices per copy
         order.total = to_float(max(tx_total(tx), 0), currency)
     return order
+
+
+def release(draft: Draft, order: Transaction) -> None:
+    """Before an order goes: its sold copies stay sold, at an unknown cost. What was reported missing, lost or refunded of
+    it goes with it. Opened copies cannot be let go; the ledger refuses then."""
+    def ours(source: Source) -> bool:
+        return source.lot.partition(":")[0] == order.id
+
+    for tx in draft.transactions().values():
+        if tx.type not in ("sell", "adjust") or not any(ours(source) for line in tx.lines for source in line.sources):
+            continue
+        tx = tx.model_copy(deep=True)
+        for line in tx.lines:
+            gone = [source for source in line.sources if ours(source)]
+            if not gone:
+                continue
+            line.sources = [source for source in line.sources if not ours(source)]
+            copies = sum(source.quantity for source in gone)
+            if tx.type == "sell":
+                line.unknown_quantity += copies
+            else:
+                line.quantity = 0 if not line.sources else line.quantity - copies
+        kept = [line for line in tx.lines if tx.type == "sell" or line.quantity or line.sources]
+        if kept:
+            tx.lines = kept
+            draft.put_transaction(tx)
+        else:
+            draft.remove("tx", tx.id)
 
 
 class Orders(NamedTuple):

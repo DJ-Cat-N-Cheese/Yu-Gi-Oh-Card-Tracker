@@ -15,6 +15,7 @@ import os
 import re
 import shutil
 import uuid
+from functools import partial
 from typing import Any, Callable, Dict, Iterable, List, Optional, Tuple
 
 from src.core.file_locks import lock_for
@@ -23,7 +24,7 @@ from src.services.ledger.service import ConflictError, Draft, LedgerService, Out
 from src.services.purchase_models import (  # noqa: F401 - names used by callers of this module
     CONDITIONS, PLATFORMS, DuplicateOrderError, PurchaseItem, PurchaseOrder, PurchaseOrderInput, order_fingerprint,
 )
-from src.services.purchase_orders import KIND, MovePlan, OrderRecord, Orders, move_old, read, stated, write
+from src.services.purchase_orders import KIND, MovePlan, OrderRecord, Orders, move_old, read, release, stated, write
 from src.services.sealed.products import ProductService, product_service
 
 PURCHASES_DIR = os.path.join("data", "purchases")
@@ -263,9 +264,11 @@ class PurchasesService:
         done = self._change("undo order", order_id, change, summary=f"Marked order {order_id} undone (import undone)")
         return self.get_order(done.result["id"])
 
-    def _delete(self, draft: Draft, orders: Orders, order: PurchaseOrder) -> Dict[str, Any]:
+    def _delete(self, draft: Draft, orders: Orders, order: PurchaseOrder, release_sales: bool = False) -> Dict[str, Any]:
         record, tx = orders.parts(order.id)
         if tx is not None:
+            if release_sales:
+                release(draft, tx)
             draft.remove("tx", tx.id)
         if order.id in self._old():  # so that it does not come back from there
             draft.put(KIND, order.id, OrderRecord(id=order.id, state="deleted", created_at=order.created_at, updated_at=draft.now))
@@ -273,19 +276,20 @@ class PurchasesService:
             draft.remove(KIND, order.id)
         return {"id": order.id}
 
-    def check_delete(self, order_id: str) -> None:
+    def check_delete(self, order_id: str, release_sales: bool = False) -> None:
         """Raises what :meth:`delete_order` would, before anything else is changed for it."""
         with self.ledger.journal.lock:
             self.ledger.book()  # catches up with the file
             draft = Draft(self.ledger)
             orders = self._all(draft)
-            self._delete(draft, orders, self._get(orders, order_id))
+            self._delete(draft, orders, self._get(orders, order_id), release_sales)
             draft.book()
 
-    def delete_order(self, order_id: str, request_id: Optional[str] = None) -> Outcome:
-        """Only the order. Refused while sales or openings use its copies. With its cards and prices as one step:
+    def delete_order(self, order_id: str, request_id: Optional[str] = None, *, release_sales: bool = False) -> Outcome:
+        """Only the order. Refused while sales or openings use its copies; with ``release_sales`` its sales stay with an
+        unknown cost, and only openings refuse. With its cards and prices as one step:
         :func:`src.services.purchase_import.delete_order_with_cards`."""
-        return self._change("delete order", order_id, self._delete, summary=f"Deleted order {order_id}", action="delete", request_id=request_id)
+        return self._change("delete order", order_id, partial(self._delete, release_sales=release_sales), summary=f"Deleted order {order_id}", action="delete", request_id=request_id)
 
     def add_attachment(self, order_id: str, filename: str, content: bytes) -> PurchaseOrder:
         safe = re.sub(r"[^A-Za-z0-9._-]+", "_", os.path.basename(filename or "order.pdf"))[:80] or "order.pdf"
