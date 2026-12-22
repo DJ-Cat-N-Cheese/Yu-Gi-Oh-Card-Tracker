@@ -1,8 +1,11 @@
 import type { Query, QueryClient, QueryFilters } from "@tanstack/react-query";
 
+import { lastArrival } from "../api/client";
+import { checkConnection, isConnectionLost } from "../api/connection";
 import type { QueryArea } from "./keys";
 
-const HANGS_MS = 15_000;
+const QUIET_MS = 15_000;
+const LOST_MS = 120_000;
 /** For each query that is being loaded: ends when it was loaded once more. */
 const waiting = new WeakMap<Query, Promise<void>>();
 
@@ -23,17 +26,26 @@ export async function reload(client: QueryClient, filters: QueryFilters): Promis
   }));
 }
 
-/** When the running load has ended, whatever came of it. One that hangs is stopped. */
+/** When the running load has ended, whatever came of it. One that hangs is stopped; one that is only slow is not. */
 function ended(client: QueryClient, query: Query): Promise<void> {
   return new Promise((resolve) => {
-    const done = () => {
+    let quiet = 0;
+    const stopped = client.getQueryCache().subscribe((event) => event.query === query && done());
+    const timer = setInterval(() => void look(), QUIET_MS);
+    async function look(): Promise<void> {
+      quiet = performance.now() - lastArrival() < QUIET_MS ? 0 : quiet + QUIET_MS;
+      if (quiet === 0) return;
+      await checkConnection();
+      // Without a server, or if one that is there says nothing for so long that the request must have been lost.
+      if (isConnectionLost() || quiet >= LOST_MS) await client.cancelQueries({ queryKey: query.queryKey, exact: true });
+      done();
+    }
+    function done(): void {
       if (query.state.fetchStatus === "fetching") return;
-      clearTimeout(timer);
-      stop();
+      clearInterval(timer);
+      stopped();
       resolve();
-    };
-    const stop = client.getQueryCache().subscribe((event) => event.query === query && done());
-    const timer = setTimeout(() => void client.cancelQueries({ queryKey: query.queryKey, exact: true }).then(done), HANGS_MS);
+    }
   });
 }
 

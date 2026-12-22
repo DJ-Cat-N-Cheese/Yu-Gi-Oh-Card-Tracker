@@ -1,10 +1,9 @@
 import { type ReactNode, useEffect, useRef, useState } from "react";
 
 import { longDate } from "../data/money";
-import { amountIn, dateIn, type Reading } from "../data/reading";
-import { type KnownCodes, setCodeIn } from "../data/setCodes";
 import { Button, IconButton } from "./Button";
 import { Field, type InputProps } from "./FieldFrame";
+import type { ReadProps } from "./useReadField";
 
 const WAIT_MS = 600;
 
@@ -17,13 +16,12 @@ function typeInto(input: HTMLInputElement, text: string): void {
 
 const isPlainButton = (target: EventTarget | null) => target instanceof Element && target.closest("button:not([aria-haspopup]):not([role])") !== null;
 
-interface ReadFieldProps<Value> extends InputProps {
-  read: (text: string) => Reading<Value>;
+type ReadFieldProps<Value> = InputProps & ReadProps<Value> & {
   /** If it cannot be read. */
   wrong: string;
   before?: ReactNode;
   after?: ReactNode;
-}
+};
 
 /**
  * A field that reads what people type. The value stays the text; the line below says what was understood, asks if two
@@ -32,8 +30,7 @@ interface ReadFieldProps<Value> extends InputProps {
  */
 function ReadField<Value>({ label, hint, error, read, wrong, before, after, ...input }: ReadFieldProps<Value>) {
   const field = useRef<HTMLInputElement>(null);
-  const [inner, setInner] = useState(String(input.defaultValue ?? ""));
-  const text = input.value === undefined ? inner : String(input.value);
+  const text = input.value;
   const reading = read(text);
   /** Whether what is wrong shows already. */
   const [strict, setStrict] = useState(false);
@@ -102,7 +99,6 @@ function ReadField<Value>({ label, hint, error, read, wrong, before, after, ...i
             aria-invalid={control["aria-invalid"] ?? (asks && error ? true : undefined)}
             ref={field}
             onChange={(event) => {
-              setInner(event.target.value);
               if (!isOwn.current) setTyped(event.target.value);
               if (read(event.target.value).is === "read") setStrict(false);
               input.onChange?.(event);
@@ -126,23 +122,21 @@ function ReadField<Value>({ label, hint, error, read, wrong, before, after, ...i
 }
 
 /**
- * An amount of money: `12,5`, `€ 12.50` and `1.234,56` are understood, `1.000` is asked. The value stays the text;
- * `readAmount` gives the cents, or null as long as there is no certain amount.
+ * An amount of money: `12,5`, `€ 12.50` and `1.234,56` are understood, `1.000` and `12€50` are asked.
+ *
+ *     const price = useAmount();
+ *     <AmountField label="Price" {...price.props} />    // price.value: the cents, or null
  */
-export function AmountField({ currency = "€", ...input }: InputProps & { currency?: string }) {
-  return <ReadField inputMode="decimal" {...input} read={(text) => amountIn(text, currency)} wrong="Enter an amount, for example 12.50" before={<span aria-hidden="true">{currency}</span>} />;
+export function AmountField({ currency = "€", ...input }: InputProps & ReadProps<number> & { currency?: string }) {
+  return <ReadField inputMode="decimal" {...input} wrong="Enter an amount, for example 12.50" before={<span aria-hidden="true">{currency}</span>} />;
 }
 
-/**
- * A day: `22.12.2026`, `22.12.`, `22 Dec 2026` or from the calendar. The value stays the text; `readDate` gives
- * `2026-12-22`, or null. `past`: for purchases and sales, which are never in the future.
- */
-export function DateField({ past = false, ...input }: Omit<InputProps, "type"> & { past?: boolean }) {
+/** A day: `22.12.2026`, `22.12`, `5 Mai 2026` or from the calendar. With `useDay`, whose `value` is `2026-12-22` or null. */
+export function DateField(input: Omit<InputProps, "type"> & ReadProps<string>) {
   const native = useRef<HTMLInputElement>(null);
   return (
     <ReadField
       {...input}
-      read={(text) => dateIn(text, { past })}
       wrong="Enter a date, for example 22.12.2026"
       after={
         <>
@@ -170,7 +164,7 @@ function openCalendar(native: HTMLInputElement): void {
   }
 }
 
-/** A set code as printed or typed in a hurry; the catalog decides. `known` comes from `knownCodes`. */
-export function SetCodeField({ known, ...input }: InputProps & { known: KnownCodes }) {
-  return <ReadField autoCapitalize="characters" {...input} read={(text) => setCodeIn(text, known)} wrong="Enter a set code, for example LOB-EN001" />;
+/** A set code as printed or typed in a hurry; the catalog decides. With `useSetCode`. */
+export function SetCodeField(input: InputProps & ReadProps<string>) {
+  return <ReadField autoCapitalize="characters" {...input} wrong="Enter a set code, for example LOB-EN001" />;
 }

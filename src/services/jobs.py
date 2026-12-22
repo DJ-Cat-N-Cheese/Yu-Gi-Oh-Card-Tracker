@@ -112,7 +112,8 @@ def _now() -> str:
     return datetime.now(timezone.utc).isoformat(timespec="seconds")
 
 
-_FOLDERS = re.compile(r"(?<![\w:/\\.])(?:[A-Za-z]:)?(?:[\\/][^\\/\s'\":]+)+[\\/]")
+# A folder may have a space in its name, so rather too much goes than too little.
+_FOLDERS = re.compile(r"(?<![\w:/\\.])(?:[A-Za-z]:|\\)?(?:[\\/][^\\/\n'\":]+)+[\\/]")
 
 
 def plain_reason(error: Union[BaseException, str]) -> str:
@@ -247,6 +248,8 @@ class JobService:
             names = ("id", "version", "state", "total", "done", "position", "error", "started_at", "ended_at")
             run = JobRun(kind.kind, kind.title, counts=Counter(stored["counts"]), cancel_asked=stored.get("cancel_asked") is True,
                          **{name: stored[name] for name in names})
+            if not isinstance(stored["counts"], dict):
+                raise ValueError("its counts have the wrong form")
             texts, numbers = (run.error, run.started_at, run.ended_at), (run.done, *run.counts.values())
             if not (run.state in STATES and isinstance(run.id, str) and all(isinstance(text, (str, type(None))) for text in texts)
                     and all(type(number) is int for number in numbers) and type(run.total) in (int, type(None))):

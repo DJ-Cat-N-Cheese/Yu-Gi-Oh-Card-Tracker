@@ -27,7 +27,7 @@ import { Dialog } from "../ui/Dialog";
 import { CopyMarks, MarkLegend, StoragePlace } from "../ui/CopyMarks";
 import { Board, BoardArea, BoardCard } from "../ui/dnd/Board";
 import { SortableList } from "../ui/dnd/Sortable";
-import { AmountField, CheckBox, DateField, PasswordField, RadioList, readAmount, SearchInput, Select, SetCodeField, Switch, TextArea, TextField } from "../ui/Field";
+import { AmountField, CheckBox, DateField, PasswordField, RadioList, SearchInput, Select, SetCodeField, Switch, TextArea, TextField } from "../ui/Field";
 import { Figures } from "../ui/Figures";
 import { FileDrop } from "../ui/FileDrop";
 import { Fold } from "../ui/Fold";
@@ -50,6 +50,7 @@ import { SelectionBar } from "../ui/SelectionBar";
 import { Stepper } from "../ui/Stepper";
 import { type Column, type Sort, Table } from "../ui/Table";
 import { fieldsReady, useField } from "../ui/useField";
+import { useAmount, useDay, useSetCode } from "../ui/useReadField";
 import { Tabs } from "../ui/Tabs";
 import { VirtualList, VirtualWall } from "../ui/Virtual";
 
@@ -176,7 +177,10 @@ const KNOWN = knownCodes(["DS10-EN001", "DS10-DE001", "DS10-EN002", "LOB-EN001"]
 function Fields() {
   const [on, setOn] = useState(true);
   const [search, setSearch] = useState("lantern");
-  const [amount, setAmount] = useState("3,50");
+  const amount = useAmount({ start: "3,50" });
+  const dollars = useAmount({ currency: "$", optional: true });
+  const day = useDay({ past: true, optional: true });
+  const code = useSetCode({ known: KNOWN, optional: true });
   const [files, setFiles] = useState<string[]>([]);
   const [set, setSet] = useState<string | null>(null);
   const [level, setLevel] = useState<Range>({ from: 4, to: null });
@@ -188,9 +192,10 @@ function Fields() {
         <TextField label="Pages" error="Enter a number from 1 to 100." defaultValue="0" inputMode="numeric" />
         <PasswordField label="New password" autoComplete="new-password" />
         <Select label="Condition" defaultValue="Near Mint"><option>Mint</option><option>Near Mint</option><option>Played</option></Select>
-        <AmountField label="Price paid" value={amount} onChange={(event) => setAmount(event.target.value)} />
-        <DateField label="Bought on" past />
-        <SetCodeField label="Set code" known={KNOWN} />
+        <AmountField label="Price paid" {...amount.props} />
+        <AmountField label="Price in dollars" {...dollars.props} />
+        <DateField label="Bought on" {...day.props} />
+        <SetCodeField label="Set code" {...code.props} />
         <TextArea label="Notes" />
         <SearchInput label="Find in this list" value={search} onChange={setSearch} />
         <CheckBox label="First edition" defaultChecked />
@@ -460,7 +465,7 @@ function Charts() {
 /** Fields are checked when they are left. Save is never grey: it marks what is missing and goes there. */
 function CheckedForm() {
   const name = useField("", (text) => (text.trim() ? undefined : "Enter a name"));
-  const price = useField("", (text) => (readAmount(text) === null ? "Enter an amount, for example 12.50" : undefined));
+  const price = useAmount();
   return (
     <form
       noValidate

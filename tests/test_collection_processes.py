@@ -184,6 +184,7 @@ def test_the_api_says_busy(api, monkeypatch):  # noqa: F811
     monkeypatch.setattr(common.persistence_manager(), "load_with_revision", busy_now, raising=False)
     answer = api("GET", "/collections/main.json")
     assert answer.status_code == 503 and "Try again" in answer.json()["detail"] and answer.headers["Retry-After"]
+    assert answer.headers["X-OpenYuGi-Nothing-Saved"] == "true"
 
 
 def test_a_backup_does_not_start_while_something_is_saved(store, busy, tmp_path, monkeypatch):

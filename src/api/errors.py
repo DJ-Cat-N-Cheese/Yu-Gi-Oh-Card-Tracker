@@ -175,7 +175,7 @@ class UnexpectedErrorMiddleware:
 
 
 async def _collection_busy(_request: Request, exc: CollectionBusyError) -> Response:
-    return JSONResponse(error_body(503, str(exc)), status_code=503, headers={"Retry-After": "2"})
+    return JSONResponse(error_body(503, str(exc)), status_code=503, headers={"Retry-After": "2", **NOTHING_SAVED})
 
 
 def install_error_handlers(app: FastAPI) -> None:

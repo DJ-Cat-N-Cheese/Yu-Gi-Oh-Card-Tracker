@@ -30,11 +30,10 @@ from datetime import datetime, timezone
 from itertools import chain
 from typing import Any, Callable, Dict, Iterable, Iterator, List, Optional, Tuple
 
+from src.core import work_done
 from src.core.file_locks import lock_for
 from src.core.persistence import exclusive_files
 from src.core.process_lock import LockTimeout, lock_if_possible
-
-from src.core import work_done
 
 logger = logging.getLogger(__name__)
 
@@ -42,6 +41,7 @@ FORMAT_VERSION = 1
 MANIFEST_NAME = "manifest.json"
 DATA_PREFIX = "data/"
 CHUNK = 1024 * 1024
+STAGING_PREFIX = ".openyugi-backup-"
 BACKUPS_DIR_NAME = "backups"
 
 # Never in a bundle, never overwritten by a restore: secrets and machine-local state.
@@ -367,7 +367,7 @@ def export_bundle(output_path: str, data_dir: str = "data", include_images: bool
     files: Dict[str, str] = {}
     left_out: List[Dict[str, str]] = []
     taken: Dict[str, str] = {}
-    staging = tempfile.mkdtemp(prefix=".openyugi-backup-", dir=os.path.dirname(os.path.abspath(output_path)))
+    staging = tempfile.mkdtemp(prefix=STAGING_PREFIX, dir=os.path.dirname(os.path.abspath(output_path)))
     ours = (os.path.abspath(output_path), os.path.abspath(tmp))
     try:
         together = _copy_together(data_dir, staging)

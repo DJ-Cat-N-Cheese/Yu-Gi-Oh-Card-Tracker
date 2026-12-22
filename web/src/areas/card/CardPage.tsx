@@ -26,6 +26,7 @@ import { List, Row, Thumb } from "../../ui/Row";
 import { Tabs } from "../../ui/Tabs";
 import { useAddressTab } from "../../ui/useAddressTab";
 import { VirtualList } from "../../ui/Virtual";
+import { reloadPage } from "../../ui/reloadPage";
 import { AddCopyDialog } from "./AddCopyDialog";
 import { CopyRow } from "./CopyRow";
 import { priceChartQuery } from "./data";
@@ -253,7 +254,7 @@ function Prices({ library, card, printing }: { library: Library; card: number; p
   if ((error && !data) || failed) {
     return (
       <section aria-label="Price history">
-        <Note kind="bad" action={<Button small onClick={() => (failed ? window.location.reload() : void refetch())}>{failed ? "Reload the page" : "Try again"}</Button>}>
+        <Note kind="bad" action={<Button small onClick={() => void (failed ? reloadPage() : refetch())}>{failed ? "Reload the page" : "Try again"}</Button>}>
           The price history could not be loaded.{error && ` ${messageOf(error)}`}
         </Note>
       </section>

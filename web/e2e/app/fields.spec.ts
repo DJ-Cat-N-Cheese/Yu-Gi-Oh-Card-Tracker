@@ -36,6 +36,17 @@ for (const answer of ["€1.00", "€1,000.00"]) {
   });
 }
 
+test("what is only likely is asked, and Save waits for the answer", async ({ page }) => {
+  const price = field(page, "Price paid");
+  await price.fill("12€50");
+  await page.getByRole("button", { name: "€12.50", exact: true })[press(page)]();
+  await expect(price).toHaveValue("12.50");
+  const dollars = field(page, "Price in dollars");
+  await dollars.fill("€12");
+  await dollars.blur();
+  await expect(dollars).toHaveAccessibleDescription("Enter the amount in $, for example 12.50");
+});
+
 test("a question stays when the field is left", async ({ page }) => {
   const price = field(page, "Price paid");
   await price.fill("1.000");

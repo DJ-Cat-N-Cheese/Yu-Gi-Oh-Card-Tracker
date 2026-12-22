@@ -61,6 +61,7 @@ export function knownCodes(codes: readonly string[], regions: Regions): KnownCod
 
 const read = (code: string): Reading<string> => ({ is: "read", value: code, text: code, words: code });
 const MOST_CHOICES = 8;
+const which = (codes: readonly string[]) => (codes.length > MOST_CHOICES ? `Which printing? These are ${MOST_CHOICES} of ${codes.length}; type more of the code` : "Which printing?");
 const choicesOf = (codes: readonly string[]) => codes.toSorted().slice(0, MOST_CHOICES).map((code) => ({ label: code, text: code }));
 
 /**
@@ -76,10 +77,11 @@ export function setCodeIn(typed: string, { all, alike, withoutRegion: bare }: Kn
   const same = similar.filter((code) => joined(code) === key);
   const languages = bare.get(key) ?? [];
   if (languages.length > 1 || (languages.length === 1 && same.length === 0)) {
-    return { is: "ask", question: "Which printing?", choices: choicesOf([...new Set([...languages, ...same])]) };
+    const codes = [...new Set([...languages, ...same])];
+    return { is: "ask", question: which(codes), choices: choicesOf(codes) };
   }
   if (same.length === 1) return read(same[0]!);
-  if (same.length > 1) return { is: "ask", question: "Which printing?", choices: choicesOf(same) };
+  if (same.length > 1) return { is: "ask", question: which(same), choices: choicesOf(same) };
   if (similar.length > 0) return { is: "ask", question: "Did you mean", choices: choicesOf(similar) };
   let inSet = 0;
   const prefix = text.toUpperCase().split(/[^A-Z0-9]+/, 1)[0]!;
@@ -87,5 +89,5 @@ export function setCodeIn(typed: string, { all, alike, withoutRegion: bare }: Kn
     if (joined(code).startsWith(key)) return { is: "open" };
     if (code.startsWith(`${prefix}-`)) inSet++;
   }
-  return { is: "wrong", why: `No printing ${text.toUpperCase()}${inSet > 0 ? `. ${prefix} has ${inSet.toLocaleString("en-US")} printings` : ""}` };
+  return { is: "wrong", why: `No printing ${text.toUpperCase()}${inSet > 0 ? `. ${prefix} has ${inSet.toLocaleString("en-US")} ${inSet === 1 ? "printing" : "printings"}` : ""}` };
 }

@@ -5,7 +5,7 @@ import { money, type TotalValue } from "../data/money";
 import { IconButton } from "./Button";
 import { Icon } from "./Icon";
 
-const WORDS = { card: ["card", "cards"], printing: ["printing", "printings"], copy: ["copy", "copies"], deck: ["deck", "decks"] } as const;
+const WORDS = { card: ["card", "cards"], deck: ["deck", "decks"], printing: ["printing", "printings"], copy: ["copy", "copies"] } as const;
 type What = keyof typeof WORDS;
 
 const wordFor = (number: number, what: What): string => WORDS[what][number === 1 ? 0 : 1];

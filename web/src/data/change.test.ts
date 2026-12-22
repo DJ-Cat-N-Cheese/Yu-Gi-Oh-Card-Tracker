@@ -40,6 +40,26 @@ test("news during a load does not stop it; one more load follows, however much n
   leave();
 });
 
+test("a slow load is not stopped while the server is there, a lost one is", async () => {
+  vi.useFakeTimers();
+  const fetches = vi.spyOn(globalThis, "fetch").mockImplementation(async () => new Response("{}"));
+  const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+  let stopped = 0;
+  const observer = new QueryObserver(client, {
+    queryKey: collectionKey("Slow.json"),
+    queryFn: ({ signal }) => new Promise(() => signal.addEventListener("abort", () => stopped++)),
+  });
+  const leave = observer.subscribe(() => undefined);
+  void refresh(client, ["collections"]);
+  await vi.advanceTimersByTimeAsync(100_000);
+  expect(stopped).toBe(0);
+  await vi.advanceTimersByTimeAsync(40_000); // nothing at all for two minutes
+  expect(stopped).toBe(1);
+  leave();
+  fetches.mockRestore();
+  vi.useRealTimers();
+});
+
 test("a query outside the areas does not compile", () => {
   // @ts-expect-error -- "collection" is no area, so no change would ever refresh it
   expect(new QueryClient().getQueryData(["collection", "Demo.json"])).toBeUndefined();

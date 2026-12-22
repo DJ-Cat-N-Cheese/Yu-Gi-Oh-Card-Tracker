@@ -12,8 +12,8 @@ from pydantic import BaseModel, ConfigDict, Field
 
 from src.api.ledger_common import IdempotencyKey, _error, call, ledger_router, nothing_saved
 from src.core.persistence import SaveConflictError, sanitize_collection_filename
-from src.services import operations as combined
 from src.core.process_lock import LockTimeout
+from src.services import operations as combined
 from src.services.ledger.service import CombinedOperation, ConflictError, NotFoundError
 from src.services.undo_service import UndoError, UndoService
 
@@ -101,14 +101,13 @@ def _affects(record: Dict[str, Any]) -> List[str]:
 def _of_collection(filename: str, limit: int) -> List[UndoEntry]:
     known = {r["id"]: r for r in combined.operations.list(limit=1_000_000)}
     out, blockers = [], combined.operations.blockers(filename)
-    for place, entry in enumerate(reversed(combined.operations.changelog.load_history(filename)[-limit:])):
+    for entry in reversed(combined.operations.changelog.load_history(filename)[-limit:]):
         operation = known.get(entry.get("operation_id") or "")
         name = operation["id"] if operation else f"{filename}#{entry.get('id')}"
-        first = blockers.get(name)
-        possible = place == 0 or (operation is not None and first is None)
+        first = blockers.get(name) if operation else None  # a change of cards only can be undone in any order
         out.append(UndoEntry(id=name, at=_time(entry.get("timestamp") or 0), undo_first=first[0] if first else None,
-                             summary=combined.describe(entry), affects=_affects(operation) if operation else ["collection"], possible=possible,
-                             reason="" if possible else f"undo \"{first[1]}\" first" if first else "undo the later changes first"))
+                             summary=combined.describe(entry), affects=_affects(operation) if operation else ["collection"], possible=first is None,
+                             reason=f"undo \"{first[1]}\" first" if first else ""))
     return out
 
 
