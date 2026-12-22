@@ -503,7 +503,8 @@ test("one press after another on different cards: each takes the card that was a
     const whole = cards().map(({ dataset }) => dataset.stack!);
     const chosen: string[] = [];
     let inTime = true;
-    for (const pause of [150, 200, 250, 150, 200, 250]) {
+    // Between the end of the last glide and the next closing: nobody can be sure of a card that is moving.
+    for (const pause of [230, 250, 270, 230, 250, 270]) {
       const card = cards()[2]!;
       const { x, y, width, height } = card.getBoundingClientRect();
       chosen.push(card.dataset.stack!);
