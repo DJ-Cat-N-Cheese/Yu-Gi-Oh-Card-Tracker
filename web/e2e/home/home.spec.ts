@@ -287,3 +287,18 @@ test("what is only known as a price of the card stands beside the value and neve
     await page.screenshot({ path: `test-results/look-general${address.replaceAll("/", "-")}-${test.info().project.name}.png` });
   }
 });
+
+test("the pictures at the top do not wait for the card list", async ({ page }) => {
+  await ownCollection(page, "Fan", [DRAGON, KNIGHT]);
+  let isHeld = true;
+  await page.route("**/api/v1/app/catalog/**", (route) => (isHeld ? undefined : route.continue()));
+  await openSignedIn(page, "/");
+  await expect(page.locator(".home-fan > span")).toHaveCount(3); // calm places
+  await expect(page.locator(".home-fan img")).toHaveCount(0);
+  isHeld = false;
+  await page.reload();
+  await expect(page.locator(".home-fan img")).toHaveCount(2);
+  isHeld = true;
+  await page.reload();
+  await expect(page.locator(".home-fan img")).toHaveCount(2); // those of the last time
+});
