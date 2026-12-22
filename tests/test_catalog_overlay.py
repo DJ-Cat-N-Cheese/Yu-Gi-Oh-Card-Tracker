@@ -342,7 +342,7 @@ ADMIN_CALLS = [
     ("POST", "/api/v1/db/duplicates/undo", {}),
 ]
 READ_CALLS = [
-    ("GET", "/api/v1/db/overlay"), ("GET", "/api/v1/db/overlay/summary"), ("GET", "/api/v1/db/overlay/migration"),
+    ("GET", "/api/v1/db/overlay"), ("GET", "/api/v1/db/overlay/summary"), ("GET", "/api/v1/db/overlay/baked"), ("GET", "/api/v1/db/overlay/migration"),
     ("GET", "/api/v1/banlists"), ("GET", "/api/v1/banlists/TCG"),
     ("GET", "/api/v1/db/update"), ("GET", "/api/v1/db/update/items"), ("GET", "/api/v1/db/duplicates"),
 ]

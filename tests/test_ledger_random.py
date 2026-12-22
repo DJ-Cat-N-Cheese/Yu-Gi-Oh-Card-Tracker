@@ -7,12 +7,14 @@ import random
 
 import pytest
 
-from src.services.ledger.book import LedgerError
+from src.services.ledger.book import LedgerError, build_book
+from src.services.ledger.model import Hold, Pull, Transaction
 from src.services.ledger.money import convert
 from src.services.ledger.service import ConflictError, LedgerService, NotFoundError, TransactionInput
-from src.services.sealed.openings import FinishOpening, IncompleteOpening, MissingValues, OpeningChange
+from src.services.results_service import ResultsService
+from src.services.sealed.openings import Assignment, FinishOpening, IncompleteOpening, MissingValues, OpeningChange
 from src.services.sealed.products import FixedCard, ProductInput
-from tests.ledger_helpers import card, thing, world  # noqa: F401
+from tests.ledger_helpers import card, check_results, thing, world  # noqa: F401
 
 REFUSED = (LedgerError, ConflictError, NotFoundError, IncompleteOpening, MissingValues)
 
@@ -98,6 +100,15 @@ def test_money_adds_up_whatever_happens(world, seed):
             world.assign(*[card(rng.randrange(1, 40), rng.choice(["TDE", "TDF", "PRM"])) for _ in range(3)],
                          opening_id=rng.choice(views()).transaction.id, pack=rng.choice([None, None, 0, 1, 2]))
 
+    def wait():
+        waiting = [h.source_ref for v in opened.views() for h in v.holds]
+        if waiting and rng.random() < 0.6:
+            ref = rng.choice(waiting)
+            rng.choice([lambda: opened.drop_holds([ref]), lambda: opened.assign([Assignment(
+                card=card(rng.randrange(1, 40), rng.choice(["TDE", "TDF"])), source_ref=ref)])])()
+        elif views():
+            opened.hold(f"hold-{rng.randrange(10**9)}", opening_id=rng.choice([None, rng.choice(views()).transaction.id]))
+
     def correct():
         if views(True):
             view = rng.choice(views(True))
@@ -124,7 +135,7 @@ def test_money_adds_up_whatever_happens(world, seed):
     def undo_at_once():
         before, count = dict(ledger.journal.records), len(ledger.journal.operations)
         try:
-            rng.choice([buy, scan, correct, end, sell])()
+            rng.choice([buy, scan, wait, correct, end, sell])()
         finally:
             if len(ledger.journal.operations) == count + 1:
                 ledger.undo(ledger.journal.operations[-1].id)
@@ -138,7 +149,8 @@ def test_money_adds_up_whatever_happens(world, seed):
                 {"id": row.id, "item": row.item, "quantity": row.quantity, "amount": "444" if old.currency == "JPY" else "33.33"}
                 for row in old.lines]))
 
-    steps, done = [buy, buy, sell, refund, lose, start, start, unpack, scan, scan, scan, correct, correct, end, undo,
+    results = ResultsService(ledger, world.store)
+    steps, done = [buy, buy, sell, refund, lose, start, start, unpack, scan, scan, scan, wait, wait, correct, correct, end, undo,
                    undo_at_once, edit], 0
     for _ in range(130):
         step, before = rng.choice(steps), dict(ledger.journal.records)
@@ -148,10 +160,12 @@ def test_money_adds_up_whatever_happens(world, seed):
         except REFUSED:
             assert content(ledger.journal.records) == content(before)
         book = ledger.book()
+        assert book == build_book(ledger.records("tx", Transaction), ledger.records("pull", Pull), ledger.records("hold", Hold)), step.__name__
         balance = book.balance()
         assert balance["difference"] == 0
         assert balance["acquired"] + balance["discounts_waiting"] == sum(paid(entry) for entry in ledger.list(type="buy"))
         assert all(lot.cost is None or lot.cost >= 0 for lot in book.lots.values()), step.__name__
+        check_results(world, results)
         for view in views():
             result = view.result
             if result.cost is not None:

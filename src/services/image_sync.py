@@ -47,6 +47,7 @@ from datetime import datetime, timezone
 from typing import Any, Awaitable, Callable, Dict, List, Mapping, Optional, Protocol, Sequence, Tuple
 from urllib.parse import urlsplit
 
+from src.core import rarities
 from src.core.file_locks import lock_for
 
 logger = logging.getLogger(__name__)
@@ -71,6 +72,7 @@ KONAMI_CARD_URL = "https://www.db.yugioh-card.com/yugiohdb/card_search.action?op
 MAX_IMAGE_BYTES = 15 * 1024 * 1024
 SMALL_WIDTH = 168  # YGOPRODeck's cards_small width; used when scaling a Yugipedia original
 MAX_LIST = 500  # entries per list in a report
+NO_KONAMI_ROWS = "no stored Konami print rows (the app does not read Konami's card pages)"
 NO_IMAGE_ID = "no image id in the catalog"
 
 ATTRIBUTION = {
@@ -81,20 +83,6 @@ ATTRIBUTION = {
 }
 SOURCES = ("ygoprodeck", "ygoresources", "yugipedia")
 
-# Rarity names -> Yugipedia file-name abbreviations (used when the catalog has no rarity code).
-RARITY_ABBR = {
-    "common": "C", "short print": "SP", "super short print": "SSP", "rare": "R", "super rare": "SR",
-    "ultra rare": "UR", "secret rare": "ScR", "ultimate rare": "UtR", "ghost rare": "GR",
-    "gold rare": "GUR", "gold secret rare": "GScR", "premium gold rare": "PGR", "platinum rare": "PlR",
-    "platinum secret rare": "PlScR", "prismatic secret rare": "PScR", "quarter century secret rare": "QCScR",
-    "starlight rare": "StR", "collector's rare": "CR", "collectors rare": "CR", "starfoil rare": "SFR",
-    "shatterfoil rare": "SHR", "mosaic rare": "MSR", "parallel rare": "PR", "ultra parallel rare": "UPR",
-    "ghost/gold rare": "GGR", "10000 secret rare": "10000ScR", "duel terminal normal parallel rare": "DNPR",
-    "duel terminal rare parallel rare": "DRPR", "duel terminal super parallel rare": "DSPR",
-    "duel terminal ultra parallel rare": "DUPR", "prismatic ultimate rare": "PUR",
-    "prismatic collector's rare": "PCR", "ultra secret rare": "UScR", "extra secret rare": "EScR",
-    "normal parallel rare": "NPR", "super parallel rare": "SPR", "secret parallel rare": "ScPR",
-}
 EDITION_RANK = {"1E": 0, "UE": 1, "LE": 2}
 
 FILENAME_RE = re.compile(r"^(?P<id>[0-9]{1,12})(?P<high>_high)?\.(?P<ext>jpg|png)$")
@@ -388,9 +376,9 @@ def split_set_code(set_code: str) -> Optional[Tuple[str, str]]:
 def rarity_abbr(rarity: Optional[str], rarity_code: Optional[str]) -> Optional[str]:
     """Yugipedia's rarity abbreviation. The rarity name wins: YGOPRODeck's codes differ
     from Yugipedia's for several rarities (``(PS)`` is Yugipedia's ``PlScR``)."""
-    named = RARITY_ABBR.get((rarity or "").strip().lower())
+    named = rarities.find(rarity)
     if named:
-        return named
+        return named.yugipedia_short
     code = (rarity_code or "").strip().strip("()").strip()
     return code or None
 
@@ -787,12 +775,12 @@ class ImageSync:
                 self.index.save()
                 saved_at = self.art.lookups
             konami_id = (self.index.data["konami_ids"].get(str(card_id)) or {}).get("konami_id")
-            rows = await self.art.konami_prints(konami_id, self.max_lookups) if konami_id else None
+            rows = await self.art.konami_prints(konami_id) if konami_id else None
             if rows is None:
                 check["pending"] += 1
                 why = ("no Konami id for this card" if not konami_id and str(card_id) in self.index.data["konami_ids"]
-                       else self.art.konami_blocked or "Konami page not fetched yet (lookup budget)")
-                status = "unverified" if not konami_id and str(card_id) in self.index.data["konami_ids"] else "pending"
+                       else NO_KONAMI_ROWS if konami_id else "Konami id not looked up yet (lookup budget)")
+                status = "unverified" if konami_id or str(card_id) in self.index.data["konami_ids"] else "pending"
                 for position in positions:
                     result[position] = {"status": status, "detail": {"reason": why}}
                 continue
@@ -850,12 +838,9 @@ class ImageSync:
             if not konami_id:
                 notes.append("no Konami id for this passcode" if known else "Konami id not looked up yet")
         if konami_id:
-            rows = await self.art.konami_prints(konami_id, self.max_lookups)
+            rows = await self.art.konami_prints(konami_id)
             if rows is None:
-                if self.art.konami_blocked:
-                    notes.append(self.art.konami_blocked)
-                else:
-                    return {"status": "pending", "reason": "lookup budget of this run used up; run again to continue"}
+                notes.append(NO_KONAMI_ROWS)
             else:
                 override = self.index.data["art_overrides"].get(str(target.image_id))
                 arts: Dict[int, List[Printing]] = {}
@@ -1206,8 +1191,6 @@ class ImageSync:
         groups = [PoliteFetcher.group(u) for u in self.fetcher.requests]
         report["requests"] = {"total": len(groups), "lookups": self.art.lookups,
                               **{g: groups.count(g) for g in ("ygoprodeck", "konami", "ygoresources", "yugipedia")}}
-        if self.art.konami_blocked:
-            report["konami_blocked"] = self.art.konami_blocked
         report["seconds"] = round(time.monotonic() - started, 1)
         report["finished_at"] = datetime.now(timezone.utc).isoformat(timespec="seconds")
         report["cancelled"] = self.cancelled

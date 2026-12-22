@@ -823,7 +823,7 @@ class PricingService:
                 set_price = parse_price(getattr(card_set, "set_price", None))
                 img_id = card_set.image_id if card_set.image_id is not None else default_img
                 var_id = card_set.variant_id or generate_variant_id(
-                    card.id, card_set.set_code, card_set.set_rarity, img_id
+                    card.id, card_set.set_code, card_set.set_rarity, img_id, card_set.set_name
                 )
                 if set_price is None or set_price <= 0:
                     if has_card_price:

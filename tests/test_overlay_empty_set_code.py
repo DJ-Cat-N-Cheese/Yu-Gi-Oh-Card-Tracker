@@ -236,3 +236,31 @@ def test_values_emptied_locally_are_listed_in_the_report(make):
         {"card_id": DMG, "name": "Dark Magician Girl", "fields": {"race": {"local": "", "upstream": "Normal"}}}]
     assert report["counts"]["missing_locally"] == 1 and report["needs_review"] == 0
     assert str(DMG) not in service.get_overlay()["languages"]["en"]["cards"]
+
+
+def test_every_way_to_add_a_printing_without_a_code_gives_the_id_of_the_catalog():  # C1-17
+    from src.core.models import ApiCard, Collection, CollectionCard, CollectionVariant
+    from src.services.collection_editor import CollectionEditor
+    from src.services.importers.resolver import _variant_id_for
+
+    def printing(facts, rarity="Ultra Rare"):
+        return {**facts, "set_rarity": rarity, "variant_id": generate_variant_id(DMG, "", rarity, DMG, facts["set_name"])}
+
+    def add(card, collection, rarity="Ultra Rare"):
+        CollectionEditor.apply_change(collection, card, "", rarity, "EN", 1, "Near Mint", False, image_id=DMG, mode="ADD")
+        return [v.variant_id for v in collection.cards[0].variants]
+
+    raw = _dmg(printing(STAINLESS), printing(OTHER_STEEL, "Secret Rare"))
+    card = ApiCard(**raw)
+    known = {p.set_rarity: p.variant_id for p in card.card_sets if not p.set_code}
+    for rarity, variant_id in known.items():
+        assert add(card, Collection(name="C"), rarity) == [variant_id]
+        assert next(_variant_id_for(card, p) for p in card.card_sets if not p.set_code and p.set_rarity == rarity) == variant_id
+    # What is owned keeps its id, and a second copy joins it.
+    old = generate_variant_id(DMG, "", "Ultra Rare", DMG)
+    owned = Collection(name="C", cards=[CollectionCard(card_id=DMG, name="x", variants=[
+        CollectionVariant(variant_id=old, set_code="", rarity="Ultra Rare", image_id=DMG)])])
+    assert add(card, owned) == [old]
+    # Two printings fit: nothing is guessed. A printing with a code never depends on the name of its set.
+    assert add(ApiCard(**_dmg(printing(STAINLESS), printing(OTHER_STEEL))), Collection(name="C")) == [old]
+    assert generate_variant_id(DMG, "MFC-000", "Secret Rare", DMG, "A") == generate_variant_id(DMG, "MFC-000", "Secret Rare", DMG)

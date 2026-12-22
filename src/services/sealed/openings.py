@@ -12,22 +12,22 @@ and each ``source_ref`` at most once.
 
 from __future__ import annotations
 
-from collections import defaultdict
+from collections import Counter, defaultdict
 from dataclasses import dataclass, field
 from datetime import date as date_type
-from typing import Any, Dict, Iterable, List, Literal, Optional, Set, Tuple
+from typing import Any, Callable, Dict, Iterable, List, Literal, Mapping, Optional, Set, Tuple
 
 from pydantic import BaseModel, ConfigDict, Field, field_validator
 
 from src.services.ledger.book import OpeningResult, opening_progress
-from src.services.ledger.model import Line, OpenInfo, Pull, Source, Transaction, UnitInfo, Valuation
+from src.services.ledger.model import Hold, Line, OpenInfo, Pull, Source, Transaction, UnitInfo, Valuation
 from src.services.ledger.money import BASE_CURRENCY, parse_amount, portion
 from src.services.ledger.service import (
-    Amount, ConflictError, Draft, LedgerService, NotFoundError, Outcome, ledger_service, new_id,
+    Amount, ConflictError, Draft, LedgerService, NotFoundError, Outcome, fingerprint, ledger_service, new_id,
 )
 from src.services.sealed import prices
 from src.services.sealed.matching import (
-    ClosedProduct, OpeningState, OrderedCopy, Suggestion, card_language, ordered_copies, place, suggest, twin,
+    ClosedProduct, OpeningState, OrderedCopy, Suggestion, card_language, language_refusal, ordered_copies, place, suggest, twin,
 )
 from src.services.sealed.scan_target import ScanTarget
 from src.services.sealed.products import SealedProduct
@@ -45,12 +45,13 @@ class MissingValues(ValueError):
 class IncompleteOpening(ValueError):
     """Finishing now would leave cards unrecorded; the owner has to agree to that."""
 
-    def __init__(self, packs: Optional[int], cards: Optional[int]) -> None:
-        self.packs, self.cards = packs, cards
+    def __init__(self, packs: Optional[int], cards: Optional[int], undecided: int = 0) -> None:
+        self.packs, self.cards, self.undecided = packs, cards, undecided
         parts = ["an unknown number of packs" if packs is None else _count(packs, "pack") if packs else "",
                  "an unknown number of cards from recorded packs" if cards is None
                  else f"{_count(cards, 'card')} from recorded packs" if cards else ""]
-        super().__init__("not recorded yet: " + " and ".join(p for p in parts if p))
+        waiting = f"; {_count(undecided, 'card')} still to be decided in Review" if undecided else ""
+        super().__init__("not recorded yet: " + " and ".join(p for p in parts if p) + waiting)
 
 
 def _count(number: int, one: str) -> str:
@@ -145,7 +146,7 @@ class FinishOpening(_Input):
 
 @dataclass
 class AssignResult:
-    status: Literal["assigned", "already_assigned", "from_order", "needs_choice", "ordinary"]
+    status: Literal["assigned", "already_assigned", "from_order", "needs_choice", "ordinary", "held"]
     source_ref: Optional[str]
     pull_id: Optional[str] = None
     opening_id: Optional[str] = None
@@ -163,6 +164,7 @@ class OpeningView:
     costs: Dict[str, Optional[int]]
     sold: Dict[str, bool]
     estimated: Set[str]
+    holds: List[Hold] = field(default_factory=list)  # scanned cards to be decided, by pack
 
 
 class OpeningService:
@@ -195,13 +197,20 @@ class OpeningService:
         return self._refs - {p.source_ref for p in pulls.values()}
 
     @staticmethod
-    def _states(transactions: Dict[str, Transaction], pulls: Dict[str, Pull]) -> Dict[str, OpeningState]:
+    def _states(transactions: Dict[str, Transaction], pulls: Dict[str, Pull], holds: Dict[str, Hold]) -> Dict[str, OpeningState]:
         """Running openings; cases unpacked in one step are finished and never appear."""
         grouped: Dict[str, List[Pull]] = defaultdict(list)
         for pull in pulls.values():
             grouped[pull.opening_id].append(pull)
-        return {tx.id: OpeningState.build(tx, grouped[tx.id]) for tx in transactions.values()
-                if tx.type == "open" and not tx.open.finished}
+        return {tx.id: OpeningState.build(tx, grouped[tx.id], [h for h in holds.values() if h.opening_id == tx.id])
+                for tx in transactions.values() if tx.type == "open" and not tx.open.finished}
+
+    @staticmethod
+    def _state(draft: Draft, tx: Transaction, without: Iterable[str] = ()) -> OpeningState:
+        """One opening as it is in this draft, without some of its cards or kept places."""
+        gone = set(without)
+        return OpeningState.build(tx, [p for p in draft.pulls().values() if p.opening_id == tx.id and p.id not in gone],
+                                  [h for h in draft.holds().values() if h.opening_id == tx.id and h.id not in gone])
 
     @staticmethod
     def _closed_products(products: Dict[str, SealedProduct], lots: List[Any], card: CardInput) -> List[ClosedProduct]:
@@ -232,7 +241,7 @@ class OpeningService:
         if info.units_total == 0 or not promos or (info.unit_valuation and (
                 info.unit_valuation.amount is not None or info.unit_valuation.set_by == "owner")):
             return
-        fitting = self._known_packs(draft, tx)
+        fitting = self.known_packs(draft.all("product", SealedProduct), tx)
         if len(fitting) == 1:
             info.unit_valuation = prices.price_adapter.quote(fitting[0].item(info.plan.get("language")), tx.date)
 
@@ -256,7 +265,7 @@ class OpeningService:
     def _add(state: OpeningState, pull: Pull) -> None:
         """Count a pull in the working state, so the next card of the same batch sees it."""
         state.pulls.append(pull)
-        state.progress = opening_progress(state.info, state.pulls)
+        state.progress = opening_progress(state.info, state.pulls, state.held)
         state.last_used = max(state.last_used + 1, pull.seq)
         if pull.slot is not None:
             state.slot_counts[pull.slot] += 1
@@ -368,7 +377,7 @@ class OpeningService:
             products = self.ledger.records("product", SealedProduct)
             lots = list(self.ledger.book().lots.values())
             released = self._released(pulls)
-        states = self._states(transactions, pulls)
+        states = self._states(transactions, pulls, self.ledger.records("hold", Hold))
         preferred_id = preferred_id or self.scanning_into()
         known = {p.source_ref: p for p in pulls.values() if p.source_ref}
         arrived = _arrived(transactions)
@@ -397,12 +406,13 @@ class OpeningService:
             out.append(found)
         return out
 
-    def assign(self, assignments: List[Assignment], *, preferred_id: Optional[str] = None,
-               request_id: Optional[str] = None, by: Literal["owner", "agent"] = "owner") -> Tuple[Outcome, List[AssignResult]]:
-        """Record cards. Those without a clear fit are reported back, never forced."""
+    def recording(self, assignments: List[Assignment], preferred_id: Optional[str] = None,
+                  by: Literal["owner", "agent"] = "owner") -> Callable[[Draft], Dict[str, Any]]:
+        """The change :meth:`assign` makes; also used as a part of a combined operation."""
         def change(draft: Draft) -> Dict[str, Any]:
             transactions, pulls = draft.transactions(), draft.pulls()
-            states = self._states(transactions, pulls)
+            holds = {h.source_ref: h for h in draft.holds().values()}
+            states = self._states(transactions, pulls, draft.holds())
             waiting = [lot for lot in self.ledger.book().lots.values() if lot.expected]
             names, arrived = _order_names(transactions), _arrived(transactions)
             placed: Dict[str, int] = defaultdict(int)
@@ -428,6 +438,7 @@ class OpeningService:
                         placed[given.order_lot_id] += 1
                         if given.source_ref:
                             arrived[given.source_ref] = given.order_lot_id
+                    self._drop_hold(draft, states, holds.pop(given.source_ref, None))
                     row.update(status="from_order")
                     continue
                 if given.source_ref in arrived:
@@ -435,7 +446,28 @@ class OpeningService:
                         row.update(status="from_order")
                         continue
                     self._expect_again(draft, arrived.pop(given.source_ref), given.source_ref)
-                if given.opening_id is None:
+                hold = holds.get(given.source_ref) if given.source_ref else None
+                if hold is not None and given.opening_id is None:  # decided now: it goes to the place it kept
+                    self._drop_hold(draft, states, hold)
+                    tx = self._opening(draft, hold.opening_id)
+                    state = states.get(tx.id) or states.setdefault(tx.id, self._state(draft, tx))
+                    unit, slot, reason = place(state, given.card)
+                    refusal = language_refusal(state, given.card)
+                    if unit is None and set_prefix(given.card.set_code) in (state.info.plan.get("set_codes") or []):
+                        unit = hold.unit  # its pack was closed or finished meanwhile, but the place is its own
+                    if (unit is None or refusal) and given.pack is None:
+                        draft.put("hold", hold.id, hold)
+                        state.held[hold.unit] += 1
+                        state.progress = opening_progress(state.info, state.pulls, state.held)
+                        row.update(status="needs_choice", opening_id=tx.id)
+                        row["warnings"].append(refusal or reason)
+                        continue
+                    if given.pack is not None:
+                        unit, slot, reason = self._place_by_owner(state, given.card, given.pack, row["warnings"])
+                    elif unit:
+                        unit, reason = hold.unit or unit, f"It kept its place in pack {hold.unit or unit}."
+                    assigned_by, reasons = "auto", [reason]
+                elif given.opening_id is None:
                     if given.source_ref is None:
                         raise ValueError("automatic assignment needs source_ref, so that no scan is counted twice")
                     found = suggest(given.card, states.values(), _left(ordered_copies(given.card, waiting, names), placed),
@@ -447,10 +479,11 @@ class OpeningService:
                     state, unit, slot = states[found.opening_id], found.unit, found.slot
                     assigned_by, reasons = "auto", found.reasons
                 else:
+                    self._drop_hold(draft, states, hold)
                     tx = self._opening(draft, given.opening_id)
-                    state = states.get(tx.id) or states.setdefault(tx.id, OpeningState.build(
-                        tx, [p for p in draft.pulls().values() if p.opening_id == tx.id]))
-                    unit, slot, reason = self._place_by_owner(state, given.card, given.pack, row["warnings"])
+                    state = states.get(tx.id) or states.setdefault(tx.id, self._state(draft, tx))
+                    stays = hold is not None and hold.opening_id == tx.id and given.pack is None and place(state, given.card)[0]
+                    unit, slot, reason = self._place_by_owner(state, given.card, hold.unit if stays else given.pack, row["warnings"])
                     assigned_by, reasons = by, ["Chosen by you." if by == "owner" else "Chosen by an assistant.", reason]
                 item = given.card.item()
                 double = twin(state, given.card, unit)
@@ -465,20 +498,93 @@ class OpeningService:
                 self._add(state, pull)
                 if pull.source_ref:
                     known[pull.source_ref] = pull
+                    holds.pop(pull.source_ref, None)
                 row.update(status="assigned", pull_id=pull.id)
                 if unit == 0:
                     with_promo.add(state.id)
             self._promo_added(draft, with_promo)
             return {"rows": rows}
 
+        return change
+
+    def assign(self, assignments: List[Assignment], *, preferred_id: Optional[str] = None,
+               request_id: Optional[str] = None, by: Literal["owner", "agent"] = "owner") -> Tuple[Outcome, List[AssignResult]]:
+        """Record cards. Those without a clear fit are reported back, never forced."""
         def summary(result: Dict[str, Any]) -> str:
             count = sum(1 for r in result["rows"] if r["status"] == "assigned")
             return f"Recorded {_count(count, 'card')} from opened products"
 
-        outcome = self.ledger.run("assign cards", change, summary=summary, request_id=request_id,
+        outcome = self.ledger.run("assign cards", self.recording(assignments, preferred_id, by), summary=summary, request_id=request_id,
                                   payload=[assignments, preferred_id], entity="opening", action="create")
         self.target.used()
         return outcome, self._assign_results(outcome, assignments, preferred_id)
+
+    # ------------------------------------------------------------------ cards to be decided
+    @staticmethod
+    def _drop_hold(draft: Draft, states: Dict[str, OpeningState], hold: Optional[Hold]) -> None:
+        if hold is None:
+            return
+        draft.remove("hold", hold.id)
+        state = states.get(hold.opening_id)
+        if state is not None:
+            state.held[hold.unit] -= 1
+            state.held += Counter()  # without the zeros
+            state.progress = opening_progress(state.info, state.pulls, state.held)
+
+    def hold(self, source_ref: str, *, opening_id: Optional[str] = None, reason: str = "",
+             request_id: Optional[str] = None) -> Tuple[Outcome, AssignResult]:
+        """A card was scanned but nobody knows yet which one it is. It keeps its place in the pack of the product
+        being scanned into, so that the next cards go to the right pack. If no product is chosen and not exactly
+        one has a pack in progress, no place is kept (``needs_choice``): the card only waits in Review."""
+        if not source_ref:
+            raise ValueError("source_ref is needed, so that no scan is counted twice")
+
+        def change(draft: Draft) -> Dict[str, Any]:
+            row: Dict[str, Any] = {"status": "held", "source_ref": source_ref, "warnings": []}
+            earlier = next((p for p in draft.pulls().values() if p.source_ref == source_ref), None)
+            if earlier is not None:
+                return {**row, "status": "already_assigned", "pull_id": earlier.id, "opening_id": earlier.opening_id, "pack": earlier.unit}
+            if source_ref in _arrived(draft.transactions()):
+                return {**row, "status": "from_order"}
+            kept = next((h for h in draft.holds().values() if h.source_ref == source_ref), None)
+            if kept is not None and opening_id in (None, kept.opening_id):
+                return {**row, "opening_id": kept.opening_id, "pack": kept.unit}
+            states = self._states(draft.transactions(), draft.pulls(), draft.holds())
+            self._drop_hold(draft, states, kept)
+            into = opening_id or self.scanning_into()
+            if into is None:
+                busy = [s for s in states.values() if any(not u.full and (u.count or u.held) for u in s.progress.units)]
+                into = busy[0].id if len(busy) == 1 else None
+            state = states.get(into or "")
+            if state is None or state.progress.current_unit is None:
+                if opening_id is not None:
+                    raise ConflictError("this product is not open (any more)" if state is None else f"every pack of {state.name} is full")
+                return {**row, "status": "needs_choice"}
+            mine = Hold(id=f"h-{fingerprint(source_ref)}", seq=draft.seq, opening_id=state.id, unit=state.progress.current_unit,
+                        source_ref=source_ref, reason=reason[:300], created_at=draft.now)
+            draft.put("hold", mine.id, mine)
+            return {**row, "opening_id": state.id, "pack": mine.unit}
+
+        outcome = self.ledger.run("keep a place", change, summary="Kept a place for a card to be decided", request_id=request_id,
+                                  payload=[source_ref, opening_id], entity="opening", action="create")
+        self.target.used()
+        row = outcome.result
+        return outcome, AssignResult(row["status"], source_ref, row.get("pull_id"), row.get("opening_id"), row.get("pack"))
+
+    def drop_holds(self, source_refs: List[str], *, request_id: Optional[str] = None) -> Outcome:
+        """These scans were no cards of a pack after all. Refs without a kept place are fine."""
+        def change(draft: Draft) -> Dict[str, Any]:
+            return self._drop(draft, set(source_refs))
+
+        return self.ledger.run("free a place", change, summary=lambda r: f"{_count(r['dropped'], 'card')} to be decided removed from a pack",
+                               request_id=request_id, payload=source_refs, entity="opening", action="delete")
+
+    @staticmethod
+    def _drop(draft: Draft, refs: Set[str]) -> Dict[str, Any]:
+        gone = [h for h in draft.holds().values() if h.source_ref in refs]
+        for one in gone:
+            draft.remove("hold", one.id)
+        return {"id": gone[0].opening_id if gone else None, "dropped": len(gone)}
 
     @staticmethod
     def _arrive(draft: Draft, lot_id: str, card: CardInput, source_ref: Optional[str]) -> None:
@@ -586,8 +692,7 @@ class OpeningService:
             chosen = self._selected(draft, ids)
             tx = self._opening(draft, opening_id)
             moving = {p.id for p in chosen}
-            state = OpeningState.build(tx, [p for p in draft.pulls().values()
-                                            if p.opening_id == tx.id and p.id not in moving])
+            state = self._state(draft, tx, moving)
             for order, pull in enumerate(sorted(chosen, key=lambda p: (p.seq, p.order))):
                 warnings: List[str] = []
                 unit, slot, reason = self._place_by_owner(state, _card_of(pull), pack, warnings)
@@ -608,6 +713,12 @@ class OpeningService:
                 request_id: Optional[str] = None) -> Outcome:
         """Turn recorded cards back into ordinary cards (not from any opened product), or with
         ``order_lot_id`` into the copies that were ordered."""
+        return self.ledger.run("release cards", self.releasing(ids, order_lot_id), summary=lambda r: f"Released {_count(len(r['pull_ids']), 'card')} from an opened product",
+                               request_id=request_id, payload=[ids, order_lot_id] if order_lot_id else ids,
+                               entity="opening", action="delete")
+
+    def releasing(self, ids: List[str], order_lot_id: Optional[str] = None) -> Callable[[Draft], Dict[str, Any]]:
+        """The change :meth:`release` makes; also a part of a combined operation."""
         def change(draft: Draft) -> Dict[str, Any]:
             chosen = self._selected(draft, ids)
             self._release(draft, {p.id: p for p in chosen})
@@ -615,9 +726,7 @@ class OpeningService:
                 self._arrive(draft, order_lot_id, _card_of(pull), pull.source_ref)
             return {"id": chosen[0].opening_id if chosen else None, "pull_ids": sorted(p.id for p in chosen)}
 
-        return self.ledger.run("release cards", change, summary=lambda r: f"Released {_count(len(r['pull_ids']), 'card')} from an opened product",
-                               request_id=request_id, payload=[ids, order_lot_id] if order_lot_id else ids,
-                               entity="opening", action="delete")
+        return change
 
     @staticmethod
     def _release(draft: Draft, pulls: Dict[str, Pull]) -> None:
@@ -644,14 +753,20 @@ class OpeningService:
     def correct_card(self, pull_id: str, *, card: Optional[CardInput] = None, value: Optional[Amount] = None,
                      market_value: bool = False, request_id: Optional[str] = None) -> Outcome:
         """The scanner read the printing wrong, or the owner knows the opening-day value better."""
+        return self.ledger.run("correct card", self.correcting(pull_id, card, value, market_value),
+                               summary="Corrected a card from an opened product", request_id=request_id,
+                               payload=[pull_id, card, value, market_value], entity="opening")
+
+    def correcting(self, pull_id: str, card: Optional[CardInput], value: Optional[Amount],
+                   market_value: bool) -> Callable[[Draft], Dict[str, Any]]:
+        """The change :meth:`correct_card` makes; also a part of a combined operation."""
         def change(draft: Draft) -> Dict[str, Any]:
             [pull] = self._selected(draft, [pull_id])
             tx = self._opening(draft, pull.opening_id)
             if card is not None:
                 pull.item = card.item()
                 self._correct_uses(draft, pull)
-                state = OpeningState.build(tx, [p for p in draft.pulls().values()
-                                                if p.opening_id == tx.id and p.id != pull.id])
+                state = self._state(draft, tx, [pull.id])
                 if state.info.fixed_slots and pull.unit == 0:
                     pull.slot = state.free_slot(card)[1]
                 if place(state, card)[0] is None:
@@ -662,8 +777,7 @@ class OpeningService:
             draft.put("pull", pull.id, pull)
             return {"id": pull.opening_id, "pull_ids": [pull.id]}
 
-        return self.ledger.run("correct card", change, summary="Corrected a card from an opened product",
-                               request_id=request_id, payload=[pull_id, card, value, market_value], entity="opening")
+        return change
 
     @staticmethod
     def _correct_uses(draft: Draft, pull: Pull) -> None:
@@ -703,14 +817,16 @@ class OpeningService:
         missing cards count as not recorded. ``closed=False`` opens it again."""
         def change(draft: Draft) -> Dict[str, Any]:
             tx = self._opening(draft, opening_id)
-            count = sum(1 for p in draft.pulls().values() if p.opening_id == tx.id and p.unit == pack)
-            total = opening_progress(tx.open, [p for p in draft.pulls().values() if p.opening_id == tx.id]).units_total
+            progress = self._state(draft, tx).progress
+            now = progress.fixed if pack == 0 else next((u for u in progress.units if u.unit == pack), None)
+            count, total = (now.count + now.held if now else 0) + (progress.fixed_extra if pack == 0 else 0), progress.units_total
             if pack < 0 or (total is not None and pack > total):
                 raise ConflictError(f"there is no pack {pack}")
             if closed and pack and not count:
                 raise ConflictError("no card of this pack is recorded; leave it unopened, or finish the opening early")
             if actual_cards is not None and actual_cards < count:
-                raise ConflictError(f"{count} cards are already recorded in this pack")
+                raise ConflictError(f"{_count(count, 'card')} {'is' if count == 1 else 'are'} already recorded in this pack"
+                                    + (f", {now.held} of them to be decided" if now and now.held else ""))
             if closed:
                 tx.open.units[str(pack)] = UnitInfo(size=actual_cards, closed=True)
             else:
@@ -728,7 +844,7 @@ class OpeningService:
             info, given = tx.open, data.model_fields_set
             pulls = [p for p in draft.pulls().values() if p.opening_id == tx.id]
             if "packs" in given:
-                used = max((p.unit for p in pulls), default=0)
+                used = max([*(p.unit for p in pulls), *(h.unit for h in draft.holds().values() if h.opening_id == tx.id)], default=0)
                 taken = sum(1 for p in pulls if p.whole_unit)
                 if data.packs is not None and data.packs < used + taken:
                     raise ConflictError(f"cards are already recorded in pack {used}"
@@ -777,10 +893,10 @@ class OpeningService:
         """Record cards from the list of fixed contents without scanning them (default: all that are left)."""
         def change(draft: Draft) -> Dict[str, Any]:
             tx = self._opening(draft, opening_id)
-            state = OpeningState.build(tx, [p for p in draft.pulls().values() if p.opening_id == tx.id])
+            state = self._state(draft, tx)
             if not tx.open.plan.get("fixed_cards") and self._list_from_product(draft, tx):
                 draft.put_transaction(tx)
-                state = OpeningState.build(tx, [p for p in draft.pulls().values() if p.opening_id == tx.id])
+                state = self._state(draft, tx)
             entries = {e["slot"]: e for e in tx.open.plan.get("fixed_cards") or []}
             if not entries:
                 raise ConflictError("no list of contents is known for this product")
@@ -837,7 +953,7 @@ class OpeningService:
                                request_id=request_id, payload=[opening_id, packs, product_id], entity="opening")
 
     def _take(self, draft: Draft, tx: Transaction, packs: int, product_id: Optional[str]) -> List[str]:
-        progress = opening_progress(tx.open, [p for p in draft.pulls().values() if p.opening_id == tx.id])
+        progress = self._state(draft, tx).progress
         if tx.open.plan.get("product_type") in ("case", "booster_pack"):
             raise ConflictError(f"{tx.lines[0].item.label} has no packs to take out")
         if progress.units_unopened is None:
@@ -857,9 +973,9 @@ class OpeningService:
         return ids
 
     @staticmethod
-    def _known_packs(draft: Draft, tx: Transaction) -> List[SealedProduct]:
+    def known_packs(products: Mapping[str, SealedProduct], tx: Transaction) -> List[SealedProduct]:
         """Booster packs this product can contain: the one linked to it, otherwise all of its sets and size."""
-        products, plan = draft.all("product", SealedProduct), tx.open.plan
+        plan = tx.open.plan
         box = products.get(plan.get("product_id") or "")
         if box is not None and box.contains_product_id in products:
             return [products[box.contains_product_id]]
@@ -876,7 +992,7 @@ class OpeningService:
             if pack.type != "booster_pack":
                 raise ConflictError(f"{pack.name} is not a booster pack")
         else:
-            same = OpeningService._known_packs(draft, tx)
+            same = OpeningService.known_packs(products, tx)
             if len(same) > 1:
                 raise ConflictError("several booster packs fit (" + ", ".join(p.name for p in same) + "); name one")
             if same:
@@ -965,7 +1081,7 @@ class OpeningService:
             if given.cards_per_pack is not None:
                 tx.open.unit_size = given.cards_per_pack
             self._size_from_product(draft, tx)
-            progress = opening_progress(tx.open, [p for p in draft.pulls().values() if p.opening_id == tx.id])
+            progress = self._state(draft, tx).progress
             if day < tx.date:
                 raise ConflictError(f"the opening began on {tx.date}, it cannot be finished on {day}")
             packs, cards = progress.units_unopened, progress.cards_not_recorded
@@ -973,8 +1089,11 @@ class OpeningService:
                 if given.missing_cards is not None:
                     tx.open.unrecorded_cards = given.missing_cards
                 cards = tx.open.unrecorded_cards
-            if (packs != 0 and given.packs_left is None) or (cards != 0 and not given.accept_missing_cards):
-                raise IncompleteOpening(packs, cards)
+            if (packs != 0 and given.packs_left is None) or ((cards != 0 or progress.undecided) and not given.accept_missing_cards):
+                raise IncompleteOpening(packs, cards, progress.undecided)
+            if progress.undecided:
+                draft.warnings.append(f"{_count(progress.undecided, 'card')} still to be decided in Review. The cost is shared again "
+                                      "as soon as you decide.")
             if cards is None:
                 draft.warnings.append("Nobody knows how many cards of the recorded packs are missing, so the recorded cards "
                                       "carry the whole cost of those packs. Enter the number to correct that.")
@@ -1034,6 +1153,7 @@ class OpeningService:
                 raise NotFoundError(f"opening {opening_id} not found")
             mine = {p.id: p for p in draft.pulls().values() if p.opening_id == opening_id}
             self._release(draft, mine)
+            self._drop(draft, {h.source_ref for h in draft.holds().values() if h.opening_id == opening_id})
             draft.remove("tx", opening_id)
             return {"id": opening_id, "released": len(mine)}
 
@@ -1052,6 +1172,7 @@ class OpeningService:
         with self.ledger.journal.lock:
             transactions = self.ledger.records("tx", Transaction)
             pulls = self.ledger.records("pull", Pull)
+            holds = sorted(self.ledger.records("hold", Hold).values(), key=lambda h: (h.unit, h.seq))
             book = self.ledger.book()
         wanted = {tx.id: tx for tx in transactions.values() if tx.type == "open" and (ids is None or tx.id in ids)
                   and (running is None or tx.open.finished != running)}
@@ -1064,8 +1185,8 @@ class OpeningService:
             mine = sorted(grouped[tx.id], key=lambda p: (p.unit, p.seq, p.order))
             out.append(OpeningView(tx, book.openings[tx.id], mine, {p.id: book.lots[p.id].cost for p in mine},
                                    {p.id: book.lots[p.id].used > 0 for p in mine},
-                                   {p.id for p in mine if book.lots[p.id].estimated}))
-        return sorted(out, key=lambda v: max([v.transaction.seq, *(p.seq for p in v.pulls)]), reverse=True)
+                                   {p.id for p in mine if book.lots[p.id].estimated}, [h for h in holds if h.opening_id == tx.id]))
+        return sorted(out, key=lambda v: max([v.transaction.seq, *(p.seq for p in v.pulls), *(h.seq for h in v.holds)]), reverse=True)
 
 
 def _contents(product: SealedProduct) -> List[Dict[str, Any]]:

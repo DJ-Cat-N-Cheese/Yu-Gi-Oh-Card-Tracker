@@ -3,6 +3,20 @@
 Holding the lock of a file across "read the before-state, write, record the
 history entry" keeps the audit history in step with the file on disk when
 several threads (API requests, UI handlers) write the same file.
+
+**The order of all locks.** Whoever needs several takes them from top to bottom, so nobody waits in a circle.
+"Processes" means that other OpenYuGi processes are kept out too (``process_lock``).
+
+1. ``db/.catalog.lock`` (processes): a catalog update, its repair or their undo as a whole; a backup while it copies
+2. ``operations/.lock`` (processes): one change of several stores (``services/operations.py``)
+3. ``imports/.lock`` (processes): import drafts
+4. collection files (processes), several of them sorted by path (``persistence.exclusive_files``)
+5. ``db/overlay.json``, then the card databases
+6. ``ledger/journal.jsonl`` (processes)
+7. the decks folder, then its details file and single decks
+8. every other file (prices, decisions about the catalog, history): nothing of 1 to 7 is taken while one of them is held
+
+A single change takes only what it needs. A backup takes 1 to 4, 6, 7 and the price history.
 """
 
 from __future__ import annotations

@@ -21,6 +21,7 @@ from src.services.import_drafts import service as drafts
 from src.services.import_drafts.service import DraftChange, ImportDraftService, OptionsInput, RowChange, RowFilter
 from src.services.importers.resolver import VariantResolver
 from src.services.ledger.service import ConflictError, NotFoundError
+from src.services.results_service import ResultsService
 from src.services.sealed.products import ProductInput
 from tests.ledger_helpers import tx, world  # noqa: F401
 from tests.test_import_tools_ui_redesign import _StubYgoService
@@ -701,3 +702,41 @@ def test_http_wrong_requests(imports, api):  # noqa: F811
     row = f"/imports/{draft.json()['id']}/rows/1"
     for wrong in ("1.000", True, "\ud800"):
         assert api("PATCH", row, {"unit_amount": wrong}).status_code == 422
+
+
+def test_an_imported_order_with_an_accessory_can_be_corrected(imports, api):  # noqa: F811
+    view = read(imports, ORDER)
+    view = fix(imports, view, 2, printing={"card_id": 1002, "variant_id": "v1002-1"})
+    view = fix(imports, view, 3, exclude=True)
+    view = fix(imports, view, 4, exclude=True)
+    imports.commit(view.draft.id, revision=view.draft.revision, base=view.plan.base)
+    [entry] = imports.ledger.list()
+    names = ("id", "item", "quantity", "amount")
+    read_back = api("GET", f"/ledger/transactions/{entry.id}").json()
+    read_back = read_back.get("transaction", read_back)
+    lines = [{name: line[name] for name in names} for line in read_back["lines"]]
+    [sleeves] = [line for line in lines if line["item"]["kind"] == "accessory"]
+    sleeves["amount"] = "2.50"
+    lines.append({"item": {"kind": "accessory", "key": "new", "label": "Test Binder"}, "quantity": 1, "amount": "1.00"})
+    body = {"type": "buy", "date": read_back["date"], "lines": lines}
+    answer = api("PUT", f"/ledger/transactions/{entry.id}", body)
+    assert answer.status_code == 200, answer.text
+    kept = {line["item"]["key"]: line["amount"] for line in answer.json()["transaction"]["lines"] if line["item"]["kind"] == "accessory"}
+    assert kept == {sleeves["item"]["key"]: "2.50", "test binder": "1.00"}
+
+
+def test_the_cost_of_an_import_belongs_to_the_file_it_went_into(imports):
+    view = read(imports, ORDER)
+    view = fix(imports, view, 2, printing={"card_id": 1002, "variant_id": "v1002-1"})
+    view = fix(imports, view, 3, exclude=True)
+    view = fix(imports, view, 4, exclude=True)
+    imports.commit(view.draft.id, revision=view.draft.revision, base=view.plan.base)
+    results = ResultsService(imports.ledger, imports.store)
+    places = results._places()
+    cards = [lot for lot in imports.ledger.book().lots.values() if lot.item.kind == "card"]
+    assert len(cards) == 2 and all(places[lot.id] == [("main.json", lot.quantity)] for lot in cards)
+    os.rename(os.path.join(imports.store.data_dir, "main.json"), os.path.join(imports.store.data_dir, "renamed.json"))
+    changelog = imports.world.operations.changelog  # it moves with the file, see rename_collection()
+    os.rename(changelog._get_filepath("main.json"), changelog._get_filepath("renamed.json"))
+    places = results._places()
+    assert all(places[lot.id] == [("renamed.json", lot.quantity)] for lot in cards)

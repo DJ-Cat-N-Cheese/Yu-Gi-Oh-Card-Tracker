@@ -95,7 +95,8 @@ class OpenYuGiApi:
 
     async def request(self, method: str, path: str, *, params: Optional[Mapping[str, Any]] = None,
                       json: Any = None, content: Optional[bytes] = None,
-                      content_type: Optional[str] = None, raw: bool = False) -> Result:
+                      content_type: Optional[str] = None, raw: bool = False,
+                      request_id: Optional[str] = None) -> Result:
         method = method.upper()
         url = path if path.startswith("/api/") else API_PREFIX + path
         headers: Dict[str, str] = {}
@@ -103,6 +104,8 @@ class OpenYuGiApi:
             headers["X-OpenYuGi-Correlation-Id"] = uuid.uuid4().hex
         if content_type:
             headers["Content-Type"] = content_type
+        if request_id:
+            headers["Idempotency-Key"] = request_id
         clean = {k: v for k, v in (params or {}).items() if v is not None}
         try:
             async with self._client() as client:

@@ -1,0 +1,114 @@
+"""Product links: which product is which printing. All sets, cards and prices are invented."""
+
+from types import SimpleNamespace
+
+from src.services import market_links as ml
+
+ORDER = ["Super Rare", "Ultra Rare", "Secret Rare"]
+
+
+def card(number, name, *printings):
+    return SimpleNamespace(id=number, name=name, card_sets=[
+        SimpleNamespace(set_name=s, set_code=c, set_rarity=r) for s, c, r in printings])
+
+
+def world(cards=12, rarities=ORDER, us=None, europe=None, order=None):
+    """One set in which every card has all ``rarities``; Cardmarket numbers them in ``order``."""
+    order, us, europe = order or rarities, us or {}, europe or {}
+    catalog = [card(n, f"Test Card {chr(65 + n)}", *(("Invented Set", f"INV-EN{n:03}", r) for r in rarities)) for n in range(cards)]
+    products = [{"idProduct": 100 * n + i, "idExpansion": 5, "name": f"Test Card {chr(65 + n)} (V.{i + 1} - {r})"}
+                for n in range(cards) for i, r in enumerate(order)]
+    sets = ml.sets_of(catalog)
+    found = ml.match_expansions(products, [], sets)
+    prices = {(n, f"INV-EN{n:03}", r): us.get(r, 0) for n in range(cards) for r in rarities}
+    listed = {100 * n + i: europe.get(r, 0) for n in range(cards) for i, r in enumerate(order)}
+    return ml.cardmarket_links(sets, products, found, listed, prices), order
+
+
+def test_one_product_and_one_rarity_is_exact():
+    links, _ = world(rarities=["Rare"])
+    assert links[3, "INV-EN003", "Rare"] == ml.Link((300,), ml.EXACT) and len(links) == 12
+
+
+def test_versions_are_only_linked_when_the_prices_prove_it():
+    prices = {"Super Rare": 1.0, "Ultra Rare": 5.0, "Secret Rare": 30.0}
+    links, order = world(us=prices, europe=prices)
+    assert all(link == ml.Link((100 * n + order.index(r),), ml.ORDERED) for (n, _, r), link in links.items())
+    links, _ = world(us={}, europe=prices)  # no US prices: nothing is proven
+    assert all(link == ml.Link((100 * n, 100 * n + 1, 100 * n + 2), ml.OPEN) for (n, _, _), link in links.items())
+    assert not any(link.confirmed for link in links.values())
+
+
+def test_the_order_of_a_set_is_learned_from_its_prices():
+    prices = {"Super Rare": 1.0, "Ultra Rare": 5.0, "Secret Rare": 30.0}
+    links, order = world(us=prices, europe=prices, order=["Secret Rare", "Super Rare", "Ultra Rare"])
+    assert all(link.products == (100 * n + order.index(r),) for (n, _, r), link in links.items())
+
+
+def test_versions_with_the_same_price_everywhere_may_be_swapped_without_harm():
+    links, _ = world(us={r: 2.0 for r in ORDER}, europe={r: 2.0 for r in ORDER})
+    assert all(link.method == ml.ORDERED for link in links.values())
+
+
+def test_another_number_of_products_stays_open():
+    catalog = [card(n, f"Card {chr(65 + n)}", ("Invented Set", f"INV-EN{n}", "Rare")) for n in range(6)]
+    products = [{"idProduct": 10 * n + i, "idExpansion": 5, "name": f"Card {chr(65 + n)} (V.{i})"} for n in range(6) for i in range(2)]
+    sets = ml.sets_of(catalog)
+    links = ml.cardmarket_links(sets, products, ml.match_expansions(products, [], sets), {}, {})
+    assert links[2, "INV-EN2", "Rare"] == ml.Link((20, 21), ml.OPEN)
+
+
+def test_foreign_and_tiny_expansions_are_not_taken_for_the_set():
+    catalog = [card(n, f"Card {chr(65 + n)}", ("Invented Set", f"INV-EN{n}", "Rare")) for n in range(8)]
+    catalog.append(card(50, "Lonely Promo", ("Promo", "PRO-EN1", "Rare")))
+    rows = lambda expansion: [{"idProduct": expansion * 100 + n, "idExpansion": expansion, "name": f"Card {chr(65 + n)}"} for n in range(8)]  # noqa: E731
+    products = rows(1) + rows(2) + [{"idProduct": 1, "idExpansion": 3, "name": "Lonely Promo"}]
+    sealed = [{"idProduct": 9, "idExpansion": 2, "name": "Invented Set (Korean) Booster Box"}]
+    assert ml.match_expansions(products, sealed, ml.sets_of(catalog)) == {("Invented Set", "INV"): [1]}
+
+
+def test_two_equal_expansions_are_decided_by_name_or_not_at_all():
+    catalog = [card(n, f"Card {chr(65 + n)}", ("Invented Set", f"INV-EN{n}", "Rare")) for n in range(8)]
+    products = [{"idProduct": e * 100 + n, "idExpansion": e, "name": f"Card {chr(65 + n)}"} for e in (1, 2) for n in range(8)]
+    sets, key = ml.sets_of(catalog), ("Invented Set", "INV")
+    assert ml.match_expansions(products, [], sets) == {key: [1, 2]}
+    assert not any(k.confirmed for k in ml.cardmarket_links(sets, products, {key: [1, 2]}, {}, {}).values())
+    named = [{"idProduct": 9, "idExpansion": 2, "name": "Invented Set Booster"}]
+    assert ml.match_expansions(products, named, sets) == {key: [2]}
+
+
+def test_tcgplayer_links_need_number_and_rarity():
+    sets = ml.sets_of([card(1, "Card A", ("Invented Set", "INV-EN001", "Ultra Rare"), ("Reprint", "INV-EN001", "Ultra Rare"),
+                            ("Invented Set", "INV-EN001", "Secret Rare"))])
+    products = [[11, 7, "Card A", "INV-EN001", "Ultra Rare"], [12, 8, "Card A", "INV-EN001", "Ultra Rare"], [13, 7, "Box", None, None]]
+    links = ml.tcgplayer_links(sets, products, {"7": "Invented Set", "8": "Something else"})
+    assert (1, "INV-EN001", "Secret Rare") not in links and set(links[1, "INV-EN001", "Ultra Rare"]) <= {11, 12}
+
+
+def test_a_case_knows_its_box_and_a_twin_must_be_the_only_one():
+    sealed = [{"idProduct": 1, "idExpansion": 5, "name": "Invented Set Booster Box"},
+              {"idProduct": 2, "idExpansion": 5, "name": "Invented Set Case (12 Booster Boxes)"},
+              {"idProduct": 3, "idExpansion": 6, "name": "Other Case (12 Booster Boxes)"}]
+    rows = ml.sealed_rows(sealed, [[21, 7, "Invented Set Booster Box [1st Edition]", None, None], [22, 7, "Other Case (12 Booster Boxes)", None, None],
+                                   [23, 7, "Other Case (12 Booster Boxes)", None, None]])
+    assert [(r["tcgplayer"], r["contains"]) for r in rows] == [(21, None), (None, [1, 12]), (None, None)]
+
+
+def test_a_card_whose_prices_contradict_the_order_is_never_linked():  # C1-12
+    us = {"Super Rare": 1.0, "Ultra Rare": 5.0, "Secret Rare": 30.0}
+    catalog = [card(n, f"Test Card {chr(65 + n)}", *(("Invented Set", f"INV-EN{n:03}", r) for r in ORDER)) for n in range(12)]
+    products = [{"idProduct": 100 * n + i, "idExpansion": 5, "name": f"Test Card {chr(65 + n)} (V.{i + 1})"} for n in range(12) for i in range(3)]
+    europe = {100 * n + i: us[r] for n in range(12) for i, r in enumerate(ORDER)}
+    europe[701], europe[702] = 30.0, 5.0  # card 7: Europe pays clearly more for the version that America pays less for
+    sets = ml.sets_of(catalog)
+    prices = {(n, f"INV-EN{n:03}", r): us[r] for n in range(12) for r in ORDER}
+    links = ml.cardmarket_links(sets, products, ml.match_expansions(products, [], sets), europe, prices)
+    assert links[7, "INV-EN007", "Super Rare"] == ml.Link((700,), ml.ORDERED)  # this one is clear
+    for rarity in ("Ultra Rare", "Secret Rare"):
+        assert links[7, "INV-EN007", rarity] == ml.Link((700, 701, 702), ml.OPEN)
+    assert links[6, "INV-EN006", "Secret Rare"].confirmed
+    # Two artworks under one code and rarity are two products for one printing: the range, not the first one.
+    twice = [card(1, "Twin", ("Art Set", "ART-EN001", "Rare"), ("Art Set", "ART-EN001", "Rare"))]
+    twins = [{"idProduct": i, "idExpansion": 6, "name": f"Twin (V.{i} - Rare)"} for i in (1, 2)]
+    assert ml.cardmarket_links(ml.sets_of(twice), twins, {("Art Set", "ART"): [6]}, {1: 1.0, 2: 9.0}, {})[
+        1, "ART-EN001", "Rare"] == ml.Link((1, 2), ml.OPEN)

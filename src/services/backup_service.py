@@ -31,7 +31,7 @@ from typing import Any, Callable, Dict, Iterable, Iterator, List, Optional, Tupl
 
 from src.core.file_locks import lock_for
 from src.core.persistence import exclusive_files
-from src.core.process_lock import LockTimeout, lock_if_possible
+from src.core.process_lock import LockTimeout, catalog_lock_file, lock_if_possible, one_turn
 
 logger = logging.getLogger(__name__)
 
@@ -54,7 +54,13 @@ IMAGE_CACHE_DIR = "images"
 # Written while prices are collected and gone a moment later. Left out when exporting, accepted when restoring.
 UNFINISHED_PRICES = "prices/raw/tcgplayer.partial.json.gz"
 # Recorded price days cannot be fetched again: a restore adds them to those of the bundle.
+PRICE_SERIES = "prices/series/"  # the same by product; the only place of days whose daily file was removed
 PRICE_DAYS, PRICE_RATES, SOURCE_STATUS = "prices/raw/", "prices/rates.json", "sources/status.json"
+# Nobody can calculate or state these again either: a restore joins both versions.
+TOTALS, STATED_LINKS = "prices/collection_totals.json", "prices/recorded_links.json"
+# Left out of bundles: the app builds them from the recorded days and the product lists.
+REBUILT = frozenset({"prices/links.json.gz", "prices/current.json.gz", "prices/values_state.json"})
+PRODUCT_LISTS = tuple(f"sources/{name}.json.gz" for name in ("cardmarket_singles", "cardmarket_sealed", "tcgplayer_products"))
 # Moved from the old data/ into the restored one: secrets and local-only folders.
 CARRY_OVER = (".storage_secret", "api_keys.json", ".api_keys.json.lock", ".nicegui", BACKUPS_DIR_NAME)
 
@@ -142,6 +148,14 @@ def iter_data_files(data_dir: str, include_images: bool = True) -> Iterable[Tupl
                     or name.endswith((".part", ".lock")) or path_key(rel) == UNFINISHED_PRICES):
                 continue
             yield rel, path
+
+
+def is_rebuilt(rel: str, data_dir: str) -> bool:
+    """Whether the app can make this file again. A month of the price series cannot be made again once one of its
+    daily files was removed; ``thinned.json`` says so."""
+    if rel.startswith(PRICE_SERIES):
+        return not os.path.exists(os.path.join(data_dir, *rel.split("/")[:-1], "thinned.json"))
+    return rel in REBUILT
 
 
 def _sha256_file(path: str) -> str:
@@ -243,25 +257,33 @@ def overlay_migration_problems(data_dir: str, service: Any = None) -> List[str]:
 # --------------------------------------------------------------------------- export
 
 # One change can touch several of these, so a backup takes them all at one moment.
-TOGETHER = ("collections", "changelogs", "ledger", "imports", "operations", "review_queue.json", "decks")
+WAIT_FOR_CATALOG = 120.0  # seconds: a repair writes every language and the collections
+TOGETHER = ("db", "catalog", "collections", "changelogs", "ledger", "imports", "operations", "review_queue.json", "decks", "purchases")
 
 
 def _belongs_together(rel: str) -> bool:
     if rel.startswith("decks/") and not rel.lower().endswith((".ydk", ".json")):
         return False  # a file somebody put into a deck folder
+    if rel.startswith(("db/pre_overlay/", "catalog/backup/")):
+        return False  # copies of earlier files, which nobody changes
+    if rel.startswith("prices/"):  # what is stored about cards, products and totals; not the many recorded days, which only grow
+        return rel.count("/") == 1 and rel not in REBUILT
     return rel.split("/", 1)[0] in TOGETHER and not rel.startswith("collections/storage/")  # pictures of storages
 
 
 @contextmanager
 def _nothing_saves(data_dir: str) -> Iterator[None]:
-    """Hold back every change of collections and purchases, also by other processes, as far as the drive allows it,
-    and in this process those of deck names, folders and notes. A backup is made wherever the files can be read."""
+    """Wait for the end of an automatic catalog update, a repair or their undo, which change several files; then
+    hold back every change of collections and purchases, also by other processes, as far as the drive allows it,
+    and in this process those of prices and of deck names, folders and notes. A backup is made wherever the files can be read."""
     def at(*parts: str) -> str:
         return os.path.join(data_dir, *parts)
 
     collections = at("collections")
     names = os.listdir(collections) if os.path.isdir(collections) else []
-    with ExitStack() as held:  # in the order of ``services/operations.py``
+    with ExitStack() as held:  # in the order of ``src/core/file_locks.py``
+        if os.path.isdir(at("db")):
+            held.enter_context(one_turn(catalog_lock_file(at("db")), WAIT_FOR_CATALOG))
         for folder, path in (("operations", at("operations", ".lock")), ("imports", at("imports", ".lock"))):
             if os.path.isdir(at(folder)):  # without it there is nothing to hold back; collections are locked below
                 held.enter_context(lock_for(path))
@@ -271,6 +293,7 @@ def _nothing_saves(data_dir: str) -> Iterator[None]:
             held.enter_context(lock_for(at("ledger", "journal.jsonl")))
             held.enter_context(lock_if_possible(at("ledger", "journal.jsonl.lock")))
         held.enter_context(lock_for(at("decks")))
+        held.enter_context(lock_for(at("prices", "price_history.json")))
         yield
 
 
@@ -337,6 +360,7 @@ def export_bundle(output_path: str, data_dir: str = "data", include_images: bool
     try:
         together = _copy_together(data_dir, staging)
         rest = ((rel, path) for rel, path in iter_data_files(data_dir, include_images) if not _belongs_together(rel)
+                and not is_rebuilt(rel, data_dir)
                 and os.path.abspath(path) not in ours and not os.path.abspath(path).startswith(staging + os.sep))
         with zipfile.ZipFile(tmp, "w", allowZip64=True) as bundle:
             for rel, path in chain(together, rest):
@@ -522,7 +546,8 @@ def plan_restore(bundle_path: str, data_dir: str = "data", mode: str = "replace"
     bundle_keys = {path_key(rel) for rel in in_bundle}
     removed = [rel for rel in local if path_key(rel) not in bundle_keys
                and not (keep_images and rel.split("/", 1)[0] == IMAGE_CACHE_DIR)
-               and not rel.startswith(PRICE_DAYS) and rel != PRICE_RATES]
+               and not rel.startswith((PRICE_DAYS, PRICE_SERIES))
+               and rel not in {PRICE_RATES, TOTALS, STATED_LINKS, *REBUILT}]
 
     def by_top(paths: List[str]) -> Dict[str, int]:
         out: Dict[str, int] = {}
@@ -602,6 +627,61 @@ def _keep_price_days(data_dir: str, staging: str) -> Tuple[int, bool]:
     return copied, more_rates
 
 
+def _keep_price_series(data_dir: str, other: str, report: Dict[str, Any]) -> int:
+    """Add the days to ``data_dir`` that only the price series of ``other`` has."""
+    if not os.path.isdir(os.path.join(other, *PRICE_SERIES.split("/"))):
+        return 0
+    from src.services.price_collection import PriceArchive  # noqa: PLC0415
+    from src.services.price_series import PriceSeries  # noqa: PLC0415
+
+    problems: List[str] = []
+    added = PriceSeries(PriceArchive(os.path.join(data_dir, "prices"))).take_over(
+        PriceSeries(PriceArchive(os.path.join(other, "prices"))), problems)
+    if problems:
+        report.setdefault("unreadable", []).extend(problems)
+    return added
+
+
+def _keep_recorded(data_dir: str, other: str, report: Dict[str, Any], live_first: bool) -> None:
+    """Join what the app or a person wrote down once: collection totals by day, stated product links by their time.
+
+    ``data_dir`` receives; for the same day it wins. Of two links for one printing the later one stays. The report
+    lists the links that are not as in the bundle (``kept_links``) and files that could not be read."""
+    from src.services.collection_values import close_missing, join  # noqa: PLC0415
+    from src.services.sources import Unreadable, read_original, write_json  # noqa: PLC0415
+
+    def path(folder: str, rel: str) -> str:
+        return os.path.join(folder, *rel.split("/"))
+
+    def read(folder: str, rel: str) -> Optional[Dict[str, Any]]:
+        try:
+            return read_original(path(folder, rel)) or {}
+        except Unreadable as exc:
+            report.setdefault("unreadable", []).append(str(exc))
+            return None
+
+    for rel in (TOTALS, STATED_LINKS):
+        with lock_for(path(data_dir, rel)):
+            here, there = read(data_dir, rel), read(other, rel)
+            if there is None or (here is None and live_first):
+                continue  # each stays as it is; what was in a replaced folder is in the pre-restore copy
+            here = here or {}  # a damaged one from the bundle: the damaged text was copied aside
+            if rel == TOTALS:
+                joined = join(here, there)
+                close_missing(joined, {name for name in os.listdir(path(data_dir, "collections"))}
+                              if os.path.isdir(path(data_dir, "collections")) else set())
+            else:
+                mine, theirs = here.get("links") or {}, there.get("links") or {}
+                links = {**theirs, **mine}
+                for key in set(mine) & set(theirs):
+                    links[key] = max(mine[key], theirs[key], key=lambda link: str(link.get("recorded_at") or ""))
+                bundled = theirs if live_first else mine
+                report["kept_links"] = [{"item": key, **links[key]} for key in sorted(links) if links[key] != bundled.get(key)]
+                joined = {**there, **here, "links": links}
+            if joined != here and (here or there):
+                write_json(path(data_dir, rel), joined)
+
+
 def restore_bundle(bundle_path: str, data_dir: str = "data", mode: str = "replace",
                    convert_legacy: bool = True) -> Dict[str, Any]:
     """Restore a verified bundle. Returns a verification report; ``restart_required``
@@ -615,12 +695,17 @@ def restore_bundle(bundle_path: str, data_dir: str = "data", mode: str = "replac
         manifest = read_manifest(bundle)
         if mode == "merge":
             local_keys = _local_keys(data_dir) if os.path.isdir(data_dir) else {}
-            for item in manifest["files"]:
-                if path_key(item["path"]) in local_keys:
-                    continue
-                _extract_verified(bundle, item, os.path.join(data_dir, *item["path"].split("/")))
-                report["restored_files"] += 1
-                report["restored_bytes"] += item["size"]
+            os.makedirs(parent, exist_ok=True)
+            with tempfile.TemporaryDirectory(prefix=f".{os.path.basename(data_dir)}-series-", dir=parent) as aside:
+                for item in manifest["files"]:
+                    joined = item["path"].startswith(PRICE_SERIES) or item["path"] in (TOTALS, STATED_LINKS)  # below
+                    if not joined and path_key(item["path"]) in local_keys:
+                        continue
+                    _extract_verified(bundle, item, os.path.join(aside if joined else data_dir, *item["path"].split("/")))
+                    report["restored_files"] += 1
+                    report["restored_bytes"] += item["size"]
+                report["kept_price_days"] = _keep_price_series(data_dir, aside, report)
+                _keep_recorded(data_dir, aside, report, live_first=True)
         else:
             os.makedirs(parent, exist_ok=True)
             moved: List[str] = []
@@ -639,6 +724,12 @@ def restore_bundle(bundle_path: str, data_dir: str = "data", mode: str = "replac
                 backup_dir = _unique_path(f"{data_dir}.pre-restore-{stamp}")
                 if os.path.exists(data_dir):
                     report["kept_price_files"], more_rates = _keep_price_days(data_dir, staging)
+                    report["kept_price_days"] = _keep_price_series(staging, data_dir, report)
+                    _keep_recorded(staging, data_dir, report, live_first=False)
+                    for rel in PRODUCT_LISTS:  # without them no card has a value until they are fetched again
+                        if os.path.isfile(os.path.join(data_dir, rel)):
+                            os.makedirs(os.path.join(staging, "sources"), exist_ok=True)
+                            shutil.copy2(os.path.join(data_dir, rel), os.path.join(staging, rel))
                     for name in carry:
                         src = os.path.join(data_dir, name)
                         if not os.path.lexists(src):
@@ -669,8 +760,8 @@ def restore_bundle(bundle_path: str, data_dir: str = "data", mode: str = "replac
                     shutil.rmtree(staging, ignore_errors=True)
                 raise
     restored = _local_files(data_dir)
-    completed = {PRICE_RATES} if mode == "replace" and more_rates else set()
-    mismatched = [item["path"] for item in manifest["files"] if item["path"] not in completed
+    completed = {TOTALS, STATED_LINKS} | ({PRICE_RATES} if mode == "replace" and more_rates else set())
+    mismatched = [item["path"] for item in manifest["files"] if item["path"] not in completed and not item["path"].startswith(PRICE_SERIES)
                   and (item["path"] not in restored or os.path.getsize(restored[item["path"]]) != item["size"])]
     report["verified"] = not mismatched
     report["mismatched"] = mismatched[:50]
@@ -687,6 +778,7 @@ def restore_bundle(bundle_path: str, data_dir: str = "data", mode: str = "replac
         after=report["counts"], source="system",
         summary=f"Restored backup from {manifest.get('created_at')} ({mode}, {report['restored_files']} files)",
         metadata={"format_version": manifest["format_version"], "bundle_app_version": manifest.get("app_version"),
+                  "kept_links": [link["item"] for link in report.get("kept_links") or []],
                   "pre_restore_backup": os.path.basename(report.get("pre_restore_backup") or "") or None},
     )
     return report

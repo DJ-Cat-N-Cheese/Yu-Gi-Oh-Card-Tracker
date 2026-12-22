@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+from datetime import datetime
 from typing import AsyncIterator, Dict, List, Literal, Optional
 
 from fastapi import Header, Query, Request
@@ -11,11 +12,15 @@ from pydantic import BaseModel, ConfigDict, Field
 
 from src.api.ledger_common import IdempotencyKey, answer, call, change_fields, ledger_router
 from src.api.ledger_views import (
-    AssignOut, AssignResultOut, CardsChangeOut, OpeningChangeOut, OpeningDetail, OpeningEventOut, OpeningList,
-    OpeningOut, RemovedOut, ScanTargetOut, SuggestionList, SuggestionOut, event_out, opening_out,
+    AssignOut, AssignResultOut, CardsChangeOut, ChangeOut, OpeningChangeOut, OpeningDetail, OpeningEventOut, OpeningList,
+    OpeningOut, RemovedOut, ScanSavedOut, ScanTargetOut, SuggestionList, SuggestionOut, event_out, opening_out,
 )
+from src.api.routes_undo import guarded
 from src.core.actor_context import get_current_actor
+from src.core.persistence import CollectionFile
+from src.services import scan_into_opening as scanning
 from src.services.ledger.service import Amount, Outcome
+from src.services.scan_into_opening import Place, ScanSaved
 from src.services.sealed import events as live
 from src.services.sealed import openings
 from src.services.sealed.openings import Assignment, FinishOpening, OpeningChange, StartOpening
@@ -110,6 +115,74 @@ async def assign(data: AssignInput, key: Optional[str] = IdempotencyKey) -> Assi
     return AssignOut(**change_fields(outcome), results=rows, openings=await _openings(ids))
 
 
+class ScanCardInput(Assignment):
+    source_ref: str = Field(min_length=1, max_length=200, description="Unique id of the scanned card. The same one never records twice")
+    collection: CollectionFile = Field(min_length=1, max_length=200, description="File name of the collection the card goes to")
+    storage: Optional[str] = Field(None, max_length=200)
+    position: Optional[str] = Field(None, max_length=100)
+    scanned_at: Optional[datetime] = None
+    ordinary: bool = Field(False, description="The owner's choice: it belongs to no opened product, only add it to the collection")
+    preferred_opening_id: Optional[str] = None
+
+
+async def _scan_out(saved: ScanSaved) -> ScanSavedOut:
+    ids = [saved.result.opening_id] if saved.result.opening_id else []
+    row = AssignResultOut.of(saved.result)
+    if saved.operation_id is None and row.status in ("needs_choice", "ordinary"):
+        live.opening_events.publish(live.OpeningEvent("cards.unassigned", data=[row]))
+    return ScanSavedOut(operation_id=saved.operation_id, replayed=saved.replayed, warnings=saved.result.warnings,
+                        saved=saved.operation_id is not None, result=row, openings=await _openings(ids))
+
+
+@router.post("/openings/cards/scan", response_model=ScanSavedOut)
+async def scan_card(data: ScanCardInput) -> ScanSavedOut:
+    """Save one recognised card at once: into the collection and into its opened product and pack, as one operation
+    (undo: `POST /undo` with `operation_id`). `saved: false`: nothing was saved, `result` says what to ask.
+    No `Idempotency-Key` needed, `source_ref` does that."""
+    by = "agent" if get_current_actor().kind == "api_key" else "owner"
+    given = Assignment(**{name: getattr(data, name) for name in Assignment.model_fields})
+    place = Place(data.collection, data.storage, data.position,
+                  data.scanned_at.isoformat() if data.scanned_at else None)
+    return await _scan_out(await guarded(scanning.opening_scanner.record, given, place, ordinary=data.ordinary,
+                                         preferred_id=data.preferred_opening_id, by=by))
+
+
+class HoldInput(_Input):
+    source_ref: str = Field(min_length=1, max_length=200)
+    opening_id: Optional[str] = Field(None, description="Default: the product being scanned into, else the only one with a pack in progress")
+    reason: str = Field("", max_length=300, description="What is unclear, for people")
+
+
+@router.post("/openings/cards/hold", response_model=ScanSavedOut)
+async def hold_place(data: HoldInput, key: Optional[str] = IdempotencyKey) -> ScanSavedOut:
+    """A scanned card that is not identified yet keeps its place in the pack. `POST /openings/cards/scan` with the same
+    `source_ref` puts the card there. `result.status` `needs_choice`: no product to keep a place in."""
+    outcome, result = await call(openings.opening_service.hold, data.source_ref, opening_id=data.opening_id, reason=data.reason, request_id=key)
+    return await _scan_out(ScanSaved(result, outcome.operation_id, outcome.replayed))
+
+
+class DropInput(_Input):
+    source_refs: List[str] = Field(min_length=1, max_length=1000)
+
+
+@router.post("/openings/cards/drop", response_model=ChangeOut)
+async def free_places(data: DropInput, key: Optional[str] = IdempotencyKey) -> ChangeOut:
+    """These undecided scans were no cards of a pack: their places are free again."""
+    return ChangeOut(**change_fields(await call(openings.opening_service.drop_holds, data.source_refs, request_id=key)))
+
+
+class TakeOutInput(_Input):
+    card: str = Field(min_length=1, max_length=200, description="source_ref or pull id")
+
+
+@router.post("/openings/cards/take-out", response_model=ChangeOut)
+async def take_card_out(data: TakeOutInput, key: Optional[str] = IdempotencyKey) -> ChangeOut:
+    """A card saved by `/openings/cards/scan` that should not have been, for example scanned twice: it leaves the
+    collection and its pack, also after it was corrected or moved."""
+    result, operation_id, replayed = await guarded(scanning.opening_scanner.take_out, data.card, request_id=key)
+    return ChangeOut(operation_id=operation_id, replayed=replayed, warnings=result.get("warnings") or [])
+
+
 class MoveInput(_Input):
     cards: List[str] = Field(min_length=1, max_length=1000, description="Pull ids or scan source_refs")
     opening_id: str
@@ -160,6 +233,12 @@ class CorrectInput(_Input):
 
 @router.patch("/openings/cards/{pull_id}", response_model=OpeningChangeOut)
 async def correct_card(pull_id: str, data: CorrectInput, key: Optional[str] = IdempotencyKey) -> OpeningChangeOut:
+    """Another printing or value. If the scan put the card into the collection, the copy there is corrected with it."""
+    scanner = scanning.opening_scanner
+    if data.card is not None and await guarded(scanner.saved_by_scan, pull_id):
+        result, operation_id, replayed = await guarded(scanner.correct, pull_id, data.card, value=data.value,
+                                                       market_value=data.market_value, request_id=key)
+        return await _changed(Outcome(result, operation_id, replayed))
     return await _changed(await call(openings.opening_service.correct_card, pull_id, card=data.card, value=data.value,
                                      market_value=data.market_value, request_id=key))
 
