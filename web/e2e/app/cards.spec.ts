@@ -238,6 +238,13 @@ test.describe("Card", () => {
     await open(page);
     await page.getByRole("button", { name: "Add copy" }).click();
     const form = page.getByRole("dialog", { name: "Add copy" });
+    // Nobody chose a printing, so none is filled in, and Add says what is missing.
+    const which = form.getByLabel("Printing");
+    await form.getByRole("button", { name: "Add", exact: true }).click();
+    await expect(which).toBeFocused();
+    await expect(form).toContainText("Choose the printing you have");
+    await which.selectOption({ index: 1 });
+    await expect(form).not.toContainText("Choose the printing you have");
     await form.getByLabel("Language").selectOption("German");
     await form.getByLabel("Storage").selectOption("Red Box");
     await expectAccessible(page, "[role=dialog]");
@@ -257,6 +264,64 @@ test.describe("Card", () => {
     await expect(page.getByRole("dialog", { name: /DE024 removed/ })).toBeVisible();
     await page.keyboard.press("ControlOrMeta+z");
     await expect(copies(page).getByRole("listitem")).toContainText("Red Box");
+  });
+
+  test("Add copy takes over a printing only if somebody chose it", async ({ page }) => {
+    await ownCollection(page, "Chosen", [WIZARD]);
+    await openSignedIn(page, "/cards?view=cards");
+    const chosen = async () => {
+      await page.getByRole("button", { name: "Add copy" }).click();
+      const value = await page.getByRole("dialog", { name: "Add copy" }).getByLabel("Printing").evaluate((field: HTMLSelectElement) => field.selectedOptions[0]!.text);
+      await page.getByRole("button", { name: "Cancel" }).click();
+      return value;
+    };
+    await wall(page).getByRole("link").click();
+    expect(await chosen()).toBe("Choose a printing");
+    await page.getByRole("tab", { name: "Printings 3" }).click();
+    await page.getByRole("list", { name: "Printings" }).getByRole("button", { name: /DS18-EN024/ }).first().click();
+    expect(await chosen()).toContain("DS18-EN024");
+    await page.goto("/cards?view=printings");
+    await wall(page).getByRole("link").click();
+    expect(await chosen()).toContain("DS18-EN024");
+  });
+
+  test("two of the same share one message and one Undo, by keyboard and from the menu too", async ({ page }) => {
+    await ownCollection(page, "Joined", [WIZARD]);
+    await openSignedIn(page, "/cards?view=printings");
+    await wall(page).getByRole("link").click();
+    const add = async () => {
+      await page.getByRole("button", { name: "Add copy" }).click();
+      const form = page.getByRole("dialog", { name: "Add copy" });
+      await form.getByLabel("Condition").selectOption("Good");
+      await form.getByRole("button", { name: "Add", exact: true }).click();
+      await expect(form).toHaveCount(0);
+    };
+    await add();
+    await expect(page.locator(".toast")).toContainText("1 copy added");
+    await add();
+    await expect(page.locator(".toast")).toHaveCount(1);
+    await expect(page.locator(".toast")).toContainText("2 copies added");
+    await expect(page.locator('[data-messages="status"]')).toContainText("2 copies added. Undo is under More.");
+    const button = page.getByRole("button", { name: "Add copy" });
+    await button.focus();
+    await page.keyboard.press("F6");
+    await expect(page.locator(".toast").getByRole("button", { name: "Undo" })).toBeFocused();
+    await page.keyboard.press("F6");
+    await expect(button).toBeFocused();
+    await page.keyboard.press("F6");
+    await page.keyboard.press("Enter");
+    await expect(page.getByRole("tab", { name: "My copies 1" })).toBeVisible();
+    await expect(page.locator(".toast")).toContainText("Undone");
+
+    await add();
+    await expect(page.getByRole("tab", { name: "My copies 2" })).toBeVisible();
+    await page.locator(".toast", { hasText: "added" }).getByRole("button", { name: "Close message" }).click();
+    const menu = page.locator("#content").getByRole("button", { name: "More", exact: true });
+    await menu.click();
+    await page.getByRole("menuitem", { name: "Undo last" }).click();
+    await expect(page.getByRole("tab", { name: "My copies 1" })).toBeVisible();
+    await menu.click();
+    await expect(page.getByRole("menuitem", { name: "Undo last" })).toBeDisabled();
   });
 
   test("an unknown card says so", async ({ page }) => {

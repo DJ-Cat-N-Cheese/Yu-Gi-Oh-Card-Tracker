@@ -17664,6 +17664,46 @@
             ],
             "title": "Sort",
             "description": "Name of the order, with a minus for descending"
+          },
+          "look": {
+            "anyOf": [
+              {
+                "type": "string",
+                "enum": [
+                  "tiles",
+                  "list"
+                ]
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Look",
+            "description": "Pictures side by side, or a line for each"
+          },
+          "near_mint": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Near Mint",
+            "description": "Show the condition also where it is Near Mint"
+          },
+          "scans": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Scans",
+            "description": "Show the owner's own scans instead of the catalog pictures"
           }
         },
         "additionalProperties": false,
@@ -20145,6 +20185,39 @@
           "choice"
         ],
         "title": "Decision"
+      },
+      "DeckChoices": {
+        "properties": {
+          "banlist": {
+            "anyOf": [
+              {
+                "type": "string",
+                "maxLength": 80
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Banlist",
+            "description": "Ban list last chosen in the deck editor"
+          },
+          "storage": {
+            "anyOf": [
+              {
+                "type": "string",
+                "maxLength": 200
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Storage",
+            "description": "Storage last chosen for the owned copies of a deck"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "title": "DeckChoices"
       },
       "DeckContent": {
         "properties": {
@@ -24538,6 +24611,26 @@
           },
           "cards": {
             "$ref": "#/components/schemas/CardListChoices"
+          },
+          "decks": {
+            "$ref": "#/components/schemas/DeckChoices"
+          },
+          "recent_storages": {
+            "anyOf": [
+              {
+                "items": {
+                  "type": "string",
+                  "maxLength": 200
+                },
+                "type": "array",
+                "maxItems": 3
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Recent Storages",
+            "description": "Where cards were moved last, the newest first"
           },
           "new_copies": {
             "$ref": "#/components/schemas/CopyChoices",

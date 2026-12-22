@@ -1,0 +1,10 @@
+/* The places under More */
+.places { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(150px, 100%), 1fr)); gap: 10px; }
+.place {
+  display: flex; align-items: center; gap: 11px; min-height: 54px; min-width: 0; padding: 0 14px;
+  border: 0; border-radius: 12px; background: var(--up); color: var(--ink);
+  font-weight: 580; font-size: var(--t-ui); text-align: left; text-decoration: none; cursor: pointer;
+}
+.place .icon { color: var(--act); }
+.place:disabled { opacity: .6; cursor: not-allowed; }
+@media (forced-colors: active) { .place { border: 1px solid ButtonText; } }

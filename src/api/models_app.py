@@ -4,7 +4,7 @@ Lists that belong together are columns: position ``i`` in each of them is the sa
 a third of the size of one object per row. A number that names a word is its position in the list of words.
 """
 
-from typing import Dict, List, Literal, Optional
+from typing import Annotated, Dict, List, Literal, Optional
 
 from pydantic import BaseModel, ConfigDict, Field
 
@@ -221,6 +221,18 @@ class CardListChoices(BaseModel):
                                 description="Name of the order, with a minus for descending")
 
 
+    look: Optional[Literal["tiles", "list"]] = Field(None, description="Pictures side by side, or a line for each")
+    near_mint: Optional[bool] = Field(None, description="Show the condition also where it is Near Mint")
+    scans: Optional[bool] = Field(None, description="Show the owner's own scans instead of the catalog pictures")
+
+
+class DeckChoices(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    banlist: Optional[str] = Field(None, max_length=80, description="Ban list last chosen in the deck editor")
+    storage: Optional[str] = Field(None, max_length=200, description="Storage last chosen for the owned copies of a deck")
+
+
 class CopyChoices(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
@@ -237,4 +249,7 @@ class Preferences(BaseModel):
 
     collection: Optional[str] = Field(None, max_length=255, description="File name of the collection last opened")
     cards: CardListChoices = Field(default_factory=CardListChoices)
+    decks: DeckChoices = Field(default_factory=DeckChoices)
+    recent_storages: Optional[List[Annotated[str, Field(max_length=200)]]] = Field(
+        None, max_length=3, description="Where cards were moved last, the newest first")
     new_copies: CopyChoices = Field(default_factory=CopyChoices, description="What new copies start with")

@@ -1,0 +1,84 @@
+import { QueryClient } from "@tanstack/react-query";
+import { afterEach, beforeEach, expect, test, vi } from "vitest";
+
+import { closeMessage, messageStore } from "../ui/say";
+import type { CollectionChange } from "./collectionChange";
+import { undoLast } from "./lastUndo";
+import { type SameKind, sayDone } from "./undo";
+
+/** What the server was asked to undo, and what it refuses. */
+let undone: string[] = [];
+let refused: Record<string, [number, string]> = {};
+
+const client = new QueryClient();
+const change = (undo_id: string) => ({ undo_id }) as CollectionChange;
+const moved = (count: number): SameKind => ({ kind: "moved", count, all: (all) => `Moved ${all} cards` });
+const texts = () => messageStore.get().map(({ text }) => text);
+const press = async (label: string) => {
+  const message = messageStore.get().findLast(({ action }) => action?.label === label)!;
+  message.action!.run();
+  closeMessage(message.id);
+  await vi.waitFor(() => expect(texts().some((text) => /undone/i.test(text))).toBe(true));
+};
+
+beforeEach(() => {
+  undone = [];
+  refused = {};
+  vi.stubGlobal("location", { origin: "http://local.test" });
+  vi.stubGlobal("fetch", async (request: Request) => {
+    const { operation_id: id } = (await request.json()) as { operation_id: string };
+    const no = refused[id];
+    if (no) return Response.json({ error: { code: no[1], message: "Something is in the way" }, code: no[1] }, { status: no[0] });
+    undone.push(id);
+    return Response.json({});
+  });
+});
+afterEach(() => {
+  for (const { id } of messageStore.get()) closeMessage(id);
+  vi.unstubAllGlobals();
+});
+
+test("changes of the same kind share one message, and its Undo takes all of them back, the newest first", async () => {
+  sayDone(client, "Moved 2 cards to A", change("a.json#1"), moved(2));
+  sayDone(client, "Moved 3 cards to B", change("a.json#2"), moved(3));
+  sayDone(client, "1 copy added", change("a.json#3"), { kind: "added", count: 1, all: (n) => `${n} added` });
+  expect(texts()).toEqual(["Moved 5 cards", "1 copy added"]);
+  closeMessage(messageStore.get()[1]!.id);
+  await press("Undo");
+  expect(undone).toEqual(["a.json#2", "a.json#1"]);
+  expect(texts()).toEqual(["Undone"]);
+});
+
+test("after the message is gone the next change starts a new one, and Undo last takes back only that", async () => {
+  sayDone(client, "Moved 2 cards to A", change("a.json#1"), moved(2));
+  closeMessage(messageStore.get()[0]!.id);
+  sayDone(client, "Moved 3 cards to B", change("a.json#2"), moved(3));
+  expect(texts()).toEqual(["Moved 3 cards to B"]);
+  undoLast();
+  undoLast(); // there is only one last change
+  await vi.waitFor(() => expect(texts()).toContain("Undone"));
+  expect(undone).toEqual(["a.json#2"]);
+});
+
+test("a change that was undone by its message is not the last one any more", async () => {
+  sayDone(client, "Moved 2 cards to A", change("a.json#1"), moved(2));
+  await press("Undo");
+  undoLast();
+  await Promise.resolve();
+  expect(undone).toEqual(["a.json#1"]);
+});
+
+test("says how far it came if somebody changed the cards since", async () => {
+  sayDone(client, "Moved 2 cards to A", change("a.json#1"), moved(2));
+  sayDone(client, "Moved 3 cards to B", change("a.json#2"), moved(3));
+  refused = { "a.json#1": [409, "conflict"] };
+  await press("Undo");
+  expect(texts()).toEqual(["1 of 2 changes undone. The rest cannot be undone: the cards were changed since. See History."]);
+});
+
+test("undone already is as good as undone", async () => {
+  sayDone(client, "Moved 2 cards to A", change("a.json#1"), moved(2));
+  refused = { "a.json#1": [409, "already_undone"] };
+  await press("Undo");
+  expect(texts()).toEqual(["Undone"]);
+});

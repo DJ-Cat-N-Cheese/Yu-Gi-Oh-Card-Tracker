@@ -278,7 +278,7 @@ function Cards() {
       <Section title="Rarities">
         <Chips label="Rarities">{RARITIES.map((rarity) => <RarityStamp key={rarity.label} rarity={rarity} />)}</Chips>
         <p>{RARITIES.map(rarityName).join(", ")}</p>
-        <p><CopyMarks traits={UNUSUAL} /> <StoragePlace traits={UNUSUAL} /></p>
+        <p><CopyMarks traits={UNUSUAL} scans={{ count: 2, poor: true }} /> <StoragePlace traits={UNUSUAL} /></p>
       </Section>
     </>
   );
@@ -415,6 +415,7 @@ function LibraryWall() {
                 picture={cardPicture(cards.images[card[row]!]![0]!)}
                 count={copies[row]!}
                 price={rowPrice(library, result, row)}
+                scans={{ count: row % 3, poor: row % 3 === 2 }}
                 copies={summarise(library, view === "cards" ? stacksOfCard(library, card[row]!) : stacksOfPrinting(library, printing[row]!))}
                 {...(view === "printings" && { code: printings.code[printing[row]!], rarity: rarities[printings.rarity[printing[row]!]!] })}
               />
