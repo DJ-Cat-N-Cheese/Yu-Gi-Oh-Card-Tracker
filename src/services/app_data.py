@@ -177,16 +177,17 @@ def collection_columns(filename: str, collection: Collection, revision: str) -> 
     conditions = Words[str](term["id"] for term in vocabulary.conditions())
     storages = Words[str](storage.name for storage in collection.storage_definitions)
     columns: Dict[str, List[Any]] = {name: [] for name in (
-        "card_id", "set_code", "rarity", "image_id", "quantity", "condition", "language", "first_edition", "storage",
-        "position", "paid_cents", "bought", "added")}
+        "card_id", "variant_id", "set_code", "rarity", "image_id", "quantity", "condition", "language",
+        "first_edition", "storage", "position", "paid_cents", "bought", "added")}
     for card in collection.cards:
         for variant in card.variants:
             for entry in variant.entries:
                 row = {
-                    "card_id": card.card_id, "set_code": variant.set_code, "rarity": rarities.number(variant.rarity),
+                    "card_id": card.card_id, "variant_id": variant.variant_id, "set_code": variant.set_code,
+                    "rarity": rarities.number(variant.rarity),
                     "image_id": variant.image_id, "quantity": entry.quantity,
                     "condition": conditions.number(entry.condition),
-                    "language": languages.number(entry.language.upper()), "first_edition": entry.first_edition,
+                    "language": languages.number(entry.language), "first_edition": entry.first_edition,
                     "storage": storages.number_or_none(entry.storage_location), "position": entry.storage_position,
                     "paid_cents": _cents(entry.purchase_price), "bought": entry.purchase_date,
                     "added": entry.scanned_at,

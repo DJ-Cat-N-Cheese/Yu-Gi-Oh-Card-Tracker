@@ -14,11 +14,12 @@ import os
 from typing import Any, Dict, List, Literal, Optional, Tuple
 from urllib.parse import quote
 
-from fastapi import HTTPException, Query, status
+from fastapi import Header, HTTPException, Query, status
 from fastapi.responses import Response
 
 from src.api import common
 from src.api.common import ADMIN, _io_bound, bad_request, conflict, make_router, not_found
+from src.api.errors import ApiError
 from src.api.models import (
     DeckContent,
     DeckCreateRequest,
@@ -38,6 +39,7 @@ from src.api.models import (
     OwnershipResponse,
 )
 from src.core.models import ApiCard, Deck
+from src.core.persistence import RevisionError
 from src.services import deck_export
 from src.services.deck_analytics import UNASSIGNED_STORAGE_SENTINEL, compute_filtered_owned_map
 from src.services.deck_import_service import fetch_ygoprodeck_deck, validate_ygoprodeck_url
@@ -112,14 +114,22 @@ async def _cards() -> Tuple[Dict[int, ApiCard], Dict[int, int]]:
     return {card.id: card for card in cards}, deck_export.alt_art_lookup(cards)
 
 
-async def _detail(folder: str, filename: str, deck: Deck) -> DeckDetail:
+def _expected(if_match: Optional[str]) -> Optional[List[str]]:
+    """The revisions a request may replace; ``None``: any."""
+    tags = common.etags(if_match)
+    return tags if tags and "*" not in tags else None
+
+
+async def _detail(folder: str, filename: str, deck: Deck, response: Optional[Response] = None) -> DeckDetail:
+    if response is not None:
+        response.headers["ETag"] = f'"{deck._revision}"'
     cards_by_id, alt_art = await _cards()
     entries = await _io_bound(common.deck_library().list_deck_entries, folder=folder, include_subfolders=False)
     meta = next((e for e in entries if e.filename.lower() == filename.lower()), None)
     ids = deck.main + deck.extra + deck.side
     unknown = sorted({cid for cid in ids if cid not in cards_by_id and cid not in alt_art})
     return DeckDetail(
-        folder=folder, filename=filename, name=filename[:-4], main=deck.main, extra=deck.extra, side=deck.side,
+        folder=folder, filename=filename, name=filename[:-4], revision=deck._revision or "", main=deck.main, extra=deck.extra, side=deck.side,
         metadata=_summary(meta) if meta else None, warnings=deck_export.validate_deck_size(deck),
         unknown_card_ids=unknown,
     )
@@ -220,7 +230,7 @@ async def import_deck(request: DeckImportRequest) -> DeckDetail:
         raise conflict("A deck with that name already exists in this folder (set overwrite to replace it)")
     deck.name = filename[:-4]
     await _call(common.persistence_manager().save_deck_content, deck_export.deck_to_ydk(deck), filename, folder)
-    return await _detail(folder, filename, deck)
+    return await _detail(folder, filename, await _load(folder, filename))
 
 
 def _clean_deck_name(name: str) -> str:
@@ -236,18 +246,29 @@ def _clean_deck_name(name: str) -> str:
 
 
 @router.get("/decks/{filename}", response_model=DeckDetail)
-async def get_deck(filename: str, folder: str = FOLDER_QUERY) -> DeckDetail:
+async def get_deck(filename: str, response: Response, folder: str = FOLDER_QUERY) -> DeckDetail:
     folder, filename = _deck_path(filename, folder)
-    return await _detail(folder, filename, await _load(folder, filename))
+    return await _detail(folder, filename, await _load(folder, filename), response)
 
 
 @router.put("/decks/{filename}", response_model=DeckDetail)
-async def save_deck(filename: str, request: DeckContent, folder: str = FOLDER_QUERY) -> DeckDetail:
+async def save_deck(
+    filename: str, request: DeckContent, response: Response, folder: str = FOLDER_QUERY,
+    if_match: Optional[str] = Header(None, description="The deck's `revision` you last saw. If it was changed since, "
+                                                       "nothing is saved: 412 with the deck as it is now in `current` "
+                                                       "(null: it is gone)"),
+) -> DeckDetail:
     """Create or replace the deck's cards (``main``, ``extra``, ``side`` lists of card ids)."""
     folder, filename = _deck_path(filename, folder)
     deck = Deck(name=filename[:-4], main=request.main, extra=request.extra, side=request.side)
-    await _call(common.persistence_manager().save_deck, deck, filename, folder)
-    return await _detail(folder, filename, deck)
+    try:
+        await _io_bound(common.persistence_manager().save_deck, deck, filename, folder, expected=_expected(if_match))
+    except RevisionError as exc:
+        current = await _detail(folder, filename, await _load(folder, filename)) if exc.current else None
+        raise ApiError(status.HTTP_412_PRECONDITION_FAILED, str(exc), "revision_changed", current=current) from exc
+    except (FileNotFoundError, FileExistsError, ValueError) as exc:
+        raise _map_errors(exc) from exc
+    return await _detail(folder, filename, deck, response)
 
 
 @router.delete("/decks/{filename}", response_model=MessageResponse, dependencies=ADMIN)

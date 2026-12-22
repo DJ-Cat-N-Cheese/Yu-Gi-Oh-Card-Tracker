@@ -84,6 +84,7 @@ class Deck(BaseModel):
     # Sections of the file when this deck was loaded or last saved (see Collection).
     _base_sections: Optional[dict] = PrivateAttr(default=None)
     _base_path: Optional[str] = PrivateAttr(default=None)
+    _revision: Optional[str] = PrivateAttr(default=None)
 
 # --- Legacy Models (Deprecated) ---
 # Keeping these temporarily to prevent immediate ImportErrors in other files during refactoring

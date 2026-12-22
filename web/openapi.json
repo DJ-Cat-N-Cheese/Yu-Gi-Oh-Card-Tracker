@@ -3187,6 +3187,25 @@
             }
           },
           {
+            "name": "response",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "const": "summary",
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "`summary`: answer only with what changed (`CollectionChange`), instead of the whole collection",
+              "title": "Response"
+            },
+            "description": "`summary`: answer only with what changed (`CollectionChange`), instead of the whole collection"
+          },
+          {
             "name": "if-match",
             "in": "header",
             "required": false,
@@ -3221,7 +3240,15 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/Collection"
+                  "anyOf": [
+                    {
+                      "$ref": "#/components/schemas/Collection"
+                    },
+                    {
+                      "$ref": "#/components/schemas/CollectionChange"
+                    }
+                  ],
+                  "title": "Response Update Collection Details Api V1 Collections  Filename  Patch"
                 }
               }
             }
@@ -3393,6 +3420,25 @@
             }
           },
           {
+            "name": "response",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "const": "summary",
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "`summary`: answer only with what changed (`CollectionChange`), instead of the whole collection",
+              "title": "Response"
+            },
+            "description": "`summary`: answer only with what changed (`CollectionChange`), instead of the whole collection"
+          },
+          {
             "name": "if-match",
             "in": "header",
             "required": false,
@@ -3427,7 +3473,15 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/MutationResponse"
+                  "anyOf": [
+                    {
+                      "$ref": "#/components/schemas/MutationResponse"
+                    },
+                    {
+                      "$ref": "#/components/schemas/CollectionChange"
+                    }
+                  ],
+                  "title": "Response Add Collection Card Api V1 Collections  Filename  Cards Post"
                 }
               }
             }
@@ -3569,6 +3623,25 @@
             }
           },
           {
+            "name": "response",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "const": "summary",
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "`summary`: answer only with what changed (`CollectionChange`), instead of the whole collection",
+              "title": "Response"
+            },
+            "description": "`summary`: answer only with what changed (`CollectionChange`), instead of the whole collection"
+          },
+          {
             "name": "if-match",
             "in": "header",
             "required": false,
@@ -3603,7 +3676,15 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/MutationResponse"
+                  "anyOf": [
+                    {
+                      "$ref": "#/components/schemas/MutationResponse"
+                    },
+                    {
+                      "$ref": "#/components/schemas/CollectionChange"
+                    }
+                  ],
+                  "title": "Response Set Collection Card Quantity Api V1 Collections  Filename  Cards  Card Id  Patch"
                 }
               }
             }
@@ -3773,6 +3854,25 @@
             }
           },
           {
+            "name": "response",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "const": "summary",
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "`summary`: answer only with what changed (`CollectionChange`), instead of the whole collection",
+              "title": "Response"
+            },
+            "description": "`summary`: answer only with what changed (`CollectionChange`), instead of the whole collection"
+          },
+          {
             "name": "if-match",
             "in": "header",
             "required": false,
@@ -3797,7 +3897,15 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/MutationResponse"
+                  "anyOf": [
+                    {
+                      "$ref": "#/components/schemas/MutationResponse"
+                    },
+                    {
+                      "$ref": "#/components/schemas/CollectionChange"
+                    }
+                  ],
+                  "title": "Response Delete Collection Card Api V1 Collections  Filename  Cards  Card Id  Delete"
                 }
               }
             }
@@ -4118,6 +4226,25 @@
             }
           },
           {
+            "name": "response",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "const": "summary",
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "`summary`: answer only with what changed (`CollectionChange`), instead of the whole collection",
+              "title": "Response"
+            },
+            "description": "`summary`: answer only with what changed (`CollectionChange`), instead of the whole collection"
+          },
+          {
             "name": "if-match",
             "in": "header",
             "required": false,
@@ -4152,7 +4279,15 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/Collection"
+                  "anyOf": [
+                    {
+                      "$ref": "#/components/schemas/Collection"
+                    },
+                    {
+                      "$ref": "#/components/schemas/CollectionChange"
+                    }
+                  ],
+                  "title": "Response Edit Collection Entry Api V1 Collections  Filename  Entries Patch"
                 }
               }
             }
@@ -4204,6 +4339,25 @@
             }
           },
           {
+            "name": "response",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "const": "summary",
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "`summary`: answer only with what changed (`CollectionChange`), instead of the whole collection",
+              "title": "Response"
+            },
+            "description": "`summary`: answer only with what changed (`CollectionChange`), instead of the whole collection"
+          },
+          {
             "name": "if-match",
             "in": "header",
             "required": false,
@@ -4238,7 +4392,15 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/Collection"
+                  "anyOf": [
+                    {
+                      "$ref": "#/components/schemas/Collection"
+                    },
+                    {
+                      "$ref": "#/components/schemas/CollectionChange"
+                    }
+                  ],
+                  "title": "Response Move Collection Entry Api V1 Collections  Filename  Entries Move Post"
                 }
               }
             }
@@ -4290,6 +4452,25 @@
             }
           },
           {
+            "name": "response",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "const": "summary",
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "`summary`: answer only with what changed (`CollectionChange`), instead of the whole collection",
+              "title": "Response"
+            },
+            "description": "`summary`: answer only with what changed (`CollectionChange`), instead of the whole collection"
+          },
+          {
             "name": "if-match",
             "in": "header",
             "required": false,
@@ -4324,7 +4505,15 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/BatchResponse"
+                  "anyOf": [
+                    {
+                      "$ref": "#/components/schemas/BatchResponse"
+                    },
+                    {
+                      "$ref": "#/components/schemas/CollectionChange"
+                    }
+                  ],
+                  "title": "Response Batch Collection Operations Api V1 Collections  Filename  Batch Post"
                 }
               }
             }
@@ -5007,6 +5196,24 @@
               "title": "Folder"
             },
             "description": "Folder path; `main` is the root, nested as `Tournament/2026`"
+          },
+          {
+            "name": "if-match",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "The deck's `revision` you last saw. If it was changed since, nothing is saved: 412 with the deck as it is now in `current` (null: it is gone)",
+              "title": "If-Match"
+            },
+            "description": "The deck's `revision` you last saw. If it was changed since, nothing is saved: 412 with the deck as it is now in `current` (null: it is gone)"
           }
         ],
         "requestBody": {
@@ -8199,6 +8406,25 @@
             }
           },
           {
+            "name": "response",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "const": "summary",
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "`summary`: answer only with what changed (`CollectionChange`), instead of the whole collection",
+              "title": "Response"
+            },
+            "description": "`summary`: answer only with what changed (`CollectionChange`), instead of the whole collection"
+          },
+          {
             "name": "if-match",
             "in": "header",
             "required": false,
@@ -8233,7 +8459,15 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/StorageWithCount"
+                  "anyOf": [
+                    {
+                      "$ref": "#/components/schemas/StorageWithCount"
+                    },
+                    {
+                      "$ref": "#/components/schemas/CollectionChange"
+                    }
+                  ],
+                  "title": "Response Create Storage Api V1 Collections  Filename  Storage Post"
                 }
               }
             }
@@ -8376,6 +8610,25 @@
             }
           },
           {
+            "name": "response",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "const": "summary",
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "`summary`: answer only with what changed (`CollectionChange`), instead of the whole collection",
+              "title": "Response"
+            },
+            "description": "`summary`: answer only with what changed (`CollectionChange`), instead of the whole collection"
+          },
+          {
             "name": "if-match",
             "in": "header",
             "required": false,
@@ -8410,7 +8663,15 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/StorageWithCount"
+                  "anyOf": [
+                    {
+                      "$ref": "#/components/schemas/StorageWithCount"
+                    },
+                    {
+                      "$ref": "#/components/schemas/CollectionChange"
+                    }
+                  ],
+                  "title": "Response Update Storage Api V1 Collections  Filename  Storage  Name  Patch"
                 }
               }
             }
@@ -8487,6 +8748,25 @@
             "description": "Move its cards to this storage instead of unassigning them"
           },
           {
+            "name": "response",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "const": "summary",
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "`summary`: answer only with what changed (`CollectionChange`), instead of the whole collection",
+              "title": "Response"
+            },
+            "description": "`summary`: answer only with what changed (`CollectionChange`), instead of the whole collection"
+          },
+          {
             "name": "if-match",
             "in": "header",
             "required": false,
@@ -8511,10 +8791,17 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "type": "array",
-                  "items": {
-                    "$ref": "#/components/schemas/StorageWithCount"
-                  },
+                  "anyOf": [
+                    {
+                      "type": "array",
+                      "items": {
+                        "$ref": "#/components/schemas/StorageWithCount"
+                      }
+                    },
+                    {
+                      "$ref": "#/components/schemas/CollectionChange"
+                    }
+                  ],
                   "title": "Response Delete Storage Api V1 Collections  Filename  Storage  Name  Delete"
                 }
               }
@@ -8576,6 +8863,25 @@
             }
           },
           {
+            "name": "response",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "const": "summary",
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "`summary`: answer only with what changed (`CollectionChange`), instead of the whole collection",
+              "title": "Response"
+            },
+            "description": "`summary`: answer only with what changed (`CollectionChange`), instead of the whole collection"
+          },
+          {
             "name": "if-match",
             "in": "header",
             "required": false,
@@ -8600,7 +8906,15 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/StorageWithCount"
+                  "anyOf": [
+                    {
+                      "$ref": "#/components/schemas/StorageWithCount"
+                    },
+                    {
+                      "$ref": "#/components/schemas/CollectionChange"
+                    }
+                  ],
+                  "title": "Response Upload Storage Image Api V1 Collections  Filename  Storage  Name  Image Post"
                 }
               }
             }
@@ -10612,6 +10926,19 @@
             ],
             "title": "Variant Id"
           },
+          "expected_quantity": {
+            "anyOf": [
+              {
+                "type": "integer",
+                "minimum": 0.0
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Expected Quantity",
+            "description": "Copies you saw in this stack, 0 for none. If there is another number now, nothing is changed, and the answer is 409 with `code: stack_changed` and the stack in `current` (null: it is gone)"
+          },
           "op": {
             "type": "string",
             "const": "add",
@@ -10918,6 +11245,19 @@
             ],
             "title": "Variant Id"
           },
+          "expected_quantity": {
+            "anyOf": [
+              {
+                "type": "integer",
+                "minimum": 0.0
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Expected Quantity",
+            "description": "Copies you saw in this stack, 0 for none. If there is another number now, nothing is changed, and the answer is 409 with `code: stack_changed` and the stack in `current` (null: it is gone)"
+          },
           "op": {
             "type": "string",
             "const": "set",
@@ -11048,6 +11388,19 @@
               }
             ],
             "title": "Variant Id"
+          },
+          "expected_quantity": {
+            "anyOf": [
+              {
+                "type": "integer",
+                "minimum": 0.0
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Expected Quantity",
+            "description": "Copies you saw in this stack, 0 for none. If there is another number now, nothing is changed, and the answer is 409 with `code: stack_changed` and the stack in `current` (null: it is gone)"
           }
         },
         "type": "object",
@@ -11392,6 +11745,19 @@
               }
             ],
             "title": "Variant Id"
+          },
+          "expected_quantity": {
+            "anyOf": [
+              {
+                "type": "integer",
+                "minimum": 0.0
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Expected Quantity",
+            "description": "Copies you saw in this stack, 0 for none. If there is another number now, nothing is changed, and the answer is 409 with `code: stack_changed` and the stack in `current` (null: it is gone)"
           }
         },
         "type": "object",
@@ -12099,6 +12465,99 @@
         ],
         "title": "CollectionCard"
       },
+      "CollectionChange": {
+        "properties": {
+          "file": {
+            "type": "string",
+            "title": "File"
+          },
+          "previous_revision": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Previous Revision"
+          },
+          "revision": {
+            "type": "string",
+            "title": "Revision"
+          },
+          "complete": {
+            "type": "boolean",
+            "title": "Complete",
+            "description": "False: too much changed to list it. Load the collection again"
+          },
+          "changed": {
+            "items": {
+              "$ref": "#/components/schemas/CollectionStack"
+            },
+            "type": "array",
+            "title": "Changed",
+            "description": "New and changed stacks as they are now"
+          },
+          "removed": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Removed",
+            "description": "Keys of the stacks that are gone"
+          },
+          "name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Name",
+            "description": "The collection's name, if its details changed"
+          },
+          "storages": {
+            "anyOf": [
+              {
+                "items": {
+                  "$ref": "#/components/schemas/StorageDefinition"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Storages",
+            "description": "All storages, if one of them changed"
+          },
+          "correlation_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Correlation Id",
+            "description": "Finds the change in the history"
+          }
+        },
+        "type": "object",
+        "required": [
+          "file",
+          "revision",
+          "complete",
+          "changed",
+          "removed"
+        ],
+        "title": "CollectionChange",
+        "description": "What one change did. Whoever has the collection at `previous_revision` applies it and has `revision`."
+      },
       "CollectionCreateRequest": {
         "properties": {
           "name": {
@@ -12302,6 +12761,156 @@
         ],
         "title": "CollectionRenameRequest"
       },
+      "CollectionStack": {
+        "properties": {
+          "key": {
+            "type": "string",
+            "title": "Key",
+            "description": "Card, variant, condition, language, edition (`1st` or `unl`), storage and position with `|` between them"
+          },
+          "card_id": {
+            "type": "integer",
+            "title": "Card Id"
+          },
+          "name": {
+            "type": "string",
+            "title": "Name"
+          },
+          "variant_id": {
+            "type": "string",
+            "title": "Variant Id"
+          },
+          "set_code": {
+            "type": "string",
+            "title": "Set Code"
+          },
+          "rarity": {
+            "type": "string",
+            "title": "Rarity"
+          },
+          "image_id": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Image Id"
+          },
+          "condition": {
+            "type": "string",
+            "title": "Condition"
+          },
+          "language": {
+            "type": "string",
+            "title": "Language"
+          },
+          "first_edition": {
+            "type": "boolean",
+            "title": "First Edition"
+          },
+          "storage_location": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Storage Location"
+          },
+          "storage_position": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Storage Position"
+          },
+          "quantity": {
+            "type": "integer",
+            "title": "Quantity"
+          },
+          "purchase_price": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Purchase Price",
+            "description": "Per copy; null or 0 if not recorded"
+          },
+          "priced_quantity": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Priced Quantity",
+            "description": "Copies covered by purchase_price; null = all"
+          },
+          "market_value": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Market Value"
+          },
+          "purchase_date": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Purchase Date"
+          },
+          "scanned_at": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Scanned At"
+          }
+        },
+        "type": "object",
+        "required": [
+          "key",
+          "card_id",
+          "name",
+          "variant_id",
+          "set_code",
+          "rarity",
+          "condition",
+          "language",
+          "first_edition",
+          "quantity"
+        ],
+        "title": "CollectionStack",
+        "description": "Equal copies kept together, as they are stored."
+      },
       "CollectionUpdateRequest": {
         "properties": {
           "name": {
@@ -12407,7 +13016,8 @@
               "type": "string"
             },
             "type": "array",
-            "title": "Languages"
+            "title": "Languages",
+            "description": "As stored; older files have some in small letters"
           },
           "storages": {
             "items": {
@@ -12452,6 +13062,14 @@
             },
             "type": "array",
             "title": "Card Id"
+          },
+          "variant_id": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Variant Id",
+            "description": "Names the printing when a stack is changed"
           },
           "set_code": {
             "items": {
@@ -12585,6 +13203,7 @@
         "type": "object",
         "required": [
           "card_id",
+          "variant_id",
           "set_code",
           "rarity",
           "image_id",
@@ -12985,6 +13604,11 @@
             "maxItems": 200,
             "title": "Side"
           },
+          "revision": {
+            "type": "string",
+            "title": "Revision",
+            "description": "Send it as `If-Match` when you replace the deck"
+          },
           "folder": {
             "type": "string",
             "title": "Folder"
@@ -13024,6 +13648,7 @@
         },
         "type": "object",
         "required": [
+          "revision",
           "folder",
           "filename",
           "name"
@@ -13675,6 +14300,19 @@
               }
             ],
             "title": "Storage Position"
+          },
+          "expected_quantity": {
+            "anyOf": [
+              {
+                "type": "integer",
+                "minimum": 0.0
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Expected Quantity",
+            "description": "Copies you saw in this stack, 0 for none. If there is another number now, nothing is changed, and the answer is 409 with `code: stack_changed` and the stack in `current` (null: it is gone)"
           }
         },
         "type": "object",

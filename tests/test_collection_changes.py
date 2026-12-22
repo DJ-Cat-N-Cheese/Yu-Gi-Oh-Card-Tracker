@@ -1,0 +1,192 @@
+"""Changing a collection: the short answer, what the caller saw, and the revisions of decks."""
+
+import threading
+
+import pytest
+
+from src.api import common
+from src.core import collection_change, live
+from src.core.models import (ApiCard, Collection, CollectionCard, CollectionEntry, CollectionVariant,
+                             StorageDefinition)
+from src.core.persistence import PersistenceManager
+from src.core.utils import generate_variant_id
+from tests.web_helpers import server  # noqa: F401
+
+CARDS = {1: "Test Dragon", 2: "Test Trap"}
+
+
+def _variant(card_id, code="AAA-EN001", rarity="Common", **entry):
+    return CollectionVariant(variant_id=generate_variant_id(card_id, code, rarity), set_code=code, rarity=rarity,
+                             entries=[CollectionEntry(**entry)])
+
+
+@pytest.fixture
+def app(server, tmp_path, monkeypatch):  # noqa: F811
+    server.pm = PersistenceManager(str(tmp_path / "collections"), str(tmp_path / "decks"))
+    monkeypatch.setattr(common, "persistence", server.pm)
+
+    async def cards():
+        return [ApiCard(id=number, name=name, type="Effect Monster", frameType="effect", desc="")
+                for number, name in CARDS.items()]
+
+    monkeypatch.setattr(common, "card_database", cards)
+    server.pm.save_collection(Collection(
+        name="Main", storage_definitions=[StorageDefinition(name="Box")],
+        cards=[CollectionCard(card_id=1, name=CARDS[1], variants=[_variant(1, quantity=2)])]), "Main.json")
+    server.client = server.browser()
+    server.client.headers["X-OpenYuGi-Client"] = "web"
+    server.news = []
+    receiver = lambda *news: server.news.append(news)  # noqa: E731
+    live.connect(receiver)
+    yield server
+    live.disconnect(receiver)
+
+
+ENTRY = {"card_id": 1, "set_code": "AAA-EN001", "rarity": "Common"}
+KEY = f"1|{generate_variant_id(1, 'AAA-EN001', 'Common')}|Near Mint|EN|unl||"
+
+
+def _send(app, method, path, body=None, status=None, **params):
+    answer = app.client.request(method, f"/api/v1/collections/Main.json{path}", json=body, params=params)
+    assert status is None or answer.status_code == status, answer.text
+    return answer
+
+
+def _change(app, method, path, body=None, **params):
+    answer = _send(app, method, path, body, response="summary", **params)
+    assert answer.status_code in (200, 201), answer.text
+    assert answer.headers["etag"] == f'"{answer.json()["revision"]}"'
+    return answer.json()
+
+
+def test_the_short_answer_names_what_changed_and_joins_the_revisions(app):
+    before = app.pm.collection_revision("Main.json")
+    added = _change(app, "POST", "/cards", {**ENTRY, "card_id": 2, "quantity": 3})
+    assert added["previous_revision"] == before and added["revision"] == app.pm.collection_revision("Main.json")
+    assert added["complete"] and added["removed"] == []
+    assert [(stack["name"], stack["quantity"]) for stack in added["changed"]] == [("Test Trap", 3)]
+
+    moved = _change(app, "POST", "/entries/move", {"entry": ENTRY, "to_storage": "Box", "quantity": 2})
+    assert moved["previous_revision"] == added["revision"]
+    assert moved["removed"] == [KEY] and [stack["key"] for stack in moved["changed"]] == [KEY[:-1] + "Box|"]
+
+
+def test_the_history_can_be_found_from_the_change(app):
+    change = _change(app, "POST", "/cards", {**ENTRY, "quantity": 1})
+    assert change["correlation_id"]
+
+
+@pytest.mark.parametrize("method, path, body", [
+    ("PATCH", "/cards/1", {**ENTRY, "quantity": 5}),
+    ("DELETE", "/cards/1", None),
+    ("PATCH", "", {"name": "Other"}),
+    ("PATCH", "/entries", {"entry": ENTRY, "changes": {"condition": "Good"}}),
+    ("POST", "/batch", {"operations": [{"op": "remove", "entry": ENTRY}]}),
+    ("POST", "/storage", {"name": "Binder"}),
+    ("PATCH", "/storage/Box", {"name": "Shelf"}),
+    ("DELETE", "/storage/Box", None),
+])
+def test_every_change_has_the_short_answer_and_still_the_long_one(app, method, path, body):
+    assert set(_change(app, method, path, body)) >= {"previous_revision", "revision", "changed", "removed"}
+    app.pm.save_collection(Collection(
+        name="Main", storage_definitions=[StorageDefinition(name="Box")],
+        cards=[CollectionCard(card_id=1, name=CARDS[1], variants=[_variant(1, quantity=2)])]), "Main.json")
+    long = _send(app, method, path, body)
+    assert long.status_code in (200, 201) and "previous_revision" not in long.text
+
+
+def test_storages_and_name_come_with_the_change_only_if_they_changed(app):
+    assert _change(app, "POST", "/cards", {**ENTRY, "quantity": 1})["storages"] is None
+    assert [s["name"] for s in _change(app, "POST", "/storage", {"name": "Binder"})["storages"]] == ["Box", "Binder"]
+    assert _change(app, "PATCH", "", {"name": "Other"})["name"] == "Other"
+
+
+def test_a_large_change_is_not_listed(app, monkeypatch):
+    monkeypatch.setattr(collection_change, "MAX_STACKS", 1)
+    change = _change(app, "POST", "/entries/move", {"entry": ENTRY, "to_storage": "Box", "quantity": 1})
+    assert not change["complete"] and change["changed"] == change["removed"] == []
+
+
+def test_the_same_change_is_told_to_open_pages(app):
+    change = _change(app, "POST", "/cards", {**ENTRY, "quantity": 1})
+    (topic, kind, data), = app.news
+    assert (topic, kind) == ("collection:Main.json", "changed")
+    assert data["revision"] == change["revision"] and data["changed"][0]["key"] == KEY
+
+
+@pytest.mark.parametrize("method, path, body", [
+    ("PATCH", "/cards/1", {**ENTRY, "quantity": 5, "expected_quantity": 1}),
+    ("PATCH", "/cards/1", {**ENTRY, "quantity": 5, "expected_quantity": 0}),
+    ("PATCH", "/entries", {"entry": {**ENTRY, "expected_quantity": 1}, "changes": {"quantity": 0}}),
+    ("POST", "/entries/move", {"entry": {**ENTRY, "expected_quantity": 1}, "to_storage": "Box"}),
+    ("POST", "/batch", {"operations": [{"op": "add", **ENTRY, "card_id": 2, "quantity": 1},
+                                       {"op": "remove", "entry": {**ENTRY, "expected_quantity": 1}}]}),
+])
+def test_a_stack_that_differs_from_what_was_seen_is_not_changed(app, method, path, body):
+    before = app.pm.collection_revision("Main.json")
+    error = _send(app, method, path, body, status=409).json()
+    assert error["code"] == "stack_changed"
+    assert error["current"]["key"] == KEY and error["current"]["quantity"] == 2
+    assert app.pm.collection_revision("Main.json") == before
+
+
+def test_a_stack_that_is_gone_says_so(app):
+    _change(app, "PATCH", "/entries", {"entry": ENTRY, "changes": {"quantity": 0}})
+    error = _send(app, "PATCH", "/cards/1", {**ENTRY, "quantity": 5, "expected_quantity": 2}, status=409).json()
+    assert error["code"] == "stack_changed" and "current" not in error
+
+
+def test_what_was_seen_and_is_still_so_is_changed(app):
+    seen = {**ENTRY, "expected_quantity": 2}
+    assert _change(app, "PATCH", "/entries", {"entry": seen, "changes": {"quantity": 1}})["changed"][0]["quantity"] == 1
+    none = {**ENTRY, "card_id": 2, "expected_quantity": 0}
+    assert _change(app, "PATCH", "/cards/2", {**none, "quantity": 4})["changed"][0]["quantity"] == 4
+
+
+def test_two_devices_that_add_at_once_both_count(app):
+    def add():
+        for _ in range(5):
+            _change(app, "POST", "/cards", {**ENTRY, "quantity": 1})
+
+    threads = [threading.Thread(target=add) for _ in range(2)]
+    for thread in threads:
+        thread.start()
+    for thread in threads:
+        thread.join()
+    assert app.pm.load_collection("Main.json").cards[0].total_quantity == 12
+    revisions = [(data["previous_revision"], data["revision"]) for _, _, data in app.news]
+    assert all(a[1] == b[0] for a, b in zip(revisions, revisions[1:]))  # a page can follow every step
+
+
+# ------------------------------------------------------------------------ decks
+
+
+def _deck(app, body=None, status=200, **headers):
+    address = "/api/v1/decks/Test.ydk"
+    answer = app.client.put(address, json=body, headers=headers) if body else app.client.get(address)
+    assert answer.status_code == status, answer.text
+    return answer
+
+
+def test_a_deck_changed_elsewhere_is_not_overwritten(app):
+    first = _deck(app, {"main": [1]}).json()
+    assert first == _deck(app).json()
+    seen = {"If-Match": f'"{first["revision"]}"'}
+    second = _deck(app, {"main": [1, 2]}, **seen)
+    assert second.headers["etag"] == f'"{second.json()["revision"]}"' and second.json()["revision"] != first["revision"]
+
+    refused = _deck(app, {"main": [2]}, 412, **seen).json()
+    assert refused["code"] == "revision_changed" and refused["current"]["main"] == [1, 2]
+    assert _deck(app, {"main": [2]}, **{"If-Match": f'"{refused["current"]["revision"]}"'}).json()["main"] == [2]
+
+
+def test_a_deleted_deck_does_not_come_back_by_itself(app):
+    seen = _deck(app, {"main": [1]}).json()["revision"]
+    app.pm.delete_deck("Test.ydk")
+    assert "current" not in _deck(app, {"main": [1, 2]}, 412, **{"If-Match": f'"{seen}"'}).json()
+    _deck(app, status=404)
+
+
+def test_agents_may_replace_a_deck_without_a_revision(app):
+    _deck(app, {"main": [1]})
+    assert _deck(app, {"main": [2]}).json()["main"] == [2]

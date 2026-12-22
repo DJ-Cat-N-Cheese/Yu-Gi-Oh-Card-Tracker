@@ -293,6 +293,10 @@ export function buildLibrary(sources: Sources): Library {
     return printing;
   }
 
+  // Older files write some languages in small letters; they are the same language.
+  const languages = [...new Set((collection?.languages ?? []).map((name) => name.toUpperCase()))];
+  const languageOf = (collection?.languages ?? []).map((name) => languages.indexOf(name.toUpperCase()));
+
   const stackPrintings: number[] = [];
   const entries = collection?.entries;
   if (collection && entries) {
@@ -312,7 +316,7 @@ export function buildLibrary(sources: Sources): Library {
     sets,
     storages: collection?.storages ?? [],
     conditions: collection?.conditions ?? [],
-    languages: collection?.languages ?? [],
+    languages,
     cards: extraCards.length > 0 ? withExtraCards(part.cards, extraCards) : part.cards,
     printings: {
       card: cardColumn,
@@ -328,7 +332,7 @@ export function buildLibrary(sources: Sources): Library {
       printing: stackPrinting,
       quantity: Int32Array.from(entries?.quantity ?? []),
       condition: Int32Array.from(entries?.condition ?? []),
-      language: Int32Array.from(entries?.language ?? []),
+      language: Int32Array.from(entries?.language ?? [], (language) => languageOf[language]!),
       storage: Int32Array.from(entries?.storage ?? [], (storage) => storage ?? -1),
       firstEdition: entries?.first_edition ?? [],
       position: entries?.position ?? [],

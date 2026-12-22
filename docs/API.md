@@ -125,6 +125,17 @@ does every change to its cards, entries or details. Send it back as `If-Match` w
 was changed since by anyone (another client, a page, the scanner), the answer is `412` with the current `ETag`,
 and nothing is written. Without `If-Match` a change applies to the current state, as before.
 
+Decks have a `revision` in the answer and in `ETag`. `PUT /decks/{name}` with an old one as `If-Match` answers 412 with
+the deck as it is now in `current`.
+
+**What you saw (`expected_quantity`).** Changing one stack does not need the revision of the whole collection. Give the
+stack's `expected_quantity`; if it has another number of copies now, nothing is changed and the answer is 409 with
+`code: stack_changed` and the stack in `current` (missing: it is gone). Leave it out when you add copies.
+
+**Short answers (`?response=summary`).** Changes to a collection answer with the whole collection. With this parameter
+they answer only with the change: `{file, previous_revision, revision, complete, changed, removed, name, storages,
+correlation_id}`. `complete: false` means that too much changed to list it; load the collection again.
+
 **Sending a change again (`Idempotency-Key`).** Give a change a key of your own (8 to 128 visible characters, new for
 every change). If the connection breaks before the answer, send the same request with the same key: it is made once, and
 you get the first answer with the header `Idempotency-Replayed: true`. Keys count per user or API key, for 24 hours, also

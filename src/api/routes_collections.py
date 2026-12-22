@@ -18,6 +18,7 @@ from src.api.common import (
     resolve_api_card as _resolve_api_card,
     safe_collection_filename as _safe_filename,
 )
+from src.api.errors import ApiError
 from src.api.models import (
     BatchAdd,
     BatchEdit,
@@ -70,7 +71,7 @@ def _apply_request(
         collection, api_card, mode=mode, set_code=request.set_code, rarity=request.rarity,
         quantity=request.quantity, language=request.language, condition=request.condition,
         first_edition=request.first_edition, storage_location=request.storage_location,
-        image_id=request.image_id, variant_id=request.variant_id,
+        image_id=request.image_id, variant_id=request.variant_id, expected_quantity=request.expected_quantity,
     )
 
 
@@ -141,22 +142,23 @@ async def get_collection_card(filename: str, card_id: int) -> CollectionCard:
     return _find_collection_card(collection, card_id)
 
 
-@router.post("/collections/{filename}/cards", response_model=MutationResponse, status_code=status.HTTP_201_CREATED)
-async def add_collection_card(filename: str, request: CardAddRequest) -> MutationResponse:
+@router.post("/collections/{filename}/cards", **common.changes_collection(MutationResponse),
+             status_code=status.HTTP_201_CREATED)
+async def add_collection_card(filename: str, request: CardAddRequest) -> Any:
     _safe_filename(filename)
     api_card = await _resolve_api_card(request.card_id)
     collection = await _io_bound(
         _locked_apply, filename, lambda col: _apply_request(col, api_card, request, mode="ADD")
     )
-    return MutationResponse(modified=True, collection=collection)
+    return common.saved_summary() or MutationResponse(modified=True, collection=collection)
 
 
-@router.patch("/collections/{filename}/cards/{card_id}", response_model=MutationResponse)
+@router.patch("/collections/{filename}/cards/{card_id}", **common.changes_collection(MutationResponse))
 async def set_collection_card_quantity(
     filename: str,
     card_id: int,
     request: CardSetQuantityRequest,
-) -> MutationResponse:
+) -> Any:
     if request.card_id != card_id:
         raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="Path card_id and body card_id differ")
     _safe_filename(filename)
@@ -164,10 +166,10 @@ async def set_collection_card_quantity(
     collection = await _io_bound(
         _locked_apply, filename, lambda col: _apply_request(col, api_card, request, mode="SET")
     )
-    return MutationResponse(modified=True, collection=collection)
+    return common.saved_summary() or MutationResponse(modified=True, collection=collection)
 
 
-@router.delete("/collections/{filename}/cards/{card_id}", response_model=MutationResponse)
+@router.delete("/collections/{filename}/cards/{card_id}", **common.changes_collection(MutationResponse))
 async def delete_collection_card(
     filename: str,
     card_id: int,
@@ -178,7 +180,7 @@ async def delete_collection_card(
     condition: Optional[str] = None,
     first_edition: Optional[bool] = None,
     storage_location: Optional[str] = None,
-) -> MutationResponse:
+) -> Any:
     _safe_filename(filename)
     await _resolve_api_card(card_id)
 
@@ -206,7 +208,7 @@ async def delete_collection_card(
         return result
 
     collection = await _io_bound(_locked_apply, filename, remove_matching, "API card removal")
-    return MutationResponse(modified=True, collection=collection)
+    return common.saved_summary() or MutationResponse(modified=True, collection=collection)
 
 
 @router.get("/collections/{filename}/changelog", response_model=List[Dict[str, Any]])
@@ -249,12 +251,13 @@ def _locked_apply(
             raise common.revision_changed(exc) from exc
         try:
             result = mutate(collection)
+        except ops.StackChangedError as exc:
+            raise ApiError(exc.status, str(exc), "stack_changed", current=exc.current) from exc
         except ops.OperationError as exc:
             raise HTTPException(status_code=exc.status, detail=str(exc)) from exc
         if not result.changed:
             raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail="Collection was not changed")
-        pm.save_collection(collection, safe_name)
-        common.send_revision(safe_name)
+        common.note_saved(safe_name, pm.save_collection(collection, safe_name))
         log_records(changelog_manager, safe_name, result.records, description or "API change")
         return collection
 
@@ -287,8 +290,8 @@ def _move(collection: Collection, request: EntryMoveRequest) -> ops.OperationRes
                           request.to_storage, request.quantity, request.to_position)
 
 
-@router.patch("/collections/{filename}", response_model=Collection)
-async def update_collection_details(filename: str, request: CollectionUpdateRequest) -> Collection:
+@router.patch("/collections/{filename}", **common.changes_collection(Collection))
+async def update_collection_details(filename: str, request: CollectionUpdateRequest) -> Any:
     """Change the display name or description (the file name stays; use ``/rename`` for that)."""
     if request.name is None and request.description is None:
         raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="No changes given")
@@ -303,7 +306,8 @@ async def update_collection_details(filename: str, request: CollectionUpdateRequ
             changed = True
         return ops.OperationResult(changed=changed)
 
-    return await _io_bound(_locked_apply, filename, mutate)
+    collection = await _io_bound(_locked_apply, filename, mutate)
+    return common.saved_summary() or collection
 
 
 UI_STATE_COLLECTION_KEYS = ("collection_selected_file", "bulk_selected_collection",
@@ -360,23 +364,25 @@ async def export_collection(filename: str, response: Response, download: bool = 
 # --------------------------------------------------------------------------- entries, moves, batches
 
 
-@router.patch("/collections/{filename}/entries", response_model=Collection)
-async def edit_collection_entry(filename: str, request: EntryEditRequest) -> Collection:
+@router.patch("/collections/{filename}/entries", **common.changes_collection(Collection))
+async def edit_collection_entry(filename: str, request: EntryEditRequest) -> Any:
     """Edit one entry: condition, language, edition, storage, purchase fields or quantity.
 
     An entry whose new identity matches another entry is merged into it.
     """
-    return await _io_bound(_locked_apply, filename, lambda col: _edit(col, request), "API entry edit")
+    collection = await _io_bound(_locked_apply, filename, lambda col: _edit(col, request), "API entry edit")
+    return common.saved_summary() or collection
 
 
-@router.post("/collections/{filename}/entries/move", response_model=Collection)
-async def move_collection_entry(filename: str, request: EntryMoveRequest) -> Collection:
+@router.post("/collections/{filename}/entries/move", **common.changes_collection(Collection))
+async def move_collection_entry(filename: str, request: EntryMoveRequest) -> Any:
     """Move copies of an entry to another storage location (``null`` = unassigned)."""
-    return await _io_bound(_locked_apply, filename, lambda col: _move(col, request), "API storage move")
+    collection = await _io_bound(_locked_apply, filename, lambda col: _move(col, request), "API storage move")
+    return common.saved_summary() or collection
 
 
-@router.post("/collections/{filename}/batch", response_model=BatchResponse)
-async def batch_collection_operations(filename: str, request: BatchRequest) -> BatchResponse:
+@router.post("/collections/{filename}/batch", **common.changes_collection(BatchResponse))
+async def batch_collection_operations(filename: str, request: BatchRequest) -> Any:
     """Apply several operations as one change: all succeed or none is saved.
 
     Operations: ``add``/``set`` (like ``POST``/``PATCH .../cards``), ``remove``
@@ -400,14 +406,15 @@ async def batch_collection_operations(filename: str, request: BatchRequest) -> B
             try:
                 result = _apply_batch_op(collection, op, api_cards)
             except ops.OperationError as exc:
-                raise ops.OperationError(f"Operation {index} ({op.op}): {exc}", status=exc.status) from exc
+                exc.args = (f"Operation {index} ({op.op}): {exc}",)
+                raise
             total.changed = total.changed or result.changed
             total.records.extend(result.records)
         return total
 
     description = request.description or f"API batch ({len(request.operations)} operations)"
     collection = await _io_bound(_locked_apply, filename, mutate, description)
-    return BatchResponse(applied=len(request.operations), collection=collection)
+    return common.saved_summary() or BatchResponse(applied=len(request.operations), collection=collection)
 
 
 def _apply_batch_op(collection: Collection, op: Any, api_cards: Dict[int, ApiCard]) -> ops.OperationResult:
@@ -418,6 +425,7 @@ def _apply_batch_op(collection: Collection, op: Any, api_cards: Dict[int, ApiCar
             condition=op.condition, first_edition=op.first_edition, storage_location=op.storage_location,
             storage_position=op.storage_position, image_id=op.image_id, variant_id=op.variant_id,
             purchase_price=op.purchase_price, market_value=op.market_value, purchase_date=op.purchase_date,
+            expected_quantity=op.expected_quantity,
         )
     if isinstance(op, BatchRemove):
         ref = _entry_ref(op.entry)

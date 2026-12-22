@@ -13,12 +13,15 @@ from __future__ import annotations
 
 import os
 from contextvars import ContextVar
-from typing import Any, Callable, List, Optional, TypeVar
+from typing import Any, Callable, Dict, List, Literal, Optional, TypeVar, Union
 
-from fastapi import APIRouter, Depends, Header, HTTPException, Response, status
+from fastapi import APIRouter, Depends, Header, HTTPException, Query, Response, status
 
 from src.api.auth import require_method_scope, require_scope
+from src.api.models_app import CollectionChange
+from src.core import collection_change
 from src.core.changelog_manager import changelog_manager
+from src.core.collection_change import SavedChange
 from src.core.models import ApiCard, Collection
 from src.core.persistence import PersistenceManager, RevisionError, persistence, sanitize_collection_filename
 from src.services.async_utils import io_bound
@@ -44,11 +47,19 @@ def make_router(tag: str, *dependencies: Callable[..., Any]) -> APIRouter:
                      dependencies=[Depends(require_method_scope), *map(Depends, dependencies)])
 
 
+def etags(header: Optional[str]) -> List[str]:
+    """The revisions in an ``If-Match`` or ``If-None-Match`` header."""
+    return [tag.strip().removeprefix("W/").strip('"') for tag in (header or "").split(",") if tag.strip()]
+
+
 class _Revision:
     """What a request says about the collection it changes, and its response."""
 
+    summary = False  # answer with ``change`` instead of the whole collection
+    change: Optional[Dict[str, Any]] = None
+
     def __init__(self, if_match: Optional[str], response: Response):
-        tags = [tag.strip().removeprefix("W/").strip('"') for tag in (if_match or "").split(",") if tag.strip()]
+        tags = etags(if_match)
         self.expected = None if not tags or "*" in tags else tags
         self.response = response
 
@@ -63,6 +74,35 @@ async def revision_guard(
 ) -> None:
     """Router dependency: collection routes send ``ETag`` and honour ``If-Match``."""
     _revision.set(_Revision(if_match, response))
+
+
+async def answer_choice(
+    answer: Optional[Literal["summary"]] = Query(None, alias="response", description=(
+        "`summary`: answer only with what changed (`CollectionChange`), instead of the whole collection")),
+) -> None:
+    """Dependency of the routes that change a collection, after :func:`revision_guard`."""
+    revision = _revision.get()
+    if revision:
+        revision.summary = answer == "summary"
+
+
+def changes_collection(whole: Any) -> Dict[str, Any]:
+    """Options of a route that changes a collection: it answers with ``whole`` or, if asked, the summary."""
+    return {"response_model": Union[whole, CollectionChange], "dependencies": [Depends(answer_choice)]}
+
+
+def note_saved(filename: str, saved: SavedChange) -> None:
+    """Remember the save for :func:`saved_summary`, and send the new ``ETag``. Call it under the file's lock."""
+    revision = _revision.get()
+    if revision:
+        revision.change = collection_change.summary(filename, saved)
+        revision.response.headers["ETag"] = f'"{saved.revision}"'
+
+
+def saved_summary() -> Optional[CollectionChange]:
+    """What the request changed, if it asked for the summary: ``return common.saved_summary() or whole``."""
+    revision = _revision.get()
+    return CollectionChange(**revision.change) if revision and revision.summary and revision.change else None
 
 
 def expected_revision() -> Optional[List[str]]:

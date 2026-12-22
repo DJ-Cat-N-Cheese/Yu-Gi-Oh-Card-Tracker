@@ -8,6 +8,8 @@ from typing import Dict, List, Literal, Optional
 
 from pydantic import BaseModel, ConfigDict, Field
 
+from src.core.models import StorageDefinition
+
 PriceState = Literal["normal", "medium", "low", "none", "offer_only", "converted"]
 
 
@@ -140,6 +142,7 @@ class CompactStorage(BaseModel):
 
 class CompactEntries(BaseModel):
     card_id: List[int]
+    variant_id: List[str] = Field(..., description="Names the printing when a stack is changed")
     set_code: List[str]
     rarity: List[int]
     image_id: List[Optional[int]]
@@ -162,10 +165,48 @@ class CompactCollection(BaseModel):
     revision: str
     rarities: List[str]
     conditions: List[str]
-    languages: List[str]
+    languages: List[str] = Field(..., description="As stored; older files have some in small letters")
     storages: List[CompactStorage] = Field(..., description="Defined ones first, then names only found on copies")
     names: Dict[int, str] = Field(..., description="Name per card id as saved in the collection")
     entries: CompactEntries
+
+
+class CollectionStack(BaseModel):
+    """Equal copies kept together, as they are stored."""
+
+    key: str = Field(..., description="Card, variant, condition, language, edition (`1st` or `unl`), storage and "
+                                      "position with `|` between them")
+    card_id: int
+    name: str
+    variant_id: str
+    set_code: str
+    rarity: str
+    image_id: Optional[int] = None
+    condition: str
+    language: str
+    first_edition: bool
+    storage_location: Optional[str] = None
+    storage_position: Optional[str] = None
+    quantity: int
+    purchase_price: Optional[float] = Field(None, description="Per copy; null or 0 if not recorded")
+    priced_quantity: Optional[int] = Field(None, description="Copies covered by purchase_price; null = all")
+    market_value: Optional[float] = None
+    purchase_date: Optional[str] = None
+    scanned_at: Optional[str] = None
+
+
+class CollectionChange(BaseModel):
+    """What one change did. Whoever has the collection at `previous_revision` applies it and has `revision`."""
+
+    file: str
+    previous_revision: Optional[str] = None
+    revision: str
+    complete: bool = Field(..., description="False: too much changed to list it. Load the collection again")
+    changed: List[CollectionStack] = Field(..., description="New and changed stacks as they are now")
+    removed: List[str] = Field(..., description="Keys of the stacks that are gone")
+    name: Optional[str] = Field(None, description="The collection's name, if its details changed")
+    storages: Optional[List[StorageDefinition]] = Field(None, description="All storages, if one of them changed")
+    correlation_id: Optional[str] = Field(None, description="Finds the change in the history")
 
 
 class CardListChoices(BaseModel):

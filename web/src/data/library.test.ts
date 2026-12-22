@@ -64,3 +64,9 @@ test("prices of another catalog are not used", () => {
   expect(buildLibrary(sources).printings.cents[0]).toBe(500);
   expect(buildLibrary({ ...sources, prices: { ...sources.prices!, catalog: "2" } }).printings.cents[0]).toBe(-1);
 });
+
+test("a language in small letters is the same language", () => {
+  const library = testLibrary([DRAGON], [stack({ language: "de" }), stack({ language: "EN" }), stack({ language: "DE" })]);
+  expect(library.languages).toEqual(["DE", "EN"]);
+  expect([...library.stacks.language]).toEqual([0, 1, 0]);
+});

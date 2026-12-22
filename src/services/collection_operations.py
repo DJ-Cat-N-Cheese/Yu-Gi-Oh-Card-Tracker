@@ -11,8 +11,10 @@ from __future__ import annotations
 from dataclasses import dataclass, field
 from typing import Any, Dict, List, Optional, Tuple, get_args
 
+from src.core.audit_snapshots import entry_rows
 from src.core.models import ApiCard, Collection, CollectionCard, CollectionEntry, CollectionVariant
 from src.core.stack_cost import add_copies, merge_stack, set_price, take_copies
+from src.core.utils import generate_variant_id
 from src.services.undo_service import record_change
 from src.services.collection_editor import CollectionEditor, _normalize_storage_position, remove_entry
 
@@ -26,6 +28,19 @@ class OperationError(ValueError):
     def __init__(self, message: str, status: int = 400):
         super().__init__(message)
         self.status = status
+
+
+class StackChangedError(OperationError):
+    """The caller saw another number of copies than there are now. ``current``: the stack, or ``None`` if it is gone."""
+
+    def __init__(self, current: Optional[Dict[str, Any]]):
+        now = f"there {_are(current['quantity'])} now" if current else "it is gone"
+        super().__init__(f"This stack was changed since you saw it: {now}. Nothing was changed", status=409)
+        self.current = current
+
+
+def _are(copies: int) -> str:
+    return f"is {copies} copy" if copies == 1 else f"are {copies} copies"
 
 
 @dataclass
@@ -42,6 +57,7 @@ class EntryRef:
     first_edition: bool = False
     storage_location: Optional[str] = None
     storage_position: Optional[str] = None
+    expected_quantity: Optional[int] = None  # what the caller saw; another number raises StackChangedError
 
 
 @dataclass
@@ -79,15 +95,45 @@ def find_variant(collection: Collection, ref: EntryRef) -> Tuple[CollectionCard,
 
 
 def find_entry(collection: Collection, ref: EntryRef) -> Tuple[CollectionCard, CollectionVariant, CollectionEntry]:
+    try:
+        card, variant, entry = _find_entry(collection, ref)
+    except OperationError as error:
+        if ref.expected_quantity and error.status == 404:
+            raise StackChangedError(None) from error
+        raise
+    if ref.expected_quantity is not None and ref.expected_quantity != entry.quantity:
+        raise StackChangedError(stack_row(card, variant, entry))
+    return card, variant, entry
+
+
+def stack_row(card: CollectionCard, variant: CollectionVariant, entry: CollectionEntry) -> Dict[str, Any]:
+    """The stack in the form of ``CollectionStack`` (``src/api/models_app.py``)."""
+    alone = card.model_copy(update={"variants": [variant.model_copy(update={"entries": [entry]})]})
+    (key, row), = entry_rows([alone]).items()
+    return {"key": key, **row}
+
+
+def _find_entry(collection: Collection, ref: EntryRef) -> Tuple[CollectionCard, CollectionVariant, CollectionEntry]:
     card, variant = find_variant(collection, ref)
     position = _normalize_storage_position(ref.storage_position)
     for entry in variant.entries:
         if (entry.condition == ref.condition and entry.language == ref.language
                 and entry.first_edition == ref.first_edition
-                and entry.storage_location == ref.storage_location
+                and (entry.storage_location or None) == (ref.storage_location or None)
                 and _normalize_storage_position(entry.storage_position) == position):
             return card, variant, entry
     raise OperationError("Matching card entry not found", status=404)
+
+
+def _expect(collection: Collection, ref: EntryRef) -> None:
+    """Like ``find_entry``, but no copies are fine if none were expected."""
+    try:
+        find_entry(collection, ref)
+    except StackChangedError:
+        raise
+    except OperationError as error:
+        if ref.expected_quantity or error.status != 404:
+            raise
 
 
 def require_storage(collection: Collection, name: Optional[str]) -> None:
@@ -226,6 +272,7 @@ def apply_quantity_change(
     purchase_price: Optional[float] = None,
     market_value: Optional[float] = None,
     purchase_date: Optional[str] = None,
+    expected_quantity: Optional[int] = None,
 ) -> OperationResult:
     """Add copies (``mode="ADD"``) or set an entry's quantity (``mode="SET"``).
 
@@ -234,6 +281,11 @@ def apply_quantity_change(
     """
     if quantity > 0:
         require_storage(collection, storage_location)
+    if expected_quantity is not None:
+        _expect(collection, EntryRef(
+            card_id=api_card.id, variant_id=variant_id or generate_variant_id(api_card.id, set_code, rarity, image_id),
+            condition=condition, language=language, first_edition=first_edition, storage_location=storage_location,
+            storage_position=storage_position, expected_quantity=expected_quantity))
     return _recorded(collection, api_card.id, lambda: CollectionEditor.apply_change(
         collection=collection, api_card=api_card, set_code=set_code, rarity=rarity, language=language,
         quantity=quantity, condition=condition, first_edition=first_edition, image_id=image_id,

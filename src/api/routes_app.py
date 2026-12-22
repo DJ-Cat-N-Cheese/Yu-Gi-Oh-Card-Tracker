@@ -8,7 +8,7 @@ reads the manifest again.
 import hashlib
 import logging
 import os
-from typing import Any, List, Tuple
+from typing import Any, Tuple
 
 import requests
 from fastapi import Header, Path, Query
@@ -21,6 +21,7 @@ from src.api.errors import ApiError
 from src.api.models_app import (CardSearchResult, CatalogCards, CatalogPrices, CatalogPrintings, CatalogTexts,
                                 CompactCollection, Manifest, Preferences, Vocabulary)
 from src.core import vocabulary
+from src.core.persistence import revision_of
 from src.core.utils import REGION_TO_LANGUAGE_MAP
 from src.services import app_data, preferences, scanner
 from src.services.pricing_service import pricing_service
@@ -142,7 +143,7 @@ def _read_collection(filename: str) -> Tuple[str, Any]:
 
     def revision() -> str:
         with open(path, "rb") as file:
-            return hashlib.sha256(file.read()).hexdigest()[:20]
+            return revision_of(file.read())
 
     before = revision()
     for _ in range(5):
@@ -165,14 +166,10 @@ async def get_compact_collection(filename: str, if_none_match: str = Header(""))
     except ValueError as error:
         raise common.bad_request(str(error)) from error
     headers = {"ETag": f'"{revision}"', "Cache-Control": "private, no-cache"}
-    if f'"{revision}"' in _tags(if_none_match):
+    if revision in common.etags(if_none_match):
         return Response(status_code=304, headers=headers)
     content = await _io_bound(app_data.collection_columns, name, collection, revision)
     return _body(await _io_bound(app_data.to_json, content), headers)
-
-
-def _tags(header: str) -> List[str]:
-    return [tag.strip().removeprefix("W/") for tag in header.split(",")]
 
 
 def _valid_preferences(stored: dict) -> Preferences:

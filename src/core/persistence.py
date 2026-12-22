@@ -9,10 +9,11 @@ import logging
 import unicodedata
 from urllib.parse import unquote
 from contextlib import contextmanager
-from typing import Any, Callable, Dict, Iterable, Iterator, List, NamedTuple, Optional, Tuple
+from typing import Any, Callable, Dict, Iterable, Iterator, List, Optional, Tuple
 from src.core.models import Collection, Deck
 from src.core.audit import audit
-from src.core import audit_snapshots
+from src.core import audit_snapshots, collection_change, live
+from src.core.collection_change import SavedChange
 from src.core.file_locks import deck_files_under, lock_for, locks_for
 from src.core.save_merge import SaveConflictError, merge_collection_snapshots, merge_deck_sections  # noqa: F401
 
@@ -74,19 +75,17 @@ def sanitize_collection_filename(filename: str) -> str:
     return clean_filename
 
 
+def revision_of(content: bytes) -> str:
+    """Names the state of a file. Everywhere else it is just text that is equal or not."""
+    return hashlib.sha256(content).hexdigest()[:20]
+
+
 class RevisionError(ValueError):
     """The file is no longer at the revision the caller last saw; nothing was written."""
 
     def __init__(self, filename: str, current: Optional[str]):
         super().__init__(f"{filename} was changed since you loaded it. Reload it and try again.")
         self.current = current
-
-
-class SavedChange(NamedTuple):
-    """The file before (``None``: it was new) and after a save, as ``collection_snapshot``."""
-
-    before: Optional[dict]
-    after: dict
 
 
 class WrongCollectionFileError(ValueError):
@@ -265,6 +264,7 @@ class PersistenceManager:
                 logger.error(str(error))
                 raise error
             before = self._collection_snapshot_on_disk(filename, filepath)
+            previous_revision = self.collection_revision(filename)
             # Only a copy loaded from this very file can be stale; a copy saved
             # under another name (save as) is written as given.
             base = collection._base_snapshot if same_file else None
@@ -298,8 +298,12 @@ class PersistenceManager:
             self._remember_collection_snapshot(filepath, after)
             collection._base_snapshot = after
             collection._base_path = self._path_key(filepath)
-            audit_snapshots.record_collection_change(filename, before, after)
-            return SavedChange(before, after)
+            recorded = audit_snapshots.record_collection_change(filename, before, after)
+            saved = SavedChange(before, after, previous_revision, self.collection_revision(filename),
+                                recorded[0]["correlation_id"] if recorded else None)
+            if saved.revision != previous_revision:
+                live.publish(f"collection:{filename}", "changed", collection_change.summary(filename, saved))
+            return saved
 
     def set_base(self, collection: Collection, filename: str, snapshot: Dict[str, Any]) -> None:
         """Declare which state of ``filename`` ``collection`` was derived from.
@@ -353,9 +357,13 @@ class PersistenceManager:
     def collection_revision(self, filename: str) -> Optional[str]:
         """Short id of the stored content; it changes with every change of the
         file, whoever made it. ``None`` if there is no such file."""
+        return self._file_revision(os.path.join(self.data_dir, sanitize_collection_filename(filename)))
+
+    @staticmethod
+    def _file_revision(path: str) -> Optional[str]:
         try:
-            with open(os.path.join(self.data_dir, sanitize_collection_filename(filename)), 'rb') as f:
-                return hashlib.sha256(f.read()).hexdigest()[:20]
+            with open(path, 'rb') as f:
+                return revision_of(f.read())
         except FileNotFoundError:
             return None
 
@@ -395,6 +403,7 @@ class PersistenceManager:
             os.remove(filepath)
             self._remember_collection_snapshot(filepath, None)
             audit_snapshots.record_collection_change(filename, before, None)
+            live.publish(f"collection:{filename}", "removed", {"file": filename})
 
     def rename_collection(self, old_filename: str, new_filename: str, new_name: Optional[str] = None,
                           expected: Optional[Iterable[str]] = None) -> Collection:
@@ -460,6 +469,7 @@ class PersistenceManager:
                 if old_filename != new_filename:
                     audit.record("collection", old_filename, "rename", before=before, after=after, summary=summary,
                                  metadata={"renamed_to": new_filename})
+            live.publish(f"collection:{old_filename}", "renamed", {"file": new_filename})
         return collection
 
     @staticmethod
@@ -792,33 +802,35 @@ class PersistenceManager:
         current_section = 'main'
 
         try:
-            with open(filepath, 'r', encoding='utf-8') as f:
-                for line in f:
-                    line = line.strip()
-                    if not line: continue
-                    if line.startswith('#'):
-                        if 'main' in line.lower():
-                            current_section = 'main'
-                        elif 'extra' in line.lower():
-                            current_section = 'extra'
-                        elif 'side' in line.lower():
-                            current_section = 'side'
-                        continue
-                    elif line.startswith('!'):
-                        if 'side' in line.lower():
-                            current_section = 'side'
-                        continue
+            with open(filepath, 'rb') as f:
+                content = f.read()
+            deck._revision = revision_of(content)
+            for line in content.decode('utf-8').splitlines():
+                line = line.strip()
+                if not line: continue
+                if line.startswith('#'):
+                    if 'main' in line.lower():
+                        current_section = 'main'
+                    elif 'extra' in line.lower():
+                        current_section = 'extra'
+                    elif 'side' in line.lower():
+                        current_section = 'side'
+                    continue
+                elif line.startswith('!'):
+                    if 'side' in line.lower():
+                        current_section = 'side'
+                    continue
 
-                    if not line.isdigit():
-                        continue
+                if not line.isdigit():
+                    continue
 
-                    card_id = int(line)
-                    if current_section == 'main':
-                        deck.main.append(card_id)
-                    elif current_section == 'extra':
-                        deck.extra.append(card_id)
-                    elif current_section == 'side':
-                        deck.side.append(card_id)
+                card_id = int(line)
+                if current_section == 'main':
+                    deck.main.append(card_id)
+                elif current_section == 'extra':
+                    deck.extra.append(card_id)
+                elif current_section == 'side':
+                    deck.side.append(card_id)
 
             deck._base_sections = audit_snapshots.deck_sections(deck)
             deck._base_path = self._path_key(filepath)
@@ -827,12 +839,15 @@ class PersistenceManager:
             logger.error(f"Error loading deck {filename}: {e}")
             raise
 
-    def save_deck(self, deck: Deck, filename: str, group: str = 'main', *, force: bool = False) -> Deck:
+    def save_deck(self, deck: Deck, filename: str, group: str = 'main', *, force: bool = False,
+                  expected: Optional[Iterable[str]] = None) -> Deck:
         """Atomically saves a deck to a .ydk file in a specific group.
 
         If the file changed since ``deck`` was loaded (or last saved), the other
         side's additions and removals are merged into ``deck`` (in place) before
         writing, so they are not lost (#585). ``force=True`` overwrites.
+        ``expected``: the revisions the caller may replace; if the file is at another
+        one, or gone, :class:`RevisionError` is raised and nothing is written.
         Returns ``deck``.
         """
         clean_group, filename, filepath = self._resolve_safe_deck_file(group, filename, create_dir=True)
@@ -853,6 +868,10 @@ class PersistenceManager:
                 f.write(f"{card_id}\n")
 
         with lock_for(filepath):
+            if expected is not None:
+                current = self._file_revision(filepath)
+                if current not in expected:
+                    raise RevisionError(filename, current)
             before = audit_snapshots.read_ydk_sections(filepath)
             base = deck._base_sections if deck._base_path == self._path_key(filepath) else None
             if base is not None and before is None and not force:
@@ -869,6 +888,7 @@ class PersistenceManager:
             after = audit_snapshots.deck_sections(deck)
             deck._base_sections = {k: list(v) for k, v in after.items()}
             deck._base_path = self._path_key(filepath)
+            deck._revision = self._file_revision(filepath)
             audit_snapshots.record_deck_save(
                 audit_snapshots.deck_entity_id(clean_group, filename), before, after
             )

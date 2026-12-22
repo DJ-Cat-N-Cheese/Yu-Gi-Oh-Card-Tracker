@@ -234,7 +234,7 @@ def test_compact_collection_has_one_place_per_stack(app):
     entries = body["entries"]
     assert {len(column) for column in entries.values()} == {2}
     assert entries["quantity"] == [120, 1] and entries["paid_cents"] == [150, None]
-    assert [body["languages"][number] for number in entries["language"]] == ["DE", "EN"]
+    assert [body["languages"][number] for number in entries["language"]] == ["de", "EN"]  # as stored, to name the stack
     assert [body["conditions"][number] for number in entries["condition"]] == ["Near Mint", "Played"]
     assert [body["storages"][number]["name"] for number in entries["storage"]] == ["Box A", "Old shelf"]
     assert [storage["name"] for storage in body["storages"]] == ["Box A", "Empty", "Old shelf"]

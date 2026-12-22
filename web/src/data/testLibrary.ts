@@ -172,6 +172,7 @@ export function testSources(
       names: Object.fromEntries(stacks.map((stack) => [stack.id, `Own name ${stack.id}`])),
       entries: {
         card_id: stacks.map((stack) => stack.id),
+        variant_id: stacks.map((stack) => `${stack.id}|${stack.code}|${stack.rarity}`),
         set_code: stacks.map((stack) => stack.code),
         rarity: stacks.map((stack) => own.number(stack.rarity)),
         image_id: stacks.map((stack) => stack.image ?? null),

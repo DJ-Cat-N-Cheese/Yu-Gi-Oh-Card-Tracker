@@ -12,7 +12,7 @@ import hashlib
 import os
 import re
 import uuid
-from typing import List, Optional
+from typing import Any, List, Optional
 
 from fastapi import HTTPException, Query, Request, status
 from fastapi.responses import FileResponse
@@ -103,8 +103,9 @@ async def get_storage(filename: str, name: str) -> StorageWithCount:
     return await _result(filename, name)
 
 
-@router.post("/collections/{filename}/storage", response_model=StorageWithCount, status_code=status.HTTP_201_CREATED)
-async def create_storage(filename: str, request: StorageCreateRequest) -> StorageWithCount:
+@router.post("/collections/{filename}/storage", **common.changes_collection(StorageWithCount),
+             status_code=status.HTTP_201_CREATED)
+async def create_storage(filename: str, request: StorageCreateRequest) -> Any:
     name = _check_name(request.name)
     binder = request.layout_type == "binder"
 
@@ -120,11 +121,11 @@ async def create_storage(filename: str, request: StorageCreateRequest) -> Storag
         return ops.OperationResult(changed=added)
 
     await _io_bound(_locked_apply, filename, mutate)
-    return await _result(filename, name)
+    return common.saved_summary() or await _result(filename, name)
 
 
-@router.patch("/collections/{filename}/storage/{name}", response_model=StorageWithCount)
-async def update_storage(filename: str, name: str, request: StorageUpdateRequest) -> StorageWithCount:
+@router.patch("/collections/{filename}/storage/{name}", **common.changes_collection(StorageWithCount))
+async def update_storage(filename: str, name: str, request: StorageUpdateRequest) -> Any:
     """Change fields; a new ``name`` also moves every card entry stored here."""
     fields = request.model_fields_set
     if not fields:
@@ -159,15 +160,15 @@ async def update_storage(filename: str, name: str, request: StorageUpdateRequest
     await _io_bound(_locked_apply, filename, mutate)
     if "image_path" in fields and old_image != image_path:
         await _io_bound(_remove_unused_image, old_image)
-    return await _result(filename, new_name)
+    return common.saved_summary() or await _result(filename, new_name)
 
 
-@router.delete("/collections/{filename}/storage/{name}", response_model=List[StorageWithCount])
+@router.delete("/collections/{filename}/storage/{name}", **common.changes_collection(List[StorageWithCount]))
 async def delete_storage(
     filename: str,
     name: str,
     remap_to: Optional[str] = Query(None, description="Move its cards to this storage instead of unassigning them"),
-) -> List[StorageWithCount]:
+) -> Any:
     """Remove a storage definition; its cards become unassigned (or move to ``remap_to``)."""
 
     def mutate(collection: Collection) -> ops.OperationResult:
@@ -179,7 +180,7 @@ async def delete_storage(
         return ops.OperationResult(changed=deleted)
 
     await _io_bound(_locked_apply, filename, mutate)
-    return await list_storage(filename)
+    return common.saved_summary() or await list_storage(filename)
 
 
 def _sniff(data: bytes) -> Optional[str]:
@@ -268,13 +269,13 @@ def _remove_unused_image(image_name: Optional[str]) -> None:
 
 
 @router.post(
-    "/collections/{filename}/storage/{name}/image", response_model=StorageWithCount,
+    "/collections/{filename}/storage/{name}/image", **common.changes_collection(StorageWithCount),
     openapi_extra={"requestBody": {"required": True, "content": {
         "multipart/form-data": {"schema": {"type": "object", "properties": {"file": {"type": "string", "format": "binary"}}}},
         "image/*": {"schema": {"type": "string", "format": "binary"}},
     }}},
 )
-async def upload_storage_image(filename: str, name: str, request: Request) -> StorageWithCount:
+async def upload_storage_image(filename: str, name: str, request: Request) -> Any:
     """Upload a JPEG, PNG, GIF or WebP image (max 10 MB) and set it as the storage's image.
 
     Send it as the multipart field ``file`` or as the raw body. The size limit is
@@ -308,7 +309,7 @@ async def upload_storage_image(filename: str, name: str, request: Request) -> St
                  summary=f"Uploaded image {image_name} for storage {name}")
     if previous[0] != image_name:
         await _io_bound(_remove_unused_image, previous[0])
-    return await _result(filename, name)
+    return common.saved_summary() or await _result(filename, name)
 
 
 @router.get("/collections/{filename}/storage/{name}/image", response_class=FileResponse)

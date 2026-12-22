@@ -2232,6 +2232,11 @@ export interface components {
             /** Variant Id */
             variant_id?: string | null;
             /**
+             * Expected Quantity
+             * @description Copies you saw in this stack, 0 for none. If there is another number now, nothing is changed, and the answer is 409 with `code: stack_changed` and the stack in `current` (null: it is gone)
+             */
+            expected_quantity?: number | null;
+            /**
              * @description discriminator enum property added by openapi-typescript
              * @enum {string}
              */
@@ -2338,6 +2343,11 @@ export interface components {
             /** Variant Id */
             variant_id?: string | null;
             /**
+             * Expected Quantity
+             * @description Copies you saw in this stack, 0 for none. If there is another number now, nothing is changed, and the answer is 409 with `code: stack_changed` and the stack in `current` (null: it is gone)
+             */
+            expected_quantity?: number | null;
+            /**
              * @description discriminator enum property added by openapi-typescript
              * @enum {string}
              */
@@ -2382,6 +2392,11 @@ export interface components {
             image_id?: number | null;
             /** Variant Id */
             variant_id?: string | null;
+            /**
+             * Expected Quantity
+             * @description Copies you saw in this stack, 0 for none. If there is another number now, nothing is changed, and the answer is 409 with `code: stack_changed` and the stack in `current` (null: it is gone)
+             */
+            expected_quantity?: number | null;
         };
         /**
          * CardFieldsUpdate
@@ -2485,6 +2500,11 @@ export interface components {
             image_id?: number | null;
             /** Variant Id */
             variant_id?: string | null;
+            /**
+             * Expected Quantity
+             * @description Copies you saw in this stack, 0 for none. If there is another number now, nothing is changed, and the answer is 409 with `code: stack_changed` and the stack in `current` (null: it is gone)
+             */
+            expected_quantity?: number | null;
         };
         /** CardsListResponse */
         CardsListResponse: {
@@ -2711,6 +2731,48 @@ export interface components {
              */
             variants: components["schemas"]["CollectionVariant"][];
         };
+        /**
+         * CollectionChange
+         * @description What one change did. Whoever has the collection at `previous_revision` applies it and has `revision`.
+         */
+        CollectionChange: {
+            /** File */
+            file: string;
+            /** Previous Revision */
+            previous_revision?: string | null;
+            /** Revision */
+            revision: string;
+            /**
+             * Complete
+             * @description False: too much changed to list it. Load the collection again
+             */
+            complete: boolean;
+            /**
+             * Changed
+             * @description New and changed stacks as they are now
+             */
+            changed: components["schemas"]["CollectionStack"][];
+            /**
+             * Removed
+             * @description Keys of the stacks that are gone
+             */
+            removed: string[];
+            /**
+             * Name
+             * @description The collection's name, if its details changed
+             */
+            name?: string | null;
+            /**
+             * Storages
+             * @description All storages, if one of them changed
+             */
+            storages?: components["schemas"]["StorageDefinition"][] | null;
+            /**
+             * Correlation Id
+             * @description Finds the change in the history
+             */
+            correlation_id?: string | null;
+        };
         /** CollectionCreateRequest */
         CollectionCreateRequest: {
             /** Name */
@@ -2800,6 +2862,57 @@ export interface components {
              */
             display_name?: string | null;
         };
+        /**
+         * CollectionStack
+         * @description Equal copies kept together, as they are stored.
+         */
+        CollectionStack: {
+            /**
+             * Key
+             * @description Card, variant, condition, language, edition (`1st` or `unl`), storage and position with `|` between them
+             */
+            key: string;
+            /** Card Id */
+            card_id: number;
+            /** Name */
+            name: string;
+            /** Variant Id */
+            variant_id: string;
+            /** Set Code */
+            set_code: string;
+            /** Rarity */
+            rarity: string;
+            /** Image Id */
+            image_id?: number | null;
+            /** Condition */
+            condition: string;
+            /** Language */
+            language: string;
+            /** First Edition */
+            first_edition: boolean;
+            /** Storage Location */
+            storage_location?: string | null;
+            /** Storage Position */
+            storage_position?: string | null;
+            /** Quantity */
+            quantity: number;
+            /**
+             * Purchase Price
+             * @description Per copy; null or 0 if not recorded
+             */
+            purchase_price?: number | null;
+            /**
+             * Priced Quantity
+             * @description Copies covered by purchase_price; null = all
+             */
+            priced_quantity?: number | null;
+            /** Market Value */
+            market_value?: number | null;
+            /** Purchase Date */
+            purchase_date?: string | null;
+            /** Scanned At */
+            scanned_at?: string | null;
+        };
         /** CollectionUpdateRequest */
         CollectionUpdateRequest: {
             /**
@@ -2841,7 +2954,10 @@ export interface components {
             rarities: string[];
             /** Conditions */
             conditions: string[];
-            /** Languages */
+            /**
+             * Languages
+             * @description As stored; older files have some in small letters
+             */
             languages: string[];
             /**
              * Storages
@@ -2861,6 +2977,11 @@ export interface components {
         CompactEntries: {
             /** Card Id */
             card_id: number[];
+            /**
+             * Variant Id
+             * @description Names the printing when a stack is changed
+             */
+            variant_id: string[];
             /** Set Code */
             set_code: string[];
             /** Rarity */
@@ -3000,6 +3121,11 @@ export interface components {
             extra?: number[];
             /** Side */
             side?: number[];
+            /**
+             * Revision
+             * @description Send it as `If-Match` when you replace the deck
+             */
+            revision: string;
             /** Folder */
             folder: string;
             /** Filename */
@@ -3258,6 +3384,11 @@ export interface components {
             storage_location?: string | null;
             /** Storage Position */
             storage_position?: string | null;
+            /**
+             * Expected Quantity
+             * @description Copies you saw in this stack, 0 for none. If there is another number now, nothing is changed, and the answer is 409 with `code: stack_changed` and the stack in `current` (null: it is gone)
+             */
+            expected_quantity?: number | null;
         };
         /** ErrorResponse */
         ErrorResponse: {
@@ -6424,7 +6555,10 @@ export interface operations {
     };
     update_collection_details_api_v1_collections__filename__patch: {
         parameters: {
-            query?: never;
+            query?: {
+                /** @description `summary`: answer only with what changed (`CollectionChange`), instead of the whole collection */
+                response?: "summary" | null;
+            };
             header?: {
                 /** @description `ETag` of the collection you last saw. A change is refused with 412 if the collection was changed since. */
                 "if-match"?: string | null;
@@ -6446,7 +6580,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["Collection"];
+                    "application/json": components["schemas"]["Collection"] | components["schemas"]["CollectionChange"];
                 };
             };
             /** @description The request was refused */
@@ -6518,7 +6652,10 @@ export interface operations {
     };
     add_collection_card_api_v1_collections__filename__cards_post: {
         parameters: {
-            query?: never;
+            query?: {
+                /** @description `summary`: answer only with what changed (`CollectionChange`), instead of the whole collection */
+                response?: "summary" | null;
+            };
             header?: {
                 /** @description `ETag` of the collection you last saw. A change is refused with 412 if the collection was changed since. */
                 "if-match"?: string | null;
@@ -6540,7 +6677,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["MutationResponse"];
+                    "application/json": components["schemas"]["MutationResponse"] | components["schemas"]["CollectionChange"];
                 };
             };
             /** @description The request was refused */
@@ -6617,6 +6754,8 @@ export interface operations {
                 condition?: string | null;
                 first_edition?: boolean | null;
                 storage_location?: string | null;
+                /** @description `summary`: answer only with what changed (`CollectionChange`), instead of the whole collection */
+                response?: "summary" | null;
             };
             header?: {
                 /** @description `ETag` of the collection you last saw. A change is refused with 412 if the collection was changed since. */
@@ -6636,7 +6775,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["MutationResponse"];
+                    "application/json": components["schemas"]["MutationResponse"] | components["schemas"]["CollectionChange"];
                 };
             };
             /** @description The request was refused */
@@ -6661,7 +6800,10 @@ export interface operations {
     };
     set_collection_card_quantity_api_v1_collections__filename__cards__card_id__patch: {
         parameters: {
-            query?: never;
+            query?: {
+                /** @description `summary`: answer only with what changed (`CollectionChange`), instead of the whole collection */
+                response?: "summary" | null;
+            };
             header?: {
                 /** @description `ETag` of the collection you last saw. A change is refused with 412 if the collection was changed since. */
                 "if-match"?: string | null;
@@ -6684,7 +6826,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["MutationResponse"];
+                    "application/json": components["schemas"]["MutationResponse"] | components["schemas"]["CollectionChange"];
                 };
             };
             /** @description The request was refused */
@@ -6848,7 +6990,10 @@ export interface operations {
     };
     edit_collection_entry_api_v1_collections__filename__entries_patch: {
         parameters: {
-            query?: never;
+            query?: {
+                /** @description `summary`: answer only with what changed (`CollectionChange`), instead of the whole collection */
+                response?: "summary" | null;
+            };
             header?: {
                 /** @description `ETag` of the collection you last saw. A change is refused with 412 if the collection was changed since. */
                 "if-match"?: string | null;
@@ -6870,7 +7015,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["Collection"];
+                    "application/json": components["schemas"]["Collection"] | components["schemas"]["CollectionChange"];
                 };
             };
             /** @description The request was refused */
@@ -6895,7 +7040,10 @@ export interface operations {
     };
     move_collection_entry_api_v1_collections__filename__entries_move_post: {
         parameters: {
-            query?: never;
+            query?: {
+                /** @description `summary`: answer only with what changed (`CollectionChange`), instead of the whole collection */
+                response?: "summary" | null;
+            };
             header?: {
                 /** @description `ETag` of the collection you last saw. A change is refused with 412 if the collection was changed since. */
                 "if-match"?: string | null;
@@ -6917,7 +7065,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["Collection"];
+                    "application/json": components["schemas"]["Collection"] | components["schemas"]["CollectionChange"];
                 };
             };
             /** @description The request was refused */
@@ -6942,7 +7090,10 @@ export interface operations {
     };
     batch_collection_operations_api_v1_collections__filename__batch_post: {
         parameters: {
-            query?: never;
+            query?: {
+                /** @description `summary`: answer only with what changed (`CollectionChange`), instead of the whole collection */
+                response?: "summary" | null;
+            };
             header?: {
                 /** @description `ETag` of the collection you last saw. A change is refused with 412 if the collection was changed since. */
                 "if-match"?: string | null;
@@ -6964,7 +7115,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["BatchResponse"];
+                    "application/json": components["schemas"]["BatchResponse"] | components["schemas"]["CollectionChange"];
                 };
             };
             /** @description The request was refused */
@@ -7373,7 +7524,10 @@ export interface operations {
                 /** @description Folder path; `main` is the root, nested as `Tournament/2026` */
                 folder?: string;
             };
-            header?: never;
+            header?: {
+                /** @description The deck's `revision` you last saw. If it was changed since, nothing is saved: 412 with the deck as it is now in `current` (null: it is gone) */
+                "if-match"?: string | null;
+            };
             path: {
                 filename: string;
             };
@@ -9128,7 +9282,10 @@ export interface operations {
     };
     create_storage_api_v1_collections__filename__storage_post: {
         parameters: {
-            query?: never;
+            query?: {
+                /** @description `summary`: answer only with what changed (`CollectionChange`), instead of the whole collection */
+                response?: "summary" | null;
+            };
             header?: {
                 /** @description `ETag` of the collection you last saw. A change is refused with 412 if the collection was changed since. */
                 "if-match"?: string | null;
@@ -9150,7 +9307,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["StorageWithCount"];
+                    "application/json": components["schemas"]["StorageWithCount"] | components["schemas"]["CollectionChange"];
                 };
             };
             /** @description The request was refused */
@@ -9222,6 +9379,8 @@ export interface operations {
             query?: {
                 /** @description Move its cards to this storage instead of unassigning them */
                 remap_to?: string | null;
+                /** @description `summary`: answer only with what changed (`CollectionChange`), instead of the whole collection */
+                response?: "summary" | null;
             };
             header?: {
                 /** @description `ETag` of the collection you last saw. A change is refused with 412 if the collection was changed since. */
@@ -9241,7 +9400,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["StorageWithCount"][];
+                    "application/json": components["schemas"]["StorageWithCount"][] | components["schemas"]["CollectionChange"];
                 };
             };
             /** @description The request was refused */
@@ -9266,7 +9425,10 @@ export interface operations {
     };
     update_storage_api_v1_collections__filename__storage__name__patch: {
         parameters: {
-            query?: never;
+            query?: {
+                /** @description `summary`: answer only with what changed (`CollectionChange`), instead of the whole collection */
+                response?: "summary" | null;
+            };
             header?: {
                 /** @description `ETag` of the collection you last saw. A change is refused with 412 if the collection was changed since. */
                 "if-match"?: string | null;
@@ -9289,7 +9451,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["StorageWithCount"];
+                    "application/json": components["schemas"]["StorageWithCount"] | components["schemas"]["CollectionChange"];
                 };
             };
             /** @description The request was refused */
@@ -9356,7 +9518,10 @@ export interface operations {
     };
     upload_storage_image_api_v1_collections__filename__storage__name__image_post: {
         parameters: {
-            query?: never;
+            query?: {
+                /** @description `summary`: answer only with what changed (`CollectionChange`), instead of the whole collection */
+                response?: "summary" | null;
+            };
             header?: {
                 /** @description `ETag` of the collection you last saw. A change is refused with 412 if the collection was changed since. */
                 "if-match"?: string | null;
@@ -9383,7 +9548,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["StorageWithCount"];
+                    "application/json": components["schemas"]["StorageWithCount"] | components["schemas"]["CollectionChange"];
                 };
             };
             /** @description The request was refused */

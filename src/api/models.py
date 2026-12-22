@@ -44,6 +44,11 @@ class CollectionCreateRequest(BaseModel):
         return name
 
 
+EXPECTED_QUANTITY = Field(None, ge=0, description=(
+    "Copies you saw in this stack, 0 for none. If there is another number now, nothing is changed, and the answer is "
+    "409 with `code: stack_changed` and the stack in `current` (null: it is gone)"))
+
+
 class CardMutationRequest(BaseModel):
     card_id: int
     set_code: str = Field(..., min_length=1)
@@ -55,6 +60,7 @@ class CardMutationRequest(BaseModel):
     storage_location: Optional[str] = None
     image_id: Optional[int] = None
     variant_id: Optional[str] = None
+    expected_quantity: Optional[int] = EXPECTED_QUANTITY
 
     _language = field_validator("language")(classmethod(lambda cls, v: check_language(v)))
 
@@ -167,6 +173,7 @@ class EntryRefModel(BaseModel):
     first_edition: bool = False
     storage_location: Optional[str] = Field(None, description="null = unassigned")
     storage_position: Optional[str] = None
+    expected_quantity: Optional[int] = EXPECTED_QUANTITY
 
 
 class EntryChanges(BaseModel):
@@ -359,6 +366,7 @@ class DeckSummaryModel(BaseModel):
 
 
 class DeckDetail(DeckContent):
+    revision: str = Field(..., description="Send it as `If-Match` when you replace the deck")
     folder: str
     filename: str
     name: str
