@@ -17,6 +17,7 @@ Stop the server before ``backup restore --yes``; start it again afterwards.
 from __future__ import annotations
 
 import argparse
+import dataclasses
 import json
 import os
 import sys
@@ -155,6 +156,42 @@ def _cmd_openapi(_service, _args: argparse.Namespace) -> int:
     return 0
 
 
+def _cmd_ledger(_service, args: argparse.Namespace) -> int:
+    from src.core.audit import audit
+    from src.services.ledger import repair
+    from src.services.ledger.journal import Journal, JournalError
+
+    audit.set_directory(os.path.join(args.data_dir, "audit"))
+    path = os.path.join(args.data_dir, "ledger", "journal.jsonl")
+    mode = "cut" if args.cut else "restore"
+    try:
+        choose = {int(number): operation for number, _, operation in (one.partition(":") for one in args.choose)}
+        found = repair.propose(path, mode, include_later=args.include_later, choose=choose)
+        shown = {k: v for k, v in dataclasses.asdict(found).items() if k not in ("data", "learn")}
+        _print_json(shown)
+        if args.accept_missing:
+            if found.state != "ok" or not found.later:
+                print("Nothing to accept: no entry is missing, or the file needs a repair first.", file=sys.stderr)
+                return 1
+            if not args.yes:
+                print("Nothing changed. Add --yes to go on without the entries listed as later.", file=sys.stderr)
+                return 0
+            repair.accept_missing(found.later)
+            return 0
+        if args.action == "check" or found.state != "damaged":
+            return 0 if found.state == "ok" and not found.later else 1
+        if not args.yes:
+            print("Nothing changed. Stop the server and add --yes to save this result.", file=sys.stderr)
+            return 0
+        kept = repair.save(Journal(path), found.token, mode, accept_lost=args.accept_lost,
+                           include_later=args.include_later, choose=choose)
+    except (JournalError, ValueError) as error:
+        print(f"error: {error}", file=sys.stderr)
+        return 1
+    print(f"Repaired. The damaged file was kept as {kept}", file=sys.stderr)
+    return 0
+
+
 def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(prog="python -m src.cli", description="OpenYuGi administration")
     commands = parser.add_subparsers(dest="command", required=True)
@@ -204,7 +241,23 @@ def build_parser() -> argparse.ArgumentParser:
     openapi = commands.add_parser("openapi", help="Print the OpenAPI schema of /api/v1")
     openapi.set_defaults(handler=_cmd_openapi)
 
-    for sub in (export, verify, restore, legacy):
+    ledger = commands.add_parser("ledger", help="Check and repair the ledger")
+    ledger_actions = ledger.add_subparsers(dest="action", required=True)
+    check = ledger_actions.add_parser("check", help="Say whether every entry can be read and proven")
+    fix = ledger_actions.add_parser("repair", help="Show (default) or save what the history can bring back")
+    fix.add_argument("--yes", action="store_true", help="Save the result shown (stop the server first)")
+    fix.add_argument("--accept-lost", action="store_true", help="Accept entries that are lost or cannot be proven")
+    fix.add_argument("--accept-missing", action="store_true",
+                     help="Go on without entries the history knows but the file does not have")
+    for one in (check, fix):
+        one.add_argument("--choose", action="append", default=[], metavar="NUMBER:OPERATION",
+                         help="Take this candidate of the history for an entry the file does not decide")
+        one.add_argument("--cut", action="store_true", help="Keep only the entries before the damaged line")
+        one.add_argument("--include-later", action="store_true",
+                         help="Also add entries the history knows but the file does not have")
+        one.set_defaults(handler=_cmd_ledger, yes=False, accept_lost=False, accept_missing=False)
+
+    for sub in (export, verify, restore, legacy, check, fix):
         sub.add_argument("--data-dir", default="data", help=argparse.SUPPRESS)
     return parser
 
