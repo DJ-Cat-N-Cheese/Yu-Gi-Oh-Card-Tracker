@@ -189,6 +189,7 @@ def test_catalog_read_tools_and_feature_detection_on_the_real_app(app_env, monke
 
     # Catalog administration (#591) is merged: edits go to this test's overlay, not data/db.
     monkeypatch.setattr(ygo_api, "DB_DIR", str(app_env.tmp / "db"))
+    monkeypatch.setattr(ygo_api.ygo_service, "_sets_cache", {"SDY": {"name": "Test Deck", "code": "SDY"}})
     api = app_env.api("admin")
     found, card, sets, whoami, edit = run(_calls(
         api,
