@@ -1,6 +1,6 @@
 import "./Stepper.css";
 
-import { type ReactNode, useState } from "react";
+import { type ReactNode, useEffectEvent, useLayoutEffect, useState } from "react";
 
 import { Button, IconButton } from "./Button";
 import { Icon } from "./Icon";
@@ -27,6 +27,11 @@ export function Stepper({ label, value, min = 0, max = 9999, disabled = false, o
     const valid = Math.min(max, Math.max(min, next));
     if (valid !== value) onChange(valid);
   };
+  // With "back" the page goes before the field is left. A layout effect, so that `useQuantity` still hears of it.
+  const leave = useEffectEvent(() => {
+    if (!disabled) commit();
+  });
+  useLayoutEffect(() => () => leave(), []);
   return (
     <span className="stepper" role="group" aria-label={label}>
       <IconButton icon="minus" label="One less" disabled={disabled || value <= min} onClick={() => set(value - 1)} />

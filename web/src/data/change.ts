@@ -26,6 +26,22 @@ interface Options<Input, Output> {
   onNotSaved?: (problem: NotSaved, input: Input) => void;
 }
 
+/** Sends a change. Undefined: it was made on an earlier try, and the answer of then is no longer known. */
+export async function sendAttempt<Input, Output>(attempt: Attempt<Input, (input: Input, once: Once) => Promise<Output>>): Promise<Output | undefined> {
+  const send = () => attempt.send(attempt.input, { "Idempotency-Key": attempt.key });
+  try {
+    return await send();
+  } catch (error) {
+    if (!(error instanceof ApiError)) throw error;
+    if (error.code === "already_done") return undefined;
+    // Another file with the same name, size and time. The server compared the content: this one it never got.
+    // Without a file the first request may have been saved, so nothing is sent under a new key.
+    if (error.code !== "idempotency_key_reused" || !hasFile(attempt.input)) throw error;
+    attempt.key = newKey();
+    return send();
+  }
+}
+
 /**
  * The one way to change something on the server:
  *
@@ -70,19 +86,7 @@ export function useChange<Input, Output>(options: Options<Input, Output>) {
   }, [isOpen]);
 
   const { mutate, isPending } = useMutation({
-    mutationFn: async (attempt: Attempt<Input, Options<Input, Output>["send"]>): Promise<Output | undefined> => {
-      const send = () => attempt.send(attempt.input, { "Idempotency-Key": attempt.key });
-      try {
-        return await send();
-      } catch (error) {
-        if (!(error instanceof ApiError)) throw error;
-        if (error.code === "already_done") return undefined;
-        // Another file with the same name, size and time. The server compared the content: this one it never got.
-        if (error.code !== "idempotency_key_reused" || !hasFile(attempt.input)) throw error;
-        attempt.key = newKey();
-        return send();
-      }
-    },
+    mutationFn: (attempt: Attempt<Input, Options<Input, Output>["send"]>) => sendAttempt(attempt),
     onSuccess: (output, { input }) => {
       tries.settle(input);
       setLast(tries.unknown());
