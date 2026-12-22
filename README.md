@@ -30,7 +30,7 @@ It is built for both **players** and **collectors**. Player-oriented views conso
 - 🗃️ **Cards**: every copy with its set code, rarity, artwork, condition, language, edition, price and place. Look at cards or at exact printings, search, filter, and change many at once.
 - 📦 **Storage**: your real boxes and binders, with pages and slots. Drag cards from slot to slot.
 - 🎁 **Sealed**: displays, packs and decks. Open one pack by pack while you scan, and see whether it was worth it.
-- 💶 **Money**: what you paid and sold, and what is left of it. Other currencies are converted at the rate of the day.
+- 💶 **Money**: what you paid and sold, and what is left of it. Every order with its seller, and when it was bought, sent and arrived. Other currencies are converted at the rate of the day.
 - 🔍 **Sets**: how much of each set you have and what is missing.
 - 🃏 **Decks**: build, check against ban lists (TCG, OCG, Goat, Genesys and your own), see what you own, draw test hands and playtest. Import and export `.ydk`, CSV, JSON and Cardmarket wants lists.
 - 📷 **Scan**: card after card with the camera. What is certain is entered; the rest is asked in Review. Everything is recognised on your own computer.
@@ -114,6 +114,17 @@ npm run build
 ```
 
 `--host`, `--port` (or `OPENYUGI_HOST`, `OPENYUGI_PORT`) change the address; the default is `0.0.0.0:8080`, reachable from your home network. `--no-browser` keeps the browser closed. OpenYuGi normally opens it by itself. Otherwise, visit <http://localhost:8080>, sign in with `admin` / `admin`, and choose your own password when OpenYuGi asks for it. Stop the server with `Ctrl+C` in the terminal. It first finishes changes that are still being saved, and says so in the log; a second `Ctrl+C` stops it at once and names what is lost. Services and containers end it by force after a time of their own (systemd 90 seconds, Docker 10 seconds); allow it more, with `TimeoutStopSec=300` or `docker run --stop-timeout 300`.
+
+### Updating
+
+Stop OpenYuGi with `Ctrl+C`, then run in its folder, with the environment active:
+
+```bash
+git pull
+python -m pip install -r requirements.txt
+```
+
+Build the pages again as above, and start OpenYuGi. Your data stays in `data/`; see [Backing up](#-backing-up).
 
 ### Updating from a version before December 2026
 
@@ -313,13 +324,15 @@ OpenYuGi has a **FastAPI** server in Python with **Pydantic** models and local f
 | `src/web/` | The server around the API: start, sessions, protection against other sites, card pictures, the built web app |
 | `web/` | The web app in TypeScript and React |
 | `src/api/` | Authenticated FastAPI request models and `/api/v1` routes |
+| `src/mcp/`, `src/cli.py` | The MCP server for assistants, and the command line |
+| `tools/` | Checks of a finished package |
 | `tests/` | Automated test suite |
 | `docs/` | Feature guides and screenshots |
 | `data/` | Runtime user data and caches; ignored by Git |
 
-At a high level, every inventory change loads a `Collection` Pydantic model, goes through `CollectionEditor`, records a changelog operation, and is written back as a full replacement file before the UI refreshes. Background work — network calls, heavy computation, the scanner pipeline — is kept off the event loop.
+At a high level, every inventory change loads a `Collection` Pydantic model, goes through `CollectionEditor`, records a changelog operation, and is written back as a full replacement file; open pages then load what changed. A change that also touches purchases, imports or scans happens completely or not at all (`src/services/operations.py`). Background work — network calls, heavy computation, the scanner pipeline — is kept off the event loop.
 
-📐 The full technical deep dive — the six core implementation rules, the collection transaction flow, drag-and-drop internals, the authenticated `/api/v1` surface, the scanner threading model, and the complete on-disk data model — lives in **[Architecture & Data Model](docs/Architecture.md)**.
+📐 The full technical deep dive — the core implementation rules, the collection transaction flow, drag-and-drop internals, the authenticated `/api/v1` surface, the scanner threading model, and the complete on-disk data model — lives in **[Architecture & Data Model](docs/Architecture.md)**.
 
 > [`AGENTS.md`](AGENTS.md) is the authoritative architectural manual for contributors and coding assistants. Read it before changing implementation code.
 
@@ -335,25 +348,43 @@ Always run commands from the repository root. Relative paths such as `data/colle
 
 ### Run tests
 
-Install pytest if your development environment does not already provide it:
+Into the environment that already has `requirements.txt`:
 
 ```bash
-python -m pip install pytest
+python -m pip install -r requirements-test.txt
 python -m pytest tests/
 ```
 
-The web app has its own checks, run in `web/`: `npm run types`, `npm run lint`, `npm test`, `npm run build`, and `npm run e2e` for the browser tests (they need `npx playwright install chromium webkit` once, and the Python environment active). For development, start the server with `python main.py --port 8110 --no-browser` and `npm run dev`. After a change to the API run `python -m src.cli openapi > web/openapi.json` and `npm run api`.
+`requirements-test.txt` alone is enough for everything but the scanner; tests that need OpenCV are then skipped.
+
+The web app needs [Node.js](https://nodejs.org) 22.12 or newer and has its own checks, run in `web/` after `npm ci --ignore-scripts`:
+
+| Command | What it does |
+| --- | --- |
+| `npm run types`, `npm run lint`, `npm test` | Types, rules for the code, unit tests |
+| `npm run build` | Builds the pages into `src/web/dist` and checks their size |
+| `npm run e2e` | Browser tests against a server of their own with invented data |
+| `npm run e2e -- e2e/money --project=chromium-390` | Only one folder, in one browser and width |
+
+The browser tests need `npx playwright install chromium webkit` once, and the Python environment active (or `PYTHON` with the path of its Python). They use port 8110; `WEB_TEST_PORT` changes it.
+
+To work on the pages, start the server with `python main.py --port 8110 --no-browser`, and beside it `npm run dev` in `web/`. OpenYuGi keeps its data in the folder you start it from, so try things out in a separate checkout, never in the one with your collection.
+
+After a change to the API, run `python -m src.cli openapi > web/openapi.json`, and then `npm run api` in `web/`.
 
 Tests must isolate user data in temporary directories. Mock OpenCV, network requests, and other optional or heavyweight integrations where the test does not specifically exercise them. Never write test fixtures into the real `data/` directory.
 
 ### Build a distributable application
 
-The repository's cross-platform workflows package OpenYuGi with PyInstaller. To make the same one-directory build locally:
+The repository's cross-platform workflows package OpenYuGi with PyInstaller. To make the same one-directory build locally, build the pages first (`npm run build`, see above), then:
 
 ```bash
 python -m pip install pyinstaller
 python build.py
+python tools/check_build.py
 ```
+
+The last command starts the finished app once in an empty folder and looks whether it works.
 
 Build output is written beneath `dist/OpenYuGi/`. Platform-specific binaries should be built on their target operating system.
 
@@ -363,7 +394,7 @@ Build output is written beneath `dist/OpenYuGi/`. Platform-specific binaries sho
 2. Read [`AGENTS.md`](AGENTS.md) and the [`docs/`](docs/Home.md) guide for the subsystem you intend to change.
 3. Keep domain logic in `src/core/` or `src/services/`; keep presentation in `web/`.
 4. Add or update isolated tests for behavioral changes.
-5. Run `python -m pytest tests/` from the repository root.
+5. Run `python -m pytest tests/` from the repository root and, after a change to the pages, the checks in `web/`.
 6. Check `git diff` for generated images, logs, caches, local data, and credentials before committing.
 7. Open a pull request that explains the problem, solution, verification, and any new dependencies or migration concerns.
 
