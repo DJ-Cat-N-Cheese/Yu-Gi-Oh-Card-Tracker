@@ -6,6 +6,8 @@ import { isNear, type Point, REST_MS } from "./rest";
 export const GLIDE_MS = 200;
 /** Nobody sees sooner where a neighbour has gone and aims there: until then a press means the row that was at this point. */
 export const AIM_MS = 400;
+/** A glide that is not over after this is not waited for: presses would go to the row that once was there for ever. */
+const LATE_MS = 3000;
 /** If more has gone at once, it is another list and nothing glides. */
 const MOST_GONE = 12;
 
@@ -129,6 +131,7 @@ function again(event: MouseEvent): MouseEvent {
  */
 class Guard {
   private about: Gliding | undefined;
+  private begunAt = 0;
   /** A press that means something else than it hits, until its click has passed, however long it is held. */
   private press: Press | undefined;
   private isPassingOn = false;
@@ -138,6 +141,7 @@ class Guard {
 
   start(about: Gliding): void {
     this.about = about;
+    this.begunAt = about.since;
     // They have arrived when it is seen, which on a busy computer is later than the clock says.
     void Promise.all(about.glides.map((glide) => glide.finished)).then(() => (about.since = Math.max(about.since, performance.now() - GLIDE_MS)), () => undefined);
     for (const name of EVENTS) window.addEventListener(name, this.hear, { capture: true, passive: false });
@@ -153,7 +157,8 @@ class Guard {
   /** Since the rows began to glide, as it was seen: a busy computer shows it late, and until then somebody aims at what was there. */
   private get passed(): number {
     if (!this.about) return Infinity;
-    return this.about.glides.some(({ playState }) => playState === "running") ? 0 : performance.now() - this.about.since;
+    const now = performance.now();
+    return now - this.begunAt < LATE_MS && this.about.glides.some(({ playState }) => playState === "running") ? 0 : now - this.about.since;
   }
 
   private stopAfter(ms: number): void {
