@@ -236,6 +236,7 @@ def test_reading_and_silent_clients_are_cut_off_and_named(process):
 def test_a_visitor_who_keeps_sending_does_not_hold_up_the_server(process):
     with socket.create_connection(("127.0.0.1", process.port)) as visitor:
         visitor.sendall(_head(process, f"POST {SESSION}", {**WEB, "Content-Length": "16000"}))
+        time.sleep(0.5)  # the request has begun; a signal that comes before it finds nothing to cut off
         process.server.send_signal(signal.SIGTERM)
         for _ in range(200):
             try:

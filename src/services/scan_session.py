@@ -225,6 +225,8 @@ Reader = Literal["automatic", "accurate", "fast", "doctr"]
 
 class SessionSettings(BaseModel):
     collection: Optional[str] = None  # chosen for scans; without it they go to the open one: preferences.where_cards_go()
+    by_itself: bool = False  # nobody chose it: it was the open one when the first card came, and counts until they are saved
+    kept_for: Optional[str] = None  # and as long as cards are scanned into this opened product
     before_merge: Optional[str] = None  # it was chosen, and is a part of ``collection`` now
     defaults: Defaults = Defaults()
     same_for_all: SameForAll = SameForAll()
@@ -638,6 +640,11 @@ def edition_words(first: bool, count: int) -> str:
     return f"{'1st Edition' if first else 'Unlimited'} for {count} {'card' if count == 1 else 'cards'}"
 
 
+def _is_new(item: ScanItem) -> bool:
+    """A card of this session, not an old question that was taken over."""
+    return item.review_entry is None and not item.from_import
+
+
 class ScanSession:
     """Thread-safe. No call waits for the scanner: everything the core does runs on one worker."""
 
@@ -657,7 +664,7 @@ class ScanSession:
         self._takes_over = take_over
         self._mine = threading.local()
         self._reading: Optional[str] = None  # the picture the scanner has, until its result is stored
-        self.lock = threading.RLock()  # taken after the lock of an operation, never before it
+        self.lock = threading.RLock()  # taken after the lock of an operation and before those of collections, see src/core/file_locks.py
         self._wake = threading.Condition(self.lock)
         self._state: Optional[SessionState] = None
         self.notice: Optional[str] = None  # for the page: something about the stored session
@@ -675,6 +682,9 @@ class ScanSession:
         self.file_cards: Callable[[], bool] = lambda: False
         self.to_be_filed: Callable[[], Set[str]] = set  # ready cards whose product is not decided yet
         self.is_undone: Callable[[str], bool] = lambda _operation_id: False
+        self.renamed_from: Optional[str] = None  # what the collection for new cards was called until a rename, or the Undo of a merge
+        self.open_collection: Callable[[], Optional[str]] = lambda: None  # where cards go that nobody chose a collection for
+        self.opens_product: Callable[[], Optional[str]] = lambda: None  # the one that cards are being scanned into
         open_sessions[os.path.abspath(self.path)] = self
         self.take_back: Callable[[Sequence[ScanItem], str], None] = lambda _items, _step: None  # filed cards, out of the collection
         # Hears once what became of a picture: its id, the card, and why it was of no use.
@@ -803,6 +813,8 @@ class ScanSession:
             if undo and (undone or draft.put_aside):
                 new.undo.append(self._undo_entry(undo, summary, undone, old, new, draft.now).model_copy(update={"captures": draft.put_aside}))
                 draft.step_id = new.undo[-1].id
+            if any(_is_new(new.items[i]) for i in new.items.keys() - old.items.keys()):
+                self._keep_collection(old, new)
             self._trim(new)
             new.revision = old.revision + 1
             text = new.model_dump_json()
@@ -823,6 +835,31 @@ class ScanSession:
                 self._remove_picture(name)
             self._tell(old, new, ids)
             self._wake.notify_all()
+
+    def _under_way(self, state: SessionState) -> bool:
+        return any(item.state in ("reading", "needs_review", "ready") and not item.skipped and _is_new(item) for item in state.items.values()) or (
+            state.settings.kept_for is not None and state.settings.kept_for == self._product())
+
+    def _product(self) -> Optional[str]:
+        try:
+            return self.opens_product()
+        except Exception:  # the ledger cannot be read; scanning goes on without it
+            return None
+
+    def chosen_collection(self) -> Optional[str]:
+        now = self.state
+        return None if now.settings.by_itself and not self._under_way(now) else now.settings.collection
+
+    def _keep_collection(self, old: SessionState, new: SessionState) -> None:
+        """The first card keeps the collection that is open now. Whatever is opened later, here or on another device, the
+        cards after it go there too, until somebody chooses another one for them."""
+        now, product = new.settings, self._product()
+        if now.collection and not now.by_itself:
+            return
+        if now.collection and self._under_way(old):
+            new.settings = now.model_copy(update={"kept_for": product})
+        elif to := self.open_collection():
+            new.settings = now.model_copy(update={"collection": to, "by_itself": True, "kept_for": product, "before_merge": None})
 
     def rename_printings(self, edit: Callable[[Any], bool], before_write: Callable[[], None]) -> bool:
         """The catalog repair corrected printings, or took that back (``printing_moves.py``). False: nothing is open yet,
@@ -1398,7 +1435,8 @@ class ScanSession:
                 self.say_edition(draft, changes["same_for_all"]["first_edition"], answered)
             now = draft.state.settings.model_dump()
             if "collection" in changes:
-                now["before_merge"] = None
+                now.update(before_merge=None, by_itself=False, kept_for=None)
+                self.renamed_from = None
             for name, value in changes.items():
                 now[name] = {**now[name], **value} if isinstance(value, dict) else value
             same = changes.get("same_for_all") or {}
