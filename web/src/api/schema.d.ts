@@ -9013,6 +9013,11 @@ export interface components {
              * @description `operation_id` for `POST /undo`, in the answer to the change
              */
             undo_id?: string | null;
+            /**
+             * Warnings
+             * @description As in the whole answer: codes stored in another way, printings the catalog does not have
+             */
+            warnings?: string[];
         };
         /** CollectionCreateRequest */
         CollectionCreateRequest: {
@@ -11074,6 +11079,31 @@ export interface components {
             undo_id?: string | null;
             /** @description Missing if nothing was changed */
             undo?: components["schemas"]["CardEditUndo"] | null;
+        };
+        /** EditedCollection */
+        EditedCollection: {
+            /** Name */
+            name: string;
+            /**
+             * Description
+             * @default
+             */
+            description: string | null;
+            /**
+             * Cards
+             * @default []
+             */
+            cards: components["schemas"]["CollectionCard"][];
+            /**
+             * Storage Definitions
+             * @default []
+             */
+            storage_definitions: components["schemas"]["StorageDefinition"][];
+            /**
+             * Warnings
+             * @description As in `MutationResponse`
+             */
+            warnings?: string[];
         };
         /** EntriesOut */
         EntriesOut: {
@@ -24995,7 +25025,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["Collection"] | components["schemas"]["CollectionChange"];
+                    "application/json": components["schemas"]["EditedCollection"] | components["schemas"]["CollectionChange"];
                 };
             };
             /** @description The request was refused */

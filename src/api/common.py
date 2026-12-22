@@ -111,10 +111,10 @@ def note_undo(filename: str, change_id: Union[int, str, None]) -> None:
             revision.change["undo_id"] = undo_id
 
 
-def saved_summary() -> Optional[CollectionChange]:
+def saved_summary(warnings: Sequence[str] = ()) -> Optional[CollectionChange]:
     """What the request changed, if it asked for the summary: ``return common.saved_summary() or whole``."""
     revision = _revision.get()
-    return CollectionChange(**revision.change) if revision and revision.summary and revision.change else None
+    return CollectionChange(**revision.change, warnings=list(warnings)) if revision and revision.summary and revision.change else None
 
 
 def expected_revision() -> Optional[List[str]]:

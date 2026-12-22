@@ -37,6 +37,7 @@ from src.api.models import (
     CollectionListResponse,
     CollectionRenameRequest,
     CollectionUpdateRequest,
+    EditedCollection,
     EntryEditRequest,
     EntryMoveRequest,
     EntryRefModel,
@@ -167,6 +168,12 @@ class _TypedCodes:
         stored = Printings(lambda: self._cards[card_id]).on_copy(card_id, code, language)
         if stored == code:
             return request
+        if isinstance(request, CardSetQuantityRequest) and any(
+                variant.set_code == stored and variant.rarity.casefold() == request.rarity.strip().casefold()
+                for card in collection.cards if card.card_id == card_id for variant in card.variants):
+            # Adding is safe to guess; a new number would replace that of another printing.
+            raise ops.OperationError(f"The collection has {stored}, not {code}. Send {stored} to set its number, or exact_code for a printing "
+                                     "without letters", status=409)
         warning = f"{code} was stored as {stored}: the catalog has it only with letters. Send exact_code to keep it as written."
         if warning not in self.warnings:
             self.warnings.append(warning)
@@ -386,7 +393,7 @@ async def add_collection_card(filename: str, request: CardAddRequest) -> Any:
     collection = await _io_bound(
         _locked_apply, filename, lambda col: _apply_request(col, api_card, codes.meant(col, request), mode="ADD")
     )
-    return common.saved_summary() or MutationResponse(modified=True, collection=collection, warnings=codes.warnings)
+    return common.saved_summary(codes.warnings) or MutationResponse(modified=True, collection=collection, warnings=codes.warnings)
 
 
 @router.patch("/collections/{filename}/cards/{card_id}", **common.changes_collection(MutationResponse))
@@ -402,7 +409,7 @@ async def set_collection_card_quantity(
     collection = await _io_bound(
         _locked_apply, filename, lambda col: _apply_request(col, api_card, codes.meant(col, request), mode="SET")
     )
-    return common.saved_summary() or MutationResponse(modified=True, collection=collection, warnings=codes.warnings)
+    return common.saved_summary(codes.warnings) or MutationResponse(modified=True, collection=collection, warnings=codes.warnings)
 
 
 @router.delete("/collections/{filename}/cards/{card_id}", **common.changes_collection(MutationResponse))
@@ -655,7 +662,7 @@ async def export_collection(filename: str, response: Response, download: bool = 
 # --------------------------------------------------------------------------- entries, moves, batches
 
 
-@router.patch("/collections/{filename}/entries", **common.changes_collection(Collection))
+@router.patch("/collections/{filename}/entries", **common.changes_collection(EditedCollection))
 async def edit_collection_entry(filename: str, request: EntryEditRequest) -> Any:
     """Edit one entry: condition, language, edition, storage, purchase fields or quantity.
 
@@ -664,7 +671,7 @@ async def edit_collection_entry(filename: str, request: EntryEditRequest) -> Any
     await _refuse_if_gone(filename)
     codes = await _TypedCodes.of([request])
     collection = await _apply_edits(filename, lambda col: _edit(col, codes.meant(col, request)), "API entry edit", request.printing is not None)
-    return common.saved_summary() or collection
+    return common.saved_summary(codes.warnings) or EditedCollection(**dict(collection), warnings=codes.warnings)
 
 
 @router.post("/collections/{filename}/entries/move", **common.changes_collection(Collection))
@@ -722,7 +729,7 @@ async def batch_collection_operations(filename: str, request: BatchRequest) -> A
 
     description = request.description or f"API batch ({len(request.operations)} operations)"
     collection = await _apply_edits(filename, mutate, description, reprints)
-    return common.saved_summary() or BatchResponse(applied=len(request.operations), collection=collection, warnings=codes.warnings)
+    return common.saved_summary(codes.warnings) or BatchResponse(applied=len(request.operations), collection=collection, warnings=codes.warnings)
 
 
 @contextmanager

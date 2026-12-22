@@ -5850,7 +5850,7 @@
                 "schema": {
                   "anyOf": [
                     {
-                      "$ref": "#/components/schemas/Collection"
+                      "$ref": "#/components/schemas/EditedCollection"
                     },
                     {
                       "$ref": "#/components/schemas/CollectionChange"
@@ -37604,6 +37604,14 @@
             ],
             "title": "Undo Id",
             "description": "`operation_id` for `POST /undo`, in the answer to the change"
+          },
+          "warnings": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Warnings",
+            "description": "As in the whole answer: codes stored in another way, printings the catalog does not have"
           }
         },
         "type": "object",
@@ -43037,6 +43045,55 @@
           "desc"
         ],
         "title": "EditedCard"
+      },
+      "EditedCollection": {
+        "properties": {
+          "name": {
+            "type": "string",
+            "title": "Name"
+          },
+          "description": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Description",
+            "default": ""
+          },
+          "cards": {
+            "items": {
+              "$ref": "#/components/schemas/CollectionCard"
+            },
+            "type": "array",
+            "title": "Cards",
+            "default": []
+          },
+          "storage_definitions": {
+            "items": {
+              "$ref": "#/components/schemas/StorageDefinition"
+            },
+            "type": "array",
+            "title": "Storage Definitions",
+            "default": []
+          },
+          "warnings": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Warnings",
+            "description": "As in `MutationResponse`"
+          }
+        },
+        "type": "object",
+        "required": [
+          "name"
+        ],
+        "title": "EditedCollection"
       },
       "EntriesOut": {
         "properties": {

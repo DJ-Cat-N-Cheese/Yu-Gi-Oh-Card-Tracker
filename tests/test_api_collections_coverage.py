@@ -321,10 +321,28 @@ def test_a_printing_the_catalog_does_not_have_is_stored_with_a_warning(lettered,
     assert ("NOPE-EN999", "EN", 3 if way == "add" else 2) in _codes(env)
 
 
-def test_setting_a_code_without_letters_to_none_takes_the_meant_copies_out(lettered, env):
+@pytest.mark.parametrize("quantity", [0, 5])
+def test_setting_the_number_of_a_code_without_letters_leaves_the_printing_with_letters_alone(lettered, env, quantity):
     assert lettered.post(CARDS_URL, json={**NEW, "set_code": "DS11-012", "language": "DE"}).status_code == 201
-    answer = lettered.patch(f"{CARDS_URL}/1", json={**NEW, "set_code": "DS11-012", "language": "DE", "quantity": 0})
-    assert answer.status_code == 200 and _codes(env) == []
+    body = {**NEW, "set_code": "DS11-012", "language": "DE", "quantity": quantity}
+    alone = lettered.patch(f"{CARDS_URL}/1", json=body)
+    batch = lettered.post("/api/v1/collections/main.json/batch", json={"operations": [{"op": "set", **body}]})
+    for answer in (alone, batch):
+        assert answer.status_code == 409 and "Send DS11-DE012" in answer.json()["detail"]
+    assert _codes(env) == [("DS11-DE012", "DE", 1)]
+    assert lettered.patch(f"{CARDS_URL}/1", json={**body, "set_code": "DS11-DE012"}).status_code == 200
+    assert _codes(env) == ([("DS11-DE012", "DE", quantity)] if quantity else [])
+
+
+@pytest.mark.parametrize("summary", ["", "?response=summary"])
+def test_every_answer_to_a_change_says_that_a_code_was_changed(lettered, env, summary):
+    said = lambda answer: any("DS11-012 was stored as DS11-DE012" in one for one in answer.json()["warnings"])  # noqa: E731
+    assert said(lettered.post(CARDS_URL + summary, json={**NEW, "set_code": "DS11-012", "language": "DE"}))
+    assert lettered.post(CARDS_URL, json={**NEW, "set_code": "OLD-012", "language": "DE"}).status_code == 201
+    edit = {"entry": {"card_id": 1, "set_code": "OLD-012", "rarity": "Ultra Rare", "language": "DE"}, "changes": {},
+            "printing": {"set_code": "DS11-012", "rarity": "Ultra Rare"}}
+    assert said(lettered.patch(f"/api/v1/collections/main.json/entries{summary}", json=edit))
+    assert _codes(env) == [("DS11-DE012", "DE", 2)]
 
 
 def test_a_correction_works_without_the_card_database(lettered, env, monkeypatch):

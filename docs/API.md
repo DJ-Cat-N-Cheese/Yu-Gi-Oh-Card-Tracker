@@ -206,7 +206,7 @@ collection (`file#number`) has no record: a second time it says 409 `already_und
 
 ### Cards and entries
 
-A `set_code` without letters that neither the catalog nor the collection has, but whose sister the catalog lists (`DS11-012`, there `DS11-EN012`), means that sister, written in the language of the copy (`DS11-DE012`). This holds for adding, setting and correcting copies, alone and in a batch; `warnings` says it. `exact_code: true` stores the code as written. A printing (`set_code` and `rarity`) that the catalog does not have for the card is stored too, and `warnings` names the ones it has.
+A `set_code` without letters that neither the catalog nor the collection has, but whose sister the catalog lists (`DS11-012`, there `DS11-EN012`), means that sister, written in the language of the copy (`DS11-DE012`). This holds for adding, setting and correcting copies, alone and in a batch; `warnings` says it, also in the summary. If the collection has that sister already, setting is refused (`409`), so that its number is not replaced by mistake. `exact_code: true` stores the code as written. A printing (`set_code` and `rarity`) that the catalog does not have for the card is stored too, and `warnings` names the ones it has.
 
 - `GET/POST /collections/{f}/cards`
 - `GET/PATCH/DELETE /collections/{f}/cards/{card_id}`
