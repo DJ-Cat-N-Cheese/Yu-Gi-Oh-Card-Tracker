@@ -347,6 +347,9 @@ needs the file answers `409` with the code `own_changes_damaged` until then. API
 `POST /api/v1/db/overlay/last-good`, `POST /api/v1/db/overlay/last-good/keep-file` with `{lost}` (the number that you saw), and `POST /api/v1/db/overlay/last-good/undo` with its answer, as long as no own
 change was made since.
 
+A backup made meanwhile takes the good copy along (`db/overlay.missing.json`), and restoring it asks the same question
+again. In every other backup there is no copy; it is made again from `overlay.json`.
+
 ## One-time migration
 
 Databases edited before the overlay existed are migrated once per language: at the first

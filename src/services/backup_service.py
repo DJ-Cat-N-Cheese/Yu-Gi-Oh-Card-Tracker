@@ -54,6 +54,9 @@ LOCAL_ONLY_DIRS = frozenset({".nicegui", BACKUPS_DIR_NAME, "sources", "idempoten
 # The overlay's safety copy (#591) is rebuilt from overlay.json after a restore; signed-in
 # browsers belong to this instance (matched by path: a collection may be called "sessions").
 LOCAL_ONLY_FILES = frozenset({"db/overlay.last-good.json", "db/overlay.last-good.info.json", "sessions.json", waiting_restore.NAME_FILE})
+# Only while own card changes are missing in overlay.json: the good copy that has them, under a name that earlier versions
+# accept too. A restore makes the safety copy of it again, so the question what to do is asked there as well.
+OVERLAY_QUESTION = "db/overlay.missing.json"
 LOCAL_ONLY_TREES = ("db/pre_overlay/",)
 FORMER_OVERLAY = re.compile(r"db/overlay\.last-good-[0-9-]{22}\.json")
 # ...except the migration reports kept there: the review list of possible deletions travels.
@@ -180,7 +183,7 @@ def iter_data_files(data_dir: str, include_images: bool = True) -> Iterable[Tupl
             path = os.path.join(root, name)
             rel = rel_root + name
             if (os.path.islink(path) or not os.path.isfile(path) or is_excluded(rel, include_images)
-                    or name.endswith((".part", ".lock")) or path_key(rel) == UNFINISHED_PRICES):
+                    or name.endswith((".part", ".lock")) or path_key(rel) in (UNFINISHED_PRICES, OVERLAY_QUESTION)):
                 continue
             yield rel, path
 
@@ -412,9 +415,22 @@ def _copy_together(data_dir: str, folder: str, with_photos: bool = True) -> List
                         continue
                     copied.append((rel, copy))
             copied += _copy_review(data_dir, folder, with_photos)
+            question = _overlay_of(data_dir).open_question()
+            if question:
+                copy = os.path.join(folder, *OVERLAY_QUESTION.split("/"))
+                os.makedirs(os.path.dirname(copy), exist_ok=True)
+                with open(copy, "w", encoding="utf-8") as handle:
+                    json.dump(question, handle, ensure_ascii=False)
+                copied.append((OVERLAY_QUESTION, copy))
     except LockTimeout as exc:
         raise BackupError(f"OpenYuGi is saving something right now, so no backup was made; try again in a moment ({exc})") from None
     return copied
+
+
+def _overlay_of(data_dir: str) -> Any:
+    from src.services.catalog_overlay import OverlayStore  # noqa: PLC0415
+
+    return OverlayStore(lambda: os.path.join(data_dir, "db", "overlay.json"))
 
 
 def _why_not(rel: str, taken: Dict[str, str]) -> Optional[str]:
@@ -641,6 +657,8 @@ def plan_restore(bundle_path: str, data_dir: str = "data", mode: str = "replace"
     added, changed, unchanged = [], [], []
     for item in manifest["files"]:
         rel = item["path"]
+        if rel == OVERLAY_QUESTION:
+            continue
         path = local.get(rel) or local_keys.get(path_key(rel))
         if path is None:
             added.append(rel)
@@ -764,6 +782,15 @@ def _keep_review_photos(data_dir: str, staging: str) -> None:
         if name.removesuffix(".jpg") in queue and not os.path.lexists(target):
             os.makedirs(os.path.dirname(target), exist_ok=True)
             shutil.copy2(path, target)
+
+
+def _take_overlay_question(bundle: zipfile.ZipFile, manifest: Dict[str, Any], folder: str) -> None:
+    if any(item["path"] == OVERLAY_QUESTION for item in manifest["files"]):
+        try:
+            question = json.loads(bundle.read(DATA_PREFIX + OVERLAY_QUESTION))
+        except ValueError:
+            question = None
+        _overlay_of(folder).take_question(question)
 
 
 def _keep_scan_pictures(data_dir: str, staging: str) -> None:
@@ -920,8 +947,10 @@ def _add_missing(bundle: zipfile.ZipFile, manifest: Dict[str, Any], data_dir: st
     def is_joined(rel: str) -> bool:
         return rel.startswith(PRICE_SERIES) or rel in JOINED  # below
 
-    add = [item for item in manifest["files"] if is_joined(item["path"]) or (
-        path_key(item["path"]) not in local_keys and not (item["path"].startswith(f"{REVIEW_PHOTOS}/") and os.path.basename(item["path"]) not in photos))]
+    # First, and only if there are no own changes here: a restore that goes on finds the copy and leaves it alone.
+    asks = not {"db/overlay.json", "db/overlay.last-good.json"} & local_keys.keys()
+    add = [item for item in manifest["files"] if item["path"] != OVERLAY_QUESTION and (is_joined(item["path"]) or (
+        path_key(item["path"]) not in local_keys and not (item["path"].startswith(f"{REVIEW_PHOTOS}/") and os.path.basename(item["path"]) not in photos)))]
     counts = {"plan": report["plan"], "restored_files": len(add), "restored_bytes": sum(item["size"] for item in add)}
     if restore is not None:  # a restore that was stopped goes on with what is still missing, but tells what it did in all
         noted = os.path.join(waiting_restore.folder_of(data_dir), waiting_restore.MERGE)
@@ -932,6 +961,8 @@ def _add_missing(bundle: zipfile.ZipFile, manifest: Dict[str, Any], data_dir: st
     os.makedirs(data_dir, exist_ok=True)
     data_swap.make_place(data_dir)
     waiting_restore.give_name(data_dir)  # before the first file: from now on it is other data
+    if asks:
+        _take_overlay_question(bundle, manifest, data_dir)
     told = _Told(data_dir, len(manifest["files"]))
     folder, prefix = os.path.split(data_swap.beside(data_dir, "series-"))
     with tempfile.TemporaryDirectory(prefix=prefix, dir=folder) as aside:
@@ -961,6 +992,9 @@ def _prepare_new(bundle: zipfile.ZipFile, manifest: Dict[str, Any], data_dir: st
         for item in manifest["files"]:
             if not os.path.isfile(os.path.join(staging, *item["path"].split("/"))):
                 raise BackupError(f"{item['path']} was removed while the backup was being restored")
+        _take_overlay_question(bundle, manifest, staging)
+        if os.path.isfile(os.path.join(staging, *OVERLAY_QUESTION.split("/"))):
+            os.remove(os.path.join(staging, *OVERLAY_QUESTION.split("/")))
         for version in range(manifest["format_version"], FORMAT_VERSION):
             MIGRATIONS[version](staging, manifest)
         for path in set(review_photos(staging)) - set(open_photos(staging)):  # of no card that waits for a look
@@ -1065,7 +1099,7 @@ def _finish(bundle_path: str, data_dir: str, report: Dict[str, Any], convert_leg
     with zipfile.ZipFile(bundle_path) as bundle:
         manifest = read_manifest(bundle)
     restored = _local_files(data_dir)
-    completed = set(JOINED) | {item["path"] for item in manifest["files"] if item["path"].startswith(f"{REVIEW_PHOTOS}/")
+    completed = {*JOINED, OVERLAY_QUESTION} | {item["path"] for item in manifest["files"] if item["path"].startswith(f"{REVIEW_PHOTOS}/")
                                and item["path"] not in restored} | ({PRICE_RATES} if mode == "replace" and report.pop("more_rates", False) else set())
     completed |= set(plan.get("conflicts") or [])  # `merge`: they stay as they are here, on purpose
 
