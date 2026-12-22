@@ -423,10 +423,10 @@ test("on a busy computer the glide stops half way: a press then still means the 
     const at = { clientX: left, clientY: top, bubbles: true, cancelable: true, composed: true, button: 2 };
     const send = (event: MouseEvent) => document.elementFromPoint(left, top)!.dispatchEvent(event);
     const press = () => {
-      const glide = document.getAnimations().find((one) => one instanceof Animation && (one.effect as KeyframeEffect).target?.matches(".tile"));
-      if (!glide) return resolve(false); // it was over before the next card came under the mouse
+      const glides = document.getAnimations().filter((one) => one instanceof Animation && (one.effect as KeyframeEffect).target?.matches(".tile"));
+      for (const glide of glides) glide.currentTime = 120; // of 200: the next card is under the mouse
       const under = document.elementFromPoint(left, top)?.closest(".tile");
-      if (!under || under.matches(`[data-stack="${stack}"]`) || under.querySelector(`[data-stack="${stack}"]`)) return void requestAnimationFrame(press);
+      if (glides.length === 0 || !under || under.matches(`[data-stack="${stack}"]`) || under.querySelector(`[data-stack="${stack}"]`)) return resolve(false);
       for (const until = performance.now() + 450; performance.now() < until;); // the cards stand still half way
       send(new PointerEvent("pointerdown", { ...at, buttons: 2, pointerType: "mouse" }));
       send(new PointerEvent("pointerup", { ...at, pointerType: "mouse" }));
@@ -444,7 +444,7 @@ test("on a busy computer the glide stops half way: a press then still means the 
   await page.mouse.move(...first);
   await page.mouse.click(...first, { button: "right" });
   await page.mouse.move(...next);
-  test.skip(!(await watching.evaluate(({ pressed }) => pressed)), "this machine is too busy to see the glide");
+  expect(await watching.evaluate(({ pressed }) => pressed), "the next card is under the mouse, half way").toBe(true);
   await expect(tiles).toHaveCount(4);
   await expect(page.locator(`[data-stack="${meant}"]`)).toHaveCount(0);
   await expect(page.locator(`[data-stack="${after}"]`)).not.toHaveCount(0);
