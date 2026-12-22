@@ -186,7 +186,7 @@ function Face({ address, name, quantity, signs, labelled = false }: { address: s
         {signs && <span aria-hidden={labelled || undefined}><SharedMarks marks={signs.copies.marks} /></span>}
       </span>
       {quantity > 1 && <span className="count" aria-hidden="true">{quantity}</span>}
-      {signs && <span className="code" aria-hidden={labelled || undefined}><LanguageFlags languages={signs.copies.languages} />{signs.code && <span>{signs.code}</span>}{signs.rarity && <RarityStamp rarity={signs.rarity} />}</span>}
+      {signs && <span className="code" aria-hidden={labelled || undefined}><LanguageFlags languages={signs.copies.languages} />{signs.rarity && <RarityStamp rarity={signs.rarity} />}{signs.code && <span>{signs.code}</span>}</span>}
     </>
   );
 }

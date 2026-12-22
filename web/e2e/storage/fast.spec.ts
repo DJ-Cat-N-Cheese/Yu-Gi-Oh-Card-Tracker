@@ -145,3 +145,25 @@ test("in Added now fast presses stay with the first line", async ({ page }) => {
   await page.waitForTimeout(600);
   expect(await places(page, file)).toHaveLength(2);
 });
+
+test("Undo of the last copy, pressed before the answer is there, brings it back", async ({ page }) => {
+  const [copy] = await demoCopies(page, 1);
+  const file = await stored(page, "Late", [], [{ copy: copy!, storage: null }]);
+  await openSignedIn(page, "/add/collection");
+  const line = main(page).getByRole("list", { name: "Copies" }).getByRole("listitem").first();
+  let release!: () => void;
+  const held = new Promise<void>((resolve) => { release = resolve; });
+  await page.route("**/entries?*", async (route) => {
+    await held;
+    await route.continue();
+  });
+  const sent = page.waitForRequest((request) => request.method() === "PATCH" && request.url().includes("/entries"));
+  await line.getByRole("button", { name: "One less" }).click();
+  await sent;
+  await line.getByRole("button", { name: "Undo" }).click();
+  const taken = page.waitForResponse((answer) => answer.url().includes("/entries"));
+  release();
+  expect((await (await taken).json()) as unknown).toMatchObject({ removed: [expect.any(String)] });
+  await expect.poll(async () => (await places(page, file)).length).toBe(1);
+  await expect(line.getByRole("textbox")).toHaveValue("1");
+});
