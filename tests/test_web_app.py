@@ -391,7 +391,7 @@ def test_half_a_character_is_refused_with_an_answer_that_can_be_read(server, pat
 def test_a_missing_package_is_named_with_the_command_that_installs_it(tmp_path):
     """After an update without installing the packages, or in the wrong Python environment."""
     (tmp_path / "uvicorn.py").write_text("raise ModuleNotFoundError('No module named uvicorn', name='uvicorn')")
-    started = subprocess.run([sys.executable, str(ROOT / "main.py"), "--help"], cwd=tmp_path, capture_output=True, text=True,
+    started = subprocess.run([sys.executable, str(ROOT / "main.py"), "--no-browser"], cwd=tmp_path, capture_output=True, text=True,
                              env={**os.environ, "PYTHONPATH": str(tmp_path)}, timeout=120)
     assert started.returncode == 1 and "Traceback" not in started.stderr
     assert "uvicorn is missing" in started.stderr and "-m pip install -r requirements.txt" in started.stderr
