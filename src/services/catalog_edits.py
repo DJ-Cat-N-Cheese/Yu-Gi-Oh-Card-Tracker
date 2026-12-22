@@ -13,6 +13,8 @@ import uuid
 from typing import Any, Awaitable, Callable, Dict, List, Mapping, Optional, Set, Tuple, TypeVar
 
 from src.core.file_locks import lock_for
+from src.services.catalog_base import json_items
+from src.services.catalog_overlay import EDITABLE_VARIANT_FIELDS, _set_field
 from src.services.offload import io_bound
 from src.services.sources import iso, now, read_original, write_json
 
@@ -106,11 +108,25 @@ class CatalogEdits:
             if await io_bound(self._check, record):
                 await io_bound(lambda: service.overlay.update(language, lambda doc: self._restore(doc, record),
                                                               summary=f"Undo: {record['summary']}"))
-                await service.save_card_database(await service._reload_view(language), language)
+                cards = await service._reload_view(language)
+                self._own_printings_as_noted(cards, record)
+                await service.save_card_database(cards, language)
                 if record["rules"]:
                     await io_bound(service._refresh_set_views)
             await io_bound(self._mark, edit_id)
         return {"id": edit_id, "summary": record["summary"]}
+
+    @staticmethod
+    def _own_printings_as_noted(cards: List[Any], record: Mapping[str, Any]) -> None:
+        """Older versions also wrote own printings into the base file, whose copy would show the undone change."""
+        for card in cards:
+            ops = (record["before"].get(str(card.id)) or {}).get("variants") or {}
+            for printing in card.card_sets:
+                op = ops.get(printing.variant_id) or {}
+                if op.get("op") == "add":
+                    for key in EDITABLE_VARIANT_FIELDS:
+                        if key in op["data"]:
+                            _set_field(printing, key, op["data"][key])
 
     def _find(self, edit_id: str) -> Dict[str, Any]:
         found = next((r for r in self._records() if r["id"] == edit_id), None)
@@ -169,18 +185,31 @@ class CatalogEdits:
         def read() -> Dict[str, Any]:
             doc = service.overlay.language(language)
             index = service.get_card_index(language)
-            items = [self._line(int(cid), entry, index.get(int(cid))) for cid, entry in (doc.get("cards") or {}).items()]
+            entries = {int(cid): entry for cid, entry in (doc.get("cards") or {}).items()}
+            names = self._names_of_deleted({cid for cid in entries if cid not in index}, language)
+            items = [self._line(cid, entry, index.get(cid), names.get(cid)) for cid, entry in entries.items()]
             sets = [{"set": rule.get("old") or rule.get("prefix"), "renamed_to": rule.get("new"), "at": rule.get("at")}
                     for rule in doc.get("set_rules") or []]
             return {"cards": sorted(items, key=lambda line: (line["name"].casefold(), line["card_id"])), "sets": sets}
 
         return await io_bound(read)
 
+    def _names_of_deleted(self, ids: Set[int], language: str) -> Dict[int, str]:
+        """The base file still has them. It is read in parts, and only if a card was deleted."""
+        names: Dict[int, str] = {}
+        try:
+            if ids:
+                with open(self.service._get_db_file(language), "rb") as stream:
+                    names = {raw["id"]: raw["name"] for raw in json_items(stream) if raw.get("id") in ids and raw.get("name")}
+        except (OSError, ValueError) as exc:
+            logger.warning("The names of deleted cards cannot be read: %s", exc)
+        return names
+
     @staticmethod
-    def _line(card_id: int, entry: Mapping[str, Any], card: Any) -> Dict[str, Any]:
+    def _line(card_id: int, entry: Mapping[str, Any], card: Any, old_name: Optional[str] = None) -> Dict[str, Any]:
         ops = [op.get("op") for op in (entry.get("variants") or {}).values()]
         own = entry.get("card")
-        return {"card_id": card_id, "name": card.name if card else (own or {}).get("name") or f"Card {card_id}",
+        return {"card_id": card_id, "name": card.name if card else (own or {}).get("name") or old_name or f"Card {card_id}",
                 "image_id": card.card_images[0].id if card and card.card_images else None, "is_own": own is not None,
                 "deleted": bool(entry.get("deleted")) or card is None, "fields": sorted(entry.get("fields") or {}),
                 "added": ops.count("add"), "edited": ops.count("edit"), "removed": ops.count("delete")}

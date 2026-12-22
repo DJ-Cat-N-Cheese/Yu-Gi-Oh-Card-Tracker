@@ -310,7 +310,7 @@ def test_catalog_changes_are_in_the_history(svc):
 @pytest.fixture
 def api(tmp_path, monkeypatch, svc):
     import main
-    from src.api import auth_routes, routes_catalog
+    from src.api import auth_routes, common, routes_catalog, routes_db
     from src.services import auth_middleware, banlist_service as banlist_module
     from src.services.api_key_service import ApiKeyService, FailedAttemptLimiter
     from src.services.catalog_printings import PrintingStore
@@ -320,7 +320,8 @@ def api(tmp_path, monkeypatch, svc):
     monkeypatch.setattr(auth_middleware, "api_key_service", key_service)
     monkeypatch.setattr(auth_routes, "api_key_service", key_service)
     monkeypatch.setattr(auth_middleware, "api_key_auth_limiter", FailedAttemptLimiter(max_failures=50))
-    monkeypatch.setattr(routes_catalog, "ygo_service", svc)
+    for module in (common, routes_catalog, routes_db):
+        monkeypatch.setattr(module, "ygo_service", svc)
     monkeypatch.setattr(routes_catalog.updates, "catalog_updates", CatalogUpdates(None, svc, PrintingStore(str(tmp_path / "catalog")), lambda: ""))
     monkeypatch.setattr(banlist_module, "BANLIST_DIR", str(tmp_path / "banlists"))
     (tmp_path / "banlists").mkdir()

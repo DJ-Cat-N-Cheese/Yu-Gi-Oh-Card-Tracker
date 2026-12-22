@@ -1,0 +1,154 @@
+import { useQuery, useQueryClient } from "@tanstack/react-query";
+import { useState } from "react";
+
+import { api, take } from "../../api/client";
+import { cardPicture } from "../../data/addresses";
+import { useChange } from "../../data/change";
+import type { Library } from "../../data/library";
+import { sayWithUndo } from "../../data/undo";
+import { Button } from "../../ui/Button";
+import { Dialog } from "../../ui/Dialog";
+import { LoadingRows } from "../../ui/Loading";
+import { Note } from "../../ui/Note";
+import { NotSavedNote } from "../../ui/NotSavedNote";
+import { Empty } from "../../ui/Page";
+import { List, Row, Thumb } from "../../ui/Row";
+import { say } from "../../ui/say";
+import { Segmented } from "../../ui/Segmented";
+import { VirtualList } from "../../ui/Virtual";
+import { deletionsQuery, migrationQuery, ownQuery, ownWords } from "./data";
+
+const LANGUAGE = "en";
+
+interface Props {
+  own: Awaited<ReturnType<NonNullable<typeof ownQuery.queryFn>>> | undefined;
+  library: Library;
+  to: (open: { card?: number }) => string;
+  selected: number | undefined;
+}
+
+/** Everything that is different from the sources because somebody changed it by hand. */
+export function Changed({ own, library, to, selected }: Props) {
+  if (!own) return <LoadingRows label="Loading your changes" />;
+  return (
+    <>
+      <OldVersion />
+      {own.sets.length > 0 && (
+        <List label="Changed sets">
+          {own.sets.map(({ set, renamed_to }, at) => <Row key={`${set}${at}`} title={set ?? "Set"} before={<Thumb icon="sets" />} detail={renamed_to ? `Now ${renamed_to}` : "Deleted"} />)}
+        </List>
+      )}
+      {own.cards.length > 0 && (
+        <VirtualList
+          id="catalog-changed"
+          label="Changed cards"
+          count={own.cards.length}
+          rowHeight={64}
+          render={(row) => {
+            const card = own.cards[row]!;
+            const at = library.cardOf.get(card.card_id);
+            return (
+              <Row
+                key={card.card_id}
+                title={card.card_id === selected ? <span className="catalog-open">{card.name}<span className="sr"> (open)</span></span> : card.name}
+                to={to({ card: card.card_id })}
+                before={<Thumb picture={card.image_id ? cardPicture(card.image_id) : at === undefined ? undefined : cardPicture(library.cards.images[at]![0]!)} />}
+                detail={ownWords(card)}
+              />
+            );
+          }}
+        />
+      )}
+      {own.cards.length === 0 && own.sets.length === 0 && <Empty icon="check" title="Nothing changed by hand" />}
+    </>
+  );
+}
+
+/** What the first start of this version took over, and what it could not decide. */
+function OldVersion() {
+  const client = useQueryClient();
+  const [open, setOpen] = useState(false);
+  const { data: status } = useQuery(migrationQuery);
+  const retry = useChange({
+    send: (_: null, once) => take(api.POST("/api/v1/db/overlay/migration", { headers: once })),
+    refreshes: ["app"],
+    onSaved: () => say("Taken over"),
+  });
+  if (!status?.has_database) return null;
+  if (status.status === "deferred" || status.status === "failed") {
+    return (
+      <Note kind="warn" action={<Button small busy={retry.busy} onClick={() => retry.run(null)}>Try now</Button>}>
+        {status.status === "failed" ? "Changes from the old version could not be taken over." : "Changes from the old version are taken over as soon as YGOPRODeck answers."}
+        <NotSavedNote change={retry} />
+      </Note>
+    );
+  }
+  const waiting = status.review?.possible_deletions ?? 0;
+  if (!status.report_available) return null;
+  return (
+    <>
+      <Note action={<Button small onClick={() => setOpen(true)}>{waiting > 0 ? "Look" : "Show"}</Button>}>
+        {waiting > 0 ? `From the old version: ${waiting.toLocaleString("en-US")} may have been deleted on purpose` : "Taken over from the old version"}
+      </Note>
+      <Dialog open={open} onClose={() => setOpen(false)} title="From the old version" wide><Deletions client={client} /></Dialog>
+    </>
+  );
+}
+
+const STATES = { pending: "Open", applied: "Hidden", dismissed: "Kept" } as const;
+type State = keyof typeof STATES;
+const DONE = { apply: "hidden", dismiss: "kept", undo: "open again" } as const;
+
+function Deletions({ client }: { client: ReturnType<typeof useQueryClient> }) {
+  const { data } = useQuery(deletionsQuery);
+  const [state, setState] = useState<State>("pending");
+  const [picked, setPicked] = useState<ReadonlySet<string>>(new Set());
+  const act = useChange({
+    send: (body: { action: keyof typeof DONE; ids: string[] }, once) => take(api.POST("/api/v1/db/overlay/migration/possible-deletions", { params: { query: { language: LANGUAGE } }, body, headers: once })),
+    refreshes: ["app"],
+    onSaved: (saved, { action }) => {
+      setPicked(new Set());
+      if (!saved) return say("Saved");
+      const text = `${saved.changed.toLocaleString("en-US")} ${DONE[action]}`;
+      if (action === "undo" || saved.changed === 0) return say(text);
+      sayWithUndo(client, text, ["app"], (once) => take(api.POST("/api/v1/db/overlay/migration/possible-deletions", { params: { query: { language: LANGUAGE } }, body: { action: "undo", ids: saved.ids }, headers: once })));
+    },
+  });
+  if (!data) return <LoadingRows label="Loading" />;
+  const rows = data.items.filter((one) => one.state === state);
+  const ids = rows.map(({ id }) => id).filter((id) => picked.has(id));
+  const isAll = ids.length === rows.length;
+  const run = (action: keyof typeof DONE) => act.run({ action, ids });
+  return (
+    <div className="catalog-form">
+      <p className="small">The sources have these, your old card database did not.</p>
+      <Segmented label="Show" value={state} onChange={setState} options={(Object.keys(STATES) as State[]).map((value) => ({ value, label: `${STATES[value]} ${(data.states[value] ?? 0).toLocaleString("en-US")}` }))} />
+      {rows.length === 0 ? <p>None</p> : (
+        <>
+          <NotSavedNote change={act} />
+          <div className="catalog-actions">
+            <Button small look="quiet" onClick={() => setPicked(new Set(isAll ? [] : rows.map(({ id }) => id)))}>{isAll ? "Select none" : `Select all ${rows.length.toLocaleString("en-US")}`}</Button>
+            {state === "pending" && <Button small busy={act.busy} disabled={ids.length === 0} onClick={() => run("apply")}>Hide</Button>}
+            {state === "pending" && <Button small disabled={ids.length === 0 || act.busy} onClick={() => run("dismiss")}>Keep</Button>}
+            {state !== "pending" && <Button small busy={act.busy} disabled={ids.length === 0} onClick={() => run("undo")}>Open again</Button>}
+          </div>
+          <div className="catalog-deletions">
+            <List label={STATES[state]}>
+              {rows.slice(0, SHOWN).map((one) => (
+                <Row
+                  key={one.id}
+                  title={one.name ?? `Card ${one.card_id}`}
+                  detail={one.kind === "card" ? `Whole card, ${one.printings?.map(({ set_code }) => set_code).join(", ")}` : [one.set_code, one.set_rarity].filter(Boolean).join(", ")}
+                  select={{ name: `${one.name}, ${one.set_code ?? "whole card"}`, checked: picked.has(one.id), onChange: (isOn) => setPicked(new Set(isOn ? [...picked, one.id] : [...picked].filter((other) => other !== one.id))) }}
+                />
+              ))}
+            </List>
+            {rows.length > SHOWN && <p className="small">The first {SHOWN} are shown.</p>}
+          </div>
+        </>
+      )}
+    </div>
+  );
+}
+/** The window scrolls by itself, so the list cannot leave out what is not in view. */
+const SHOWN = 300;

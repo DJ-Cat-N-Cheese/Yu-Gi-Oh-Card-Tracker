@@ -3,6 +3,7 @@
 Every function of the old pages, where it is now, and its test. "Open": not built yet.
 
 Tests: U = `web/e2e/system/updates.spec.ts`, Q = `web/e2e/system/questions.spec.ts`, A = `tests/test_catalog_answers.py`,
+C = `web/e2e/system/catalog.spec.ts` (what is stored: `tests/test_catalog_edits.py`),
 J = `tests/test_catalog_job.py`, R = `tests/test_catalog_repair.py`. "Foundation": a component of the foundation that is placed here.
 
 ## /settings: settings page (`src/ui/settings.py`)
@@ -42,14 +43,17 @@ J = `tests/test_catalog_job.py`, R = `tests/test_catalog_repair.py`. "Foundation
 ## /catalog: card database editor (`src/ui/db_editor.py`)
 | Old function | Now | State, test |
 |---|---|---|
-| Printings, cards, sets as three views; tiles or list; search, sort, direction, filters, pages | Card database | open |
-| New card from a Yugipedia address, with preview and choice of printings | Card database, Add | open |
-| Change name, text, type, values; add, change, delete a printing; picture of a printing; Cardmarket address | Card database, card | open |
-| One picture for several printings, new printings with another picture | Card database, card | open |
-| Rename the start of a set code, add a rarity to a whole set, delete a set | Card database, set | open |
+| Printings, cards, sets as three views; tiles or list; search, sort, direction, filters, pages | Card catalog | done, C (tiles and pages: see below) |
+| New card from a Yugipedia address, with preview and choice of printings | Card catalog, Add by link | done, C |
+| Change name, text, type, values; add, change, delete a printing; picture of a printing; Cardmarket address | Card catalog, the chosen card or printing | done, C |
+| One picture for several printings, new printings with another picture | Card catalog, the chosen card or printing | done, C |
+| Rename the start of a set code, add a rarity to a whole set, delete a set | Card catalog, Sets | done, C |
 | Import prices: YGOPRODeck, Cardmarket price file and product list, local files, address of a product | Updates, Do it by hand; Cardmarket and YGOPRODeck prices also come by themselves | open: foundation |
 | Update all prices, with progress | Updates, Check now | done, U |
-| Earlier edits of the catalog: result of the migration, possible deletions, drop an edit | Card database, own changes | open |
+| Earlier edits of the catalog: result of the migration, possible deletions, drop an edit | Card catalog, Changed | done, C (drop an edit); migration and possible deletions: no browser test |
+
+The lists load on while scrolling instead of turning pages. They show the English database; the language is chosen in the form of a card.
+A set can also be added by link, and a printing by its number in Sets.
 
 ## New
 | Function | Where | Test |
@@ -62,6 +66,7 @@ J = `tests/test_catalog_job.py`, R = `tests/test_catalog_repair.py`. "Foundation
 | Switch for everything, for the card database, for each source | Updates, Switches | U |
 | Everything an update changed, with undo | Updates, What changed | J, U |
 | What was corrected, with undo | Updates, What changed | R, U |
+| Everything changed by hand in one list, each with a way back; Undo after every change | Card catalog, Changed | C, `tests/test_catalog_edits.py` |
 | Questions with pictures, "keep mine" for a whole group, undo | Questions | A, Q; vitest `updates.test.ts` |
 | Collected price days, their size, when old files go | Updates, Price history | U (opens), `tests/test_price_thinning.py` |
 
