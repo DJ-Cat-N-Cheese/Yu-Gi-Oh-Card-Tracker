@@ -24,7 +24,7 @@ from src.api.routes_session import public_router as public_session_router
 from src.api.routes_session import router as session_router
 from src.core.audit import audit
 from src.core.persistence import persistence
-from src.services import background, collection_autosave
+from src.services import automatic_backup, background, collection_autosave
 from src.services.app_shutdown import save_then_stop
 from src.services.auth_middleware import AuthenticationMiddleware
 from src.services.operations import operations
@@ -65,6 +65,7 @@ async def lifespan(_app: FastAPI) -> AsyncIterator[None]:
     for folder in DATA_FOLDERS:
         os.makedirs(folder, exist_ok=True)
     live.channel.start()
+    await background.run("backup before the update", automatic_backup.before_update)  # before anything changes the data
     # Write history entries that were spooled because a previous write failed, and keep retrying.
     await background.run("history recovery", audit.recover)
     # Finish changes of several files that a crash interrupted, before any request sees them.
