@@ -1,6 +1,6 @@
 import "./lab.css";
 
-import { queryOptions, useQuery } from "@tanstack/react-query";
+import { queryOptions, useQuery, useQueryClient } from "@tanstack/react-query";
 import { type ReactNode, useMemo, useState } from "react";
 
 import { api, take } from "../../api/client";
@@ -8,7 +8,9 @@ import { messageOf } from "../../api/errors";
 import type { components } from "../../api/schema";
 import { useLibrary } from "../../data/catalog";
 import { useChange } from "../../data/change";
-import { isRunning, jobsQuery } from "../../data/jobs";
+import { isRunning, type Job, jobsQuery } from "../../data/jobs";
+import { useLive } from "../../data/live";
+import { reload } from "../../data/refresh";
 import { labQuery } from "../../data/scan";
 import { Button } from "../../ui/Button";
 import { Combobox } from "../../ui/Combobox";
@@ -185,8 +187,14 @@ function Label({ file, rotation, found }: { file: File; rotation: number; found:
 
 function Benchmark({ lab: { labelled, benchmark } }: { lab: Schemas["LabState"] }) {
   const [rotation, setRotation] = useState<Rotation>("0");
+  const client = useQueryClient();
   const job = useQuery(jobsQuery).data?.jobs.find(({ kind }) => kind === "scan_lab");
   const isBusy = job !== undefined && isRunning(job);
+  // The result is not part of the job, so it is loaded when the job has ended.
+  useLive("jobs", ({ data }) => {
+    const news = data as Job;
+    if (news.kind === "scan_lab" && !isRunning(news)) void reload(client, { queryKey: labQuery.queryKey, exact: true });
+  });
   const start = useChange({
     send: (body: { rotation: number }, once) => take(api.POST("/api/v1/scan/lab/benchmark", { body, headers: once })),
     refreshes: ["jobs"],
