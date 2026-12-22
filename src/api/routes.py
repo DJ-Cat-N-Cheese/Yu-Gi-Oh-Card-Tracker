@@ -17,11 +17,16 @@ from src.api import (
     routes_decks,
     routes_history,
     routes_images,
+    routes_imports,
+    routes_ledger,
+    routes_openings,
     routes_prices,
     routes_purchases,
     routes_scan,
+    routes_sealed,
     routes_settings,
     routes_storage,
+    routes_undo,
     routes_updates,
 )
 from src.api.common import ADMIN, _io_bound  # noqa: F401  (re-exported for older imports)
@@ -33,11 +38,16 @@ AREA_ROUTERS = [
     routes_decks.router,
     routes_history.router,
     routes_images.router,
+    routes_imports.router,
+    routes_ledger.router,
+    routes_openings.router,
     routes_prices.router,
     routes_purchases.router,
     routes_scan.router,
+    routes_sealed.router,
     routes_settings.router,
     routes_storage.router,
+    routes_undo.router,
     routes_updates.router,
 ]
 

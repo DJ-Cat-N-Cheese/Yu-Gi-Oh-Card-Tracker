@@ -95,6 +95,9 @@ def _history_path_for(daily_pricing_file: str) -> str:
     return os.path.join(directory, name)
 
 
+MAX_UNMATCHED_ROWS = 200
+
+
 class PricingService:
     def __init__(
         self,
@@ -602,7 +605,13 @@ class PricingService:
         unmatched = 0
         updated_variants = 0
         errors: List[str] = []
+        unmatched_rows: List[Dict[str, Any]] = []
         points: List[Dict[str, Any]] = []
+
+        def left_out(idx: int, reason: str, entry: Dict[str, Any]) -> None:
+            if len(unmatched_rows) < MAX_UNMATCHED_ROWS:
+                words = {key: str(entry.get(key) or "") for key in ("name", "set_code", "rarity")}
+                unmatched_rows.append({"row": idx + 1, **words, "reason": reason})
 
         for idx, raw_entry in enumerate(entries):
             if not isinstance(raw_entry, dict):
@@ -612,6 +621,7 @@ class PricingService:
             price_val = _select_price_guide_value(raw_entry)
             if price_val is None:
                 unmatched += 1
+                left_out(idx, "no price", raw_entry)
                 continue
 
             meta = dict(raw_entry)
@@ -680,6 +690,7 @@ class PricingService:
                 updated_variants += 1
             else:
                 unmatched += 1
+                left_out(idx, outcome.reason, {"name": name, "set_code": set_code or number, "rarity": rarity})
 
         if points:
             result = self.history.add_points(points, summary=f"Cardmarket price guide import ({len(points)} prices)")
@@ -689,6 +700,7 @@ class PricingService:
         return {
             "matched": matched,
             "unmatched": unmatched,
+            "unmatched_rows": unmatched_rows,  # the first ones: which prices were left out, and why
             "updated_variants": updated_variants,
             "errors": errors,
             "snapshot_date": iso_date,

@@ -1,4 +1,12 @@
 import sys
+
+if __name__ == "__main__" and sys.argv[1:2] == ["--read-pdf"]:
+    # The packaged app starts itself to read a PDF (src/services/import_drafts/pdf.py). Before every other import.
+    from src.services.import_drafts import pdf_child
+
+    pdf_child.run(sys.argv[2:])
+    sys.exit()
+
 import os
 import multiprocessing
 from nicegui import ui, app
@@ -41,6 +49,9 @@ app.include_router(api_backup_router)
 app.include_router(build_docs_router([api_router, api_auth_router, api_backup_router]))
 # Write any history entries that were spooled because a previous write failed.
 app.on_startup(audit.recover)
+# Finish changes of several files that a crash interrupted, before any page or request sees them.
+from src.services.operations import operations as _operations
+app.on_startup(lambda: _operations.recover())
 
 
 def _migrate_scanner_timestamps() -> None:
@@ -178,6 +189,8 @@ if __name__ == "__main__":
         favicon='🃏',
         reload=False,
         storage_secret=get_storage_secret(),
+        # Open event streams (/api/v1/openings/events) never end by themselves; don't wait for them.
+        timeout_graceful_shutdown=3,
         session_middleware_kwargs={
             'same_site': 'lax',
             'https_only': os.environ.get('OPENYUGI_SECURE_COOKIES', '').lower() in {'1', 'true', 'yes'},

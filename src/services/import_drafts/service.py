@@ -1,0 +1,718 @@
+"""Import drafts: read a source, look at every row, correct it. Saves nothing but the draft.
+
+A draft lives in ``data/imports/<id>/``: ``draft.json`` and the unchanged source. Every
+change raises ``revision``; a caller that sends the revision it saw is told when someone
+else changed the draft meanwhile. ``base`` names the result that was shown, computed from
+the collection, products and purchases of that moment.
+"""
+
+from __future__ import annotations
+
+import hashlib
+import json
+import logging
+import os
+import re
+import shutil
+import uuid
+from contextlib import contextmanager
+from dataclasses import asdict, dataclass
+from datetime import date as date_type
+from datetime import datetime, timezone
+from typing import Any, Callable, Dict, Iterator, List, Literal, Optional, Tuple
+
+from pydantic import BaseModel, ConfigDict, Field
+
+from src.core.audit import audit
+from src.core.constants import CARD_CONDITIONS
+from src.core.file_locks import lock_for
+from src.core.models import Collection
+from src.core.persistence import PersistenceManager, persistence, sanitize_collection_filename
+from src.services.import_drafts.commit import change_collection, ledger_change, saved_rows, summary
+from src.services.import_drafts.model import Draft, Mode, Options, Printing, Row, RowKind
+from src.services.import_drafts.plan import STATUSES, Plan, RowPlan, State, make_plan
+from src.services.import_drafts.reader import UnreadableSource, printings, read_source
+from src.services.importers.resolver import VariantResolver
+from src.services.ledger.model import Transaction
+from src.services.ledger.money import MoneyError, exponent, parse_amount, parse_rate
+from src.services.ledger.process_lock import process_lock
+from src.services.ledger.service import Amount, ConflictError, LedgerService, NotFoundError, fingerprint, ledger_service
+from src.services.operations import Done, Operations, Parts
+from src.services.operations import operations as shared_operations
+from src.services.sealed.products import ProductInput, ProductService, SealedProduct, product_service
+from src.services.sealed.yugioh import check_language
+from src.services.ygo_api import ygo_service
+
+logger = logging.getLogger(__name__)
+
+IMPORTS_DIR = os.path.join("data", "imports")
+MAX_BYTES = 20 * 1024 * 1024
+MAX_REQUESTS = 50
+_ID = re.compile(r"^imp-[0-9a-f]{12}$")
+
+
+class _Input(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+
+class OrderInput(_Input):
+    """Details of the purchase; fields left out stay as they are."""
+
+    platform: Optional[str] = Field(None, max_length=60)
+    reference: Optional[str] = Field(None, max_length=120)
+    seller: Optional[str] = Field(None, max_length=200)
+    date: Optional[date_type] = None
+    currency: Optional[str] = Field(None, pattern=r"^[A-Z]{3}$")
+    fx_rate: Optional[Amount] = Field(None, description="EUR for one unit of the currency on that day")
+    shipping: Optional[Amount] = None
+    fees: Optional[Amount] = None
+
+
+class OptionsInput(_Input):
+    mode: Optional[Mode] = None
+    collection: Optional[str] = Field(None, max_length=200, description="File name of the collection")
+    default_storage: Optional[str] = Field(None, max_length=200, description="For rows that name no storage")
+    missing_storages: Optional[Literal["create", "map", "unassigned", "stop"]] = None
+    storage_map: Optional[Dict[str, Optional[str]]] = None
+    overwrite_prices: Optional[bool] = None
+    record_purchase: Optional[bool] = Field(None, description="Also record a purchase in the ledger")
+    arrived: Optional[bool] = Field(None, description="False: still on its way; copies count as expected until confirmed")
+
+
+class CsvInput(_Input):
+    preset: Optional[str] = None
+    separator: Optional[str] = Field(None, min_length=1, max_length=1)
+    column_map: Dict[str, str] = Field(default_factory=dict, description="Our field -> column of the file")
+    discard_corrections: bool = Field(False, description="Read the file again although rows were corrected")
+
+
+class DraftChange(_Input):
+    options: Optional[OptionsInput] = None
+    order: Optional[OrderInput] = None
+    csv: Optional[CsvInput] = None
+
+
+class PrintingChoice(_Input):
+    card_id: int
+    variant_id: str
+
+
+class RowChange(_Input):
+    """Correct a row. Fields left out stay as they are."""
+
+    printing: Optional[PrintingChoice] = Field(None, description="Any printing of the catalog")
+    product_id: Optional[str] = Field(None, description="An existing sealed product")
+    new_product: Optional[ProductInput] = Field(None, description="Create this product when the draft is saved")
+    kind: Optional[Literal["card", "sealed", "accessory"]] = Field(None, description="What an unread line is")
+    name: Optional[str] = Field(None, max_length=300)
+    quantity: Optional[int] = Field(None, ge=1, le=100_000)
+    condition: Optional[str] = None
+    language: Optional[str] = None
+    first_edition: Optional[bool] = None
+    storage: Optional[str] = Field(None, max_length=200)
+    unit_amount: Optional[Amount] = Field(None, description="Price per copy in the order's currency; null: unknown")
+    market_amount: Optional[Amount] = Field(None, description="What one copy is worth, in the same currency; null: unknown")
+    purchase_date: Optional[date_type] = Field(None, description="Day of this purchase, if it differs from the order")
+    exclude: Optional[bool] = None
+    missing: Optional[int] = Field(None, ge=0, description="Copies that were sent but did not arrive")
+    not_sent: Optional[int] = Field(None, ge=0)
+    cancelled: Optional[int] = Field(None, ge=0)
+    refunded: Optional[Amount] = Field(None, description="Money back for this row; null: none")
+    reset: bool = Field(False, description="Take back every correction of this row first")
+
+
+class RowFilter(_Input):
+    q: Optional[str] = Field(None, max_length=200, description="Words; each must occur in the row")
+    status: Optional[List[str]] = None
+    kind: Optional[List[RowKind]] = None
+    set: Optional[str] = None
+    rarity: Optional[str] = None
+    storage: Optional[str] = None
+    noted: Optional[bool] = Field(None, description="Only rows with (or without) notes about what was assumed")
+    edited: Optional[bool] = Field(None, description="Only rows you corrected (or did not)")
+    left_out: Optional[bool] = Field(None, description="Only rows you left out (or did not)")
+
+
+@dataclass
+class DraftView:
+    draft: Draft
+    plan: Plan
+
+
+@dataclass
+class RowPage:
+    revision: int
+    base: str
+    total: int
+    rows: List[RowPlan]
+    facets: Dict[str, Dict[str, int]]
+    currency: str = "EUR"
+
+
+def _signature(path: str) -> Tuple[int, int, int]:
+    info = os.stat(path)
+    return info.st_ino, info.st_size, info.st_mtime_ns
+
+
+def _now() -> str:
+    return datetime.now(timezone.utc).isoformat(timespec="seconds").replace("+00:00", "Z")
+
+
+class SourceTooLarge(ValueError):
+    def __init__(self) -> None:
+        super().__init__(f"the file is larger than {MAX_BYTES // (1024 * 1024)} MB; split it or leave out what is not needed")
+
+
+class ImportDraftService:
+    def __init__(self, directory: str = IMPORTS_DIR, *, ledger: LedgerService = ledger_service,
+                 store: PersistenceManager = persistence, catalog: Any = ygo_service,
+                 duplicate_order: Optional[Callable[[str, str], Optional[str]]] = None,
+                 operations: Operations = shared_operations, products: ProductService = product_service) -> None:
+        self.directory = directory
+        self.ledger, self.store, self.products, self.operations = ledger, store, products, operations
+        operations.add_store("import_draft", self._mark)
+        self.resolver = VariantResolver(catalog)
+        self._duplicate_order = duplicate_order or _older_order
+        self._plans: Dict[str, Tuple[Any, Plan]] = {}
+        self._collection: Optional[Tuple[Any, Collection]] = None  # last one compared with, only read
+        self._drafts: Dict[str, Tuple[Any, Draft]] = {}  # recently read, shared: never changed
+        self._heads: Dict[str, Tuple[Any, Draft]] = {}  # every draft without its rows
+        self._tidied, self._depth = False, 0
+
+    # ------------------------------------------------------------------ files
+    def _folder(self, draft_id: str) -> str:
+        if not _ID.match(draft_id):
+            raise NotFoundError(f"import {draft_id} not found")
+        return os.path.join(self.directory, draft_id)
+
+    def _load(self, draft_id: str) -> Draft:
+        path = os.path.join(self._folder(draft_id), "draft.json")
+        try:
+            signature = _signature(path)
+            known = self._drafts.get(draft_id)
+            if known is not None and known[0] == signature:
+                return known[1]
+            with open(path, encoding="utf-8") as handle:
+                draft = Draft(**json.load(handle))
+        except FileNotFoundError:
+            raise NotFoundError(f"import {draft_id} not found") from None
+        self._keep(self._drafts, draft_id, (signature, draft))
+        self._heads[draft_id] = (signature, draft.model_copy(update={"rows": []}))
+        return draft
+
+    @staticmethod
+    def _keep(cache: Dict[str, Any], draft_id: str, value: Any) -> None:
+        cache.pop(draft_id, None)
+        while len(cache) >= 4:
+            cache.pop(next(iter(cache)), None)
+        cache[draft_id] = value
+
+    def _write(self, folder: str, name: str, data: bytes) -> None:
+        os.makedirs(folder, mode=0o700, exist_ok=True)
+        path = os.path.join(folder, name)
+        with open(os.open(path + ".tmp", os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600), "wb") as handle:
+            handle.write(data)
+            handle.flush()
+            os.fsync(handle.fileno())
+        os.replace(path + ".tmp", path)
+
+    def _save(self, draft: Draft) -> None:
+        draft.total_rows = len(draft.rows)
+        self._write(self._folder(draft.id), "draft.json", draft.model_dump_json().encode("utf-8"))
+        signature = _signature(os.path.join(self._folder(draft.id), "draft.json"))
+        self._keep(self._drafts, draft.id, (signature, draft))
+        self._heads[draft.id] = (signature, draft.model_copy(update={"rows": []}))
+
+    @contextmanager
+    def _writing(self) -> Iterator[None]:
+        path = os.path.join(self.directory, ".lock")
+        with lock_for(path):
+            if self._depth:  # this thread holds it already
+                yield
+                return
+            with process_lock(path):
+                self._depth = 1
+                try:
+                    if not self._tidied:
+                        self._tidied = True
+                        self._remove_leftovers()
+                    yield
+                finally:
+                    self._depth = 0
+
+    def _remove_leftovers(self) -> None:
+        """Folders without a draft: the app stopped, or the disk was full, while one was created.
+        Creating happens under the lock, so none of them is still being written."""
+        for name in os.listdir(self.directory):
+            folder = os.path.join(self.directory, name)
+            if _ID.match(name) and not os.path.exists(os.path.join(folder, "draft.json")):
+                shutil.rmtree(folder, ignore_errors=True)
+
+    # ------------------------------------------------------------------ create, list, throw away
+    def create(self, content: bytes, filename: str = "", *, options: Optional[OptionsInput] = None,
+               request_id: Optional[str] = None) -> Tuple[DraftView, bool]:
+        """Read a file or text into a new draft; saves nothing else. The same ``request_id`` returns
+        the first draft again (second value: whether that happened)."""
+        if len(content) > MAX_BYTES:
+            raise SourceTooLarge
+        digest = hashlib.sha256(content).hexdigest()
+        mark = fingerprint([digest, filename, options])
+        with self._writing():
+            earlier = self._earlier(request_id, mark)
+        if earlier is not None:
+            return self._view(earlier), True
+        draft = Draft(id=f"imp-{uuid.uuid4().hex[:12]}", kind="", filename=re.split(r"[/\\\\]", filename)[-1][:200],
+                      size=len(content), sha256=digest, created_at=_now(), updated_at=_now(), request_id=request_id)
+        read_source(draft, content, self.resolver)  # may take a while: others are not kept waiting
+        if options is not None:
+            self._set_options(draft, options)
+        if draft.options.collection is None:
+            files = self.store.list_collections()
+            draft.options.collection = files[0] if len(files) == 1 else None
+        if request_id:
+            draft.requests[request_id] = mark
+        view = self._view(draft)
+        with self._writing():
+            earlier = self._earlier(request_id, mark)
+            if earlier is not None:
+                return self._view(earlier), True
+            twin = next((d.id for d in self.list() if d.sha256 == digest), None)
+            if twin:
+                draft.warnings.append(f"This source was read before ({twin}).")
+            try:
+                self._write(self._folder(draft.id), "source.bin", content)
+                self._save(draft)
+            except BaseException:  # nothing of the document stays behind that nobody can see or delete
+                shutil.rmtree(self._folder(draft.id), ignore_errors=True)
+                raise
+        audit.record("import_draft", draft.id, "create", summary=f"Read {draft.filename or 'pasted text'} for import",
+                     metadata={"kind": draft.kind, "rows": len(draft.rows)})
+        return self._view(draft) if twin else view, False
+
+    def _earlier(self, request_id: Optional[str], mark: str) -> Optional[Draft]:
+        for head in self.list() if request_id else ():
+            if head.request_id == request_id:
+                if head.requests.get(request_id, mark) != mark:
+                    raise ConflictError(f"request id {request_id!r} was already used for something else", head.id)
+                return self._load(head.id)
+        return None
+
+    def list(self) -> List[Draft]:
+        """Newest first, without rows."""
+        found = {}
+        for name in os.listdir(self.directory) if os.path.isdir(self.directory) else ():
+            if not _ID.match(name):
+                continue
+            try:
+                signature = _signature(os.path.join(self.directory, name, "draft.json"))
+                if name not in self._heads or self._heads[name][0] != signature:
+                    self._load(name)
+                found[name] = self._heads[name]
+            except (FileNotFoundError, NotFoundError):  # a folder without a draft: a create that failed
+                continue
+            except ValueError:
+                logger.exception("Import draft %s cannot be read", name)
+        self._heads = found
+        return sorted((head for _, head in found.values()), key=lambda d: d.created_at, reverse=True)
+
+    def delete(self, draft_id: str) -> None:
+        """Throw a draft away. What was already saved stays."""
+        with self._writing():
+            draft = self._load(draft_id)
+            shutil.rmtree(self._folder(draft_id))
+            self._plans.pop(draft_id, None)
+            self._drafts.pop(draft_id, None)
+        audit.record("import_draft", draft_id, "delete", summary=f"Threw away the import of {draft.filename or 'pasted text'}")
+
+    # ------------------------------------------------------------------ looking at it
+    def get(self, draft_id: str) -> DraftView:
+        return self._view(self._load(draft_id))
+
+    def _view(self, draft: Draft) -> DraftView:
+        return DraftView(draft, self._plan(draft))
+
+    def _plan(self, draft: Draft) -> Plan:
+        name, signature = draft.options.collection, None
+        if name:
+            path = os.path.join(self.store.data_dir, name)
+            signature = (path, *_signature(path)) if os.path.exists(path) else (path,)
+        with self.ledger.journal.lock:  # one consistent state
+            book = self.ledger.book()
+            products = self.ledger.records("product", SealedProduct)
+            key = (draft.revision, draft.updated_at, signature, self.ledger.path, len(self.ledger.journal.operations),
+                   self._duplicate(draft), len(draft.warnings))
+            known = self._plans.get(draft.id)
+            if known is not None and known[0] == key:
+                return known[1]
+            stock: Dict[Tuple[str, Optional[str]], int] = {}
+            for lot in book.lots.values():
+                if lot.item.kind == "sealed":
+                    place = (lot.item.key, lot.item.facets.get("language"))
+                    stock[place] = stock.get(place, 0) + lot.on_hand
+        state = State(products=products, sealed_stock=stock, duplicate_of=key[5])
+        if name:
+            try:
+                if self._collection is None or self._collection[0] != signature:
+                    self._collection = (signature, self.store.load_collection(name))
+                state.collection = self._collection[1]
+            except FileNotFoundError:
+                state.collection_problem = f"The collection {name} does not exist any more; choose another one."
+            except ValueError:
+                state.collection_problem = f"The collection {name} cannot be read."
+        plan = make_plan(draft, state)
+        self._keep(self._plans, draft.id, (key, plan))
+        return plan
+
+    def _duplicate(self, draft: Draft) -> Optional[str]:
+        platform, reference = draft.order.platform.strip().lower(), draft.order.reference
+        if not reference or draft.state == "committed":
+            return None
+        for tx in self.ledger.records("tx", Transaction).values():
+            if tx.type == "buy" and (tx.platform.strip().lower(), tx.reference) == (platform, reference):
+                return tx.id
+        return self._duplicate_order(platform, reference)
+
+    def rows(self, draft_id: str, wanted: Optional[RowFilter] = None, *, sort: str = "position", descending: bool = False,
+             limit: int = 100, offset: int = 0) -> RowPage:
+        """A page of rows. Facets count the rows that match the words and the kind, for narrowing further."""
+        view = self.get(draft_id)
+        wanted = wanted or RowFilter()
+        words = self._select(view.plan.rows, RowFilter(q=wanted.q, kind=wanted.kind))
+        chosen = self._select(words, RowFilter(status=wanted.status, set=wanted.set, rarity=wanted.rarity,
+                                               storage=wanted.storage, noted=wanted.noted, edited=wanted.edited,
+                                               left_out=wanted.left_out))
+        facets: Dict[str, Dict[str, int]] = {"status": {}, "kind": {}, "set": {}, "rarity": {}, "storage": {}}
+        for plan in words:
+            for name, value in (("status", plan.status), ("kind", plan.row.kind), ("set", _set_of(plan)),
+                                ("rarity", plan.row.printing.rarity if plan.row.printing else None),
+                                ("storage", plan.storage)):
+                if value:
+                    facets[name][value] = facets[name].get(value, 0) + 1
+        if sort not in _SORTS:
+            raise ValueError(f"sort must be one of {', '.join(_SORTS)}")
+        chosen.sort(key=_SORTS[sort], reverse=descending)
+        return RowPage(view.draft.revision, view.plan.base, len(chosen), chosen[offset:offset + limit], facets,
+                       view.draft.order.currency)
+
+    @staticmethod
+    def _select(rows: List[RowPlan], wanted: RowFilter) -> List[RowPlan]:
+        words = (wanted.q or "").lower().split()
+        out = []
+        for plan in rows:
+            row, p = plan.row, plan.row.printing
+            if (wanted.status and plan.status not in wanted.status) or (wanted.kind and row.kind not in wanted.kind) \
+                    or (wanted.set and _set_of(plan) != wanted.set) or (wanted.storage and plan.storage != wanted.storage) \
+                    or (wanted.rarity and (p is None or p.rarity != wanted.rarity)) \
+                    or wanted.noted not in (None, bool(row.notes)) or wanted.edited not in (None, bool(row.original)) \
+                    or wanted.left_out not in (None, row.excluded):
+                continue
+            if words:
+                text = " ".join(str(v) for v in (row.name, row.source_text, row.comment, row.storage, plan.storage, plan.reason,
+                                                 *((p.name, p.set_code, p.set_name, p.rarity) if p else ())) if v).lower()
+                if not all(word in text for word in words):
+                    continue
+            out.append(plan)
+        return out
+
+    # ------------------------------------------------------------------ correcting it
+    def _change(self, draft_id: str, revision: Optional[int], change: Callable[[Draft], str], action: str,
+                request_id: Optional[str], payload: Any) -> DraftView:
+        mark = fingerprint([action, revision, payload])
+        with self._writing():
+            before = self._load(draft_id)
+            if request_id and request_id in before.requests:
+                if before.requests[request_id] != mark:
+                    raise ConflictError(f"request id {request_id!r} was already used for something else", draft_id)
+                return self._view(before)
+            if before.state == "committed":
+                raise ConflictError("this import was already saved")
+            # Rows are shared until one is changed (``_own``); copying all of a long list takes too long.
+            draft = before.model_copy(update={
+                "order": before.order.model_copy(), "options": before.options.model_copy(deep=True), "rows": list(before.rows),
+                "requests": dict(before.requests), "warnings": list(before.warnings)})
+            if revision is not None and revision != draft.revision:
+                raise ConflictError(f"changed meanwhile (now revision {draft.revision}); load it again", draft.id)
+            summary = change(draft)
+            if draft == before:
+                return self._view(before)
+            draft.revision += 1
+            if request_id:
+                draft.requests = dict([*draft.requests.items(), (request_id, mark)][-MAX_REQUESTS:])
+            draft.updated_at = _now()
+            plan = self._plan(draft)  # before saving, so that nothing impossible is stored
+            self._save(draft)
+        old = {row.id: row for row in before.rows}
+        changed = [row for row in draft.rows if old.get(row.id) != row][:20]
+        audit.record("import_draft", draft.id, action, summary=summary, metadata={"revision": draft.revision},
+                     before={str(r.id): old[r.id].model_dump(mode="json", exclude={"alternatives"}) for r in changed if r.id in old},
+                     after={str(r.id): r.model_dump(mode="json", exclude={"alternatives"}) for r in changed})
+        return DraftView(draft, plan)
+
+    def change(self, draft_id: str, data: DraftChange, *, revision: Optional[int] = None,
+               request_id: Optional[str] = None) -> DraftView:
+        """Change options, purchase details or the columns of a CSV file; everything is calculated again."""
+        def work(draft: Draft) -> str:
+            if data.csv is not None:
+                self._read_again(draft, data.csv)
+            if data.order is not None:
+                self._set_order(draft, data.order)
+            if data.options is not None:
+                self._set_options(draft, data.options)
+            return "Changed the options of an import"
+
+        return self._change(draft_id, revision, work, "update", request_id, data)
+
+    def _read_again(self, draft: Draft, data: CsvInput) -> None:
+        if draft.csv is None:
+            raise ConflictError("this import has no columns to choose")
+        _nothing_saved(draft)
+        if any(row.original for row in draft.rows) and not data.discard_corrections:
+            raise ConflictError("rows were corrected; reading the file again would lose that (discard_corrections)")
+        with open(os.path.join(self._folder(draft.id), "source.bin"), "rb") as handle:
+            read_source(draft, handle.read(), self.resolver, column_map=data.column_map, preset=data.preset,
+                        separator=data.separator)
+
+    @staticmethod
+    def _set_order(draft: Draft, data: OrderInput) -> None:
+        order, given = draft.order, data.model_fields_set
+        if data.currency is not None and data.currency != order.currency:
+            _nothing_saved(draft)
+            ImportDraftService._set_currency(draft, data.currency)
+            order.fx_rate = None  # it was the rate of the other currency
+        for name in ("platform", "seller"):
+            if name in given:
+                setattr(order, name, (getattr(data, name) or "").strip())
+        if "reference" in given:
+            order.reference = (data.reference or "").strip() or None
+        if "date" in given:
+            order.date = data.date.isoformat() if data.date else None
+        if "fx_rate" in given:
+            order.fx_rate = None if data.fx_rate is None else parse_rate(data.fx_rate)
+        for name in ("shipping", "fees"):
+            if name in given:
+                setattr(order, name, parse_amount(getattr(data, name) or 0, order.currency))
+                order.unclear = [other for other in order.unclear if other != name]
+
+    @staticmethod
+    def _set_currency(draft: Draft, currency: str) -> None:
+        """The figures stay as printed; only their currency was read wrongly."""
+        shift = exponent(currency) - exponent(draft.order.currency)
+
+        def same(minor: Optional[int]) -> Optional[int]:
+            if minor is None or shift == 0:
+                return minor
+            if shift < 0 and minor % 10 ** -shift:
+                raise ValueError(f"the prices have decimals, which {currency} does not have")
+            return minor * 10 ** shift if shift > 0 else minor // 10 ** -shift
+
+        for name in ("shipping", "fees", "stated_articles", "stated_total"):
+            setattr(draft.order, name, same(getattr(draft.order, name)))
+        for index in range(len(draft.rows)):
+            row = _own(draft, index)
+            for name in ("unit_amount", "market_amount", "refunded"):
+                setattr(row, name, same(getattr(row, name)))
+                if name in row.original:
+                    row.original[name] = same(row.original[name])
+        draft.order.currency = currency
+
+    def _set_options(self, draft: Draft, data: OptionsInput) -> None:
+        values = {name: getattr(data, name) for name in data.model_fields_set}
+        for name in ("mode", "missing_storages", "storage_map", "overwrite_prices", "record_purchase", "arrived"):
+            if name in values and values[name] is None:
+                raise ValueError(f"{name} must have a value")
+        if values.get("collection"):
+            values["collection"] = sanitize_collection_filename(values["collection"])
+            if values["collection"] not in self.store.list_collections():
+                raise NotFoundError(f"collection {values['collection']} not found")
+        if "default_storage" in values:
+            values["default_storage"] = (values["default_storage"] or "").strip() or None
+        draft.options = Options(**{**draft.options.model_dump(), **values})
+
+    def change_rows(self, draft_id: str, data: RowChange, *, row_ids: Optional[List[int]] = None,
+                    wanted: Optional[RowFilter] = None, revision: Optional[int] = None,
+                    request_id: Optional[str] = None) -> DraftView:
+        """Apply one correction to the named rows, or to every row a filter shows."""
+        if (row_ids is None) == (wanted is None):
+            raise ValueError("name the rows, or give a filter")
+        def work(draft: Draft) -> str:
+            ids = row_ids
+            if ids is None:  # storages cannot be corrected, only left out
+                storages = not data.model_fields_set - {"exclude", "reset"}
+                ids = [p.row.id for p in self._select(self._plan(draft).rows, wanted)
+                       if not p.row.saved and (storages or p.row.kind != "storage")]
+            places = {row.id: index for index, row in enumerate(draft.rows)}
+            ids = list(dict.fromkeys(ids))
+            for row_id in ids:
+                if row_id not in places:
+                    raise NotFoundError(f"row {row_id} not found")
+                self._correct(draft, _own(draft, places[row_id]), data)
+            return f"Corrected {len(ids)} {'row' if len(ids) == 1 else 'rows'} of an import"
+
+        return self._change(draft_id, revision, work, "correct", request_id, [data, row_ids, wanted])
+
+    def _correct(self, draft: Draft, row: Row, data: RowChange) -> None:
+        given = data.model_fields_set
+        if row.saved:
+            raise ConflictError(f"row {row.id} is saved already; undo that first", row.saved)
+        if row.kind == "storage" and given - {"exclude", "reset"}:
+            raise ConflictError("a storage can only be taken or left out")
+        if data.reset:
+            for name, value in row.original.items():
+                setattr(row, name, Row.model_validate({**row.model_dump(), name: value}).__dict__[name])
+            row.original = {}
+        values: Dict[str, Any] = {}
+        for name in ("kind", "name", "quantity"):
+            if getattr(data, name) is not None:
+                values[name] = getattr(data, name)
+        if data.condition is not None:
+            if data.condition not in CARD_CONDITIONS:
+                raise ValueError(f"condition must be one of {', '.join(CARD_CONDITIONS)}")
+            values["condition"] = data.condition
+        if data.language is not None:
+            values["language"] = check_language(data.language)
+        if data.first_edition is not None:
+            values["first_edition"] = data.first_edition
+        if "storage" in given:
+            values["storage"] = (data.storage or "").strip() or None
+        if "purchase_date" in given:
+            values["purchase_date"] = None if data.purchase_date is None else data.purchase_date.isoformat()
+        for name in ("unit_amount", "market_amount", "refunded"):
+            if name in given:
+                amount = getattr(data, name)
+                values[name] = None if amount is None else parse_amount(amount, draft.order.currency)
+        if data.exclude is not None:
+            values["excluded"] = data.exclude
+        for name in ("missing", "not_sent", "cancelled"):
+            if getattr(data, name) is not None:
+                values[name] = getattr(data, name)
+        if data.printing is not None:
+            values["printing"], values["kind"] = self._printing(row, data.printing), "card"
+            values["name"] = values["printing"].name or row.name
+        if data.product_id is not None or data.new_product is not None:
+            if data.product_id is not None and data.new_product is not None:
+                raise ValueError("choose an existing product or a new one, not both")
+            if data.product_id is not None and data.product_id not in self.ledger.records("product", SealedProduct):
+                raise NotFoundError(f"product {data.product_id} not found")
+            values.update(product_id=data.product_id, new_product=data.new_product, kind="sealed")
+        for name, value in values.items():
+            old = getattr(row, name)
+            if old == value:
+                continue
+            if name not in row.original:
+                row.original[name] = old.model_dump(mode="json") if isinstance(old, BaseModel) else old
+            elif row.original[name] == (value.model_dump(mode="json") if isinstance(value, BaseModel) else value):
+                del row.original[name]  # back to what the document says
+            setattr(row, name, value)
+        if row.kind == "card":  # what a card needs to be saved; shown in the row
+            row.language, row.condition = row.language or "EN", row.condition or "Near Mint"
+        if row.kind != "unread" and row.lost > row.quantity:
+            raise ValueError(f"row {row.id}: {row.lost} copies did not arrive, but only {row.quantity} were bought")
+        if row.refunded is not None:
+            paid = row.line_amount
+            if paid is None:
+                raise ValueError(f"row {row.id}: enter the price before the refund")
+            if row.refunded > paid + draft.order.shipping + draft.order.fees:
+                raise ValueError(f"row {row.id}: the refund is higher than what was paid")
+
+    # ------------------------------------------------------------------ saving it
+    def commit(self, draft_id: str, *, revision: int, base: str, unresolved: Literal["stop", "keep"] = "stop",
+               request_id: Optional[str] = None) -> Tuple[DraftView, Done]:
+        """Save exactly what was shown: ``revision`` and ``base`` name it. Everything or nothing, one undo.
+        Open rows stop it, or stay in the draft (``keep``) to be saved later. Never those of an order."""
+        seen = self._load(draft_id)
+
+        def prepare(collection: Optional[Collection]) -> Parts:
+            draft = self._load(draft_id)
+            if draft.state == "committed":
+                raise ConflictError("this import was already saved", draft.operation_id)
+            if draft.revision != revision or draft.options.collection != seen.options.collection:
+                raise ConflictError(f"changed meanwhile (now revision {draft.revision}); look at it again", draft.id)
+            plan = self._plan(draft)
+            if plan.base != base:
+                raise ConflictError("the collection, a product or a purchase changed meanwhile, so saving would do something "
+                                    "else than you saw; look at it again", draft.id)
+            if plan.block_reason:
+                raise ConflictError(plan.block_reason, draft.id)
+            if plan.saves.open_rows and unresolved == "stop":
+                raise ConflictError(f"{plan.saves.open_rows} rows are still open; decide them, or keep them in the draft", draft.id)
+            change_collection(collection, draft, plan)
+            return Parts({"import_id": draft.id, "saves": asdict(plan.saves)}, summary(draft, plan),
+                         ledger_change(draft, plan, self.ledger, self.products),
+                         follow=[{"store": "import_draft", "data": {
+                             "id": draft.id, "rows": saved_rows(plan), "state": "ready" if plan.saves.open_rows else "committed"}}],
+                         undo_follow=[{"store": "import_draft", "data": {"id": draft.id, "rows": [], "state": "ready"}}])
+
+        done = self.operations.run("import", prepare, collection=seen.options.collection, subject=f"import:{draft_id}#{revision}",
+                                   request_id=request_id, payload=[draft_id, revision, base, unresolved], locks=[self._writing])
+        return self._view(self._load(draft_id)), done
+
+    def _mark(self, data: Dict[str, Any]) -> None:
+        """The draft follows the operation that saved it, or its undo. Safe to repeat."""
+        with self._writing():
+            try:
+                before = self._load(data["id"])
+            except NotFoundError:  # thrown away meanwhile
+                return
+            done, undone, chosen = data["operation_id"], data["undoes"], set(data["rows"])
+            rows = [row.model_copy(update={"saved": None if undone else done})
+                    if (row.saved == undone if undone else row.id in chosen) else row for row in before.rows]
+            last = next((row.saved for row in reversed(rows) if row.saved), None) if undone else done
+            after = before.model_copy(update={"state": data["state"], "operation_id": last, "rows": rows})
+            if after != before:
+                self._save(after.model_copy(update={"revision": before.revision + 1, "updated_at": _now()}))
+
+    def _printing(self, row: Row, choice: PrintingChoice) -> Printing:
+        card = self.resolver._lookup_card_by_id(choice.card_id)
+        for printing in [*row.alternatives, *printings(self.resolver, card)]:
+            if (printing.card_id, printing.variant_id) == (choice.card_id, choice.variant_id):
+                return printing
+        raise NotFoundError(f"printing {choice.variant_id} of card {choice.card_id} not found")
+
+    def printings_of(self, draft_id: str, row_id: int) -> List[Printing]:
+        """Every printing of the card a row is about, for "none of these"."""
+        row = next((r for r in self._load(draft_id).rows if r.id == row_id), None)
+        if row is None:
+            raise NotFoundError(f"row {row_id} not found")
+        card = self.resolver._lookup_card_by_id(row.printing.card_id) if row.printing else \
+            self.resolver._lookup_by_normalized_name(row.name) if row.name else None
+        return printings(self.resolver, card) or row.alternatives
+
+
+def _own(draft: Draft, index: int) -> Row:
+    """A copy of the row that belongs to this draft alone and may be changed."""
+    draft.rows[index] = draft.rows[index].model_copy(deep=True)
+    return draft.rows[index]
+
+
+def _nothing_saved(draft: Draft) -> None:
+    saved = next((row.saved for row in draft.rows if row.saved), None)
+    if saved:
+        raise ConflictError("a part of these rows is saved already; undo that first", saved)
+
+
+def _older_order(platform: str, reference: str) -> Optional[str]:
+    """Orders recorded before the ledger existed."""
+    from src.services.purchases_service import purchases_service
+
+    found = purchases_service.find_duplicate(platform, reference)
+    return found.id if found else None
+
+
+def _set_of(plan: RowPlan) -> Optional[str]:
+    if plan.row.printing:
+        return plan.row.printing.set_code.split("-", 1)[0]
+    return plan.row.code
+
+
+_SORTS: Dict[str, Callable[[RowPlan], Any]] = {
+    "position": lambda p: p.row.id,
+    "name": lambda p: (p.row.name.lower(), p.row.id),
+    "set": lambda p: (_set_of(p) or "~", p.row.printing.set_code if p.row.printing else "", p.row.id),
+    "quantity": lambda p: (p.row.quantity, p.row.id),
+    "price": lambda p: (p.row.unit_amount if p.row.unit_amount is not None else -1, p.row.id),
+    "status": lambda p: (STATUSES.index(p.status), p.row.id),
+}
+
+__all__ = ["DraftView", "ImportDraftService", "MoneyError", "RowPage", "SourceTooLarge", "UnreadableSource", "import_draft_service"]
+
+import_draft_service = ImportDraftService()

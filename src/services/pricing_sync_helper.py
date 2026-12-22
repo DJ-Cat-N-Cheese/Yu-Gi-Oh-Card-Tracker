@@ -62,6 +62,7 @@ class PricingSyncOutcome(BaseModel):
     updated_variants: int = 0
     matched: int = 0
     unmatched: int = 0
+    unmatched_rows: List[Dict[str, Any]] = Field(default_factory=list)  # the first ones, with the reason
     skipped_variants: int = 0
     snapshot_date: str = ""
     status_code: Optional[int] = None
@@ -70,6 +71,13 @@ class PricingSyncOutcome(BaseModel):
     message: str = ""
     fallback_actions: List[str] = Field(default_factory=list)
     errors: List[str] = Field(default_factory=list)
+
+
+def _left_out(result: Dict[str, Any]) -> str:
+    """Names a few of the prices that were left out."""
+    names = [" ".join(filter(None, (r["name"], r["set_code"], r["rarity"]))) or f"row {r['row']}"
+             for r in (result.get("unmatched_rows") or [])[:3]]
+    return f" Left out: {', '.join(names)}{' and others' if result.get('unmatched', 0) > 3 else ''}." if names else ""
 
 
 class PricingSyncHelper:
@@ -132,7 +140,7 @@ class PricingSyncHelper:
         snap = str(result.get("snapshot_date", ""))
         ok = len(errors) == 0 and (matched > 0 or unmatched == 0)
         msg = (
-            f"Price Guide '{filename}' ({snap}): updated {updated} variant(s), {unmatched} unmatched."
+            f"Price Guide '{filename}' ({snap}): updated {updated} variant(s), {unmatched} unmatched.{_left_out(result)}"
             if not errors
             else f"Price Guide '{filename}' failed: {errors[0]}"
         )
@@ -142,6 +150,7 @@ class PricingSyncHelper:
             updated_variants=updated,
             matched=matched,
             unmatched=unmatched,
+            unmatched_rows=list(result.get("unmatched_rows") or []),
             snapshot_date=snap,
             message=msg,
             errors=errors,
@@ -175,7 +184,7 @@ class PricingSyncHelper:
         snap = str(result.get("snapshot_date", ""))
         ok = len(errors) == 0 and updated > 0
         msg = (
-            f"Imported '{filename}' ({snap}): updated {updated} variant(s)."
+            f"Imported '{filename}' ({snap}): updated {updated} variant(s).{_left_out(result)}"
             if ok
             else (errors[0] if errors else f"No variants updated from '{filename}'.")
         )
@@ -185,6 +194,7 @@ class PricingSyncHelper:
             updated_variants=updated,
             matched=matched,
             unmatched=unmatched,
+            unmatched_rows=list(result.get("unmatched_rows") or []),
             snapshot_date=snap,
             message=msg,
             errors=errors,

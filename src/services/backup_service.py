@@ -158,7 +158,8 @@ def entity_counts(files: Dict[str, str]) -> Dict[str, int]:
     """
     counts = {"collections": 0, "collection_cards": 0, "collection_quantity": 0, "storage_images": 0,
               "decks": 0, "audit_entries": 0, "legacy_changelog_lines": 0, "card_databases": 0,
-              "price_files": 0, "banlists": 0, "card_images": 0, "set_images": 0, "files": len(files)}
+              "price_files": 0, "banlists": 0, "card_images": 0, "set_images": 0,
+              "ledger_operations": 0, "files": len(files)}
     for rel, path in files.items():
         top = rel.split("/", 1)[0]
         if top == "collections" and rel.count("/") == 1 and rel.endswith((".json", ".yaml", ".yml")):
@@ -175,6 +176,8 @@ def entity_counts(files: Dict[str, str]) -> Dict[str, int]:
                 pass
         elif top == "collections" and rel.startswith("collections/storage/"):
             counts["storage_images"] += 1
+        elif rel == "ledger/journal.jsonl":  # purchases, sales, sealed products, openings
+            counts["ledger_operations"] = _count_lines(path)
         elif top == "decks" and rel.endswith(".ydk"):
             counts["decks"] += 1
         elif top == "audit" and rel.count("/") == 1 and rel.endswith(".jsonl") and rel[6:13].replace("-", "").isdigit():

@@ -206,11 +206,26 @@ class UndoService:
         cannot undo the same change twice, and nothing saved meanwhile is lost.
         Returns ``(change, saved collection)``, or ``None`` if there is nothing
         to undo. On an exception neither the file nor the changelog changed.
+
+        A change that is part of an operation (an imported order, for example) is undone
+        with everything else that belongs to it, or not at all.
         """
+        peek = manager.get_last_change(filename)
+        if peek and peek.get('operation_id'):  # before the lock: operations take theirs first
+            if expected_id is not None and peek.get('id') != expected_id:
+                raise UndoError("Something else was changed or undone since; nothing was undone.")
+            from src.services import operations as combined
+            try:
+                combined.operations.undo(peek['operation_id'], filename=filename)
+            except (ValueError, RuntimeError) as exc:  # one of its parts cannot be undone: nothing was
+                raise UndoError(str(exc)) from exc
+            return peek, persistence.load_collection(filename)
         with persistence.collection_lock(filename):
             last = manager.get_last_change(filename)
             if not last:
                 return None
+            if last.get('operation_id'):
+                raise UndoError("Something else was changed meanwhile; nothing was undone. Try again.")
             if expected_id is not None and last.get('id') != expected_id:
                 raise UndoError("Something else was changed or undone since; nothing was undone.")
             collection = persistence.load_collection(filename)
