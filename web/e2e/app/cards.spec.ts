@@ -99,7 +99,7 @@ test.describe("Collection", () => {
       await wait;
       await route.continue();
     });
-    await openSignedIn(page, "/cards");
+    await openSignedIn(page, "/cards?owned=all"); // with long figures
     await expect(page.getByRole("status").filter({ hasText: "Loading your cards" })).toBeAttached();
     await page.locator(".loading").evaluate((element) => Promise.all(element.getAnimations().map((one) => one.finished)));
     const place = await page.locator(".bone--card").first().boundingBox();
@@ -311,7 +311,7 @@ test.describe("Card", () => {
     await page.keyboard.press("F6");
     await page.keyboard.press("Enter");
     await expect(page.getByRole("tab", { name: "My copies 1" })).toBeVisible();
-    await expect(page.locator(".toast")).toContainText("Undone");
+    await expect(page.locator(".toast", { hasText: "Undone" })).toBeVisible();
 
     await add();
     await expect(page.getByRole("tab", { name: "My copies 2" })).toBeVisible();
