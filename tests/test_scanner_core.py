@@ -735,6 +735,16 @@ def test_a_card_a_person_dealt_with_is_not_touched_any_more(helped, how):
     assert placed.second is None and (how == "clear" or placed.picture is None)
 
 
+def test_a_card_that_is_ready_stays_as_it_is(helped):
+    session, reader, cards = helped
+    session.add_frame(photo(cards[10000001]), FrameMeta("a"))
+    while not session._second._read:
+        time.sleep(.002)
+    ready, session._table.done = session._table.shown, True         # settled by the first reader meanwhile
+    session._touched.clear()
+    assert session.second_opinions() == [] and session._table.shown is ready and not session._touched
+
+
 def test_the_second_reader_is_not_asked_when_the_better_one_reads_or_none_is_there(helped):
     session, reader, cards = helped
     reader.whole = [replace(one, proof=True) for one in reader.whole]
