@@ -1,11 +1,10 @@
-import { useEffect, useEffectEvent, useRef } from "react";
+import { useEffect, useEffectEvent, useMemo, useRef } from "react";
 
 import { useChoice } from "../../data/choice";
 import type { useAddressFilter } from "../../data/useAddressFilter";
-import { type Sort, SORT_LABELS, sortBy, type SortKey } from "../../data/query/evaluate";
+import { COLLECTION_SORTS as KEYS, type Sort, SORT_LABELS, sortBy, type SortKey } from "../../data/query/evaluate";
 import type { MenuEntry } from "../../ui/Menu";
 
-const KEYS = Object.keys(SORT_LABELS) as SortKey[];
 const ORDERS = KEYS.filter((key) => key !== "relevance").flatMap((key) => [key, `-${key}`]);
 
 /**
@@ -26,7 +25,9 @@ export function useSort({ params, put, filter }: ReturnType<typeof useAddressFil
   const text = (searches === inAddress ? params.get("sort") : null) ?? (searches ? "" : last);
   const key = text.replace(/^-/, "");
   const known = Object.hasOwn(SORT_LABELS, key) && (key !== "relevance" || searches);
-  const sort: Sort = known ? { key: key as SortKey, descending: text.startsWith("-") } : sortBy(searches ? "relevance" : start);
+  const { key: by, descending }: Sort = known ? { key: key as SortKey, descending: text.startsWith("-") } : sortBy(searches ? "relevance" : start);
+  // The same object while the order is the same: with a new one the whole catalog is sorted again.
+  const sort = useMemo((): Sort => ({ key: by, descending }), [by, descending]);
   const set = (next: Sort) => {
     const order = `${next.descending ? "-" : ""}${next.key}`;
     put({ sort: searches ? order : undefined });

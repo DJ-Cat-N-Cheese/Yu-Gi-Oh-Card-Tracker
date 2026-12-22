@@ -22,14 +22,10 @@ export function planeOf(videoWidth: number, videoHeight: number, rotation: Rotat
 /** From the cells of `follow.ts` to the upright picture. */
 export const onPlane = ({ crop }: Plane, [x, y]: Point): Point => [crop.x + (x / WIDTH) * crop.width, crop.y + (y / HEIGHT) * crop.height];
 
-/**
- * Where the plane lies in a view that it fills: the middle of the card's place in the middle of the view, as far as no
- * gap opens at an edge.
- */
-export function placeInView(plane: Plane, width: number, height: number, guideMiddle: number): { left: number; top: number; scale: number } {
-  const scale = Math.max(width / plane.width, height / plane.height);
-  const wanted = height / 2 - (plane.crop.y + guideMiddle * plane.crop.height) * scale;
-  return { scale, left: (width - plane.width * scale) / 2, top: Math.min(0, Math.max(height - plane.height * scale, wanted)) };
+/** Where the plane lies in a view: whole and as large as it fits, in the middle. */
+export function placeInView({ width, height }: Plane, viewWidth: number, viewHeight: number): { left: number; top: number; scale: number } {
+  const scale = Math.min(viewWidth / width, viewHeight / height);
+  return { scale, left: (viewWidth - width * scale) / 2, top: (viewHeight - height * scale) / 2 };
 }
 
 /** Puts later drawings of the video upright; the picture is turned clockwise by `rotation`. */

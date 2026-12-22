@@ -1,4 +1,7 @@
-/** Lower case, without accents and signs: `Blauäugiger w. Drache` becomes `blauaugiger w drache`. As on the server. */
+/**
+ * Lower case, without accents and signs: `Blauäugiger w. Drache` becomes `blauaugiger w drache`. As on the server, which
+ * keeps only a to z and digits: here the letters of every script stay, since decks and storages may be named in any.
+ */
 export function fold(text: string): string {
   return text
     .replaceAll(/[ßẞ]/g, "ss")
@@ -10,7 +13,7 @@ export function fold(text: string): string {
     .normalize("NFKD")
     .replaceAll(/\p{Mn}/gu, "")
     .toLowerCase()
-    .replaceAll(/[^a-z0-9]+/g, " ")
+    .replaceAll(/[^\p{L}\p{N}]+/gu, " ")
     .trim();
 }
 

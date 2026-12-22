@@ -18,8 +18,15 @@ import { copies, lineWords, number, REASONS, textOf } from "./words";
 type Asked = { open: boolean; entry: EntryDetail; onClose: () => void };
 type Removal = Pick<ReturnType<typeof useChange<{ cards: boolean }, unknown>>, "run" | "busy" | "problem" | "again" | "settle" | "dismiss">;
 
+/** Takes the note of a refusal with it, or it would stand there the next time. One that may be saved stays, with its "Try again". */
+const closing = (change: { dismiss: () => void }, onClose: () => void) => () => {
+  change.dismiss();
+  onClose();
+};
+
 /** Asked, because there are two answers: what becomes of the cards. */
-export function Remove({ open, entry, change, onClose }: Asked & { change: Removal }) {
+export function Remove({ open, entry, change, onClose: onClosed }: Asked & { change: Removal }) {
+  const onClose = closing(change, onClosed);
   const [cards, setCards] = useState(false);
   const all = entry.line_list.reduce((sum, { quantity }) => sum + quantity, 0);
   const added = entry.line_list.reduce((sum, { quantity, added_to_collection: here }) => sum + (here ? quantity : 0), 0);
@@ -71,9 +78,10 @@ function useSeen<Seen extends { revision: number | null }>(now: Seen, { problem 
   return [held ?? now, () => setHeld(held ?? now)];
 }
 
-export function Arrived({ open, entry, onClose }: Asked) {
+export function Arrived({ open, entry, onClose: onClosed }: Asked) {
   const form = useId();
-  const change = useArrived(entry, onClose);
+  const change = useArrived(entry, onClosed);
+  const onClose = closing(change, onClosed);
   return (
     <Dialog
       open={open} onClose={onClose} title="What arrived?"
@@ -121,9 +129,10 @@ function ArrivedForm({ id, entry, change, onClose }: { onClose: () => void; id: 
 const WRONG = ["not_sent", "missing", "cancelled", "lost", "damaged", "given_away", "refund"] as const;
 
 /** What can go wrong with a purchase. It becomes an entry of its own, so the order stays as it was. */
-export function Report({ open, entry, onClose }: Asked) {
+export function Report({ open, entry, onClose: onClosed }: Asked) {
   const form = useId();
-  const change = useReport(onClose);
+  const change = useReport(onClosed);
+  const onClose = closing(change, onClosed);
   return (
     <Dialog
       open={open} onClose={onClose} title="Something went wrong"

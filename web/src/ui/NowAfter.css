@@ -1,0 +1,8 @@
+.now-after { display: grid; gap: 4px; padding: 2px 0; }
+.now-after-one { display: grid; grid-template-columns: max-content minmax(0, 1fr); gap: 2px var(--s3); }
+.now-after-line { display: contents; }
+.now-after-wide { grid-column: 1 / -1; }
+.now-after-name, .now-after-more, .now-after-wide { color: var(--mute); }
+.now-after mark { border-bottom: 2px solid currentcolor; background: none; color: inherit; }
+.now-after-pictures { display: inline-flex; flex-wrap: wrap; align-items: center; gap: 4px; vertical-align: middle; }
+.now-after-pictures img { display: block; width: 30px; aspect-ratio: 59 / 86; border-radius: 3px; object-fit: cover; background: var(--up2); }

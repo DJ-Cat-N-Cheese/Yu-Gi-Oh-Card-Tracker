@@ -7,7 +7,7 @@ import { searchText, type ServerHits } from "./search";
 type LastChanges = components["schemas"]["LastChanges"];
 /** What a row is: a card, a printing, or a stack of equal copies (one language, condition, edition and storage). */
 export type View = "cards" | "printings" | "stacks";
-export type SortKey = "relevance" | "name" | "newest" | "price" | "copies" | "attack" | "defense" | "level" | "rarity" | "set_code" | "changed" | "added";
+export type SortKey = "relevance" | "name" | "newest" | "price" | "copies" | "attack" | "defense" | "level" | "rarity" | "set_code" | "changed" | "added" | "printings";
 
 export interface Sort {
   key: SortKey;
@@ -27,7 +27,10 @@ export const SORT_LABELS: Record<SortKey, string> = {
   rarity: "Rarity",
   set_code: "Set code",
   added: "Last scanned",
+  printings: "Most printings",
 };
+/** For what somebody owns; the number of printings orders only the catalog. */
+export const COLLECTION_SORTS = (Object.keys(SORT_LABELS) as SortKey[]).filter((key) => key !== "printings");
 
 /** The order in which each key is most useful, used when it is chosen. */
 export const sortBy = (key: SortKey): Sort => ({ key, descending: !["name", "rarity", "set_code"].includes(key) });
@@ -390,6 +393,11 @@ function sortValues(library: Library, key: Exclude<SortKey, "name">, columns: Co
       return ofCard(cards.level);
     case "price":
       return (row) => euros(printings.cents[prices ? prices.printing[row]! : printingOfRow(row)] ?? -1);
+    case "printings": {
+      const count = cards.id.map(() => 0);
+      for (const card of printings.card) count[card]! += 1;
+      return ofCard(count);
+    }
     case "newest":
       return best((printing) => {
         const set = sets[printings.set[printing]!]!;

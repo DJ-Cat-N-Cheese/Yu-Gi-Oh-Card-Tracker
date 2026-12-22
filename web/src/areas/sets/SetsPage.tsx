@@ -1,7 +1,6 @@
 import "./sets.css";
 
 import { memo, useDeferredValue, useMemo, useState } from "react";
-import { useSearchParams } from "react-router";
 
 import { messageOf } from "../../api/errors";
 import { setAddress } from "../../data/addresses";
@@ -22,6 +21,7 @@ import { MenuButton } from "../../ui/Menu";
 import { Note } from "../../ui/Note";
 import { Empty, Page } from "../../ui/Page";
 import { reloadPage } from "../../ui/reloadPage";
+import { useAddress } from "../../ui/useAddress";
 import { useAddressText } from "../../ui/useAddressText";
 import { Cover } from "./Cover";
 import type { Limits } from "./LimitsDialog";
@@ -43,7 +43,7 @@ function words<Value>(from: Value | null, to: Value | null, text: (value: Value)
 /** Every set with its cover and how much of it is owned. */
 export function Component() {
   const { library, error, retry, open, isOld } = useOwnedLibrary();
-  const [params, setParams] = useSearchParams();
+  const [params, setParams] = useAddress();
   const [typed, search] = useAddressText();
   const text = useDeferredValue(typed);
   const [filtering, setFiltering] = useState(false);

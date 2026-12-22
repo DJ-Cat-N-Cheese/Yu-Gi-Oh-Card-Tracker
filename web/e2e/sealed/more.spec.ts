@@ -164,3 +164,40 @@ test("the photo of an old storage comes along; a picture is replaced, removed an
   await menu("Change picture");
   await expect(dialog(page).getByRole("img", { name: "The present one" })).toBeVisible();
 });
+
+test("a price nobody else has is entered by hand, and one copy is marked as sold from the product", async ({ page }) => {
+  const name = `Own Price Box ${Date.now()}`; // a price belongs to the name, and stays when the product is deleted
+  await product(page, name, { copies: 2, total: "20.00" });
+  await page.goto("/sealed");
+  const more = page.getByRole("button", { name: `More about ${name}` });
+  await more.click();
+  await page.getByRole("menuitem", { name: "Enter a price" }).click();
+  const price = dialog(page);
+  await price.getByRole("button", { name: "Save price" }).click();
+  await expect(price.getByText(/^Enter an amount/).first()).toBeVisible();
+  await expectAccessible(page);
+  await price.getByLabel("Price for one closed copy").fill("35,50");
+  await price.getByRole("button", { name: "Save price" }).click();
+  await expect(price).toBeHidden();
+  const tile = page.getByRole("article").filter({ hasText: name });
+  await expect(tile).toContainText("35.50");
+  await more.click();
+  await page.getByRole("menuitem", { name: "Mark as sold" }).click();
+  const sale = page.getByRole("dialog", { name: "Add entry" });
+  await expect(sale.getByRole("radio", { name: "Sold", exact: true })).toBeChecked();
+  await expect(sale.getByLabel("Product").locator("option:checked")).toHaveText(name);
+  await sale.getByLabel("Received", { exact: true }).fill("40");
+  await expect(sale.getByText("bought", { exact: false }).first()).toBeVisible();
+  await expectAccessible(page);
+  await sale.getByRole("button", { name: "Save sale" }).click();
+  await expect(sale).toBeHidden();
+  await expect(page).toHaveURL(/\/sealed\?product=/);
+  await expect(page.getByRole("tab", { name: "Sold 1" })).toBeVisible();
+  expect((await productsNow(page)).map(({ stock }) => [stock.sealed, stock.sold])).toEqual([[1, 1]]);
+  await undo(page).click();
+  await expect.poll(() => sealed(page)).toEqual([2]);
+  await more.click();
+  await page.getByRole("menuitem", { name: "Mark as sold" }).click();
+  await sale.getByRole("button", { name: "Cancel" }).click();
+  await expect(page).toHaveURL(/\/sealed\?product=/);
+});

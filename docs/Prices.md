@@ -51,6 +51,11 @@ product, 13 % were proven by price, 18 % stayed open and 5 % had no product. Of 
 You or an assistant can state the right product with `PUT /api/v1/prices/links`. It counts more than every estimate, is
 in the history, and `DELETE` takes it back.
 
+The card page links to the printing at Cardmarket. A page typed in for the printing (`cardmarket_url`) comes first, then
+its one certain product. If it is not certain, the page offers the possible versions with their prices, and the right one
+can be kept, which is the same as `PUT /prices/links`. Without any product it is a search for name and code. The app
+itself never opens these addresses. They are made in one place, `src/services/market_links.py`.
+
 German, French and other printings use the price of the printing with the same number. Cardmarket has no price per
 language.
 
@@ -67,14 +72,15 @@ only if no printing has one.
 | --- | --- |
 | `GET /prices/value?item=&day=` | One value with range, state, sources and notes |
 | `GET /prices/history?item=&from=&to=&max_points=` | The chart: combined line, averages before the first day, US prices in dollars and converted, recorded prices. Days without a price are left out, never filled in |
-| `GET`, `PUT`, `DELETE /prices/links` | The products behind an item |
+| `GET`, `PUT`, `DELETE /prices/links` | The products behind an item, and its page at Cardmarket |
 | `GET /prices/current`, `/prices/current/{version}` | Today's values of the whole catalog in one file, in whole cents |
 | `GET /collections/{file}/value-history` | One total per day: copies, value, lowest and highest possible value, copies without a price, and the value by mark (`kinds`) and by state |
 
 An item is `card:<card id>/<variant id>` or `sealed:cm-<Cardmarket product number>`.
 
 The total of a day is written after the prices came in, and again when a collection changes on the same day (at most
-once an hour). After that day it never changes. Days on which the app did not run are missing. The totals of a deleted
+once an hour). After that day it never changes. A copy with only a cheapest offer counts with it, as an uncertain one, as
+in the lists; the file keeps these offers apart (`unpriced_offers`). Days on which the app did not run are missing. The totals of a deleted
 collection are kept in the file under `closed` and never mix with a new collection of the same name.
 
 `collection_totals.json` and `recorded_links.json` cannot be built again. If one of them cannot be read, nothing is

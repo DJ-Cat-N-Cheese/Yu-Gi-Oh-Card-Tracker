@@ -2,10 +2,11 @@ import "./decks.css";
 
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useDeferredValue, useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
-import { useNavigate, useParams, useSearchParams } from "react-router";
+import { useNavigate, useParams } from "react-router";
 
 import { api, take } from "../../api/client";
 import { ApiError, messageOf } from "../../api/errors";
+import { limitsOf, NO_LIMITS } from "../../data/banLists";
 import { useChange } from "../../data/change";
 import { stacksOfCard } from "../../data/copies";
 import type { Library } from "../../data/library";
@@ -22,6 +23,7 @@ import { NotSavedNote } from "../../ui/NotSavedNote";
 import { Empty, Page } from "../../ui/Page";
 import { say } from "../../ui/say";
 import { Tabs } from "../../ui/Tabs";
+import { useAddress } from "../../ui/useAddress";
 import { useAddressTab } from "../../ui/useAddressTab";
 import { useArrived } from "../../ui/useArrived";
 import { AddCards, useAddSearch } from "./AddCards";
@@ -36,7 +38,7 @@ import { allTags } from "./deckList";
 import { Kinds } from "./DeckRow";
 import { PullListTab, StatsTab, TestHandTab } from "./DeckTabs";
 import { BanListDialog, CountDialog, SaveListDialog } from "./DeckTools";
-import { limitsOf, missingCost, NO_LIMITS, problemText, verdict, worth } from "./rules";
+import { missingCost, problemText, verdict, worth } from "./rules";
 import type { LastChange } from "./deckSession";
 import { SuggestionsTab } from "./Suggestions";
 import type { TestHand } from "./testHand";
@@ -93,7 +95,7 @@ function Editor({ place, deck, library }: { place: Place; deck: Deck; library: L
   const go = useNavigate();
   const wide = useSyncExternalStore(watchWide, () => media().matches);
   const [tab, setTab] = useAddressTab(TABS, "deck");
-  const [params, setParams] = useSearchParams();
+  const [params, setParams] = useAddress();
   const view = VIEWS.find((one) => one === params.get("look")) ?? "tiles";
   const setView = (next: View) =>
     setParams((before) => {
@@ -437,7 +439,7 @@ function About({ deck, summary, rules, counting, onList, onNote, onCount }: { de
         <b>{main ? archetypes.slice(0, 2).map(({ name, copies: number }) => `${name} ${number}`).join(", ") : summary.counts.main > 0 ? "No main archetype" : "Empty"}</b>
         <Kinds counts={summary.counts} />
         <p>{notes ? <><b>Your note:</b> {notes} </> : null}<button type="button" className="decks-text-button" onClick={onNote}>{notes ? "Edit" : "Add a note"}</button></p>
-        {automatic && <p>{automatic} <span className="decks-deck-auto" data-tip="Counted from the cards">automatic</span></p>}
+        {automatic && <p className="decks-automatic">{automatic} <span className="decks-deck-auto" data-tip="Counted from the cards">automatic</span></p>}
       </div>
       <dl className="decks-facts">
         <dt>Rules</dt><dd>{rules.list} <button type="button" className="decks-text-button" onClick={onList}>Change<span className="sr"> the ban list</span></button></dd>

@@ -2,7 +2,7 @@ import "./review.css";
 
 import { keepPreviousData, useQuery, useQueryClient } from "@tanstack/react-query";
 import { type RefObject, useDeferredValue, useEffect, useRef, useState } from "react";
-import { useNavigate, useSearchParams } from "react-router";
+import { useNavigate } from "react-router";
 
 import { messageOf } from "../../api/errors";
 import { cardPicture } from "../../data/addresses";
@@ -20,6 +20,7 @@ import { Empty, Page } from "../../ui/Page";
 import { say } from "../../ui/say";
 import { Row, Thumb } from "../../ui/Row";
 import { SelectionBar } from "../../ui/SelectionBar";
+import { useAddress } from "../../ui/useAddress";
 import { useArrived } from "../../ui/useArrived";
 import { useKeys } from "../../ui/useKeys";
 import { VirtualList } from "../../ui/Virtual";
@@ -27,6 +28,7 @@ import { type Asked, ASKS, type Group, KINDS, nextOf, type Question } from "./an
 import { AnswerSeveral } from "./AnswerSeveral";
 import { detailsQuery, groupsQuery, isClear, type ListQuestion, printingsQuery, questionsQuery, useAcceptClear, useDeletePictures, useDiscard } from "./data";
 import { FromProduct } from "./FromProduct";
+import { useKeptOrder } from "./keptOrder";
 import { type EditionForAll, OneQuestion, type OneQuestionProps } from "./OneQuestion";
 
 const FEW = 8; // from here on a search is worth its place
@@ -34,12 +36,14 @@ const FEW = 8; // from here on a search is worth its place
 export function Component() {
   useScanNews();
   const client = useQueryClient();
-  const [params, setParams] = useSearchParams();
+  const [params, setParams] = useAddress();
   const [text, setText] = useState("");
   const [answered, setAnswered] = useState<ReadonlySet<string>>(new Set());
   const [ticked, setTicked] = useState<ReadonlySet<string>>();
   const [several, setSeveral] = useState<readonly Question[]>();
   const [deleting, setDeleting] = useState(false);
+  const [last, setLast] = useState<string>();
+  const [hasSearch, setHasSearch] = useState<boolean>(); // decided anew after an answer, not while a question stands there
   const [mixedHere, setMixedHere] = useState<boolean>(); // at once, before the server says so
 
   const reason = params.get("show");
@@ -66,19 +70,27 @@ export function Component() {
   }, { replace: true, preventScrollReset: true, flushSync });
 
   // An answered card leaves the list at once; the list from the server follows.
-  const every = (list.data?.items ?? []).filter(({ id, revision }) => !answered.has(`${id} ${revision}`));
+  const waiting = (list.data?.items ?? []).filter(({ id, revision }) => !answered.has(`${id} ${revision}`));
+  const which = list.isPlaceholderData || !list.data ? undefined : JSON.stringify(question);
+  const every = useKeptOrder(waiting, which);
   const equal = groupsOf(every, groups);
   const inGroups = params.has("groups") && question.state === "pending" && equal.size > 0;
-  const items = inGroups ? [...equal.values()].map((group) => group[0]!) : every;
+  const firsts = useKeptOrder([...equal.values()].map((group) => group[0]!), which);
+  const items = inGroups ? firsts : every;
   const ids = items.map(({ id }) => id);
   const wanted = params.get("card");
-  const current = items.find(({ id }) => id === wanted) ?? items[0];
+  // The question that is shown stays, also if another card comes before it.
+  const current = items.find(({ id }) => id === wanted) ?? items.find(({ id }) => id === last) ?? items[0];
+  if (current && current.id !== last) setLast(current.id);
   const next = current && nextOf(ids, current.id);
   useEffect(() => {
     if (next) void client.prefetchQuery(detailsQuery(next));
   }, [client, next]);
 
+  const total = Object.values(list.data?.by_question ?? {}).reduce((sum, count) => sum + count, 0);
+  if (list.data && arrived && current && hasSearch === undefined) setHasSearch(total >= FEW);
   const leave = (gone: readonly string[]) => {
+    setHasSearch(undefined);
     const left = new Set(gone);
     setAnswered((old) => new Set([...old, ...every.filter(({ id }) => left.has(id)).map(({ id, revision }) => `${id} ${revision}`)]));
     if (current && left.has(current.id)) {
@@ -125,7 +137,6 @@ export function Component() {
   }
 
   const { by_question: kinds, by_source: sources, pending, skipped } = list.data;
-  const total = Object.values(kinds).reduce((sum, count) => sum + count, 0);
   const clear = every.filter(isClear);
   const chosen = every.filter(({ id }) => ticked?.has(id));
   const isFiltered = question.reason !== undefined || question.source !== undefined || question.text !== "";
@@ -142,7 +153,7 @@ export function Component() {
       actions={
         <div className="review-top">
           <Button look="quiet" disabled={!undo} onClick={undo} data-tip={tip}><Icon name="undo" />Undo <kbd>Z</kbd></Button>
-          {items.length > 1 && !inGroups && <Button aria-pressed={ticked !== undefined} onClick={() => setTicked(ticked ? undefined : new Set())}>{ticked ? "Done" : "Select several"}</Button>}
+          {items.length > 0 && !inGroups && <Button disabled={items.length === 1 && !ticked} aria-pressed={ticked !== undefined} onClick={() => setTicked(ticked ? undefined : new Set())}>{ticked ? "Done" : "Select several"}</Button>}
           <MenuButton
             label="Review" entries={[
               { label: "Latest scan", icon: "camera", onSelect: () => void lookAtLatest() },
@@ -170,7 +181,7 @@ export function Component() {
             {(sources["import"] || question.source) && <Chip on={question.source === "import"} onChange={(on) => put({ from: on ? "import" : undefined })}>{`From an import ${sources["import"] ?? 0}`}</Chip>}
             {(skipped > 0 || question.state === "skipped") && <Chip on={question.state === "skipped"} onChange={(on) => put({ skipped: on ? "1" : undefined })}>{`Skipped ${skipped}`}</Chip>}
           </Chips>
-          {(total >= FEW || text) && <SearchInput label="Search" value={text} onChange={setText} />}
+          {(hasSearch || text) && <SearchInput label="Search" value={text} onChange={setText} />}
         </div>
       )}
       {!current ? (
@@ -245,8 +256,10 @@ export function Component() {
 
 /** Cards with the same question, by the id of the first. A single one is no group, and from which product a card is, is asked for each. */
 function groupsOf(items: readonly Question[], groups: readonly Group[] | undefined): Map<string, Question[]> {
-  const byId = new Map(items.map((item) => [item.id, item]));
-  const equal = (groups ?? []).filter(({ question }) => question !== "product").map((group) => group.items.flatMap(({ id }) => byId.get(id) ?? [])).filter(({ length }) => length > 1);
+  const equal = (groups ?? []).filter(({ question }) => question !== "product").map((group) => {
+    const ids = new Set(group.items.map(({ id }) => id));
+    return items.filter(({ id }) => ids.has(id));
+  }).filter(({ length }) => length > 1);
   return new Map(equal.map((group) => [group[0]!.id, group]));
 }
 

@@ -5,7 +5,7 @@ type FieldValue = components["schemas"]["CatalogQuestion"]["current"];
 
 const FIELDS: Record<string, string> = {
   desc: "Text", race: "Type", type: "Card type", typeline: "Types", frameType: "Frame", atk: "ATK", def: "DEF", linkval: "Link rating", linkmarkers: "Link arrows",
-  archetype: "Archetype", attribute: "Attribute", level: "Level", scale: "Scale", name: "Name", card_images: "Artworks",
+  archetype: "Archetype", attribute: "Attribute", level: "Level", scale: "Scale", name: "Name", card_images: "Artworks", card_sets: "Printing",
 };
 /** The name of a value of a card, as a player says it. */
 export const fieldName = (field: string | null | undefined): string => (field ? (FIELDS[field] ?? field) : "");

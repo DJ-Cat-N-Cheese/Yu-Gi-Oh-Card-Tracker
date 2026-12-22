@@ -11,6 +11,7 @@ from src.api import routes_money
 from src.api.auth import iter_routes
 from src.services import operations, sales
 from src.services.ledger.model import Transaction
+from src.services.money_entries import Claim, MoneyEntries
 from tests.ledger_helpers import card, world  # noqa: F401
 from tests.test_ledger_api import api, ok  # noqa: F401
 from tests.test_scan_into_opening import scan  # noqa: F401
@@ -190,10 +191,12 @@ def test_copies_on_their_way_arrive_or_never_come(service, api):  # noqa: F811
     assert (seen["on_the_way"], seen["not_received"], seen["line_list"][1]["never_came"]) == (0, 1, 1)
     assert [e["id"] for e in listed(api, only="not_received")["entries"]] == [tx]
     assert [(use["id"], use["type"], use["reason"]) for use in seen["used_by"]] == [(lost, "adjust", "not_sent")]
+    assert MoneyEntries(service).to_claim() == Claim(1, ["Slow Shop"], {"EUR": 300}, 0), "the start page says who owes what"
     refund = sent(entry(api, lost))
     refund["lines"][0]["amount"] = "3.00"
     ok(api("PUT", f"/money/entries/{lost}", refund))
     assert entry(api, tx)["not_received"] == 0 and listed(api)["counts"]["not_received"] == 0
+    assert MoneyEntries(service).to_claim().copies == 0
     early = api("POST", f"/money/entries/{tx}/arrived", {"received_on": "2026-10-01"})
     assert early.status_code == 422
     balanced(api)

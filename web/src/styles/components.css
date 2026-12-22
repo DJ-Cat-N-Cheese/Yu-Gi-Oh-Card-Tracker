@@ -35,8 +35,10 @@
 .btn[aria-busy="true"] { position: relative; cursor: progress; }
 /* In the place of the icon, or over the middle of the label, so that the button keeps its width */
 .btn > .spin { position: absolute; left: calc(50% - 8px); }
-.btn > .spin:has(+ .icon) { position: static; margin-right: calc(-20px - var(--s2)); translate: 2px; }
+.btn > .spin:has(+ .icon) { position: static; margin-right: calc(-16px - var(--s2)); translate: 2px; }
 .btn > .spin + .icon { visibility: hidden; }
+/* Over the words they step back; the button keeps its width and its name. Not `color`, which the spinner has too. */
+.btn:has(> .spin):not(:has(> .spin + .icon)) { -webkit-text-fill-color: transparent; }
 @media (prefers-reduced-motion: reduce) { .btn:active { transform: none; } }
 
 .spin {

@@ -1,7 +1,9 @@
 """Catalog overlay (#570): local card database edits survive refreshes; catalog admin API."""
 
 import asyncio
+import contextvars
 import json
+from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import patch
 
@@ -349,6 +351,8 @@ ADMIN_CALLS = [
     ("POST", "/api/v1/db/sets/LOB/rename", {"new_prefix": "X"}),
     ("POST", "/api/v1/db/sets/LOB/rarities", {"rarity": "Common"}),
     ("DELETE", "/api/v1/db/sets/LOB", None),
+    ("PATCH", "/api/v1/db/sets/LOB", {"set_name": "x", "name": "y"}),
+    ("POST", "/api/v1/db/sets/LOB/picture", None),
     ("PUT", "/api/v1/banlists/TCG", {"cards": {}}),
     ("POST", "/api/v1/banlists/refresh", None),
     ("POST", "/api/v1/db/overlay/migration", None),
@@ -669,6 +673,49 @@ def _lack(*keys):
 # How a file that can be read lacks something: how many changes.
 SMALLER = {"no cards, one rule left": (3, _lack(["cards"])), "one card": (1, _lack(["cards", "2"])), "one field": (1, _lack(["cards", "3", "fields"])),
            "two cards": (2, _lack(["cards", "2"], ["cards", "3"])), "the rule": (1, _lack(["set_rules", 0]))}
+
+
+def test_without_internet_and_card_database_the_answer_says_so(api, monkeypatch):
+    from src.services import image_sync
+
+    def offline(*_, **__):
+        raise ygo_api.requests.ConnectionError("no route to 203.0.113.7")
+
+    async def inputs(*_, **__):
+        await api.svc.load_card_database()
+
+    for file in Path(ygo_api.DB_DIR).glob("card_db*"):
+        file.unlink()
+    api.svc._cards_cache.clear()
+    monkeypatch.setattr(ygo_api.requests, "get", offline)
+    monkeypatch.setattr(image_sync.sync_job, "load_inputs", inputs)
+    ask = lambda method, path, **more: api.client.request(method, f"/api/v1{path}", headers=_h(api.keys["admin"]), **more)  # noqa: E731
+    for answer in (ask("GET", "/db/duplicates"), ask("POST", "/db/duplicates/merge", json={"dry_run": True}),
+                   ask("POST", "/images/sync", json={"wait": True})):
+        assert (answer.status_code, answer.json()["code"]) == (503, "unavailable"), answer.text
+        assert "internet" in answer.json()["detail"] and "203.0.113.7" not in answer.text
+    assert ask("GET", "/images/sync").json()["status"]["error"] == "No answer"
+
+
+@pytest.mark.parametrize("way", ["import", "undo"])
+def test_taking_over_own_changes_waits_for_every_language(svc, monkeypatch, way):
+    asyncio.run(svc.update_card_fields(1, {"desc": "Mine 1."}))
+    svc._cards_cache["de"] = []
+    doc, order = svc.overlay.load(), []
+    replaced = {"import": "save", "undo": "put_damaged_back"}[way]
+    monkeypatch.setattr(svc.overlay, replaced, lambda *_, **__: order.append("written"))
+
+    async def main():
+        change = svc.import_overlay(doc) if way == "import" else svc.undo_good_overlay("kept", "then")
+        async with svc._catalog_write("en"):
+            waiting = asyncio.create_task(change, context=contextvars.Context())  # as another request
+            await asyncio.sleep(0.2)
+            async with svc._catalog_write("en"):  # what a task holds already does not make it wait
+                order.append("English done")
+        await asyncio.wait_for(waiting, 10)
+
+    asyncio.run(main())
+    assert order == ["English done", "written"]
 
 
 def _partly(api, tmp_path, shape):

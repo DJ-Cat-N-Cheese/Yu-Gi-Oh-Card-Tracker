@@ -85,7 +85,7 @@ class GoodCopyUsed(_Answer):
 
 class MigrationStatus(_Answer):
     language: str
-    status: str = Field(description="pending, deferred, failed or done")
+    status: str = Field(description="pending, deferred, running, failed or done")
     migrated_at: Optional[str]
     has_database: bool
     overlay_error: Optional[str]
@@ -186,6 +186,7 @@ class SetPreview(BaseModel):
     name: str
     code: Optional[str]
     date: Optional[str]
+    released: Literal["yes", "announced", "unknown"]
     cards: List[SetPreviewCard]
 
 

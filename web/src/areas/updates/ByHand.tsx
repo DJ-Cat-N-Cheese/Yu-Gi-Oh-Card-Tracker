@@ -5,6 +5,7 @@ import { api, take } from "../../api/client";
 import { useChange } from "../../data/change";
 import { isRunning, jobsQuery } from "../../data/jobs";
 import { sayDone } from "../../data/undo";
+import { BeforeAfter } from "../../ui/BeforeAfter";
 import { Button } from "../../ui/Button";
 import { Dialog } from "../../ui/Dialog";
 import { CheckBox, Select } from "../../ui/Field";
@@ -146,7 +147,7 @@ function DoubledCards({ languages }: { languages: readonly string[] }) {
           <Button small busy={merge.busy} onClick={() => merge.run({ languages: doubled.map(({ language }) => language) })}>Merge {counted(count, "card")}</Button>
           <List label="Cards listed twice">
             {doubled.flatMap(({ language, items }) => items.map(({ card_id: id, copies, merged, printings_kept }) => (
-              <Row key={`${language}-${id}`} title={merged.shown_name ?? merged.name ?? `Card ${id}`} detail={[languages.length > 1 && LANGUAGES.of(language), `${copies.length} times, together ${counted(printings_kept, "printing")}`].filter(Boolean).join(" · ")} />
+              <Row key={`${language}-${id}`} title={merged.shown_name ?? merged.name ?? `Card ${id}`} detail={<BeforeAfter {...(languages.length > 1 && { label: LANGUAGES.of(language)! })} before={`listed ${copies.length} times`} after={`once, with ${counted(printings_kept, "printing")}`} />} />
             )))}
           </List>
         </>

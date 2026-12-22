@@ -1,7 +1,8 @@
 import { useEffect, useRef } from "react";
 
+import { ApiError } from "../api/errors";
 import type { Change } from "../data/change";
-import { Button } from "./Button";
+import { Button, ButtonLink } from "./Button";
 import { lostFocus } from "./lostFocus";
 import { Note } from "./Note";
 import { useInSight } from "./useInSight";
@@ -11,6 +12,7 @@ export function NotSavedNote({ change }: { change: Change }) {
   const note = useRef<HTMLDivElement>(null);
   // On a page the note stands beside what was pressed. In a window the end of the form may be out of sight.
   useInSight(note, change.problem, { only: ".dialog" });
+  const error = change.problem?.error;
   const isLocked = change.problem?.saved === "unknown";
   useEffect(() => {
     if (!isLocked) return;
@@ -26,7 +28,8 @@ export function NotSavedNote({ change }: { change: Change }) {
         <Note
           kind="bad"
           action={
-            change.problem.conflict ? <Button small onClick={change.dismiss}>OK</Button> : <>
+            change.problem.conflict ? <Button small onClick={change.dismiss}>OK</Button>
+            : error instanceof ApiError && error.code === "own_changes_damaged" ? <ButtonLink small to="/updates">Updates</ButtonLink> : <>
               <Button small busy={change.busy} onClick={change.again}>{change.problem.look ? "Do it again" : "Try again"}</Button>
               {change.problem.look && <Button small disabled={change.busy} onClick={change.settle}>It is saved</Button>}
             </>

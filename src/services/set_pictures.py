@@ -8,6 +8,7 @@ was; one that is started again only fetches what is new.
 from __future__ import annotations
 
 import asyncio
+import hashlib
 import io
 import logging
 import os
@@ -18,7 +19,7 @@ from urllib.parse import urlsplit
 from PIL import Image
 
 from src.core.audit import audit
-from src.services import catalog_sets, sources
+from src.services import card_pictures, catalog_sets, image_sync, sources
 from src.services.image_manager import image_manager
 from src.services.jobs import JobKind, JobRun, jobs
 from src.services.ygo_api import SETS_API_URL, ygo_service
@@ -38,6 +39,20 @@ def _sets() -> List[Dict[str, Any]]:
     """In a fixed order, so that a run can go on after its last one. Sets that share a picture count once."""
     found = {catalog_sets.image_key(one): one for one in asyncio.run(ygo_service.get_all_sets_info()) if one.get("code")}
     return [{**found[key], "key": key} for key in sorted(found)]
+
+
+def own_path(name: str) -> str:
+    return os.path.join(image_manager.sets_dir, "own", name)
+
+
+def store_own(content: bytes) -> str:
+    """Keep a picture that somebody chose for a set, beside the loaded one, so that an undo shows that again.
+    Returns its file name; the same picture has the same."""
+    card_pictures.check(content)
+    data = image_sync.to_jpeg(content, WIDTH)
+    name = f"{hashlib.sha256(data).hexdigest()[:24]}.jpg"
+    image_sync.write_image(os.path.dirname(own_path(name)), name, data)
+    return name
 
 
 def _good(content: bytes) -> bool:

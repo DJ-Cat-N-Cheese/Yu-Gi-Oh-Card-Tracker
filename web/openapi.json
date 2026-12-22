@@ -924,7 +924,7 @@
           "catalog"
         ],
         "summary": "Get Migration Status",
-        "description": "Whether the one-time overlay migration ran (``status``: pending, deferred, done).\nBackups (#572) should only export an overlay whose status is ``done``.",
+        "description": "Whether the one-time overlay migration ran (``status``: pending, deferred, running, failed, done).\nBackups (#572) should only export an overlay whose status is ``done``.",
         "operationId": "get_migration_status_api_v1_db_overlay_migration_get",
         "security": [
           {
@@ -3449,6 +3449,254 @@
         }
       }
     },
+    "/api/v1/db/sets/{prefix}": {
+      "patch": {
+        "tags": [
+          "catalog"
+        ],
+        "summary": "Correct Set",
+        "description": "Correct the name or the day of one set. It stays so after every update.",
+        "operationId": "correct_set_api_v1_db_sets__prefix__patch",
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "prefix",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Prefix"
+            }
+          },
+          {
+            "name": "language",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "pattern": "^[a-z]{2}$",
+              "description": "Card database language",
+              "default": "en",
+              "title": "Language"
+            },
+            "description": "Card database language"
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/SetData"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SetCorrected"
+                }
+              }
+            }
+          },
+          "4XX": {
+            "description": "The request was refused",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "5XX": {
+            "description": "The server failed",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          }
+        }
+      },
+      "delete": {
+        "tags": [
+          "catalog"
+        ],
+        "summary": "Delete Set",
+        "operationId": "delete_set_api_v1_db_sets__prefix__delete",
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "prefix",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Prefix"
+            }
+          },
+          {
+            "name": "language",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "pattern": "^[a-z]{2}$",
+              "description": "Card database language",
+              "default": "en",
+              "title": "Language"
+            },
+            "description": "Card database language"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CountResponse"
+                }
+              }
+            }
+          },
+          "4XX": {
+            "description": "The request was refused",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "5XX": {
+            "description": "The server failed",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/db/sets/{prefix}/picture": {
+      "post": {
+        "tags": [
+          "catalog"
+        ],
+        "summary": "Change Set Picture",
+        "description": "Another picture for one set, from a file or a link (JPEG, PNG, WebP or GIF, at most 15 MB).",
+        "operationId": "change_set_picture_api_v1_db_sets__prefix__picture_post",
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "prefix",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Prefix"
+            }
+          },
+          {
+            "name": "language",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "pattern": "^[a-z]{2}$",
+              "description": "Card database language",
+              "default": "en",
+              "title": "Language"
+            },
+            "description": "Card database language"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SetCorrected"
+                }
+              }
+            }
+          },
+          "4XX": {
+            "description": "The request was refused",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "5XX": {
+            "description": "The server failed",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          }
+        },
+        "requestBody": {
+          "required": true,
+          "content": {
+            "multipart/form-data": {
+              "schema": {
+                "type": "object",
+                "required": [
+                  "set_name"
+                ],
+                "properties": {
+                  "set_name": {
+                    "type": "string",
+                    "description": "What the set is called; several can share a code"
+                  },
+                  "file": {
+                    "type": "string",
+                    "format": "binary",
+                    "description": "The picture; or `link`"
+                  },
+                  "link": {
+                    "type": "string",
+                    "description": "Address of the picture on the internet"
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/v1/db/sets/{prefix}/rarities": {
       "post": {
         "tags": [
@@ -3495,76 +3743,6 @@
             }
           }
         },
-        "responses": {
-          "200": {
-            "description": "Successful Response",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/CountResponse"
-                }
-              }
-            }
-          },
-          "4XX": {
-            "description": "The request was refused",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorResponse"
-                }
-              }
-            }
-          },
-          "5XX": {
-            "description": "The server failed",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorResponse"
-                }
-              }
-            }
-          }
-        }
-      }
-    },
-    "/api/v1/db/sets/{prefix}": {
-      "delete": {
-        "tags": [
-          "catalog"
-        ],
-        "summary": "Delete Set",
-        "operationId": "delete_set_api_v1_db_sets__prefix__delete",
-        "security": [
-          {
-            "HTTPBearer": []
-          }
-        ],
-        "parameters": [
-          {
-            "name": "prefix",
-            "in": "path",
-            "required": true,
-            "schema": {
-              "type": "string",
-              "title": "Prefix"
-            }
-          },
-          {
-            "name": "language",
-            "in": "query",
-            "required": false,
-            "schema": {
-              "type": "string",
-              "pattern": "^[a-z]{2}$",
-              "description": "Card database language",
-              "default": "en",
-              "title": "Language"
-            },
-            "description": "Card database language"
-          }
-        ],
         "responses": {
           "200": {
             "description": "Successful Response",
@@ -5850,7 +6028,7 @@
                 "schema": {
                   "anyOf": [
                     {
-                      "$ref": "#/components/schemas/Collection"
+                      "$ref": "#/components/schemas/EditedCollection"
                     },
                     {
                       "$ref": "#/components/schemas/CollectionChange"
@@ -6466,12 +6644,13 @@
           "catalog"
         ],
         "summary": "Import Set From Yugipedia",
+        "description": "Adds the set also before its release, with a warning: its list may still change.",
         "operationId": "import_set_from_yugipedia_api_v1_db_import_set_post",
         "requestBody": {
           "content": {
             "application/json": {
               "schema": {
-                "$ref": "#/components/schemas/ImportUrlRequest"
+                "$ref": "#/components/schemas/ImportSetRequest"
               }
             }
           },
@@ -26167,88 +26346,6 @@
       }
     },
     "/api/v1/collections/{filename}/storage/{name}": {
-      "get": {
-        "tags": [
-          "storage"
-        ],
-        "summary": "Get Storage",
-        "operationId": "get_storage_api_v1_collections__filename__storage__name__get",
-        "security": [
-          {
-            "HTTPBearer": []
-          }
-        ],
-        "parameters": [
-          {
-            "name": "filename",
-            "in": "path",
-            "required": true,
-            "schema": {
-              "type": "string",
-              "title": "Filename"
-            }
-          },
-          {
-            "name": "name",
-            "in": "path",
-            "required": true,
-            "schema": {
-              "type": "string",
-              "title": "Name"
-            }
-          },
-          {
-            "name": "if-match",
-            "in": "header",
-            "required": false,
-            "schema": {
-              "anyOf": [
-                {
-                  "type": "string"
-                },
-                {
-                  "type": "null"
-                }
-              ],
-              "description": "`ETag` of the collection you last saw. A change is refused with 412 if the collection was changed since.",
-              "title": "If-Match"
-            },
-            "description": "`ETag` of the collection you last saw. A change is refused with 412 if the collection was changed since."
-          }
-        ],
-        "responses": {
-          "200": {
-            "description": "Successful Response",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/StorageWithCount"
-                }
-              }
-            }
-          },
-          "4XX": {
-            "description": "The request was refused",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorResponse"
-                }
-              }
-            }
-          },
-          "5XX": {
-            "description": "The server failed",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorResponse"
-                }
-              }
-            }
-          }
-        }
-      },
       "patch": {
         "tags": [
           "storage"
@@ -26474,6 +26571,88 @@
                     }
                   ],
                   "title": "Response Delete Storage Api V1 Collections  Filename  Storage  Name  Delete"
+                }
+              }
+            }
+          },
+          "4XX": {
+            "description": "The request was refused",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "5XX": {
+            "description": "The server failed",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          }
+        }
+      },
+      "get": {
+        "tags": [
+          "storage"
+        ],
+        "summary": "Get Storage",
+        "operationId": "get_storage_api_v1_collections__filename__storage__name__get",
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "filename",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Filename"
+            }
+          },
+          {
+            "name": "name",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Name"
+            }
+          },
+          {
+            "name": "if-match",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "`ETag` of the collection you last saw. A change is refused with 412 if the collection was changed since.",
+              "title": "If-Match"
+            },
+            "description": "`ETag` of the collection you last saw. A change is refused with 412 if the collection was changed since."
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/StorageWithCount"
                 }
               }
             }
@@ -32914,7 +33093,7 @@
             },
             "type": "array",
             "title": "Warnings",
-            "description": "Codes that were stored in another way than they were sent, see `exact_code`"
+            "description": "Codes that were stored in another way than they were sent, see `exact_code`, and printings that the catalog does not have"
           }
         },
         "type": "object",
@@ -36214,7 +36393,7 @@
               "many_changes"
             ],
             "title": "Kind",
-            "description": "unlisted: a printing from one source that is now in doubt, accept removes it; renumbered: accept if it is the same card (field id: current and proposed number); many_changes: a download with far more changes than usual, accept takes it over"
+            "description": "unlisted: a printing from one source that is now in doubt, accept removes it; renumbered: accept if it is the same card (field id: current and proposed number); many_changes: a download with far more changes than usual, accept takes it over (field cards: how many it has, now and then)"
           },
           "card_id": {
             "type": "integer",
@@ -36300,6 +36479,21 @@
             ],
             "title": "Image Ids",
             "description": "Pictures to choose from, for 'artwork'"
+          },
+          "current_images": {
+            "anyOf": [
+              {
+                "items": {
+                  "type": "integer"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Current Images",
+            "description": "Pictures that this code has now, for 'artwork'; they stay"
           },
           "rarities": {
             "anyOf": [
@@ -36397,6 +36591,21 @@
               }
             ],
             "title": "Proposed"
+          },
+          "examples": {
+            "items": {
+              "$ref": "#/components/schemas/ChangeExample"
+            },
+            "type": "array",
+            "title": "Examples",
+            "description": "The first cards that change, for 'many_changes'",
+            "default": []
+          },
+          "copies": {
+            "type": "integer",
+            "title": "Copies",
+            "description": "Owned copies of an 'unlisted' printing; as long as there are any it cannot be removed",
+            "default": 0
           }
         },
         "type": "object",
@@ -36475,6 +36684,30 @@
             ],
             "title": "Code Released",
             "description": "Day of release of the main set with this code; for sorting"
+          },
+          "picture": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Picture",
+            "description": "File name of the picture somebody chose for exactly this set, for `/media/own-sets`"
+          },
+          "source_name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Source Name",
+            "description": "What the sources call it, if somebody gave it another name"
           }
         },
         "type": "object",
@@ -36798,6 +37031,105 @@
           "languages"
         ],
         "title": "CatalogVersion"
+      },
+      "ChangeExample": {
+        "properties": {
+          "card_id": {
+            "type": "integer",
+            "title": "Card Id"
+          },
+          "name": {
+            "type": "string",
+            "title": "Name"
+          },
+          "field": {
+            "type": "string",
+            "title": "Field",
+            "description": "id: the card is gone; card_sets: a printing (set code, rarity)"
+          },
+          "current": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "integer"
+              },
+              {
+                "type": "number"
+              },
+              {
+                "type": "boolean"
+              },
+              {
+                "items": {
+                  "anyOf": [
+                    {
+                      "type": "string"
+                    },
+                    {
+                      "type": "integer"
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ]
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Current"
+          },
+          "proposed": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "integer"
+              },
+              {
+                "type": "number"
+              },
+              {
+                "type": "boolean"
+              },
+              {
+                "items": {
+                  "anyOf": [
+                    {
+                      "type": "string"
+                    },
+                    {
+                      "type": "integer"
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ]
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Proposed"
+          }
+        },
+        "type": "object",
+        "required": [
+          "card_id",
+          "name",
+          "field",
+          "current",
+          "proposed"
+        ],
+        "title": "ChangeExample",
+        "description": "What a download changes at one card."
       },
       "ChangeOut": {
         "properties": {
@@ -37603,6 +37935,14 @@
             ],
             "title": "Undo Id",
             "description": "`operation_id` for `POST /undo`, in the answer to the change"
+          },
+          "warnings": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Warnings",
+            "description": "As in the whole answer: codes stored in another way, printings the catalog does not have"
           }
         },
         "type": "object",
@@ -37622,6 +37962,18 @@
             "type": "string",
             "minLength": 1,
             "title": "Name"
+          },
+          "storages_from": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Storages From",
+            "description": "File of a collection whose storages the new one gets as well, without their cards"
           }
         },
         "type": "object",
@@ -37660,16 +38012,17 @@
           "unpriced_copies": {
             "type": "integer",
             "title": "Unpriced Copies",
-            "description": "Copies without a price; not part of the value"
+            "description": "Copies without a price and without an offer; not part of the value"
           },
           "unpriced_offers": {
             "type": "string",
             "title": "Unpriced Offers",
-            "description": "Lowest offers for the unpriced copies; asking prices, not part of the value"
+            "description": "Part of the value: copies without a price count with their lowest offer, an asking price"
           },
           "uncertain_copies": {
             "type": "integer",
-            "title": "Uncertain Copies"
+            "title": "Uncertain Copies",
+            "description": "Also those with only an offer"
           },
           "uncertain_value": {
             "type": "string",
@@ -37681,7 +38034,7 @@
             },
             "type": "object",
             "title": "Kinds",
-            "description": "By mark, or exact. A copy with two marks is in both"
+            "description": "By mark, or exact. A copy with two marks is in both, one with only an offer in none"
           },
           "states": {
             "additionalProperties": {
@@ -43037,6 +43390,55 @@
         ],
         "title": "EditedCard"
       },
+      "EditedCollection": {
+        "properties": {
+          "name": {
+            "type": "string",
+            "title": "Name"
+          },
+          "description": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Description",
+            "default": ""
+          },
+          "cards": {
+            "items": {
+              "$ref": "#/components/schemas/CollectionCard"
+            },
+            "type": "array",
+            "title": "Cards",
+            "default": []
+          },
+          "storage_definitions": {
+            "items": {
+              "$ref": "#/components/schemas/StorageDefinition"
+            },
+            "type": "array",
+            "title": "Storage Definitions",
+            "default": []
+          },
+          "warnings": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Warnings",
+            "description": "As in `MutationResponse`"
+          }
+        },
+        "type": "object",
+        "required": [
+          "name"
+        ],
+        "title": "EditedCollection"
+      },
       "EntriesOut": {
         "properties": {
           "entries": {
@@ -46100,6 +46502,31 @@
               }
             ]
           },
+          "card_questions": {
+            "anyOf": [
+              {
+                "additionalProperties": {
+                  "type": "integer"
+                },
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Card Questions",
+            "description": "Open questions about the card database, by the kind of an update or the topic of a correction"
+          },
+          "to_claim": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/ToClaim"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
           "money": {
             "anyOf": [
               {
@@ -46119,6 +46546,8 @@
                 "imports",
                 "failed_updates",
                 "own_changes",
+                "card_questions",
+                "to_claim",
                 "money"
               ]
             },
@@ -46133,6 +46562,8 @@
           "imports",
           "failed_updates",
           "own_changes",
+          "card_questions",
+          "to_claim",
           "money",
           "failed"
         ],
@@ -46646,6 +47077,13 @@
             ],
             "title": "Undo Id",
             "description": "For ``POST /db/edits/{edit_id}/undo``"
+          },
+          "warnings": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Warnings"
           }
         },
         "type": "object",
@@ -46654,6 +47092,34 @@
           "message"
         ],
         "title": "ImportResponse"
+      },
+      "ImportSetRequest": {
+        "properties": {
+          "url": {
+            "type": "string",
+            "minLength": 1,
+            "title": "Url"
+          },
+          "set_name": {
+            "anyOf": [
+              {
+                "type": "string",
+                "maxLength": 200,
+                "minLength": 1
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Set Name",
+            "description": "The set here that gets the printings, if it has another name than the page"
+          }
+        },
+        "type": "object",
+        "required": [
+          "url"
+        ],
+        "title": "ImportSetRequest"
       },
       "ImportUrlRequest": {
         "properties": {
@@ -49873,12 +50339,18 @@
             "type": "string",
             "title": "Currency",
             "default": "EUR"
+          },
+          "url": {
+            "type": "string",
+            "title": "Url",
+            "description": "Its page at Cardmarket"
           }
         },
         "type": "object",
         "required": [
           "cardmarket_product",
-          "amount"
+          "amount",
+          "url"
         ],
         "title": "LinkCandidate"
       },
@@ -50470,7 +50942,7 @@
           "status": {
             "type": "string",
             "title": "Status",
-            "description": "pending, deferred, failed or done"
+            "description": "pending, deferred, running, failed or done"
           },
           "migrated_at": {
             "anyOf": [
@@ -50869,7 +51341,7 @@
             },
             "type": "array",
             "title": "Warnings",
-            "description": "Codes that were stored in another way than they were sent, see `exact_code`"
+            "description": "Codes that were stored in another way than they were sent, see `exact_code`, and printings that the catalog does not have"
           }
         },
         "type": "object",
@@ -53679,7 +54151,29 @@
               }
             ],
             "title": "Renamed To",
-            "description": "Null: deleted"
+            "description": "The new code. Null, and nothing corrected: deleted"
+          },
+          "name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Name",
+            "description": "Of a corrected set: what it was called"
+          },
+          "corrected": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/SetCorrection"
+              },
+              {
+                "type": "null"
+              }
+            ]
           },
           "at": {
             "anyOf": [
@@ -56270,6 +56764,30 @@
             "type": "array",
             "title": "Candidates"
           },
+          "cardmarket_url": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Cardmarket Url",
+            "description": "Page of exactly this item: typed in by hand, or of its one certain product. null: not certain which, see candidates"
+          },
+          "cardmarket_search": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Cardmarket Search",
+            "description": "Search at Cardmarket for the name and the code"
+          },
           "recorded": {
             "anyOf": [
               {
@@ -56289,6 +56807,8 @@
           "confirmed",
           "tcgplayer_product",
           "candidates",
+          "cardmarket_url",
+          "cardmarket_search",
           "recorded"
         ],
         "title": "ProductLink"
@@ -58831,6 +59351,17 @@
             "type": "array",
             "title": "Options",
             "description": "Possible corrections of a printing"
+          },
+          "wanted": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/PrintingChoice-Output"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Topic 'left': what the correction would have made of the printing"
           }
         },
         "type": "object",
@@ -60139,6 +60670,30 @@
             },
             "type": "array",
             "title": "Notes"
+          },
+          "prices_from": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Prices From",
+            "description": "Day of the oldest price in the value of what is held; null: nothing held has a price"
+          },
+          "prices_to": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Prices To",
+            "description": "Day of the newest one"
           }
         },
         "type": "object",
@@ -60151,7 +60706,9 @@
           "lines",
           "total",
           "timeline",
-          "notes"
+          "notes",
+          "prices_from",
+          "prices_to"
         ],
         "title": "ResultsOut"
       },
@@ -63568,7 +64125,7 @@
             },
             "type": "array",
             "title": "Warnings",
-            "description": "Codes that were stored in another way than they were sent, see `exact_code`"
+            "description": "Codes that were stored in another way than they were sent, see `exact_code`, and printings that the catalog does not have"
           },
           "already_committed": {
             "type": "boolean",
@@ -66243,6 +66800,108 @@
         ],
         "title": "SessionsEnded"
       },
+      "SetCorrected": {
+        "properties": {
+          "undo_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Undo Id"
+          }
+        },
+        "type": "object",
+        "required": [
+          "undo_id"
+        ],
+        "title": "SetCorrected"
+      },
+      "SetCorrection": {
+        "properties": {
+          "name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Name"
+          },
+          "date": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Date"
+          },
+          "picture": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Picture"
+          }
+        },
+        "type": "object",
+        "title": "SetCorrection",
+        "description": "Only what was corrected is there."
+      },
+      "SetData": {
+        "properties": {
+          "set_name": {
+            "type": "string",
+            "maxLength": 200,
+            "minLength": 1,
+            "title": "Set Name",
+            "description": "What the set is called now; several can share a code"
+          },
+          "name": {
+            "anyOf": [
+              {
+                "type": "string",
+                "maxLength": 200
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Name"
+          },
+          "date": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Date",
+            "description": "Day of release; null: not known"
+          }
+        },
+        "type": "object",
+        "required": [
+          "set_name"
+        ],
+        "title": "SetData",
+        "description": "What is not sent stays as it is."
+      },
       "SetDetailResponse": {
         "properties": {
           "set": {
@@ -66508,6 +67167,15 @@
             ],
             "title": "Date"
           },
+          "released": {
+            "type": "string",
+            "enum": [
+              "yes",
+              "announced",
+              "unknown"
+            ],
+            "title": "Released"
+          },
           "cards": {
             "items": {
               "$ref": "#/components/schemas/SetPreviewCard"
@@ -66521,6 +67189,7 @@
           "name",
           "code",
           "date",
+          "released",
           "cards"
         ],
         "title": "SetPreview"
@@ -68888,6 +69557,44 @@
           "lost_for_good"
         ],
         "title": "ThinningPreview"
+      },
+      "ToClaim": {
+        "properties": {
+          "copies": {
+            "type": "integer",
+            "title": "Copies"
+          },
+          "shops": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Shops",
+            "description": "Each once, the newest purchase first"
+          },
+          "amounts": {
+            "additionalProperties": {
+              "type": "number"
+            },
+            "type": "object",
+            "title": "Amounts",
+            "description": "What these copies cost, by currency, without postage"
+          },
+          "without_price": {
+            "type": "integer",
+            "title": "Without Price",
+            "description": "Copies whose price is not known, so they are in no amount"
+          }
+        },
+        "type": "object",
+        "required": [
+          "copies",
+          "shops",
+          "amounts",
+          "without_price"
+        ],
+        "title": "ToClaim",
+        "description": "Copies that never came and for which nobody recorded money back. Those still on their way do not count."
       },
       "TotalsOut": {
         "properties": {

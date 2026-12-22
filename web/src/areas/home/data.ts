@@ -3,6 +3,7 @@ import { queryOptions } from "@tanstack/react-query";
 import { api, take } from "../../api/client";
 import type { components } from "../../api/schema";
 import type { Library } from "../../data/library";
+import { money } from "../../data/money";
 
 export type Status = components["schemas"]["HomeStatus"];
 type Added = components["schemas"]["AddedCopies"];
@@ -56,9 +57,19 @@ export function kindsOf({ cards, printings, stacks }: Library): Record<Kind, num
   return sums;
 }
 
+/** The oldest and the newest day of the prices that are in the value; a price of the card in general is not. */
+export function priceDays({ printings }: Library, shown: ArrayLike<number>): [oldest: string, newest: string] | null {
+  const days = Array.from(shown).filter((printing) => printings.cents[printing]! >= 0 && printings.priceState[printing] !== "card")
+    .flatMap((printing) => printings.priceDate[printing] ?? []).toSorted();
+  return days.length > 0 ? [days[0]!, days.at(-1)!] : null;
+}
+
 /** `0.7 %`; something that is there never becomes 0. */
 export function percent(part: number, whole: number): string {
   if (whole <= 0) return "0 %";
   const share = (part / whole) * 100;
   return share > 0 && share < 0.1 ? "under 0.1 %" : `${share.toLocaleString("en-US", { maximumFractionDigits: 1 })} %`;
 }
+
+/** By currency: `€811.80 + $4.00`. */
+export const sumsOf = (sums: Record<string, number>): string => Object.entries(sums).map(([currency, amount]) => money(amount, currency)).join(" + ") || money(0);

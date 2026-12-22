@@ -196,6 +196,27 @@ test("the deck stays on the page when loading it again fails", async ({ page }) 
   await expect(card(page, 3)).toBeVisible();
 });
 
+test("on a phone the list stays where it is, however long the automatic sentence is", async ({ page }) => {
+  test.skip(!isPhone(page));
+  let sentence = "Mostly Dragons.";
+  await page.route("**/api/v1/decks/summary*", async (route) => {
+    const response = await route.fetch();
+    await route.fulfill({ response, json: { ...(await response.json()), automatic_text: sentence } });
+  });
+  await openDeck(page, "Lantern", [1002, 1003, 1004]);
+  await page.locator(".decks-brief").click();
+  const text = page.locator(".decks-automatic");
+  await expect(text).toContainText(sentence);
+  const top = async () => (await area(page, "Main Deck").boundingBox())!.y + (await page.evaluate(() => scrollY));
+  const before = await top();
+  sentence = "Mostly Dragon monsters, 9 of 17 with an effect.";
+  await card(page, 3).focus();
+  await page.keyboard.press("+");
+  await expect(text).toContainText(sentence);
+  expect(await text.evaluate((one) => { const all = document.createRange(); all.selectNodeContents(one); return new Set([...all.getClientRects()].map(({ bottom }) => Math.round(bottom / 10))).size; })).toBeGreaterThan(1);
+  expect(await top()).toBe(before);
+});
+
 test("a ban list is chosen for the deck and kept", async ({ page }) => {
   await openDeck(page, "Lantern");
   const own = `House ${test.info().project.name}`;
@@ -242,6 +263,7 @@ test("test hand: draw, draw one, mulligan, new hand", async ({ page }) => {
   await expectAccessible(page);
   await shot(page, "hand", true);
   await page.getByRole("tab", { name: "Deck", exact: true }).click();
+  await expect(page.getByRole("tabpanel", { name: "Deck" })).toBeVisible(); // before, the other press would mean the tab that is still open
   await page.getByRole("tab", { name: "Test hand" }).click();
   await expect(hand).toHaveCount(6); // still there
   await page.getByRole("button", { name: "New hand" }).click();
@@ -255,6 +277,23 @@ test("a line of the pull list opens the storage at the slot, in the collection i
   await expect(page.locator('[data-slot="P2-S7"]')).toHaveClass(/storage-here/);
   await expect(page.locator('[data-slot="P2-S7"]')).toBeInViewport();
   await expect(page).toHaveURL(/\/storage\/Oak%20Box\?at=P2-S7$/);
+});
+
+test("the pull list is printed without the frame and its buttons", async ({ page }) => {
+  await page.addInitScript(() => { window.print = () => void (document.title = "printed"); });
+  await openDeck(page, "Lantern", undefined, "?tab=pull");
+  await page.getByRole("button", { name: "Print", exact: true }).click();
+  expect(await page.title()).toBe("printed");
+  await page.emulateMedia({ media: "print" });
+  const box = page.getByRole("region", { name: "Oak Box" });
+  await expect(page.getByRole("heading", { level: 1, name: "Lantern" })).toBeInViewport();
+  await expect(box).toContainText("2×");
+  await expect(box.getByText("P2-S7")).toBeVisible();
+  await expect(box.locator(".check").first()).toBeVisible();
+  for (const gone of [".side", ".top", ".tabbar", ".tabs", ".page-head .btn", ".decks-pull .thumb"]) await expect(page.locator(gone).filter({ visible: true })).toHaveCount(0);
+  await expect(page.locator("body")).toHaveCSS("background-color", "rgb(255, 255, 255)");
+  await expect(box.getByRole("listitem").first()).toHaveCSS("color", /rgb\((0|34|68), /);
+  await shot(page, "pull-print", true);
 });
 
 test("pull list and stats", async ({ page }) => {

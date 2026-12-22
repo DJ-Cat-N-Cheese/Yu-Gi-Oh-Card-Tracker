@@ -441,7 +441,7 @@ def build_server(api: OpenYuGiApi, *, output_dir: Optional[str] = None) -> MCPSe
         request_id: REQUEST_ID = None,
     ) -> Dict[str, Any]:
         """Add copies of a card printing to a collection. Take set_code and rarity from catalog_get_card:
-        unlisted printings are not refused. exact_code: no letters on the card."""
+        unlisted printings only warn. exact_code: no letters on the card."""
         body = {"card_id": card_id, "set_code": set_code, "rarity": rarity, "quantity": quantity,
                 "condition": condition, "language": language, "first_edition": first_edition,
                 "storage_location": storage_location, "image_id": image_id, "variant_id": variant_id, "exact_code": exact_code or None}
@@ -462,12 +462,13 @@ def build_server(api: OpenYuGiApi, *, output_dir: Optional[str] = None) -> MCPSe
         first_edition: bool = False,
         storage_location: Optional[str] = None,
         variant_id: Optional[str] = None,
+        exact_code: bool = False,
     ) -> Dict[str, Any]:
-        """DESTRUCTIVE when lowering (removes copies; ask the user first): set the quantity of one entry. An entry is
-        printing + condition + language + edition + storage; what you leave out means Near Mint, EN, not first edition, no storage."""
+        """DESTRUCTIVE when lowering (removes copies; ask the user first): set the quantity of one entry
+        (printing, condition, language, edition, storage); no storage_location means the copies in none."""
         body = {"card_id": card_id, "set_code": set_code, "rarity": rarity, "quantity": quantity,
                 "condition": condition, "language": language, "first_edition": first_edition,
-                "storage_location": storage_location, "variant_id": variant_id}
+                "storage_location": storage_location, "variant_id": variant_id, "exact_code": exact_code or None}
         r = await call("PATCH", f"/collections/{seg(collection)}/cards/{seg(card_id)}",
                        json={k: v for k, v in body.items() if v is not None})
         return changed(r, f"Set {card_id} {set_code} {rarity} to {quantity} in {collection}",
@@ -835,12 +836,12 @@ def build_server(api: OpenYuGiApi, *, output_dir: Optional[str] = None) -> MCPSe
 
     @tool(read_only=True, needs=("GET", "/prices/value", PRICES))
     async def prices_value(
-        item: Annotated[str, Field(description="card:<card id>/<variant id> or sealed:cm-<Cardmarket product number>")],
+        item: Annotated[str, Field(description="card:<card id>/<variant id> or sealed:cm-<product number>")],
         day: Annotated[Optional[str], Field(description="YYYY-MM-DD; default today")] = None,
-        products: Annotated[bool, Field(description="Also the market products behind the value")] = False,
+        products: Annotated[bool, Field(description="Also the products behind it and the Cardmarket page")] = False,
     ) -> Dict[str, Any]:
         """What one printing or sealed product is worth, in EUR, with range and certainty. amount null: unknown, not 0.
-        link_confirmed false: not proven which version the prices belong to; the amount is then the cheapest one."""
+        link_confirmed false: not proven which version it is; the amount is the cheapest one."""
         data = (await call("GET", "/prices/value", params={"item": item, "day": day})).data
         if products:
             await api.require("GET", "/prices/links", PRICES)

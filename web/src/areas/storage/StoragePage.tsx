@@ -48,7 +48,7 @@ import { Tabs } from "../../ui/Tabs";
 import { useMedia } from "../../ui/useMedia";
 import { BinderPages } from "./BinderPages";
 import { binderOf, freeSlots, placeSearch, sectionsOf, slotsOf } from "./layout";
-import { isNamed, startSort, STORAGE_SORTS, type StorageSort, type StorageSortKey, useStorageQuestion } from "./question";
+import { isNamed, startSort, STORAGE_SORT_KEYS, STORAGE_SORTS, type StorageSort, useStorageQuestion } from "./question";
 import { StackWall } from "./StackWall";
 import { useDeleteStorage } from "./useDeleteStorage";
 
@@ -360,7 +360,7 @@ function StorageView({ name }: { name: string }) {
             <MenuButton
               label={`Sort: ${STORAGE_SORTS[sortKey]}`}
               entries={[
-                ...(Object.keys(STORAGE_SORTS) as StorageSortKey[]).filter((key) => key !== "relevance").map((key) => ({ label: STORAGE_SORTS[key], checked: key === sortKey, onSelect: () => setSort(startSort(key)) })),
+                ...STORAGE_SORT_KEYS.filter((key) => key !== "relevance").map((key) => ({ label: STORAGE_SORTS[key], checked: key === sortKey, onSelect: () => setSort(startSort(key)) })),
                 "line",
                 { label: "Reversed", checked: descending !== startSort(sortKey).descending, onSelect: () => setSort({ ...sort, descending: !descending }) },
               ]}

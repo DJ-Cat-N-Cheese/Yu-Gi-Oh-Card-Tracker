@@ -41,8 +41,10 @@ test("the language of card texts holds, and a refused choice goes back", async (
   await expect(part(page).getByText(/The disk is full/)).toBeVisible();
   await expect(language).toHaveValue("en");
   await page.unroute("**/api/v1/settings/app");
+  const saved = page.waitForResponse((answer) => answer.url().endsWith("/api/v1/settings/app") && answer.request().method() === "PATCH");
   await language.selectOption("it");
   await expect(part(page).getByText("Italian texts are not here yet.")).toBeVisible();
+  expect((await saved).status()).toBe(200); // the choice is shown before it is saved
   await page.reload();
   await expect(language).toHaveValue("it");
   await language.selectOption("en");
@@ -461,4 +463,15 @@ test("the text of a card begins with the language from Settings", async ({ page 
   await page.getByRole("tab", { name: "Card text" }).click();
   await expect(page.getByRole("radio", { name: "German" })).toBeChecked();
   expect(asked).not.toContain("en");
+});
+
+test("About names the licenses, where the pictures come from, and where a problem is reported", async ({ page }) => {
+  await openSignedIn(page, "/settings?tab=about");
+  await expect(part(page).getByText("YGOPRODeck, YGOResources, Yugipedia")).toBeVisible();
+  await expect(part(page).getByText(/not made or approved by Konami/)).toBeVisible();
+  await expect(part(page).getByRole("link", { name: "MIT" })).toHaveAttribute("href", /\/LICENSE$/);
+  await expect(part(page).getByRole("listitem").filter({ hasText: "Report a problem" }).getByRole("link")).toHaveAttribute("href", /\/issues\/new$/);
+  await expectNoSidewaysScroll(page);
+  await expectAccessible(page);
+  await shot(page, "about");
 });

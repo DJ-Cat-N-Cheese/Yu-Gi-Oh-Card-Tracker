@@ -9,18 +9,18 @@ import { useUndoEntry } from "../../data/lastUndo";
 import { overviewQuery } from "../../data/rowPicture";
 import { Button, ButtonLink } from "../../ui/Button";
 import { Dialog } from "../../ui/Dialog";
-import { counted } from "../../ui/Figures";
 import { Icon } from "../../ui/Icon";
 import { LargePicture } from "../../ui/LargePicture";
 import { LoadingRows } from "../../ui/Loading";
 import { MenuButton } from "../../ui/Menu";
 import { Note } from "../../ui/Note";
 import { NotSavedNote } from "../../ui/NotSavedNote";
+import { NowAfter } from "../../ui/NowAfter";
 import { Empty, Page } from "../../ui/Page";
 import { List, Row, Thumb } from "../../ui/Row";
 import { useArrived } from "../../ui/useArrived";
 import { questionsQuery, repairQuery } from "./data";
-import { type Answers, type Choice, type Group, groupQuestions, type Question, scanOf, someText, withImages } from "./questions";
+import { type Answers, type Choice, type Group, groupQuestions, type Question, scanOf, someText, withImages, withPictures } from "./questions";
 import { useAnswers } from "./useAnswers";
 
 const FIRST = 8;
@@ -35,16 +35,26 @@ export function Component() {
   const arrived = useArrived(useQuery(overviewQuery).isPending); // "Your card" stands before the answers
   const { change, answer, hidden } = useAnswers();
   const undo = useUndoEntry();
-  const groups = useMemo(() => {
-    if (!updates.data || !repairs.data) return undefined;
-    const open = updates.data.filter(({ id }) => !hidden.has(id));
-    const faults = repairs.data.groups.map((group) => ({ ...group, entries: group.entries.filter(({ id }) => !hidden.has(id)) })).filter(({ entries }) => entries.length > 0);
-    return groupQuestions(open, faults);
-  }, [updates.data, repairs.data, hidden]);
+  // What comes while somebody answers waits behind a button: a new row would push the others away under the finger.
+  const [known, setKnown] = useState<ReadonlySet<string>>(new Set());
+  const { groups, fresh } = useMemo(() => {
+    if (!updates.data || !repairs.data) return { fresh: [] };
+    const open = [...updates.data, ...repairs.data.groups.flatMap(({ entries }) => entries)].map(({ id }) => id).filter((id) => !hidden.has(id));
+    const shown = new Set(open.filter((id) => known.has(id)));
+    const faults = repairs.data.groups.map((group) => ({ ...group, entries: group.entries.filter(({ id }) => shown.has(id)) })).filter(({ entries }) => entries.length > 0);
+    return { groups: groupQuestions(updates.data.filter(({ id }) => shown.has(id)), faults), fresh: open.filter((id) => !known.has(id)) };
+  }, [updates.data, repairs.data, hidden, known]);
+  const takeIn = () => setKnown(new Set([...known, ...fresh]));
+  if (arrived && groups?.length === 0 && fresh.length > 0) takeIn(); // nothing stands there that could move
   const failed = [updates, repairs].find(({ data, error }) => error && !data);
 
   return (
-    <Page title="Questions" actions={<MenuButton label="More" entries={[undo]} />}>
+    <Page title="Questions" actions={
+      <div className="updates-questions-top">
+        <span role="status">{groups && fresh.length > 0 && <Button small onClick={() => { takeIn(); document.querySelector<HTMLElement>("h1")?.focus(); }}>{fresh.length.toLocaleString("en-US")} new {fresh.length === 1 ? "question" : "questions"}</Button>}</span>
+        <MenuButton label="More" entries={[undo]} />
+      </div>
+    }>
       <NotSavedNote change={change} />
       {failed ? <Note kind="bad" action={<Button small onClick={() => void failed.refetch()}>Try again</Button>}>{messageOf(failed.error)}</Note>
         : !groups || !arrived ? <LoadingRows label="Loading the questions" />
@@ -57,7 +67,7 @@ export function Component() {
 function GroupOf({ group, onAnswer }: { group: Group; onAnswer: OnAnswer }) {
   const [count, setCount] = useState(FIRST);
   const [ticked, setTicked] = useState<ReadonlySet<string>>(new Set());
-  const { id, title, reason, questions } = group;
+  const { id, title, reason, summary, questions } = group;
   const picked = new Set(questions.map((question) => question.id).filter((one) => ticked.has(one))); // answered ones are gone
   const { all, none } = picked.size > 0 ? group.some(picked) : group;
   // Somebody else answered what was ticked. The buttons must not mean all the others then.
@@ -75,6 +85,7 @@ function GroupOf({ group, onAnswer }: { group: Group; onAnswer: OnAnswer }) {
       <div className="updates-questions-head">
         <div>
           <h2 id={heading}>{title} <small>{questions.length.toLocaleString("en-US")}</small></h2>
+          {summary.length > 0 && <p className="small"><NowAfter outcomes={[{ changes: summary }]} /></p>}
           {reason && <p className="small">{capital(reason)}</p>}
         </div>
         {gone > 0 && (
@@ -122,7 +133,7 @@ interface QuestionRowProps {
 }
 
 function QuestionRow({ question, onAnswer, tick }: QuestionRowProps) {
-  const { card, name, detail, texts, copies, reason, images, yes, no, onCard } = question;
+  const { card, name, detail, stays, owned, texts, reason, images, yes, no, onCard } = question;
   const [chosen, setChosen] = useState<readonly number[]>(images.length === 1 ? images : []);
   const [comparing, setComparing] = useState(false);
   const [looking, setLooking] = useState(false);
@@ -131,6 +142,7 @@ function QuestionRow({ question, onAnswer, tick }: QuestionRowProps) {
     nextFocus(event.currentTarget);
     onAnswer(images.length > 0 ? withImages(send, chosen) : send, label, name);
   };
+  const nowAfter = <NowAfter outcomes={withPictures(question, chosen)} />;
   const buttons = (
     <>
       {onCard && card !== undefined && <ButtonLink small to={cardAddress(card)}>Open card<span className="sr">, {name}</span></ButtonLink>}
@@ -144,7 +156,7 @@ function QuestionRow({ question, onAnswer, tick }: QuestionRowProps) {
       before={<Thumb picture={card === undefined ? undefined : cardPicture(card)} />}
       title={name}
       {...(card !== undefined && { to: cardAddress(card) })}
-      detail={<span className="updates-question-detail">{detail}{copies > 0 && ` · ${counted(copies, "copy")}`}{reason && <span>{capital(reason)}</span>}</span>}
+      detail={<span className="updates-question-detail">{stays}{nowAfter}{owned && <span>{owned}</span>}{reason && <span>{capital(reason)}</span>}</span>}
       actions={
         <span className="updates-question-do">
           {images.length > 1 && (
@@ -162,7 +174,7 @@ function QuestionRow({ question, onAnswer, tick }: QuestionRowProps) {
           {buttons}
           {scan && (
             <Dialog open={looking} onClose={() => setLooking(false)} title={name} wide>
-              <p>{detail}</p>
+              <p>{stays}{nowAfter}</p>
               <div className="updates-question-scan">
                 <figure><img src={`/api/v1/card-scans/${scan.scan_id}/picture?size=full`} alt={`Your card, ${scan.set_code}`} /><figcaption><Icon name="camera" /> Your card</figcaption></figure>
                 <figure><CatalogPicture card={card!} /><figcaption>Catalog picture</figcaption></figure>

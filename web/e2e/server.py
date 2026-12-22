@@ -44,15 +44,30 @@ def _keep_edits(file: str, quantity: int, interrupted: bool = False, condition: 
     return name
 
 
+def _old_storage(file: str, name: str) -> None:
+    """A storage as an older version could name it, with the copies that have none yet."""
+    from src.core.models import StorageDefinition
+    from src.core.persistence import persistence
+
+    collection = persistence.load_collection(file)
+    collection.storage_definitions.append(StorageDefinition(name=name))
+    for entry in (entry for card in collection.cards for variant in card.variants for entry in variant.entries):
+        entry.storage_location = entry.storage_location or name
+    persistence.save_collection(collection, file)
+
+
 def _ask(name: str, kinds: str, card: int = 1200) -> int:
     """Open questions about the card database, one for each of ``kinds``; ``name`` makes them the test's own."""
     from src.services.updates import catalog_updates as catalog
     from src.services.updates import tell_pages
 
     facts = {"printing": {"set_code": f"NEW-EN{card}", "set_name": "New Set", "rarity": "Rare", "image_id": card},
-             "artwork": {"set_code": f"DS{card % 90 + 10}-EN900", "set_name": "Demo Set", "rarities": ["Rare"], "artworks": 3, "image_ids": [1002, 1003]},
+             "artwork": {"set_code": f"DS{card % 90 + 10}-EN900", "set_name": "Demo Set", "rarities": ["Rare"], "artworks": 3, "current_images": [1001], "image_ids": [1002, 1003]},
              "field": {"field": "desc", "current": f"Fictional text of card {card - 1000}.", "proposed": "A corrected text. " * 12},
-             "many_changes": {"since": name}, "unlisted": {"set_code": "DS10-EN902", "variant_id": "none"},
+             "many_changes": {"since": name, "field": "cards", "current": 14178, "proposed": 13002, "examples": [
+                 {"card_id": 1002, "name": "Example Owl", "field": "level", "current": 4, "proposed": 7},
+                 {"card_id": 1003, "name": "Example Bear", "field": "card_sets", "current": "DS12-EN003, Rare", "proposed": None}]},
+             "unlisted": {"set_code": "DS10-EN902", "set_name": "Demo Set", "rarity": "Rare", "variant_id": "none"},
              "renumbered": {"field": "id", "current": card, "proposed": 9999}}
     asked = [{"id": f"{name}-{at}", "group": f"{name}-{at}", "kind": kind, "language": "en", "card_id": card + at, "name": f"{name} {at + 1}",
               "reason": "only one source says so", "seen": "2026-12-22", **facts[kind]} for at, kind in enumerate(kinds.split(","))]
@@ -104,6 +119,7 @@ def main() -> None:
         app = create_app()
         app.router.routes.insert(0, APIRoute("/e2e/keep-edits", _keep_edits, methods=["POST"]))
         app.router.routes.insert(0, APIRoute("/e2e/ask", _ask, methods=["POST"]))
+        app.router.routes.insert(0, APIRoute("/e2e/old-storage", _old_storage, methods=["POST"]))
         install_money_scenes(app)
         # The requests of the tests themselves use a connection again without looking whether the server closes it just then
         # (after 5 s), and fail with "socket hang up". What the page does when an answer is lost is tested in cards.spec.

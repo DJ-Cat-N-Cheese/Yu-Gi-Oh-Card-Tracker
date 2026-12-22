@@ -63,6 +63,15 @@ class EntryChanged(ConflictError):
     """Somebody else changed the entry since it was looked at."""
 
 
+class Claim(NamedTuple):
+    """Copies that never came, for which no money back is recorded."""
+
+    copies: int
+    shops: List[str]
+    amounts: Dict[str, int]
+    without_price: int
+
+
 class Taken(NamedTuple):
     lot: Optional[Lot]  # None: copies nobody recorded a purchase for
     quantity: int
@@ -270,6 +279,16 @@ class MoneyEntries:
                 of.copies += entry.copies if entry.type == "buy" else 0
         return EntryList(shown[offset:offset + limit], len(shown), dict(totals), counts, sorted({_same(e.platform): e.platform for e in everything if e.platform}.values()),
                          sum(e.date is None for e in fits) if since or until else 0)
+
+    def to_claim(self) -> Claim:
+        everything, *_ = self._all()
+        missing = [(entry, line) for entry in everything if entry.type == "buy" and entry.counted for line in entry.lines if line.not_refunded]
+        amounts: Counter = Counter()
+        for entry, line in missing:
+            if line.amount is not None:
+                amounts[entry.currency] += round(line.amount * line.not_refunded / line.quantity)
+        return Claim(sum(line.not_refunded for _, line in missing), list(dict.fromkeys(entry.counterparty for entry, _ in missing if entry.counterparty)),
+                     dict(amounts), sum(line.not_refunded for _, line in missing if line.amount is None))
 
     def _find(self, entry_id: str) -> Tuple[Entry, Book]:
         entries, orders, book = self._all()

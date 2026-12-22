@@ -164,7 +164,7 @@ export function useSave(onSaved?: () => void) {
     },
     refreshes: [...REFRESHES, "collections"],
     onSaved: (saved, { items, collection }) => {
-      if (saved === "elsewhere") return void say("Already saved on another device.");
+      if (saved === "elsewhere") return void say("Already saved.");
       const text = `${cardsOf(saved?.cards ?? items.length)} saved to ${collectionName(saved?.collection ?? collection ?? "the collection")}${saved?.in_review ? `, ${saved.in_review.toLocaleString("en-US")} still in Review` : ""}`;
       sayDone(client, text, saved && { undo_id: saved.operation_id });
       saved?.warnings.forEach((warning) => say(warning, { bad: true }));

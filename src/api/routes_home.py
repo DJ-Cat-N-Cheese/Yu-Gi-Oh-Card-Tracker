@@ -3,6 +3,7 @@
 import asyncio
 import logging
 import time
+from collections import Counter
 from datetime import date
 from typing import Any, Callable, Dict, List
 
@@ -10,10 +11,11 @@ from fastapi import Query
 
 from src.api import common
 from src.api.common import _io_bound, make_router
-from src.api.models_home import AddedCopies, HomeMoney, HomeStatus, OwnChangesOpen, RunningOpening, WaitingImport
+from src.api.models_home import AddedCopies, HomeMoney, HomeStatus, OwnChangesOpen, RunningOpening, ToClaim, WaitingImport
 from src.services import scanning, updates
 from src.services.catalog_overlay import OverlayDamaged, OverlayLost
 from src.services.import_drafts import service as drafts
+from src.services.money_entries import MoneyEntries
 from src.services.purchases_service import purchases_service
 from src.services.sealed import openings
 from src.services.ygo_api import ygo_service
@@ -56,6 +58,19 @@ def _own_changes() -> OwnChangesOpen:
     return OwnChangesOpen(missing=0, damaged=False)
 
 
+def _card_questions() -> Dict[str, int]:
+    catalog = updates.catalog_updates
+    found = Counter(question["kind"] for question in catalog.questions())
+    found.update({group["topic"]: len(group["entries"]) for group in catalog.repair.status()["groups"]})
+    return dict(found)
+
+
+def _to_claim() -> ToClaim:
+    found = MoneyEntries(purchases_service).to_claim()
+    return ToClaim(copies=found.copies, shops=found.shops, amounts={currency: cents / 100 for currency, cents in found.amounts.items()},
+                   without_price=found.without_price)
+
+
 def _money() -> HomeMoney:
     spent = purchases_service.spend_summary()
     return HomeMoney(orders=spent["orders"], total={currency: sums["total"] for currency, sums in spent["per_currency"].items()},
@@ -64,7 +79,7 @@ def _money() -> HomeMoney:
 
 PARTS: Dict[str, Callable[[], Any]] = {
     "scans_to_check": _scans_to_check, "openings": _openings, "imports": _imports, "failed_updates": _failed_updates,
-    "own_changes": _own_changes, "money": _money,
+    "own_changes": _own_changes, "card_questions": _card_questions, "to_claim": _to_claim, "money": _money,
 }
 
 

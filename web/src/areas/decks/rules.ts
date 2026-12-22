@@ -1,6 +1,5 @@
 import type { components } from "../../api/schema";
 import { money, shortDate } from "../../data/money";
-import type { Library } from "../../data/library";
 import type { BanListInfo, Summary } from "./data";
 
 type Problem = components["schemas"]["DeckProblem"];
@@ -63,24 +62,3 @@ export function verdict({ banlist, family, date, state, problems, unavailable, r
   if (state === "within_limits") return { list, kind: "open", text: "Within the limits", why: reason ?? undefined };
   return { list, kind: "open", text: short || "not checked", why: reason ?? undefined };
 }
-
-export interface Limits {
-  /** Copies the list allows; 3 where it says nothing. */
-  allowed: (passcode: number) => number;
-  /** Points per copy; undefined for a list that has none. */
-  points: ((passcode: number) => number) | undefined;
-}
-const ALLOWED: Record<string, number> = { forbidden: 0, limited: 1, "semi-limited": 2 };
-export const NO_LIMITS: Limits = { allowed: () => 3, points: undefined };
-
-/** Whichever artwork the list names, it means the card. */
-export function limitsOf(library: Pick<Library, "cardOf">, list: components["schemas"]["BanListContent"]): Limits {
-  const key = (passcode: number) => library.cardOf.get(passcode) ?? -passcode;
-  const entries = new Map(Object.entries(list.cards).map(([id, value]) => [key(Number(id)), value]));
-  if (list.type === "genesys") {
-    return { allowed: () => 3, points: (passcode) => Number(entries.get(key(passcode)) ?? 0) || 0 };
-  }
-  return { allowed: (passcode) => ALLOWED[entries.get(key(passcode))?.toLowerCase() ?? ""] ?? 3, points: undefined };
-}
-
-export const limitWord = (allowed: number): string | undefined => ({ 0: "Forbidden", 1: "Limited to 1", 2: "Limited to 2" })[allowed];

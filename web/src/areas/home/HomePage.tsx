@@ -1,19 +1,19 @@
 import "./home.css";
 
 import { type UseQueryResult, useQueries, useQuery } from "@tanstack/react-query";
-import { useMemo } from "react";
-import { useSearchParams } from "react-router";
+import { useEffect, useMemo, useState } from "react";
 
 import { messageOf } from "../../api/errors";
 import { cardAddress, cardPicture } from "../../data/addresses";
 import { summarise } from "../../data/copies";
 import { homeQuery } from "../../data/home";
 import { type Library, printingName, printingPrice } from "../../data/library";
-import { money, type TotalValue } from "../../data/money";
+import { money, pricesWords, type TotalValue } from "../../data/money";
 import { collectionName, type OpenCollection } from "../../data/openCollection";
 import { useOwnedLibrary } from "../../data/openLibrary";
 import { evaluate, type Result, sortBy, type Totals } from "../../data/query/evaluate";
 import { EMPTY_FILTER } from "../../data/query/filter";
+import { lastFan, rememberFan } from "../../data/recent";
 import { overviewQuery, rowPicture } from "../../data/rowPicture";
 import { Button, ButtonLink } from "../../ui/Button";
 import { CardTile } from "../../ui/CardTile";
@@ -23,7 +23,8 @@ import { Link } from "../../ui/Link";
 import { Bone, Loading, LoadingWall } from "../../ui/Loading";
 import { Note } from "../../ui/Note";
 import { Empty, Page } from "../../ui/Page";
-import { addedHere, addedQuery, percent, type Status } from "./data";
+import { useAddress } from "../../ui/useAddress";
+import { addedHere, addedQuery, percent, priceDays, type Status, sumsOf } from "./data";
 import { Waiting } from "./Waiting";
 import { WhatYouOwn } from "./WhatYouOwn";
 
@@ -34,7 +35,7 @@ const SHELF = 6;
 export function Component() {
   const { library, error, pricesError, retry, open, isOld } = useOwnedLibrary(["open", "all"]);
   const status = useQuery(homeQuery);
-  const [params, setParams] = useSearchParams();
+  const [params, setParams] = useAddress();
   const top = useMemo(() => library && evaluate(library, { filter: OWNED, sort: sortBy("price"), view: "printings" }), [library]);
   const stacks = useMemo(() => library && evaluate(library, { filter: OWNED, sort: sortBy("name"), view: "stacks" }), [library]);
   if (error) {
@@ -53,12 +54,12 @@ export function Component() {
       isOld={isOld}
       band={{
         className: isEmpty ? "home-band home-band--empty" : "home-band",
-        before: library && top && !isEmpty ? <Fan library={library} top={top} /> : null,
+        before: <Fan library={library} top={top} />,
         below: (
           <>
             {!totals ? <Bone className="home-value-bone" /> : isEmpty ? (
               <p className="home-start"><b>{open.file === null && open.from === "open" ? "There is no collection yet" : "No cards yet"}</b> Scan your first cards, or add them by hand.</p>
-            ) : <Value totals={totals} open={open} pricesFailed={pricesError !== null} spent={status.data?.money} />}
+            ) : <Value totals={totals} days={priceDays(library!, top!.printing)} open={open} pricesFailed={pricesError !== null} spent={status.data?.money} />}
             <div className="home-start-buttons">
               <ButtonLink look="main" to="/scan"><Icon name="camera" />Scan cards</ButtonLink>
               <ButtonLink to="/add"><Icon name="plus" />Add by hand</ButtonLink>
@@ -94,18 +95,25 @@ export function Component() {
   );
 }
 
-/** The three most valuable cards, in the catalog's pictures. They are only decoration. */
-function Fan({ library, top }: { library: Library; top: Result }) {
-  const cards = [...new Set(top.card.slice(0, 30))].slice(0, 3);
-  const pictures = cards.flatMap((card) => library.cards.images[card]!.slice(0, 1));
+const NO_PICTURES = [undefined, undefined, undefined];
+
+/** The three most valuable cards, in the catalog's pictures. They are only decoration. Until the cards are known: those of the last time. */
+function Fan({ library, top }: { library: Library | undefined; top: Result | undefined }) {
+  const [last] = useState(lastFan);
+  const known = useMemo(() => library && top && [...new Set(top.card.slice(0, 30))].slice(0, 3).flatMap((card) => library.cards.images[card]!.slice(0, 1)), [library, top]);
+  useEffect(() => {
+    if (known) rememberFan(known);
+  }, [known]);
+  const pictures = known ?? last ?? NO_PICTURES;
+  if (pictures.length === 0) return null; // an empty collection
   return (
     <div className="home-fan" aria-hidden="true">
-      {pictures.map((image, place) => <img key={image} className={`home-fan-${place}`} src={cardPicture(image)} alt="" decoding="async" />)}
+      {pictures.map((image, place) => <span key={place} className={`home-fan-${place}`}>{image !== undefined && <img key={image} src={cardPicture(image)} alt="" decoding="async" />}</span>)}
     </div>
   );
 }
 
-function Value({ totals: { value, copies }, open, pricesFailed, spent }: { totals: Pick<Totals, "value" | "copies">; open: OpenCollection; pricesFailed: boolean; spent: Status["money"] | undefined }) {
+function Value({ totals: { value, copies }, days, open, pricesFailed, spent }: { totals: Pick<Totals, "value" | "copies">; days: ReturnType<typeof priceDays>; open: OpenCollection; pricesFailed: boolean; spent: Status["money"] | undefined }) {
   const where = open.from === "all" ? "all collections" : collectionName(open.file ?? "");
   const bought = Object.entries(spent?.this_month ?? {}).filter(([, amount]) => amount !== 0);
   const none = pricesFailed || value.copiesWithoutPrice + value.copiesGeneral === copies;
@@ -116,6 +124,7 @@ function Value({ totals: { value, copies }, open, pricesFailed, spent }: { total
         {none ? <span className="home-value-none">No prices</span> : <>{value.uncertain > 0 && <><span aria-hidden="true">≈ </span><span className="sr">about </span></>}{money(value.amount, value.currency)}</>}
       </p>
       <ul className="home-facts">
+        {!none && days && <li>{pricesWords(...days)}</li>}
         {!pricesFailed && value.copiesGeneral > 0 && <li><b>≈ {money(value.general, value.currency)}</b> for {counted(value.copiesGeneral, "copy")} with only a card price</li>}
         {bought.length > 0 && <li><b>{sumsOf(Object.fromEntries(bought))}</b> bought this month{open.files && open.files.length > 1 && open.from !== "all" && ", all collections"}</li>}
         {!pricesFailed && value.copiesWithoutPrice > 0 && value.copiesWithoutPrice < copies && <li><b>{value.copiesWithoutPrice.toLocaleString("en-US")}</b> without price</li>}
@@ -191,7 +200,6 @@ function Collection({ library, totals }: { library: Library; totals: Totals }) {
   );
 }
 
-const sumsOf = (sums: Record<string, number>): string => Object.entries(sums).map(([currency, amount]) => money(amount, currency)).join(" + ") || money(0);
 
 function Money({ status: { data, error } }: { status: UseQueryResult<Status> }) {
   if (error && !data) return null; // "Waiting for you" says so, and asks again for both

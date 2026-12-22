@@ -19,7 +19,7 @@ favourites and tags keep them in order. **Import** reads `.ydk` files and links 
 The tabs:
 
 - **Test hand**: five cards, shuffled anew each time, and the chances to open well.
-- **Pull list**: where in your storages the cards are.
+- **Pull list**: where in your storages the cards are, to tick off or to print.
 - **Stats**: levels, attack, types and more.
 - **Suggestions**: what your [assistant](MCP.md) proposes. You decide what is taken.
 

@@ -2,7 +2,6 @@ import "./scan.css";
 
 import { useQuery } from "@tanstack/react-query";
 import { useDeferredValue, useMemo, useState } from "react";
-import { useSearchParams } from "react-router";
 
 import { messageOf } from "../../api/errors";
 import { cardAddress, cardPicture } from "../../data/addresses";
@@ -27,7 +26,9 @@ import { RangeField } from "../../ui/RangeField";
 import { Row } from "../../ui/Row";
 import { Segmented } from "../../ui/Segmented";
 import { SelectionBar } from "../../ui/SelectionBar";
+import { useAddress } from "../../ui/useAddress";
 import { useArrived } from "../../ui/useArrived";
+import { useMedia } from "../../ui/useMedia";
 import { VirtualList, VirtualWall } from "../../ui/Virtual";
 import { priceOf, seen, useClear, useSave, useItemsChange, useOneMore, useTakeOut } from "./data";
 import { exportSession } from "./export";
@@ -71,7 +72,7 @@ export function Component() {
 }
 
 function useListQuestion(inPacks: boolean) {
-  const [params, setParams] = useSearchParams();
+  const [params, setParams] = useAddress();
   const [text, setText] = useState(params.get("q") ?? "");
   const wanted = useDeferredValue(text);
   const question = useMemo<ListQuestion>(() => {
@@ -138,6 +139,7 @@ function All({ save, session, items, target }: { save: ReturnType<typeof useSave
   const packs = useMemo(() => byPack(groups), [groups]);
   const isFiltered = Object.keys(ranges).length > 0 || question.text.trim() !== "" || question.uncertain || Object.keys(question.facets).length > 0;
   const saved = items.filter(({ filed }) => filed).length;
+  const isPhone = useMedia("(max-width: 699px)");
   const remove = (gone: readonly Item[]) => (gone[0]?.filed ? takeOut.run(gone[0]) : change.run({ action: "remove", items: seen(gone) }));
   const remove1 = ({ items: [first] }: Group) => () => remove([first!]);
   const select = (next: ReadonlySet<string>) => {
@@ -205,6 +207,9 @@ function All({ save, session, items, target }: { save: ReturnType<typeof useSave
     ? <VirtualWall id={id} label={label} count={some.length} render={(index) => tile(some[index]!, index)} />
     : <VirtualList id={id} label={label} count={some.length} render={(index) => row(some[index]!, inPack)} />);
 
+  // Beside the pictures there is no room on a phone, so it stands above them and stays there.
+  const saving = chosen.length === 0 && <div className="scan-all-save"><SaveCards save={save} session={session} ready={ready} target={target} /></div>;
+
   return (
     <Page
       title="Scanned cards"
@@ -222,6 +227,7 @@ function All({ save, session, items, target }: { save: ReturnType<typeof useSave
         </div>
       }
     >
+      {isPhone && saving}
       <div className="scan-bar">
         <SearchInput label="Search" value={text} onChange={search} />
         <Chips label="Filters">
@@ -252,8 +258,9 @@ function All({ save, session, items, target }: { save: ReturnType<typeof useSave
       {groups.length === 0 ? <Empty icon="search" title="No card matches" action={<Button onClick={clearFilters}>Clear filters</Button>} /> : (
         <>
           <div className="scan-select">
-            {look === "tiles" && <Button look="quiet" small aria-pressed={selecting} onClick={() => (selecting ? stopSelecting() : setSelecting(true))}>{selecting ? "Done" : "Select"}</Button>}
+            {/* First, because the other one is only there with pictures: the look may be known late, and then this one would move. */}
             <Button look="quiet" small onClick={() => select(new Set(groups.flatMap((group) => group.items.map(({ id }) => id))))}>Select all {shown}</Button>
+            {look === "tiles" && <Button look="quiet" small aria-pressed={selecting} onClick={() => (selecting ? stopSelecting() : setSelecting(true))}>{selecting ? "Done" : "Select"}</Button>}
             {isFiltered && <span className="small" role="status">{shown} of {cardsOf(items.length)}</span>}
           </div>
           <div className="scan-all">
@@ -267,7 +274,7 @@ function All({ save, session, items, target }: { save: ReturnType<typeof useSave
         {chosen.every(canSayFrom) && <Button onClick={() => setAsking(chosen)}>From product</Button>}
         {!chosen.some(({ filed }) => filed) && <><Button onClick={() => setChanging(chosen)}>Change</Button><Button look="danger" busy={change.busy} onClick={() => remove(chosen)}>Remove</Button></>}
       </SelectionBar>
-      {chosen.length === 0 && <div className="scan-all-save"><SaveCards save={save} session={session} ready={ready} target={target} /></div>}
+      {!isPhone && saving}
       <ChangeDialog items={changing} library={library} onClose={() => setChanging(undefined)} onDone={stopSelecting} />
       <FromDialog items={asking} onClose={() => setAsking(undefined)} onDone={stopSelecting} />
       <Dialog open={filtering} onClose={() => setFiltering(false)} title="Filters" actions={<><Button onClick={clearFilters}>Clear filters</Button><Button look="main" onClick={() => setFiltering(false)}>Show {cardsOf(shown)}</Button></>}>

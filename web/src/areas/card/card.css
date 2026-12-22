@@ -12,6 +12,7 @@
 .card-facts li + li { padding: 4px 10px; border-radius: 8px; background: var(--up); color: var(--ink); font-weight: 600; }
 .card-price { display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 10px; }
 .card-price .price { font-size: var(--t-figure); font-weight: 700; color: var(--ink); }
+.card-shop { display: inline-flex; align-self: center; min-height: var(--h-s); } /* centred: empty while it loads, it has no baseline */
 .card-actions { display: flex; flex-wrap: wrap; gap: 10px; }
 .card-text { max-width: 68ch; white-space: pre-line; }
 .card-copy-lines { display: grid; justify-items: start; gap: 4px; margin-top: 4px; }
@@ -51,3 +52,4 @@
 .card-bought h3 { display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 8px; margin: 0 0 4px; font-size: 1rem; }
 .card-bought h3 small, .card-bought-not-here { color: var(--mute); font-weight: 400; }
 .card-bought-not-here { margin: 8px 0 4px; }
+.card-limit { padding: 2px 7px; border-radius: 6px; background: var(--warn); color: var(--on-status); font-weight: 700; }

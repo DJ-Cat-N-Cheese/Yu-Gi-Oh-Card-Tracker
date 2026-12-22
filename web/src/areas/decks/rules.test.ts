@@ -1,7 +1,8 @@
 import { expect, test } from "vitest";
 
+import { limitsOf } from "../../data/banLists";
 import type { Summary } from "./data";
-import { eachText, limitsOf, listName, missingCost, verdict } from "./rules";
+import { eachText, listName, missingCost, verdict } from "./rules";
 
 const legality = (part: Partial<Summary["legality"]>): Summary["legality"] => ({ banlist: null, family: null, date: null, state: "not_checked", problems: [], ...part });
 const price = (exact: boolean) => ({ amount: "2.00", currency: "EUR", exact }) as NonNullable<Summary["missing"][number]["price"]>;

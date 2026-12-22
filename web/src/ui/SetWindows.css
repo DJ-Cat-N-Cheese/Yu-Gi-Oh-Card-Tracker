@@ -1,0 +1,2 @@
+.set-form { display: grid; gap: var(--s4); min-width: 0; }
+.set-new { max-height: 46vh; overflow-y: auto; }

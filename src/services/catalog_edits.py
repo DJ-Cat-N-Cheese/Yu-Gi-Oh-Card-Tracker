@@ -198,7 +198,7 @@ class CatalogEdits:
             entries = {int(cid): entry for cid, entry in (doc.get("cards") or {}).items()}
             names = self._names_of_deleted({cid for cid in entries if cid not in index}, language)
             items = [self._line(cid, entry, index.get(cid), names.get(cid)) for cid, entry in entries.items()]
-            sets = [{"set": rule.get("old") or rule.get("prefix"), "renamed_to": rule.get("new"), "at": rule.get("at")}
+            sets = [{"set": rule.get("old") or rule.get("prefix"), "renamed_to": rule.get("new"), "name": rule.get("name"), "corrected": rule.get("data"), "at": rule.get("at")}
                     for rule in doc.get("set_rules") or []]
             return {"cards": sorted(items, key=lambda line: (line["name"].casefold(), line["card_id"])), "sets": sets}
 

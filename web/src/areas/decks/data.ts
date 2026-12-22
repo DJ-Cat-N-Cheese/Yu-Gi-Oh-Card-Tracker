@@ -13,12 +13,12 @@ import { say } from "../../ui/say";
 import type { Cards } from "./deck";
 import type { DeckItem } from "./deckList";
 
+export { type BanListInfo, banListQuery, banListsQuery } from "../../data/banLists";
 export { deckAddress, deckId, deckName } from "../../data/deckNames";
 
 type Schemas = components["schemas"];
 export type Deck = Schemas["DeckPage"];
 export type Summary = Schemas["DeckSummary"];
-export type BanListInfo = Schemas["BanListInfo"];
 
 /** What the server calls "in no storage". */
 export const NO_STORAGE = "__UNASSIGNED__";
@@ -122,16 +122,6 @@ export const pullListQuery = ({ folder, filename }: Place, collection: string) =
   queryOptions({
     queryKey: ["decks", "pull-list", folder, filename, collection],
     queryFn: ({ signal }) => take(api.GET("/api/v1/decks/{filename}/pull-list", { params: { path: { filename }, query: { folder, collection } }, signal })),
-  });
-
-export const banListsQuery = queryOptions({
-  queryKey: ["decks", "ban-lists"],
-  queryFn: ({ signal }) => take(api.GET("/api/v1/banlists", { params: { query: { details: true } }, signal })) as Promise<BanListInfo[]>,
-});
-export const banListQuery = (name: string) =>
-  queryOptions({
-    queryKey: ["decks", "ban-list", name],
-    queryFn: ({ signal }) => take(api.GET("/api/v1/banlists/{name}", { params: { path: { name } }, signal })),
   });
 
 const given = ({ collection, storage }: CountFrom) => ({ ...(collection && { collection }), ...(collection && storage && { storage }) });

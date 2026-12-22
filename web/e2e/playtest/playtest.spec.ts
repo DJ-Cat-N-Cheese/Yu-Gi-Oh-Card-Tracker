@@ -51,6 +51,17 @@ async function showOtherHand(page: Page): Promise<void> {
   if (isPhone(page)) await page.getByRole("button", { name: "5 cards in hand" }).click();
 }
 
+test("the own hand is in sight without scrolling, also with the hand of the other side", async ({ page }) => {
+  test.skip(isPhone(page) || (page.viewportSize()?.width ?? 0) < 1100, "the board of a wide window");
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await openGame(page);
+  await expect(page.getByRole("group", { name: "Hand of the other side" }).getByRole("button")).toHaveCount(5);
+  await expect(hand(page).getByRole("button")).toHaveCount(5);
+  await page.evaluate(() => window.scrollTo(0, 0));
+  for (const card of await hand(page).getByRole("button").all()) await expect(card).toBeInViewport({ ratio: 1 });
+  await shot(page, "play-1440x900");
+});
+
 test("shows both sides and passes the checks", async ({ page }) => {
   const duel = await openGame(page);
   await expect(hand(page).getByRole("button")).toHaveCount(5);

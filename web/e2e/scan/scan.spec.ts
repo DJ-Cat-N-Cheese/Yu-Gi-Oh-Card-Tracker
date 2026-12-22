@@ -168,6 +168,40 @@ test("a card that changed meanwhile is not saved as something else", async ({ pa
   expect(await copiesIn(page, file)).toBe(1);
 });
 
+for (const rotation of [0, 90, 180, 270] as const) {
+  test(`a camera turned by ${rotation}: its whole picture is seen in a wide and a tall window, with the frame on the card`, async ({ page }) => {
+    await emptySession(page, `Turned ${rotation}`);
+    await change(page, "PATCH", "/scan/session", { rotation });
+    await fakeCamera(page, { rotation });
+    await startScanning(page);
+    await lay(page, 27);
+    await expect(recent(page)).toHaveCount(1);
+    await expect(recent(page).first()).toContainText("EN027");
+    const own = page.viewportSize()!;
+    const places = () => page.locator(".scan-view").evaluate((view) => [view, view.querySelector("video")!, view.querySelector("polygon")!].map((element) => element.getBoundingClientRect().toJSON() as DOMRect));
+    for (const size of [own, { width: own.height, height: own.width }]) {
+      await page.setViewportSize(size);
+      await expect(async () => {
+        const [view, picture, frame] = (await places()) as [DOMRect, DOMRect, DOMRect];
+        expect(picture.left).toBeGreaterThan(view.left - 1);
+        expect(picture.top).toBeGreaterThan(view.top - 1);
+        expect(picture.right).toBeLessThan(view.right + 1);
+        expect(picture.bottom).toBeLessThan(view.bottom + 1);
+        expect(Math.max(picture.width / view.width, picture.height / view.height)).toBeCloseTo(1, 1);
+        // Where `fakeCamera.ts` draws the card.
+        const crop = Math.min(picture.width, (picture.height * 9) / 16);
+        const cropHeight = (crop * 16) / 9;
+        const near = 0.05 * crop;
+        expect(Math.abs(frame.left - (picture.left + (picture.width - crop) / 2 + (16 / 135) * crop))).toBeLessThan(near);
+        expect(Math.abs(frame.width - (103 / 135) * crop)).toBeLessThan(near);
+        expect(Math.abs(frame.top - (picture.top + (picture.height - cropHeight) / 2 + (18 / 240) * cropHeight))).toBeLessThan(near);
+        expect(Math.abs(frame.height - (150 / 240) * cropHeight)).toBeLessThan(near);
+      }).toPass({ timeout: 5000 });
+      await expectNoSidewaysScroll(page);
+    }
+  });
+}
+
 test("a blocked camera says how to allow it", async ({ page }) => {
   await emptySession(page, "Blocked");
   await fakeCamera(page, { refuse: "NotAllowedError" });
@@ -522,7 +556,7 @@ test("two pages save the same cards: once, and the slower one is told", async ({
     await route.fallback();
   }, { times: 1 });
   await page.getByRole("button", { name: "Save 1 card" }).click();
-  await expect(page.getByRole("region", { name: "Messages" }).getByText("Already saved on another device.")).toBeVisible();
+  await expect(page.getByRole("region", { name: "Messages" }).getByText("Already saved.", { exact: true })).toBeVisible();
   expect(await copiesIn(page, file)).toBe(1);
 });
 
@@ -762,7 +796,11 @@ test("the scanned cards as pictures: open, take one out with the right button, s
   await expect(page.getByRole("dialog", { name: "Crimson Dragon 3" })).toBeVisible();
   await page.getByRole("dialog").getByRole("button", { name: "Cancel" }).click();
   await expect(page.getByRole("dialog", { name: "Crimson Dragon 3" })).toHaveCount(0);
-  if (!isPhone(page)) {
+  if (isPhone(page)) { // Save and Review stand above the pictures and cover none
+    const review = (await page.locator("main").getByRole("link", { name: /^Review/ }).boundingBox())!;
+    expect(review.y + review.height).toBeLessThanOrEqual((await tiles.first().boundingBox())!.y);
+    await expect(page.locator("main").getByRole("button", { name: /^Save 3 of 4 cards/ })).toBeInViewport({ ratio: 1 });
+  } else {
     await tiles.filter({ has: page.getByRole("button", { name: /^Look at Crimson Dragon 3/ }) }).click({ button: "right" });
     await expect.poll(async () => (await items(page)).length).toBe(3); // one copy, not both
     await messages(page).getByRole("button", { name: "Undo", exact: true }).first().click();

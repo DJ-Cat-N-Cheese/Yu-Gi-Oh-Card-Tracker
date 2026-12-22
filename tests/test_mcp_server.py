@@ -15,6 +15,7 @@ import json
 import logging
 import os
 from typing import Any, Dict, List
+from unittest.mock import patch
 
 import httpx
 import pytest
@@ -607,6 +608,30 @@ def test_a_key_cannot_join_another_keys_correlation_id(app_env):
     assert other.headers["x-openyugi-correlation-id"] != "shared-id-123"
     actors = {e["actor"]["name"] for e in audit.query(correlation_id="shared-id-123")["items"]}
     assert actors == {"agent-write"}
+
+
+def test_after_a_restart_the_history_knows_whose_correlation_id_it_is(app_env):
+    """#610: the ids in memory are gone, the entries are not."""
+    async def post(scope, name, correlation):
+        headers = {"Authorization": f"Bearer {app_env.keys[scope]}", "X-OpenYuGi-Correlation-Id": correlation}
+        async with httpx.AsyncClient(transport=app_env.api(scope).transport, base_url="http://testserver") as http:
+            answer = await http.post("/api/v1/collections", json={"name": name}, headers=headers)
+            assert answer.status_code == 201, answer.text
+            return answer.headers["x-openyugi-correlation-id"]
+
+    assert run(post("write", "One", "kept-id-1234")) == "kept-id-1234"
+    with audit.batch(correlation_id="by-the-person"):
+        audit.record("settings", "x", "update", before={"a": 1}, after={"a": 2}, summary="A person's change")
+    auth_middleware._CORRELATION_OWNERS.clear()  # as after a restart
+    assert run(post("admin", "Two", "kept-id-1234")) != "kept-id-1234"
+    assert run(post("admin", "Three", "by-the-person")) != "by-the-person"
+    assert run(post("admin", "Four", "kept-id-12345")) == "kept-id-12345"  # only contains the other one
+    assert run(post("write", "Five", "kept-id-1234")) == "kept-id-1234"
+    assert {e["actor"]["name"] for e in audit.query(correlation_id="kept-id-1234")["items"]} == {"agent-write"}
+
+    auth_middleware._CORRELATION_OWNERS.clear()
+    with patch.object(audit, "keys_of", side_effect=OSError("unreadable")):
+        assert run(post("write", "Six", "kept-id-1234")) != "kept-id-1234"
 
 
 def test_price_and_purchase_tools_against_the_real_routes(app_env, tmp_path, monkeypatch):

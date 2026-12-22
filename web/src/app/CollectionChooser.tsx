@@ -1,5 +1,4 @@
 import { useEffect, useEffectEvent, useState } from "react";
-import { useSearchParams } from "react-router";
 
 import { type CollectionTask, collectionWindows as windows } from "../areas/cards";
 import { goneText } from "../data/collectionNames";
@@ -7,6 +6,7 @@ import { collectionName, type OwnedFrom, useCollectionGone, useOpenCollection } 
 import { Waiting } from "../ui/Dialog";
 import { MenuButton, type MenuEntry } from "../ui/Menu";
 import { say } from "../ui/say";
+import { useAddress } from "../ui/useAddress";
 
 /** The pages that only count or show copies, and what they can count from besides the open collection. */
 const COUNTS_FROM: Record<string, Exclude<OwnedFrom, "open">[]> = { "/": ["all"], "/cards": ["all"], "/sets": ["all", "none"], "/decks": ["all", "none"] };
@@ -16,7 +16,7 @@ const WORDS = { all: "All collections", none: "No collection" };
 
 /** `?open=Main.json` in an address opens that collection. Links from outside and old bookmarks have it. */
 function useCollectionInAddress(files: string[] | undefined, choose: (file: string) => void) {
-  const [params, setParams] = useSearchParams();
+  const [params, setParams] = useAddress();
   const wanted = params.get("open");
   const open = useEffectEvent((file: string) => {
     if (files?.includes(file)) choose(file);

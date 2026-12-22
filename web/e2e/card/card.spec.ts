@@ -1,8 +1,10 @@
 import { expect, type Page } from "@playwright/test";
 
 import { test } from "../quiet";
-import { change, expectAccessible, expectNoSidewaysScroll, isPhone, makeCollection, openSignedIn, ownCollection } from "../app/helpers";
+import { change, expectAccessible, expectNoSidewaysScroll, isPhone, later, makeCollection, openSignedIn, ownCollection } from "../app/helpers";
 import { addScan, CARD, printingsOf, type TestPrinting } from "./helpers";
+
+declare const process: { env: Record<string, string | undefined> }; // no Node types are installed
 
 const [BLUE, GREEN, RED] = ["#33a", "#3a3", "#a33"];
 const strip = (page: Page, of: "card" | "printing") => page.getByRole("group", { name: `Pictures of this ${of}` }).getByRole("button");
@@ -169,20 +171,92 @@ test("a copy that becomes equal to another one is counted together only if that 
   await expect(rows).toHaveCount(2);
 });
 
+test("a single picture stands alone: no row of small ones, and no way to the scanner in it", async ({ page }) => {
+  const { first } = await start(page);
+  await addScan(page, { card_id: CARD, ...first, colour: RED! });
+  const shot = async (name: string) => {
+    if (process.env.SHOTS) await page.screenshot({ path: `${process.env.SHOTS}/${name}-${test.info().project.name}.png` });
+  };
+  const none = { card_id: CARD, catalog: [{ picture_id: CARD, photo: false }], real: [], confirmed: [], scans: [], open_scans: 0, deleted_scans: [] };
+  await page.route(`**/api/v1/card-pictures/${CARD}`, (route) => route.fulfill({ json: none })); // other tests scan this card too
+  const known = page.waitForResponse(`**/api/v1/card-pictures/${CARD}`);
+  await page.goto(at(first));
+  await known;
+  await expect(page.getByRole("button", { name: "Add to deck" })).toBeVisible();
+  await expect(big(page)).toBeVisible();
+  await expect(page.locator(".card-gallery-strip")).toHaveCount(0);
+  await expectNoSidewaysScroll(page);
+  await shot("one-picture");
+  await page.unroute(`**/api/v1/card-pictures/${CARD}`);
+  await page.reload();
+  await expect(strip(page, "printing").nth(1)).toBeVisible();
+  await expect(page.locator(".card-gallery a[href='/scan']")).toHaveCount(0);
+  await shot("two-pictures");
+});
+
 test("the buttons stay where they are when the scans arrive", async ({ page }) => {
   const { first } = await start(page);
   await addScan(page, { card_id: CARD, ...first, colour: RED! });
   await page.route("**/api/v1/card-pictures/**", async (route) => {
-    await new Promise((next) => setTimeout(next, 2000));
+    await new Promise((next) => setTimeout(next, 1000));
     await route.continue();
   });
   await page.goto(`/cards/${CARD}`);
   const button = page.getByRole("button", { name: "Add to deck" });
   await expect(button).toBeVisible();
   const before = (await button.boundingBox())!.y;
-  await expect(strip(page, "card").nth(1)).toHaveCount(0); // measured before they were there
+  // On a phone they stand below the pictures and come with them.
+  if (!isPhone(page)) await expect(strip(page, "card")).toHaveCount(0);
   await expect(strip(page, "card").nth(1)).toBeVisible();
   expect(Math.abs((await button.boundingBox())!.y - before)).toBeLessThan(2);
+});
+
+test("the buttons still stand where they were some seconds after everything has arrived", async ({ page }) => {
+  const { first } = await start(page);
+  const button = page.getByRole("button", { name: "Add copy" });
+  for (const scans of [0, 1]) {
+    if (scans) await addScan(page, { card_id: CARD, ...first, colour: RED! });
+    await page.goto(`/cards/${CARD}`);
+    await expect(button).toBeVisible();
+    if (scans) await expect(strip(page, "card").nth(1)).toBeVisible();
+    await page.waitForLoadState("networkidle");
+    const before = (await button.boundingBox())!.y;
+    await page.waitForTimeout(5000); // longer than any page waits for an answer
+    expect(Math.abs((await button.boundingBox())!.y - before), `${scans} scans`).toBeLessThan(2);
+  }
+});
+
+test("no answer for the pictures: the buttons come all the same, and stay where they are when it arrives late", async ({ page }) => {
+  const { first, second } = await start(page);
+  await addScan(page, { card_id: CARD, ...first, colour: RED! });
+  await addScan(page, { card_id: CARD, ...second, colour: BLUE! });
+  const button = page.getByRole("button", { name: "Add copy" });
+  const place = async () => (await button.boundingBox())!.y + (await page.evaluate(() => window.scrollY));
+  for (const [address, of] of [[`/cards/${CARD}`, "card"], [at(first), "printing"]] as const) {
+    const answer = later();
+    await page.route("**/api/v1/card-pictures/**", async (route) => {
+      await answer.promise;
+      const response = await route.fetch();
+      await route.fulfill({ response, json: { ...((await response.json()) as object), open_scans: 1 } });
+    });
+    await page.goto(address);
+    await expect(button).toBeVisible();
+    await expect(page.getByText("Your scans are still loading.")).toBeVisible();
+    await page.waitForTimeout(500);
+    if (of === "printing") { // another printing makes the gallery anew, but nothing waits a second time
+      const before = await place();
+      await copies(page).getByRole("button", { name: second.set_code }).first().click();
+      await expect(page).toHaveURL(new RegExp(second.set_code));
+      await expect(page.getByText("Your scans are still loading.")).toBeVisible({ timeout: 500 });
+      expect(Math.abs((await place()) - before)).toBeLessThan(2);
+    }
+    const before = await place();
+    answer.resolve();
+    await expect(strip(page, of).nth(1)).toBeVisible();
+    await expect(page.getByText("1 scan waits in Review")).toBeVisible();
+    expect(Math.abs((await place()) - before)).toBeLessThan(2);
+    await page.unrouteAll({ behavior: "ignoreErrors" });
+  }
 });
 
 test("copies go into the chosen part of a deck, three at most", async ({ page }) => {
@@ -655,6 +729,52 @@ test("prices of today name their source and age, and what was paid leads to its 
   await expectNoSidewaysScroll(page);
 });
 
+test("the page leads to the printing at Cardmarket, and says so if it is not certain which one that is", async ({ page }) => {
+  const { first, german, second } = await start(page);
+  const link = (name: string) => page.locator("main").getByRole("link", { name, exact: true });
+  const shop = "https://www.cardmarket.com/en/YuGiOh/Products";
+  // Nothing is known here yet: a search. For a German copy it is that of the printing in the catalog.
+  for (const { set_code: code, rarity } of [first, german]) {
+    await page.goto(at({ set_code: code, rarity }));
+    await expect(link("Search on Cardmarket")).toHaveAttribute("href", new RegExp(`Products/Search\\?searchString=.+${first.set_code}$`));
+  }
+  await expect(link("Search on Cardmarket")).toHaveAttribute("rel", "noopener noreferrer");
+  await expect(link("Search on Cardmarket")).toHaveAttribute("target", "_blank");
+
+  const sent: unknown[] = [];
+  const versions = [[2003, "2.00"], [3003, "50.00"], [4003, null]].map(([number, amount]) => ({ cardmarket_product: number, amount, currency: "EUR", url: `${shop}?idProduct=${number}` }));
+  let stated: { cardmarket: number } | null = null;
+  await page.route("**/api/v1/prices/links*", async (route) => {
+    const request = route.request();
+    if (request.method() !== "GET") sent.push(request.method() === "PUT" ? (request.postDataJSON() as { cardmarket_product: number }).cardmarket_product : request.method());
+    if (request.method() === "PUT") stated = { cardmarket: 3003 };
+    if (request.method() === "DELETE") stated = null;
+    const candidates = stated ? versions.slice(1, 2) : versions;
+    await route.fulfill({ json: { item: "card:1/x", method: stated ? "recorded" : "unconfirmed", confirmed: stated !== null, tcgplayer_product: null, recorded: stated, candidates, cardmarket_url: stated ? candidates[0]!.url : null, cardmarket_search: `${shop}/Search?searchString=x` } });
+  });
+  await page.goto(at(second));
+  const several = page.getByRole("button", { name: "Cardmarket, 3 versions" });
+  await several.click();
+  const window = page.getByRole("dialog", { name: "Versions on Cardmarket" });
+  await expect(window).toContainText(second.set_code);
+  await expect(window.getByRole("listitem")).toContainText(["€2.00", "€50.00", "No price"]);
+  await expect(window.getByRole("link", { name: "Look at product 2003" })).toHaveAttribute("href", `${shop}?idProduct=2003`);
+  await expectAccessible(page, "[role=dialog]");
+  await window.getByRole("button", { name: "Keep product 3003" }).click();
+  await expect(link("Cardmarket")).toHaveAttribute("href", `${shop}?idProduct=3003`);
+  await page.locator(".toast", { hasText: "Version kept" }).getByRole("button", { name: "Undo" }).click();
+  await expect(several).toBeVisible();
+  // Later it can still be forgotten.
+  await several.click();
+  await window.getByRole("button", { name: "Keep product 3003" }).click();
+  await expect(link("Cardmarket")).toBeVisible();
+  await more(page, "Chosen Cardmarket version");
+  await window.getByRole("button", { name: "Forget the choice" }).click();
+  await expect(several).toBeVisible();
+  expect(sent).toEqual([3003, "DELETE", 3003, "DELETE"]);
+  await expectNoSidewaysScroll(page);
+});
+
 test("a copy can get a set code and a rarity that the catalog does not have", async ({ page }) => {
   const { first } = await start(page);
   await page.goto(`/cards/${CARD}`);
@@ -675,4 +795,34 @@ test("a copy can get a set code and a rarity that the catalog does not have", as
   await page.getByRole("button", { name: "Undo", exact: true }).click();
   await expect(copies(page)).not.toContainText("ZZZZ-EN999");
   await expect(copies(page)).toContainText(first.set_code);
+});
+
+const banList = (name: string, rest: object) => ({ name, family: name.split("_")[0], kind: "limits", date: "2026-10-19", date_seen: false, own: false, newest: true, cards: 1, max_points: null, unclear: null, ...rest });
+test("the card text says what the newest ban list and the points list say, and nothing moves when they come", async ({ page }) => {
+  await start(page);
+  const lists = [banList("TCG_2026-07-01", { newest: false }), banList("TCG_2026-10-19", {}), banList("Genesys_2026-12-01", { kind: "points", max_points: 100 }), banList("TCG_mine", { own: true })];
+  const gate = later();
+  await page.route("**/api/v1/banlists**", async (route) => {
+    const name = new URL(route.request().url()).pathname.split("/banlists/")[1];
+    if (!name) return route.fulfill({ json: lists });
+    await gate.promise;
+    return route.fulfill({ json: name === "TCG_2026-10-19" ? { type: "classical", cards: { [CARD]: "Limited" } } : name.startsWith("Genesys") ? { type: "genesys", cards: { [CARD]: "15" } } : { type: "classical", cards: { [CARD]: "Forbidden" } } });
+  });
+  await page.goto(`/cards/${CARD}?tab=text`);
+  const facts = page.locator(".card-details").filter({ hasText: "TCG ban list" });
+  await expect(facts).toContainText("TCG ban list…Genesys…");
+  const { height } = (await facts.boundingBox())!;
+  gate.resolve();
+  await expect(facts).toContainText("TCG ban listLimited to 1Genesys15 points");
+  expect(Math.abs((await facts.boundingBox())!.height - height)).toBeLessThan(2);
+  await expectNoSidewaysScroll(page);
+  await expectAccessible(page);
+});
+
+test("an answer that never comes does not hide the copies for good", async ({ page }) => {
+  await start(page);
+  await page.route(/\/api\/v1\/collections$/, () => undefined); // taken, and never answered
+  await page.goto(`/cards/${CARD}`);
+  await expect(page.getByText("Loading your copies")).toBeAttached();
+  await expect(copies(page)).toBeVisible({ timeout: 8000 });
 });

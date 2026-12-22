@@ -33,6 +33,15 @@ test("the storages are found, sorted and lead to their cards; cards without one 
   await expect(page.getByRole("list", { name: "Storages" }).getByRole("listitem").first()).toContainText("Binder, 6 pages of 9");
   await expectAccessible(page);
   await expectNoSidewaysScroll(page);
+  const add = await button(page, "New storage").evaluate((element) => {
+    const { right, height } = element.getBoundingClientRect();
+    return { free: document.documentElement.clientWidth - right, height, one: parseFloat(getComputedStyle(element).minHeight) };
+  });
+  expect(add.free, "as far from the edge as the rest of the page").toBeGreaterThanOrEqual(16);
+  expect(add.height, "in one line").toBe(add.one);
+  // The sums of a large collection. Only the text changes, so the page itself notices nothing.
+  await page.locator(".storage-top .figures b").evaluateAll((all) => all.forEach((one) => (one.lastChild!.nodeValue = "1,234,567.89")));
+  await expectNoSidewaysScroll(page);
   await menu(page, "Sort: Name", "Reversed");
   await expect(names).toHaveText(["Tin 10", "Tin 9", "Staples", "Blue", "No storage yet"]);
   await page.locator("main").getByRole("searchbox").fill("desk");
@@ -78,6 +87,27 @@ test("a storage is made with its pages and photo, edited, and comes back after d
   await expect(toast(page, "Undone")).toBeVisible();
   expect(await places(page, file)).toEqual([expect.stringContaining(": Navy - x1")]);
   await expect(page.locator(".storage-name")).toHaveText(["Navy", "Red"]);
+});
+
+test("an older storage with a slash in its name can be opened, renamed and deleted", async ({ page }) => {
+  const file = await stored(page, "Slash", [], [{ copy: copies[0]!, storage: null }]);
+  for (const name of ["Rares/Holos", "Old/Tin"]) expect((await page.request.post(`/e2e/old-storage?${new URLSearchParams({ file, name })}`)).ok()).toBe(true);
+  await openSignedIn(page, "/storage");
+  await page.locator(".storage-name").filter({ hasText: "Rares/Holos" }).click();
+  await expect(page.locator("h1")).toHaveText("Rares/Holos");
+  await expect(tiles(page)).toHaveCount(1);
+  await page.reload();
+  await expect(page.locator("h1")).toHaveText("Rares/Holos");
+  const dialog = page.getByRole("dialog", { name: /Edit/ });
+  await menu(page, "More", "Edit");
+  await dialog.getByLabel("Name", { exact: true }).fill("Rares");
+  await dialog.getByRole("button", { name: "Save" }).click();
+  await expect(page.locator("h1")).toHaveText("Rares");
+  expect(await places(page, file)).toEqual([expect.stringContaining(": Rares - x1")]);
+  await page.goto("/storage/Old%2FTin");
+  await menu(page, "More", "Delete"); // an empty one goes without a question
+  await expect(page).toHaveURL(/\/storage$/);
+  await expect(page.locator(".storage-name")).toHaveText(["Rares"]);
 });
 
 test("a binder opens where a link points, a tap opens the card, and the pages turn", async ({ page }) => {
@@ -357,7 +387,7 @@ test("Edit saves only what was changed here; what another device did stays, and 
   await change(page, "PATCH", path, { description: "Top shelf", dividers: ["Traps", "Spells", "Other device"], layout_type: "box" });
   await dialog.getByRole("textbox", { name: "Name of the section" }).first().fill("Hand traps");
   await dialog.getByRole("button", { name: "Save" }).click();
-  await expect(dialog.getByText(/It was changed on another device/)).toBeVisible();
+  await expect(dialog.getByText(/It was changed meanwhile/)).toBeVisible();
   await expect(dialog.getByLabel("Description")).toHaveValue("Top shelf");
   await expect(dialog.getByRole("textbox", { name: "Name of the section" })).toHaveCount(3);
   expect((await now()).dividers).toEqual(["Traps", "Spells", "Other device"]); // nothing is saved yet

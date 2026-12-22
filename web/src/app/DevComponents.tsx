@@ -1,7 +1,6 @@
 import "./DevComponents.css";
 
 import { type ReactNode, useMemo, useState } from "react";
-import { useSearchParams } from "react-router";
 
 /* oxlint-disable no-restricted-imports -- only here, to try the windows out before a page places them */
 /* oxlint-enable no-restricted-imports */
@@ -33,6 +32,7 @@ import { AmountField, CheckBox, DateField, PasswordField, RadioList, SearchInput
 import { Figures } from "../ui/Figures";
 import { FileDrop } from "../ui/FileDrop";
 import { Fold } from "../ui/Fold";
+import { Icon } from "../ui/Icon";
 import { LargePicture } from "../ui/LargePicture";
 import { JobStatus } from "../ui/JobStatus";
 import { Bone, Loading, LoadingRows, LoadingWall } from "../ui/Loading";
@@ -51,6 +51,7 @@ import { Segmented } from "../ui/Segmented";
 import { SelectionBar } from "../ui/SelectionBar";
 import { Stepper } from "../ui/Stepper";
 import { type Column, type Sort, Table } from "../ui/Table";
+import { useAddress } from "../ui/useAddress";
 import { fieldsReady, useField } from "../ui/useField";
 import { useAmount, useDay, useSetCode } from "../ui/useReadField";
 import { Tabs } from "../ui/Tabs";
@@ -82,7 +83,7 @@ const SEVERAL: CopySummary = {
 const JOB: Job = { id: "demo", kind: "demo", title: "Fetching card pictures", state: "running", done: 1200, total: 4000, counts: { downloaded: 1200 }, can_cancel: true, ended_at: "2026-01-02T10:00:00+00:00" };
 
 export function Component() {
-  const [params] = useSearchParams();
+  const [params] = useAddress();
   const wanted = params.get("part");
   return (
     <Page title="Components" intro="Everything in src/ui. Copy from here." actions={<Button look="main">Main action</Button>}>
@@ -137,6 +138,8 @@ function Basics() {
         <Button small>Small</Button>
         <Button disabled>Disabled</Button>
         <Button busy>Saving</Button>
+        <Button small busy>Save copy</Button>
+        <Button busy><Icon name="file" />Import</Button>
         <ButtonLink to="/">Link</ButtonLink>
         <IconButton icon="edit" label="Edit" />
       </Section>
@@ -256,6 +259,7 @@ function Windows() {
       <Section title="Short messages">
         <Button onClick={() => { setCount(count - 1); say("1 copy removed", { undo: () => { setCount(count); say("1 copy is back"); } }); }}>Remove one</Button>
         <Button onClick={() => say("The card could not be saved. Try again.", { bad: true })}>Fail</Button>
+        <Button onClick={() => say(`${LONG_NAME} could not be moved to ${LONG_NAME}. It lies where it was before. Look at the storage, then try again.`, { bad: true })}>Fail at length</Button>
         <p data-testid="count">{count} copies</p>
       </Section>
       <Dialog open={open === "form"} onClose={close} title="Move 3 cards" actions={<><Button onClick={close}>Cancel</Button><Button look="main" onClick={() => { close(); say("3 cards moved"); }}>Move</Button></>}>

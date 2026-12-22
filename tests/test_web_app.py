@@ -226,14 +226,18 @@ def pictures(tmp_path, monkeypatch):
 
 def test_a_picture_with_its_version_is_kept_and_otherwise_checked_again(server, pictures):
     path = pictures / "images_dir" / "7.jpg"
-    path.write_bytes(JPEG)
+    for file in (path, pictures / "images_dir" / "7_high.jpg", pictures / "flags_dir" / "de.png",
+                 pictures / "sets_dir" / "LOB.jpg", pictures / "storage" / "box.jpg"):
+        file.write_bytes(JPEG)
     client, version = server.browser(), media.picture_version(str(path))
     fresh = client.get(f"/media/cards/7?v={version}")
     assert fresh.content == JPEG and fresh.headers["content-type"] == "image/jpeg"
     assert fresh.headers["cache-control"] == media.IMMUTABLE and fresh.headers["cache-control"].startswith("private")
-    for address in ("/media/cards/7", "/media/cards/7?v=old"):
+    # A person can replace the picture of a set or a storage, and then it has to show at once.
+    for address, kept in (("/media/cards/7", media.KEEP), ("/media/cards/7?size=large", media.KEEP), ("/media/flags/de", media.KEEP),
+                          ("/media/cards/7?v=old", media.REVALIDATE), ("/media/sets/LOB", media.REVALIDATE), ("/media/storage/box.jpg", media.REVALIDATE)):
         response = client.get(address)
-        assert response.headers["cache-control"] == media.REVALIDATE
+        assert response.headers["cache-control"] == kept, address
         assert client.get(address, headers={"If-None-Match": response.headers["etag"]}).status_code == 304
     assert client.get("/media/cards/7", headers=server.bearer("read")).status_code == 200
 
@@ -280,6 +284,21 @@ def test_the_card_back(server, pictures, monkeypatch):
     assert client.get("/media/card-back").content == JPEG
 
 
+def test_the_picture_somebody_chose_for_a_set_is_shown_wherever_its_code_is(server, pictures, monkeypatch):
+    name = "a" * 24 + ".jpg"
+
+    async def info(code):
+        return {"code": code, "picture": name}
+
+    monkeypatch.setattr(media.ygo_service, "get_set_info", info)
+    monkeypatch.setattr(media.image_manager, "sets_dir", str(pictures / "sets"))
+    client = server.browser()
+    assert client.get(f"/media/own-sets/{name}").status_code == 404
+    (pictures / "sets" / "own").mkdir(parents=True)
+    (pictures / "sets" / "own" / name).write_bytes(JPEG)
+    assert client.get(f"/media/own-sets/{name}").content == client.get("/media/sets/LOB").content == JPEG
+
+
 @pytest.mark.asyncio
 async def test_a_picture_is_fetched_once_and_failures_are_remembered():
     import asyncio
@@ -299,7 +318,7 @@ async def test_a_picture_is_fetched_once_and_failures_are_remembered():
 
 
 @pytest.mark.parametrize("address", [
-    "/media/cards/0", "/media/cards/abc", "/media/cards/..%2f7", "/media/cards/7?size=../x", "/media/sets/..",
+    "/media/cards/0", "/media/cards/abc", "/media/cards/..%2f7", "/media/cards/7?size=../x", "/media/sets/..", "/media/own-sets/..%2fsecret.txt",
     "/media/sets/a%2fb", "/media/flags/deu", "/media/flags/..", "/media/storage/..%2f..%2fsecret.txt",
     "/media/storage/.hidden.jpg", "/media/storage/Main.json", "/media/storage/link.jpg",
 ])

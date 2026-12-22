@@ -4,7 +4,7 @@ import { useNavigate } from "react-router";
 
 import { messageOf } from "../api/errors";
 import { useLibrary, useServerHits } from "../data/catalog";
-import { deckAddress, deckNamesQuery, deckPlace, findDecks } from "../data/deckNames";
+import { deckAddress, deckNamesQuery, deckPlace, findDecks, isNamed } from "../data/deckNames";
 import { useOpenCollection } from "../data/openCollection";
 import { quickResults } from "../data/query/quick";
 import { forgetRecent, recent, rememberSearch } from "../data/recent";
@@ -13,6 +13,7 @@ import { SearchList, type SearchGroup } from "../ui/SearchList";
 import { findPlaces } from "./findPlaces";
 
 const CLEAR = "clear";
+const ALL_DECKS = "all-decks";
 const MOST_DECKS = 4;
 
 /** The results of the quick search. Loaded ahead when the browser is idle, together with the menus. */
@@ -25,7 +26,16 @@ export function QuickSearchList({ label, text, onText, onDone }: { label: string
   const found = useMemo((): SearchGroup[] => {
     const pages = findPlaces(text).slice(0, 4);
     const { cards, sets } = library ? quickResults(library, text, serverHits) : { cards: [], sets: [] };
+    const allDecks = findDecks(decks.data ?? [], text);
+    const ownDecks = allDecks.slice(0, MOST_DECKS);
+    const deckGroup: SearchGroup = { label: "Decks", items: [
+      ...ownDecks.map(({ id, name, folder }) => ({ key: `deck-${id}`, label: name, detail: folder, icon: "decks" as const, to: deckAddress(deckPlace(id)) })),
+      ...(allDecks.length > MOST_DECKS ? [{ key: ALL_DECKS, label: `All ${allDecks.length} decks`, icon: "decks" as const, to: `/decks?${new URLSearchParams({ q: text.trim() })}` }] : []),
+    ] };
+    // Whoever types the whole name of a deck wants that deck: Enter opens the first line.
+    const isDeck = ownDecks[0] !== undefined && isNamed(ownDecks[0], text);
     return [
+      ...(isDeck ? [deckGroup] : []),
       { label: "Cards", items: cards.map(({ card, copies }) => ({
         key: `card-${library!.cards.id[card]}`,
         label: library!.cards.name[card]!,
@@ -34,7 +44,7 @@ export function QuickSearchList({ label, text, onText, onDone }: { label: string
         to: cardAddress(library!.cards.id[card]!),
       })) },
       { label: "Sets", items: sets.map((set) => ({ key: `set-${set.id}`, label: set.name, detail: set.code, icon: "sets" as const, to: setAddress(set.id) })) },
-      { label: "Decks", items: findDecks(decks.data ?? [], text).slice(0, MOST_DECKS).map(({ id, name, folder }) => ({ key: `deck-${id}`, label: name, detail: folder, icon: "decks" as const, to: deckAddress(deckPlace(id)) })) },
+      ...(isDeck ? [] : [deckGroup]),
       { label: "Pages", items: pages.map((place) => ({ key: place.to, label: place.label, icon: place.icon, to: place.to })) },
     ].filter((group) => group.items.length > 0);
   }, [library, text, serverHits, decks.data]);

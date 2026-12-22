@@ -2,10 +2,10 @@ import "./sealed.css";
 
 import { useQuery } from "@tanstack/react-query";
 import { useState } from "react";
-import { useSearchParams } from "react-router";
+import { useNavigate } from "react-router";
 
 import { messageOf } from "../../api/errors";
-import { longDate } from "../../data/money";
+import { longDate, pricesWords } from "../../data/money";
 import { centsOf, isRunning, type Opening, openingAddress, openingsQuery, ownPicture, useAsOpened, useOpeningNews } from "../../data/openings";
 import { Button, ButtonLink } from "../../ui/Button";
 import { Flag } from "../../ui/Flag";
@@ -18,6 +18,7 @@ import { Empty, Page } from "../../ui/Page";
 import { Price } from "../../ui/Price";
 import { List, Row } from "../../ui/Row";
 import { Tabs } from "../../ui/Tabs";
+import { useAddress } from "../../ui/useAddress";
 import { useAddressTab } from "../../ui/useAddressTab";
 import { useArrived } from "../../ui/useArrived";
 import { Continue } from "./Continue";
@@ -26,13 +27,14 @@ import { Difference } from "./Difference";
 import { OpenDialog } from "./OpenDialog";
 import { ContentsDialog, oldKey, OldStorageDialog, OldStorages, StoredDialog, UnpackDialog, useRemoveProduct } from "./OtherDialogs";
 import { PictureDialog } from "./PictureDialog";
+import { PriceDialog } from "./PriceDialog";
 import { ProductDetails } from "./ProductDetails";
 import { ProductDialog, StockDialog } from "./ProductDialog";
 import { ProductPicture } from "../../ui/ProductPicture";
 import { Sparkline } from "./Sparkline";
 import { closedLots, countOf, euro, euroOf, isWhole, languageOf, leftText, priceOf, type Product, TYPES, worthOf } from "./words";
 
-type Window = "add" | "edit" | "stock" | "open" | "unpack" | "contents" | "stored" | "picture" | "old";
+type Window = "add" | "edit" | "stock" | "open" | "unpack" | "contents" | "stored" | "picture" | "price" | "old";
 const TABS = ["closed", "open", "opened", "sold"] as const;
 
 export function Component() {
@@ -41,10 +43,11 @@ export function Component() {
   const { data: old = [], isPending } = useQuery(oldStoragesQuery);
   const arrived = useArrived(isPending, useQuery(figuresQuery).isPending); // both stand above the products
   const [tab, setTab] = useAddressTab(TABS, "closed");
-  const [params, setParams] = useSearchParams();
+  const [params, setParams] = useAddress();
   // The scan page leads here with a product whose contents nobody has said yet.
   const [open, setOpen] = useState<{ is: Window; id?: string } | undefined>(() => (params.get("open") ? { is: "open", id: params.get("open")! } : undefined));
   const remove = useRemoveProduct();
+  const navigate = useNavigate();
   useOpeningNews();
   const all = products.data ?? [];
   const chosen = useAsOpened(open?.id !== undefined && open.is !== "old", all.find(({ product }) => product.id === open?.id));
@@ -66,12 +69,14 @@ export function Component() {
     else next.set("product", id);
     return next;
   }, { replace: true, preventScrollReset: true });
-  const entriesOf = ({ product }: Product): MenuEntry[] => {
+  const entriesOf = ({ product, stock }: Product): MenuEntry[] => {
     const on = (window: Window) => () => setOpen({ is: window, id: product.id });
     return [
       { label: "Add copies", icon: "plus", onSelect: on("stock") },
       { label: "Change", icon: "edit", onSelect: on("edit") },
       ...(product.type === "case" ? [] : [{ label: "Cards in every copy", icon: "list", onSelect: on("contents") } as const]),
+      { label: "Enter a price", icon: "value", onSelect: on("price") },
+      ...(stock.sealed > 0 ? [{ label: "Mark as sold", icon: "money", onSelect: () => void navigate(`/money/purchases?sell=${encodeURIComponent(product.id)}`) } as const] : []),
       { label: "Where it is stored", icon: "sealed", onSelect: on("stored") },
       { label: product.picture ? "Change picture" : "Add picture", icon: "camera", onSelect: on("picture") },
       "line", { label: "Delete", icon: "trash", danger: true, onSelect: () => remove.run({ id: product.id, name: product.name }) },
@@ -151,6 +156,7 @@ export function Component() {
       <ContentsDialog open={is("contents")} product={chosen} onClose={close} />
       <StoredDialog open={is("stored")} product={chosen} onClose={close} />
       <PictureDialog open={is("picture")} product={chosen} onClose={close} />
+      <PriceDialog open={is("price")} product={chosen} onClose={close} />
       <OldStorageDialog open={is("old")} storage={oldOne} products={known} onClose={close} />
     </Page>
   );
@@ -176,8 +182,9 @@ function SealedFigures({ products, running }: { products: readonly Product[]; ru
 
 /** Said once above the list, instead of at every price. */
 function PriceDay({ products }: { products: readonly Product[] }) {
-  const newest = products.flatMap(({ price }) => price?.price_date ?? []).toSorted().at(-1);
-  return newest ? <p className="small">Prices of {longDate(newest)}</p> : null;
+  const days = products.flatMap(({ price }) => price?.price_date ?? []).toSorted();
+  const words = pricesWords(days[0], days.at(-1));
+  return words && <p className="small">{words}</p>;
 }
 
 function StillOpen({ opening }: { opening: Opening }) {

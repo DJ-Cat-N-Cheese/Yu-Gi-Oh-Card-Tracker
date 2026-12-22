@@ -392,6 +392,39 @@ test("prices in another currency are not lost without a word", async ({ page }) 
   expect((await entriesIn(page, file)).map(({ purchase_price: price }) => price).toSorted()).toEqual([1.5, 2.4]);
 });
 
+const twoCurrencies = (day: string) => `Name;Set code;Rarity;Quantity;Price;Purchase date;Comment\nCrimson Dragon 3;DS13-EN003;Ultra Rare;1;2400,00 PLN;${day};${reference()}\nEmerald Dragon 5;DS15-EN005;Starlight Rare;1;2400,00 JPY;${day};\n`;
+
+test("a rate that is being typed stays when another device enters the one of another currency", async ({ page }) => {
+  test.slow(); // two whole imports
+  const file = await ownFile(page, "Two currencies");
+  const elsewhere = (id: string, details: object) => change(page, "PATCH", `/imports/${id}`, { order: details });
+  const before = page.getByRole("region", { name: "Before you save" });
+  const field = (currency: string) => before.getByRole("textbox", { name: `${currency} for 1 €` });
+
+  const missing = await makeImport(page, file, twoCurrencies("2019-05-01")); // a day without rates
+  await page.goto(`/import/${missing}`);
+  await field("PLN").fill("5");
+  await elsewhere(missing, { missing_rates: { JPY: "0.00625" } });
+  await expect(field("JPY")).toBeHidden();
+  await expect(field("PLN")).toHaveValue("5");
+  await before.getByRole("button", { name: "Use this rate" }).click();
+  await expect(before).toContainText("1 € = 5 PLN");
+
+  for (const [currency, per_eur] of [["PLN", "4"], ["JPY", "160"]]) await change(page, "PUT", `/exchange-rates/${currency}/2026-11-03`, { per_eur });
+  const known = await makeImport(page, file, twoCurrencies("2026-11-03"));
+  await page.goto(`/import/${known}`);
+  await before.getByRole("button", { name: "Enter a rate" }).click();
+  await field("PLN").fill("5");
+  await elsewhere(known, { rates: { JPY: "0.00625" } });
+  await expect(field("JPY")).toBeHidden();
+  await expect(field("PLN")).toHaveValue("5");
+  await before.getByRole("button", { name: "Use this rate" }).click();
+  await expect(before).toContainText("1 € = 5 PLN");
+  await before.getByRole("button", { name: "Use the rate of the day" }).click();
+  await expect(before).toContainText("1 € = 4 PLN");
+  await expect(field("PLN")).toBeHidden(); // it opens only when somebody asks for it
+});
+
 test("the rate of an order goes with its day, also after another detail was changed", async ({ page }) => {
   const file = await ownFile(page, "Rate");
   for (const [day, per_eur] of [["2026-11-02", "1.6"], ["2026-11-03", "1.5"]]) {
@@ -484,7 +517,9 @@ test("a backup brings back prices too, and the page says so", async ({ page }) =
 test("a day that can be read in two ways is entered; the same file again is told; the focus goes to the heading", async ({ page }) => {
   const file = await ownFile(page, "Again");
   const text = `Name;Set code;Rarity;Quantity;Purchase date;Comment\nCrimson Dragon 3;DS13-EN003;Ultra Rare;1;03/11/2026;${reference()}\n`;
+  const known = ["collections", "preferences"].map((part) => page.waitForResponse((answer) => new URL(answer.url()).pathname === `/api/v1/${part}`));
   await page.goto("/import");
+  for (const answer of known) await (await answer).finished(); // only then the page knows which one is open; a file that comes before asks for it
   await page.locator('input[type="file"]').setInputFiles({ name: "again.csv", mimeType: "text/csv", buffer: Buffer.from(text) });
   await expect(page).toHaveURL(/\/import\/imp-/);
   await expect(page.getByLabel("Save to")).toHaveValue(file); // the collection that is open
@@ -544,6 +579,20 @@ test("open rows are saved as a file, and a new collection is made for an import"
   await expect.poll(async () => page.getByLabel("Save to").inputValue()).toContain(name);
   await saveButton(page, "Import 4 copies").click();
   await expect.poll(() => copiesIn(page, `${name}.json`)).toBe(4);
+});
+
+test("the lines of an order that nobody could match are saved as a file, with the reason", async ({ page }) => {
+  const id = await makeImport(page, await ownFile(page, "Open lines"), order(reference()));
+  await page.goto(`/import/${id}`);
+  const waiting = page.waitForEvent("download");
+  await page.getByRole("button", { name: "Open rows as a file" }).click();
+  const saved = await waiting;
+  expect(saved.suggestedFilename()).toBe("import-open.txt");
+  const parts: string[] = [];
+  for await (const part of await saved.createReadStream()) parts.push(`${part}`);
+  expect(parts.join("")).toMatch(/^# .+\n1 Unknown Thing 999 EN NM XYZ C 1,00 EUR$/m);
+  await expectNoSidewaysScroll(page);
+  await expectAccessible(page);
 });
 
 test("the kind of a file can be said when it is not recognized", async ({ page }) => {

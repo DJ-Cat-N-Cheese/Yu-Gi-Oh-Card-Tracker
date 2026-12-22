@@ -3,10 +3,9 @@ import "./money.css";
 
 import { useQueries, useQuery } from "@tanstack/react-query";
 import { useMemo, useState } from "react";
-import { useSearchParams } from "react-router";
 
 import { setPicture } from "../../data/addresses";
-import { dayNumber, today } from "../../data/money";
+import { dayNumber, pricesWords, today } from "../../data/money";
 import { collectionName, collectionsQuery } from "../../data/openCollection";
 import { Button, ButtonLink } from "../../ui/Button";
 import { SearchInput } from "../../ui/Field";
@@ -17,6 +16,7 @@ import { MenuButton } from "../../ui/Menu";
 import { Note } from "../../ui/Note";
 import { Empty, Page } from "../../ui/Page";
 import { Thumb } from "../../ui/Row";
+import { useAddress } from "../../ui/useAddress";
 import { useAddressText } from "../../ui/useAddressText";
 import { Banners } from "./Banners";
 import { type Group, GROUPS, isTold, type Opening, openingsQuery, reasonOf, type ResultFilter, type ResultLine, type Results, resultsQuery, valueHistoryQuery } from "./data";
@@ -31,8 +31,9 @@ const negative = (value: string | null): string | null => (value === null ? null
 
 /** What the hobby cost, what it is worth, and where the difference comes from. */
 export function Component() {
-  const [params, setParams] = useSearchParams();
+  const [params, setParams] = useAddress();
   const [asks, setAsks] = useState<"add" | "date" | "opening">();
+  const [opening, setOpening] = useState<{ totals: ResultLine; collection: string | null }>(); // what the window was opened for
   const { data: files = [] } = useQuery(collectionsQuery);
   const chosen = params.get("collection");
   const collection = chosen !== null && (files.length === 0 || files.includes(chosen)) ? chosen : null;
@@ -75,7 +76,7 @@ export function Component() {
   );
   const isNothing = data !== undefined && scope === "all" && data.lines.length === 0;
   return (
-    <Page title="Profit and loss" isOld={isPlaceholderData} intro={data && `${collection !== null ? collectionName(collection) : isAll ? "All years" : words}. Prices of ${dayWords(data.as_of)}.`} actions={actions}>
+    <Page title="Profit and loss" isOld={isPlaceholderData} intro={data && `${collection !== null ? collectionName(collection) : isAll ? "All years" : words}. ${pricesWords(data.prices_from, data.prices_to) ?? "No prices for what you hold"}.`} actions={actions}>
       <Banners />
       {error && !data ? !isTold(error) && (
         <Empty icon="warning" title="Profit and loss could not be loaded" action={<Button look="main" onClick={() => void refetch()}>Try again</Button>}>Nothing is lost. {reasonOf(error)}</Empty>
@@ -85,16 +86,17 @@ export function Component() {
         <>
           {collection !== null && <Note action={<Button look="quiet" small onClick={() => set({ collection: null })}>All collections</Button>}>Money paid and received, sealed products and openings belong to no collection. They stand under All collections.</Note>}
           <Panels results={data} scope={scope} />
-          <Notes results={data} scope={scope} time={time} onOpening={() => setAsks("opening")} />
+          <Notes results={data} scope={scope} time={time} onOpening={() => { setOpening({ totals: data.totals, collection: filter.collection }); setAsks("opening"); }} />
           <Course results={data} filter={filter} files={files} title={isAll ? "" : `, ${words}`} />
           <div className="money-columns">
             <Lines filter={filter} areas={data} scope={scope} />
             {collection === null && <Openings filter={filter} />}
           </div>
-          {data.totals.unknown.copies_held > 0 && <OpeningAmount open={asks === "opening"} totals={data.totals} collection={filter.collection} onClose={close} />}
         </>
       )}
       {error && data && <Note kind="bad" action={<Button small onClick={() => void refetch()}>Try again</Button>}>This may not be the newest state. {reasonOf(error)}</Note>}
+      {/* Not among the figures: they change or are away for a moment, and the window would begin anew for all collections. */}
+      {opening && <OpeningAmount open={asks === "opening"} {...opening} onClose={close} />}
       <EntryForm open={asks === "add"} onClose={close} />
       <Dates open={asks === "date"} time={time} onClose={close} onChoose={(next) => { set(next); close(); }} />
     </Page>
@@ -238,7 +240,7 @@ const HEADINGS: Record<Scope, readonly string[]> = {
 };
 
 function Lines({ filter, areas, scope }: { filter: ResultFilter; areas: Results; scope: Scope }) {
-  const [params, setParams] = useSearchParams();
+  const [params, setParams] = useAddress();
   const groups = scope === "held" ? OF_CARDS : GROUPS;
   const by = groups.find((one) => one === params.get("by")) ?? "area";
   const [typed, setTyped] = useAddressText();

@@ -52,6 +52,40 @@ test.describe("Collection", () => {
     await expect(wall(page)).toHaveCount(2);
   });
 
+  test("of two quick choices both count", async ({ page }) => {
+    await ownCollection(page, "Quick", [WIZARD, KNIGHT]);
+    await openSignedIn(page, "/cards?languages=DE");
+    await expect(wall(page)).toHaveCount(1);
+    await page.getByRole("radio", { name: "1 card", exact: true }).waitFor({ state: "attached" });
+    await page.evaluate(async () => {
+      const cards = [...document.querySelectorAll<HTMLInputElement>("input[type=radio]")].find((one) => one.labels?.[0]?.textContent === "1 card" || one.getAttribute("aria-label") === "1 card")!;
+      const clear = document.querySelector<HTMLElement>('[aria-label="Clear language"]')!;
+      cards.click();
+      for (let turn = 0; turn < 50; turn++) await Promise.resolve(); // the address is new, the page is not drawn yet
+      clear.click();
+    });
+    await expect(page).toHaveURL(/view=cards/);
+    await expect(page).not.toHaveURL(/languages/);
+    await expect(wall(page)).toHaveCount(2);
+  });
+
+  test("a sort order counts also if the page is left at once", async ({ page }) => {
+    await ownCollection(page, "Leave", [WIZARD, KNIGHT]);
+    await openSignedIn(page, "/cards");
+    await expect(wall(page)).toHaveCount(2);
+    await page.getByRole("button", { name: /^Sort/ }).click();
+    const entry = page.getByRole("menuitemcheckbox", { name: "Copies" });
+    await entry.waitFor();
+    await entry.evaluate((element: HTMLElement) => {
+      element.click();
+      document.querySelector<HTMLElement>('a[href="/decks"]')!.click();
+    });
+    await expect(page.getByRole("heading", { level: 1 })).toHaveText("Decks");
+    await page.locator('a[href="/cards"]').filter({ visible: true }).first().click();
+    await expect(page.getByRole("button", { name: "Sort: Copies" })).toBeVisible();
+    await change(page, "PATCH", "/preferences", { cards: { sort: null } });
+  });
+
   test("says why there is nothing, and leads out of it", async ({ page }) => {
     await ownCollection(page, "Empty");
     await openSignedIn(page, "/cards");
@@ -249,7 +283,7 @@ test.describe("Card", () => {
       await route.continue();
     });
     await copies(page).getByRole("button", { name: "One more" }).click();
-    await expect(page.getByText("This changed on another device. Now 6 copies.")).toBeVisible();
+    await expect(page.getByText("Not saved. Now 6 copies. Try again.")).toBeVisible();
     await expect(copies(page).getByRole("textbox")).toHaveValue("6");
     await page.getByRole("button", { name: "OK", exact: true }).click();
     await copies(page).getByRole("button", { name: "One more" }).click();

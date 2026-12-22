@@ -29,6 +29,21 @@ export function useKeepFocus(popup: RefObject<HTMLElement | null>): void {
 }
 
 /**
+ * What has the focus may go, e.g. with the item it belongs to. Then the window gets the focus, so that the next Tab
+ * does not start in the page below. The library does the same, but only when `focusout` tells it; Safari sends none for
+ * what is taken out of the page.
+ */
+export function catchFocus(popup: HTMLElement): void {
+  let last: EventTarget | null = null;
+  popup.addEventListener("focusin", ({ target }) => {
+    last = target;
+  });
+  new MutationObserver(() => {
+    if (last instanceof Node && !popup.contains(last) && document.activeElement === document.body) popup.focus();
+  }).observe(popup, { childList: true, subtree: true });
+}
+
+/**
  * The window never takes the focus from something inside it. When the field with the focus goes, e.g. with the item it
  * belongs to, the library gives the focus to the window, and once more with the next frame. Whoever was typing in
  * another field by then lost the text.

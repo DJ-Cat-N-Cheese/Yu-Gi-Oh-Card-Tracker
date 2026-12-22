@@ -73,6 +73,33 @@ def test_what_cannot_be_merged_names_its_field(api):
     assert sorted(api.store.list_collections()) == ["One.json", "Two.json"]
 
 
+def test_a_new_collection_can_get_the_storages_of_another_one_without_its_cards(api):
+    binder = StorageDefinition(name="Binder", type="Binder", layout_type="binder", pages=4, rows=3, cols=3, description="Rares")
+    box = StorageDefinition(name="Long box", layout_type="box", dividers=["A", "B"])
+    old = StorageDefinition(name="Old display", type="Sealed Product")
+    source = _collection("Boxes", 2, 1.0, "")
+    source.storage_definitions = [binder, box, old]
+    api.store.create_collection(source, "Boxes.json")
+
+    def create(status=201, **body):
+        answer = api.client.post("/api/v1/collections", json=body, headers=WEB)
+        assert answer.status_code == status, answer.text
+        return answer.json()
+
+    create(name="New", storages_from="Boxes.json")
+    made = api.store.load_collection("New.json")
+    assert made.storage_definitions == [binder, box] and made.cards == []
+    assert api.store.load_collection("Boxes.json").storage_definitions == [binder, box, old]
+    create(name="Plain")
+    assert api.store.load_collection("Plain.json").storage_definitions == []
+    create(404, name="Other", storages_from="Gone.json")
+    with open(f"{api.store.data_dir}/Damaged.json", "w", encoding="utf-8") as file:
+        file.write("{half")
+    create(422, name="Other", storages_from="Damaged.json")
+    create(409, name="new", storages_from="Boxes.json")
+    assert not [name for name in api.store.list_collections() if name.startswith("Other")]
+
+
 def _files(api):
     return sorted(api.store.list_collections())
 

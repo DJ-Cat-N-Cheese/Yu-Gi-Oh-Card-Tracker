@@ -67,6 +67,8 @@ class CatalogSet(BaseModel):
     name: str
     released: Optional[str] = Field(None, description="Day of release, if known for exactly this set")
     code_released: Optional[str] = Field(None, description="Day of release of the main set with this code; for sorting")
+    picture: Optional[str] = Field(None, description="File name of the picture somebody chose for exactly this set, for `/media/own-sets`")
+    source_name: Optional[str] = Field(None, description="What the sources call it, if somebody gave it another name")
 
 
 class CatalogPrintings(BaseModel):
@@ -212,6 +214,7 @@ class CollectionChange(BaseModel):
     storages: Optional[List[StorageDefinition]] = Field(None, description="All storages, if one of them changed")
     correlation_id: Optional[str] = Field(None, description="Finds the change in the history")
     undo_id: Optional[str] = Field(None, description="`operation_id` for `POST /undo`, in the answer to the change")
+    warnings: List[str] = Field(default_factory=list, description="As in the whole answer: codes stored in another way, printings the catalog does not have")
 
 
 class CardListChoices(BaseModel):

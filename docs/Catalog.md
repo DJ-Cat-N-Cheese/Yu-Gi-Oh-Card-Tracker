@@ -78,7 +78,8 @@ gives it the new data; "dismiss" makes two cards.
 | `renumbered` | a known card under a new number | same card, or dismiss for two cards |
 | `unlisted` | the only source of a printing dropped it, or the other one says something else | take it out (not if a collection has copies), or dismiss |
 
-A question is asked once for all languages. An accepted answer is a local edit. A dismissed one does not come back.
+The page shows for each question every value that would change, as it is now and as it would be after the answer
+(`Set code DS12-E002 → DS12-EN002`), and what happens to your copies. A question is asked once for all languages. An accepted answer is a local edit. A dismissed one does not come back.
 
 **Texts that are no rarity.** Some old printings have "New", "Reprint" or a number where the rarity belongs. When a source
 knows the real one, it takes their place ([repair](#repair-of-existing-entries)). Until then the row stays, without a
@@ -246,6 +247,7 @@ local changes survive refreshes:
 | Variant edit (set code, rarity, artwork, Cardmarket URL) | **Card catalog → Printings**; `PATCH /db/cards/{id}/variants/{variant_id}` | edit of that variant |
 | Variant delete | **Card catalog → Printings → Delete printing**; `DELETE .../variants/{variant_id}` | tombstone |
 | Variant add, add rarity to a set, missing variants added by hand or by a scan | **Card catalog**; `POST .../variants`; `POST /db/sets/{prefix}/rarities` | added variant |
+| Name, day or picture of one set | **Set page → More**, **Card catalog → Sets**; `PATCH /db/sets/{prefix}`, `POST /db/sets/{prefix}/picture` | rule for this set (prefix and name), applied to its printings and to the list of sets; the picture is a file of its own in `data/sets/own`, the loaded one stays |
 | Set prefix rename | **Card catalog → Sets**; `POST /db/sets/{prefix}/rename` | rule (also renames printings a later refresh brings with the old prefix) |
 | Set delete | **Card catalog → Sets → Delete set**; `DELETE /db/sets/{prefix}` | rule |
 | Custom card | **Card catalog → Add by link**; `POST /db/cards` | full card record |
@@ -373,7 +375,7 @@ Before writing anything it keeps a one-time copy of the database in
 `data/db/pre_overlay/migration_report_<lang>.json` with every derived entry grouped by
 kind. **Card catalog → Changed** shows what is left to look at;
 `GET /api/v1/db/overlay/migration/report` (admin) returns the report and
-`GET /api/v1/db/overlay/migration` the status (`pending`, `deferred`, `done`, `failed`, counts, and
+`GET /api/v1/db/overlay/migration` the status (`pending`, `deferred`, `running`, `done`, `failed`, counts, and
 `needs_review` / `review`: what is still undecided, counted against the current overlay).
 To undo a kept text edit that was really an errata, use **Use upstream text** in the report
 or `DELETE /api/v1/db/cards/{id}/edits` (the source's text shows again).

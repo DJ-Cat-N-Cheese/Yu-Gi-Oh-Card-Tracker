@@ -18,14 +18,15 @@ button.card-gallery-big { cursor: zoom-in; }
 .card-gallery-strip { display: flex; gap: 10px; margin: 0 -4px; padding: 4px; overflow-x: auto; scrollbar-width: thin; }
 .card-gallery-strip > * { position: relative; flex: none; display: grid; gap: 4px; align-content: start; width: 66px; padding: 0; border: 0; background: none; color: var(--mute); text-decoration: none; text-align: left; cursor: pointer; }
 .card-gallery-strip--named { gap: 14px; }
+/* The place of the small pictures: they came later than the buttons below, and must not push them away. */
+.card-gallery-late { display: grid; align-content: start; gap: var(--s4); min-height: 222px; }
+.card-gallery-more { display: contents; }
 .card-gallery-strip--named > * { width: 80px; }
-.card-gallery-strip--room > :first-child { min-height: calc(80px * 86 / 59 + 3 * (4px + 20px)); }
 .card-gallery-strip small { display: flex; align-items: center; gap: 4px; color: inherit; font-size: var(--t-micro); white-space: nowrap; }
 .card-gallery-strip [aria-pressed="true"] { color: var(--ink); }
 .card-gallery-small { position: relative; display: grid; place-items: center; aspect-ratio: 59/86; border-radius: 5px; background: var(--up2); }
 .card-gallery-small img { display: block; width: 100%; height: 100%; object-fit: cover; border-radius: inherit; }
 .card-gallery-strip [aria-pressed="true"] .card-gallery-small, .card-gallery-artworks [aria-pressed="true"] img { outline: 2px solid var(--act); outline-offset: 2px; }
-.card-gallery-scan { border: 1px dashed var(--field); background: none; color: var(--act); }
 .card-gallery-sign { position: absolute; right: 3px; bottom: 3px; display: grid; place-items: center; width: 22px; height: 22px; border-radius: 6px; background: var(--shade); color: var(--warn); }
 .card-gallery-sign .icon { width: 15px; height: 15px; }
 .card-gallery-artworks { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 10px; margin-top: 7px; }

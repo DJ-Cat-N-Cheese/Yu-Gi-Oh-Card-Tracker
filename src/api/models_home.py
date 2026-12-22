@@ -34,6 +34,15 @@ class OwnChangesOpen(BaseModel):
     damaged: bool = Field(description="The file cannot be used at all")
 
 
+class ToClaim(BaseModel):
+    """Copies that never came and for which nobody recorded money back. Those still on their way do not count."""
+
+    copies: int
+    shops: List[str] = Field(description="Each once, the newest purchase first")
+    amounts: Dict[str, float] = Field(description="What these copies cost, by currency, without postage")
+    without_price: int = Field(description="Copies whose price is not known, so they are in no amount")
+
+
 class HomeStatus(BaseModel):
     """What waits for a decision and what was spent. A part that could not be read is null and named in ``failed``;
     it never looks like nothing."""
@@ -43,8 +52,10 @@ class HomeStatus(BaseModel):
     imports: Optional[List[WaitingImport]] = Field(description="Not saved yet, the newest first")
     failed_updates: Optional[List[str]] = Field(description="Names of sources whose last update failed")
     own_changes: Optional[OwnChangesOpen]
+    card_questions: Optional[Dict[str, int]] = Field(description="Open questions about the card database, by the kind of an update or the topic of a correction")
+    to_claim: Optional[ToClaim]
     money: Optional[HomeMoney]
-    failed: List[Literal["scans_to_check", "openings", "imports", "failed_updates", "own_changes", "money"]]
+    failed: List[Literal["scans_to_check", "openings", "imports", "failed_updates", "own_changes", "card_questions", "to_claim", "money"]]
 
 
 class AddedPrinting(BaseModel):

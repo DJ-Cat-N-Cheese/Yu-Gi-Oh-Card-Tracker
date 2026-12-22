@@ -1,10 +1,11 @@
 import { expect, type Page } from "@playwright/test";
 
 import { test } from "../quiet";
-import { expectAccessible, expectNoSidewaysScroll, isPhone, makeCollection, openSignedIn, ownCollection, ownPreferences } from "../app/helpers";
+import { expectAccessible, expectNoSidewaysScroll, isPhone, later, makeCollection, openSignedIn, ownCollection, ownPreferences } from "../app/helpers";
 import { CARD, printingsOf, type TestPrinting } from "../card/helpers";
 
 declare const process: { env: Record<string, string | undefined> }; // no Node types are installed
+declare const Buffer: { from: (text: string, kind?: string) => never };
 
 const tiles = (page: Page) => page.getByRole("list", { name: "Sets" }).getByRole("listitem");
 const tile = (page: Page, set: string) => tiles(page).filter({ has: page.getByText(set, { exact: true }) });
@@ -139,6 +140,81 @@ test("a set by what is owned and missing, searched and sorted", async ({ page })
   await expect(wall(page).first()).toContainText(first.set_code);
 });
 
+const task = async (page: Page, entry: string) => {
+  await page.getByRole("button", { name: "More for this set" }).click();
+  await page.getByRole("menuitem", { name: entry }).click();
+  return page.locator(".dialog");
+};
+const undoOf = (page: Page, text: string) => page.locator(".toast").filter({ hasText: text }).getByRole("button", { name: "Undo" }).click();
+
+test("name, day and picture of a set are corrected on its page, and each step goes back", async ({ page }) => {
+  const { other } = await start(page);
+  await page.goto(`/sets/${other}?q=none`); // without its cards: drawing them can take WebKit longer than a message stays
+  const cover = page.locator(".sets-hero .sets-cover");
+  const heading = (name: string) => page.locator("main").getByRole("heading", { level: 1, name, exact: true });
+  await expect(heading(nameOf(other))).toBeAttached();
+  const day = (await page.locator(".sets-line > span").last().textContent())!;
+
+  let window = await task(page, "Correct set data");
+  await expect(window.getByLabel("Name")).toHaveValue(nameOf(other));
+  await window.getByLabel("Name").fill("");
+  await window.getByRole("button", { name: "Save" }).click();
+  await expect(window).toContainText("Enter a name.");
+  await expectAccessible(page, "[role=dialog]");
+  await window.getByLabel("Name").fill("Harbor Lights");
+  await window.getByLabel("Release date").fill("9.3.2002");
+  await window.getByRole("button", { name: "Save" }).click();
+  await expect(heading("Harbor Lights")).toBeAttached();
+  await expect(page.locator(".sets-line")).toContainText("9 March 2002");
+  await undoOf(page, "Harbor Lights saved");
+  await expect(heading(nameOf(other))).toBeAttached();
+  await expect(page.locator(".sets-line > span").last()).toHaveText(day);
+
+  window = await task(page, "Change set picture");
+  await window.getByRole("button", { name: "Save" }).click();
+  await expect(window).toContainText("Choose a picture first.");
+  const picture = await page.evaluate(async () => {
+    const canvas = Object.assign(document.createElement("canvas"), { width: 300, height: 400 });
+    canvas.getContext("2d")!.fillRect(0, 0, 300, 200);
+    return canvas.toDataURL("image/png").split(",")[1]!;
+  });
+  await window.locator("input[type=file]").setInputFiles({ name: "set.png", mimeType: "image/png", buffer: Buffer.from(picture, "base64") });
+  await window.getByRole("button", { name: "Save" }).click();
+  const shown = cover.locator("img").first(); // without a picture there are several, of its cards
+  await expect(shown).toHaveAttribute("src", /^\/media\/own-sets\/[0-9a-f]{24}\.jpg$/);
+  await expect.poll(() => shown.evaluate((image) => (image as HTMLImageElement).naturalHeight)).toBe(400);
+  await expectNoSidewaysScroll(page);
+  await undoOf(page, `${nameOf(other)} has a new picture`);
+  await expect(page.locator(`.sets-hero img[src*="own-sets"]`)).toHaveCount(0);
+});
+
+test("a set is checked for updates: what is new is shown first, then added", async ({ page }) => {
+  const { code } = await start(page); // the other set has another name for a moment, in the test above
+  const cards = [{ set_code: `${code}-EN998`, name: "Harbor Owl", set_rarity: "Common", is_new_card: true, is_known: false }, { set_code: `${code}-EN001`, name: "Known", set_rarity: "Common", is_new_card: false, is_known: true }];
+  let asked: unknown;
+  let sent: unknown;
+  await page.route("**/api/v1/db/import/set/preview", (route) => {
+    asked = route.request().postDataJSON();
+    return route.fulfill({ json: { name: "Another Name", code, date: null, cards } });
+  });
+  await page.route("**/api/v1/db/import/set", (route) => {
+    sent = route.request().postDataJSON();
+    return route.fulfill({ json: { success: true, message: "", undo_id: null } });
+  });
+  await page.goto(`/sets/${code}?q=none`);
+  const window = await task(page, "Check this set for updates");
+  await expect(window).toContainText("1 printing to add");
+  await expect(window.getByRole("list", { name: "New printings" }).getByRole("listitem")).toHaveCount(1);
+  await expectAccessible(page, "[role=dialog]");
+  await window.getByRole("button", { name: "Add 1 printing" }).click();
+  await expect(page.locator(".toast").filter({ hasText: `1 printing added to ${nameOf(code)}` })).toBeVisible();
+  const url = `https://yugipedia.com/wiki/${nameOf(code).replaceAll(" ", "_")}`;
+  expect([asked, sent]).toEqual([{ url }, { url, set_name: nameOf(code) }]);
+  await page.getByRole("button", { name: "More for this set" }).click();
+  await page.getByRole("menuitem", { name: "Add a printing" }).click();
+  await expect(page.getByRole("region", { name: "Edit" })).toContainText("Add a printing");
+});
+
 test("by card, only copies from this set count, and the others are named", async ({ page }) => {
   const { other } = await start(page);
   await page.goto(`/sets/${other}`);
@@ -146,6 +222,32 @@ test("by card, only copies from this set count, and the others are named", async
   await expect(page).toHaveURL(/by=card/);
   await expect(page.locator(".sets-hero")).toContainText("1 more owned from other sets");
   await expect(chip(page, "Owned 0")).toBeVisible();
+});
+
+test("prices whose version just ended are loaded again without a word, and nothing moves", async ({ page }) => {
+  const { other } = await start(page);
+  const [asked, answer] = [later(), later()];
+  let manifests = 0;
+  await page.route("**/api/v1/app/manifest", async (route) => {
+    if (++manifests > 1) {
+      asked.resolve();
+      await answer.promise;
+      return route.continue();
+    }
+    const now = await route.fetch();
+    const manifest = (await now.json()) as { prices: object };
+    // The first one names prices that the server no longer has.
+    return route.fulfill({ response: now, json: { ...manifest, prices: { ...manifest.prices, version: "0".repeat(16) } } });
+  });
+  await page.goto(`/sets/${other}`);
+  await asked.promise;
+  const choice = page.getByRole("group", { name: "Show" });
+  await expect(choice).toBeVisible();
+  const before = await choice.boundingBox();
+  await expect(page.getByText("The prices could not be loaded")).toHaveCount(0);
+  answer.resolve();
+  await expect(wall(page).filter({ hasText: "€" }).first()).toBeVisible();
+  expect(await choice.boundingBox()).toEqual(before);
 });
 
 test("the plus on a missing card leads to adding exactly this printing", async ({ page }) => {

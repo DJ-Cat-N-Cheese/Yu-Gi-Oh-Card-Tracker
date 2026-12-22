@@ -31,16 +31,24 @@ SOURCE_HEADER = 'x-openyugi-source'
 # header (a client such as the MCP server may propose one) so the caller can find its entries.
 CORRELATION_HEADER = 'x-openyugi-correlation-id'
 _CORRELATION_ID = re.compile(r'^[A-Za-z0-9_-]{8,64}$')
-# Which key used a correlation id (newest 10000 ids): a key may reuse its own id (a retry)
-# but never join another key's history batch.
+# Which key used a correlation id (newest 10000 ids; the history knows the older ones and those from
+# before a restart): a key may reuse its own id (a retry) but never join another's history batch.
 _CORRELATION_OWNERS: 'OrderedDict[str, str]' = OrderedDict()
 _CORRELATION_OWNERS_MAX = 10000
 
 
-def claim_correlation_id(proposed: str, key_id: str) -> str | None:
+async def claim_correlation_id(proposed: str, key_id: str) -> str | None:
     """Return ``proposed`` if it is well formed and unused or already this key's; else ``None``."""
     if not _CORRELATION_ID.match(proposed):
         return None
+    if proposed not in _CORRELATION_OWNERS:
+        try:
+            used_by = await asyncio.to_thread(audit.keys_of, proposed)
+        except OSError:
+            return None  # unsure: the server makes a new one
+        if used_by and used_by - {None} != {key_id}:
+            return None
+    # Asked again, because another request may have taken it in the meantime.
     owner = _CORRELATION_OWNERS.get(proposed)
     if owner is not None and owner != key_id:
         return None
@@ -205,7 +213,7 @@ class AuthenticationMiddleware:
         if reading:
             await self._call_as(key_principal(record), actor, scope, receive, send)
             return
-        proposed = claim_correlation_id(request.headers.get(CORRELATION_HEADER, '').strip(), record.id)
+        proposed = await claim_correlation_id(request.headers.get(CORRELATION_HEADER, '').strip(), record.id)
         with audit.batch(correlation_id=proposed) as correlation_id:
             _remember_correlation(correlation_id, record.id)
 

@@ -11,8 +11,9 @@ every load and refresh:
   edits and deletions also remember the variant's original identity
   (``match``: set code, rarity, image id) so they find the variant again after a
   refresh assigns it anew,
-* set-wide rules in the order they were made (``set_rules``): prefix renames
-  and set deletions.
+* set-wide rules in the order they were made (``set_rules``): prefix renames,
+  set deletions and corrections of a set (name, day, picture). A correction
+  names one set, by prefix and name, because several can share a prefix.
 
 Applying the overlay is idempotent: applying it to a database that already
 contains the edits changes nothing. See ``docs/Catalog.md``.
@@ -26,7 +27,9 @@ File format (``schema_version`` 1)::
         "en": {
           "migrated_at": "...",            # one-time migration done (or skipped)
           "set_rules": [{"op": "rename", "old": "LOB", "new": "LOB2", "at": "..."},
-                        {"op": "delete", "prefix": "XYZ", "at": "..."}],
+                        {"op": "delete", "prefix": "XYZ", "at": "..."},
+                        {"op": "edit", "prefix": "LOB", "name": "...", "id": "LOB~...",
+                         "data": {"name": "...", "date": "2002-03-08", "picture": "....jpg"}, "at": "..."}],
           "cards": {
             "89631139": {
               "fields": {"desc": "..."},
@@ -61,6 +64,7 @@ from src.core.file_locks import lock_for
 from src.core.models import ApiCard, ApiCardSet
 from src.core.utils import generate_variant_id
 from src.services.catalog_corrections import verified_ultra
+from src.services.catalog_sets import name_key
 
 logger = logging.getLogger(__name__)
 
@@ -119,6 +123,7 @@ def empty_language() -> Dict[str, Any]:
 _CARD_STUB = {"id": 1, "name": "x", "type": "x", "frameType": "x", "desc": ""}
 _VARIANT_STUB = {"set_name": "x", "set_code": "x", "set_rarity": "x"}
 _KEYS = frozenset({"schema_version", "updated_at", "languages", "written"})
+_SET_PICTURE = re.compile(r"[0-9a-f]{24}\.jpg")
 _LANGUAGE_KEYS = frozenset({"migrated_at", "migration", "set_rules", "cards"})
 _CARD_ENTRY_KEYS = frozenset({"fields", "card", "deleted", "variants"})
 _MIGRATION_STATES = ("pending", "deferred", "done", "failed")
@@ -173,12 +178,14 @@ def _validate_language(lang: str, lang_doc: Mapping[str, Any]) -> Dict[str, Any]
     if not isinstance(rules, list):
         raise OverlayError("'set_rules' must be a list")
     for rule in rules:
-        if not isinstance(rule, Mapping) or rule.get("op") not in ("rename", "delete"):
+        if not isinstance(rule, Mapping) or rule.get("op") not in ("rename", "delete", "edit"):
             raise OverlayError(f"Invalid set rule {rule!r}")
         if rule["op"] == "rename" and not (_prefix_str(rule.get("old")) and _prefix_str(rule.get("new"))):
             raise OverlayError(f"Rename rule needs set prefixes 'old' and 'new': {rule!r}")
         if rule["op"] == "delete" and not _prefix_str(rule.get("prefix")):
             raise OverlayError(f"Delete rule needs a set prefix 'prefix': {rule!r}")
+        if rule["op"] == "edit" and not _is_set_edit(rule):
+            raise OverlayError(f"Edit rule needs a set prefix 'prefix', the 'name' of the set and 'data': {rule!r}")
         norm["set_rules"].append(dict(rule))
     cards = lang_doc.get("cards", {})
     if not isinstance(cards, Mapping):
@@ -270,6 +277,16 @@ def _check_model(model: Any, payload: Mapping[str, Any], values: Mapping[str, An
 
 def _prefix_str(value: Any) -> bool:
     return _nonempty_str(value) and "-" not in value
+
+
+def _is_set_edit(rule: Mapping[str, Any]) -> bool:
+    data = rule.get("data")
+    if not (_prefix_str(rule.get("prefix")) and _nonempty_str(rule.get("name")) and isinstance(rule.get("id"), (str, type(None)))
+            and isinstance(data, Mapping) and data and set(data) <= {"name", "date", "picture"}):
+        return False
+    day, picture = data.get("date"), data.get("picture")
+    return (("name" not in data or _nonempty_str(data["name"])) and (day is None or isinstance(day, str) and bool(re.fullmatch(r"\d{4}-\d\d-\d\d", day)))
+            and (picture is None or isinstance(picture, str) and bool(_SET_PICTURE.fullmatch(picture))))
 
 
 def _nonempty_str(value: Any) -> bool:
@@ -878,6 +895,29 @@ def record_prefix_delete(lang_doc: Dict[str, Any], prefix: str) -> None:
                 variants[vid] = {"op": "delete", "match": op.get("match")}
 
 
+def record_set_edit(lang_doc: Dict[str, Any], prefix: str, name: str, set_id: Optional[str], data: Mapping[str, Any]) -> None:
+    lang_doc.setdefault("set_rules", []).append({"op": "edit", "prefix": prefix, "name": name, "id": set_id, "data": dict(data), "at": utc_now()})
+    # Explicit adds/edits that name the set follow it.
+    for entry in (lang_doc.get("cards") or {}).values() if "name" in data else ():
+        for op in (entry.get("variants") or {}).values():
+            printing = op.get("data") or {}
+            if op.get("op") in ("add", "edit") and name_key(printing.get("set_name")) == name_key(name) and _prefix(
+                    printing.get("set_code") or (op.get("match") or {}).get("set_code") or "") == prefix:
+                printing["set_name"] = data["name"]
+
+
+def source_names(rules: Iterable[Mapping[str, Any]]) -> Dict[Tuple[str, str], str]:
+    """(prefix, ``name_key`` of a corrected set) -> what the sources call it. Matching with other sites goes by that name."""
+    names: Dict[Tuple[str, str], str] = {}
+    for rule in rules:
+        if rule["op"] == "rename":
+            names = {(rule["new"] if prefix == rule["old"] else prefix, key): name for (prefix, key), name in names.items()}
+        elif rule["op"] == "edit" and "name" in rule["data"]:
+            source = names.pop((rule["prefix"], name_key(rule["name"])), rule["name"])
+            names[rule["prefix"], name_key(rule["data"]["name"])] = source
+    return names
+
+
 def _prefix(code: str) -> str:
     return code.split("-", 1)[0]
 
@@ -897,6 +937,7 @@ class _RuleMapper:
     def __init__(self, rules: Iterable[Mapping[str, Any]]):
         self.rules = list(rules)
         self._cache: Dict[str, Optional[str]] = {}
+        self._names: Dict[Tuple[str, Optional[str]], Optional[str]] = {}
 
     def __bool__(self) -> bool:
         return bool(self.rules)
@@ -914,6 +955,18 @@ class _RuleMapper:
                 break
         self._cache[prefix] = current
         return current
+
+    def name(self, prefix: str, name: Optional[str]) -> Optional[str]:
+        """The name of a set as somebody corrected it. ``prefix`` as it was before the rules."""
+        key = (prefix, name)
+        if key not in self._names:
+            for rule in self.rules:
+                if rule["op"] == "rename" and prefix == rule["old"]:
+                    prefix = rule["new"]
+                elif rule["op"] == "edit" and prefix == rule["prefix"] and "name" in rule["data"] and name_key(name) == name_key(rule["name"]):
+                    name = rule["data"]["name"]
+            self._names[key] = name
+        return self._names[key]
 
     def code(self, code: Optional[str]) -> Optional[str]:
         if not code or not self.rules:
@@ -1011,6 +1064,11 @@ def apply_overlay(
                     stats["set_deleted"] += 1
                     changed = True
                     continue
+                name = rules.name(_prefix(variant.set_code or ""), variant.set_name)
+                if name is not None and name != variant.set_name:
+                    variant.set_name = name
+                    stats["renamed"] += 1
+                    changed = True
                 if mapped != variant.set_code:
                     variant.set_code = mapped
                     stats["renamed"] += 1
@@ -1215,7 +1273,7 @@ def summarize(doc: Mapping[str, Any]) -> Dict[str, Any]:
     for lang, lang_doc in (doc.get("languages") or {}).items():
         counts = {"cards_with_field_edits": 0, "custom_cards": 0, "deleted_cards": 0,
                   "variant_adds": 0, "variant_edits": 0, "variant_deletes": 0,
-                  "set_renames": 0, "set_deletes": 0}
+                  "set_renames": 0, "set_deletes": 0, "set_edits": 0}
         for entry in (lang_doc.get("cards") or {}).values():
             counts["cards_with_field_edits"] += 1 if entry.get("fields") else 0
             counts["custom_cards"] += 1 if entry.get("card") is not None else 0
@@ -1223,7 +1281,7 @@ def summarize(doc: Mapping[str, Any]) -> Dict[str, Any]:
             for op in (entry.get("variants") or {}).values():
                 counts[{"add": "variant_adds", "edit": "variant_edits", "delete": "variant_deletes"}[op["op"]]] += 1
         for rule in lang_doc.get("set_rules") or []:
-            counts["set_renames" if rule["op"] == "rename" else "set_deletes"] += 1
+            counts[{"rename": "set_renames", "delete": "set_deletes", "edit": "set_edits"}[rule["op"]]] += 1
         counts["migrated_at"] = lang_doc.get("migrated_at")
         counts["migration"] = (lang_doc.get("migration") or {}).get("status") or (
             "done" if lang_doc.get("migrated_at") else "pending")

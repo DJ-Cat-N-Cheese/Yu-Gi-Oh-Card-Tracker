@@ -2,7 +2,7 @@ import "./playtest.css";
 
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useEffect, useEffectEvent, useRef, useState } from "react";
-import { useNavigate, useSearchParams } from "react-router";
+import { useNavigate } from "react-router";
 
 import { api, take } from "../../api/client";
 import { ApiError, messageOf } from "../../api/errors";
@@ -13,6 +13,7 @@ import { Loading } from "../../ui/Loading";
 import { NotSavedNote } from "../../ui/NotSavedNote";
 import { Empty, Page } from "../../ui/Page";
 import { say } from "../../ui/say";
+import { useAddress } from "../../ui/useAddress";
 import { deckNamesQuery, deckRef, decksAsked, deckTitle, duelAddress, duelQuery, duelsQuery, setupFor } from "./data";
 import type { Setup } from "./duel";
 import { SetupDialog } from "./SetupDialog";
@@ -22,7 +23,7 @@ import { Table } from "./Table";
 export function Component() {
   const client = useQueryClient();
   const go = useNavigate();
-  const [params] = useSearchParams();
+  const [params] = useAddress();
   const id = params.get("duel");
   const { deck, against } = decksAsked(params);
   const asks = deck !== undefined || against !== undefined;

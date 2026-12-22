@@ -1,7 +1,7 @@
 import { expect as plain, type Page } from "@playwright/test";
 
 import type { components } from "../../src/api/schema";
-import { expectAccessible, expectNoSidewaysScroll, isPhone, makeCollection, openSignedIn, ownPreferences, signIn } from "../app/helpers";
+import { expectAccessible, expectNoSidewaysScroll, isPhone, later, makeCollection, openSignedIn, ownPreferences, signIn } from "../app/helpers";
 import { test } from "../quiet";
 import { line, message, ownName, record, send } from "./helpers";
 
@@ -52,13 +52,27 @@ test("profit and loss: what is known, what is not, and a table that adds up", as
   await expectAccessible(page);
 });
 
+test("Home and Profit and loss say the same value for the same cards, and from which day the prices are", async ({ page }) => {
+  const file = await makeCollection(page, "Old prices", [{ card_id: 1002, set_code: "DS12-EN002", rarity: "Super Rare", quantity: 2 }]);
+  await ownPreferences(page, { collection: file });
+  await openSignedIn(page, "/");
+  const value = page.locator(".home-value");
+  await expect(value).toContainText("€");
+  await expect(page.locator(".home-facts")).toContainText("Prices from 2 January 2026");
+  const amount = (await value.innerText()).match(/€[\d.,]+/)![0];
+  await page.goto(`/money?collection=${encodeURIComponent(file)}`);
+  await expect(page.getByText(/\. Prices from 2 January 2026\.$/)).toBeVisible();
+  await expect(page.getByRole("region", { name: "Value of these cards" })).toContainText(amount);
+  await expectNoSidewaysScroll(page);
+});
+
 test("a year counts only its own money, and the grouping stands in the address", async ({ page }) => {
   const file = await makeCollection(page, "Year");
   await ownPreferences(page, { collection: file });
   const name = ownName("Club fee");
   await record(page, { type: "expense", date: "2019-05-01", lines: [{ label: name, quantity: 1, amount: "12.34" }] });
   await openSignedIn(page, "/money?from=2019-01-01&to=2019-12-31");
-  await expect(page.getByText(/^2019\. Prices of/)).toBeVisible();
+  await expect(page.getByText(/^2019\. Prices from|^2019\. No prices/)).toBeVisible();
   await expect(page.getByRole("columnheader", { name: "Profit from sales" })).toBeVisible();
   await expect(page.getByRole("table", { name: "Where the money went" })).toContainText("Other expenses");
   await button(page, /^Group: By kind/).click();
@@ -71,8 +85,8 @@ test("a year counts only its own money, and the grouping stands in the address",
 
 test("copies without a cost get one amount together, and Undo takes it back", async ({ page }) => {
   const file = await makeCollection(page, "Opening");
-  // Nobody else owns these: what two collections share counts for both.
-  const number = 151 + Math.floor(Math.random() * 145);
+  // Nobody else owns these: what two collections share counts for both. The ones from 150 on belong to money.spec.ts.
+  const number = 160 + Math.floor(Math.random() * 136);
   const owned = [number, number + 1].map((one, at) => ({ op: "add", card_id: 1000 + one, variant_id: `v${one}-0`, set_code: `DS${10 + (one % 16)}-EN${`${one % 1000}`.padStart(3, "0")}`, rarity: "Rare", quantity: 2 - at }));
   await send(page, "POST", `/collections/${encodeURIComponent(file)}/batch`, { operations: owned });
   await ownPreferences(page, { collection: file });
@@ -178,7 +192,7 @@ test("older orders show what moving them does before anything happens", async ({
 
 test("an opening amount for one collection is never shared over all of them when that one is deleted", async ({ page }) => {
   const [file, other] = [await makeCollection(page, "Own"), await makeCollection(page, "Other")];
-  const number = 151 + Math.floor(Math.random() * 145);
+  const number = 160 + Math.floor(Math.random() * 136);
   for (const [one, id] of [[file, number], [other, number + 1]] as const) {
     const set = `DS${10 + (id % 16)}-EN${`${id % 1000}`.padStart(3, "0")}`;
     await send(page, "POST", `/collections/${encodeURIComponent(one)}/batch`, { operations: [{ op: "add", card_id: 1000 + id, variant_id: `v${id}-0`, set_code: set, rarity: "Rare", quantity: 2 }] });
@@ -188,6 +202,18 @@ test("an opening amount for one collection is never shared over all of them when
   const window = page.getByRole("dialog", { name: "Opening amount" });
   await window.getByLabel("Paid for all of them, about").fill("10");
   await expect(window.getByText("What each copy gets (2)")).toBeVisible();
+  // The figures come before the list of the collections, and already know no copies in this one.
+  const figures = await results(page, `group_by=area&limit=25&held_only=true&collection=${encodeURIComponent(file)}`);
+  figures.totals.unknown.copies_held = 0;
+  const isTold = later();
+  await page.route("**/api/v1/ledger/results?*collection=*", async (route) => {
+    await route.fulfill({ json: figures });
+    setTimeout(isTold.resolve, 300);
+  });
+  await page.route("**/api/v1/collections", async (route) => {
+    await isTold.promise;
+    return route.continue();
+  });
   await send(page, "DELETE", `/collections/${encodeURIComponent(file)}`);
   await expect(window.getByText(`'${file.replace(".json", "")}' was deleted`)).toBeVisible();
   let saved = 0;

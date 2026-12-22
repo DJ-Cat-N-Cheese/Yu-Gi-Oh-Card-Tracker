@@ -39,7 +39,7 @@ import uuid
 from contextlib import contextmanager, nullcontext
 from dataclasses import dataclass, replace
 from datetime import datetime, timezone
-from typing import Any, Callable, Dict, Iterator, List, Mapping, Optional, Tuple, TypeVar
+from typing import Any, Callable, Dict, Iterator, List, Mapping, Optional, Set, Tuple, TypeVar
 
 from src.core import work_done
 from src.core.actor_context import get_current_actor
@@ -728,6 +728,20 @@ class AuditLog:
                     if entry is not None and entry.get("id") == entry_id:
                         return entry
         return None
+
+    def keys_of(self, correlation_id: str) -> Set[Optional[str]]:
+        """The API keys whose entries share ``correlation_id``; ``None`` stands for a person or the app itself.
+        Only lines that contain the id are parsed. ``OSError`` if the log cannot be read."""
+        with self._lock:
+            self._load_spool_locked()
+            found = [entry for entry in self._pending if entry.get("correlation_id") == correlation_id]
+        needle = correlation_id.encode()
+        for path in self._month_files():
+            with open(path, "rb") as handle:
+                lines = [line.decode("utf-8", "replace") for line in handle if needle in line]
+            found += [entry for entry in (_parse_line(line, path) for line in lines)
+                      if entry is not None and entry.get("correlation_id") == correlation_id]
+        return {(entry.get("actor") or {}).get("key_id") for entry in found}
 
     def query(
         self,

@@ -1,6 +1,6 @@
 import { useDeferredValue, useMemo } from "react";
-import { useSearchParams } from "react-router";
 
+import { useAddress } from "../ui/useAddress";
 import { useAddressText } from "../ui/useAddressText";
 import { useServerHits } from "./catalog";
 import { type Filter, filterFromParams, filterToParams } from "./query/filter";
@@ -10,8 +10,10 @@ import { type Filter, filterFromParams, filterToParams } from "./query/filter";
  * address follows the typing a moment later. `fixed`, a constant: what the page itself decides; it never stands there.
  */
 export function useAddressFilter(fixed: Partial<Filter>) {
-  const [params, setParams] = useSearchParams();
-  const fromAddress = useMemo(() => filterFromParams(params), [params]);
+  const [params, setParams] = useAddress();
+  // Only what is a filter and not the text: anything else in the address, and the text that follows the typing, would search the whole catalog again.
+  const filters = filterToParams({ ...filterFromParams(params), text: "" }).toString();
+  const fromAddress = useMemo(() => filterFromParams(new URLSearchParams(filters)), [filters]);
   const [typed, setTyped] = useAddressText();
   const text = useDeferredValue(typed);
   const filter = useMemo<Filter>(() => ({ ...fromAddress, ...fixed, text }), [fromAddress, fixed, text]);

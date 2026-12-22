@@ -21,15 +21,19 @@ declare global {
   }
 }
 
-/** Call before the page opens. `refuse`: the browser says no. `none`: there is no camera at all, as without https. */
-export async function fakeCamera(page: Page, { refuse, none = false }: { refuse?: "NotAllowedError" | "NotFoundError"; none?: boolean } = {}): Promise<void> {
+/** Call before the page opens. `refuse`: the browser says no. `none`: there is no camera at all, as without https. `rotation`: its picture is upright when it is turned so far. */
+export async function fakeCamera(page: Page, { refuse, none = false, rotation = 0 }: { refuse?: "NotAllowedError" | "NotFoundError"; none?: boolean; rotation?: 0 | 90 | 180 | 270 } = {}): Promise<void> {
   const phone = (page.viewportSize()?.width ?? 0) < 700;
   await page.addInitScript(
-    ({ phone: upright, refuse: problem, none: missing }) => {
-      const [width, height] = upright ? [720, 1280] : [1280, 720];
+    ({ phone: upright, refuse: problem, none: missing, rotation: turned }) => {
+      const [rawWidth, rawHeight] = upright ? [720, 1280] : [1280, 720];
+      const [width, height] = turned % 180 ? [rawHeight, rawWidth] : [rawWidth, rawHeight];
       const crop = Math.min(width, (height * 9) / 16);
-      const place = { x: (width - crop) / 2 + (16 / 135) * crop, y: (18 / 240) * height, width: (103 / 135) * crop, height: (150 / 240) * height };
+      const place = { x: (width - crop) / 2 + (16 / 135) * crop, y: (height - (crop * 16) / 9) / 2 + (18 / 135) * crop, width: (103 / 135) * crop, height: (150 / 135) * crop };
       const draw = (context: CanvasRenderingContext2D, number: number | null, kind: number) => {
+        if (turned === 90) context.setTransform(0, -1, 1, 0, 0, width);
+        if (turned === 180) context.setTransform(-1, 0, 0, -1, width, height);
+        if (turned === 270) context.setTransform(0, 1, -1, 0, height, 0);
         const table = context.createLinearGradient(0, 0, width, height);
         table.addColorStop(0, "#6b5a46");
         table.addColorStop(1, "#4b3f33");
@@ -59,8 +63,8 @@ export async function fakeCamera(page: Page, { refuse, none = false }: { refuse?
       };
       const canvasOf = (): [HTMLCanvasElement, CanvasRenderingContext2D] => {
         const canvas = document.createElement("canvas");
-        canvas.width = width;
-        canvas.height = height;
+        canvas.width = rawWidth;
+        canvas.height = rawHeight;
         return [canvas, canvas.getContext("2d")!];
       };
       let shown: [number | null, number] = [null, 0];
@@ -105,7 +109,7 @@ export async function fakeCamera(page: Page, { refuse, none = false }: { refuse?
       });
       Object.defineProperty(navigator, "mediaDevices", { configurable: true, value: devices });
     },
-    { phone, refuse, none },
+    { phone, refuse, none, rotation },
   );
 }
 

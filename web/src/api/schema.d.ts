@@ -285,7 +285,7 @@ export interface paths {
         };
         /**
          * Get Migration Status
-         * @description Whether the one-time overlay migration ran (``status``: pending, deferred, done).
+         * @description Whether the one-time overlay migration ran (``status``: pending, deferred, running, failed, done).
          *     Backups (#572) should only export an overlay whose status is ``done``.
          */
         get: operations["get_migration_status_api_v1_db_overlay_migration_get"];
@@ -848,23 +848,6 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
-    "/api/v1/db/sets/{prefix}/rarities": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        get?: never;
-        put?: never;
-        /** Add Rarity To Set */
-        post: operations["add_rarity_to_set_api_v1_db_sets__prefix__rarities_post"];
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
     "/api/v1/db/sets/{prefix}": {
         parameters: {
             query?: never;
@@ -877,6 +860,47 @@ export interface paths {
         post?: never;
         /** Delete Set */
         delete: operations["delete_set_api_v1_db_sets__prefix__delete"];
+        options?: never;
+        head?: never;
+        /**
+         * Correct Set
+         * @description Correct the name or the day of one set. It stays so after every update.
+         */
+        patch: operations["correct_set_api_v1_db_sets__prefix__patch"];
+        trace?: never;
+    };
+    "/api/v1/db/sets/{prefix}/picture": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Change Set Picture
+         * @description Another picture for one set, from a file or a link (JPEG, PNG, WebP or GIF, at most 15 MB).
+         */
+        post: operations["change_set_picture_api_v1_db_sets__prefix__picture_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/db/sets/{prefix}/rarities": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Add Rarity To Set */
+        post: operations["add_rarity_to_set_api_v1_db_sets__prefix__rarities_post"];
+        delete?: never;
         options?: never;
         head?: never;
         patch?: never;
@@ -1405,7 +1429,10 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /** Import Set From Yugipedia */
+        /**
+         * Import Set From Yugipedia
+         * @description Adds the set also before its release, with a warning: its list may still change.
+         */
         post: operations["import_set_from_yugipedia_api_v1_db_import_set_post"];
         delete?: never;
         options?: never;
@@ -7305,7 +7332,7 @@ export interface components {
             collection: components["schemas"]["Collection"];
             /**
              * Warnings
-             * @description Codes that were stored in another way than they were sent, see `exact_code`
+             * @description Codes that were stored in another way than they were sent, see `exact_code`, and printings that the catalog does not have
              */
             warnings?: string[];
         };
@@ -8437,7 +8464,7 @@ export interface components {
             id: string;
             /**
              * Kind
-             * @description unlisted: a printing from one source that is now in doubt, accept removes it; renumbered: accept if it is the same card (field id: current and proposed number); many_changes: a download with far more changes than usual, accept takes it over
+             * @description unlisted: a printing from one source that is now in doubt, accept removes it; renumbered: accept if it is the same card (field id: current and proposed number); many_changes: a download with far more changes than usual, accept takes it over (field cards: how many it has, now and then)
              * @enum {string}
              */
             kind: "printing" | "artwork" | "field" | "unlisted" | "renumbered" | "many_changes";
@@ -8473,6 +8500,11 @@ export interface components {
              * @description Pictures to choose from, for 'artwork'
              */
             image_ids?: number[] | null;
+            /**
+             * Current Images
+             * @description Pictures that this code has now, for 'artwork'; they stay
+             */
+            current_images?: number[] | null;
             /** Rarities */
             rarities?: string[] | null;
             /** Field */
@@ -8481,6 +8513,18 @@ export interface components {
             current?: string | number | boolean | (string | number | null)[] | null;
             /** Proposed */
             proposed?: string | number | boolean | (string | number | null)[] | null;
+            /**
+             * Examples
+             * @description The first cards that change, for 'many_changes'
+             * @default []
+             */
+            examples: components["schemas"]["ChangeExample"][];
+            /**
+             * Copies
+             * @description Owned copies of an 'unlisted' printing; as long as there are any it cannot be removed
+             * @default 0
+             */
+            copies: number;
         };
         /** CatalogQuestions */
         CatalogQuestions: {
@@ -8512,6 +8556,16 @@ export interface components {
              * @description Day of release of the main set with this code; for sorting
              */
             code_released?: string | null;
+            /**
+             * Picture
+             * @description File name of the picture somebody chose for exactly this set, for `/media/own-sets`
+             */
+            picture?: string | null;
+            /**
+             * Source Name
+             * @description What the sources call it, if somebody gave it another name
+             */
+            source_name?: string | null;
         };
         /** CatalogStatus */
         CatalogStatus: {
@@ -8633,6 +8687,25 @@ export interface components {
              * @description Languages whose card texts are on this server
              */
             languages: string[];
+        };
+        /**
+         * ChangeExample
+         * @description What a download changes at one card.
+         */
+        ChangeExample: {
+            /** Card Id */
+            card_id: number;
+            /** Name */
+            name: string;
+            /**
+             * Field
+             * @description id: the card is gone; card_sets: a printing (set code, rarity)
+             */
+            field: string;
+            /** Current */
+            current: string | number | boolean | (string | number | null)[] | null;
+            /** Proposed */
+            proposed: string | number | boolean | (string | number | null)[] | null;
         };
         /**
          * ChangeOut
@@ -9010,11 +9083,21 @@ export interface components {
              * @description `operation_id` for `POST /undo`, in the answer to the change
              */
             undo_id?: string | null;
+            /**
+             * Warnings
+             * @description As in the whole answer: codes stored in another way, printings the catalog does not have
+             */
+            warnings?: string[];
         };
         /** CollectionCreateRequest */
         CollectionCreateRequest: {
             /** Name */
             name: string;
+            /**
+             * Storages From
+             * @description File of a collection whose storages the new one gets as well, without their cards
+             */
+            storages_from?: string | null;
         };
         /**
          * CollectionDay
@@ -9038,21 +9121,24 @@ export interface components {
             high: string;
             /**
              * Unpriced Copies
-             * @description Copies without a price; not part of the value
+             * @description Copies without a price and without an offer; not part of the value
              */
             unpriced_copies: number;
             /**
              * Unpriced Offers
-             * @description Lowest offers for the unpriced copies; asking prices, not part of the value
+             * @description Part of the value: copies without a price count with their lowest offer, an asking price
              */
             unpriced_offers: string;
-            /** Uncertain Copies */
+            /**
+             * Uncertain Copies
+             * @description Also those with only an offer
+             */
             uncertain_copies: number;
             /** Uncertain Value */
             uncertain_value: string;
             /**
              * Kinds
-             * @description By mark, or exact. A copy with two marks is in both
+             * @description By mark, or exact. A copy with two marks is in both, one with only an offer in none
              */
             kinds: {
                 [key: string]: components["schemas"]["Part"];
@@ -11072,6 +11158,31 @@ export interface components {
             /** @description Missing if nothing was changed */
             undo?: components["schemas"]["CardEditUndo"] | null;
         };
+        /** EditedCollection */
+        EditedCollection: {
+            /** Name */
+            name: string;
+            /**
+             * Description
+             * @default
+             */
+            description: string | null;
+            /**
+             * Cards
+             * @default []
+             */
+            cards: components["schemas"]["CollectionCard"][];
+            /**
+             * Storage Definitions
+             * @default []
+             */
+            storage_definitions: components["schemas"]["StorageDefinition"][];
+            /**
+             * Warnings
+             * @description As in `MutationResponse`
+             */
+            warnings?: string[];
+        };
         /** EntriesOut */
         EntriesOut: {
             /** Entries */
@@ -12374,9 +12485,17 @@ export interface components {
              */
             failed_updates: string[] | null;
             own_changes: components["schemas"]["OwnChangesOpen"] | null;
+            /**
+             * Card Questions
+             * @description Open questions about the card database, by the kind of an update or the topic of a correction
+             */
+            card_questions: {
+                [key: string]: number;
+            } | null;
+            to_claim: components["schemas"]["ToClaim"] | null;
             money: components["schemas"]["HomeMoney"] | null;
             /** Failed */
-            failed: ("scans_to_check" | "openings" | "imports" | "failed_updates" | "own_changes" | "money")[];
+            failed: ("scans_to_check" | "openings" | "imports" | "failed_updates" | "own_changes" | "card_questions" | "to_claim" | "money")[];
         };
         /** ImageSyncCancelled */
         ImageSyncCancelled: {
@@ -12571,6 +12690,18 @@ export interface components {
              * @description For ``POST /db/edits/{edit_id}/undo``
              */
             undo_id?: string | null;
+            /** Warnings */
+            warnings?: string[];
+        };
+        /** ImportSetRequest */
+        ImportSetRequest: {
+            /** Url */
+            url: string;
+            /**
+             * Set Name
+             * @description The set here that gets the printings, if it has another name than the page
+             */
+            set_name?: string | null;
         };
         /** ImportUrlRequest */
         ImportUrlRequest: {
@@ -13797,6 +13928,11 @@ export interface components {
              * @default EUR
              */
             currency: string;
+            /**
+             * Url
+             * @description Its page at Cardmarket
+             */
+            url: string;
         };
         /** LinkPrinting */
         LinkPrinting: {
@@ -14066,7 +14202,7 @@ export interface components {
             language: string;
             /**
              * Status
-             * @description pending, deferred, failed or done
+             * @description pending, deferred, running, failed or done
              */
             status: string;
             /** Migrated At */
@@ -14193,7 +14329,7 @@ export interface components {
             collection: components["schemas"]["Collection"];
             /**
              * Warnings
-             * @description Codes that were stored in another way than they were sent, see `exact_code`
+             * @description Codes that were stored in another way than they were sent, see `exact_code`, and printings that the catalog does not have
              */
             warnings?: string[];
         };
@@ -15178,9 +15314,15 @@ export interface components {
             set: string | null;
             /**
              * Renamed To
-             * @description Null: deleted
+             * @description The new code. Null, and nothing corrected: deleted
              */
             renamed_to: string | null;
+            /**
+             * Name
+             * @description Of a corrected set: what it was called
+             */
+            name?: string | null;
+            corrected?: components["schemas"]["SetCorrection"] | null;
             /** At */
             at: string | null;
         };
@@ -16105,6 +16247,16 @@ export interface components {
             tcgplayer_product: number | null;
             /** Candidates */
             candidates: components["schemas"]["LinkCandidate"][];
+            /**
+             * Cardmarket Url
+             * @description Page of exactly this item: typed in by hand, or of its one certain product. null: not certain which, see candidates
+             */
+            cardmarket_url: string | null;
+            /**
+             * Cardmarket Search
+             * @description Search at Cardmarket for the name and the code
+             */
+            cardmarket_search: string | null;
             /** @description What somebody stated: products, source, url, time */
             recorded: components["schemas"]["StatedLink"] | null;
         };
@@ -17051,6 +17203,8 @@ export interface components {
              * @description Possible corrections of a printing
              */
             options: components["schemas"]["PrintingChoice-Output"][];
+            /** @description Topic 'left': what the correction would have made of the printing */
+            wanted?: components["schemas"]["PrintingChoice-Output"] | null;
         };
         /** RepairInput */
         RepairInput: {
@@ -17558,6 +17712,16 @@ export interface components {
             timeline: components["schemas"]["MonthOut"][];
             /** Notes */
             notes: string[];
+            /**
+             * Prices From
+             * @description Day of the oldest price in the value of what is held; null: nothing held has a price
+             */
+            prices_from: string | null;
+            /**
+             * Prices To
+             * @description Day of the newest one
+             */
+            prices_to: string | null;
         };
         /** Revealed */
         Revealed: {
@@ -18699,7 +18863,7 @@ export interface components {
             collection: components["schemas"]["Collection"];
             /**
              * Warnings
-             * @description Codes that were stored in another way than they were sent, see `exact_code`
+             * @description Codes that were stored in another way than they were sent, see `exact_code`, and printings that the catalog does not have
              */
             warnings?: string[];
             /**
@@ -19683,6 +19847,41 @@ export interface components {
             /** Ended */
             ended: number;
         };
+        /** SetCorrected */
+        SetCorrected: {
+            /** Undo Id */
+            undo_id: string | null;
+        };
+        /**
+         * SetCorrection
+         * @description Only what was corrected is there.
+         */
+        SetCorrection: {
+            /** Name */
+            name?: string | null;
+            /** Date */
+            date?: string | null;
+            /** Picture */
+            picture?: string | null;
+        };
+        /**
+         * SetData
+         * @description What is not sent stays as it is.
+         */
+        SetData: {
+            /**
+             * Set Name
+             * @description What the set is called now; several can share a code
+             */
+            set_name: string;
+            /** Name */
+            name?: string | null;
+            /**
+             * Date
+             * @description Day of release; null: not known
+             */
+            date?: string | null;
+        };
         /** SetDetailResponse */
         SetDetailResponse: {
             /** Set */
@@ -19792,6 +19991,11 @@ export interface components {
             code: string | null;
             /** Date */
             date: string | null;
+            /**
+             * Released
+             * @enum {string}
+             */
+            released: "yes" | "announced" | "unknown";
             /** Cards */
             cards: components["schemas"]["SetPreviewCard"][];
         };
@@ -20653,6 +20857,31 @@ export interface components {
              * @description Text for people, to show next to the setting
              */
             lost_for_good: string;
+        };
+        /**
+         * ToClaim
+         * @description Copies that never came and for which nobody recorded money back. Those still on their way do not count.
+         */
+        ToClaim: {
+            /** Copies */
+            copies: number;
+            /**
+             * Shops
+             * @description Each once, the newest purchase first
+             */
+            shops: string[];
+            /**
+             * Amounts
+             * @description What these copies cost, by currency, without postage
+             */
+            amounts: {
+                [key: string]: number;
+            };
+            /**
+             * Without Price
+             * @description Copies whose price is not known, so they are in no amount
+             */
+            without_price: number;
         };
         /** TotalsOut */
         TotalsOut: {
@@ -23754,7 +23983,7 @@ export interface operations {
             };
         };
     };
-    add_rarity_to_set_api_v1_db_sets__prefix__rarities_post: {
+    delete_set_api_v1_db_sets__prefix__delete: {
         parameters: {
             query?: {
                 /** @description Card database language */
@@ -23766,11 +23995,7 @@ export interface operations {
             };
             cookie?: never;
         };
-        requestBody: {
-            content: {
-                "application/json": components["schemas"]["RarityAdd"];
-            };
-        };
+        requestBody?: never;
         responses: {
             /** @description Successful Response */
             200: {
@@ -23801,7 +24026,7 @@ export interface operations {
             };
         };
     };
-    delete_set_api_v1_db_sets__prefix__delete: {
+    correct_set_api_v1_db_sets__prefix__patch: {
         parameters: {
             query?: {
                 /** @description Card database language */
@@ -23813,7 +24038,115 @@ export interface operations {
             };
             cookie?: never;
         };
-        requestBody?: never;
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["SetData"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SetCorrected"];
+                };
+            };
+            /** @description The request was refused */
+            "4XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description The server failed */
+            "5XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
+    change_set_picture_api_v1_db_sets__prefix__picture_post: {
+        parameters: {
+            query?: {
+                /** @description Card database language */
+                language?: string;
+            };
+            header?: never;
+            path: {
+                prefix: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "multipart/form-data": {
+                    /** @description What the set is called; several can share a code */
+                    set_name: string;
+                    /**
+                     * Format: binary
+                     * @description The picture; or `link`
+                     */
+                    file?: string;
+                    /** @description Address of the picture on the internet */
+                    link?: string;
+                };
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SetCorrected"];
+                };
+            };
+            /** @description The request was refused */
+            "4XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description The server failed */
+            "5XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
+    add_rarity_to_set_api_v1_db_sets__prefix__rarities_post: {
+        parameters: {
+            query?: {
+                /** @description Card database language */
+                language?: string;
+            };
+            header?: never;
+            path: {
+                prefix: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["RarityAdd"];
+            };
+        };
         responses: {
             /** @description Successful Response */
             200: {
@@ -24985,7 +25318,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["Collection"] | components["schemas"]["CollectionChange"];
+                    "application/json": components["schemas"]["EditedCollection"] | components["schemas"]["CollectionChange"];
                 };
             };
             /** @description The request was refused */
@@ -25327,7 +25660,7 @@ export interface operations {
         };
         requestBody: {
             content: {
-                "application/json": components["schemas"]["ImportUrlRequest"];
+                "application/json": components["schemas"]["ImportSetRequest"];
             };
         };
         responses: {

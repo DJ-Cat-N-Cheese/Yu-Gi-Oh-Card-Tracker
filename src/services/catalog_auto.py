@@ -443,7 +443,8 @@ class _Planner:
             have = {s.get("card_image_id") or images[0] for s in printings}
             if len(have) < item["artworks"] and set(images) - have:
                 self.review("artwork", card["id"], card["name"], f"this code has {item['artworks']} artworks", set_code=code,
-                            set_name=printings[0].get("set_name"), artworks=item["artworks"], image_ids=[i for i in images if i not in have],
+                            set_name=printings[0].get("set_name"), artworks=item["artworks"],
+                            current_images=[i for i in images if i in have], image_ids=[i for i in images if i not in have],
                             rarities=sorted({normalize_rarity(s.get("set_rarity")) for s in printings} - {None}))
 
     def _refresh(self, card: RawCard, new: RawCard, fields: Mapping[str, Any]) -> RawCard:

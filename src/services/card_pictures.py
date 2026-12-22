@@ -188,7 +188,8 @@ def catalog_pictures(card: ApiCard) -> List[Dict[str, Any]]:
 # --------------------------------------------------------------------------- a new artwork
 
 
-def _check(data: bytes) -> None:
+def check(data: bytes) -> None:
+    """Raises ``UnusablePicture``."""
     from PIL import Image
 
     try:
@@ -208,7 +209,7 @@ def prepare_artwork(normal: bytes, large: Optional[bytes]) -> Tuple[bytes, bytes
     """The two files the app keeps. Without a second picture the first serves both."""
     for data in (normal, large):
         if data is not None:
-            _check(data)
+            check(data)
     return image_sync.to_jpeg(normal, NORMAL_WIDTH), image_sync.to_jpeg(large or normal, LARGE_WIDTH)
 
 
