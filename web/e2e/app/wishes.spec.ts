@@ -46,6 +46,8 @@ test("the quick search shows what was searched and opened last, until it is clea
   await cards(page).first().click();
   await expect(page).toHaveURL(/\/cards\/1024/); // before, it is the heading of the list
   const name = (await page.locator("#content h1").textContent())!;
+  // What remembers it is loaded once the page is quiet, a moment after the first one of a visit.
+  await expect.poll(() => page.evaluate(() => localStorage.getItem("openyugi-recent"))).toContain("1024");
   await open();
   const search = page.getByRole("combobox", { name: /Find a card/ });
   await search.fill("collection");
