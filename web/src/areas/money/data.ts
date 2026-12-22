@@ -63,7 +63,11 @@ export type SaleQuestion = {
 export const saleOptionsQuery = (question: SaleQuestion) => queryOptions({
   queryKey: ["purchases", "sale-options", question],
   queryFn: ({ signal }) => take(api.GET("/api/v1/money/sale-options", { params: { query: question }, signal })),
-  placeholderData: keepPreviousData,
+  // While an amount is typed the choices stay. Those of another card or collection never do.
+  placeholderData: (before, query) => {
+    const asked = query?.queryKey[2] as SaleQuestion | undefined;
+    return asked?.item === question.item && asked.collection === question.collection && asked.date === question.date && asked.quantity === question.quantity && asked.language === question.language ? before : undefined;
+  },
 });
 
 export const productsQuery = queryOptions({

@@ -1,10 +1,18 @@
 import type { components } from "../../api/schema";
-import { dayNumber, longDate, money, today } from "../../data/money";
+import { dayNumber, money, today } from "../../data/money";
 
 type Schemas = components["schemas"];
 type Entry = Schemas["EntryRow"];
 type Extra = Schemas["ExtraDetail"];
 type Line = Schemas["LineDetail"];
+
+const dayFormat = new Intl.DateTimeFormat("en-GB", { day: "numeric", month: "short", year: "numeric", timeZone: "UTC" });
+/** `18 Dec 2026` */
+export const dayWords = (day: string): string => dayFormat.format(new Date(`${day.slice(0, 10)}T00:00:00Z`));
+
+const PLATFORMS: Record<string, string> = { cardmarket: "Cardmarket", ebay: "eBay", tcgplayer: "TCGplayer", whatnot: "Whatnot" };
+/** The ledger keeps the names of platforms in small letters. */
+export const platformName = (platform: string): string => PLATFORMS[platform.toLowerCase()] ?? `${platform.charAt(0).toUpperCase()}${platform.slice(1)}`;
 
 export const number = (value: number): string => value.toLocaleString("en-US");
 export const some = (count: number, one: string, many = `${one}s`): string => `${number(count)} ${count === 1 ? one : many}`;
@@ -42,7 +50,8 @@ export function lineWords(line: Pick<Line, "item" | "label">): { name: string; c
 }
 
 export function titleOf(entry: Entry): string {
-  const { type, first, counterparty, platform } = entry;
+  const { type, first, counterparty } = entry;
+  const platform = platformName(entry.platform);
   const label = first ? lineWords(first).name : "";
   if (type === "sell") return `Sold: ${entry.lines === 1 ? `${entry.copies > 1 ? `${number(entry.copies)} × ` : ""}${label}` : cardsOrCopies(entry)}`;
   if (type === "adjust") {
@@ -54,11 +63,12 @@ export function titleOf(entry: Entry): string {
 
 /** Second line: what is certain, and then what somebody should look at. */
 export function detailOf(entry: Entry): { facts: string; look: string } {
-  const { type, first, date, platform, currency, state } = entry;
+  const { type, first, date, currency, state } = entry;
+  const platform = platformName(entry.platform);
   const title = titleOf(entry);
   const named = first && entry.lines === 1 && first.item?.kind !== "card" ? `${entry.copies > 1 ? `${number(entry.copies)} × ` : ""}${lineWords(first).name}` : undefined;
   const facts = [
-    date ? longDate(date) : "No date",
+    date ? dayWords(date) : "No date",
     platform !== title && platform,
     (type === "buy" || type === "expense") && entry.lines > 0 && (named ? named !== title && named : type === "buy" ? cardsOrCopies(entry) : some(entry.lines, "item")),
     type === "sell" && !isZero(entry.costs) && `fees and postage ${amount(entry.costs, currency)}`,
@@ -121,8 +131,8 @@ export function periodWords({ from, to }: Period): string {
   if (!from && !to) return "All time";
   const year = from?.slice(0, 4);
   if (year && from === `${year}-01-01` && to === `${year}-12-31`) return year;
-  if (!from) return `Until ${longDate(to!)}`;
-  return to ? `${longDate(from)} to ${longDate(to)}` : `Since ${longDate(from)}`;
+  if (!from) return `Until ${dayWords(to!)}`;
+  return to ? `${dayWords(from)} to ${dayWords(to)}` : `Since ${dayWords(from)}`;
 }
 const DAY = /^\d{4}-\d\d-\d\d$/;
 /** A day from the address; anything else is ignored. */

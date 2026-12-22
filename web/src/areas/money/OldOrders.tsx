@@ -4,7 +4,6 @@ import { useState } from "react";
 import { api, take } from "../../api/client";
 import { messageOf } from "../../api/errors";
 import { useChange } from "../../data/change";
-import { longDate } from "../../data/money";
 import { Button } from "../../ui/Button";
 import { Dialog } from "../../ui/Dialog";
 import { Fold } from "../../ui/Fold";
@@ -13,7 +12,7 @@ import { Note } from "../../ui/Note";
 import { NotSavedNote } from "../../ui/NotSavedNote";
 import { List, Row } from "../../ui/Row";
 import { type OldOrders as Preview, oldOrdersQuery, type Schemas, sayMoney } from "./data";
-import { amount, copies, isZero, signed, some } from "./words";
+import { amount, copies, dayWords, isZero, platformName, signed, some } from "./words";
 
 /** Orders of the older purchase list that are not in Profit and loss yet. */
 export function OldOrdersNote({ count }: { count: number }) {
@@ -59,8 +58,8 @@ function Order({ order }: { order: Schemas["OldOrderOut"] }) {
   const changed = order.difference === null || !isZero(order.difference);
   return (
     <Row
-      title={order.seller || order.platform || "Purchase"}
-      detail={<span className="money-detail">{[order.date ? longDate(order.date) : "No date", order.platform, copies(order.copies), ACTION[order.action]].filter(Boolean).join(", ")}{order.reasons.map((reason) => <span key={reason} className="money-origin money-look">{reason}</span>)}</span>}
+      title={order.seller || platformName(order.platform) || "Purchase"}
+      detail={<span className="money-detail">{[order.date ? dayWords(order.date) : "No date", platformName(order.platform), copies(order.copies), ACTION[order.action]].filter(Boolean).join(", ")}{order.reasons.map((reason) => <span key={reason} className="money-origin money-look">{reason}</span>)}</span>}
       figure={<span>{amount(order.new_total, order.new_currency)}{changed && <small>before {amount(order.old_total, order.currency)}</small>}</span>}
     />
   );

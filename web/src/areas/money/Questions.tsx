@@ -39,12 +39,14 @@ export function Remove({ open, entry, change, onClose }: Asked & { change: Remov
         <Note kind="warn">
           {openings.length === 1 ? "A product" : `${number(openings.length)} products`} of this order {openings.length === 1 ? "was" : "were"} opened: {openings.map(({ label }) => label).join(", ")}. The cards from it take their cost from this order. Undo the opening under <Link to="/sealed">Sealed products</Link> first.
         </Note>
-      ) : isNote ? <p>{entry.state === "undone" ? "Its import was undone, so only the note goes." : "It counts nowhere, so no figure changes."}</p> : (
+      ) : isNote ? <p>{entry.state === "undone" ? "Its import was undone, so only the note goes." : "It counts nowhere, so no figure changes."}</p> : added === 0 ? (
+        <p>{gone < all && <>{copies(all - gone)} stay as they are, only their cost becomes unknown. </>}{away && `${away}.`}</p>
+      ) : (
         <RadioList
-          label="What happens to the cards" value={cards && added > 0 ? "remove" : "keep"} onChange={(value) => setCards(value === "remove")}
+          label="What happens to the cards" value={cards ? "remove" : "keep"} onChange={(value) => setCards(value === "remove")}
           options={[
-            { value: "keep", label: <><b>Keep the cards</b><small>{copies(all - gone)} stay, their cost becomes unknown</small>{away && !added && <small>{away}</small>}</> },
-            ...(added > 0 ? [{ value: "remove", label: <><b>Remove the cards too</b><small>{away || `${copies(added)} leave the collection`}</small></> }] : []),
+            { value: "keep", label: <><b>Keep the cards</b><small>{copies(all - gone)} stay, their cost becomes unknown</small></> },
+            { value: "remove", label: <><b>Remove the cards too</b><small>{away || `${copies(added)} leave the collection`}</small></> },
           ]}
         />
       )}
@@ -142,7 +144,7 @@ function ReportForm({ id, entry, change }: { id: string; entry: EntryDetail; cha
       <div className="money-pair">
         {!isMoney && <TextField label={`Copies, of ${number(most)}`} inputMode="numeric" autoComplete="off" {...count.props} />}
         <AmountField label={isMoney ? "Money back" : "Money back, if any"} {...back.props} />
-        <DateField label="Date" {...day.props} />
+        <div className="money-day"><DateField label="Date" {...day.props} /></div>
       </div>
       {!isMoney && ["lost", "damaged", "given_away"].includes(reason) && <p className="small">Your collection stays as it is. Take the copies out on the card page.</p>}
       <NotSavedNote change={change} />

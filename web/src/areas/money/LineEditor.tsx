@@ -3,7 +3,6 @@ import { type Ref, useImperativeHandle, useState } from "react";
 
 import { signOf } from "../../data/currency";
 import type { Library } from "../../data/library";
-import { longDate } from "../../data/money";
 import { collectionName } from "../../data/openCollection";
 import { positionWords } from "../../data/positions";
 import type { CardPrinting } from "../../data/printings";
@@ -17,7 +16,7 @@ import { useAmount } from "../../ui/useReadField";
 import { messageOf } from "../../api/errors";
 import { productsQuery, type SaleQuestion, saleOptionsQuery, type Schemas } from "./data";
 import { type Copy, type EntryType, type FormLine, type Stack, sourcesFor, takeFrom } from "./formLines";
-import { amount, copies, lineWords, lookOf, signed, textOf } from "./words";
+import { amount, copies, dayWords, lineWords, lookOf, signed, textOf } from "./words";
 
 type Item = Schemas["ItemRef"];
 type Kind = "card" | "sealed" | "accessory";
@@ -177,7 +176,7 @@ function useSale({ line, item, quantity, cents, about, collection }: { line: For
           onChange={(value) => setCopy(value === "oldest" || value === "unknown" ? { kind: value } : { kind: "lot", lot: value })}
           options={[
             ...(spread ? [{ value: "oldest", label: <><b>The oldest first</b><small>{available < quantity ? `${copies(quantity - available)} without a known cost` : `from ${choices.length} purchases`}</small></> }] : []),
-            ...whole.map((one) => ({ value: one.lot_id, label: <><b>{amount(one.cost)}</b>, {ORIGIN[one.origin]} {longDate(one.date)}<small>{one.result === null ? "result not known" : <>result after fees and postage: <span className={lookOf(one.result)}>{signed(one.result)}</span></>}</small></> })),
+            ...whole.map((one) => ({ value: one.lot_id, label: <><b>{amount(one.cost)}</b>, {ORIGIN[one.origin]} {dayWords(one.date)}{one.bought_from && ` from ${one.bought_from}`}<small>{one.result === null ? "result not known" : <>result after fees and postage: <span className={lookOf(one.result)}>{signed(one.result)}</span></>}</small></> })),
             { value: "unknown", label: <>Cost unknown<small>counts as received money, not as profit</small></> },
           ]}
         />

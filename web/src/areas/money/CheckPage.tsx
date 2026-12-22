@@ -41,7 +41,7 @@ function Balance({ entries }: { entries: number }) {
   const right = isZero(data.difference);
   const parts: [string, string][] = [
     ["In your collection and sealed products", data.in_stock], ["On the way", data.on_the_way], ["Sold", data.sold], ["Lost, damaged or given away", data.lost], ["Paid back", data.refunded],
-    ["In closed packs", data.unopened_packs], ["In cards of openings that are not recorded", data.unrecorded_cards], ["Waiting, because a price or a size is missing", data.not_shared],
+    ["In closed packs", data.unopened_packs], ["In cards of openings that are not recorded", data.unrecorded_cards], ["Opened products without a pack size", data.not_shared], ["Postage and fees waiting for a price", data.not_spread],
   ];
   return (
     <div className="money-check">
@@ -51,6 +51,7 @@ function Balance({ entries }: { entries: number }) {
         <tbody>{parts.filter(([, value]) => !isZero(value)).map(([label, value]) => <tr key={label}><th scope="row">{label}</th><td className="num">{amount(value)}</td></tr>)}</tbody>
         <tfoot><tr><th scope="row">Paid in all</th><td className="num">{amount(data.acquired)}</td></tr></tfoot>
       </table>
+      {!isZero(data.discounts_waiting) && <p className="small">Discounts of {amount(data.discounts_waiting.replace("-", ""))} wait for a missing price and are not in it.</p>}
       {data.unknown_cost_copies > 0 && <p className="small">{copies(data.unknown_cost_copies)} have no known cost and are not in it.</p>}
     </div>
   );

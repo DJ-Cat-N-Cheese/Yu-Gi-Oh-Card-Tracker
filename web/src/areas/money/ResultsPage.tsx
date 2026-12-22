@@ -7,7 +7,7 @@ import { useSearchParams } from "react-router";
 
 import { messageOf } from "../../api/errors";
 import { setPicture } from "../../data/addresses";
-import { dayNumber, longDate, today } from "../../data/money";
+import { dayNumber, today } from "../../data/money";
 import { collectionName, collectionsQuery } from "../../data/openCollection";
 import { Button, ButtonLink } from "../../ui/Button";
 import { SearchInput } from "../../ui/Field";
@@ -26,7 +26,7 @@ import { OldOrdersNote } from "./OldOrders";
 import { OpeningAmount } from "./OpeningAmount";
 import { Dates } from "./PurchasesPage";
 import { ValueChart } from "./ValueChart";
-import { ALL_TIME, amount, centsOf, copies, dayIn, isZero, lineWords, lookOf, number, periodWords, putInByMonth, signed, some, sum, textOf, valueByDay, yearPeriod } from "./words";
+import { ALL_TIME, amount, centsOf, copies, dayIn, dayWords, isZero, lineWords, lookOf, number, periodWords, putInByMonth, signed, some, sum, textOf, valueByDay, yearPeriod } from "./words";
 
 const negative = (value: string | null): string | null => (value === null ? null : textOf(-centsOf(value)!));
 
@@ -55,7 +55,7 @@ export function Component() {
     <div className="money-actions">
       {files.length > 1 && (
         <MenuButton
-          label={`Collection: ${filter.collection ? collectionName(filter.collection) : "all"}`}
+          label={`Collection: ${filter.collection ? collectionName(filter.collection) : "All collections"}`}
           entries={[{ label: "All collections", checked: filter.collection === null, onSelect: () => set({ collection: null }) }, "line", ...files.map((file) => ({ label: collectionName(file), checked: file === filter.collection, onSelect: () => set({ collection: file }) }))]}
         >{filter.collection ? collectionName(filter.collection) : "All collections"}</MenuButton>
       )}
@@ -72,7 +72,7 @@ export function Component() {
   );
   const isNothing = data !== undefined && isAll && data.lines.length === 0;
   return (
-    <Page title="Profit and loss" isOld={isPlaceholderData} intro={data && `${isAll ? "All years" : words}. Prices of ${longDate(data.as_of)}.`} actions={actions}>
+    <Page title="Profit and loss" isOld={isPlaceholderData} intro={data && `${isAll ? "All years" : words}. Prices of ${dayWords(data.as_of)}.`} actions={actions}>
       <Banners />
       {error && !data ? (
         <Empty icon="warning" title="Profit and loss could not be loaded" action={<Button look="main" onClick={() => void refetch()}>Try again</Button>}>Nothing is lost. {messageOf(error)}</Empty>
@@ -100,7 +100,8 @@ export function Component() {
 function Panels({ results: { totals, lines }, isAll }: { results: Results; isAll: boolean }) {
   const net = sum([totals.money_in, negative(totals.money_out)]);
   const sealed = lines.find(({ key }) => key === "sealed")?.held_value ?? null;
-  const cards = lines.filter(({ key }) => key === "single" || key === "opened").map(({ held_value: value }) => value ?? "0.00");
+  const cards = lines.filter(({ key }) => key === "single" || key === "opened").map(({ held_value: value }) => value);
+  const knownCards = cards.filter((value) => value !== null);
   const fees = totals.sale_fees;
   return (
     <div className="money-panels">
@@ -116,7 +117,7 @@ function Panels({ results: { totals, lines }, isAll }: { results: Results; isAll
         <h2 id="money-held">Value you still hold</h2>
         <p className={totals.held_value === null ? "money-big money-unknown" : "money-big"}>{amount(totals.held_value)}</p>
         <dl>
-          <div><dt>Cards</dt><dd>{amount(sum(cards))}</dd></div>
+          <div><dt>Cards</dt><dd>{amount(knownCards.length < cards.length && isZero(sum(knownCards)) ? null : sum(knownCards))}</dd></div>
           {sealed !== null && <div><dt>Sealed products and closed packs</dt><dd>{amount(sealed)}</dd></div>}
         </dl>
       </section>
@@ -131,7 +132,7 @@ function Notes({ results: { totals, notes }, isAll, onOpening }: { results: Resu
   const ahead = result === null ? undefined : Number(result) < 0 ? "behind" : "ahead";
   return (
     <div className="money-form">
-      {isAll ? (result === null ? <p>Whether you are ahead is not known yet: the costs of these cards are missing.</p> : (
+      {isAll ? (totals.held_value === null ? <p>Whether you are ahead is not known yet: there are no prices for what you hold.</p> : result === null ? <p>Whether you are ahead is not known yet: the costs of these cards are missing.</p> : (
         <p>If you sold everything at today’s prices, you would be {ahead} by <b className={lookOf(result)}>{amount(textOf(Math.abs(centsOf(result)!)))}</b>{provisional && " so far"}, before selling fees.</p>
       )) : <p>Sales of this time earned <b className={lookOf(totals.realized)}>{signed(totals.realized ?? "0.00")}</b> more than these cards had cost. What you still hold belongs to no time.</p>}
       {isAll && provisional && running > 0 && <p className="small">So far, because {some(running, "opening")} {running === 1 ? "is" : "are"} not finished. Cards that are recorded later can only add value.</p>}
@@ -142,7 +143,7 @@ function Notes({ results: { totals, notes }, isAll, onOpening }: { results: Resu
       )}
       {missing > 0 && <Note kind="warn" action={<ButtonLink small to="/money/purchases?show=unknown">Show them</ButtonLink>}><b>{some(missing, "price")} or exchange rates are missing.</b> The figures hold only what is known.</Note>}
       {unknown.value_held > 0 && <p className="small">{copies(unknown.value_held)} without a price today {unknown.value_held === 1 ? "is" : "are"} not in the value.</p>}
-      {notes.filter((note) => !/older orders? (is|are)/.test(note)).map((note) => <Note key={note}>{note}</Note>)}
+      {notes.filter((note) => !/older orders? (is|are)/.test(note)).map((note) => <Note key={note}>{note.replaceAll(".json", "")}</Note>)}
       <OldOrdersNote count={Number(/^(\d+) older orders? /.exec(notes.find((note) => /older orders? (is|are)/.test(note)) ?? "")?.[1] ?? 0)} />
     </div>
   );
@@ -176,6 +177,7 @@ function Course({ results, filter, files, title }: { results: Results; filter: R
 
 const BY: Record<Group, string> = { area: "By kind", product: "By product", opening: "By opening", set: "By set", item: "By card", month: "By month" };
 const AREA: Record<string, string> = { single: "Single cards", opened: "Opened products", sealed: "Sealed products and closed packs", accessory: "Sleeves and accessories", expense: "Other expenses", order: "Postage waiting for a price" };
+const ORDER = Object.keys(AREA);
 const month = new Intl.DateTimeFormat("en-GB", { month: "long", year: "numeric", timeZone: "UTC" });
 const labelOf = (by: Group, line: ResultLine): string =>
   AREA[line.key] ?? (by === "month" ? (line.key === "today" ? "Held today" : month.format(new Date(`${line.key}-01T00:00:00Z`))) : line.item ? lineWords({ item: line.item, label: line.label }).name : line.label);
@@ -200,13 +202,17 @@ function Lines({ filter, areas, isAll }: { filter: ResultFilter; areas: Results;
   // What is held now belongs to no month and to no other time, so there only the money of that time is compared.
   const isWhole = isAll && by !== "month";
   const rows = (data?.lines ?? []).filter((line) => by !== "month" || line.key !== "today");
+  if (by === "area") rows.sort((a, b) => ORDER.indexOf(a.key) - ORDER.indexOf(b.key));
   const cells = (line: ResultLine) => {
-    const parts = isWhole ? [line.cost, sum([line.money_in ?? "0.00", negative(line.of_which_refunds ?? "0.00"), line.held_value ?? "0.00"]), line.result] : [line.money_out, line.money_in, line.realized];
-    const marks = [line.provisional && isWhole && "so far", line.estimated && "estimated"].filter(Boolean).join(", ");
+    const sold = sum([line.money_in ?? "0.00", negative(line.of_which_refunds ?? "0.00")]);
+    const isUnpriced = line.held_value === null && line.copies_held + line.packs_left > 0;
+    const parts = isWhole ? [line.cost, isUnpriced && isZero(sold) ? null : sum([sold, line.held_value ?? "0.00"]), line.result] : [line.money_out, line.money_in, line.realized];
+    const marks = [line.provisional && isWhole && line.result !== null && "so far", line.estimated && "estimated"].filter(Boolean).join(", ");
     return parts.map((value, at) => (
       <td key={at} className={`num ${at === 2 ? (lookOf(value) ?? "") : ""}`}>
         {value === null ? <span className="money-unknown">{at === 2 && !isWhole ? "" : "not known"}</span> : at === 2 ? signed(value) : amount(value)}
         {at === 2 && marks && <small>{marks}</small>}
+        {at === 1 && isWhole && isUnpriced && value !== null && <small>no price today</small>}
         {at === 1 && isWhole && line.held_value_unknown_cost !== null && !isZero(line.held_value_unknown_cost) && <small>{amount(line.held_value_unknown_cost)} of it without a cost</small>}
       </td>
     ));
@@ -227,7 +233,7 @@ function Lines({ filter, areas, isAll }: { filter: ResultFilter; areas: Results;
           {totals && <tfoot><tr><th scope="row">Total</th>{cells(totals)}</tr></tfoot>}
         </table>
       )}
-      {data && data.total > data.lines.length && <div><Button look="quiet" small busy={grouped.isFetching} onClick={() => setLimit(limit + 50)}>Show {number(Math.min(50, data.total - data.lines.length))} more</Button></div>}
+      {data && data.total > data.lines.length && <div className="money-flush"><Button look="quiet" small busy={grouped.isFetching} onClick={() => setLimit(limit + 50)}>Show {number(Math.min(50, data.total - data.lines.length))} more</Button></div>}
       {inside !== null && !isZero(inside) && <p className="small">Postage and fees of {amount(inside)} are inside these costs, shared by the value of each item. Selling fees and postage are taken off the sales.</p>}
     </section>
   );
@@ -256,7 +262,9 @@ function Openings({ filter: { from, to } }: { filter: ResultFilter }) {
   );
 }
 
-const paidOf = ({ result, cost }: Opening): string | null => result.opened_packs_cost ?? cost.total;
+/** While no pack is full there is nothing to compare: what the whole product cost. */
+const isOpenYet = ({ status, result }: Opening): boolean => status === "running" && (result.difference === null || (isZero(result.opened_packs_cost) && isZero(result.pulled_value)));
+const paidOf = (opening: Opening): string | null => (isOpenYet(opening) ? opening.cost.total : (opening.result.opened_packs_cost ?? opening.cost.total));
 
 function Opened({ opening, most }: { opening: Opening; most: number }) {
   const { name, cards, status, result, set_codes: codes, opened_on: day } = opening;
@@ -270,10 +278,10 @@ function Opened({ opening, most }: { opening: Opening; most: number }) {
       <Thumb picture={codes[0] ? setPicture(codes[0]) : undefined} icon="sealed" />
       <div className="money-opened">
         <b>{name}</b>
-        <small>{longDate(day)}. Paid {amount(paid)}, cards worth {amount(worth)}{isRunning && `, ${number(cards.recorded)}${cards.expected !== null ? ` of ${number(cards.expected)}` : ""} cards recorded`}</small>
+        <small>{dayWords(day)}. Paid {amount(paid)}, cards worth {amount(worth)}{isRunning && `, ${number(cards.recorded)}${cards.expected !== null ? ` of ${number(cards.expected)}` : ""} cards recorded`}</small>
         <span className="money-bars" aria-hidden="true"><i style={{ width: width(paid) }} /><i className={look ?? "money-bar"} style={{ width: width(worth) }} /></span>
       </div>
-      <span className={`num ${look ?? ""}`}>{difference === null ? (isRunning ? "open" : "not known") : signed(difference)}{isRunning && difference !== null && <small>so far</small>}</span>
+      <span className={`num ${look ?? ""}`}>{isOpenYet(opening) ? "open" : signed(difference)}{isRunning && !isOpenYet(opening) && <small>so far</small>}</span>
     </li>
   );
 }

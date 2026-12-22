@@ -22,7 +22,7 @@ import { entriesQuery, type Filter, type Schemas, type Show, SHOWS } from "./dat
 import { EntryForm } from "./EntryForm";
 import { EntryItem } from "./EntryItem";
 import { OldOrdersNote } from "./OldOrders";
-import { amount, dayIn, isZero, number, type Period, periodWords, some } from "./words";
+import { amount, dayIn, isZero, number, type Period, periodWords, platformName, some } from "./words";
 
 const WORDS: Record<Show, string> = { buy: "Bought", sell: "Sold", expense: "Expenses", adjust: "Losses and corrections", not_received: "Not received", unknown: "Something missing" };
 
@@ -74,8 +74,8 @@ export function Component() {
             {((first?.platforms.length ?? 0) > 0 || filter.platform !== null) && (
               <MenuChip
                 label="Platform" on={filter.platform !== null}
-                entries={[{ label: "All platforms", checked: filter.platform === null, onSelect: () => set({ where: null }) }, ...(first?.platforms ?? []).map((one) => ({ label: one, checked: one === filter.platform, onSelect: () => set({ where: one }) }))]}
-              >{filter.platform ?? "Platform"}</MenuChip>
+                entries={[{ label: "All platforms", checked: filter.platform === null, onSelect: () => set({ where: null }) }, ...(first?.platforms ?? []).map((one) => ({ label: platformName(one), checked: one === filter.platform, onSelect: () => set({ where: one }) }))]}
+              >{filter.platform ? platformName(filter.platform) : "Platform"}</MenuChip>
             )}
             <FilterChip label="Date" value={time.from || time.to ? periodWords(time) : undefined} onOpen={() => setAsks("date")} onClear={() => set({ from: null, to: null })} />
           </Chips>
@@ -95,7 +95,7 @@ export function Component() {
             {entries.map((entry) => <EntryItem key={entry.id} entry={entry} open={open === entry.id} onToggle={() => setOpen(open === entry.id ? null : entry.id)} />)}
           </List>
           {error && <Note kind="bad" action={<Button small onClick={() => void refetch()}>Try again</Button>}>This may not be the newest state. {messageOf(error)}</Note>}
-          {hasNextPage && <div className="money-more"><Button look="quiet" busy={isFetchingNextPage} onClick={() => void fetchNextPage()}>Show {some(Math.min(50, first!.total - entries.length), "older entry", "older entries")}</Button></div>}
+          {hasNextPage && <div className="money-more money-flush"><Button look="quiet" busy={isFetchingNextPage} onClick={() => void fetchNextPage()}>Show {some(Math.min(50, first!.total - entries.length), "older entry", "older entries")}</Button></div>}
         </div>
       )}
       <EntryForm open={asks === "add"} onClose={() => { setAsks(undefined); void client.invalidateQueries({ queryKey: ["purchases", "sale-options"], refetchType: "none" }); }} platforms={first?.platforms ?? []} />

@@ -19,7 +19,7 @@ import { type EntryDetail, type EntryInput, useCorrect, useRecord } from "./data
 import { type EntryType, type FormLine, inputOf, linesOf, newLine, totalOf } from "./formLines";
 import { type EditorHandle, LineEditor } from "./LineEditor";
 import { useEntryPicture } from "./useEntryPicture";
-import { centsOf, copies, costsOf, extrasOf, lineWords, some, textOf } from "./words";
+import { centsOf, copies, costsOf, extrasOf, lineWords, platformName, some, textOf } from "./words";
 
 const TYPES: { value: EntryType; label: string }[] = [{ value: "buy", label: "Bought" }, { value: "sell", label: "Sold" }, { value: "expense", label: "Expense" }];
 const SAVE: Record<EntryType, string> = { buy: "Save purchase", sell: "Save sale", expense: "Save expense", adjust: "Save" };
@@ -61,8 +61,8 @@ function Fields({ id, type, entry, platforms, onBusy, onClose }: { id: string; t
   const [all, setAll] = useState(false);
   const editor = useRef<EditorHandle>(null);
   const form = useRef<HTMLFormElement>(null);
-  const places = [...new Set([...PLACES, ...platforms, ...(entry?.platform ? [entry.platform] : [])])];
-  const [place, setPlace] = useState(entry ? entry.platform : "Cardmarket");
+  const places = [...new Set([...PLACES, ...platforms.map(platformName), ...(entry?.platform ? [platformName(entry.platform)] : [])])];
+  const [place, setPlace] = useState(entry ? platformName(entry.platform) : "Cardmarket");
   const other = useField("", (text) => (text.trim() ? undefined : "Enter where"));
   const [who, setWho] = useState(entry?.counterparty ?? "");
   const [reference, setReference] = useState(entry?.reference ?? "");
@@ -168,9 +168,9 @@ function Fields({ id, type, entry, platforms, onBusy, onClose }: { id: string; t
             )}
           </div>
         ) : <LineShown key={line.key} line={line} currency={currency} onChange={() => open(line.key)} />))}
-        {shown.length < lines.length && <div><Button look="quiet" small onClick={() => setAll(true)}>{some(lines.length - shown.length, "more line")}</Button></div>}
+        {shown.length < lines.length && <div className="money-flush"><Button look="quiet" small onClick={() => setAll(true)}>{some(lines.length - shown.length, "more line")}</Button></div>}
         {type !== "adjust" && (
-          <div>
+          <div className="money-flush">
             <Button look="quiet" small onClick={() => keepThen((kept) => {
               const line = newLine();
               setLines([...kept, line]);
@@ -180,8 +180,8 @@ function Fields({ id, type, entry, platforms, onBusy, onClose }: { id: string; t
         )}
       </div>
       <div className="money-pair">
-        <DateField label={isBuy ? "Ordered" : isSale ? "Sold on" : "Date"} {...day.props} />
-        {isBuy && entry && <DateField label="Received" {...received.props} />}
+        <div className="money-day"><DateField label={isBuy ? "Ordered" : isSale ? "Sold on" : "Date"} {...day.props} /></div>
+        {isBuy && entry && <div className="money-day"><DateField label="Received" {...received.props} /></div>}
         {type !== "adjust" && type !== "expense" && <AmountField label={isSale ? "Postage you paid" : "Postage"} {...postage.props} />}
         {type !== "adjust" && type !== "expense" && <AmountField label="Fees" {...fees.props} />}
       </div>

@@ -10,5 +10,7 @@ export function useEntryPicture(item: Schemas["ItemRef"] | null | undefined, ima
   const { data } = useQuery({ ...productsQuery, enabled: sealed });
   const code = sealed ? data?.find(({ product }) => product.id === item.key)?.product.set_codes?.[0] : undefined;
   if (sealed) return { picture: code ? setPicture(code) : undefined, icon: "sealed" };
-  return { picture: typeof image === "number" ? cardPicture(image) : undefined, icon: item?.kind === "card" ? "cards" : "tag" };
+  // An entry written without its artwork shows the first one of the card.
+  const shown = image ?? (item?.kind === "card" ? Number(item.key.split("/")[0]) : undefined);
+  return { picture: shown === undefined ? undefined : cardPicture(shown), icon: item?.kind === "card" ? "cards" : "tag" };
 }

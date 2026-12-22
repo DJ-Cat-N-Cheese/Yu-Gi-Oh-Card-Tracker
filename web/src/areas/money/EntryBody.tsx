@@ -2,7 +2,7 @@ import { useQuery } from "@tanstack/react-query";
 import { useState } from "react";
 
 import { messageOf } from "../../api/errors";
-import { longDate, money } from "../../data/money";
+import { money } from "../../data/money";
 import { collectionName } from "../../data/openCollection";
 import { Button } from "../../ui/Button";
 import { Flag } from "../../ui/Flag";
@@ -17,7 +17,7 @@ import { documentAddress, type EntryDetail, type EntryLine, entryQuery, useRemov
 import { EntryForm } from "./EntryForm";
 import { Arrived, Remove, Report } from "./Questions";
 import { useEntryPicture } from "./useEntryPicture";
-import { amount, copies, isZero, lineWords, lookOf, number, REASONS, signed, some } from "./words";
+import { amount, copies, dayWords, isZero, lineWords, lookOf, number, REASONS, signed, some } from "./words";
 
 const FIRST = 4;
 
@@ -48,7 +48,7 @@ function Shown({ entry, onGone }: { entry: EntryDetail; onGone: () => void }) {
       {entry.state === "no_date" && <p className="small">{entry.date === null ? "Without a date" : "Without its items"} this order counts nowhere. Edit adds what is missing.</p>}
       {entry.state !== "undone" && entry.no_rate && <p className="small">Without an exchange rate it is not in Profit and loss. Edit adds it.</p>}
       {lines.length > 0 && <div className="money-lines"><List label="Items">{shown.map((line) => <LineRow key={line.id} line={line} entry={entry} />)}</List></div>}
-      {shown.length < lines.length && <div><Button look="quiet" small onClick={() => setAll(true)}>{some(lines.length - shown.length, "more line")}</Button></div>}
+      {shown.length < lines.length && <div className="money-flush"><Button look="quiet" small onClick={() => setAll(true)}>{some(lines.length - shown.length, "more line")}</Button></div>}
       <div className="money-foot">
         <Facts entry={entry} />
         <div className="money-buttons">
@@ -68,7 +68,7 @@ function Shown({ entry, onGone }: { entry: EntryDetail; onGone: () => void }) {
               <Row
                 key={use.id}
                 title={`${use.type === "sell" ? "Sold" : use.type === "open" ? "Opened" : (REASONS[use.reason ?? ""] ?? "Correction")}: ${use.label || copies(use.copies)}`}
-                detail={`${longDate(use.date)}, ${copies(use.copies)}`}
+                detail={`${dayWords(use.date)}, ${copies(use.copies)}`}
                 to={use.type === "open" ? "/sealed" : `/money/purchases/${use.id}`}
               />
             ))}
@@ -131,7 +131,7 @@ function Origins({ line }: { line: EntryLine }) {
   if (known.length === 0) return line.quantity > 0 ? <span className="money-origin">cost not known</span> : null;
   return known.map((source) => (
     <span key={source.lot_id} className="money-origin">
-      {source.quantity > 1 && `${number(source.quantity)} `}{ORIGIN[source.origin ?? "buy"]} {source.date ? longDate(source.date) : ""}{source.quantity > 0 && `, cost ${amount(source.cost)}`}
+      {source.quantity > 1 && `${number(source.quantity)} `}{ORIGIN[source.origin ?? "buy"]} {source.date ? dayWords(source.date) : ""}{source.quantity > 0 && `, cost ${amount(source.cost)}`}
     </span>
   ));
 }
@@ -153,7 +153,7 @@ function Facts({ entry }: { entry: EntryDetail }) {
     currency !== "EUR" && entry.fx_rate !== null && show("In euro", amount(entry.total_eur)),
     (isSale || (type === "adjust" && entry.cost !== null && !isZero(entry.cost))) && show("Cost of the cards", amount(entry.cost)),
     (isSale || (type === "adjust" && entry.cost !== null && !isZero(entry.cost))) && show("Result", signed(entry.result), lookOf(entry.result)),
-    entry.received_on !== null && show("Received", longDate(entry.received_on)),
+    entry.received_on !== null && show("Received", dayWords(entry.received_on)),
     show("Order", entry.reference),
     type === "buy" && entry.collections.length > 0 && show("Into", entry.collections.map(collectionName).join(", ")),
   ].filter((one) => one !== undefined && one !== false && one !== null);
