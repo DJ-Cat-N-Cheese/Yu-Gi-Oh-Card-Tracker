@@ -1,58 +1,8 @@
-RARITY_RANKING = [
-    "Ghost Rare",
-    "Starlight Rare",
-    "Quarter Century Secret Rare",
-    "Prismatic Secret Rare",
-    "Collector's Rare",
-    "Ultimate Rare",
-    "Secret Rare",
-    "Platinum Secret Rare",
-    "Extra Secret Rare",
-    "Ultra Rare",
-    "Super Rare",
-    "Premium Gold Rare",
-    "Gold Secret Rare",
-    "Gold Rare",
-    "Mosaic Rare",
-    "Starfoil Rare",
-    "Shatterfoil Rare",
-    "Duel Terminal Rare Parallel Rare",
-    "Parallel Rare",
-    "Rare",
-    "Short Print",
-    "Common"
-]
+from src.core.rarities import RARITIES
 
-RARITY_ABBREVIATIONS = {
-    "Common": "C",
-    "Rare": "R",
-    "Super Rare": "SR",
-    "Ultra Rare": "UR",
-    "Secret Rare": "ScR",
-    "Ultimate Rare": "UtR",
-    "Ghost Rare": "GR",
-    "Starlight Rare": "StR",
-    "Collector's Rare": "CR",
-    "Prismatic Secret Rare": "PScR",
-    "Platinum Secret Rare": "PS",
-    "Quarter Century Secret Rare": "QCScR",
-    "Gold Rare": "GUR",
-    "Premium Gold Rare": "PG",
-    "Gold Secret Rare": "GScR",
-    "Ghost/Gold Rare": "GGR",
-    "Duel Terminal Normal Parallel Rare": "DNPR",
-    "Duel Terminal Rare Parallel Rare": "DRPR",
-    "Duel Terminal Super Parallel Rare": "DSPR",
-    "Duel Terminal Ultra Parallel Rare": "DUPR",
-    "Parallel Rare": "PR",
-    "Short Print": "SP",
-    "Mosaic Rare": "MSR",
-    "Starfoil Rare": "SFR",
-    "Shatterfoil Rare": "SHR",
-    "Extra Secret Rare": "EScR",
-    "Holographic Rare": "HGR",
-    "10000 Secret Rare": "10000ScR"
-}
+# Both follow from the rarity table (src/core/rarities.py); change that one.
+RARITY_RANKING = [r.name for r in RARITIES]
+RARITY_ABBREVIATIONS = {r.name: r.short for r in RARITIES}
 
 # Card Conditions
 CARD_CONDITIONS = [

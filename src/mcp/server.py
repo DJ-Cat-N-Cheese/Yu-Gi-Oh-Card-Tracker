@@ -7,7 +7,7 @@ kept small and say what changed, with the history ``correlation_id`` of the call
 
 Tools are grouped by name prefix: ``info_``, ``catalog_``, ``collection_``,
 ``storage_``, ``deck_``, ``history_``, ``settings_`` and ``keys_``, plus the
-feature-detected ``prices_``, ``purchases_``, ``scan_``, ``backup_`` and ``images_`` tools,
+feature-detected ``prices_``, ``purchases_``, ``ledger_``, ``sealed_``, ``opening_``, ``undo_``, ``scan_``, ``backup_`` and ``images_`` tools,
 which only work on servers that offer those routes (they say so otherwise).
 """
 
@@ -41,6 +41,10 @@ COLLECTION = Annotated[str, Field(description="Collection file name, e.g. main.j
 CARD_ID = Annotated[int, Field(description="Card (passcode) id from the catalog, e.g. 89631139")]
 LANGUAGE = Annotated[str, Field(description="Card database language code", pattern=r"^[a-z]{2}$")]
 FOLDER = Annotated[str, Field(description="Deck folder path; 'main' is the root, nested as 'Tournament/2026'")]
+REQUEST_ID = Annotated[Optional[str], Field(description="Your own id for this change. Repeating the call with it after a lost "
+                                                        "answer never records twice")]
+NEW_ID = Annotated[str, Field(min_length=1, max_length=200, description="Your own new id for this one change. Send the same id if you repeat the call "
+                              "after a lost answer: then it is not recorded twice. Another change needs another id")]
 DETAIL_LIMIT = 50
 
 
@@ -117,6 +121,10 @@ def build_server(api: OpenYuGiApi, *, output_dir: Optional[str] = None) -> MCPSe
             "catalog_admin": ("PATCH", "/api/v1/db/cards/{card_id}") in routes,
             "prices": ("POST", "/api/v1/prices/points") in routes,
             "purchases": ("POST", "/api/v1/purchases") in routes,
+            "ledger": ("POST", "/api/v1/ledger/transactions") in routes,
+            "sealed": ("POST", "/api/v1/sealed/products") in routes,
+            "openings": ("POST", "/api/v1/openings/cards/scan") in routes,
+            "undo": ("POST", "/api/v1/undo") in routes,
             "scan": ("POST", "/api/v1/scan") in routes,
             "backup": ("GET", "/api/v1/backup/export") in routes,
             "images": ("GET", "/api/v1/images/{filename}") in routes,
@@ -688,6 +696,21 @@ def build_server(api: OpenYuGiApi, *, output_dir: Optional[str] = None) -> MCPSe
             return (await call("GET", "/prices/latest", params=params)).data
         return (await call("GET", "/prices/history", params={**params, "since": since})).data
 
+    @tool(read_only=True, needs=("GET", "/prices/value", PRICES))
+    async def prices_value(
+        item: Annotated[str, Field(description="card:<card id>/<variant id> or sealed:cm-<Cardmarket product number>")],
+        day: Annotated[Optional[str], Field(description="YYYY-MM-DD; default today")] = None,
+        products: Annotated[bool, Field(description="Also the market products behind the value")] = False,
+    ) -> Dict[str, Any]:
+        """What one printing or sealed product is worth, in EUR, with range and certainty. amount null means unknown,
+        not 0. link_confirmed false: it is not proven which version of the card the prices belong to; the amount is
+        then the cheapest version. products=true lists the possible ones with their values."""
+        data = (await call("GET", "/prices/value", params={"item": item, "day": day})).data
+        if products:
+            await api.require("GET", "/prices/links", PRICES)
+            data = {**data, "products": (await call("GET", "/prices/links", params={"item": item})).data}
+        return data
+
     # ------------------------------------------------------------------ purchases (feature-detected, #603)
 
     PURCHASES = "purchases"
@@ -696,15 +719,238 @@ def build_server(api: OpenYuGiApi, *, output_dir: Optional[str] = None) -> MCPSe
     async def purchases_record(
         order: Annotated[Dict[str, Any], Field(description=(
             "The purchase (seller, date, items, totals, ...); see info_describe_route('POST', '/purchases')"))],
+        request_id: NEW_ID,
     ) -> Dict[str, Any]:
         """Record a purchase (e.g. a Cardmarket order)."""
-        r = await call("POST", "/purchases", json=order)
-        return _changed(r, "Recorded a purchase", purchase=r.data)
+        r = await call("POST", "/purchases", json=order, request_id=request_id)
+        return _changed(r, "Recorded a purchase", purchase=r.data, replayed=(r.data or {}).get("replayed") or None)
 
     @tool(read_only=True, needs=("GET", "/purchases", PURCHASES))
     async def purchases_list(params: Annotated[Optional[Dict[str, Any]], Field(description="Filters; see info_describe_route('GET', '/purchases')")] = None) -> Dict[str, Any]:
         """List recorded purchases (orders with seller, date, items and totals)."""
         return (await call("GET", "/purchases", params=params or {})).data
+
+    # ------------------------------------------------------------------ ledger, sealed products, openings, undo (#671)
+
+    LEDGER = "purchases, sales and profit"
+
+    def _saved(r: Result, what: str, /, **details: Any) -> Dict[str, Any]:
+        """Like ``_changed``, with how to undo it and everything the server wants the user to know."""
+        data = r.data or {}
+        operation = data.get("operation_id")
+        return _changed(r, what, **details, warnings=data.get("warnings") or None, replayed=data.get("replayed") or None,
+                        operation_id=operation, undo=operation and f"undo_apply(operation_id='{operation}') takes all of it back")
+
+    @tool(read_only=True, needs=("GET", "/ledger/transactions", LEDGER))
+    async def ledger_list(
+        type: Optional[Literal["buy", "sell", "open", "expense", "adjust"]] = None,
+        query: Annotated[Optional[str], Field(description="Part of a name, seller, order number or note")] = None,
+        since: Annotated[Optional[str], Field(description="YYYY-MM-DD")] = None,
+        until: Annotated[Optional[str], Field(description="YYYY-MM-DD")] = None,
+        limit: Annotated[int, Field(ge=1, le=500)] = 50,
+        offset: Annotated[int, Field(ge=0)] = 0,
+    ) -> Dict[str, Any]:
+        """Purchases, sales, openings, expenses and adjustments with their lines, newest first."""
+        return (await call("GET", "/ledger/transactions", params={"type": type, "q": query, "since": since, "until": until,
+                                                                  "limit": limit, "offset": offset})).data
+
+    @tool(needs=("POST", "/ledger/transactions", LEDGER))
+    async def ledger_record(
+        transaction: Annotated[Dict[str, Any], Field(description=(
+            "{type: buy|sell|expense|adjust, date, currency, platform, reference (order number), counterparty, lines: [{item: {kind: "
+            "card, key: '<card_id>/<variant_id>', label}, {kind: sealed, key: <product id>, label} or {kind: accessory, key: <name>}, quantity, amount (whole line, as "
+            "text like '3.50')}], extras: [{kind: shipping|fee|discount, amount}]}. A sale takes its cards out of the collection with "
+            "apply_to: {collection, entries}. See info_describe_route('POST', '/ledger/transactions')"))],
+        request_id: NEW_ID,
+    ) -> Dict[str, Any]:
+        """Record a purchase, sale, expense or adjustment. Leave out an amount that is not known; never guess one.
+        A purchase does not add cards to the collection. Read the warnings to the user."""
+        r = await call("POST", "/ledger/transactions", json=transaction, request_id=request_id)
+        return _saved(r, f"Recorded: {transaction.get('type')}", transaction=r.data["transaction"])
+
+    @tool(destructive=True, needs=("PUT", "/ledger/transactions/{transaction_id}", LEDGER))
+    async def ledger_correct(
+        transaction_id: str,
+        transaction: Annotated[Dict[str, Any], Field(description="The whole transaction as it should be. Keep the `id` of each line that stays")],
+        revision: Annotated[int, Field(description="`revision` of the transaction you read; refused if it changed since")],
+        request_id: NEW_ID,
+    ) -> Dict[str, Any]:
+        """DESTRUCTIVE (replaces the entry; lines left out are gone): correct a purchase, sale, expense or adjustment.
+        Read it with ledger_list first."""
+        r = await call("PUT", f"/ledger/transactions/{seg(transaction_id)}", json=transaction, params={"revision": revision},
+                       request_id=request_id)
+        return _saved(r, f"Corrected {transaction_id}", transaction=r.data["transaction"])
+
+    @tool(destructive=True, needs=("DELETE", "/ledger/transactions/{transaction_id}", LEDGER))
+    async def ledger_remove(transaction_id: str, request_id: REQUEST_ID = None) -> Dict[str, Any]:
+        """DESTRUCTIVE: remove a transaction. The collection stays as it is; to take back both, use undo_apply. Refused while sales
+        or openings use its copies. Ask the user first."""
+        r = await call("DELETE", f"/ledger/transactions/{seg(transaction_id)}", request_id=request_id)
+        return _saved(r, f"Removed {transaction_id}")
+
+    @tool(needs=("POST", "/ledger/transactions/{transaction_id}/receive", LEDGER))
+    async def ledger_receive(
+        transaction_id: str,
+        lines: Annotated[Optional[Dict[str, int]], Field(description="{line id: copies that arrived}; default: everything")] = None,
+        request_id: REQUEST_ID = None,
+    ) -> Dict[str, Any]:
+        """Confirm that ordered copies arrived."""
+        r = await call("POST", f"/ledger/transactions/{seg(transaction_id)}/receive", json={"lines": lines}, request_id=request_id)
+        return _saved(r, f"Copies of {transaction_id} arrived", transaction=r.data["transaction"])
+
+    @tool(read_only=True, needs=("GET", "/ledger/results", LEDGER))
+    async def ledger_results(
+        group_by: Literal["total", "area", "item", "product", "opening", "set", "month"] = "total",
+        since: Annotated[Optional[str], Field(description="YYYY-MM-DD")] = None,
+        until: Annotated[Optional[str], Field(description="YYYY-MM-DD")] = None,
+        query: str = "",
+        collections: Annotated[Optional[List[str]], Field(description="Collection files to count; default: all")] = None,
+        limit: Annotated[int, Field(ge=1, le=500)] = 50,
+    ) -> Dict[str, Any]:
+        """Profit and loss: spent, earned, held and the result. Values are estimates; say so, and pass on the `notes` and
+        what is unknown. `overlaps`: two files hold the same stacks, so values may be doubled; tell the user."""
+        return (await call("GET", "/ledger/results", params={"group_by": group_by, "from": since, "to": until, "q": query, "limit": limit,
+                                                             "collection": collections})).data
+
+    SEALED = "sealed products"
+
+    @tool(read_only=True, needs=("GET", "/sealed/products", SEALED))
+    async def sealed_list(prices: Annotated[bool, Field(description="With current prices (slower)")] = False) -> Dict[str, Any]:
+        """Sealed products with contents, copies in stock, cost and what is still `missing` to open them."""
+        return (await call("GET", "/sealed/products", params={"prices": prices})).data
+
+    @tool(needs=("POST", "/sealed/products", SEALED))
+    async def sealed_create(
+        product: Annotated[Dict[str, Any], Field(description=(
+            "{name, type: booster_box|booster_pack|case|structure_deck|starter_deck|tin|special_edition|bundle|other, set_codes, "
+            "packs_per_box, cards_per_pack, ...}. Leave out what is not known. See info_describe_route('POST', '/sealed/products')"))],
+        request_id: REQUEST_ID = None,
+    ) -> Dict[str, Any]:
+        """Add a sealed product to the list of products. Copies come with ledger_record or sealed_add_stock."""
+        r = await call("POST", "/sealed/products", json=product, request_id=request_id)
+        return _saved(r, f"Added product {product.get('name')}", product=r.data["product"])
+
+    @tool(needs=("POST", "/sealed/products/{product_id}/stock", SEALED))
+    async def sealed_add_stock(
+        product_id: str,
+        quantity: Annotated[int, Field(ge=1)],
+        date: Annotated[str, Field(description="When it was bought or counted, YYYY-MM-DD")],
+        request_id: NEW_ID,
+        total: Annotated[Optional[str], Field(description="Paid for all copies together, like '89.90'; leave out if unknown")] = None,
+        currency: str = "EUR",
+        language: Optional[str] = None,
+    ) -> Dict[str, Any]:
+        """Add sealed copies the user has. An order with shipping or several items goes to ledger_record."""
+        body = {"quantity": quantity, "date": date, "total": total, "currency": currency, "language": language}
+        r = await call("POST", f"/sealed/products/{seg(product_id)}/stock", json=body, request_id=request_id)
+        return _saved(r, f"Added {quantity} sealed copies", stock=r.data["product"]["stock"])
+
+    OPENINGS = "opened products"
+
+    @tool(read_only=True, needs=("GET", "/openings", OPENINGS))
+    async def opening_list(status: Literal["running", "finished", "all"] = "running") -> Dict[str, Any]:
+        """Opened boxes, decks and packs with progress, cost and result."""
+        return (await call("GET", "/openings", params={"status": status})).data
+
+    @tool(read_only=True, needs=("GET", "/openings/{opening_id}", OPENINGS))
+    async def opening_get(opening_id: str) -> Dict[str, Any]:
+        """One opened product with every card, its pack, cost and value, and cards still to be decided."""
+        return (await call("GET", f"/openings/{seg(opening_id)}")).data
+
+    @tool(needs=("POST", "/openings", OPENINGS))
+    async def opening_start(
+        product_id: str,
+        request_id: NEW_ID,
+        date: Annotated[Optional[str], Field(description="Opening day, YYYY-MM-DD; default: today")] = None,
+        values: Annotated[Optional[Dict[str, Any]], Field(description=(
+            "Contents the server asks for (missing_values): packs, cards_per_pack, fixed_count, set_codes, language; or lot_id. "
+            "Ask the user, do not guess"))] = None,
+    ) -> Dict[str, Any]:
+        """Open one sealed copy: it leaves the sealed stock and its cards can be recorded."""
+        r = await call("POST", "/openings", json={**(values or {}), "product_id": product_id, "date": date}, request_id=request_id)
+        return _saved(r, f"Opened {r.data['opening']['name']}", opening=r.data["opening"])
+
+    @tool(idempotent=True, needs=("POST", "/openings/cards/scan", OPENINGS))
+    async def opening_add_card(
+        card: Annotated[Dict[str, Any], Field(description="{card_id, variant_id, name, set_code, rarity, language, condition, first_edition} of the one card")],
+        source_ref: Annotated[str, Field(description="Unique id for this physical card; the same one is never recorded twice")],
+        collection: COLLECTION,
+        opening_id: Annotated[Optional[str], Field(description="The product it came from; without it, only a clear fit is saved")] = None,
+        pack: Annotated[Optional[int], Field(ge=0, description="Pack number; 0: fixed contents. Default: the pack in progress")] = None,
+        storage: Optional[str] = None,
+    ) -> Dict[str, Any]:
+        """Record one card pulled from an opened product: into the collection and its pack at once. `saved: false` means that
+        nothing was saved; ask the user what `result` asks."""
+        body = {"card": card, "source_ref": source_ref, "collection": collection, "opening_id": opening_id, "pack": pack, "storage": storage}
+        r = await call("POST", "/openings/cards/scan", json={k: v for k, v in body.items() if v is not None})
+        if not r.data["saved"]:
+            return {"ok": False, "saved": False, "result": r.data["result"], "warnings": r.data["warnings"]}
+        return _saved(r, "Recorded the card", result=r.data["result"])
+
+    @tool(needs=("PATCH", "/openings/cards/{pull_id}", OPENINGS))
+    async def opening_correct_card(
+        pull_id: str,
+        changes: Annotated[Dict[str, Any], Field(description="card (the right printing), or value (EUR on opening day), or market_value: true")],
+        request_id: REQUEST_ID = None,
+    ) -> Dict[str, Any]:
+        """Correct the printing or value of a recorded card. A copy the scan put into the collection is corrected with it."""
+        r = await call("PATCH", f"/openings/cards/{seg(pull_id)}", json=changes, request_id=request_id)
+        return _saved(r, f"Corrected card {pull_id}")
+
+    @tool(needs=("POST", "/openings/cards/move", OPENINGS))
+    async def opening_move_cards(
+        cards: Annotated[List[str], Field(description="Pull ids or source_refs")],
+        opening_id: str,
+        pack: Optional[int] = None,
+        request_id: REQUEST_ID = None,
+    ) -> Dict[str, Any]:
+        """Correct which opened product or pack cards came from. The collection stays as it is."""
+        r = await call("POST", "/openings/cards/move", json={"cards": cards, "opening_id": opening_id, "pack": pack}, request_id=request_id)
+        return _saved(r, f"Moved {len(cards)} cards")
+
+    @tool(destructive=True, needs=("POST", "/openings/cards/take-out", OPENINGS))
+    async def opening_take_out_card(
+        card: Annotated[str, Field(description="Pull id or source_ref")], request_id: REQUEST_ID = None,
+    ) -> Dict[str, Any]:
+        """DESTRUCTIVE: a card recorded by mistake, for example twice, leaves its pack and the collection. Ask the user first."""
+        return _saved(await call("POST", "/openings/cards/take-out", json={"card": card}, request_id=request_id), f"Took out card {card}")
+
+    @tool(needs=("POST", "/openings/{opening_id}/finish", OPENINGS))
+    async def opening_finish(
+        opening_id: str,
+        request_id: NEW_ID,
+        options: Annotated[Optional[Dict[str, Any]], Field(description=(
+            "The user's answers if the server says that something is not recorded: packs_left (keep_sealed, not_scanned, sold, given_away), "
+            "accept_missing_cards, ... See info_describe_route('POST', '/openings/{opening_id}/finish')"))] = None,
+    ) -> Dict[str, Any]:
+        """Finish an opened product. Ask the user first if cards are missing or undecided."""
+        r = await call("POST", f"/openings/{seg(opening_id)}/finish", json=options or {}, request_id=request_id)
+        return _saved(r, f"Finished {r.data['opening']['name']}", opening=r.data["opening"])
+
+    @tool(destructive=True, needs=("DELETE", "/openings/{opening_id}", OPENINGS))
+    async def opening_cancel(opening_id: str, request_id: REQUEST_ID = None) -> Dict[str, Any]:
+        """DESTRUCTIVE: it was not opened after all. The copy is sealed again; its cards lose the link to it but stay in the
+        collection. Ask the user first."""
+        return _saved(await call("DELETE", f"/openings/{seg(opening_id)}", request_id=request_id), f"Cancelled opening {opening_id}")
+
+    UNDO = "undo"
+
+    @tool(read_only=True, needs=("GET", "/undo", UNDO))
+    async def undo_list(
+        scope: Annotated[str, Field(description="'ledger' or 'collection:<file>', e.g. collection:main.json")] = "ledger",
+        limit: Annotated[int, Field(ge=1, le=200)] = 20,
+    ) -> Dict[str, Any]:
+        """What can be undone, newest first, and what has to be undone before it."""
+        return (await call("GET", "/undo", params={"scope": scope, "limit": limit})).data
+
+    @tool(destructive=True, needs=("POST", "/undo", UNDO))
+    async def undo_apply(
+        operation_id: Annotated[str, Field(description="From the answer of the change, or from undo_list")], request_id: REQUEST_ID = None,
+    ) -> Dict[str, Any]:
+        """DESTRUCTIVE: take back one change completely (collection, purchases and import together), or nothing if later changes
+        build on it. Changes of the user: ask first."""
+        r = await call("POST", "/undo", json={"operation_id": operation_id}, request_id=request_id)
+        return _changed(r, f"Undone: {r.data['summary']}", warnings=r.data["warnings"] or None, replayed=r.data["replayed"] or None)
 
     # ------------------------------------------------------------------ scan (feature-detected, #575)
 
@@ -745,7 +991,7 @@ def build_server(api: OpenYuGiApi, *, output_dir: Optional[str] = None) -> MCPSe
         if not report:
             return None
         keys = ("dry_run", "high_res", "catalog", "images", "printings", "download", "requests", "seconds",
-                "konami_blocked", "art_check", "attribution", "notes")
+                "art_check", "attribution", "notes")
         out = {k: report[k] for k in keys if k in report}
         for key in ("missing", "ambiguous", "pending", "local_only", "failed", "printings_missing",
                     "printings_art_mismatch", "printings_ambiguous", "printings_unmatched", "would_replace", "replaced"):

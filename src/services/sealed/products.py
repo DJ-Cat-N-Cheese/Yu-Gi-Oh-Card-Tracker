@@ -8,6 +8,7 @@ it cannot disagree with purchases, openings and sales.
 
 from __future__ import annotations
 
+import re
 from dataclasses import dataclass, field
 from typing import Any, Dict, List, Literal, Optional, Protocol
 
@@ -35,6 +36,17 @@ class FixedCard(BaseModel):
 
     item: ItemRef
     quantity: int = Field(1, ge=1, le=100)
+
+
+def type_from_text(text: str) -> str:
+    """What kind of product a name or heading most likely means."""
+    text = text.lower()
+    for pattern, kind in ((r"\bcase", "case"), (r"structure deck", "structure_deck"), (r"starter deck", "starter_deck"),
+                          (r"\btin", "tin"), (r"special edition", "special_edition"), (r"bundle", "bundle"),
+                          (r"booster box|display|boosterbox", "booster_box"), (r"booster", "booster_pack")):
+        if re.search(pattern, text):
+            return kind
+    return "other"
 
 
 class ProductInput(BaseModel):
@@ -114,10 +126,17 @@ class Stock:
     opened: int = 0
     sold: int = 0
     gone: int = 0  # missing, lost, given away, ...
-    known_cost: int = 0  # of the sealed copies whose cost is known
+    known_cost: Optional[int] = 0  # of the sealed copies whose cost is known; None: there are copies, but none with a known cost
     unknown_cost_copies: int = 0
     lots: List[Any] = field(default_factory=list)
     price: Optional[Valuation] = None
+
+
+def _with_items(data: ProductInput, draft: Draft) -> ProductInput:
+    from src.services.sealed.items import complete_item
+
+    return data.model_copy(update={"fixed_cards": [
+        one.model_copy(update={"item": complete_item(one.item, draft)}) for one in data.fixed_cards]}) if data.fixed_cards else data
 
 
 class ProductService:
@@ -176,7 +195,7 @@ class ProductService:
 
     def create(self, data: ProductInput, *, request_id: Optional[str] = None) -> Outcome:
         def change(draft: Draft) -> Dict[str, Any]:
-            product = self.complete(data)
+            product = self.complete(_with_items(data, draft))
             self._check(draft, product)
             draft.put("product", product.id, product)
             return {"id": product.id}
@@ -187,7 +206,7 @@ class ProductService:
     def update(self, product_id: str, data: ProductInput, *, request_id: Optional[str] = None) -> Outcome:
         """Change a product. Openings keep the contents they were started with."""
         def change(draft: Draft) -> Dict[str, Any]:
-            product = self.complete(data, draft.get("product", product_id, SealedProduct))
+            product = self.complete(_with_items(data, draft), draft.get("product", product_id, SealedProduct))
             self._check(draft, product)
             draft.put("product", product_id, product)
             return {"id": product_id}
@@ -253,6 +272,9 @@ class ProductService:
                     row.opened += 1
                 else:
                     row.opening += 1
+        for row in rows.values():
+            if row.unknown_cost_copies and all(lot.on_hand_cost is None for lot in row.lots if lot.on_hand):
+                row.known_cost = None
         if with_prices and day:
             for row in rows.values():
                 row.price = prices.price_adapter.quote(row.product.item(), day)

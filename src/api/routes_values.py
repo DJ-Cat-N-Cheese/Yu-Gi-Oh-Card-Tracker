@@ -1,0 +1,415 @@
+"""What cards and sealed products are worth: one value, its history, product links, totals per collection.
+
+The older price routes (recorded price points) are in ``routes_prices``. Money of a single value is a decimal string;
+chart points and the bulk file hold numbers (units and whole cents) because there are many of them.
+"""
+
+from __future__ import annotations
+
+import gzip
+import re
+from datetime import date
+from typing import Any, Dict, List, Literal, Optional
+from urllib.parse import urlsplit
+
+from fastapi import HTTPException, Query, Request, Response, status
+from pydantic import BaseModel, Field
+
+from src.api import common
+from src.api.common import bad_request, make_router, not_found, safe_collection_filename
+from src.api.errors import NOTHING_SAVED
+from src.services import offload, price_rule, updates
+from src.services.market_values import ITEM, CardRef, PriceBook, Value
+from src.services.sources import Unreadable
+
+router = make_router("prices")
+
+State = Literal["normal", "medium", "low", "none", "offer_only", "converted"]
+Mark = Literal["unconfirmed", "proven_by_price", "other_language", "link_by_hand", "link_by_agent", "price_by_hand",
+               "price_by_agent", "converted", "from_contents", "far_from_reference"]
+LinkMethod = Literal["exact", "price order", "recorded", "unconfirmed"]
+MARK_HELP = "Why this is less than the European price of exactly this printing; empty: it is that price"
+NOTES = {
+    "proven_by_price": "Which version this is was concluded from the prices, not from the names",
+    "other_language": "Price of the printing with the same number in another language",
+    "link_by_hand": "The product was stated by hand", "link_by_agent": "The product was stated by an assistant",
+    "price_by_hand": "Recorded by hand", "price_by_agent": "Recorded by an assistant, not checked",
+    "converted": "No European price; the American one, converted", "from_contents": "Calculated from the boxes it contains",
+}
+Confidence = Literal["high", "medium", "low", "none"]
+ITEM_HELP = "card:<card id>/<variant id> or sealed:<product id>"
+
+
+class ValueSource(BaseModel):
+    source: str
+    price_type: str
+    date: Optional[str]
+    amount: Optional[str] = Field(description="EUR")
+
+
+class ItemPrice(BaseModel):
+    amount: Optional[str] = Field(description="null: unknown, never 0")
+    currency: str = "EUR"
+    state: State
+    as_of: str
+    price_date: Optional[str]
+    low: Optional[str]
+    high: Optional[str]
+    lowest_offer: Optional[str] = Field(description="An asking price, not a value")
+    confidence: Confidence
+    link_confirmed: bool = Field(description="False: no product, or it is not proven which version the prices belong to")
+    link_method: Optional[LinkMethod] = Field(description="null: no European product is known")
+    marks: List[Mark] = Field(description=MARK_HELP)
+    rule: str
+    set_by: Literal["market", "owner", "agent"]
+    sources: List[ValueSource]
+    notes: List[str]
+
+
+class PricePoint(BaseModel):
+    date: str
+    value: Optional[float] = Field(description="null with a range: unconfirmed link")
+    low: Optional[float]
+    high: Optional[float]
+    confidence: Optional[Confidence]
+    raw: Optional[float] = Field(description="The source's own number")
+    rate: Optional[float] = Field(description="US dollars per euro, if a rate was used")
+    from_date: Optional[str] = Field(None, description="Averages only: first day of the average")
+
+
+class PriceSeriesOut(BaseModel):
+    id: str
+    item_ref: str
+    source: str
+    currency: str
+    kind: Literal["combined", "trend", "average", "archived", "converted"]
+    label: str
+    starts_on: str
+    link_confirmed: bool
+    marks: List[Mark] = Field(description="What is not certain about the product behind this line")
+    points: List[PricePoint]
+
+
+class PriceEvent(BaseModel):
+    date: str
+    type: Literal["purchase", "sale", "opening"]
+    quantity: int
+    amount: Optional[str]
+    currency: str
+    reference: str
+
+
+class PriceHistory(BaseModel):
+    series: List[PriceSeriesOut]
+    events: List[PriceEvent] = Field(description="Filled by the ledger")
+    revision: str
+    rule_version: str
+
+
+class LinkCandidate(BaseModel):
+    cardmarket_product: int
+    amount: Optional[str]
+    currency: str = "EUR"
+
+
+class StatedLink(BaseModel):
+    cardmarket: Optional[int] = None
+    tcgplayer: Optional[int] = None
+    source: Optional[str] = None
+    url: Optional[str] = None
+    note: Optional[str] = None
+    recorded_at: Optional[str] = None
+
+
+class ProductLink(BaseModel):
+    item: str
+    method: Optional[str] = Field(description="exact, price order, recorded or unconfirmed; null: no product known")
+    confirmed: bool
+    tcgplayer_product: Optional[int]
+    candidates: List[LinkCandidate]
+    recorded: Optional[StatedLink] = Field(description="What somebody stated: products, source, url, time")
+
+
+class ProductLinkIn(BaseModel):
+    item: str = Field(description=ITEM_HELP)
+    cardmarket_product: Optional[int] = Field(None, gt=0)
+    tcgplayer_product: Optional[int] = Field(None, gt=0)
+    source: str = Field(min_length=1, max_length=100, description="Who says so: manual or agent:<name>")
+    source_url: Optional[str] = Field(None, max_length=500, description="Page that shows it")
+    note: Optional[str] = Field(None, max_length=500)
+
+
+class PriceTable(BaseModel):
+    """Equal positions of the lists belong together. Money in whole cents; null is unknown."""
+
+    value: List[Optional[int]]
+    low: List[Optional[int]]
+    high: List[Optional[int]]
+    offer: List[Optional[int]]
+    state: List[State]
+    date: List[Optional[str]]
+    confirmed: List[bool]
+    link: List[Optional[LinkMethod]] = Field(description="null: no European product is known")
+    marks: List[int] = Field(description="Bits: 1 is the first of mark_names, 2 the second, 4 the third ...")
+
+
+class PrintingPrices(PriceTable):
+    card_id: List[int]
+    set_code: List[str]
+    rarity: List[str]
+
+
+class SealedPrices(PriceTable):
+    id: List[str]
+    name: List[str]
+    category: List[str]
+
+
+class CurrentPrices(BaseModel):
+    version: str
+    day: str
+    price_date: Optional[str]
+    currency: str
+    rule_version: str
+    rate: Optional[float] = Field(description="US dollars per euro")
+    mark_names: List[Mark] = Field(description=MARK_HELP)
+    printings: PrintingPrices
+    sealed: SealedPrices
+
+
+class PriceVersion(BaseModel):
+    version: Optional[str] = Field(description="null: no prices were calculated yet")
+    day: Optional[str] = None
+    price_date: Optional[str] = None
+
+
+class Part(BaseModel):
+    copies: int
+    value: str
+
+
+class CollectionDay(BaseModel):
+    """What was known on that day; never calculated again."""
+
+    date: str
+    copies: int
+    printings: int
+    value: str
+    low: str = Field(description="If every card is worth the lower end of its range")
+    high: str
+    unpriced_copies: int = Field(description="Copies without a price; not part of the value")
+    unpriced_offers: str = Field(description="Lowest offers for the unpriced copies; asking prices, not part of the value")
+    uncertain_copies: int
+    uncertain_value: str
+    kinds: Dict[str, Part] = Field(description="By mark, or exact. A copy with two marks is in both")
+    states: Dict[State, Part] = Field(description="By state; each copy once")
+    price_date: Optional[str] = Field(description="Newest price used")
+    oldest_price_date: Optional[str]
+    usd_per_eur: Optional[float]
+    rule_version: str
+
+
+class ValueHistory(BaseModel):
+    collection: str
+    currency: str = "EUR"
+    points: List[CollectionDay]
+
+
+async def io_bound(work: Any, *args: Any) -> Any:
+    try:
+        return await offload.io_bound(work, *args)
+    except Unreadable as exc:
+        raise HTTPException(status.HTTP_503_SERVICE_UNAVAILABLE, str(exc), NOTHING_SAVED) from exc
+
+
+def _euro(value: Optional[float]) -> Optional[str]:
+    return None if value is None else f"{value:.2f}"
+
+
+def _cents(value: int) -> str:
+    return f"{value // 100}.{value % 100:02d}"
+
+
+def _day(value: Optional[str], name: str) -> Optional[str]:
+    if value is None:
+        return None
+    try:
+        chosen = date.fromisoformat(value)
+        if not 1999 <= chosen.year <= 2199:  # the first cards are from 1999
+            raise ValueError
+        return chosen.isoformat()
+    except ValueError:
+        raise bad_request(f"{name} must be a day like 2026-12-31, from 1999 on") from None
+
+
+def _variant(cards: Any, variant_id: str) -> Optional[CardRef]:
+    for card in cards:
+        for printing in (card.card_sets or []) if card else []:
+            if printing.variant_id == variant_id:
+                return CardRef(card.id, printing.set_code, printing.set_rarity, printing.image_id, variant_id)
+    return None
+
+
+async def resolve(item: str) -> Any:
+    """The item behind an address: a :class:`CardRef` or a sealed product id. 400 if misspelt, 404 if unknown."""
+    match = ITEM.fullmatch(item)
+    if not match:
+        raise bad_request(f"item must look like {ITEM_HELP}")
+    if match["sealed"]:
+        if await io_bound(updates.price_book.products, match["sealed"]) is None:
+            raise not_found("Unknown sealed product")
+        return match["sealed"]
+    card_id, variant_id = int(match["card"]), match["variant"]
+    service = common.ygo_service
+    await service.load_card_database("en")
+    found = _variant([service.get_card(card_id)], variant_id)
+    if found is None:  # a printing in another language, or one that only the collection knows
+        found = await io_bound(_owned, card_id, variant_id)
+    if found is None:
+        for language in service.database_languages():
+            if language != "en" and await io_bound(service.may_hold_printing, language, variant_id):
+                await service.load_card_database(language)
+                found = found or _variant([service.get_card(card_id, language)], variant_id)
+    if found is None:
+        raise not_found("Unknown printing")
+    return CardRef(card_id, found.set_code, found.rarity, found.image_id, variant_id)
+
+
+def _owned(card_id: int, variant_id: str) -> Optional[CardRef]:
+    for name in common.persistence.list_collections():
+        try:
+            collection = common.persistence.load_collection(name)
+        except Exception:  # noqa: S112 (an unreadable collection is reported where it is opened)
+            continue
+        for card in collection.cards:
+            for variant in card.variants if card.card_id == card_id else ():
+                if variant.variant_id == variant_id:
+                    return CardRef(card_id, variant.set_code, variant.rarity, variant.image_id, variant_id)
+    return None
+
+
+def price_out(value: Value, day: str) -> ItemPrice:
+    price, sources = value.price, []
+    if value.source != "cardmarket":
+        sources.append(ValueSource(source=value.source, price_type="recorded", date=value.price_date, amount=_euro(value.raw)))
+    elif value.raw or price.lowest_offer:
+        if value.raw:
+            sources.append(ValueSource(source="cardmarket", price_type="trend", date=value.price_date, amount=_euro(value.raw)))
+        if price.lowest_offer:
+            sources.append(ValueSource(source="cardmarket", price_type="lowest offer", date=value.price_date,
+                                       amount=_euro(price.lowest_offer)))
+    if value.us_market and value.rate:
+        sources.append(ValueSource(source="tcgplayer", price_type="market, converted", date=value.us_date,
+                                   amount=_euro(value.us_market / value.rate)))
+    return ItemPrice(
+        amount=_euro(price.value), state=price.state, as_of=day, price_date=value.price_date, low=_euro(price.low),
+        high=_euro(price.high), lowest_offer=_euro(price.lowest_offer), confidence=price.confidence,
+        link_confirmed=value.confirmed, link_method=value.link if value.source == "cardmarket" else None, marks=value.marks,
+        rule=price_rule.RULE,
+        set_by="owner" if value.source == "manual" else "agent" if value.source.startswith("agent:") else "market",
+        sources=sources, notes=[*(flag[:1].upper() + flag[1:] for flag in price.flags), *(NOTES[m] for m in value.marks if m in NOTES)])
+
+
+@router.get("/prices/value", response_model=ItemPrice)
+async def item_price(item: str = Query(description=ITEM_HELP), day: Optional[str] = Query(None, description="Default today")) -> Any:
+    """The combined value of one item, today or on an earlier day."""
+    book = updates.price_book
+    chosen = _day(day, "day") or book.today().isoformat()
+    return price_out((await io_bound(book.values, [await resolve(item)], chosen))[0], chosen)
+
+
+async def chart(item: str, since: Optional[str], until: Optional[str], max_points: int) -> PriceHistory:
+    book, found = updates.price_book, await resolve(item)
+    series = await io_bound(book.chart, found, item, _day(since, "from"), _day(until, "to"), max_points)
+    return PriceHistory(series=series, events=[], revision=await io_bound(book.revision), rule_version=price_rule.RULE)
+
+
+def _link(book: PriceBook, item: str, found: Any) -> ProductLink:
+    products, key = book.products(found), book.link_key(found)
+    ids = list(products.link.products) if products else []
+    prices = book.product_values(ids, sealed=not isinstance(found, CardRef))
+    return ProductLink(item=item, method=products.link.method if ids else None, confirmed=bool(ids) and products.link.confirmed,
+                       tcgplayer_product=products.tcgplayer if products else None, recorded=book.recorded().get(key),
+                       candidates=[LinkCandidate(cardmarket_product=i, amount=_euro(prices[i].value)) for i in ids])
+
+
+@router.get("/prices/links", response_model=ProductLink)
+async def product_link(item: str = Query(description=ITEM_HELP)) -> Any:
+    """Which products the prices of an item come from; for an unconfirmed link all that are possible."""
+    return await io_bound(_link, updates.price_book, item, await resolve(item))
+
+
+@router.put("/prices/links", response_model=ProductLink)
+async def record_product_link(body: ProductLinkIn) -> Any:
+    """State which product an item is. Counts more than every estimated link; in the history, and undone with DELETE."""
+    if body.cardmarket_product is None and body.tcgplayer_product is None:
+        raise bad_request("Give a Cardmarket or a TCGplayer product")
+    if body.source_url and (urlsplit(body.source_url).scheme not in ("http", "https") or not urlsplit(body.source_url).hostname):
+        raise bad_request("source_url must be a web address")
+    book, found = updates.price_book, await resolve(body.item)
+    if not isinstance(found, CardRef) and body.cardmarket_product is not None:
+        raise bad_request("A sealed product is a Cardmarket product already; only its TCGplayer product can be stated")
+
+    def save() -> ProductLink:
+        if body.cardmarket_product is not None and not book.known_product(body.cardmarket_product):
+            raise LookupError("Cardmarket has no such product in the price file")
+        book.record_link(book.link_key(found), {
+            "item": body.item, "cardmarket": body.cardmarket_product, "tcgplayer": body.tcgplayer_product,
+            "source": body.source, "url": body.source_url, "note": body.note}, f"Stated the product of {body.item}")
+        return _link(book, body.item, found)
+
+    try:
+        return await io_bound(save)
+    except LookupError as exc:
+        raise not_found(str(exc)) from exc
+
+
+@router.delete("/prices/links", response_model=ProductLink)
+async def forget_product_link(item: str = Query(description=ITEM_HELP)) -> Any:
+    """Go back to the estimated link."""
+    book, found = updates.price_book, await resolve(item)
+    if await io_bound(book.record_link, book.link_key(found), None, f"Took back the stated product of {item}") is None:
+        raise not_found("Nothing was stated for this item")
+    return await io_bound(_link, book, item, found)
+
+
+@router.get("/prices/current", response_model=PriceVersion)
+async def current_price_version() -> Any:
+    return await io_bound(updates.price_book.current) or {"version": None}
+
+
+@router.get("/prices/current/{version}", response_model=CurrentPrices, responses={404: {"description": "Not the newest version"}})
+async def current_prices(version: str, request: Request) -> Any:
+    """Today's value of every printing and sealed product. A version never changes; ask ``/prices/current`` for the newest."""
+    body = await io_bound(updates.price_book.current_file, version)
+    if body is None:
+        raise HTTPException(status.HTTP_404_NOT_FOUND, "These prices were replaced by newer ones",
+                            headers={"Cache-Control": "no-store"})
+    # Private: Cardmarket's data stays in this app.
+    headers = {"Cache-Control": "private, max-age=31536000, immutable", "Vary": "Accept-Encoding"}
+    if _accepts_gzip(request.headers.get("accept-encoding", "")):
+        headers["Content-Encoding"] = "gzip"  # as it is stored
+    else:
+        body = await io_bound(gzip.decompress, body)
+    return Response(body, media_type="application/json", headers=headers)
+
+
+def _accepts_gzip(header: str) -> bool:
+    weights = {}
+    for part in header.lower().split(","):
+        name, _, options = part.partition(";")
+        weights[name.strip()] = not re.fullmatch(r"\s*q=0(\.0*)?\s*", options)
+    return weights.get("gzip", weights.get("*", False))
+
+
+@router.get("/collections/{filename}/value-history", response_model=ValueHistory)
+async def value_history(filename: str) -> Any:
+    """One total per day since the app began to record them."""
+    name = safe_collection_filename(filename)
+    if name not in await io_bound(common.persistence.list_collections):
+        raise not_found("Collection not found")
+    days: Dict[str, Any] = await io_bound(updates.collection_totals.history, name)
+    return {"collection": name, "points": [
+        {**total, "date": day, **{name: _cents(total[name]) for name in ("value", "low", "high", "unpriced_offers", "uncertain_value")},
+         **{group: {name: {**part, "value": _cents(part["value"])} for name, part in total[group].items()} for group in ("kinds", "states")}}
+        for day, total in sorted(days.items())]}

@@ -1,9 +1,11 @@
-import requests
+import requests  # noqa: F401  (tests patch requests.get here; requests go through sources.fetch)
 import re
 import logging
 from typing import List, Dict, Optional, Any, Tuple
 from dataclasses import dataclass
+from src.core import rarities
 from src.services.async_utils import io_bound
+from src.services.sources import fetch
 import asyncio
 from datetime import datetime
 
@@ -25,30 +27,6 @@ class DeckCard:
 
 class YugipediaService:
     API_URL = "https://yugipedia.com/api.php"
-    HEADERS = {"User-Agent": "YgoCollectionManager/1.0"}
-
-    # Rarity Mapping (Yugipedia Abbr -> Full Name)
-    RARITY_MAP = {
-        "C": "Common",
-        "R": "Rare",
-        "SR": "Super Rare",
-        "UR": "Ultra Rare",
-        "ScR": "Secret Rare",
-        "SE": "Secret Rare",
-        "UScR": "Ultimate Rare", # Confirm mappings as needed
-        "UtR": "Ultimate Rare",
-        "GR": "Gold Rare",
-        "GScR": "Gold Secret Rare",
-        "PScR": "Prismatic Secret Rare",
-        "QCScR": "Quarter Century Secret Rare",
-        "QCC": "Quarter Century Secret Rare",
-        # Add full names to map to themselves to be safe
-        "Common": "Common",
-        "Rare": "Rare",
-        "Super Rare": "Super Rare",
-        "Ultra Rare": "Ultra Rare",
-        "Secret Rare": "Secret Rare",
-    }
 
     async def get_all_decks(self) -> List[StructureDeck]:
         """Fetches list of TCG Structure Decks and Starter Decks."""
@@ -61,7 +39,7 @@ class YugipediaService:
                 "format": "json"
             }
             try:
-                response = await io_bound(requests.get, self.API_URL, params=params, headers=self.HEADERS)
+                response = await io_bound(fetch, self.API_URL, params)
 
                 if response.status_code == 200:
                     data = response.json()
@@ -116,7 +94,7 @@ class YugipediaService:
         }
 
         try:
-            response = await io_bound(requests.get, self.API_URL, params=params, headers=self.HEADERS)
+            response = await io_bound(fetch, self.API_URL, params)
 
             if response.status_code == 200:
                 data = response.json()
@@ -162,7 +140,7 @@ class YugipediaService:
         }
 
         try:
-            response = await io_bound(requests.get, self.API_URL, params=params, headers=self.HEADERS)
+            response = await io_bound(fetch, self.API_URL, params)
 
             if response.status_code != 200:
                 return {'main': [], 'bonus': []}
@@ -203,7 +181,7 @@ class YugipediaService:
         }
 
         try:
-            res = await io_bound(requests.get, self.API_URL, params=params, headers=self.HEADERS)
+            res = await io_bound(fetch, self.API_URL, params)
 
             results = res.json().get("query", {}).get("search", [])
 
@@ -228,7 +206,7 @@ class YugipediaService:
                     "rvprop": "content",
                     "format": "json"
                 }
-                res = await io_bound(requests.get, self.API_URL, params=p_params, headers=self.HEADERS)
+                res = await io_bound(fetch, self.API_URL, p_params)
 
                 pages = res.json().get("query", {}).get("pages", {})
                 for pid, page in pages.items():
@@ -487,15 +465,8 @@ class YugipediaService:
         return cards
 
     def _map_rarity(self, rarity_abbr: str) -> str:
-        # Clean up input
-        r = rarity_abbr.strip()
-        # Handle "Ultra Rare" full string or "UR"
-        # Check map
-        if r in self.RARITY_MAP:
-            return self.RARITY_MAP[r]
-
-        # Fallback: Return as is, or try simple lookup
-        return r
+        known = rarities.find(rarity_abbr)
+        return known.name if known else rarity_abbr.strip()
 
     def _parse_date(self, date_str: str) -> Optional[str]:
         """
@@ -644,7 +615,7 @@ class YugipediaService:
         }
 
         try:
-            response = await io_bound(requests.get, self.API_URL, params=params, headers=self.HEADERS)
+            response = await io_bound(fetch, self.API_URL, params)
 
             if response.status_code == 200:
                 data = response.json()
@@ -745,7 +716,7 @@ class YugipediaService:
         }
 
         try:
-            response = await io_bound(requests.get, self.API_URL, params=params, headers=self.HEADERS)
+            response = await io_bound(fetch, self.API_URL, params)
 
             if response.status_code == 200:
                 data = response.json()
