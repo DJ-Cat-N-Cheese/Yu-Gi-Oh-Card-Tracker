@@ -301,6 +301,13 @@ ROUTES = [  # (method, path, minimum scope)
     ("GET", "/api/v1/updates/prices", "read"),
     ("PATCH", "/api/v1/updates", "admin"),
     ("POST", "/api/v1/updates/run", "admin"),
+    ("GET", "/api/v1/jobs", "read"),
+    ("GET", "/api/v1/jobs/J", "read"),
+    ("POST", "/api/v1/jobs/J/cancel", "admin"),
+    ("GET", "/api/v1/recovery", "read"),
+    ("GET", "/api/v1/recovery/K.unsaved/file", "read"),
+    ("POST", "/api/v1/recovery/K.unsaved/restore", "write"),
+    ("DELETE", "/api/v1/recovery/K.unsaved", "admin"),
 ]
 ORDER = ["read", "write", "admin"]
 
@@ -332,6 +339,7 @@ def test_all_new_routes_are_listed_in_the_scope_table():
         path = path.replace("/db/cards/1/", "/db/cards/{card_id}/")
         path = path.replace("/scan/X/", "/scan/{scan_id}/").replace("/images/89631139.jpg", "/images/{filename}")
         path = path.replace("/catalog/V/", "/catalog/{version}/").replace("/prices/V", "/prices/{version}")
+        path = path.replace("/jobs/J", "/jobs/{job_id}").replace("/recovery/K.unsaved", "/recovery/{name}")
         return re.sub(r"/decks/X(?=/|$)", "/decks/{filename}", path)
 
     listed = {(method, to_template(path)) for method, path, _ in ROUTES}
