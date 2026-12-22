@@ -355,6 +355,7 @@ class PrintEvidence:
     # Where the artwork says which card it is, few codes are left. Then this is enough for one that a picture shows
     # clearly. Chosen on half of 220 cards, with the printed code in the catalogue and without it, checked on the others.
     CLEAR_FIT, CLEAR_LEAD = -7., 1.
+    IMPOSSIBLE_LEAD = 1.5                   # by so much a code that cannot be on this card may be seen better
     # Pictures of a card lying still repeat the same error. Beyond this many they refine the
     # average but add no weight, so waiting never turns a doubtful code into a certain one.
     MAX_WEIGHT = 6
@@ -533,16 +534,17 @@ class PrintEvidence:
                 return code
         return None
 
-    def _lead(self, code: str) -> float:
+    def _lead(self, code: str, impossible: bool = False) -> float:
         """How much better the network finds this code than any code one character away and any other of the card.
 
         Where the effect text was read, the codes of other languages are no rivals, as in ``code``. Nor is a code that
-        cannot stand on this card, once the artwork says which one it is."""
-        key = code, self.language, self.located
+        cannot stand on this card, once the artwork says which one it is. ``impossible``: against those alone."""
+        key = code, self.language, self.located, impossible
         if key not in self._leads:
             total = Counter()
             others = {one for one in self.spellings if fold(one) != fold(code) and self._in_language(one)}
-            texts = [code, *sorted(others.union(one for one in _neighbours(code) if not self._impossible(one)))]
+            near = {one for one in _neighbours(code) if self._impossible(one) == impossible}
+            texts = [code, *sorted(near if impossible else others | near)]
             for views in self._views:
                 found = self._net.explain(views, texts)
                 if max(found.values()) > self.CODE_FIT:     # too blurred for all of them: it says nothing about any
@@ -575,7 +577,8 @@ class PrintEvidence:
         lead = self.NEIGHBOUR_LEAD if self._proofs[code] else self.NEIGHBOUR_LEAD_UNREAD
         if self.located and self._cannot_be is not None and self._best_fit > self.CLEAR_FIT:
             lead = self.CLEAR_LEAD
-        return code if fits and self._lead(code) > lead else None
+        # The catalogue may lack a whole set. If a code of such a set is seen clearly better, it is a question.
+        return code if fits and self._lead(code) > lead and self._lead(code, True) > -self.IMPOSSIBLE_LEAD else None
 
     def _edition_looks(self) -> List[PrintLook]:
         """Only pictures that show the same copy: a line seen before another code came to light proves nothing."""

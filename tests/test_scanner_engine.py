@@ -186,7 +186,7 @@ def test_only_the_needed_catalogue_fields_are_sent():
 
     card = slim({"en": [record(1, "Lantern Keeper Ondra", "text", [("TSTA-EN001", "Common")])]})["en"][0]
     assert (card.card_sets[0].set_code, card.card_images[0].id) == ("TSTA-EN001", 1)
-    assert not hasattr(card, "atk")
+    assert not hasattr(card, "card_prices")
 
 
 def wait_for(condition):

@@ -1171,6 +1171,19 @@ def test_a_code_of_another_card_is_no_rival_once_the_artwork_says_which_card_it_
     assert evidence.code() == accepted
 
 
+@pytest.mark.parametrize("missing, accepted", [(-2.5, "TSTA-EN023"), (-1.5, None)])
+def test_a_code_of_a_set_the_catalogue_lacks_makes_a_question_if_it_is_seen_better(tmp_path, missing, accepted):
+    net = SeesText({"TSTA-EN023": -3., "TSTB-EN044": -19., "TSTX-EN023": missing})
+    evidence = evidence_of(tmp_path, ["TSTA-EN023", "TSTB-EN044"], net, impossible=lambda code: code.startswith("TSTX"))
+    evidence.located = True
+    assert evidence.code() == accepted
+
+
+def test_a_code_the_catalogue_lists_on_the_card_can_be_on_it_whatever_its_form():
+    catalog = CoreCatalog({"en": [record(1, "Tin Owl", LANTERN, [("TSTA-SE1", "Common"), ("TS49", "Common")])]})
+    assert not catalog.cannot_be_on("TSTA-SE1", catalog.by_id[1]) and not catalog.cannot_be_on("TS49", catalog.by_id[1])
+
+
 @pytest.mark.parametrize("own, gap, located, accepted", [
     (-6.5, -8., True, "TSTA-EN023"), (-6.5, -8., False, None),      # clearly seen, and few codes are left
     (-7.5, -9., True, None), (-6.5, -7., True, None),               # not clearly seen; a number missing in the catalogue close by

@@ -16,6 +16,8 @@ from rapidfuzz import fuzz, process
 
 from src.core.utils import normalize_card_name
 
+from .facts import Facts, FactIndex, facts_of
+
 REGIONS = ("EN", "DE", "FR", "IT", "SP", "PT")
 LEGACY_REGIONS = {"E": "EN", "G": "DE", "F": "FR", "I": "IT", "S": "SP", "P": "PT"}
 _REGIONAL = re.compile(r"([A-Z0-9]+)-(EN|DE|FR|IT|SP|PT)([A-Z]*\d+)")
@@ -126,6 +128,7 @@ class NameMatch:
     language: str
     heading: bool = False     # the title was read where a title stands, above everything else
     tied: bool = False        # another language, none of them English, fits just as well
+    facts: float = 0.         # type line, values and pieces of codes: above 0 they fit, below they contradict
 
     @property
     def score(self) -> float:
@@ -149,14 +152,24 @@ class NameMatch:
             return self.title >= .8 or self.text >= .3
         return self.title >= .85 and self.text >= .3 or self.title >= .97 and self.text >= .2
 
+    @property
+    def confirmed(self) -> bool:
+        """Title, effect text and what the card says about itself all agree: as good as its artwork."""
+        return self.title >= .9 and self.text >= .5 and self.facts >= 10
+
 
 class CoreCatalog:
+    NAME_WEIGHT = 8.        # a whole title or text against the points of ``facts``
+    FACT_WEIGHT = .03       # a point of ``facts`` against a whole title or text, where cards are ranked by those
+    LEAST = 4.              # with less than this a card is not worth a look at its artwork
+
     def __init__(self, cards_by_language: Dict[str, Iterable]):
         self.by_name: Dict[str, Card] = {}
         self.by_id: Dict[int, Card] = {}
         self.codes: Dict[str, Card] = {}
         self._places: Dict[Tuple[str, str], List[Card]] = {}      # set and number -> the cards printed there
         self._sets: Set[str] = set()
+        facts: Dict[int, Facts] = {}
         languages = sorted(cards_by_language, key=lambda lang: (lang.lower() != "en", lang))
         titles: Dict[str, List[Tuple[Card, str]]] = defaultdict(list)
         vocabulary: Dict[str, int] = {}
@@ -174,6 +187,7 @@ class CoreCatalog:
                     self.by_id[record.id] = card
                     card.ids.append(record.id)
                 self._add_printings(card, record)
+                facts.setdefault(id(card), facts_of(record))
                 title = normalize_card_name(record.name)
                 if len(title) >= 3:
                     titles[title].append((card, language))
@@ -185,6 +199,11 @@ class CoreCatalog:
         self._titles = dict(titles)
         self._title_keys = [key for key in self._titles if len(key) >= 5]
         self._index_text(vocabulary, pairs_word, pairs_doc)
+        self._cards = list(self.by_name.values())
+        self._position = {id(card): position for position, card in enumerate(self._cards)}
+        self._facts = FactIndex([facts[id(card)] for card in self._cards],
+                                {place: {self._position[id(card)] for card in cards} for place, cards in self._places.items()},
+                                {number: self._position[id(card)] for number, card in self.by_id.items()})
 
     def _add_printings(self, card: Card, record) -> None:
         card.link = card.link or "link" in (record.type or "").lower()
@@ -216,6 +235,8 @@ class CoreCatalog:
 
         A number that is missing in a known set is a gap in the catalogue: it can stand on any card.
         """
+        if code in card.printings:
+            return False
         place = _place_in_set(code)
         if place is None or place[0] not in self._sets:
             return True
@@ -299,19 +320,28 @@ class CoreCatalog:
                 best[slot[0]] = match
             elif match.score == old.score and slot[1] and old.language != "EN":
                 best[slot[0]] = replace(old, tied=True)     # English comes first: other records often have its text
-        return sorted(best.values(), key=lambda m: (-m.score, m.card.name))[:limit]
+        facts = self._facts.score(lines) if best else ()
+        found = [replace(match, facts=float(facts[self._position[slot]])) for slot, match in best.items()]
+        return sorted(found, key=lambda m: (-m.score - self.FACT_WEIGHT * m.facts, m.card.name))[:limit]
 
-    def by_title_fragment(self, lines: Sequence[str], limit: int = 4) -> List[Card]:
-        """Cards whose name contains a damaged title. A shortlist to check against the artwork."""
-        scores: Dict[int, Tuple[float, Card]] = {}
-        for line in lines[:6]:
+    def shortlist(self, lines: Sequence[str], limit: int = 12) -> List[Card]:
+        """Cards that fit what was read of a damaged title, the text, the facts and the codes. The artwork must decide."""
+        scores = self._facts.score(lines)
+        titles, texts = np.zeros(len(scores), np.float32), np.zeros(len(scores), np.float32)
+        for line in lines[:8]:
             key = normalize_card_name(line)
             if not 6 <= len(key) <= 60:
                 continue
-            for title, score, _ in process.extract(key, self._title_keys, scorer=fuzz.partial_ratio,
-                                                   score_cutoff=80, limit=limit * 2):
-                rank = score / 100 * min(1., len(key) / max(6, .5 * len(title)))
-                for card, _ in self._titles[title]:
-                    if rank > scores.get(id(card), (0.,))[0]:
-                        scores[id(card)] = rank, card
-        return [card for _, card in sorted(scores.values(), key=lambda x: (-x[0], x[1].name))[:limit]]
+            for scorer, cutoff in ((fuzz.partial_ratio, 75), (fuzz.ratio, 60)):
+                for title, score, _ in process.extract(key, self._title_keys, scorer=scorer, score_cutoff=cutoff,
+                                                       limit=40):
+                    rank = score / 100 * min(1., len(key) / max(6, .5 * len(title)))
+                    for card, _ in self._titles[title]:
+                        position = self._position[id(card)]
+                        titles[position] = max(titles[position], rank)
+        for document, score in self._text_scores(lines).items():
+            position = self._position[id(self._docs[document][0])]
+            texts[position] = max(texts[position], score)
+        scores += self.NAME_WEIGHT * (titles + texts)
+        best = np.argsort(-scores, kind="stable")[:limit]
+        return [self._cards[position] for position in best if scores[position] >= self.LEAST]

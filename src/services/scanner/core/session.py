@@ -219,6 +219,8 @@ class ScanSession:
     CHOICES = 5                         # printings offered when the proposal is not complete
     DEVICES = 8                         # a page gets a new name whenever it is loaded
     MIN_LINES = 2                       # fewer lines and no name: hand, table or blur, not a card
+    MANY_POINTS = 60        # of an artwork: enough for an uncertain name without a look at the others
+    CLEARLY = 2.            # so many times the matching points of the next artwork
     NUDGED = .35
     SAME_VIEW = .8
     ARRIVING = 1.                       # seconds
@@ -585,7 +587,7 @@ class ScanSession:
             matches = self._identify(both)
             match, where = self._name(picture, both, matches)
             if match is None:
-                match, where = self._by_fragment(picture, both, matches)
+                match, where = self._by_shortlist(picture, both, matches)
             lines = both
         lower, place = (), where.matrix if where is not None else None
         if place is None and match is not None:
@@ -749,8 +751,10 @@ class ScanSession:
             if match.score < .45:
                 break
             where = picture.locate(self._artworks(match.card), self.images_dir)
-            if where is not None:
+            if where is not None and (match.named or where.inliers >= self.MANY_POINTS):
                 return match, where
+            if where is not None:                   # cards of one family share parts of their artwork
+                return self._clearest(picture, [one.card for one in matches], matches)
         named = [match for match in matches if match.named]
         if named:
             rivals = [match for match in matches if match is not named[0] and (match.named or match.heading)]
@@ -763,15 +767,22 @@ class ScanSession:
             return by_text[0], None
         return None, None
 
-    def _by_fragment(self, picture, lines, matches) -> Tuple[Optional[NameMatch], Optional[Placement]]:
-        """A damaged title only makes a shortlist; the artwork must decide, and for one card alone."""
+    def _by_shortlist(self, picture, lines, matches) -> Tuple[Optional[NameMatch], Optional[Placement]]:
+        """A damaged title and what the card says about itself only make a shortlist; the artwork must decide clearly."""
         ordered = [line.text for line in sorted(lines, key=lambda line: line.top)]
-        cards = self.catalog.by_title_fragment(ordered)
-        found = [(card, where) for card in cards
-                 for where in [picture.locate(card.images[:4], self.images_dir)] if where is not None]
-        if len(found) != 1:
+        return self._clearest(picture, self.catalog.shortlist(ordered), matches)
+
+    def _clearest(self, picture, cards, matches) -> Tuple[Optional[NameMatch], Optional[Placement]]:
+        """The card whose artwork fits far better than that of every other one of these."""
+        found = []
+        for strong in (False, True):
+            found = found or [(where.inliers, card, where) for card in cards for where in [
+                picture.locate(card.images[:4], self.images_dir, (strong,))] if where is not None]
+        found.sort(key=lambda one: -one[0])
+        if not found or len(found) > 1 and found[0][0] < self.CLEARLY * found[1][0]:
             return None, None
-        return NameMatch(found[0][0], .8, 0., False, "EN"), found[0][1]
+        _, card, where = found[0]
+        return next((match for match in matches if match.card is card), NameMatch(card, .8, 0., False, "EN")), where
 
     # -- which copy -------------------------------------------------------
 
@@ -902,12 +913,12 @@ class ScanSession:
         if match.language_read or not placed.language_read:
             placed.language, placed.language_read = match.language, match.language_read
         placed.evidence.language = placed.language if placed.language_read else None
-        placed.evidence.located = placed.evidence.located or where is not None
+        placed.evidence.located = placed.evidence.located or where is not None or match.confirmed
         placed.evidence.count(look or self._print_look(placed.evidence, seen))
         if where is not None:
             placed.where, placed.certain = where, True
-        elif placed.evidence.reads:
-            placed.certain = True               # name and printed code agree
+        elif placed.evidence.reads or match.confirmed:
+            placed.certain = True               # name and printed code agree, or name, text and values
         placed.repeats = self._earlier_copy(placed)
 
     def _printings(self, placed, code) -> List[Printing]:

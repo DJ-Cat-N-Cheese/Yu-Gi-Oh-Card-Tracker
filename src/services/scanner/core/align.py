@@ -90,15 +90,15 @@ class Picture:
             return None
         return matrix @ np.diag([_REF_W / CARD_W, _REF_H / CARD_H, 1.]), int(mask.sum())
 
-    def locate(self, image_ids: Iterable[int], images_dir: str) -> Optional[Placement]:
+    def locate(self, image_ids: Iterable[int], images_dir: str, passes=(False, True)) -> Optional[Placement]:
         """The best placement over all artworks of a card. Never downloads a picture.
 
         Artworks of one card are often recoloured or redrawn: every one is
-        compared, and those not ruled out are named in ``others``.
+        compared, and those not ruled out are named in ``others``. The second pass finds pale artworks.
         """
         image_ids = list(image_ids)
         best, fits, missing = None, {}, set()
-        for strong in (False, True):
+        for strong in passes:
             for image_id in image_ids:
                 path = os.path.join(images_dir, f"{image_id}.jpg")
                 try:
