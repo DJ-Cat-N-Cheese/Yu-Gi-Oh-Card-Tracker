@@ -168,8 +168,8 @@ def _automatic_text(sections: Mapping[str, List[int]], counts: Mapping[str, int]
     races = Counter(card.race for card in monsters if card.race).most_common(1)
     if races and len(monsters) >= 5 and races[0][1] * 2 > len(monsters):
         sentences.append(f"Mostly {races[0][0]} monsters, {races[0][1]} of {len(monsters)}.")
-    elif counts["spells"] > counts["monsters"]:
-        sentences.append(f"More spells than monsters, {counts['spells']} to {counts['monsters']}.")
+    elif counts["main"] >= 5 and counts["spells"] > counts["monsters"]:
+        sentences.append("More spells than monsters.")
     elif counts["main"] and (not archetypes or archetypes[0]["copies"] < MAIN_ARCHETYPE_FROM):
         sentences.append(f"No archetype has more than {MAIN_ARCHETYPE_FROM - 1} cards.")
 

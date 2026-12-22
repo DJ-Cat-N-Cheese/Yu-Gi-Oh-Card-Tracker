@@ -3,7 +3,8 @@ import { useCallback, useEffect, useRef, useState } from "react";
 
 import { api, take } from "../../api/client";
 import { ApiError, messageOf } from "../../api/errors";
-import { setLastUndo } from "../../data/lastUndo";
+import { forgetUndo, setLastUndo } from "../../data/lastUndo";
+import { useLive } from "../../data/live";
 import { newKey } from "../../data/tries";
 import { say } from "../../ui/say";
 import { duelQuery, newer } from "./data";
@@ -13,8 +14,23 @@ import { expected, fell } from "./expect";
 interface Step {
   key: string;
   do: Action;
+  /** For the undo of a step from elsewhere: the version somebody saw it in. */
+  seen?: number | undefined;
   after: ((duel: Duel) => void) | undefined;
 }
+
+/** Undo takes back what was done on this page; the server knows it by this, also after the page was loaded again. */
+function thisPage(): string {
+  const kept = "openyugi-playtest-page";
+  try {
+    const known = sessionStorage.getItem(kept) ?? newKey();
+    sessionStorage.setItem(kept, known);
+    return known;
+  } catch {
+    return newKey(); // the browser keeps nothing
+  }
+}
+const PAGE = thisPage();
 
 /**
  * The board. An action shows at once where its result is certain, and goes to the server in the order it was made.
@@ -28,6 +44,7 @@ export function useDuel(duel: Duel) {
   const running = useRef(false);
   const { id } = duel;
 
+  const resume = useRef<() => Promise<void>>(async () => undefined);
   const pump = useCallback(async () => {
     if (running.current) return;
     running.current = true;
@@ -36,7 +53,7 @@ export function useDuel(duel: Duel) {
       const step = queue.current[0]!;
       try {
         // The key makes a repeated request safe: the card is not drawn twice.
-        const answer = await take(api.POST("/api/v1/playtest/duels/{duel_id}/actions", { params: { path: { duel_id: id } }, body: { key: step.key, do: step.do } }));
+        const answer = await take(api.POST("/api/v1/playtest/duels/{duel_id}/actions", { params: { path: { duel_id: id } }, body: { key: step.key, do: step.do, page: PAGE, ...(step.seen !== undefined && { seen: step.seen }) } }));
         client.setQueryData<Duel>(queryKey, (old) => newer(old, answer));
         queue.current = queue.current.slice(1);
         setSteps(queue.current);
@@ -44,7 +61,18 @@ export function useDuel(duel: Duel) {
         if (shown) say(shown, { brief: true });
         step.after?.(answer);
       } catch (error) {
-        if (error instanceof ApiError && (error.code === "not_possible" || error.status === 404)) {
+        if (error instanceof ApiError && error.code === "not_your_step") {
+          const current = error.current as Duel;
+          queue.current = [];
+          setSteps([]);
+          client.setQueryData<Duel>(queryKey, (old) => newer(old, current));
+          const anyway = () => {
+            queue.current = [...queue.current, { key: newKey(), do: step.do, after: undefined, seen: current.version }];
+            setSteps(queue.current);
+            void resume.current();
+          };
+          say(error.message, { action: { label: step.do.action === "redo" ? "Redo it" : "Undo it", run: anyway } });
+        } else if (error instanceof ApiError && (error.code === "not_possible" || error.status === 404)) {
           // What came after it was meant for another board.
           queue.current = [];
           setSteps([]);
@@ -63,9 +91,32 @@ export function useDuel(duel: Duel) {
     void pump();
   }, [pump]);
   useEffect(() => {
-    if (duel.can_undo) setLastUndo(() => act({ action: "undo" })); // again after each step, as Ctrl+Z uses it up
+    resume.current = pump;
+  }, [pump]);
+  useEffect(() => {
+    if (!duel.can_undo) return;
+    const undo = () => act({ action: "undo" });
+    setLastUndo(undo); // again after each step, as Ctrl+Z uses it up
+    return () => forgetUndo(undo);
   }, [duel, act]);
-  useEffect(() => () => setLastUndo(() => undefined), []);
+  // Another device plays on the same board.
+  useLive("playtest", ({ topic, data }) => {
+    const { queryKey } = duelQuery(id);
+    if (topic === `playtest:${id}` && queue.current.length === 0 && (data as { version: number }).version > (client.getQueryData<Duel>(queryKey)?.version ?? 0)) void client.invalidateQueries({ queryKey });
+  });
+  const waits = steps.length > 0;
+  useEffect(() => {
+    if (!waits) return;
+    const ask = (event: BeforeUnloadEvent) => event.preventDefault();
+    window.addEventListener("beforeunload", ask);
+    return () => window.removeEventListener("beforeunload", ask);
+  }, [waits]);
+
+  /** For a message: takes back the step it is about, or says that others came after it. */
+  const undoOf = useCallback((version: number) => () => {
+    if (queue.current.length === 0 && client.getQueryData<Duel>(duelQuery(id).queryKey)?.version === version) act({ action: "undo" });
+    else say("The game went on since. Undo takes back one step after the other.", { bad: true });
+  }, [act, client, id]);
 
   let shown = duel;
   for (const step of steps) {
@@ -76,6 +127,7 @@ export function useDuel(duel: Duel) {
   return {
     duel: shown,
     act,
+    undoOf,
     /** The server was not reached. Nothing more is sent until it is tried again or left. */
     problem: problem && {
       text: problem,

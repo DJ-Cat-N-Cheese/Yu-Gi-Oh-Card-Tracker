@@ -37,7 +37,6 @@ test("shows what happened, and undoes it", async ({ page }) => {
 
   await days(page).getByRole("button", { name: /^Moved 2/ }).click();
   await page.getByRole("dialog").getByRole("button", { name: "Undo" }).click();
-  await expect(page.getByText("Undone", { exact: true })).toBeVisible();
   await expect(days(page).getByRole("button", { name: /^Undone, / })).toBeVisible();
   await expect(days(page).getByRole("listitem").filter({ has: page.getByRole("button", { name: /^Moved 2/ }) })).toContainText("Undone, ");
 });
@@ -86,7 +85,7 @@ test("a deleted deck comes back", async ({ page }) => {
   await openSignedIn(page, "/history?show=decks");
   await page.getByRole("button", { name: `Deleted the deck ${name}`, exact: true }).click();
   await page.getByRole("dialog").getByRole("button", { name: "Undo" }).click();
-  await expect(page.getByRole("button", { name: `Brought back the deck ${name}`, exact: true })).toBeVisible();
+  await expect(page.getByRole("button", { name: `Undone: deleted the deck ${name}`, exact: true })).toBeVisible();
   expect((await page.request.get(`/api/v1/decks/${encodeURIComponent(name)}.ydk`)).status()).toBe(200);
 });
 

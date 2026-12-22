@@ -9,6 +9,7 @@ import zlib
 from collections import OrderedDict
 from typing import Any, Callable, Dict, List, Optional, Tuple
 
+from src.core import live
 from src.services.playtest_engine import CardInstance, PlaytestEngine, PlayerBoard, Zone
 from src.services.playtest_view_model import card_action_kind
 
@@ -27,6 +28,10 @@ class DuelGone(LookupError):
 
 class NotPossible(ValueError):
     """The board does not allow this action now."""
+
+
+class NotYourStep(NotPossible):
+    """The last step was made on another page, or the page has not seen it yet."""
 
 
 def _seed(text: str) -> int:
@@ -48,6 +53,8 @@ class Duel:
         self.touched = time.time()
         self.lock = threading.Lock()
         self.revealed: Optional[Tuple[str, List[str]]] = None
+        self._steps_by: List[Optional[str]] = []  # which page made each step that can be undone
+        self._undone_by: List[Optional[str]] = []
         self._keys: "OrderedDict[str, None]" = OrderedDict()
         self._chosen_seed = (setup.seed or "").strip() or None
         self.engine = PlaytestEngine(max_history=UNDO_STEPS)
@@ -56,20 +63,47 @@ class Duel:
     def _next_seed(self) -> int:
         return _seed(self._chosen_seed) if self._chosen_seed else secrets.randbelow(10**6)
 
-    def act(self, what: Any, key: Optional[str] = None) -> None:
-        """Do one action of ``models_playtest.DuelAction``. Call it under ``lock``. A known key does nothing."""
+    def act(self, what: Any, key: Optional[str] = None, *, page: Optional[str] = None, seen: Optional[int] = None) -> None:
+        """Do one action of ``models_playtest.DuelAction``. Call it under ``lock``. A known key does nothing.
+
+        ``page``: Undo and Redo take only steps of this page, or the step the page has ``seen`` (a version) and asked for."""
         self.touched = time.time()
         if key and key in self._keys:
             return
+        if what.action in ("undo", "redo"):
+            steps = self._steps_by if what.action == "undo" else self._undone_by
+            if steps and (seen != self.version if seen is not None else page is not None and steps[-1] not in (None, page)):
+                raise NotYourStep("The last step came from another device")
+        before, top = len(self.engine._undo_stack), self.engine._undo_stack[-1:]
         try:
             self._do(what)
         except (ValueError, KeyError) as exc:
-            raise NotPossible("This card is not there any more" if isinstance(exc, KeyError) else str(exc)) from None
+            raise NotPossible(self._why_not(exc, what)) from None
+        if what.action == "undo":
+            self._undone_by.append(self._steps_by.pop())
+        elif what.action == "redo":
+            self._steps_by.append(self._undone_by.pop())
+        elif len(self.engine._undo_stack) != before or self.engine._undo_stack[-1:] != top:
+            self._steps_by = [*self._steps_by, page][-len(self.engine._undo_stack):]
+            self._undone_by.clear()
         self.version += 1
+        live.publish(f"playtest:{self.id}", "changed", {"version": self.version})
         if key:
             self._keys[key] = None
             if len(self._keys) > KEYS:
                 self._keys.popitem(last=False)
+
+    def _why_not(self, exc: Exception, a: Any) -> str:
+        if isinstance(exc, KeyError):
+            return "This card is not there any more"
+        card = self.engine.find_card(getattr(a, "card", None) or "")
+        if card is not None and self._hides(card, card.zone in (Zone.HAND, Zone.EXTRA_DECK) or (
+                card.zone == Zone.MAIN_DECK and not self._is_revealed(card.controller, card))):
+            return "This card cannot do that"  # not what card it is
+        return str(exc)
+
+    def _hides(self, card: CardInstance, private: bool) -> bool:
+        return self.view != "both" and card.controller != self.view and (private or card.face_down)
 
     def _do(self, a: Any) -> None:
         engine, name = self.engine, a.action
@@ -134,7 +168,7 @@ class Duel:
         def card(c: Optional[CardInstance], private: bool = False) -> Optional[Dict[str, Any]]:
             if c is None:
                 return None
-            hidden = viewer is not None and c.controller != viewer and (private or c.face_down)
+            hidden = self._hides(c, private)
             return {
                 "id": c.instance_id, "card_id": None if hidden or c.is_token else c.card_id, "name": None if hidden else c.name,
                 "kind": "hidden" if hidden else card_action_kind(c), "zone": c.zone.value, "slot": c.slot_index, "owner": c.owner,

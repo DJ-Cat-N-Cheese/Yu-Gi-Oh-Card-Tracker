@@ -14,7 +14,7 @@ from src.api.errors import ApiError
 from src.api.models_playtest import DeckRef, Duel, DuelActionRequest, DuelInfo, DuelSetup
 from src.core.models import Deck
 from src.services import playtest_duels
-from src.services.playtest_duels import DuelGone, NotPossible, duels
+from src.services.playtest_duels import DuelGone, NotPossible, NotYourStep, duels
 
 router = make_router("playtest")
 
@@ -88,7 +88,10 @@ async def act(duel_id: str, request: DuelActionRequest, owner: str = Depends(_ow
     def work() -> Dict[str, Any]:
         duel = duels.get(duel_id, owner)
         with duel.lock:
-            duel.act(request.do, request.key)
+            try:
+                duel.act(request.do, request.key, page=request.page, seen=request.seen)
+            except NotYourStep as exc:
+                raise ApiError(409, f"{exc}", "not_your_step", current=duel.show()) from None
             return duel.show()
 
     try:

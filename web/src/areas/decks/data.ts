@@ -3,7 +3,7 @@ import { keepPreviousData, type QueryClient, queryOptions } from "@tanstack/reac
 import { api, take } from "../../api/client";
 import { ApiError } from "../../api/errors";
 import type { components } from "../../api/schema";
-import { setLastUndo } from "../../data/lastUndo";
+import { forgetUndo, setLastUndo } from "../../data/lastUndo";
 import { dayNumber, shortDate, today } from "../../data/money";
 import { refresh } from "../../data/refresh";
 import { Tries } from "../../data/tries";
@@ -18,6 +18,9 @@ export type BanListInfo = Schemas["BanListInfo"];
 
 /** What the server calls "in no storage". */
 export const NO_STORAGE = "__UNASSIGNED__";
+
+/** What the server calls all collections together. */
+export const ALL_COLLECTIONS = "*";
 
 /** Where owned copies are counted. Without a file nothing is counted. */
 export interface CountFrom {
@@ -42,6 +45,18 @@ export function placeOf(path: string): Place {
   const parts = path.split("/").filter(Boolean);
   const name = parts.pop() ?? "";
   return { folder: parts.join("/") || NO_FOLDER, filename: /\.ydk$/i.test(name) ? name : `${name}.ydk` };
+}
+
+/** Where the open deck was before it got another name or folder on this device. After an Undo it is there again. */
+const before = new Map<string, Place>();
+export function rememberPlace(from: Place, to: Place): void {
+  before.set(deckAddress(to), from);
+}
+/** Each time only once, as that deck may be gone as well. */
+export function placeBefore(place: Place): Place | undefined {
+  const from = before.get(deckAddress(place));
+  before.delete(deckAddress(place));
+  return from;
 }
 
 export const decksQuery = (count: CountFrom, banlist: string | undefined) =>
@@ -118,45 +133,49 @@ async function changeLists(client: QueryClient, change: (decks: DeckItem[], key:
 
 /**
  * Says that decks were deleted, takes them out of the lists and offers to bring them back, also after the page was left.
- * `isGone` names them, `ids` is what the server brings them back with.
+ * `isGone` names them.
  */
-export function sayDeleted(client: QueryClient, text: string, isGone: (deck: Place) => boolean, ids: readonly string[]): void {
+export function sayDeleted(client: QueryClient, text: string, isGone: (deck: Place) => boolean, undoId: string | null | undefined): void {
   const gone = new Map<string, DeckItem[]>();
   void changeLists(client, (decks, key) => {
     gone.set(key, decks.filter((deck) => isGone(deck)));
     return decks.filter((deck) => !isGone(deck));
   });
-  if (ids.length === 0) {
+  if (!undoId) {
     say(text);
     return;
   }
-  const tries = new Tries<readonly string[]>();
+  const tries = new Tries<string>();
   let running = false;
+  const isUndone = () => {
+    say("Undone", { brief: true });
+    void changeLists(client, (decks, key) => {
+      const there = new Set(decks.map((deck) => `${deck.folder}/${deck.filename}`));
+      return [...decks, ...(gone.get(key) ?? []).filter((deck) => !there.has(`${deck.folder}/${deck.filename}`))];
+    });
+  };
   const undo = async () => {
     if (running) return;
     running = true;
-    const attempt = tries.attempt(ids, undefined);
+    forgetUndo(run);
+    const attempt = tries.attempt(undoId, undefined);
     try {
-      const { errors } = await take(api.POST("/api/v1/decks/restore", { body: { undo: [...ids] }, headers: { "Idempotency-Key": attempt.key } }));
-      if (errors.length === 0) {
-        say("Undone");
-        void changeLists(client, (decks, key) => {
-          const there = new Set(decks.map((deck) => `${deck.folder}/${deck.filename}`));
-          return [...decks, ...(gone.get(key) ?? []).filter((deck) => !there.has(`${deck.folder}/${deck.filename}`))];
-        });
-        return;
-      }
-      say(`${errors.map(({ filename }) => deckName(filename)).join(", ")} cannot be brought back. ${errors[0]!.error}.`, { bad: true });
+      await take(api.POST("/api/v1/undo", { body: { operation_id: undoId }, headers: { "Idempotency-Key": attempt.key } }));
+      isUndone();
+      return;
     } catch (error) {
-      if (error instanceof ApiError && error.code === "already_done") say("Undone");
-      else say(tries.failed(attempt, error).text.replace("Not saved", "Not undone"), { bad: true, action: { label: "Try again", run: () => void undo() } });
+      const code = error instanceof ApiError ? error.code : undefined;
+      if (code === "already_done" || code === "already_undone") return isUndone();
+      if (code === "conflict") say(`Cannot be undone: ${(error as ApiError).message}`, { bad: true });
+      else say(tries.failed(attempt, error).text.replace("Not saved", "Not undone"), { bad: true, action: { label: "Try again", run } });
     } finally {
       running = false;
     }
     void refresh(client, ["decks"]);
   };
-  setLastUndo(() => void undo());
-  say(text, { undo: () => void undo() });
+  const run = () => void undo();
+  setLastUndo(run);
+  say(text, { undo: run });
 }
 
 /** For `sayDeleted`: exactly these decks. */

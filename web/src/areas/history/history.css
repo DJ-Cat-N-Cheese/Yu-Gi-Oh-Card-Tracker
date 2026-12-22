@@ -47,7 +47,7 @@
 .history-bar > .input { flex: 1 1 200px; max-width: 420px; }
 .history-bar > p { margin: 0 0 0 auto; }
 table.history-log td { color: var(--soft); overflow-wrap: anywhere; vertical-align: top; }
-table.history-log td:is(:nth-child(2), :nth-child(3), :nth-child(6)) { white-space: nowrap; }
+table.history-log td:nth-child(2), table.history-log td:nth-child(3), table.history-log td:nth-child(6) { white-space: nowrap; }
 table.history-log td:last-child { min-width: 90px; }
 table.history-log td:first-child { white-space: nowrap; font-variant-numeric: tabular-nums; }
 table.history-log thead th { padding-block: 8px; color: var(--mute); font-size: var(--t-small); white-space: nowrap; }

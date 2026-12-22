@@ -1,6 +1,6 @@
 import { expect, test } from "vitest";
 
-import { add, backTo, begin, type Cards, copies, type CardFacts, lookIn, missingPerStack, move, redo, reorder, setCopies, sorted, stacks, step, takeOut, toYdk, undo } from "./deck";
+import { add, type CardFacts, type Cards, carry, copies, lookIn, missingPerStack, move, reorder, setCopies, sorted, stacks, takeOut, toYdk } from "./deck";
 
 const facts = (id: number, name: string, kind = "monster", level: number | null = null, extra = false): CardFacts => ({ id, name, kind, level, extra });
 const known = new Map([
@@ -83,17 +83,6 @@ test("owned copies are used from the Main Deck on, whatever the artwork", () => 
   expect(missingPerStack(cards, (id) => (id === 1 ? 2 : 0), look)).toEqual({ main: [0, 1], extra: [], side: [1, 1] });
 });
 
-test("undo and redo go through the steps, and a new step ends the redo", () => {
-  let steps = step(step(begin(deck()), deck([1])), deck([1, 2]));
-  steps = undo(steps);
-  expect(steps.now).toEqual(deck([1]));
-  expect(redo(steps).now).toEqual(deck([1, 2]));
-  steps = step(steps, deck([3]));
-  expect(redo(steps)).toEqual(steps);
-  expect(undo(undo(undo(steps))).now).toEqual(deck());
-  expect(step(steps, deck([3]))).toBe(steps);
-});
-
 test("the file has the three parts", () => {
   expect(toYdk(deck([1, 1], [4], [2]))).toBe("#created by OpenYuGi\n#main\n1\n1\n#extra\n4\n!side\n2\n");
 });
@@ -110,7 +99,15 @@ test("the number of copies in a section can be set", () => {
   expect(setCopies(deck([1, 1, 1]), 1, "main", 4, look).notes).toEqual([{ code: "copies", now: 4, allowed: 3 }]);
 });
 
-test("a refused change goes back to what is saved and keeps the steps before it", () => {
-  const steps = step(step(step(begin(deck()), deck([1])), deck([1, 2])), deck([1, 2, 3]));
-  expect(backTo(steps, deck([1, 2]))).toEqual({ past: [deck(), deck([1])], now: deck([1, 2]), future: [] });
+test("a step is made again in a deck that somebody else changed meanwhile", () => {
+  expect(carry(deck([1, 2, 5]), deck([1, 2]), deck([1, 2, 3]))).toEqual(deck([1, 2, 5, 3]));
+  expect(carry(deck([1, 2, 5]), deck([1, 2]), deck([1]))).toEqual(deck([1, 5]));
+  expect(carry(deck([1, 2, 5]), deck([1, 2]), deck([1], [], [2]))).toEqual(deck([1, 5], [], [2]));
+  expect(carry(deck([1, 2]), deck([1, 2]), deck([2, 1]))).toEqual(deck([2, 1]));
+});
+
+test("a step that does not fit is not made", () => {
+  expect(carry(deck([2]), deck([1, 2]), deck([2]))).toBeUndefined(); // the card is gone already
+  expect(carry(deck([1, 1, 1]), deck([1, 1]), deck([1, 1, 1]))).toBeUndefined(); // a fourth copy
+  expect(carry(deck([1, 2, 5]), deck([1, 2]), deck([2, 1]))).toBeUndefined(); // only another order
 });

@@ -24,6 +24,7 @@ interface CardWindowProps {
   look: Look;
   limits: Limits;
   locked: boolean;
+  counting: boolean;
   onCount: (count: number) => void;
   onMove: (to: Section) => void;
   onClose: () => void;
@@ -39,7 +40,7 @@ export function CardWindow({ card, onClose, ...rest }: CardWindowProps) {
   );
 }
 
-function Inside({ card: { section, passcode }, name, count, library, look, limits, locked, onCount, onMove }: Omit<CardWindowProps, "card" | "onClose"> & { card: OpenCard; name: string }) {
+function Inside({ card: { section, passcode }, name, count, library, look, limits, locked, counting, onCount, onMove }: Omit<CardWindowProps, "card" | "onClose"> & { card: OpenCard; name: string }) {
   const facts = look(passcode);
   const card = library.cardOf.get(passcode);
   const version = useQuery(manifestQuery).data?.catalog.version;
@@ -66,7 +67,7 @@ function Inside({ card: { section, passcode }, name, count, library, look, limit
           {facts && <ButtonLink to={cardAddress(facts.id)}><Icon name="expand" />Card page</ButtonLink>}
         </div>
         {text && <p className="decks-text">{text}</p>}
-        <h3>{owned > 0 ? `You own ${owned}` : "You have no copy of this card"}</h3>
+        {counting && <h3>{owned > 0 ? `You own ${owned}` : "You have no copy of this card"}</h3>}
         <ul className="decks-owned">{own.map((stack) => <li key={JSON.stringify(entryOf(library, stack))}><b>{stacks.quantity[stack]}×</b> {stacks.code[stack]}, {copyWords(traitsOf(library, stack))}</li>)}</ul>
       </div>
     </div>

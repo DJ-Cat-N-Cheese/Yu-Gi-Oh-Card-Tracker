@@ -33,6 +33,8 @@ interface AddCardsProps {
   look: Look;
   limits: Limits;
   locked: boolean;
+  /** Off: nothing counts as owned, so nothing says so. */
+  counting: boolean;
   search: AddSearch;
   onSearch: (search: AddSearch) => void;
   onAdd: (passcode: number, section: Section) => void;
@@ -41,7 +43,8 @@ interface AddCardsProps {
 }
 
 /** Finds cards and puts them into the deck. Enter takes the first one. */
-export function AddCards({ library, cards, look, limits, locked, search, onSearch, onAdd, drag }: AddCardsProps) {
+export function AddCards({ library, cards, look, limits, locked, counting, search: asked, onSearch, onAdd, drag }: AddCardsProps) {
+  const search = useMemo<AddSearch>(() => (counting ? asked : { ...asked, filter: { ...asked.filter, owned: "all" } }), [asked, counting]);
   const { filter, sort } = search;
   const [more, setMore] = useState({ for: filter, count: FIRST });
   const [choosing, setChoosing] = useState(false);
@@ -67,7 +70,7 @@ export function AddCards({ library, cards, look, limits, locked, search, onSearc
         <SearchInput label="Find a card" value={filter.text} onChange={(next) => change({ text: next })} />
       </form>
       <Chips label="Filters">
-        <Chip on={filter.owned === "owned"} onChange={(on) => change({ owned: on ? "owned" : "all" })}>Owned</Chip>
+        {counting && <Chip on={filter.owned === "owned"} onChange={(on) => change({ owned: on ? "owned" : "all" })}>Owned</Chip>}
         <Chip on={set > 0} icon="filter" onChange={() => setChoosing(true)}>{set > 0 ? `Filters ${set}` : "Filters"}</Chip>
         <MenuChip
           label="Sort"
@@ -95,7 +98,7 @@ export function AddCards({ library, cards, look, limits, locked, search, onSearc
               <span className="decks-found-text">
                 <Link to={cardAddress(library.cards.id[card]!)}>{name}</Link>
                 <small>
-                  <Icon name="copies" /><span className="sr">Owned: </span>{result.copies[row]} <Price price={rowPrice(library, result, row)} narrow />
+                  {counting && <><Icon name="copies" /><span className="sr">Owned: </span>{result.copies[row]} </>}<Price price={rowPrice(library, result, row)} narrow />
                   {inDeck > 0 && <span className="decks-in">{inDeck} in the deck</span>}
                   {word && <span className="decks-word">{word}</span>}
                   {!!points && <span className="decks-word">{points} points</span>}

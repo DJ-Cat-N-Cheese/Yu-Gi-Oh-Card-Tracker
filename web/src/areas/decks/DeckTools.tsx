@@ -1,4 +1,4 @@
-import { useQuery } from "@tanstack/react-query";
+import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useState } from "react";
 
 import { api, take } from "../../api/client";
@@ -7,6 +7,7 @@ import { cardPicture } from "../../data/addresses";
 import { useChange } from "../../data/change";
 import { useOpenCollection, collectionName } from "../../data/openCollection";
 import type { Library } from "../../data/library";
+import { sayDone } from "../../data/undo";
 import { Button } from "../../ui/Button";
 import { RadioList, Select, TextField } from "../../ui/Field";
 import { Loading } from "../../ui/Loading";
@@ -14,7 +15,7 @@ import { Note } from "../../ui/Note";
 import { NotSavedNote } from "../../ui/NotSavedNote";
 import { List, Row, Thumb } from "../../ui/Row";
 import { say } from "../../ui/say";
-import { type BanListInfo, banListQuery, banListsQuery, type CountFrom, NO_STORAGE, type Place, summaryQuery } from "./data";
+import { ALL_COLLECTIONS, type BanListInfo, banListQuery, banListsQuery, type CountFrom, NO_STORAGE, type Place, summaryQuery } from "./data";
 import type { Cards, Look } from "./deck";
 import { FormDialog } from "./DeckDialogs";
 import { listName } from "./rules";
@@ -26,11 +27,13 @@ const valueOf = (list: BanListInfo): string => (list.newest && !list.own ? list.
 
 export function BanListDialog({ deck, chosen, onChosen, onClose }: { deck: Place; chosen: string; onChosen: (list: string) => void; onClose: () => void }) {
   const { data: lists, error, refetch } = useQuery(banListsQuery);
+  const client = useQueryClient();
   const [value, setValue] = useState(chosen);
   const use = useChange({
     send: (banlist: string, once) => take(api.PATCH("/api/v1/decks/{filename}/metadata", { params: { path: { filename: deck.filename }, query: { folder: deck.folder } }, body: { banlist }, headers: once })),
     refreshes: ["decks"],
-    onSaved: (_, banlist) => {
+    onSaved: (saved, banlist) => {
+      if (saved?.undo_id) sayDone(client, "Ban list changed", saved);
       onChosen(banlist);
       onClose();
     },
@@ -155,22 +158,27 @@ export function SaveListDialog({ list, cards, look, library, onSaved, onClose }:
 const EVERYWHERE = "*";
 
 /** Where owned copies are counted: the open collection, one storage of it, or nowhere. */
-export function CountDialog({ library, cards, counting, storage, onUse, onClose }: { library: Library; cards: Cards; counting: boolean; storage: string | undefined; onUse: (counting: boolean, storage: string | null) => void; onClose: () => void }) {
-  const { file, files, choose } = useOpenCollection();
-  const [collection, setCollection] = useState(counting ? (file ?? "") : "");
-  const [place, setPlace] = useState(storage ?? EVERYWHERE);
-  const here = collection !== "" && collection === file;
+export function CountDialog({ library, cards, from: chosen, onStorage, onClose }: { library: Library; cards: Cards; from: CountFrom; onStorage: (storage: string | null) => void; onClose: () => void }) {
+  const { file, files, choose, countFrom } = useOpenCollection();
+  const [collection, setCollection] = useState(chosen.collection ?? "");
+  const [place, setPlace] = useState(chosen.storage ?? EVERYWHERE);
+  const isFile = collection !== "" && collection !== ALL_COLLECTIONS;
+  const here = isFile && collection === chosen.collection;
   const from: CountFrom = { collection: collection || undefined, storage: here && place !== EVERYWHERE ? place : undefined };
   const { data, isPlaceholderData } = useQuery({ ...summaryQuery(cards, from, undefined, null), enabled: collection !== "" });
   const submit = () => {
-    if (collection !== "" && collection !== file) choose(collection);
-    onUse(collection !== "", here && place !== EVERYWHERE ? place : null);
+    if (!isFile) countFrom(collection === "" ? "none" : "all");
+    else {
+      if (!here) choose(collection);
+      onStorage(here && place !== EVERYWHERE ? place : null);
+    }
     onClose();
   };
   return (
     <FormDialog open title="Count cards from" onClose={onClose} onSubmit={submit} submit="Use this" busy={false}>
-      <Select label="Collection" value={collection} hint={collection !== "" && !here ? "This collection is then open on every page." : undefined} onChange={(event) => setCollection(event.target.value)}>
+      <Select label="Collection" value={collection} hint={isFile && collection !== file ? "This collection is then open on every page." : undefined} onChange={(event) => setCollection(event.target.value)}>
         <option value="">None, nothing is counted</option>
+        {(files?.length ?? 0) > 1 && <option value={ALL_COLLECTIONS}>All collections together</option>}
         {(files ?? []).map((one) => <option key={one} value={one}>{collectionName(one)}</option>)}
       </Select>
       {here && (

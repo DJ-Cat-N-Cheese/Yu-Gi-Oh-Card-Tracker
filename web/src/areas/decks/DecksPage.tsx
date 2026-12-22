@@ -8,7 +8,8 @@ import { api, take } from "../../api/client";
 import { messageOf } from "../../api/errors";
 import { useChange } from "../../data/change";
 import { useUndoEntry } from "../../data/lastUndo";
-import { useOpenLibrary } from "../../data/openLibrary";
+import { rememberDone, sayDone } from "../../data/undo";
+import { useOwnedLibrary } from "../../data/openLibrary";
 import { Button } from "../../ui/Button";
 import { Chip, Chips } from "../../ui/Chip";
 import { CheckBox, SearchInput } from "../../ui/Field";
@@ -109,7 +110,7 @@ function useDeckFilter() {
 
 export function Component() {
   const client = useQueryClient();
-  const { library } = useOpenLibrary();
+  const { library } = useOwnedLibrary();
   const { from, banlist, ready } = useDeckChoices();
   const { data: decks, error, refetch } = useQuery({ ...decksQuery(from, banlist), enabled: ready });
   const { data: tree } = useQuery(foldersQuery);
@@ -123,11 +124,12 @@ export function Component() {
     send: ({ folder, filename, on }: Place & { on: boolean }, once) =>
       take(api.PATCH("/api/v1/decks/{filename}/metadata", { params: { path: { filename }, query: { folder } }, body: { favorite: on }, headers: once })),
     refreshes: ["decks"],
+    onSaved: (deck) => deck?.undo_id && rememberDone(client, [deck.undo_id]),
   });
   const duplicate = useChange({
     send: ({ folder, filename }: Place, once) => take(api.POST("/api/v1/decks/{filename}/duplicate", { params: { path: { filename }, query: { folder } }, body: {}, headers: once })),
     refreshes: ["decks"],
-    onSaved: (made) => say(made ? `${deckName(made.filename)} created` : "Duplicated"),
+    onSaved: (made) => sayDone(client, made ? `${deckName(made.filename)} created` : "Duplicated", made),
   });
   const remove = useChange({
     send: (places: readonly Place[], once) => take(api.POST("/api/v1/decks/bulk-delete", { body: { decks: places.map(({ folder, filename }) => ({ folder, filename })) }, headers: once })),
@@ -136,7 +138,7 @@ export function Component() {
       setChosen(undefined);
       const done = result?.done ?? places;
       if (result && result.errors.length > 0) say(failedText(result.errors, "deleted"), { bad: true });
-      if (done.length > 0) sayDeleted(client, `${done.length === 1 ? deckName(done[0]!.filename) : decksCounted(done.length)} deleted`, oneOf(done), result?.undo ?? []);
+      if (done.length > 0) sayDeleted(client, `${done.length === 1 ? deckName(done[0]!.filename) : decksCounted(done.length)} deleted`, oneOf(done), result?.undo_id);
     },
   });
 
@@ -206,7 +208,6 @@ export function Component() {
         <NotSavedNote change={duplicate} />
         <NotSavedNote change={remove} />
         <NotSavedNote change={emptyFolder.remove} />
-        <NotSavedNote change={emptyFolder.bringBack} />
       </div>
       <div className="decks-top">
         <SearchInput label="Search decks" value={typed} onChange={search} />
@@ -303,7 +304,7 @@ export function Component() {
   );
 }
 
-function detailsOf(deck: DeckItem, library: ReturnType<typeof useOpenLibrary>["library"]) {
+function detailsOf(deck: DeckItem, library: ReturnType<typeof useOwnedLibrary>["library"]) {
   const covers = (deck.summary?.card_ids ?? []).map((image) => {
     const card = library?.cardOf.get(image);
     return { image, name: (card === undefined ? undefined : library!.cards.name[card]) ?? `Card ${image}` };

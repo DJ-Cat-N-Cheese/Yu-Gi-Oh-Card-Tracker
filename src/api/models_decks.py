@@ -7,7 +7,7 @@ from typing import Dict, List, Literal, Optional
 from pydantic import BaseModel, ConfigDict, Field
 
 from src.api.models import (DeckContent, DeckDetail, DeckImportRequest, DeckMetadataRequest, DeckSummaryModel,
-                            FolderDeleteResponse, FolderNodeModel)
+                            FolderDeleteResponse, FolderNodeModel, FolderRenameRequest)
 from src.services.deck_suggestions import MAX_AT_ONCE, MAX_CHANGES, MAX_TEXT, DeckChange
 
 Section = Literal["main", "extra", "side"]
@@ -252,6 +252,12 @@ class DeckFolderDeleted(FolderDeleteResponse):
     left: List[str] = Field(..., description="What is still in the folder, as paths inside it")
     undo: List[str] = Field(..., description="What `POST /decks/restore` takes to bring the deleted decks and their folders back")
     undo_id: Optional[str] = Field(None, description="`operation_id` for `POST /undo`; null: nothing was changed, or it cannot be undone")
+
+
+class DeckFolderRename(FolderRenameRequest):
+    color: Optional[str] = None
+    icon: Optional[str] = None
+    description: Optional[str] = None
 
 
 class DeckFolderChanged(FolderNodeModel):

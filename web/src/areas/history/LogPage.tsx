@@ -70,7 +70,7 @@ export function Component() {
   const related = (id: string) => ask({ correlation_id: id });
   const bytes = Number(status?.storage.total_bytes ?? 0);
   return (
-    <Page title="Full log" intro="Every change with who, when, before and after. Entries are never edited; an undo is a new entry.">
+    <Page title="Full log">
       <div className="history-bar">
         <SearchInput label="Search all entries" value={typed ?? question.q ?? ""} onChange={search} />
         <Button onClick={() => setChoosing(LOG_FILTERS)}><Icon name="filter" />Filters</Button>

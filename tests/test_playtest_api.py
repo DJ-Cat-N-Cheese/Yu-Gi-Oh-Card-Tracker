@@ -192,6 +192,51 @@ def test_the_same_key_draws_once(game):
     assert len(game.now["p1"]["hand"]) == 7
 
 
+def test_undo_takes_only_the_steps_of_this_page(game):
+    def act(action, page, status=200, **more):
+        answer = game.client.post(f"{BASE}/{game.now['id']}/actions", json={"do": action, "page": page, **more})
+        assert answer.status_code == status, answer.text
+        return answer.json()
+
+    undo, draw = {"action": "undo"}, {"action": "draw", "player": "p1", "count": 1}
+    act(draw, "A")
+    act({"action": "next_phase"}, "C")
+    refused = act(undo, "A", 409)
+    assert refused["code"] == "not_your_step" and refused["current"]["phase"] == "SP" and "another device" in refused["detail"]
+    act(undo, "A", 409, seen=refused["current"]["version"] - 1)
+    board = act(undo, "A", seen=refused["current"]["version"])
+    assert board["phase"] == "DP" and len(board["p1"]["hand"]) == 6
+    assert len(act(undo, "A")["p1"]["hand"]) == 5, "its own step is the last one again"
+    assert len(act({"action": "redo"}, "A")["p1"]["hand"]) == 6
+    act({"action": "redo"}, "A", 409)
+    act({"action": "redo"}, "C")
+    act({"action": "set_view", "view": "p1"}, "A")
+    assert act(undo, "C")["phase"] == "DP", "a look is no step"
+
+
+def test_steps_are_counted_right_when_the_oldest_are_forgotten(game):
+    duel = playtest_duels.duels.get(game.now["id"], next(iter(playtest_duels.duels._duels.values())).owner)
+    duel.engine.max_history = 3
+    for page in "AABB":
+        game.client.post(f"{BASE}/{duel.id}/actions", json={"do": {"action": "next_turn"}, "page": page})
+    assert duel._steps_by == ["A", "B", "B"]
+
+
+def test_a_refusal_does_not_tell_a_hidden_card(game):
+    game.do("set_view", view="p1")
+    names = {one.name for one in CARDS}
+    refused = 0
+    for hidden in game.now["p2"]["deck"] + game.now["p2"]["hand"] + game.now["p2"]["extra"]:
+        for verb in ("set_st", "normal_summon", "flip_summon", "to_extra", "change_position"):
+            answer = game.client.post(f"{BASE}/{game.now['id']}/actions", json={"do": {"action": "play", "card": hidden["id"], "verb": verb, "player": "p2", "slot": 0}})
+            if answer.status_code == 409:
+                refused += 1
+                assert not any(name in answer.json()["detail"] for name in names)
+            else:
+                game.do("undo")
+    assert refused
+
+
 def test_a_view_never_gets_what_it_may_not_see(game):
     game.do("play", card=game.to_hand("Mirror"), verb="set_st")
     game.do("play", card=game.to_hand("Swinger"), verb="set_monster")

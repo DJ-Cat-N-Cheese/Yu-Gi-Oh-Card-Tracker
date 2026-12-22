@@ -77,8 +77,8 @@ export function cardActions(card: Card): CardAction[] {
   const inExtra = zone === "EXTRA_DECK";
   return [
     ...(inExtra ? [] : [play("To the hand", "to_hand")]),
-    ...(monster ? [...SPECIAL, ...(inExtra ? [] : [{ label: "Set monster", how: "set", verb: "set_monster", zones: ["MMZ"] } as const])] : []),
-    ...(spell || kind === "trap" || kind === "hidden" ? [activate, setSpell] : []),
+    ...(monster && kind !== "hidden" ? [...SPECIAL, ...(inExtra ? [] : [{ label: "Set monster", how: "set", verb: "set_monster", zones: ["MMZ"] } as const])] : []),
+    ...(spell || kind === "trap" ? [activate, setSpell] : []),
     ...(card.pendulum && inExtra ? [SCALE] : []),
     ...(monster && kind !== "token" && kind !== "hidden" ? [{ label: "Attach as Xyz material", choose: "attach" } as const] : []),
     ...(zone === "GY" ? [] : [grave]),

@@ -127,6 +127,7 @@ function move(duel: Duel, { card: id, zone, slot, player }: Extract<Action, { ac
 
 function lay(duel: Duel, card: Card, { zone, pile, last, face_down = false }: Pile, player: Side): boolean {
   if (card.zone === "XYZ_MATERIAL" || duel.revealed || card.materials.length > 0) return false;
+  if (duel.view !== "both" && player !== duel.view && (face_down || pile === "hand" || pile === "deck" || pile === "extra")) return false; // not seen any more
   remove(duel, card.id);
   if (card.kind === "token") return true;
   const moved: Card = { ...card, zone, slot: null, controller: player, counters: {}, face_down, defense_position: false };
@@ -137,6 +138,7 @@ function lay(duel: Duel, card: Card, { zone, pile, last, face_down = false }: Pi
 
 function put(duel: Duel, card: Card, zone: Card["zone"] | null | undefined, slot: number | null, player: Side, { face_down, defense_position }: Placed): boolean {
   if (card.zone === "XYZ_MATERIAL" || duel.revealed) return false;
+  if (duel.view !== "both" && player !== duel.view && face_down) return false; // not seen any more
   if (zone !== "MMZ" && zone !== "EMZ" && zone !== "STZ" && zone !== "FIELD_ZONE") return false;
   if ((zone !== "FIELD_ZONE" && slot === null) || cardAt(duel, { zone, slot, player })) return false;
   remove(duel, card.id);

@@ -61,6 +61,7 @@ CHANGES = {
     "new folder": ("POST", "/deck-folders", {"path": "Cup/Finals", "color": "#112233"}, {}),
     "style": ("PATCH", "/deck-folders", {"path": "Cup", "color": "#00ff00"}, {}),
     "rename the folder": ("POST", "/deck-folders/rename", {"path": "Cup", "new_path": "League/Cup"}, {}),
+    "rename the folder with its look": ("POST", "/deck-folders/rename", {"path": "Cup", "new_path": "League", "color": "#00ff00", "description": ""}, {}),
     "delete the folder, keep decks": ("DELETE", "/deck-folders", None, {"path": "Cup", "mode": "move_to_main"}),
     "delete the folder and its decks": ("DELETE", "/deck-folders", None, {"path": "Cup", "mode": "delete_contents"}),
 }

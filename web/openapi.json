@@ -4874,10 +4874,10 @@
                   "type": "null"
                 }
               ],
-              "description": "Collection file to count owned and missing copies from",
+              "description": "Collection file to count owned and missing copies from; `*`: all of them together",
               "title": "Collection"
             },
-            "description": "Collection file to count owned and missing copies from"
+            "description": "Collection file to count owned and missing copies from; `*`: all of them together"
           },
           {
             "name": "storage",
@@ -5154,10 +5154,10 @@
                   "type": "null"
                 }
               ],
-              "description": "Collection file to compute ownership_pct against",
+              "description": "Collection file to count owned and missing copies from; `*`: all of them together",
               "title": "Collection"
             },
-            "description": "Collection file to compute ownership_pct against"
+            "description": "Collection file to count owned and missing copies from; `*`: all of them together"
           },
           {
             "name": "storage",
@@ -7036,13 +7036,13 @@
           "decks"
         ],
         "summary": "Rename Deck Folder",
-        "description": "Rename or move a folder with its decks and subfolders (``new_path`` may change the parent).",
+        "description": "Rename or move a folder with its decks and subfolders (``new_path`` may change the parent), together with its look.",
         "operationId": "rename_deck_folder_api_v1_deck_folders_rename_post",
         "requestBody": {
           "content": {
             "application/json": {
               "schema": {
-                "$ref": "#/components/schemas/FolderRenameRequest"
+                "$ref": "#/components/schemas/DeckFolderRename"
               }
             }
           },
@@ -23583,6 +23583,59 @@
         ],
         "title": "DeckFolderDeleted"
       },
+      "DeckFolderRename": {
+        "properties": {
+          "path": {
+            "type": "string",
+            "minLength": 1,
+            "title": "Path"
+          },
+          "new_path": {
+            "type": "string",
+            "minLength": 1,
+            "title": "New Path"
+          },
+          "color": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Color"
+          },
+          "icon": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Icon"
+          },
+          "description": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Description"
+          }
+        },
+        "type": "object",
+        "required": [
+          "path",
+          "new_path"
+        ],
+        "title": "DeckFolderRename"
+      },
       "DeckImportOptions": {
         "properties": {
           "folder": {
@@ -25281,6 +25334,31 @@
             "title": "Key",
             "description": "Send the same key again to repeat a request safely"
           },
+          "page": {
+            "anyOf": [
+              {
+                "type": "string",
+                "maxLength": 100
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Page",
+            "description": "Which page asks. Undo and Redo then only take a step that it made; 409 `not_your_step` with the board as `current` if the last one came from elsewhere"
+          },
+          "seen": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Seen",
+            "description": "For Undo and Redo of a step from elsewhere: the `version` in which it was seen"
+          },
           "do": {
             "oneOf": [
               {
@@ -26519,26 +26597,6 @@
           "total_count"
         ],
         "title": "FolderNodeModel"
-      },
-      "FolderRenameRequest": {
-        "properties": {
-          "path": {
-            "type": "string",
-            "minLength": 1,
-            "title": "Path"
-          },
-          "new_path": {
-            "type": "string",
-            "minLength": 1,
-            "title": "New Path"
-          }
-        },
-        "type": "object",
-        "required": [
-          "path",
-          "new_path"
-        ],
-        "title": "FolderRenameRequest"
       },
       "FolderStyleRequest": {
         "properties": {

@@ -8,7 +8,7 @@ function event(more: Partial<HistoryEvent>): HistoryEvent {
   const cards = more.cards ?? [];
   const at = more.at ?? new Date(2026, 11, 22, 18, 4).toISOString();
   return {
-    id: `e${number++}`, at, until: at, kind: "added", source: "ui", via: "ui", actor: "admin", by_key: false, collections: ["Main.json"], storages: [], decks: [], deck_pictures: [], folders: [],
+    id: `e${number++}`, at, until: at, kind: "added", source: "ui", via: "ui", actor: "admin", by_key: false, collections: ["Main.json"], storages: [], storage_gone: "", decks: [], deck_pictures: [], folders: [],
     product: "", deal: null, added: 0, removed: 0, moved: 0, cards, card_count: cards.length, summary: "", operation: null, entries: 1, undone: false, ...more,
   };
 }

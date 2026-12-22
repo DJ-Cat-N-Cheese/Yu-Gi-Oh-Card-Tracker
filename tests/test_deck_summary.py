@@ -256,7 +256,7 @@ def test_an_unknown_price_is_unknown_and_nothing_missing_costs_nothing():
 @pytest.mark.parametrize("deck, text", [
     (Deck(), ""),
     (Deck(main=[7] * 6 + [1], extra=[6], side=[1]), "Mostly Fiend monsters, 6 of 7."),
-    (Deck(main=[2, 2, 7]), "More spells than monsters, 2 to 1. No Extra Deck and no Side Deck."),
+    (Deck(main=[2, 2, 7]), "No archetype has more than 3 cards. No Extra Deck and no Side Deck."),
     (Deck(main=[7, 1, 3], extra=[5, 5, 5, 6, 6]), "No archetype has more than 3 cards. 3 of 5 Extra Deck cards are Link monsters."),
 ])
 def test_the_automatic_text_only_counts(deck, text):
@@ -463,7 +463,7 @@ def test_a_deleted_deck_comes_back_whole(decks, env):
     undo = decks.delete("/api/v1/decks/Magic", params={"folder": "Casual"}).json()["undo"]
     assert decks.get("/api/v1/decks/Magic", params={"folder": "Casual"}).status_code == 404
     assert decks.post("/api/v1/decks/restore", json={"undo": undo}).json() == {
-        "done": [{"folder": "Casual", "filename": "Magic.ydk"}], "errors": [], "undo": []}
+        "done": [{"folder": "Casual", "filename": "Magic.ydk"}], "errors": [], "undo": [], "undo_id": None}
     after = decks.get("/api/v1/decks/Magic", params={"folder": "Casual"}).json()
     assert after == before
     # and byte for byte, with comments, line ends and notes the history hides

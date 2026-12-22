@@ -30,7 +30,6 @@ from src.api.models import (
     DeckRenameRequest,
     FolderCreateRequest,
     FolderNodeModel,
-    FolderRenameRequest,
     FolderStyleRequest,
     MessageResponse,
     OwnershipResponse,
@@ -42,6 +41,7 @@ from src.api.models_decks import (
     DeckDeleted,
     DeckFolderChanged,
     DeckFolderDeleted,
+    DeckFolderRename,
     DeckDetailsRequest,
     DeckImportOptions,
     DeckImportPreview,
@@ -62,7 +62,7 @@ from src.api.models_decks import (
     SuggestionApplyRequest,
 )
 from src.core.audit import audit
-from src.core.models import ApiCard, Deck
+from src.core.models import ApiCard, Collection, Deck
 from src.core.persistence import RevisionError
 from src.core.ydk import MAX_CARD_ID
 from src.services import deck_export, deck_rules, deck_suggestions, deck_summary
@@ -128,7 +128,7 @@ async def _change(func, *args, **kwargs) -> Tuple[Any, Optional[str]]:
     def work() -> Tuple[Any, Optional[str]]:
         with common.deck_library().undo.operation() as operation:
             result = func(*args, **kwargs)
-        return result, operation.id
+        return result, None if operation.undoes else operation.id  # bringing back what was deleted was an undo itself
 
     return await _call(work)
 
@@ -219,9 +219,21 @@ class _Counting:
         return DeckSummary(**facts)
 
 
+ALL = "*"
+COUNTED = "Collection file to count owned and missing copies from; `*`: all of them together"
+
+
+async def _counted(collection: Optional[str]) -> Optional[Collection]:
+    """The collection that owned copies are counted in."""
+    if collection != ALL:
+        return await common.load_collection(collection) if collection else None
+    files = await _io_bound(common.persistence_manager().list_collections)
+    return Collection(name="All collections", cards=[card for file in files for card in (await common.load_collection(file)).cards])
+
+
 async def _counting(collection: Optional[str], storage: Optional[str]) -> _Counting:
     cards = await common.card_database()
-    loaded = await common.load_collection(collection) if collection else None
+    loaded = await _counted(collection)
 
     def prepare() -> _Counting:
         catalog = deck_summary.catalog_of(cards)
@@ -262,7 +274,7 @@ async def summarize_deck(request: DeckSummaryRequest) -> DeckSummary:
 @router.get("/decks/{filename}/summary", response_model=DeckSummary)
 async def get_deck_summary(
     filename: str,
-    collection: Optional[str] = Query(None, description="Collection file to count owned and missing copies from"),
+    collection: Optional[str] = Query(None, description=COUNTED),
     storage: Optional[str] = Query(None, description="Only count copies in this storage (`__UNASSIGNED__` = none)"),
     banlist: Optional[str] = BANLIST,
     folder: str = FOLDER_QUERY,
@@ -301,7 +313,7 @@ async def list_decks(
     tag: Optional[str] = None,
     favorites_only: bool = False,
     sort: Literal["favorites_updated", "name", "name_desc", "updated", "ownership", "size"] = "favorites_updated",
-    collection: Optional[str] = Query(None, description="Collection file to compute ownership_pct against"),
+    collection: Optional[str] = Query(None, description=COUNTED),
     storage: Optional[str] = Query(None, description="Only count copies in this storage (`__UNASSIGNED__` = none)"),
     summary: bool = Query(False, description="Add what each deck consists of, whether it is allowed and what is missing"),
     banlist: Optional[str] = Query(None, max_length=100, description=(
@@ -314,7 +326,7 @@ async def list_decks(
     if counting:
         owned_map, alt_art = counting.owned, counting.catalog.alt_art
     elif collection:
-        loaded = await common.load_collection(collection)
+        loaded = await _counted(collection)
         _, alt_art = await _cards()
         owned_map = compute_filtered_owned_map(loaded, storage, alt_art)
     entries = await _call(
@@ -680,8 +692,8 @@ async def undo_deck_suggestion(filename: str, suggestion_id: str, folder: str = 
 async def _ownership(folder: str, filename: str, collection: Optional[str], storage: Optional[str]):
     deck = await _load(folder, filename)
     cards_by_id, alt_art = await _cards()
-    loaded = await common.load_collection(collection) if collection else None
-    name = common.safe_collection_filename(collection) if collection else None
+    loaded = await _counted(collection)
+    name = loaded.name if loaded and collection == ALL else common.safe_collection_filename(collection) if collection else None
     report = deck_export.ownership(deck, loaded, cards_by_id, alt_art, collection_name=name, storage=storage)
     return deck, report, alt_art
 
@@ -769,11 +781,19 @@ async def update_deck_folder_style(request: FolderStyleRequest) -> DeckFolderCha
 
 
 @router.post("/deck-folders/rename", response_model=DeckFolderChanged)
-async def rename_deck_folder(request: FolderRenameRequest) -> DeckFolderChanged:
-    """Rename or move a folder with its decks and subfolders (``new_path`` may change the parent)."""
+async def rename_deck_folder(request: DeckFolderRename) -> DeckFolderChanged:
+    """Rename or move a folder with its decks and subfolders (``new_path`` may change the parent), together with its look."""
     old = _folder(request.path)
     library = common.deck_library()
-    renamed, undo_id = await _change(library.rename_folder, old, request.new_path)
+    look = {"color": request.color, "icon": request.icon, "description": request.description}
+
+    def rename() -> str:
+        path = library.rename_folder(old, request.new_path)
+        if any(value is not None for value in look.values()):
+            library.set_folder_style(path, **look)
+        return path
+
+    renamed, undo_id = await _change(rename)
     return _changed_node(await _io_bound(library.get_folder_tree), renamed, undo_id)
 
 

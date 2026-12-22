@@ -174,27 +174,46 @@ export function missingPerStack(deck: Cards, ownedOf: (id: number) => number, lo
 export const sameCards = (a: Cards, b: Cards): boolean =>
   SECTIONS.every((section) => a[section].length === b[section].length && a[section].every((card, at) => card === b[section][at]));
 
-/** The steps of this visit. A deck that arrives from another device starts a new list: its steps are not ours. */
-export interface Steps {
-  past: readonly Cards[];
-  now: Cards;
-  future: readonly Cards[];
+const counted = (cards: readonly number[]) => {
+  const counts = new Map<number, number>();
+  for (const card of cards) counts.set(card, (counts.get(card) ?? 0) + 1);
+  return counts;
+};
+/** What `to` has more of than `from`, one per copy, in the order of `to`. */
+function more(to: readonly number[], from: readonly number[]): { card: number; at: number }[] {
+  const left = counted(from);
+  return to.flatMap((card, at) => {
+    const rest = left.get(card) ?? 0;
+    left.set(card, rest - 1);
+    return rest > 0 ? [] : [{ card, at }];
+  });
 }
 
-const KEPT_STEPS = 200;
-
-export const begin = (now: Cards): Steps => ({ past: [], now, future: [] });
-export const step = (steps: Steps, next: Cards): Steps =>
-  sameCards(steps.now, next) ? steps : { past: [...steps.past, steps.now].slice(-KEPT_STEPS), now: next, future: [] };
-export const undo = ({ past, now, future }: Steps): Steps =>
-  past.length === 0 ? { past, now, future } : { past: past.slice(0, -1), now: past.at(-1)!, future: [now, ...future] };
-export const redo = ({ past, now, future }: Steps): Steps =>
-  future.length === 0 ? { past, now, future } : { past: [...past, now], now: future[0]!, future: future.slice(1) };
-
-/** Back to what the server has. Earlier steps stay, what it refused is gone. */
-export function backTo(steps: Steps, cards: Cards): Steps {
-  const at = steps.past.findLastIndex((past) => sameCards(past, cards));
-  return { past: at < 0 ? [] : steps.past.slice(0, at), now: cards, future: [] };
+/**
+ * Makes the step from `from` to `to` in another state of the deck: somebody else changed it meanwhile. Undefined: the
+ * step does not fit there, as a card is not there to be taken, would be there too often, or only the order changed.
+ */
+export function carry(deck: Cards, from: Cards, to: Cards): Cards | undefined {
+  if (sameCards(deck, from)) return to;
+  const next: Record<Section, readonly number[]> = { ...deck };
+  let changed = false;
+  for (const section of SECTIONS) {
+    const cards = [...deck[section]];
+    const gone = more(from[section], to[section]);
+    const come = more(to[section], from[section]);
+    for (const { card } of gone) {
+      const at = cards.lastIndexOf(card);
+      if (at < 0) return undefined;
+      cards.splice(at, 1);
+    }
+    for (const { card, at } of come) cards.splice(at >= from[section].length - gone.length ? cards.length : at, 0, card);
+    changed ||= gone.length > 0 || come.length > 0;
+    next[section] = cards;
+  }
+  if (!changed) return undefined;
+  const all = (cards: Cards) => counted(SECTIONS.flatMap((section) => cards[section]));
+  const before = all(deck);
+  return [...all(next)].some(([card, number]) => number > Math.max(3, before.get(card) ?? 0)) ? undefined : next;
 }
 
 export function toYdk(deck: Cards): string {

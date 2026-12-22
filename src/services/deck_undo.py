@@ -43,7 +43,7 @@ PREFIX = "deck-"
 MAX_KEPT = 3000
 MAX_COPIES = 3
 SECTIONS = ("main", "extra", "side")
-FIELD_WORDS = {"favorite": "star", "cover_card_id": "cover", "tags": "tags", "notes": "notes", "format_label": "format", "banlist": "ban list"}
+FIELD_WORDS = {"favorite": "star", "cover_card_id": "cover", "tags": "tags", "notes": "notes", "format_label": "format", "banlist": "ban list"}  # as the user calls them
 
 Part = Dict[str, Any]
 

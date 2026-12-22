@@ -150,6 +150,9 @@ DuelAction = Annotated[
 
 class DuelActionRequest(_Input):
     key: Optional[str] = Field(None, max_length=100, description="Send the same key again to repeat a request safely")
+    page: Optional[str] = Field(None, max_length=100, description="Which page asks. Undo and Redo then only take a step that it made; "
+                                "409 `not_your_step` with the board as `current` if the last one came from elsewhere")
+    seen: Optional[int] = Field(None, description="For Undo and Redo of a step from elsewhere: the `version` in which it was seen")
     do: DuelAction
 
 

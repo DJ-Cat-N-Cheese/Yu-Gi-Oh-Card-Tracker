@@ -13,9 +13,10 @@ import { FileDrop } from "../../ui/FileDrop";
 import { NotSavedNote } from "../../ui/NotSavedNote";
 import { Note } from "../../ui/Note";
 import { List, Row } from "../../ui/Row";
+import { rememberDone, sayDone } from "../../data/undo";
 import { say } from "../../ui/say";
 import { Segmented } from "../../ui/Segmented";
-import { cardsCounted, type CountFrom, type Deck, deckAddress, deckName, decksCounted, folderName, foldersQuery, type Place } from "./data";
+import { cardsCounted, type CountFrom, type Deck, deckAddress, deckName, decksCounted, folderName, foldersQuery, type Place, rememberPlace } from "./data";
 import { flatFolders, NO_FOLDER } from "./deckList";
 
 type Preview = components["schemas"]["DeckImportPreview"];
@@ -89,6 +90,7 @@ export function NewDeckDialog({ from, folder, onClose }: { from: From | undefine
 }
 
 function NewDeck({ from, folder: first, onFrom, onClose }: { from: From; folder: string; onFrom: (from: From) => void; onClose: () => void }) {
+  const client = useQueryClient();
   const go = useNavigate();
   const [folder, setFolder] = useState(first);
   const [name, setName] = useState("");
@@ -104,7 +106,10 @@ function NewDeck({ from, folder: first, onFrom, onClose }: { from: From; folder:
   const create = useChange({
     send: (body: { name: string; folder: string }, once) => take(api.POST("/api/v1/decks", { body: { ...body, main: [], extra: [], side: [] }, headers: once })),
     refreshes: ["decks"],
-    onSaved: opened,
+    onSaved: (deck) => {
+      if (deck?.undo_id) rememberDone(client, [deck.undo_id]);
+      opened(deck);
+    },
   });
   const look = useChange({
     send: ({ source, folder: into }: { source: Source; folder: string }, once) =>
@@ -115,8 +120,8 @@ function NewDeck({ from, folder: first, onFrom, onClose }: { from: From; folder:
   const bring = useChange({
     send: (body: Source & { folder: string; keep_both: boolean; overwrite: boolean }, once) => take(api.POST("/api/v1/decks/import", { body, headers: once })) as Promise<Deck>,
     refreshes: ["decks"],
-    onSaved: (deck) => {
-      if (deck) say(`${deckName(deck.filename)} imported`);
+    onSaved: (deck, { overwrite }) => {
+      if (deck) sayDone(client, `${deckName(deck.filename)} ${overwrite ? "replaced" : "imported"}`, deck);
       opened(deck);
     },
   });
@@ -190,7 +195,7 @@ function NewDeck({ from, folder: first, onFrom, onClose }: { from: From; folder:
         <>
           <Note>A deck named <b>{found.preview.name}</b> exists.</Note>
           <Segmented label="What to do" value={clash} onChange={setClash} options={[{ value: "keep", label: "Keep both" }, { value: "replace", label: "Replace" }]} />
-          <p className="hint">{clash === "keep" ? `The new one is called ${found.preview.free_name}.` : "The cards of the old one stay in the history."}</p>
+          <p className="hint">{clash === "keep" ? `The new one is called ${found.preview.free_name}.` : "Undo brings the old one back, also later from History."}</p>
         </>
       )}
       <NotSavedNote change={from === "empty" ? create : look.problem ? look : bring} />
@@ -210,6 +215,7 @@ function Found({ preview }: { preview: Preview }) {
 const at = ({ folder, filename }: Place) => ({ path: { filename }, query: { folder } });
 
 export function RenameDeckDialog({ deck, onClose, onRenamed }: { deck: Place; onClose: () => void; onRenamed?: ((to: Place) => void) | undefined }) {
+  const client = useQueryClient();
   const [name, setName] = useState(deckName(deck.filename));
   const [error, setError] = useState<string>();
   const rename = useChange({
@@ -217,7 +223,10 @@ export function RenameDeckDialog({ deck, onClose, onRenamed }: { deck: Place; on
     refreshes: ["decks"],
     onSaved: (renamed, to) => {
       onClose();
-      onRenamed?.(renamed ?? { folder: deck.folder, filename: `${to}.ydk` });
+      const now = renamed ?? { folder: deck.folder, filename: `${to}.ydk` };
+      rememberPlace(deck, now);
+      sayDone(client, `Renamed to ${deckName(now.filename)}`, renamed);
+      onRenamed?.(now);
     },
   });
   const submit = () => {
@@ -261,7 +270,8 @@ export function MoveDecksDialog({ decks, onClose, onMoved }: { decks: readonly P
       onClose();
       if (result && result.errors.length > 0) say(failedText(result.errors, "moved"), { bad: true });
       if (moved.length > 0) {
-        say(`${moved.length === 1 ? deckName(moved[0]!.filename) : decksCounted(moved.length)} moved to ${folderName(to)}`);
+        for (const place of moved) rememberPlace(place, { folder: to, filename: place.filename });
+        sayDone(client, `${moved.length === 1 ? deckName(moved[0]!.filename) : decksCounted(moved.length)} moved to ${folderName(to)}`, result);
         onMoved?.(to);
       }
       void client.invalidateQueries({ queryKey: foldersQuery.queryKey });
@@ -294,11 +304,15 @@ export function DetailsDialog({ deck, details, known, onClose }: { deck: Place; 
   const [all, setAll] = useState(false);
   const [tag, setTag] = useState("");
   const listId = useId();
+  const client = useQueryClient();
   const save = useChange({
     send: (body: { cover_card_id: number | null; tags: string[]; format_label: string; notes: string }, once) =>
       take(api.PATCH("/api/v1/decks/{filename}/metadata", { params: at(deck), body, headers: once })),
     refreshes: ["decks"],
-    onSaved: onClose,
+    onSaved: (saved) => {
+      onClose();
+      if (saved?.undo_id) sayDone(client, `${deckName(deck.filename)} changed`, saved);
+    },
   });
   const has = (one: string) => tags.some((other) => other.toLowerCase() === one.toLowerCase());
   const withTag = () => (tag.trim() && !has(tag.trim()) ? [...tags, tag.trim()] : [...tags]);

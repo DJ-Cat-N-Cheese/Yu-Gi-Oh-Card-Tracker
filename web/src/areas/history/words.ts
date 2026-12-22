@@ -21,11 +21,12 @@ interface Join {
 }
 
 /** Events with the same key are one entry. Undefined: it stands by itself. */
-function joinOf({ kind, undone, source, actor, product, collections, decks, folders, summary }: HistoryEvent): Join | undefined {
+function joinOf({ kind, undone, source, actor, product, collections, decks, folders, summary, storage_gone }: HistoryEvent): Join | undefined {
   const join = (across: boolean, ...parts: unknown[]) => ({ key: JSON.stringify([kind, undone, source, actor, ...parts]), across });
   const verb = summary.split(" ", 1)[0]!;
   switch (kind) {
     case "added": case "removed": case "moved": case "edited": case "opened":
+      if (storage_gone) return undefined;
       return join(false, product, collections, decks);
     case "settings":
       return join(true);
@@ -92,7 +93,7 @@ export function titleOf(entry: Entry): string {
     case "undo":
       if (added > 0 && removed === 0) return `Undone, ${what(entry, added)} back again`;
       if (removed > 0 && added === 0) return `Undone, ${what(entry, removed)} taken out again`;
-      return moved > 0 ? `Undone, ${what(entry, moved)} moved back` : "Undone";
+      return moved > 0 ? `Undone, ${what(entry, moved)} moved back` : undoneWords(summary);
     case "opened":
       if (added > 0) return `${VERBS[event.source] ?? "Added"} ${what(entry, added)}${product && ` while opening ${product}`}`;
       return product ? (/^(Opened a|Finished an)\b/.test(summary) ? `${summary.split(" ")[0]} ${product}` : `${summary}: ${product}`) : summary;
@@ -105,6 +106,7 @@ export function titleOf(entry: Entry): string {
     case "removed":
       return `Removed ${what(entry, removed)}`;
     case "moved":
+      if (event.storage_gone && entry.length === 1) return `Deleted the storage ${event.storage_gone}, ${what(entry, moved)} moved`;
       return `Moved ${what(entry, moved)}${entry.every((one) => same(one.storages, storages)) && storages.length === 1 ? ` to ${storages[0]}` : ""}`;
     case "edited":
       return `Changed ${cardsOf(entry).length === 1 ? cardsOf(entry)[0]!.name : counted(entry.reduce((total, one) => total + one.card_count, 0), "card")}`;
@@ -124,6 +126,9 @@ export function titleOf(entry: Entry): string {
       return summary || event.operation || "A change";
   }
 }
+
+/** `Undone: deleted the deck Tide` */
+const undoneWords = (summary: string) => (/^Undone: ./.test(summary) ? `Undone: ${plain(summary.slice(8, 9).toLowerCase() + summary.slice(9))}` : "Undone");
 
 const times = (number: number) => (number === 1 ? "" : ` ${number} times`);
 

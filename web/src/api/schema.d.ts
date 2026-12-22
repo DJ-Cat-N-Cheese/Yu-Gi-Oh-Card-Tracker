@@ -1383,7 +1383,7 @@ export interface paths {
         put?: never;
         /**
          * Rename Deck Folder
-         * @description Rename or move a folder with its decks and subfolders (``new_path`` may change the parent).
+         * @description Rename or move a folder with its decks and subfolders (``new_path`` may change the parent), together with its look.
          */
         post: operations["rename_deck_folder_api_v1_deck_folders_rename_post"];
         delete?: never;
@@ -5574,6 +5574,19 @@ export interface components {
              */
             undo_id?: string | null;
         };
+        /** DeckFolderRename */
+        DeckFolderRename: {
+            /** Path */
+            path: string;
+            /** New Path */
+            new_path: string;
+            /** Color */
+            color?: string | null;
+            /** Icon */
+            icon?: string | null;
+            /** Description */
+            description?: string | null;
+        };
         /** DeckImportOptions */
         DeckImportOptions: {
             /**
@@ -6273,6 +6286,16 @@ export interface components {
              * @description Send the same key again to repeat a request safely
              */
             key?: string | null;
+            /**
+             * Page
+             * @description Which page asks. Undo and Redo then only take a step that it made; 409 `not_your_step` with the board as `current` if the last one came from elsewhere
+             */
+            page?: string | null;
+            /**
+             * Seen
+             * @description For Undo and Redo of a step from elsewhere: the `version` in which it was seen
+             */
+            seen?: number | null;
             /** Do */
             do: components["schemas"]["Play"] | components["schemas"]["Move"] | components["schemas"]["Attack"] | components["schemas"]["OfDeck"] | components["schemas"]["NewHand"] | components["schemas"]["OfSide"] | components["schemas"]["SetPhase"] | components["schemas"]["AdjustLp"] | components["schemas"]["OfCard"] | components["schemas"]["SetPosition"] | components["schemas"]["AttachMaterial"] | components["schemas"]["DetachMaterial"] | components["schemas"]["AdjustCounters"] | components["schemas"]["SpawnToken"] | components["schemas"]["SetView"] | components["schemas"]["Simple"];
         };
@@ -6749,13 +6772,6 @@ export interface components {
             problem?: string | null;
             /** Children */
             children?: components["schemas"]["FolderNodeModel"][];
-        };
-        /** FolderRenameRequest */
-        FolderRenameRequest: {
-            /** Path */
-            path: string;
-            /** New Path */
-            new_path: string;
         };
         /** FolderStyleRequest */
         FolderStyleRequest: {
@@ -13510,7 +13526,7 @@ export interface operations {
     get_deck_summary_api_v1_decks__filename__summary_get: {
         parameters: {
             query?: {
-                /** @description Collection file to count owned and missing copies from */
+                /** @description Collection file to count owned and missing copies from; `*`: all of them together */
                 collection?: string | null;
                 /** @description Only count copies in this storage (`__UNASSIGNED__` = none) */
                 storage?: string | null;
@@ -13612,7 +13628,7 @@ export interface operations {
                 tag?: string | null;
                 favorites_only?: boolean;
                 sort?: "favorites_updated" | "name" | "name_desc" | "updated" | "ownership" | "size";
-                /** @description Collection file to compute ownership_pct against */
+                /** @description Collection file to count owned and missing copies from; `*`: all of them together */
                 collection?: string | null;
                 /** @description Only count copies in this storage (`__UNASSIGNED__` = none) */
                 storage?: string | null;
@@ -14736,7 +14752,7 @@ export interface operations {
         };
         requestBody: {
             content: {
-                "application/json": components["schemas"]["FolderRenameRequest"];
+                "application/json": components["schemas"]["DeckFolderRename"];
             };
         };
         responses: {

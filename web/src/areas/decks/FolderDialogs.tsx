@@ -5,10 +5,11 @@ import { api, take } from "../../api/client";
 import { useChange } from "../../data/change";
 import { RadioList, TextField } from "../../ui/Field";
 import { NotSavedNote } from "../../ui/NotSavedNote";
+import { sayDone } from "../../data/undo";
 import { say } from "../../ui/say";
 import { deckName, decksCounted, folderName, type Place, sayDeleted } from "./data";
 import { FolderSelect, FormDialog } from "./DeckDialogs";
-import { flatFolders, folderColor, type FolderNode, folderPath, isInside, NO_FOLDER } from "./deckList";
+import { folderColor, type FolderNode, folderPath, isInside, NO_FOLDER } from "./deckList";
 
 const COLORS = [
   { value: "", name: "No colour" }, { value: "#5e86dc", name: "Blue" }, { value: "#cc7a3e", name: "Orange" }, { value: "#1a9478", name: "Green" },
@@ -19,6 +20,7 @@ const NAME = /^[\p{L}\p{N} _-]+$/u;
 
 /** A new folder, or one that is changed. `parent`: where a new one lies. */
 export function FolderDialog({ folder, parent = NO_FOLDER, onClose, onSaved }: { folder?: FolderNode | undefined; parent?: string; onClose: () => void; onSaved: (path: string) => void }) {
+  const client = useQueryClient();
   const [name, setName] = useState(folder?.name ?? "");
   const [above, setAbove] = useState(folder ? (folder.path.includes("/") ? folder.path.slice(0, folder.path.lastIndexOf("/")) : NO_FOLDER) : parent);
   const [color, setColor] = useState(folderColor(folder?.color) ?? "");
@@ -27,14 +29,16 @@ export function FolderDialog({ folder, parent = NO_FOLDER, onClose, onSaved }: {
   const save = useChange({
     send: async (to: { path: string; color: string; description: string }, once) => {
       if (!folder) return take(api.POST("/api/v1/deck-folders", { body: { ...to, icon: "folder" }, headers: once }));
-      if (to.path !== folder.path) await take(api.POST("/api/v1/deck-folders/rename", { body: { path: folder.path, new_path: to.path }, headers: once }));
-      // Another key, as it is another change; setting the same look twice does no harm.
-      return take(api.PATCH("/api/v1/deck-folders", { body: to, headers: { "Idempotency-Key": `${once["Idempotency-Key"]}-look` } }));
+      if (to.path === folder.path) return take(api.PATCH("/api/v1/deck-folders", { body: to, headers: once }));
+      return take(api.POST("/api/v1/deck-folders/rename", { body: { path: folder.path, new_path: to.path, color: to.color, description: to.description }, headers: once }));
     },
     refreshes: ["decks"],
     onSaved: (saved, to) => {
+      const path = saved?.path ?? to.path;
+      const called = path.split("/").at(-1)!;
       onClose();
-      onSaved(saved?.path ?? to.path);
+      if (saved?.undo_id) sayDone(client, !folder ? `${called} created` : folder.path === path ? `${called} changed` : `${folder.name} is now ${path}`, saved);
+      onSaved(path);
     },
   });
   const submit = () => {
@@ -73,21 +77,9 @@ export function FolderDialog({ folder, parent = NO_FOLDER, onClose, onSaved }: {
 
 type Mode = "move_to_main" | "delete_contents";
 
-/** Deletes a folder. One without decks can be brought back too, with the folders inside it. */
+/** Deletes a folder. */
 export function useDeleteFolder(onDeleted: () => void) {
   const client = useQueryClient();
-  const bringBack = useChange({
-    send: async (folders: readonly FolderNode[], once) => {
-      for (const [at, { path, color, description }] of folders.entries()) {
-        await take(api.POST("/api/v1/deck-folders", {
-          body: { path, icon: "folder", color: color ?? "", description: description ?? "" },
-          headers: { "Idempotency-Key": `${once["Idempotency-Key"]}-${at}` },
-        }));
-      }
-    },
-    refreshes: ["decks"],
-    onSaved: () => say("Undone"),
-  });
   const remove = useChange({
     send: ({ folder, mode }: { folder: FolderNode; mode: Mode }, once) => take(api.DELETE("/api/v1/deck-folders", { params: { query: { path: folder.path, mode } }, headers: once })),
     refreshes: ["decks"],
@@ -101,12 +93,12 @@ export function useDeleteFolder(onDeleted: () => void) {
       } else onDeleted();
       const deleted = result?.undo.length ?? 0;
       const isGone = (deck: Place) => `${deck.folder}/`.startsWith(`${folder.path}/`) && !result!.errors.some((left) => left["folder"] === deck.folder && left["filename"] === deck.filename);
-      if (deleted > 0) sayDeleted(client, stays ? `${decksCounted(deleted)} deleted` : `${folder.name} and ${decksCounted(deleted)} deleted`, isGone, result!.undo);
-      else if (!stays && count > 0) say(`${folder.name} deleted. ${decksCounted(count)} moved to ${folderName(NO_FOLDER)}`);
-      else if (!stays) say(`${folder.name} deleted`, { undo: () => bringBack.run(flatFolders([folder])) });
+      if (deleted > 0) sayDeleted(client, stays ? `${decksCounted(deleted)} deleted` : `${folder.name} and ${decksCounted(deleted)} deleted`, isGone, result!.undo_id);
+      else if (!stays && count > 0) sayDone(client, `${folder.name} deleted. ${decksCounted(count)} moved to ${folderName(NO_FOLDER)}`, result);
+      else if (!stays) sayDone(client, `${folder.name} deleted`, result);
     },
   });
-  return { remove, bringBack };
+  return { remove };
 }
 
 /** Asks because there is a choice: what happens to the decks in it. */

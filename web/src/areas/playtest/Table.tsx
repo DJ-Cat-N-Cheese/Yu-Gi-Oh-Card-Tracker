@@ -25,7 +25,7 @@ const SHORTCUT_VERBS = { g: "to_gy", b: "banish", h: "to_hand", p: "change_posit
 
 /** A running game. */
 export function Table({ duel: loaded, library, onSetup }: { duel: Duel; library: Library | undefined; onSetup: () => void }) {
-  const { duel, act, problem } = useDuel(loaded);
+  const { duel, act, undoOf, problem } = useDuel(loaded);
   const wide = useMedia("(min-width: 1100px)");
   const phone = useMedia("(max-width: 699px)");
   const [picked, setPicked] = useState<string>();
@@ -130,7 +130,7 @@ export function Table({ duel: loaded, library, onSetup }: { duel: Duel; library:
     cancel();
     act({ action: "move", card: id, zone, slot, player, bottom: false });
   };
-  const startOver = () => act({ action: "reset_duel" }, () => say("Started over", { undo: () => act({ action: "undo" }) }));
+  const startOver = () => act({ action: "reset_duel" }, ({ version }) => say("Started over", { undo: undoOf(version) }));
 
   /** How the focus came to where it is. `:focus-visible` does not tell: it is also true once a key is pressed. */
   const byKeys = useRef(false);
