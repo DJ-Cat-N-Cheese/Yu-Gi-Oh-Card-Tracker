@@ -4339,7 +4339,8 @@ export interface paths {
         head?: never;
         /**
          * Change Session
-         * @description Change settings. Pausing turns the card that is still being read into a question.
+         * @description Change settings. Pausing turns the card that is still being read into a question. `second_look` needs the scope
+         *     `admin`: it downloads a program and runs it.
          */
         patch: operations["change_session_api_v1_scan_session_patch"];
         trace?: never;

@@ -1214,6 +1214,17 @@ def test_it_counts_for_a_card_that_lies_there_no_more(asked):
     assert session.take_help(Answer(placed.id, 10000001, "TSTA-EN001", True)).state == "ready"
 
 
+def test_nothing_is_asked_about_a_card_that_is_taken_again_but_about_the_new_one(asked):
+    session, _reader, cards = asked
+    ask(session, photo(cards[10000001]), "a", device="d", placement="1")
+    session.forget("item-1", again=True)
+    assert [bool(one) for one in session.take_questions()] == [False]
+    assert ask(session, photo(cards[10000001]), "late", device="d", placement="1") == []
+    assert session.take_help(Answer("item-1", 10000001, "TSTA-EN001", True)) is None
+    question, = ask(session, photo(cards[10000001]), "b", device="d", placement="2")
+    assert question and question.item_id == session._table.id != "item-1"
+
+
 @pytest.mark.parametrize("why", ["person", "cleared", "unknown item", "another card", "code of another card", "another code in between"])
 def test_an_answer_that_comes_too_late_or_fits_nothing_changes_nothing(asked, why):
     session, reader, cards = asked

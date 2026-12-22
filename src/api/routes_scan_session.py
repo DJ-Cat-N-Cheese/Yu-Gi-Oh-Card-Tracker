@@ -17,6 +17,7 @@ from starlette.exceptions import HTTPException
 
 from src.api import common
 from src.api import models_scan as m
+from src.api.auth import Principal, get_principal, scope_allows
 from src.api.common import _io_bound
 from src.api.errors import ApiError
 from src.api.routes_undo import guarded
@@ -125,9 +126,12 @@ async def get_session(device_id: Optional[str] = DEVICE) -> m.ScanSessionOut:
 
 @router.patch("/scan/session", response_model=m.ScanSessionOut)
 @answers
-async def change_session(change: m.ScanSessionChange, device_id: Optional[str] = DEVICE) -> m.ScanSessionOut:
-    """Change settings. Pausing turns the card that is still being read into a question."""
+async def change_session(change: m.ScanSessionChange, device_id: Optional[str] = DEVICE, principal: Principal = Depends(get_principal)) -> m.ScanSessionOut:
+    """Change settings. Pausing turns the card that is still being read into a question. `second_look` needs the scope
+    `admin`: it downloads a program and runs it."""
     changes = change.changes()
+    if "second_look" in changes and not scope_allows(principal.scope, "admin"):
+        raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Insufficient scope: requires 'admin' for second_look")
     if changes.get("collection"):
         changes["collection"] = common.safe_collection_filename(str(changes["collection"]))
 
@@ -149,7 +153,7 @@ async def get_second_look() -> m.SecondLookOut:
     return await _io_bound(second_look_out)
 
 
-@router.delete("/scan/second-look", response_model=m.SecondLookOut)
+@router.delete("/scan/second-look", response_model=m.SecondLookOut, dependencies=common.ADMIN)
 @answers
 async def delete_second_look() -> m.SecondLookOut:
     """Switch it off and delete its files. It can be downloaded again."""

@@ -75,8 +75,13 @@ class DownloadFailed(RuntimeError):
     """With a sentence for people."""
 
 
+class FilesChanged(RuntimeError):
+    """A file is not the one that was downloaded. It was deleted."""
+
+
 class ModelFiles:
-    """``program/`` and the two files of the model in one folder. What is there was compared with its checksum."""
+    """The two files of the model and the packed program in one folder. They are compared with their checksums after the
+    download and before every start, and the program is unpacked anew each time: nothing else is ever run."""
 
     def __init__(self, folder: str, program: Optional[Download] = None, model: Tuple[Download, ...] = (MODEL, EYES)) -> None:
         self.folder, self.program, self.model = Path(folder), program or program_here(), model
@@ -90,11 +95,31 @@ class ModelFiles:
         return self.folder / "program" / ("llama-server.exe" if self.program and self.program.name.endswith(".zip") else "llama-server")
 
     def ready(self) -> bool:
-        """The folder of the program is put there as the last thing."""
+        """Whether everything was downloaded, by the sizes."""
         try:
-            return self.server.is_file() and all((self.folder / one.name).stat().st_size == one.size for one in self.model)
+            return self.program is not None and all((self.folder / one.name).stat().st_size == one.size for one in (*self.model, self.program))
         except OSError:
             return False
+
+    def unpack(self, cancelled: threading.Event) -> None:
+        """Before a start: a second for the checksums of 1.6 GB. ``FilesChanged``: download again."""
+        assert self.program is not None
+        changed = [one for one in (*self.model, self.program) if not self._right(self.folder / one.name, one, cancelled)]
+        for one in changed:
+            (self.folder / one.name).unlink(missing_ok=True)
+        if changed:
+            raise FilesChanged(", ".join(one.name for one in changed))
+        self._unpack(self.folder / self.program.name)
+
+    @staticmethod
+    def _right(path: Path, wanted: Download, cancelled: threading.Event) -> bool:
+        digest = hashlib.sha256()
+        with open(path, "rb") as file:
+            while block := file.read(1 << 20):
+                if cancelled.is_set():
+                    raise Cancelled
+                digest.update(block)
+        return digest.hexdigest() == wanted.sha256
 
     def there(self) -> bool:
         """Whether anything of it takes up room, also half a download."""
@@ -113,18 +138,20 @@ class ModelFiles:
             for one in (*self.model, self.program):
                 self._one(one, lambda now, before=done: progress(before + now), cancelled)
                 done += one.size
-            self._unpack(self.folder / self.program.name)
+                progress(done)
         except requests.RequestException as error:
             logger.warning("Download of the second look broke off (%s)", type(error).__name__)
             raise DownloadFailed("The download broke off. Is this computer online?") from error
-        except (OSError, tarfile.TarError, zipfile.BadZipFile) as error:
+        except OSError as error:
             logger.warning("Files of the second look not written (%s)", error)
             raise DownloadFailed("The files could not be written to the disk.") from error
 
     def _one(self, wanted: Download, progress: Callable[[int], None], cancelled: threading.Event) -> None:
         target = self.folder / wanted.name
-        if target.is_file() and target.stat().st_size == wanted.size:
-            return
+        if target.is_file():
+            if self._right(target, wanted, cancelled):
+                return
+            target.unlink()
         part = target.with_name(target.name + ".part")
         have = part.stat().st_size if part.is_file() else 0
         if have > wanted.size:
@@ -143,19 +170,14 @@ class ModelFiles:
                         progress(have)
                         if have > wanted.size:
                             break
-        digest = hashlib.sha256()
-        with open(part, "rb") as file:
-            while block := file.read(1 << 20):
-                if cancelled.is_set():
-                    raise Cancelled
-                digest.update(block)
-        if digest.hexdigest() != wanted.sha256:
+        if not self._right(part, wanted, cancelled):
             part.unlink()
             raise DownloadFailed(f"{wanted.name} did not arrive as its makers published it. Try again.")
         os.replace(part, target)
 
     def _unpack(self, archive: Path) -> None:
-        """The program and its libraries, without folders and without its other tools."""
+        """The program and its libraries, without folders and without its other tools. By hand, because ``extractall`` is
+        safe only in newer versions of Python: only names without a folder, and links only to such names."""
         def wanted(path: str) -> str:
             name = path.replace("\\", "/").rsplit("/", 1)[-1]
             return name if name in ("llama-server", "llama-server.exe") or name.startswith(("lib", "LICENSE")) or name.endswith(".dll") else ""
@@ -171,15 +193,18 @@ class ModelFiles:
                             shutil.copyfileobj(source, target)
         else:
             with tarfile.open(archive) as bundle:
-                members: List[tarfile.TarInfo] = []
-                for member in bundle.getmembers():
-                    if (name := wanted(member.name)) and not member.isdir():
-                        member.name = name
-                        members.append(member)
-                bundle.extractall(part, members=members, filter="data")
+                for member in bundle:
+                    name = wanted(member.name)
+                    if name and member.issym() and wanted(member.linkname) == member.linkname:
+                        os.symlink(member.linkname, part / name)
+                    elif name and member.isfile():
+                        source = bundle.extractfile(member)
+                        assert source is not None
+                        with source, open(part / name, "xb") as target:
+                            shutil.copyfileobj(source, target)
+                        (part / name).chmod(0o755)
         shutil.rmtree(self.server.parent, ignore_errors=True)
         os.replace(part, self.server.parent)
-        archive.unlink()
 
     def delete(self) -> None:
         shutil.rmtree(self.folder)
@@ -193,6 +218,7 @@ def _keep(pipe: Any, command: List[str], environment: Dict[str, str]) -> None:
     """Runs the program as long as the app has the other end of ``pipe``, and with low priority. In a process of its own,
     because nothing else notices on every system that the app was killed."""
     signal.signal(signal.SIGINT, signal.SIG_IGN)
+    signal.signal(signal.SIGTERM, lambda *_: sys.exit())  # how Python ends it with the app: the program has to end as well
     options: Dict[str, Any] = {}
     if sys.platform == "win32":
         options["creationflags"] = subprocess.BELOW_NORMAL_PRIORITY_CLASS | subprocess.CREATE_NO_WINDOW
@@ -237,6 +263,11 @@ class Model:
                 "--threads", str(max(1, (os.cpu_count() or 2) // 2)), "--no-webui"]
 
     def start(self) -> None:
+        """``ModelFailed``, or ``FilesChanged`` and nothing was run."""
+        try:
+            self._files.unpack(self._stopped)
+        except (Cancelled, OSError, tarfile.TarError, zipfile.BadZipFile) as error:
+            raise ModelFailed(type(error).__name__) from error
         with socket.socket() as free:
             free.bind(("127.0.0.1", 0))
             self._port = free.getsockname()[1]

@@ -21558,7 +21558,7 @@
           "scan"
         ],
         "summary": "Change Session",
-        "description": "Change settings. Pausing turns the card that is still being read into a question.",
+        "description": "Change settings. Pausing turns the card that is still being read into a question. `second_look` needs the scope\n`admin`: it downloads a program and runs it.",
         "operationId": "change_session_api_v1_scan_session_patch",
         "security": [
           {

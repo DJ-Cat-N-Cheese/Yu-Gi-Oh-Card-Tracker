@@ -3,11 +3,13 @@ import base64
 import hashlib
 import io
 import os
+import subprocess
 import sys
 import tarfile
 import threading
 import time
 import zipfile
+from pathlib import Path
 from types import SimpleNamespace
 
 import pytest
@@ -62,6 +64,10 @@ def packed(kind="tar.gz", program=PROGRAM):
             info = tarfile.TarInfo(f"llama-b1/{name}")
             info.size, info.mode = len(text), 0o755
             bundle.addfile(info, io.BytesIO(text.encode()))
+        for name, target in (("libx.1.so", "libx.so"), ("libout.so", "../../libx.so"), ("libroot.so", "/etc/hosts")):
+            info = tarfile.TarInfo(f"llama-b1/{name}")
+            info.type, info.linkname = tarfile.SYMTYPE, target
+            bundle.addfile(info)
     return out.getvalue()
 
 
@@ -112,8 +118,10 @@ def test_the_download_is_unpacked_without_what_is_not_needed(tmp_path, monkeypat
     assert not files.ready() and not files.there()
     files.fetch(seen.append, threading.Event())
     assert files.ready() and seen == sorted(seen) and seen[-1] == files.total
-    assert sorted(os.listdir(files.server.parent)) == ["LICENSE", "libx.so", files.server.name]
-    assert sorted(os.listdir(tmp_path)) == ["a"] and sorted(os.listdir(files.folder)) == ["eyes", "model", "program"]
+    for _start in range(2):
+        files.unpack(threading.Event())
+    assert sorted(os.listdir(files.server.parent)) == ["LICENSE", *(["libx.1.so"] if kind == "tar.gz" else []), "libx.so", files.server.name]
+    assert sorted(os.listdir(tmp_path)) == ["a"] and sorted(os.listdir(files.folder)) == ["eyes", "model", f"p.{kind}", "program"]
     files.delete()
     assert not files.there()
 
@@ -135,6 +143,45 @@ def test_a_file_that_is_not_what_its_makers_published_is_not_used(tmp_path, monk
     with pytest.raises(DownloadFailed, match="makers published"):
         files.fetch(lambda _done: None, threading.Event())
     assert not files.ready() and not list(tmp_path.glob("model*"))
+
+
+@pytest.mark.parametrize("name", ["model", "eyes", "p.tar.gz"])
+def test_a_file_that_was_changed_later_is_deleted_and_nothing_is_run(tmp_path, monkeypatch, name):
+    makers = Makers(monkeypatch)
+    files, changed = makers.files(tmp_path), tmp_path / name
+    files.fetch(lambda _done: None, threading.Event())
+    content = changed.read_bytes()
+    changed.write_bytes(content[:-1] + b"?")
+    look = SecondLook("", lambda _answer: None, files)
+    look.switch(True)
+    assert files.ready() and look.state().state == "ready"          # the same size
+    monkeypatch.setattr(local_model.subprocess, "Popen", lambda *_a, **_k: pytest.fail("it was run"))
+    monkeypatch.setattr(look, "WAIT", 0.0)
+    look.offer(question("a"))
+    wait_for(lambda: look.state().state == "missing")
+    assert "deleted" in look.state().message and not changed.exists() and not files.server.exists() and not look.helps
+    makers.asked.clear()
+    look.switch(True)
+    wait_for(lambda: look.state().state == "ready")
+    assert makers.asked == [(name, 0)] and changed.read_bytes() == content
+    look.stop()
+
+
+def test_a_finished_file_of_the_right_size_is_compared_too(tmp_path, monkeypatch):
+    makers = Makers(monkeypatch)
+    (tmp_path / "model").write_bytes(b"nodel!")
+    makers.files(tmp_path).fetch(lambda _done: None, threading.Event())
+    assert (tmp_path / "model").read_bytes() == b"model!"
+
+
+def test_a_program_that_was_changed_after_unpacking_is_replaced_before_the_start(tmp_path, monkeypatch):
+    files = Makers(monkeypatch).files(tmp_path)
+    files.fetch(lambda _done: None, threading.Event())
+    files.unpack(threading.Event())
+    files.server.write_text("something else")
+    (files.server.parent / "libevil.so").write_text("x")
+    files.unpack(threading.Event())
+    assert files.server.read_text() == PROGRAM and not (files.server.parent / "libevil.so").exists()
 
 
 def test_nothing_is_downloaded_onto_a_full_disk_or_after_it_was_cancelled(tmp_path, monkeypatch):
@@ -205,6 +252,36 @@ def test_the_program_ends_when_the_app_is_gone(files):
     wait_for(lambda: not alive(pid))
 
 
+APP = """
+import sys, time
+from src.services.local_model import Download, Model, ModelFiles
+if __name__ == "__main__":
+    files = ModelFiles(sys.argv[1], Download(*eval(sys.argv[3])[2]), tuple(Download(*one) for one in eval(sys.argv[3])[:2]))
+    model = Model(files)
+    model.start()
+    print(model.ask(b"p", "?", 1).split()[0], flush=True)
+    if sys.argv[2] == "fails":
+        raise RuntimeError
+    if sys.argv[2] == "killed":
+        time.sleep(60)
+"""
+
+
+@posix
+@pytest.mark.parametrize("how", ["returns", "fails", "killed"])
+def test_the_program_ends_with_an_app_that_ends_without_stopping_it(files, tmp_path, how):
+    (tmp_path / "an_app.py").write_text(APP)
+    downloads = repr([(one.url, one.size, one.sha256) for one in (*files.model, files.program)])
+    app = subprocess.Popen([sys.executable, str(tmp_path / "an_app.py"), str(files.folder), how, downloads], stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
+                           env={**os.environ, "PYTHONPATH": str(Path(local_model.__file__).parents[2])}, text=True)
+    pid = int(app.stdout.readline())
+    if how == "killed":
+        app.kill()
+    app.wait(20)
+    app.stdout.close()
+    wait_for(lambda: not alive(pid))
+
+
 @posix
 def test_an_answer_has_a_time_limit_and_a_program_that_ends_does_not_start(files, monkeypatch):
     monkeypatch.setattr(Model, "LIMIT", 0.3)
@@ -213,7 +290,7 @@ def test_an_answer_has_a_time_limit_and_a_program_that_ends_does_not_start(files
     with pytest.raises(ModelFailed):
         model.ask(b"p", "hang", 1)
     model.stop()
-    (files.folder / "model").write_text("broken")
+    monkeypatch.setattr(files, "unpack", lambda _stopped: files.server.write_text(f"#!{sys.executable}\nraise SystemExit(1)"))
     broken, began = Model(files), time.monotonic()
     with pytest.raises(ModelFailed):
         broken.start()
@@ -459,3 +536,14 @@ def test_the_switch_and_its_state_by_api(app, look, monkeypatch):  # noqa: F811
     state = app.client.delete(f"{API}/scan/second-look").json()
     assert (state["state"], state["downloaded"], state["on_disk"]) == ("off", False, False)
     assert app.client.get(f"{API}/scan/session").json()["settings"]["second_look"] is False
+
+
+def test_only_an_admin_key_downloads_runs_or_deletes_it(app, look, monkeypatch):  # noqa: F811
+    monkeypatch.setattr(scanning, "second_look", look)
+    client, write, admin = app.browser(signed_in=False), app.bearer("write"), app.bearer("admin")
+    for on in (True, False):
+        assert client.patch(f"{API}/scan/session", json={"second_look": on}, headers=write).status_code == 403
+    assert client.delete(f"{API}/scan/second-look", headers=write).status_code == 403
+    assert client.patch(f"{API}/scan/session", json={"hands_free": True}, headers=write).status_code == 200
+    assert client.get(f"{API}/scan/second-look", headers=write).status_code == 200
+    assert client.patch(f"{API}/scan/session", json={"second_look": False}, headers=admin).status_code == 200

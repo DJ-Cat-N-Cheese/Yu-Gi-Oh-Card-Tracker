@@ -15,13 +15,14 @@ from collections import Counter, OrderedDict
 from dataclasses import dataclass
 from typing import Any, Callable, Optional, Tuple
 
-from src.services.local_model import Cancelled, DownloadFailed, Model, ModelFailed, ModelFiles
+from src.services.local_model import Cancelled, DownloadFailed, FilesChanged, Model, ModelFailed, ModelFiles
 
 logger = logging.getLogger(__name__)
 
 MEMORY = 2_500_000_000  # bytes, about, while it is loaded
 NOT_HERE = "Not available on this computer. It needs a Mac with Apple silicon, or Windows or Linux on an Intel or AMD processor."
 NO_START = "It did not start, perhaps for lack of memory. Scanning goes on without it, and it is tried again in a few minutes."
+CHANGED = "A file was damaged or changed, so it was deleted and not used. Download it again."
 TOO_SLOW = "It takes too long on this computer. Scanning goes on without it, and it is tried again in a few minutes."
 
 
@@ -224,6 +225,13 @@ class SecondLook:
             self._loading = True
         try:
             model.start()
+        except FilesChanged as error:
+            logger.warning("Files of the second look are not the ones that were downloaded: %s", error)
+            with self._changed:
+                self._ready, self._message = False, CHANGED
+                if self._model is model:
+                    self._forget()
+            return None
         except (ModelFailed, OSError) as error:
             if self._model is model:
                 logger.warning("The second look did not start (%s)", error)
