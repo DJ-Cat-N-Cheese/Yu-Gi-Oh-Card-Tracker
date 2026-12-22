@@ -52851,6 +52851,35 @@
             "title": "Rates",
             "description": "The same for each currency among the prices, e.g. {\"USD\": \"0.92\"}; null: not known. Currencies left out stay as they are"
           },
+          "missing_rates": {
+            "anyOf": [
+              {
+                "additionalProperties": {
+                  "anyOf": [
+                    {
+                      "type": "string"
+                    },
+                    {
+                      "type": "integer"
+                    },
+                    {
+                      "type": "number"
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ]
+                },
+                "type": "object",
+                "maxProperties": 20
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Missing Rates",
+            "description": "Like rates, but only for the prices whose day has no known rate; the others keep the rate of their day. fx_rate and rates replace it"
+          },
           "shipping": {
             "anyOf": [
               {
@@ -52972,6 +53001,13 @@
             "type": "object",
             "title": "Rates"
           },
+          "missing_rates": {
+            "additionalProperties": {
+              "type": "string"
+            },
+            "type": "object",
+            "title": "Missing Rates"
+          },
           "shipping": {
             "type": "string",
             "title": "Shipping"
@@ -53054,6 +53090,7 @@
           "fx_source",
           "fx_day",
           "rates",
+          "missing_rates",
           "shipping",
           "fees",
           "stated_articles",

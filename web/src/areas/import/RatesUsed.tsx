@@ -13,6 +13,9 @@ export function RatesUsed({ draft }: { draft: Draft }) {
   const change = useDraftChange(draft.id);
   const { rates } = draft.saves;
   const typed = rates.filter(({ basis }) => basis === "typed").map(({ currency }) => currency);
+  // Entered only for prices without a known rate: without it there is none of the day either, so it is asked for again.
+  const [forMissing, forAll] = [true, false].map((wanted) => typed.filter((currency) => currency in draft.order.missing_rates === wanted)) as [string[], string[]];
+  const takeAway = (currencies: string[]) => change.run({ draft: { order: { rates: Object.fromEntries(currencies.map((currency) => [currency, null])) } } });
   const others = [...new Set(rates.filter(({ basis, currency }) => basis !== "typed" && !(currency in draft.saves.lost_prices)).map(({ currency }) => currency))];
   // The form belongs to these currencies; with the rate they are typed ones, and it closes.
   const key = others.join();
@@ -24,7 +27,8 @@ export function RatesUsed({ draft }: { draft: Draft }) {
       {others.length > 0 && openFor === key ? <Rates key={key} draft={draft} currencies={others} /> : (
         <div className="import-buttons">
           {others.length > 0 && <Button small onClick={() => setOpenFor(key)}>Enter a rate</Button>}
-          {typed.length > 0 && <Button small busy={change.busy} onClick={() => change.run({ draft: { order: { rates: Object.fromEntries(typed.map((currency) => [currency, null])) } } })}>Use the rate of the day</Button>}
+          {forAll.length > 0 && <Button small busy={change.busy} onClick={() => takeAway(forAll)}>Use the rate of the day</Button>}
+          {forMissing.length > 0 && <Button small busy={change.busy} onClick={() => takeAway(forMissing)}>Change the entered rate</Button>}
         </div>
       )}
       <NotSavedNote change={change} />

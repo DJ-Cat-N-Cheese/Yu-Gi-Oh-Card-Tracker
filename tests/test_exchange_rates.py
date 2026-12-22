@@ -425,6 +425,42 @@ def test_a_changed_rate_is_noticed_also_among_rows_of_several_days(imports, rate
     assert (paid["Box"], paid["Shelf"]) == (2.4, 2.0)
 
 
+def test_a_rate_for_prices_without_one_leaves_the_others_the_rate_of_their_day(imports, rates, api):  # noqa: F811
+    head = "name,set_code,quantity,edition,storage,price,purchase date\n"
+    view = read(imports, head + f"Test Dragon,TDE-EN001,1,1st,Box,$3.00,{FRIDAY}\nTest Dragon,TDE-EN001,1,1st,Shelf,$3.00,2019-05-01\n")
+    path = f"/imports/{view.draft.id}"
+    assert view.plan.saves.lost_prices == {"USD": 1}
+    draft = ok(api("PATCH", path, {"order": {"missing_rates": {"USD": "0.5"}}}))
+    assert draft["order"]["missing_rates"] == {"USD": "0.5"} and draft["block_reason"] is None and draft["saves"]["lost_prices"] == {}
+    assert [(use["basis"], use["prices"], use["eur"]) for use in draft["saves"]["rates"]] == [("day", 1, "0.8"), ("typed", 1, "0.5")]
+
+    def change_order(**order):
+        return imports.change(view.draft.id, DraftChange(order=order)).draft.order
+
+    # One for all prices replaces it, and taken away again nothing is left of either.
+    assert change_order(rates={"USD": "0.6"}).missing_rates == {}
+    assert change_order(rates={"USD": None}).typed("USD", "2019-05-01") is None
+    assert api("PATCH", path, {"order": {"missing_rates": {"dollar": "0.5"}}}).status_code == 422
+    change_order(missing_rates={"USD": "0.5"})
+    now = imports.get(view.draft.id)
+    imports.commit(now.draft.id, revision=now.draft.revision, base=now.plan.base)
+    paid = {e.storage_location: e.purchase_price for card in imports.store.load_collection("main.json").cards for v in card.variants for e in v.entries}
+    assert (paid["Box"], paid["Shelf"]) == (2.4, 1.5)
+
+
+def test_an_order_of_a_day_without_a_rate_is_recorded_with_the_one_entered_for_it(imports, rates):  # noqa: F811
+    view = read(imports, "Order #9200019\nSeller: Fictional Cards\nPaid on: 01.05.2019\nYugioh Singles:\n1 Test Dragon 001 EN NM TDE UR First Edition 3,00 USD\nTotal: 3,00 USD\n")
+    number = view.draft.id
+    view = imports.change(number, DraftChange(order={"missing_rates": {"USD": "0.5"}}))
+    # Sent back with the other details as it was shown, it stays what it is.
+    order = imports.change(number, DraftChange(order={"seller": "Other", "fx_rate": "0.5"})).draft.order
+    assert (order.fx_rate, order.missing_rates, order.rate("USD")) == (None, {"USD": "0.5"}, "0.5")
+    imports.ledger.rates = rates.find
+    now = imports.get(number)
+    imports.commit(number, revision=now.draft.revision, base=now.plan.base)
+    assert [(tx.date, tx.fx_rate, tx.fx_source) for tx in imports.ledger.records("tx", Transaction).values()] == [("2019-05-01", "0.5", "typed")]
+
+
 def test_sealed_products_of_an_import_have_the_day_of_their_row(imports, rates):  # noqa: F811
     view = read(imports, "Order #9200009\nSeller: Fictional Cards\nPaid on: 05.10.2026\nYugioh Boosters:\n1 Test Defenders Booster Box EN TDE sealed 50,00 EUR\n"
                          "1 Test Knights Booster Box EN TLK sealed 40,00 EUR\nTotal: 90,00 EUR\n")

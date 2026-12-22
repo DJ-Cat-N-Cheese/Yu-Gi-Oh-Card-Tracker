@@ -14965,6 +14965,13 @@ export interface components {
             rates?: {
                 [key: string]: string | number | null;
             } | null;
+            /**
+             * Missing Rates
+             * @description Like rates, but only for the prices whose day has no known rate; the others keep the rate of their day. fx_rate and rates replace it
+             */
+            missing_rates?: {
+                [key: string]: string | number | null;
+            } | null;
             /** Shipping */
             shipping?: string | number | null;
             /** Fees */
@@ -14990,6 +14997,10 @@ export interface components {
             fx_day: string | null;
             /** Rates */
             rates: {
+                [key: string]: string;
+            };
+            /** Missing Rates */
+            missing_rates: {
                 [key: string]: string;
             };
             /** Shipping */

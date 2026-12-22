@@ -76,6 +76,8 @@ class OrderInput(_Input):
                                                                   "as it was shown is not taken for a typed one")
     rates: Optional[Dict[str, Optional[Amount]]] = Field(None, max_length=20, description="The same for each currency among the prices, "
                                                          "e.g. {\"USD\": \"0.92\"}; null: not known. Currencies left out stay as they are")
+    missing_rates: Optional[Dict[str, Optional[Amount]]] = Field(None, max_length=20, description="Like rates, but only for the prices whose day has no known "
+                                                                 "rate; the others keep the rate of their day. fx_rate and rates replace it")
     shipping: Optional[Amount] = None
     fees: Optional[Amount] = None
 
@@ -547,6 +549,11 @@ class ImportDraftService:
 
     @staticmethod
     def _set_order(draft: Draft, data: OrderInput) -> None:
+        def rate_for(currency: str, rate: Optional[Amount]) -> Optional[str]:
+            if not re.fullmatch(r"[A-Z]{3}", currency):
+                raise ValueError(f"{currency[:20]!r} is not a currency")
+            return None if rate is None else parse_rate(rate)
+
         order, given = draft.order, data.model_fields_set
         shown, is_listed, currency_before = order.rate(order.currency), order.listed(order.currency) is not None, order.currency
         if data.currency is not None and data.currency != order.currency:
@@ -569,17 +576,21 @@ class ImportDraftService:
         if "fx_rate" in given:
             rate = None if data.fx_rate is None else parse_rate(data.fx_rate)
             # Sent back as it was shown: one from the list goes on following the day, and none goes to another currency.
+            is_missing = not is_listed and order.fx_rate is None and order.currency in order.missing_rates
             repeated = rate and shown and data.fx_source != "typed" and currency_before != BASE_CURRENCY and is_close(rate, shown)
-            if not (repeated and (is_listed or order.currency != currency_before)):
+            if not (repeated and (is_listed or is_missing or order.currency != currency_before)):
                 order.fx_rate = rate
+                order.missing_rates.pop(order.currency, None)
         for currency, rate in (data.rates or {}).items():
-            known = None if rate is None else parse_rate(rate)
-            if not re.fullmatch(r"[A-Z]{3}", currency):
-                raise ValueError(f"{currency[:20]!r} is not a currency")
+            known = rate_for(currency, rate)
+            order.missing_rates.pop(currency, None)
             if currency == order.currency:
                 order.fx_rate = known
             else:
                 order.rates = {name: value for name, value in {**order.rates, currency: known}.items() if value is not None}
+        for currency, rate in (data.missing_rates or {}).items():
+            known = rate_for(currency, rate)
+            order.missing_rates = {name: value for name, value in {**order.missing_rates, currency: known}.items() if value is not None}
         for name in ("shipping", "fees"):
             if name in given:
                 setattr(order, name, parse_amount(getattr(data, name) or 0, order.currency))
