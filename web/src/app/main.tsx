@@ -10,20 +10,25 @@ import { createRoot } from "react-dom/client";
 import { watchConnection } from "../api/connection";
 import { queryClient } from "../data/queryClient";
 import { App } from "./App";
-import { newAddress } from "./oldAddresses";
+import { PERHAPS_OLD } from "./nav";
 
-const { pathname, search, hash } = window.location;
-const moved = newAddress(pathname + search + hash);
-if (moved) window.history.replaceState(null, "", moved);
+async function start(): Promise<void> {
+  const { pathname, search, hash } = window.location;
+  if (PERHAPS_OLD.test(pathname + search)) {
+    const { newAddress } = await import("./oldAddresses");
+    const moved = newAddress(pathname + search + hash);
+    if (moved) window.history.replaceState(null, "", moved);
+  }
+  watchConnection();
+  const root = document.getElementById("root");
+  if (!root) throw new Error("index.html has no #root");
+  createRoot(root).render(
+    <StrictMode>
+      <QueryClientProvider client={queryClient}>
+        <App />
+      </QueryClientProvider>
+    </StrictMode>,
+  );
+}
 
-watchConnection();
-
-const root = document.getElementById("root");
-if (!root) throw new Error("index.html has no #root");
-createRoot(root).render(
-  <StrictMode>
-    <QueryClientProvider client={queryClient}>
-      <App />
-    </QueryClientProvider>
-  </StrictMode>,
-);
+void start();

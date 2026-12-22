@@ -1,4 +1,4 @@
-import createClient from "openapi-fetch";
+import type { Client } from "openapi-fetch";
 
 import { isGatewayFailure, reportConnectionLost } from "./connection";
 import { ApiError, ConnectionError } from "./errors";
@@ -23,13 +23,53 @@ async function trackedFetch(request: Request): Promise<Response> {
   return response;
 }
 
+type Values = Record<string, unknown>;
+interface Call {
+  params?: { path?: Values; query?: Values; header?: Values };
+  body?: unknown;
+  headers?: HeadersInit;
+  signal?: AbortSignal | null;
+}
+
+/** `/decks/{name}` with its values. Exported for its test. */
+export function addressOf(template: string, { path = {}, query = {} }: { path?: Values; query?: Values } = {}): string {
+  const address = template.replace(/\{(\w+)\}/g, (_, name: string) => encodeURIComponent(String(path[name])));
+  const search = new URLSearchParams();
+  for (const [name, value] of Object.entries(query)) {
+    for (const one of Array.isArray(value) ? value : [value]) if (one !== undefined && one !== null) search.append(name, String(one));
+  }
+  return search.size > 0 ? `${address}?${search}` : address;
+}
+
+const send = (method: string) => async (template: string, { params, body, headers, signal = null }: Call = {}): Promise<Answer<unknown>> => {
+  const all = new Headers({ ...CLIENT_HEADERS, ...(params?.header as Record<string, string> | undefined) });
+  new Headers(headers).forEach((value, name) => all.set(name, value));
+  const isForm = body instanceof FormData; // the browser says itself what it is
+  if (body !== undefined && !isForm) all.set("Content-Type", "application/json");
+  const response = await trackedFetch(
+    new Request(new URL(addressOf(template, params), location.origin), {
+      method, headers: all, signal, body: body === undefined ? null : isForm ? body : JSON.stringify(body),
+    }),
+  );
+  const text = await response.text();
+  if (response.ok) return { data: text ? JSON.parse(text) : undefined, response };
+  let error: unknown = text;
+  try {
+    error = JSON.parse(text);
+  } catch {} // a page of a server in between
+  return { error, response };
+};
+
 /**
- * The typed client. Every call goes through `take`, so a failure is always a thrown `ApiError` or
+ * The typed client. The types are those of openapi-fetch; what it does here fits into a few lines, so the library
+ * itself is not loaded. Every call goes through `take`, so a failure is always a thrown `ApiError` or
  * `ConnectionError`:
  *
  *     const session = await take(api.GET("/api/v1/session"));
  */
-export const api = createClient<paths>({ headers: CLIENT_HEADERS, fetch: trackedFetch });
+export const api = {
+  GET: send("GET"), POST: send("POST"), PUT: send("PUT"), PATCH: send("PATCH"), DELETE: send("DELETE"),
+} as unknown as Pick<Client<paths, "application/json">, "GET" | "POST" | "PUT" | "PATCH" | "DELETE">;
 
 interface Answer<T> {
   data?: T;

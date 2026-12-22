@@ -6,8 +6,6 @@ import asyncio
 from typing import Any, Callable, TypeVar
 
 from fastapi import APIRouter, Depends, Header, HTTPException, Query, Request, Response
-from fastapi.exceptions import RequestValidationError
-from fastapi.routing import APIRoute
 
 from src.api.common import make_router
 from src.services.ledger import service as ledger
@@ -21,29 +19,6 @@ T = TypeVar("T")
 
 IdempotencyKey = Header(None, alias="Idempotency-Key", max_length=200,
                         description="Send the same key again to repeat a request safely")
-
-
-class LedgerRoute(APIRoute):
-    """The answer to a wrong request repeats its values; broken characters in them must not break the answer."""
-
-    def get_route_handler(self) -> Callable[[Request], Any]:
-        handler = super().get_route_handler()
-
-        async def handle(request: Request) -> Response:
-            try:
-                return await handler(request)
-            except RequestValidationError as exc:
-                raise RequestValidationError(_printable(exc.errors())) from None
-
-        return handle
-
-
-def _printable(value: Any) -> Any:
-    if isinstance(value, str):
-        return value.encode("utf-8", "replace").decode("utf-8")
-    if isinstance(value, dict):
-        return {_printable(k): _printable(v) for k, v in value.items()}
-    return [_printable(v) for v in value] if isinstance(value, (list, tuple)) else value
 
 
 def _error(status: int, code: str, message: str, **more: Any) -> HTTPException:
@@ -98,7 +73,6 @@ async def answer(outcome: Outcome, look: Callable[[LedgerService], T]) -> T:
 
 def ledger_router(tag: str) -> APIRouter:
     router = make_router(tag)
-    router.route_class = LedgerRoute
     router.dependencies.append(Depends(incomplete_reads))
     return router
 

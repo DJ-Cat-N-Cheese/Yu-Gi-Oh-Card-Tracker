@@ -1,12 +1,13 @@
 import { type ReactNode, useState } from "react";
 
+import { useClosesOnBack } from "./back";
 import { Button } from "./Button";
 import { useOverlays } from "./overlays/load";
 import { currentOpener } from "./overlays/opener";
 
 export interface DialogProps {
   open: boolean;
-  /** Called by the close button, Esc, a press outside, and dragging the sheet down. */
+  /** Called by the close button, Esc, the back button, a press outside, and dragging the sheet down. */
   onClose: () => void;
   title: string;
   children: ReactNode;
@@ -21,12 +22,13 @@ export interface DialogProps {
  */
 export function Dialog({ open, onClose, ...rest }: DialogProps) {
   const [shown, setShown] = useState(open);
-  const [opener, setOpener] = useState<HTMLElement | null>(null);
+  const [opener, setOpener] = useState<HTMLElement | null>(() => (open ? currentOpener() : null));
   if (open && !shown) {
     // It stays in the page until the closing movement is over.
     setShown(true);
     setOpener(currentOpener());
   }
+  useClosesOnBack(open, onClose);
   const { module: parts, failed } = useOverlays(shown);
 
   if (!shown) return null;
@@ -35,7 +37,7 @@ export function Dialog({ open, onClose, ...rest }: DialogProps) {
 }
 
 /** The shape of the window while its part is on the way. */
-function Waiting({ title, failed, onClose }: { title: string; failed: boolean; onClose: () => void }) {
+export function Waiting({ title, failed, onClose }: { title: string; failed: boolean; onClose: () => void }) {
   return (
     <div className="waiting" role={failed ? "alert" : "status"}>
       <div className="waiting-box">

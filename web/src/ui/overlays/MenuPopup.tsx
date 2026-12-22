@@ -4,6 +4,7 @@ import { Menu } from "@base-ui/react/menu";
 import { useRef, useState } from "react";
 import { useNavigate } from "react-router";
 
+import { useClosesOnBack } from "../back";
 import { Icon } from "../Icon";
 import type { MenuEntry } from "../Menu";
 import { focusAfter, openedFrom } from "./opener";
@@ -19,6 +20,7 @@ export function MenuPopup({ anchor, label, entries, onClose }: MenuPopupProps) {
   const navigate = useNavigate();
   const [open, setOpen] = useState(true);
   const chosen = useRef<() => void>(undefined);
+  useClosesOnBack(open, () => setOpen(false));
 
   return (
     <Menu.Root

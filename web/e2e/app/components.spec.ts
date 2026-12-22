@@ -184,24 +184,30 @@ test("rows are moved with the keyboard, the buttons and the mouse", async ({ pag
   const order = page.getByTestId("order");
   const handle = page.getByRole("button", { name: "Move Main deck", exact: true });
   await handle.scrollIntoViewIfNeeded();
+  // After a move the rows glide to their new places; the next move needs the places they end at.
+  const settled = () => page.evaluate(() => Promise.allSettled(document.getAnimations().map((animation) => animation.finished)));
+  // What is announced says when the list is ready for the next key; a fixed time is too short on a busy machine.
+  const liftAndMoveDown = async (from: number) => {
+    await settled();
+    await page.keyboard.press("Space");
+    await expect(page.getByText(`Main deck, place ${from} of 4.`, { exact: true })).toBeAttached(); // after "lifted": the places are measured
+    // The library misses a key that comes within about 20 ms of the lifting, which only a program can do.
+    await expect(async () => {
+      await page.keyboard.press("ArrowDown");
+      await expect(page.getByText(`Main deck, place ${from + 1} of 4.`, { exact: true })).toBeAttached({ timeout: 1500 });
+    }).toPass();
+  };
   await handle.focus();
-  await page.keyboard.press("Space");
-  await page.waitForTimeout(100);
-  await page.keyboard.press("ArrowDown");
-  await page.waitForTimeout(300);
+  await liftAndMoveDown(1);
   await page.keyboard.press("Space");
   await expect(order).toHaveText("Extra deck, Main deck, Side deck, Notes");
-  await page.keyboard.press("Space");
-  await page.waitForTimeout(100);
-  await page.keyboard.press("ArrowDown");
-  await page.waitForTimeout(300);
+  await liftAndMoveDown(2);
   await page.keyboard.press("Escape");
   await expect(order).toHaveText("Extra deck, Main deck, Side deck, Notes");
   await page.getByRole("button", { name: "Move Notes up" }).click();
   await expect(order).toHaveText("Extra deck, Main deck, Notes, Side deck");
   if (isPhone(page)) return;
-  // The rows are still gliding to their new places; the mouse needs the places they end at.
-  await page.evaluate(() => Promise.allSettled(document.getAnimations().map((animation) => animation.finished)));
+  await settled();
   const [from, to] = await Promise.all([page.getByRole("button", { name: "Move Side deck", exact: true }).boundingBox(), page.getByRole("button", { name: "Move Extra deck", exact: true }).boundingBox()]);
   await page.mouse.move(from!.x + 15, from!.y + 15);
   await page.mouse.down();

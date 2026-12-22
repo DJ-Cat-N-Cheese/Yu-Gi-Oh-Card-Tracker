@@ -1,12 +1,12 @@
 import "./CardTile.css";
 
 import { type ReactNode, useState } from "react";
-import { Link } from "react-router";
+import { Link } from "./Link";
 
 import type { CopySummary } from "../data/copies";
 import type { Rarity } from "../data/library";
 import type { PriceValue } from "../data/money";
-import { LanguageFlags, SharedMarks } from "./CopyMarks";
+import { LanguageFlags, type OwnScans, ScansMark, SharedMarks } from "./CopyMarks";
 import { Tick } from "./Field";
 import { counted } from "./Figures";
 import { Price } from "./Price";
@@ -31,6 +31,8 @@ export interface CardTileProps {
   code?: string | undefined;
   /** The copies behind the tile: their languages, and what is unusual about them. */
   copies?: CopySummary | undefined;
+  /** Their own scans. */
+  scans?: OwnScans | undefined;
   /** In select mode a press ticks the card instead of opening it. */
   select?: { checked: boolean; onChange: (checked: boolean) => void } | undefined;
   onHold?: ((element: HTMLElement) => void) | undefined;
@@ -39,7 +41,7 @@ export interface CardTileProps {
 }
 
 /** A card. The card itself is the tile; there is no box around it. */
-export function CardTile({ name, to, picture, count, rarity, price, showPrice = true, code, copies, select, onHold, first = false }: CardTileProps) {
+export function CardTile({ name, to, picture, count, rarity, price, showPrice = true, code, copies, scans, select, onHold, first = false }: CardTileProps) {
   const [failed, setFailed] = useState<string>();
   const shown = picture !== undefined && picture !== failed;
   const hold = useHold(onHold);
@@ -73,10 +75,11 @@ export function CardTile({ name, to, picture, count, rarity, price, showPrice = 
         {rarity && <RarityStamp rarity={rarity} />}
         {showPrice && <Price price={price} narrow />}
       </span>
-      {(code || (copies && copies.languages.length > 0)) && (
+      {(code || (scans && scans.count > 0) || (copies && copies.languages.length > 0)) && (
         <span className="code">
           {copies && copies.languages.length > 0 && <LanguageFlags languages={copies.languages} />}
           {code && <span>{code}</span>}
+          {scans && scans.count > 0 && <span className="marks"><ScansMark scans={scans} /></span>}
         </span>
       )}
     </li>

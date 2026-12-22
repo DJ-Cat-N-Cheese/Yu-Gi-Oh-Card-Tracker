@@ -1,18 +1,21 @@
 import { lazy, Suspense, useEffect, useRef, useState } from "react";
-import { Link, Outlet, ScrollRestoration, useLocation } from "react-router";
+import { type BlockerFunction, Outlet, ScrollRestoration, useBlocker, useLocation, useNavigationType } from "react-router";
 
 import { useQueryClient } from "@tanstack/react-query";
 import { useLiveChannel } from "../data/live";
 import { useSession, useSignOut } from "../data/session";
 import { undoLast } from "../data/lastUndo";
+import { closeNewest, isSomethingOpen } from "../ui/back";
 import { Icon } from "../ui/Icon";
+import { Link } from "../ui/Link";
 import { Logo } from "../ui/Logo";
 import { loadOverlays, useOverlays } from "../ui/overlays/load";
 import { CollectionChooser } from "./CollectionChooser";
 import { HistoryWarning } from "./HistoryWarning";
 import { whenQuiet } from "./idle";
 import { AREAS, DOCUMENTATION_URL, type Here, isAt, MORE, whereIs } from "./nav";
-import { QuickSearch } from "./QuickSearch";
+import { loadQuickSearch, QuickSearch } from "./QuickSearch";
+import { loadSignIn } from "./signIn";
 
 /** Only for a new installation, so nobody else loads it. */
 const DefaultPassword = lazy(() => import("./DefaultPassword"));
@@ -23,7 +26,8 @@ export function Shell() {
   if (session?.default_password && !asksForPassword) setAsksForPassword(true); // stays until its window has closed
   const { pathname } = useLocation();
   const here = whereIs(pathname);
-  useFocusOnNewPage(pathname);
+  useFocusOnNewPage();
+  useBackCloses();
   useLoadAhead();
   useUndoKey();
   useLiveChannel(useQueryClient());
@@ -67,22 +71,67 @@ function useUndoKey(): void {
   }, []);
 }
 
-/** Without a page load, keyboard and screen reader would stay on the link. The heading takes the focus instead. */
-function useFocusOnNewPage(pathname: string): void {
-  const last = useRef(pathname);
+const FIND_LINK_MS = 500;
+
+/**
+ * Without a page load, keyboard and screen reader would stay on the link. The heading takes the focus instead; after
+ * going back it is the link that was pressed there.
+ */
+function useFocusOnNewPage(): void {
+  const { pathname, key } = useLocation();
+  const wentBack = useNavigationType() === "POP";
+  const last = useRef({ pathname, key });
+  const links = useRef(new Map<string, string>()); // by the key of the page it was pressed on
+  const pressed = useRef<string>(null);
   useEffect(() => {
-    if (last.current === pathname) return;
-    last.current = pathname;
-    document.querySelector<HTMLElement>("#content h1")?.focus({ preventScroll: true });
-  }, [pathname]);
+    const onClick = (event: MouseEvent) => {
+      pressed.current = event.target instanceof Element ? (event.target.closest("#content a[href]")?.getAttribute("href") ?? null) : null;
+    };
+    document.addEventListener("click", onClick, { capture: true });
+    return () => document.removeEventListener("click", onClick, { capture: true });
+  }, []);
+  useEffect(() => {
+    const before = last.current;
+    last.current = { pathname, key };
+    if (before.pathname === pathname) return;
+    if (!wentBack && pressed.current) links.current.set(before.key, pressed.current);
+    pressed.current = null;
+    const wanted = wentBack ? links.current.get(key) : undefined;
+    const until = performance.now() + FIND_LINK_MS;
+    let frame = 0;
+    // A long list draws what is in view a moment after the page.
+    const look = () => {
+      const link = wanted && [...document.querySelectorAll<HTMLElement>("#content a[href]")].find((one) => one.getAttribute("href") === wanted);
+      if (!link && wanted && performance.now() < until) frame = requestAnimationFrame(look);
+      else (link || document.querySelector<HTMLElement>("#content h1"))?.focus({ preventScroll: true });
+    };
+    look();
+    return () => cancelAnimationFrame(frame);
+  }, [pathname, key, wentBack]);
 }
 
-/** Menus, windows and messages, while nothing else is going on. */
+const whileOpen: BlockerFunction = ({ historyAction }) => historyAction === "POP" && isSomethingOpen();
+
+function useBackCloses(): void {
+  const blocker = useBlocker(whileOpen);
+  useEffect(() => {
+    if (blocker.state !== "blocked") return;
+    blocker.reset();
+    // Under the sign-in window everything stays as it is.
+    if (!document.querySelector("dialog:modal")) closeNewest();
+  }, [blocker]);
+}
+
+/** Menus, windows, messages, the search and the sign-in window, while nothing else is going on. */
 function useLoadAhead(): void {
   const client = useQueryClient();
   useEffect(
     () =>
-      whenQuiet(client, () => void loadOverlays()),
+      whenQuiet(client, () => {
+        void loadOverlays();
+        void loadSignIn();
+        void loadQuickSearch();
+      }),
     [client],
   );
 }

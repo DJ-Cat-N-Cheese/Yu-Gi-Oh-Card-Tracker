@@ -26,12 +26,13 @@ function EditionMark({ traits }: { traits: CopyTraits }) {
 }
 
 /** Language, condition and edition of equal copies, for a row. Near mint is only said with `always`: the owner's choice. */
-export function CopyMarks({ traits, always = false }: { traits: CopyTraits; always?: boolean }) {
+export function CopyMarks({ traits, always = false, scans }: { traits: CopyTraits; always?: boolean; scans?: OwnScans | undefined }) {
   return (
     <span className="marks">
       <LanguageMark language={traits.language} />
       {(always || traits.condition.id !== BEST_KNOWN) && <ConditionMark condition={traits.condition} />}
       <EditionMark traits={traits} />
+      {scans && <ScansMark scans={scans} />}
     </span>
   );
 }
@@ -43,6 +44,26 @@ export function StoragePlace({ traits: { storage, position } }: { traits: CopyTr
       <Icon name="storage" />
       <span className="sr">Storage: </span>
       <span>{storage ? <b>{storage}</b> : "No storage"}{position && ` ${position}`}</span>
+    </span>
+  );
+}
+
+export interface OwnScans {
+  count: number;
+  /** One of them is hard to make out. */
+  poor?: boolean;
+}
+
+/** How many scans the owner has of these copies. The pictures themselves are on the card's page. */
+export function ScansMark({ scans: { count, poor = false } }: { scans: OwnScans }) {
+  if (count === 0) return null;
+  const words = `${count === 1 ? "1 scan" : `${count} scans`} of your own copies${poor ? ", at least one is hard to read" : ""}`;
+  return (
+    <span className={poor ? "scans scans--poor" : "scans"} data-tip={words}>
+      <Icon name="camera" />
+      <span aria-hidden="true">{count}</span>
+      {poor && <Icon name="warning" />}
+      <span className="sr">{words}</span>
     </span>
   );
 }

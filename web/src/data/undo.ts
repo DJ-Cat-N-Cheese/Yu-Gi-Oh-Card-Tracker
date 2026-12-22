@@ -2,54 +2,101 @@ import type { QueryClient } from "@tanstack/react-query";
 
 import { api, take } from "../api/client";
 import { ApiError } from "../api/errors";
-import { say } from "../ui/say";
+import { isOpen, say, sayInstead } from "../ui/say";
 import type { CollectionChange } from "./collectionChange";
-import { setLastUndo } from "./lastUndo";
+import { forgetUndo, setLastUndo } from "./lastUndo";
 import { refresh } from "./refresh";
 import { Tries } from "./tries";
 
+/** For changes that often come one after the other. While the message of the last one is open, they share it and its Undo. */
+export interface SameKind {
+  /** What is the same: "moved", "added". */
+  kind: string;
+  /** How many this change was about. */
+  count: number;
+  /** The message for all of them together. */
+  all: (count: number) => string;
+}
+/** Per kind the message that may still be open, with its changes, the oldest first. */
+const shared = new Map<string, { message: number; count: number; changes: string[] }>();
+
 /**
- * Says what was saved and offers to take it back: `sayDone(client, "2 copies added", change)`. This stands in the
- * place of "Are you sure?". Works after the page was left. Without an answer from the server there is nothing to undo.
+ * Says what was saved and offers to take it back:
+ *
+ *     sayDone(client, `Moved ${counted(2, "card")} to Blue Binder`, change, { kind: "moved", count: 2, all: (n) => `Moved ${counted(n, "card")}` });
+ *
+ * This stands in the place of "Are you sure?". Works after the page was left. Without an answer from the server there
+ * is nothing to undo.
  */
-export function sayDone(client: QueryClient, text: string, change: Pick<CollectionChange, "undo_id"> | undefined): void {
+export function sayDone(client: QueryClient, text: string, change: Pick<CollectionChange, "undo_id"> | undefined, same?: SameKind): void {
   const id = change?.undo_id;
   if (!id) {
     say(text);
     return;
   }
-  const undo = undoOnce(client, id);
+  const before = same && shared.get(same.kind);
+  const open = before && isOpen(before.message) ? before : undefined;
+  const changes = [...(open?.changes ?? []), id];
+  const undo = undoOnce(client, changes);
   setLastUndo(undo);
-  say(text, { undo });
+  if (!same) {
+    say(text, { undo });
+    return;
+  }
+  const count = (open?.count ?? 0) + same.count;
+  if (open) sayInstead(open.message, same.all(count), undo);
+  shared.set(same.kind, { message: open?.message ?? say(text, { undo }), count, changes });
 }
 
-/** For a change that needs no message, such as a number: only Ctrl+Z takes it back. */
+/** For a change that needs no message, such as a number: only Ctrl+Z and "Undo last" take it back. */
 export function rememberDone(client: QueryClient, change: Pick<CollectionChange, "undo_id"> | undefined): void {
-  if (change?.undo_id) setLastUndo(undoOnce(client, change.undo_id));
+  if (change?.undo_id) setLastUndo(undoOnce(client, [change.undo_id]));
 }
 
-function undoOnce(client: QueryClient, id: string): () => void {
+const CHANGED_SINCE = "the cards were changed since. See History.";
+
+/** Takes back all of `changes`, the newest first. What is done is not done again after "Try again". */
+function undoOnce(client: QueryClient, changes: readonly string[]): () => void {
   const tries = new Tries<string>();
+  const waiting = [...changes];
   let running = false;
   const run = async () => {
     if (running) return;
     running = true;
-    const attempt = tries.attempt(id, undefined);
+    forgetUndo(undo);
     try {
-      await take(api.POST("/api/v1/undo", { body: { operation_id: id }, headers: { "Idempotency-Key": attempt.key } }));
-      say("Undone");
-    } catch (error) {
-      if (error instanceof ApiError && (error.code === "already_done" || error.code === "already_undone")) say("Undone");
-      else if (error instanceof ApiError && error.code === "conflict") say(`Cannot be undone: ${error.message}`, { bad: true });
-      else {
-        const problem = tries.failed(attempt, error);
-        if (problem.look) say(problem.text, { bad: true });
-        else say(problem.saved === "unknown" ? problem.text : problem.text.replace("Not saved", "Not undone"), { bad: true, action: { label: "Try again", run: () => void run() } });
-      }
+      while (waiting.length > 0) if (!(await undoOne(waiting.at(-1)!))) return;
+      say("Undone", { brief: true });
     } finally {
       running = false;
       void refresh(client, ["collections", "decks"]);
     }
   };
-  return () => void run();
+  const undoOne = async (id: string): Promise<boolean> => {
+    const attempt = tries.attempt(id, undefined);
+    try {
+      await take(api.POST("/api/v1/undo", { body: { operation_id: id }, headers: { "Idempotency-Key": attempt.key } }));
+    } catch (error) {
+      const code = error instanceof ApiError ? error.code : undefined;
+      if (code === "conflict") {
+        // The number of a change stands behind "#"; anything else is more than cards, and the server says what is in the way.
+        const why = id.includes("#") ? CHANGED_SINCE : (error as ApiError).message;
+        const done = changes.length - waiting.length;
+        say(done > 0 ? `${done} of ${changes.length} changes undone. The rest cannot be undone: ${why}` : id.includes("#") ? `Cannot be undone, ${why}` : `Cannot be undone: ${why}`, { bad: true });
+        return false;
+      }
+      if (code !== "already_done" && code !== "already_undone") {
+        const problem = tries.failed(attempt, error);
+        const text = problem.saved === "unknown" ? problem.text : problem.text.replace("Not saved", "Not undone");
+        say(text, { bad: true, ...(!problem.look && { action: { label: "Try again", run: undo } }) });
+        return false;
+      }
+    }
+    waiting.pop();
+    return true;
+  };
+  function undo(): void {
+    void run();
+  }
+  return undo;
 }

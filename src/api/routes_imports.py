@@ -10,10 +10,11 @@ import binascii
 from typing import Any, Callable, Dict, List, Literal, Optional, TypeVar
 
 from fastapi import Query, Request, Response
+from fastapi.routing import APIRoute
 from pydantic import BaseModel, ConfigDict, Field
 
 from src.api import common
-from src.api.ledger_common import IdempotencyKey, LedgerRoute, _error, call, ledger_router
+from src.api.ledger_common import IdempotencyKey, _error, call, ledger_router
 from src.api.routes_undo import guarded
 from src.services.import_drafts import service as drafts
 from src.services.import_drafts.model import Csv, Draft, Options, Printing, RowKind
@@ -33,7 +34,7 @@ def _too_large() -> Exception:
     return _error(413, "too_large", str(drafts.SourceTooLarge()), limit_bytes=drafts.MAX_BYTES)
 
 
-class ImportRoute(LedgerRoute):
+class ImportRoute(APIRoute):
     """Keeps nothing of a request that is above the size limit, and says so.
 
     The rest is read and thrown away (up to ``MAX_DRAIN``): most clients only look at the answer

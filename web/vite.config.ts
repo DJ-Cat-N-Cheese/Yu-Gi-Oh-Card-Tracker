@@ -1,4 +1,5 @@
 import react from "@vitejs/plugin-react";
+import type { Plugin } from "vite";
 import { defineConfig } from "vitest/config";
 
 declare const process: { env: Record<string, string | undefined> }; // no Node types are installed
@@ -6,8 +7,24 @@ declare const process: { env: Record<string, string | undefined> }; // no Node t
 // The server the development pages talk to: `python main.py --port 8110 --no-browser`, or the port in WEB_TEST_PORT.
 const SERVER = `http://127.0.0.1:${process.env.WEB_TEST_PORT ?? "8110"}`;
 
+/**
+ * The router names its components for the developer tools (`Form.displayName = ...`), and that alone keeps every
+ * unused one in the first load. Without the names, only what the app uses is packed.
+ */
+const unusedRouterParts: Plugin = {
+  name: "unused-router-parts",
+  apply: "build",
+  transform: {
+    filter: { id: /\/react-router\/dist\// },
+    handler: (code) => ({
+      code: code.replace(/^\w+\.displayName = "\w+";$/gm, "").replace(/= (React(?:\$\d)?\.(?:forwardRef|createContext|memo)\()/g, "= /* @__PURE__ */ $1"),
+      map: null,
+    }),
+  },
+};
+
 export default defineConfig(({ mode }) => ({
-  plugins: [react()],
+  plugins: [react(), unusedRouterParts],
   define: {
     // /dev/components: in the development server and the browser tests, never in the release build.
     __DEV_PAGES__: JSON.stringify(mode !== "production"),

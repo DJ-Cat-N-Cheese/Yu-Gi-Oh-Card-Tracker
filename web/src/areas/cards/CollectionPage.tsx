@@ -5,7 +5,8 @@ import { type ReactNode, useMemo, useState } from "react";
 import { messageOf } from "../../api/errors";
 import { cardAddress, cardPicture } from "../../data/addresses";
 import { stacksOfCard, stacksOfPrinting, summarise } from "../../data/copies";
-import { type Library, printingName } from "../../data/library";
+import { useUndoEntry } from "../../data/lastUndo";
+import { idOfPrinting, type Library, printingName } from "../../data/library";
 import { useOpenLibrary } from "../../data/openLibrary";
 import { evaluate, type Result, rowPrice, SORT_LABELS, sortBy, type SortKey } from "../../data/query/evaluate";
 import { activeFilters, clearFilter, type Filter, FILTER_LABELS, filterOptions, resetFilters } from "../../data/query/filter";
@@ -34,6 +35,7 @@ export function Component() {
   const { question, search, setFilter, setView, setSort } = useCardsQuestion();
   const { filter, view, sort, serverHits, typed } = question;
   const [choosing, setChoosing] = useState<ListFilter>();
+  const undo = useUndoEntry();
   const result = useMemo(() => library && evaluate(library, { filter, sort, view, serverHits }), [library, filter, sort, view, serverHits]);
 
   if (error) {
@@ -93,6 +95,7 @@ export function Component() {
           <Icon name="sort" />
           <span className="cards-sort">{SORT_LABELS[sort.key]}</span>
         </MenuButton>
+        <MenuButton label="More" entries={[undo]} />
       </div>
       {totals.rows > 0
         ? <CardsWall library={library} result={result} view={view} />
@@ -136,9 +139,9 @@ function CardsWall({ library, result, view }: { library: Library; result: Result
         const image = view === "printings" ? (printings.image[printing] ?? images[0]) : images[0];
         return (
           <CardTile
-            key={view === "cards" ? `card ${card}` : printing}
+            key={view === "cards" ? cards.id[card] : `${cards.id[card]} ${idOfPrinting(library, printing)}`}
             name={cards.name[card]!}
-            to={cardAddress(cards.id[card]!, printing < 0 ? undefined : printingName(library, printing))}
+            to={cardAddress(cards.id[card]!, printing < 0 ? undefined : printingName(library, printing), view === "cards" ? "card" : "printing")}
             picture={image === undefined ? undefined : cardPicture(image)}
             count={result.copies[row]!}
             price={rowPrice(library, result, row)}

@@ -11,7 +11,7 @@
 .art img { display: block; width: 100%; height: 100%; object-fit: cover; }
 .art--none { display: grid; place-items: center; padding: 10px; color: var(--mute); font-size: var(--t-small); text-align: center; overflow-wrap: anywhere; box-shadow: inset 0 0 0 1px var(--line2); }
 @media (hover: hover) { .tile-open:hover .art { transform: translateY(-4px); } }
-.tile-open:active .art { transform: scale(.98); }
+.tile-open:active .art { transform: scale(.985); }
 .tile:has(input:checked) .art { outline: 3px solid var(--act); outline-offset: 3px; }
 .tile:has(input:focus-visible) .tile-open { outline: 2px solid var(--focus); outline-offset: 6px; }
 .tile--missing .art { filter: grayscale(1) brightness(.5); }

@@ -22,7 +22,7 @@ export function QuickSearchList({ label, text, onText, onDone }: { label: string
     const { cards, sets } = library ? quickResults(library, text, serverHits) : { cards: [], sets: [] };
     return [
       { label: "Cards", items: cards.map(({ card, copies }) => ({
-        key: `card-${card}`,
+        key: `card-${library!.cards.id[card]}`,
         label: library!.cards.name[card]!,
         detail: copies > 0 ? `${copies} owned` : undefined,
         picture: cardPicture(library!.cards.images[card]![0]!),

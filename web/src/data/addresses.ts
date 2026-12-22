@@ -7,13 +7,18 @@ export interface PrintingName {
   /** Only where the artwork makes the difference. */
   image?: number | null;
 }
-/** A card's page, opened at one of its printings. */
-export function cardAddress(id: number, printing?: PrintingName): string {
-  return printing ? `/cards/${id}?${printingParams(printing)}` : `/cards/${id}`;
+/**
+ * A card's page, opened at one of its printings. From a list of cards, `"card"` says that the printing is only the
+ * one whose price stood there and nobody chose it; the page then assumes nothing about it.
+ */
+export function cardAddress(id: number, printing?: PrintingName, from: "printing" | "card" = "printing"): string {
+  return printing ? `/cards/${id}?${printingParams(printing)}${from === "card" ? "&by=card" : ""}` : `/cards/${id}`;
 }
 export function printingParams({ code, rarity, image }: PrintingName): URLSearchParams {
   return new URLSearchParams({ code, rarity, ...(typeof image === "number" && { image: `${image}` }) });
 }
+/** The same as one text, for a choice, a key or anything else that is kept. Never keep a printing's position; see `Library`. */
+export const printingId = (printing: PrintingName): string => `${printingParams(printing)}`;
 export const setAddress = (id: string): string => `/sets/${encodeURIComponent(id)}`;
 
 /** A card's picture; `large` is for one card on a page, not for lists. */

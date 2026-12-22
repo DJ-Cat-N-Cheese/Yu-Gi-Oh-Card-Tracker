@@ -1,5 +1,6 @@
 """The server as a whole: start and stop, pages, pictures, errors, options, no NiceGUI."""
 
+import json
 import os
 import re
 import subprocess
@@ -356,3 +357,14 @@ def test_the_api_keeps_the_routers_own_answers(server):  # noqa: F811
         response = client.get(path)
         assert response.status_code == 404 and response.json()["code"] == "not_found", path
     assert client.get("/apixyz").headers["content-type"].startswith("text/html")  # a page address like any other
+
+
+@pytest.mark.parametrize("path, body", [
+    ("/collections", {"name": "Half \ud800"}),
+    ("/ledger/transactions", {"note": "\ud800", "\udc00": 1}),
+    ("/session", {"username": "\ud800", "password": "x"}),
+])
+def test_half_a_character_is_refused_with_an_answer_that_can_be_read(server, path, body):
+    answer = server.browser().post(f"/api/v1{path}", content=json.dumps(body), headers={**WEB, "Content-Type": "application/json"})
+    assert answer.status_code == 422
+    assert answer.json()["code"] == "validation_failed"

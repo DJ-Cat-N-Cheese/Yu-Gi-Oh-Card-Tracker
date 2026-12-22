@@ -1,6 +1,6 @@
 import { expect, type Page, test } from "@playwright/test";
 
-import { change, expectAccessible, expectNoSidewaysScroll, openSignedIn, ownCollection, type TestCopy } from "./helpers";
+import { change, expectAccessible, expectNoSidewaysScroll, later, openSignedIn, ownCollection, type TestCopy } from "./helpers";
 
 // Card 1024 is "Azure Wizard 24": DS18-EN024 Common, DS23-EN024 Rare, DS12-EN024 Super Rare.
 const WIZARD: TestCopy = { card_id: 1024, set_code: "DS18-EN024", rarity: "Common", language: "EN", condition: "Near Mint", first_edition: false };
@@ -11,11 +11,6 @@ const open = async (page: Page) => {
   await openSignedIn(page, "/cards/1024");
   await expect(page.getByRole("heading", { level: 1 })).toHaveText("Azure Wizard 24");
 };
-function later(): { promise: Promise<void>; resolve: () => void } {
-  const waiting: { resolve?: () => void } = {};
-  const promise = new Promise<void>((resolve) => (waiting.resolve = resolve));
-  return { promise, resolve: () => waiting.resolve?.() };
-}
 
 test.describe("Collection", () => {
   test("shows what is owned, with marks and both numbers", async ({ page }) => {
@@ -99,7 +94,7 @@ test.describe("Collection", () => {
       await wait;
       await route.continue();
     });
-    await openSignedIn(page, "/cards");
+    await openSignedIn(page, "/cards?owned=all"); // with long figures
     await expect(page.getByRole("status").filter({ hasText: "Loading your cards" })).toBeAttached();
     await page.locator(".loading").evaluate((element) => Promise.all(element.getAnimations().map((one) => one.finished)));
     const place = await page.locator(".bone--card").first().boundingBox();
@@ -148,7 +143,13 @@ test.describe("Card", () => {
     const sent: unknown[] = [];
     page.on("request", (request) => request.method() === "PATCH" && request.url().endsWith("entries?response=summary") && sent.push(request.postDataJSON()));
     const more = copies(page).getByRole("button", { name: "One more" });
-    for (let press = 0; press < 3; press += 1) await more.click();
+    // In the page itself: on a busy machine three clicks from here can be further apart than the page waits.
+    await more.evaluate(async (button: HTMLElement) => {
+      for (let press = 0; press < 3; press += 1) {
+        button.click();
+        await new Promise(requestAnimationFrame);
+      }
+    });
     await expect(page.getByRole("tab", { name: "My copies 4" })).toBeVisible();
     expect(sent).toMatchObject([{ entry: { expected_quantity: 1 }, changes: { quantity: 4 } }]);
   });
@@ -238,6 +239,13 @@ test.describe("Card", () => {
     await open(page);
     await page.getByRole("button", { name: "Add copy" }).click();
     const form = page.getByRole("dialog", { name: "Add copy" });
+    // Nobody chose a printing, so none is filled in, and Add says what is missing.
+    const which = form.getByLabel("Printing");
+    await form.getByRole("button", { name: "Add", exact: true }).click();
+    await expect(which).toBeFocused();
+    await expect(form).toContainText("Choose the printing you have");
+    await which.selectOption({ index: 1 });
+    await expect(form).not.toContainText("Choose the printing you have");
     await form.getByLabel("Language").selectOption("German");
     await form.getByLabel("Storage").selectOption("Red Box");
     await expectAccessible(page, "[role=dialog]");
@@ -257,6 +265,64 @@ test.describe("Card", () => {
     await expect(page.getByRole("dialog", { name: /DE024 removed/ })).toBeVisible();
     await page.keyboard.press("ControlOrMeta+z");
     await expect(copies(page).getByRole("listitem")).toContainText("Red Box");
+  });
+
+  test("Add copy takes over a printing only if somebody chose it", async ({ page }) => {
+    await ownCollection(page, "Chosen", [WIZARD]);
+    await openSignedIn(page, "/cards?view=cards");
+    const chosen = async () => {
+      await page.getByRole("button", { name: "Add copy" }).click();
+      const value = await page.getByRole("dialog", { name: "Add copy" }).getByLabel("Printing").evaluate((field: HTMLSelectElement) => field.selectedOptions[0]!.text);
+      await page.getByRole("button", { name: "Cancel" }).click();
+      return value;
+    };
+    await wall(page).getByRole("link").click();
+    expect(await chosen()).toBe("Choose a printing");
+    await page.getByRole("tab", { name: "Printings 3" }).click();
+    await page.getByRole("list", { name: "Printings" }).getByRole("button", { name: /DS18-EN024/ }).first().click();
+    expect(await chosen()).toContain("DS18-EN024");
+    await page.goto("/cards?view=printings");
+    await wall(page).getByRole("link").click();
+    expect(await chosen()).toContain("DS18-EN024");
+  });
+
+  test("two of the same share one message and one Undo, by keyboard and from the menu too", async ({ page }) => {
+    await ownCollection(page, "Joined", [WIZARD]);
+    await openSignedIn(page, "/cards?view=printings");
+    await wall(page).getByRole("link").click();
+    const add = async () => {
+      await page.getByRole("button", { name: "Add copy" }).click();
+      const form = page.getByRole("dialog", { name: "Add copy" });
+      await form.getByLabel("Condition").selectOption("Good");
+      await form.getByRole("button", { name: "Add", exact: true }).click();
+      await expect(form).toHaveCount(0);
+    };
+    await add();
+    await expect(page.locator(".toast")).toContainText("1 copy added");
+    await add();
+    await expect(page.locator(".toast")).toHaveCount(1);
+    await expect(page.locator(".toast")).toContainText("2 copies added");
+    await expect(page.locator('[data-messages="status"]')).toContainText("2 copies added. Undo is under More.");
+    const button = page.getByRole("button", { name: "Add copy" });
+    await button.focus();
+    await page.keyboard.press("F6");
+    await expect(page.locator(".toast").getByRole("button", { name: "Undo" })).toBeFocused();
+    await page.keyboard.press("F6");
+    await expect(button).toBeFocused();
+    await page.keyboard.press("F6");
+    await page.keyboard.press("Enter");
+    await expect(page.getByRole("tab", { name: "My copies 1" })).toBeVisible();
+    await expect(page.locator(".toast", { hasText: "Undone" })).toBeVisible();
+
+    await add();
+    await expect(page.getByRole("tab", { name: "My copies 2" })).toBeVisible();
+    await page.locator(".toast", { hasText: "added" }).getByRole("button", { name: "Close message" }).click();
+    const menu = page.locator("#content").getByRole("button", { name: "More", exact: true });
+    await menu.click();
+    await page.getByRole("menuitem", { name: "Undo last" }).click();
+    await expect(page.getByRole("tab", { name: "My copies 1" })).toBeVisible();
+    await menu.click();
+    await expect(page.getByRole("menuitem", { name: "Undo last" })).toBeDisabled();
   });
 
   test("an unknown card says so", async ({ page }) => {

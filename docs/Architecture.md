@@ -75,7 +75,9 @@ web/e2e/    browser tests against the real server with fictional data (WEB_TEST_
 - Behaviour of menus, windows, sheets, messages, tabs, sliders and search lists comes from Base UI, which only files in `ui` import; moving rows comes from dnd-kit in `ui/dnd`. The look is only in the style sheets.
 - `ui/overlays` (menus, windows, messages, tooltips) and the quick search are fetched when the browser has nothing else to do (`app/idle.ts`). If one is needed earlier, it shows a reaction at once and opens when its file is there.
 - `npm run build` fails above three limits (gzip): 130 kB for the first load, 215 kB for the frame including the parts loaded ahead, 110 kB for all of Base UI. They are in `web/scripts/check-size.mjs`; raising one is a decision of its own. `web/scripts/measure-start.mjs` measures the start on a simulated phone.
+- Room in the first load is scarce. Links are `ui/Link.tsx`, not the router's; requests go through the few lines of `api/client.ts` (openapi-fetch only gives the types); the sign-in form, the search and old addresses are fetched when needed or when the browser is quiet (`Shell.tsx`, `useLoadAhead`).
 - Short messages: `say("3 cards moved", { undo })`. Failures (`{ bad: true }`) are read out at once and stay until closed.
+- Work beside the requests (scan worker, jobs, news of openings) registers once in `src/services/background.py`; `src/web/app.py` starts it after interrupted operations are finished and stops it in the opposite order.
 - The pages may load nothing from other sites and contain no inline scripts or styles; the `Content-Security-Policy` in `src/web/security.py` blocks both.
 
 ### Changes
@@ -108,9 +110,9 @@ Everything that changes something on the server goes through `useChange` (`data/
 - **Empty** is one sentence and one next step, and says which kind it is: nothing there yet, nothing matches (`Clear filters`), or not loaded (`Try again`).
 - **At once, saved behind** only for what is easily put right: a number (`useQuantity`), moving, marking, order, deck changes. If the server refuses, the page goes back to the true state and says why. While the answer is unknown, the control is locked and nothing is called saved.
 - **Waiting for the server** (`busy`) for everything else: adding, scans, imports, purchases, sales, deleting for good.
-- **Undo instead of "Are you sure?"** `sayDone(client, "2 copies added", change)` offers it for 8 seconds, Ctrl+Z works too. The server takes back exactly this change (`POST /undo`, `undo_id` of the change) or refuses. Ask before only what cannot be taken back.
+- **Undo instead of "Are you sure?"** `sayDone(client, "2 copies added", change)` offers it for 8 seconds; Ctrl+Z and "Undo last" (`useUndoEntry()`, in the menu "More" of every page that changes something) work after that too. Changes of the same kind (`SameKind`) share one message and one Undo while it is open. The server takes back exactly this change (`POST /undo`, `undo_id` of the change) or refuses. Ask before only what cannot be taken back.
 - **Changed elsewhere.** A change of a copy names the quantity that was seen (`entryOf`). If it is another one by now, nothing is changed and the page shows the new state.
-- **Fields** are checked when they are left (`useField`). Save is never silently grey: `fieldsReady` marks what is missing and goes there. Rarity, edition and price are never filled in by a guess.
+- **Fields** are checked when they are left (`useField`). Save is never silently grey: `fieldsReady` marks what is missing and goes there. Printing, rarity, edition and price are never filled in by a guess: "Add copy" takes over a printing only if somebody chose exactly that one (`cardAddress(..., "card")` marks the others).
 
 ### Data in the browser
 
