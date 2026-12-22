@@ -16,7 +16,7 @@ test("a tile opens its page and back, with Tab reaching Back and nothing of the 
   await expect(page.locator(".grown")).toBeVisible();
   await expect(page.locator(`#content a[href="${address}"]`)).toHaveCount(0); // the list is not under it
   if (isPhone(page)) {
-    const back = page.getByRole("button", { name: "Back" });
+    const back = page.getByRole("button", { name: "Back", exact: true });
     await expect(page.locator("#content h1")).toBeFocused();
     for (let step = 0; step < 12 && !(await back.evaluate((button) => button === document.activeElement)); step++) await page.keyboard.press(browserName === "webkit" ? "Alt+Shift+Tab" : "Shift+Tab") /* Safari goes to buttons with Alt */;
     await expect(back).toBeFocused();

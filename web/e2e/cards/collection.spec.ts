@@ -104,7 +104,7 @@ test("several are moved to a new storage and removed, each with one Undo and wit
   await expect(bar).toContainText("Tap cards to select them");
   await expect(async () => { // the message comes sliding in, and does not cover the bar
     const [message, below] = [await page.locator(".toast").first().boundingBox(), await bar.boundingBox()];
-    expect(message!.y + message!.height).toBeLessThanOrEqual(below!.y);
+    expect(message!.y + message!.height <= below!.y || message!.y >= below!.y + below!.height).toBe(true);
   }).toPass({ timeout: 5000 });
   await choose(page, "What is shown", "List");
   await expect(lines(page).filter({ hasText: "Trade box" })).toHaveCount(2);

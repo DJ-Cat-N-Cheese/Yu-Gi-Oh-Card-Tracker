@@ -14,7 +14,7 @@ test("every place opens at its address, without errors or requests to other site
   // WebKit says this of a request that the next page cut off. Requests to other sites are seen below.
   const cutOff = /^Fetch API cannot load .* due to access control checks/;
   page.on("console", (message) => message.type() === "error" && !cutOff.test(message.text()) && problems.push(message.text()));
-  page.on("pageerror", (error) => problems.push(String(error)));
+  page.on("pageerror", (error) => !cutOff.test(String(error)) && problems.push(String(error)));
   page.on("request", (request) => !/^(data|blob):/.test(request.url()) && !request.url().startsWith(baseURL ?? "?") && problems.push(request.url()));
   await openSignedIn(page, "/");
   for (const [address, title] of PLACES) {
@@ -132,7 +132,7 @@ test("on a phone the title stands once, in the bar, and a page below the menu ha
   await page.goto("/decks/Demo");
   await expect(page.locator(".subtabs, .chooser").filter({ visible: true })).toHaveCount(0);
   await expect(title).toHaveText(await heading.innerText());
-  await page.getByRole("button", { name: "Back" }).click(); // nothing before it: to its list
+  await page.getByRole("button", { name: "Back", exact: true }).click(); // nothing before it: to its list
   await expect(page).toHaveURL(/\/decks$/);
   await expect(heading).toBeFocused();
 

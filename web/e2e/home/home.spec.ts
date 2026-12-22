@@ -15,7 +15,7 @@ test("value, what came in, what there is; the lines lead to their cards", async 
   await ownCollection(page, "Home", [DRAGON, RARE, KNIGHT]);
   await openSignedIn(page, "/");
   await expect(page.locator(".home-value")).toContainText("€");
-  await expect(page.locator(".home-fan img")).toHaveCount(2); // the large picture is not there: the small one is
+  await expect(page.locator(".home-fan img")).toHaveCount(2);
   await expect.poll(() => page.locator(".home-fan img").evaluateAll((all) => all.every((one) => (one as HTMLImageElement).naturalWidth > 0))).toBe(true);
   await expect(part(page, "Collection")).toContainText("4 copies");
   await expect(part(page, "Added this week").getByRole("listitem")).toHaveCount(3);
@@ -102,8 +102,6 @@ test("five quick taps on the logo call the Cardmadillo; one setting keeps it awa
   await ownCollection(page, "Guest", [DRAGON]);
   await openSignedIn(page, "/");
   const logo = page.locator(isPhone(page) ? ".top-logo" : ".brand");
-  const guest = page.waitForResponse(/cardmadillo.*\.js/);
-  await guest;
   const tap = async () => { for (let time = 0; time < 5; time++) await logo.click(); };
   await expect(async () => {
     await tap();
@@ -128,6 +126,9 @@ test("on a quiet day it walks over the bar, takes no room and leaves with the pa
   });
   await openSignedIn(page, "/");
   await expect(part(page, "What you own")).toBeVisible();
+  await expect(part(page, "Waiting for you")).toContainText("Everything is done");
+  await expect(part(page, "Added this week").getByRole("listitem")).toHaveCount(2);
+  await expect(part(page, "Money")).toContainText("No purchases yet");
   await page.locator(".home-kinds").evaluate((bar) => bar.scrollIntoView({ block: "center" }));
   const before = await page.evaluate(() => document.documentElement.scrollHeight);
   await expect(page.locator(".cm.on")).toHaveCount(1, { timeout: 20_000 });

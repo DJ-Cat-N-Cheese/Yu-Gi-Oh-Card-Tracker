@@ -292,6 +292,34 @@ test("an own price, a deck and a correction are sent as entered", async ({ page 
   await expectAccessible(page, "[role=dialog]");
 });
 
+test("an artwork that the card has already can be given to another printing", async ({ page }) => {
+  await start(page);
+  // The card of the test catalog has one artwork; here it has two.
+  await page.route("**/api/v1/app/catalog/*/cards", async (route) => {
+    const answer = await route.fetch();
+    const catalog = await answer.json();
+    catalog.images[catalog.id.indexOf(CARD)] = [CARD, 1001];
+    await route.fulfill({ response: answer, json: catalog });
+  });
+  let sent: Record<string, unknown> = {};
+  await page.route(`**/api/v1/db/cards/${CARD}/variants`, async (route) => {
+    sent = route.request().postDataJSON() as Record<string, unknown>;
+    await route.fulfill({ status: 201, json: {} });
+  });
+  await page.goto(`/cards/${CARD}`);
+  await more(page, "Add artwork");
+  const form = page.getByRole("dialog", { name: "Add artwork" });
+  await form.getByRole("radio", { name: "This card" }).check();
+  await form.getByRole("button", { name: "Add artwork" }).click();
+  await expect(form.getByText("Choose a picture first.")).toBeVisible();
+  await expectAccessible(page, "[role=dialog]");
+  await form.getByRole("radio", { name: "Artwork 2" }).check();
+  await form.getByRole("button", { name: "Add artwork" }).click();
+  await done(page, "Artwork added");
+  expect(sent).toMatchObject({ image_id: 1001 });
+  expect(sent.set_code).toMatch(/^DS/);
+});
+
 test("back closes a window and keeps the page", async ({ page }) => {
   test.skip(!isPhone(page), "the phone's back button");
   await start(page);
