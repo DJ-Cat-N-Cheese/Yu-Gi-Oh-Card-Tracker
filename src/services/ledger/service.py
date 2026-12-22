@@ -413,6 +413,23 @@ class LedgerService:
         return self.run("undo", change, summary=lambda r: f"Undo: {r['undone']}", request_id=request_id,
                         payload=operation_id, action="undo")
 
+    def blocks_undo(self, operation_id: str) -> Optional[str]:
+        """Why this operation cannot be undone now, or None. Changes nothing."""
+        with self.journal.lock:
+            self._refresh()
+            op = self.journal.by_id[operation_id]
+            for key, value in op.changes.items():
+                if _content(self.journal.records.get(key)) != _content(value):
+                    later = next(o for o in reversed(self.journal.operations) if key in o.changes)
+                    return f"a purchase or sale was changed since ({later.summary or later.name})"
+            draft = Draft(self)
+            draft.changes.update(op.before)
+            try:
+                draft.book()
+            except LedgerError as exc:
+                return f"later purchases or sales build on it: {exc}"
+            return None
+
     def combined_id(self, operation_id: str) -> Optional[str]:
         """The operation of ``services/operations.py`` that this entry is a part of."""
         with self.journal.lock:

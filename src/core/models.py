@@ -120,6 +120,8 @@ class ApiCardSet(BaseModel):
     set_price: Optional[str] = None
     image_id: Optional[int] = Field(None, alias='card_image_id')
     cardmarket_url: Optional[str] = None
+    # Set by the automatic update while only this source lists the printing ("yugipedia", "ygoprodeck").
+    one_source: Optional[str] = None
 
     model_config = {
         "populate_by_name": True

@@ -10,13 +10,14 @@ import re
 import subprocess
 import sys
 import threading
+from pathlib import Path
 from types import SimpleNamespace
 
 import pytest
 
 from src.api import common, routes_imports
 from src.core.models import ApiCard, ApiCardSet, Collection, CollectionCard, CollectionEntry, CollectionVariant, StorageDefinition
-from src.services.import_drafts import pdf, reader
+from src.services.import_drafts import pdf, pdf_child, reader
 from src.services.import_drafts import service as drafts
 from src.services.import_drafts.service import DraftChange, ImportDraftService, OptionsInput, RowChange, RowFilter
 from src.services.importers.resolver import VariantResolver
@@ -577,6 +578,37 @@ def test_a_pdf_that_takes_too_long_or_too_much_memory_is_stopped(imports, monkey
         monkeypatch.setattr(pdf, "MAX_MEMORY", 5 * 1024 * 1024)
         with pytest.raises(reader.UnreadableSource, match="memory; it was stopped"):
             read(imports, make_pdf(["x"]), "a.pdf")
+
+
+def test_the_memory_of_the_pdf_reader_is_its_own():
+    status = "Name:\tpython\nVmPeak:\t  900000 kB\nVmHWM:\t   30000 kB\nVmRSS:\t   20000 kB\nThreads:\t2\n"
+    assert pdf_child.own_memory(status) == 30000 * 1024
+    assert pdf_child.own_memory(status.replace("VmHWM", "Other")) == 20000 * 1024
+    assert pdf_child.own_memory("Name:\tpython\n") is None
+
+
+def test_without_a_status_file_only_what_is_added_counts(monkeypatch):
+    sizes = iter([600_000, 600_000, 640_000])  # the app that started it had 600 MB
+    monkeypatch.setitem(sys.modules, "resource", SimpleNamespace(
+        RUSAGE_SELF=0, getrusage=lambda _: SimpleNamespace(ru_maxrss=next(sizes))))
+    monkeypatch.setattr(pdf_child, "sys", SimpleNamespace(platform="linux"))
+    monkeypatch.setattr(pdf_child, "open", lambda *_, **__: (_ for _ in ()).throw(OSError()), raising=False)
+    used = pdf_child._memory_meter()
+    assert [used(), used()] == [0, 40_000 * 1024]
+
+
+def test_a_pdf_is_read_while_the_app_itself_is_large(tmp_path):
+    """Linux tells a new program the highest memory use of the one that started it."""
+    script = tmp_path / "large_app.py"
+    script.write_text("import sys\nfrom src.services.import_drafts import pdf\n"
+                      "memory = bytearray(pdf.MAX_MEMORY + 100 * 1024 * 1024)\n"
+                      "memory[::4096] = b'x' * len(memory[::4096])\n"
+                      "print(pdf.pdf_text(sys.stdin.buffer.read())[0])\n")
+    root = Path(pdf.__file__).parents[3]
+    done = subprocess.run([sys.executable, str(script)], input=make_pdf(["Azure Dragon"]), capture_output=True, cwd=tmp_path,
+                          env={**os.environ, "PYTHONPATH": str(root)}, timeout=120)
+    assert done.returncode == 0, done.stderr.decode()[-500:]
+    assert "Azure Dragon" in done.stdout.decode()
 
 
 def test_the_pdf_reader_ends_by_itself(tmp_path):

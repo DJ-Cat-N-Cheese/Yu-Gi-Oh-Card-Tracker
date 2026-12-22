@@ -102,14 +102,23 @@ class Operations:
         self.directory = directory
         self.ledger, self.store, self.changelog = ledger, store, changelog
         self._stores: Dict[str, Callable[[Any], None]] = {}
+        self._store_locks: Dict[str, Callable[[], ContextManager[Any]]] = {}
+        self._may_undo: Dict[str, Callable[[Record], None]] = {}
         self._applied: set = set()  # their collection is saved; a later step failed in this process
         self._retry: Optional[threading.Timer] = None
         self._reset_log()
 
-    def add_store(self, name: str, apply: Callable[[Any], None]) -> None:
+    def add_store(self, name: str, apply: Callable[[Any], None], lock: Optional[Callable[[], ContextManager[Any]]] = None,
+                  may_undo: Optional[Callable[[Record], None]] = None) -> None:
         """``apply(data)`` brings another store in step; ``data`` also names the ``operation_id``, and
-        for an undo what it ``undoes``. It can be called again for the same data."""
+        for an undo what it ``undoes``. It can be called again for the same data.
+        An undo takes ``lock`` before the collection and the ledger; for the operation itself hand it to :meth:`run`.
+        ``may_undo(operation)`` can refuse an undo by raising ``ConflictError``, before anything changes."""
         self._stores[name] = apply
+        if lock is not None:
+            self._store_locks[name] = lock
+        if may_undo is not None:
+            self._may_undo[name] = may_undo
 
     # ------------------------------------------------------------------ files
     @contextmanager
@@ -594,17 +603,39 @@ class Operations:
             self.store.update_collection(record["collection"], back)
 
     # ------------------------------------------------------------------ undo
+    def changed_since(self, operation_id: str) -> Optional[str]:
+        """Why an operation cannot be taken back exactly any more: what it wrote, also prices and dates, was changed since."""
+        with lock_for(os.path.join(self.directory, ".lock")):
+            old = self._full(operation_id)
+        if old["collection"]:
+            try:
+                collection = self.store.load_collection(self._where_now(old, None))
+            except (ConflictError, FileNotFoundError):
+                return f"the collection {old['collection']} does not exist any more"
+            now = {_stack_key(row): _values(row) for row in stack_rows(collection).values()}
+            names = {f"{s['card_data'].get('name') or s['card_data']['card_id']} ({s['card_data'].get('set_code') or '?'})": None
+                     for s in old["stacks"] if now.get(_stack_key(s["card_data"])) != s["after"]}
+            if names:
+                more = f" and {len(names) - 3} more" if len(names) > 3 else ""
+                return f"changed since: {', '.join(list(names)[:3])}{more}"
+        entry = self._entry(old) if old["ledger"] else None
+        return self.ledger.blocks_undo(entry.id) if entry else None
+
     def undo(self, operation_id: str, *, filename: Optional[str] = None, request_id: Optional[str] = None) -> Done:
         """Take back every part of an operation, or none if one of them refuses."""
         with lock_for(os.path.join(self.directory, ".lock")):
             old = self._full(operation_id)
         target = self._where_now(old, filename)
+        locks = [self._store_locks[name] for name in {step["store"] for step in old["undo_follow"]} if name in self._store_locks]
 
         def prepare(collection: Optional[Collection]) -> Parts:
             if operation_id in self._undone:
                 raise ConflictError("this operation was already undone", operation_id)
             if old["undoes"] or old["state"] != "done":
                 raise ConflictError("this cannot be undone; repeat the change instead", operation_id)
+            for step in old["undo_follow"]:
+                if step["store"] in self._may_undo:
+                    self._may_undo[step["store"]](old)
             if collection is not None:
                 first = self.blockers(target).get(operation_id)
                 if first is not None:
@@ -620,7 +651,8 @@ class Operations:
                          (lambda key: self.ledger.undo(entry.id, request_id=key)) if entry else None,
                          old["undo_follow"], undoes=operation_id)
 
-        return self.run("undo", prepare, collection=target, request_id=request_id, payload=operation_id, uses_ledger=old["ledger"])
+        return self.run("undo", prepare, collection=target, request_id=request_id, payload=operation_id, uses_ledger=old["ledger"],
+                        locks=locks)
 
     def _where_now(self, record: Record, filename: Optional[str]) -> Optional[str]:
         """The file of the operation's collection; it can have another name since."""

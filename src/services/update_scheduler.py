@@ -49,10 +49,11 @@ def switched_off() -> bool:
 class Job:
     key: str
     title: str
-    source: str  # the job rests while this source is off
+    source: Optional[str]  # the job rests while this source is off; None: works only with data that is here
     every: timedelta
     run: Callable[[Progress], Awaitable[Optional[Dict[str, Any]]]]
     due: Optional[Callable[[datetime, Optional[datetime]], bool]] = None  # a finer rule than ``every``
+    setting: Optional[str] = None  # a switch of its own in the settings
 
 
 class UpdateScheduler:
@@ -91,7 +92,7 @@ class UpdateScheduler:
     # status --------------------------------------------------------------
 
     def _usable(self, job: Job, settings: Dict[str, Any]) -> bool:
-        return settings["sources"][job.source]
+        return (job.source is None or settings["sources"][job.source]) and (job.setting is None or settings[job.setting])
 
     def _is_due(self, job: Job, entry: Dict[str, Any], moment: datetime) -> bool:
         retry = parse_iso(entry.get("retry_at"))
@@ -121,7 +122,8 @@ class UpdateScheduler:
                 **{k: entry.get(k) for k in ("last_started", "last_success", "last_error", "retry_at", "result")},
             })
         return {
-            "enabled": settings["enabled"] and not switched_off(), "contact": settings["contact"], "active": self._task is not None,
+            "enabled": settings["enabled"] and not switched_off(), "catalog": settings["catalog"],
+            "contact": settings["contact"], "active": self._task is not None,
             "problem": self.store.write_problem() or self.trouble,
             "other_process": self.lock.held_by_other, "running": self.running, "jobs": jobs,
             "sources": [{
@@ -144,7 +146,7 @@ class UpdateScheduler:
         settings = self.settings.get()
         chosen = [k for k in dict.fromkeys(keys or self.jobs) if self._usable(self.jobs[k], settings)]
         if keys and set(chosen) != set(keys):
-            raise ValueError("The source of this job is switched off")
+            raise ValueError("This job or its source is switched off")
         for key in chosen:
             if key not in self.queue and key != self.running:
                 self.queue.append(key)

@@ -39,7 +39,7 @@ The tool name prefix says the area. Tools marked **destructive** say `DESTRUCTIV
 | Decks | `deck_list`, `deck_get`, `deck_create`, `deck_save` (destructive: replaces the lists), `deck_import`, `deck_ownership` | read / write |
 | History | `history_query`, `history_get_entry`, `history_status` | read |
 | Settings and keys | `settings_get`, `settings_update`, `keys_list` (never shows key values) | admin |
-| Prices | `prices_record` (cite the source and `source_url`), `prices_query` | write / read |
+| Prices | `prices_record` (cite the source and `source_url`), `prices_query`, `prices_value` (combined value of a printing or sealed product, and the products behind it) | write / read |
 | Purchases | `purchases_record`, `purchases_list` | write / read |
 | Scan | `scan_photo` (base64 image, returns candidates; adds nothing), `scan_commit` | write |
 | Images | `images_sync` (dry run by default: images and printings per source, missing with reasons, ambiguous, local-only; `dry_run=false` downloads missing files, never overwriting), `images_sync_status` | admin |

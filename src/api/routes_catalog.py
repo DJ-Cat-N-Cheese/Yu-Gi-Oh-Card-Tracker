@@ -18,6 +18,7 @@ from src.api.common import ADMIN, _io_bound, make_router
 from src.core.models import ApiCard, ApiCardImage, ApiCardSet
 from src.services.catalog_duplicates import DuplicatePasscodeError
 from src.services import catalog_overlay
+from src.services.catalog_base import CatalogGuardError
 from src.services.banlist_service import banlist_service
 from src.services.ygo_api import CatalogMigrationDeferred, VariantConflict, ygo_service
 
@@ -208,6 +209,13 @@ async def get_overlay_summary() -> Dict[str, Any]:
     return {"schema_version": doc.get("schema_version"), "updated_at": doc.get("updated_at"),
             "overlay_error": error or ygo_service.overlay_error,
             "languages": catalog_overlay.summarize(doc)}
+
+
+@router.get("/db/overlay/baked", response_model=Dict[str, Any])
+async def get_baked_edits(language: str = Depends(_language)) -> Dict[str, Any]:
+    """Local edits that an older version also wrote into the base card database (#643). Harmless while the
+    overlay holds them; the next refresh takes them out of the base."""
+    return await ygo_service.baked_edits(language)
 
 
 @router.get("/db/overlay/migration", response_model=Dict[str, Any])
@@ -444,6 +452,8 @@ async def refresh_database(request: RefreshRequest = Body(RefreshRequest())) -> 
         await ygo_service.fetch_card_database(request.language)
     except catalog_overlay.OverlayError as exc:
         raise _overlay_unreadable(exc) from exc
+    except CatalogGuardError as exc:
+        raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail=str(exc)) from exc
     except Exception as exc:
         raise HTTPException(status_code=status.HTTP_502_BAD_GATEWAY, detail=f"Refresh failed: {exc}") from exc
     cards, variants = await ygo_service.get_database_counts(request.language)
@@ -495,7 +505,7 @@ async def forget_card_edits(card_id: int, part: Literal["fields", "variants", "a
                             language: str = Depends(_language)) -> CountResponse:
     """Drop local edits of a card from the overlay (e.g. a migrated text edit that was
     really an upstream errata), or with ``variant_id`` only that variant's add, edit or
-    deletion. The next refresh restores the upstream values. Custom cards: 400."""
+    deletion. The source's values show again at once. Custom cards: 400."""
     try:
         found = await ygo_service.forget_card_edits(card_id, part, language, variant_id=variant_id)
     except ValueError as exc:
@@ -503,7 +513,7 @@ async def forget_card_edits(card_id: int, part: Literal["fields", "variants", "a
     if not found:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="No local edits of this kind")
     what = f"variant {variant_id}" if variant_id else part
-    return CountResponse(count=1, message=f"Local {what} edits forgotten; a refresh restores upstream values")
+    return CountResponse(count=1, message=f"Local {what} edits forgotten; the source's values apply again")
 
 
 @router.post("/db/cards/{card_id}/variants", response_model=ApiCardSet,

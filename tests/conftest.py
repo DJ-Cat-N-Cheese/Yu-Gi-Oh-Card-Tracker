@@ -29,6 +29,18 @@ def pytest_unconfigure(config):
         shutil.rmtree(isolated_cwd, ignore_errors=True)
 
 
+@pytest.fixture(autouse=True)
+def no_waiting_between_requests(monkeypatch, request):
+    """Requests to a source are spaced; tests replace the request and need not wait."""
+    if "real_spacing" not in request.fixturenames:
+        monkeypatch.setattr("src.services.sources.SPACING.wait", lambda _: 0.0)
+
+
+@pytest.fixture
+def real_spacing():
+    """The spacing of requests as in the app."""
+
+
 @pytest.fixture
 def review_ui(monkeypatch):
     """Render real review widgets despite other tests replacing NiceGUI during collection."""

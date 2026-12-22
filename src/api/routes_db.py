@@ -21,7 +21,9 @@ async def search_card_database(
     attribute: Optional[str] = None,
     race: Optional[str] = None,
     frameType: Optional[str] = None,
+    one_source: bool = False,
 ) -> List[ApiCard]:
+    """``one_source``: only cards with a printing that a single source lists (``one_source`` on the printing)."""
     cards = await ygo_service.load_card_database()
 
     def contains(value: Optional[str], expected: Optional[str]) -> bool:
@@ -36,6 +38,7 @@ async def search_card_database(
         and contains(card.attribute, attribute)
         and contains(card.race, race)
         and contains(card.frameType, frameType)
+        and (not one_source or any(s.one_source for s in card.card_sets))
     ]
 
 

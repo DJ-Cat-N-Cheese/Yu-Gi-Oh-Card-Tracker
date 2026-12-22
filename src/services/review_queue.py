@@ -17,6 +17,7 @@ import tempfile
 import threading
 import time
 import uuid
+import weakref
 from typing import Any, Callable, Dict, Iterable, List, Optional, Sequence, Tuple, Union
 
 from pydantic import BaseModel, Field
@@ -296,6 +297,34 @@ class ReviewQueueState(BaseModel):
     updated_at: float = Field(default_factory=time.time)
 
 
+_open_queues: "weakref.WeakSet[ReviewQueueService]" = weakref.WeakSet()  # an open page writes its queue from memory
+
+
+def edit_everywhere(path: str, edit: Callable[[Any], bool], before_write: Callable[[], None] = lambda: None) -> None:
+    """Change the saved queue, and the same queue in every open page so that none writes the old state again."""
+    for queue in list(_open_queues):
+        if os.path.abspath(queue.storage_path) != os.path.abspath(path):
+            continue
+        with queue._lock:
+            document = queue._state.model_dump(mode="json")
+            if edit(document):
+                pictures = {item.id: item.thumbnail_bytes for item in queue._state.items}
+                queue._state = ReviewQueueState.model_validate(document)
+                for item in queue._state.items:
+                    item.thumbnail_bytes = pictures.get(item.id)
+    try:
+        with open(path, encoding="utf-8") as handle:
+            document = json.load(handle)
+    except FileNotFoundError:
+        return
+    except ValueError:
+        logger.error("%s cannot be read, so its cards keep their old names", path)
+        return
+    if edit(document):
+        before_write()
+        _atomic_write_json(path, document)
+
+
 def has_unresolved_rarity_or_printing(item: Optional[ReviewItem]) -> bool:
     """
     Shared safety guard returning True whenever an item has an unresolved rarity,
@@ -517,6 +546,8 @@ class ReviewQueueService:
         max_undo_entries: int = 100,
     ) -> None:
         self.storage_path = storage_path
+        if storage_path:
+            _open_queues.add(self)
         self._frames = ReviewFrames(storage_path) if storage_path else None
         self.auto_save = auto_save
         self.max_in_memory_thumbnails = max(1, int(max_in_memory_thumbnails))

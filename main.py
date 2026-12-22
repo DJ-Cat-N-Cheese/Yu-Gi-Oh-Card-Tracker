@@ -59,8 +59,13 @@ app.include_router(build_docs_router([api_router, api_auth_router, api_backup_ro
 # Write any history entries that were spooled because a previous write failed.
 app.on_startup(audit.recover)
 # Finish changes of several files that a crash interrupted, before any page or request sees them.
-from src.services.operations import operations as _operations
-app.on_startup(lambda: _operations.recover())
+def _recover_operations() -> None:
+    from src.services.updates import catalog_updates  # the catalog repair finishes its own part of an operation
+
+    catalog_updates.repair.operations.recover()
+
+
+app.on_startup(_recover_operations)
 
 
 def _migrate_scanner_timestamps() -> None:

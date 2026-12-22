@@ -491,6 +491,63 @@ def test_files_that_exist_for_a_moment_stay_out_of_bundles(instance, tmp_path):
     assert names == ["prices/raw/cardmarket/2026-12-20.json.gz"]
 
 
+def _put(path, document):
+    _write(str(path), json.dumps(document))
+
+
+@pytest.mark.parametrize("mode", ["replace", "merge"])
+def test_totals_and_stated_links_recorded_since_survive_a_restore(instance, tmp_path, mode):
+    """C1-09. Neither can be calculated again; for a day that both have, the restored data counts."""
+    totals, links = instance / "prices" / "collection_totals.json", instance / "prices" / "recorded_links.json"
+    link = lambda product, day: {"cardmarket": product, "source": "manual", "recorded_at": f"2026-12-{day}T10:00:00Z"}  # noqa: E731
+    _put(totals, {"schema_version": 2, "collections": {"Main.json": {"2026-12-20": {"value": 1}}}, "closed": []})
+    _put(links, {"schema_version": 1, "links": {"a": link(1, 10), "b": link(2, 10)}})
+    bundle = tmp_path / "b.zip"
+    bs.export_bundle(str(bundle), str(instance))
+    _put(totals, {"schema_version": 2, "closed": [{"name": "Old.json", "days": {"2026-12-01": {"value": 9}}}], "collections": {
+        "Main.json": {"2026-12-20": {"value": 5}, "2026-12-21": {"value": 2}}, "Later.json": {"2026-12-21": {"value": 7}}}})
+    _put(links, {"schema_version": 1, "links": {"a": link(3, 21), "c": link(4, 21)}})
+    _write(str(instance / "sources" / "tcgplayer_products.json.gz"), "list")
+
+    report = bs.restore_bundle(str(bundle), str(instance), mode=mode)
+    assert report["verified"] or mode == "merge"
+    stored = json.loads(totals.read_text())
+    assert stored["collections"] == {"Main.json": {"2026-12-20": {"value": 1 if mode == "replace" else 5}, "2026-12-21": {"value": 2}}}
+    # A collection that is not there any more: its days stay, but not for a later collection of that name.
+    assert {entry["name"]: entry["days"] for entry in stored["closed"]} == {
+        "Old.json": {"2026-12-01": {"value": 9}}, "Later.json": {"2026-12-21": {"value": 7}}}
+    assert {k: v["cardmarket"] for k, v in json.loads(links.read_text())["links"].items()} == {"a": 3, "b": 2, "c": 4}
+    assert [(kept["item"], kept["cardmarket"]) for kept in report["kept_links"]] == [("a", 3), ("c", 4)]
+    assert (instance / "sources" / "tcgplayer_products.json.gz").read_text() == "list"
+
+
+@pytest.mark.parametrize("damaged", ["here", "bundle"])
+def test_a_damaged_total_file_never_replaces_a_good_one(instance, tmp_path, damaged):
+    totals = instance / "prices" / "collection_totals.json"
+    good = {"schema_version": 2, "collections": {"Main.json": {"2026-12-20": {"value": 1}}}, "closed": []}
+    _put(totals, good) if damaged == "here" else _write(str(totals), '{"broken')
+    bundle = tmp_path / "b.zip"
+    bs.export_bundle(str(bundle), str(instance))
+    _write(str(totals), '{"broken') if damaged == "here" else _put(totals, good)
+    report = bs.restore_bundle(str(bundle), str(instance))
+    assert json.loads(totals.read_text())["collections"] == good["collections"]
+    assert "damaged" in report["unreadable"][0]
+
+
+def test_bundles_leave_out_what_can_be_built_again(instance, tmp_path):
+    """C1-13. The recorded days travel, and months of the series whose daily files are gone."""
+    prices = instance / "prices"
+    for name in ("raw/cardmarket/2026-12-20.json.gz", "rates.json", "links.json.gz", "current.json.gz", "values_state.json",
+                 "series/cardmarket/2026-12/00.gz", "series/cardmarket/2026-12/days.json",
+                 "series/cardmarket/2026-01/00.gz", "series/cardmarket/2026-01/thinned.json"):
+        _write(str(prices / name), "{}")
+    bundle = tmp_path / "b.zip"
+    listed = {f["path"] for f in bs.export_bundle(str(bundle), str(instance))["files"] if f["path"].startswith("prices/")}
+    assert listed == {"prices/daily_card_pricing.json", "prices/rates.json", "prices/raw/cardmarket/2026-12-20.json.gz",
+                      "prices/series/cardmarket/2026-01/00.gz", "prices/series/cardmarket/2026-01/thinned.json"}
+    assert "prices" not in bs.plan_restore(str(bundle), str(instance))["removed"]
+
+
 def test_what_one_change_touches_is_copied_at_one_moment(instance, tmp_path, monkeypatch):
     """Pictures take long; a change saved meanwhile is in the bundle completely or not at all."""
     import threading

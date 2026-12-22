@@ -9,9 +9,10 @@ from __future__ import annotations
 
 import logging
 import os
+import threading
 import time
 from contextlib import contextmanager
-from typing import Iterator, Set
+from typing import Dict, Iterator, Set
 
 try:
     import fcntl  # type: ignore[import-not-found]
@@ -21,6 +22,7 @@ except ImportError:  # pragma: no cover - Windows
 
 logger = logging.getLogger(__name__)
 WAIT_SECONDS = 15.0
+_turns: Dict[str, threading.Lock] = {}
 _no_locks: Set[str] = set()  # folders where locking is not possible, reported once
 
 
@@ -95,3 +97,25 @@ def lock_if_possible(path: str, wait: float = WAIT_SECONDS) -> Iterator[None]:
         yield
     finally:
         held.__exit__(None, None, None)
+
+
+def catalog_lock_file(db_dir: str) -> str:
+    return os.path.join(db_dir, ".catalog.lock")
+
+
+@contextmanager
+def one_turn(path: str, wait: float) -> Iterator[None]:
+    """One holder at a time, among threads and processes, for work of many steps. May be entered in one thread and left
+    in another. Not re-entrant. Taken before every other lock.
+
+    With ``catalog_lock_file``: an automatic catalog update, the repair or their undo on one side, a backup that copies
+    the files on the other."""
+    turn = _turns.setdefault(os.path.normcase(os.path.abspath(path)), threading.Lock())
+    deadline = time.monotonic() + wait
+    if not turn.acquire(timeout=wait):
+        raise LockTimeout(f"the card database has been changing or copied for more than {wait:g} seconds")
+    try:
+        with lock_if_possible(path, max(0.05, deadline - time.monotonic())):
+            yield
+    finally:
+        turn.release()

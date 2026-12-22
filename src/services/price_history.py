@@ -25,6 +25,7 @@ rebuild their exact shape for the existing price UI.
 
 from __future__ import annotations
 
+import copy
 import hashlib
 import json
 import logging
@@ -34,7 +35,7 @@ import re
 import tempfile
 import threading
 from datetime import date, datetime, timedelta, timezone
-from typing import Any, Dict, Iterable, List, Optional, Tuple
+from typing import Any, Callable, Dict, Iterable, List, Optional, Tuple
 
 from src.core.audit import audit
 from src.core.file_locks import lock_for
@@ -540,6 +541,60 @@ class PriceHistoryStore:
                          summary=f"Recorded {len(offers)} Cardmarket offer(s)")
         self._notify()
         return len(offers)
+
+    # ------------------------------------------------------------------ corrected printings
+    def follow_printings(self, moved: Callable[[Any, Any], Any], remember: Callable[[Dict[str, Any]], None]) -> None:
+        """Prices of printings whose name was corrected go to the new one (``moved(card_id, variant_id).new_id``). A date that
+        already has a price there keeps it. ``remember`` gets the old series before anything is written."""
+        with self._lock, lock_for(self.path):
+            doc = copy.deepcopy(self._load())
+            kept: Dict[str, Any] = {}
+            for key, series in list(doc["series"].items()):
+                subject = series["subject"]
+                move = moved(subject["card_id"], subject["variant_id"]) if subject["kind"] == "variant" else None
+                if move is None:
+                    continue
+                named = {**subject, "variant_id": move.new_id}
+                new_key = series_key(named, series["source"], series["currency"], series["price_type"], series.get("condition"),
+                                     series.get("language"), series.get("first_edition"))
+                target = doc["series"].get(new_key)
+                there = {self._named_point(p) for p in target["points"]} if target else set()
+                added = [p for p in series["points"] if self._named_point(p) not in there]
+                kept[key] = {"series": series, "to": new_key, "added": added, "new": target is None}
+                if target is None:
+                    doc["series"][new_key] = {**series, "subject": named}
+                else:
+                    target["points"].extend(added)
+                del doc["series"][key]
+            if not kept:
+                return
+            remember(copy.deepcopy(kept))
+            self._write(doc)
+            self._doc = doc
+        self._notify()
+
+    @classmethod
+    def _named_point(cls, point: Dict[str, Any]) -> Tuple[Any, ...]:
+        return (*cls._point_identity(point), (point.get("x") or {}).get("order_id"))
+
+    def printings_back(self, kept: Dict[str, Any]) -> None:
+        """Undo :meth:`follow_printings`. Prices recorded since stay where they are."""
+        with self._lock, lock_for(self.path):
+            doc, changed = copy.deepcopy(self._load()), False
+            for key, old in kept.items():
+                target = doc["series"].get(old["to"])
+                if key in doc["series"] or target is None:
+                    continue
+                target["points"] = [p for p in target["points"] if p not in old["added"]]
+                doc["series"][key], changed = old["series"], True
+            for name in {old["to"] for old in kept.values() if old["new"]}:
+                if name in doc["series"] and not doc["series"][name]["points"]:
+                    del doc["series"][name]
+            if not changed:
+                return
+            self._write(doc)
+            self._doc = doc
+        self._notify()
 
     # ------------------------------------------------------------------ reading
     def series(self) -> Dict[str, Dict[str, Any]]:
