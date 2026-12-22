@@ -1,9 +1,10 @@
 import type { QueryClient } from "@tanstack/react-query";
 
 import type { components } from "../api/schema";
-import { collectionKey } from "./catalog";
+import { collectionKey } from "./keys";
 import { type Once, useChange } from "./change";
 import { reload } from "./refresh";
+import type { NotSaved } from "./tries";
 
 type Schemas = components["schemas"];
 export type CollectionChange = Schemas["CollectionChange"];
@@ -97,15 +98,29 @@ export function patched(collection: Collection, change: CollectionChange): Colle
   };
 }
 
-/** Brings what is loaded to the state after `change`, whoever made it. The same change may arrive twice. */
+/** The steps each collection has taken since it was loaded, as "from>to", and where the last one led. */
+const taken = new WeakMap<QueryClient, Map<string, { steps: Set<string>; at: string }>>();
+
+/**
+ * Brings what is loaded to the state after `change`, whoever made it. The same change may arrive twice, as the answer
+ * and as news, and the second time others may already have come after it.
+ */
 export function takeCollectionChange(client: QueryClient, change: CollectionChange): void {
   const queryKey = collectionKey(change.file);
   const loaded = client.getQueryState<Collection>(queryKey);
   if (loaded && loaded.data?.revision !== change.revision) {
     // An answer on its way may be from before the change.
     const next = loaded.data && loaded.fetchStatus === "idle" ? patched(loaded.data, change) : undefined;
-    if (next) client.setQueryData(queryKey, next);
-    else void reload(client, { queryKey });
+    const files = taken.get(client) ?? new Map<string, { steps: Set<string>; at: string }>();
+    taken.set(client, files);
+    const known = files.get(change.file);
+    const path = known && known.at === loaded.data?.revision ? known : { steps: new Set<string>(), at: "" };
+    const step = `${change.previous_revision}>${change.revision}`;
+    if (next) {
+      client.setQueryData(queryKey, next);
+      path.steps.add(step);
+      files.set(change.file, { steps: path.steps, at: change.revision });
+    } else if (!path.steps.has(step)) void reload(client, { queryKey });
   }
   void refreshAround(client);
 }
@@ -127,6 +142,7 @@ export function refreshAround(client: QueryClient): Promise<void> {
 export function useCollectionChange<Input>(options: {
   send: (input: Input, once: Once) => Promise<CollectionChange>;
   onSaved?: (change: CollectionChange | undefined, input: Input) => void;
+  onNotSaved?: (problem: NotSaved, input: Input) => void;
 }) {
   return useChange<Input, CollectionChange>({ ...options, refreshes: DEPENDENT, apply: takeCollectionChange });
 }

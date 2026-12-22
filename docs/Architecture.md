@@ -99,6 +99,19 @@ Everything that changes something on the server goes through `useChange` (`data/
 - When the session ends, the page and its open windows stay as they are and signing in is asked above them (`SignInAgain`). If somebody signs in under another name, or signs out on purpose in any tab, every tab loads the page anew: no data and no typed text of the person before stays (`data/session.ts`).
 - The window for signing in again covers the page; it does not lock it. What was already loaded can still be read on that device with developer tools. Signing out removes it.
 
+### A page with data
+
+`areas/cards/CollectionPage.tsx` (a list) and `areas/card/CardPage.tsx` (one thing, with changes) are the pattern for all pages.
+
+- **Address first.** Search, filters, order, view and the open tab stand in the address (`areas/cards/question.ts`), so reload, back and a shared link show the same. Order and view start with the last choice; filters start empty. Going back finds the same place in the list.
+- **Loading.** Shapes in the final size (`LoadingWall`, `LoadingRows`, `Bone`), shown after 150 ms and only if there is nothing to show. Old content stays while newer loads. No spinner for a whole page.
+- **Empty** is one sentence and one next step, and says which kind it is: nothing there yet, nothing matches (`Clear filters`), or not loaded (`Try again`).
+- **At once, saved behind** only for what is easily put right: a number (`useQuantity`), moving, marking, order, deck changes. If the server refuses, the page goes back to the true state and says why. While the answer is unknown, the control is locked and nothing is called saved.
+- **Waiting for the server** (`busy`) for everything else: adding, scans, imports, purchases, sales, deleting for good.
+- **Undo instead of "Are you sure?"** `sayDone(client, "2 copies added", change)` offers it for 8 seconds, Ctrl+Z works too. The server takes back exactly this change (`POST /undo`, `undo_id` of the change) or refuses. Ask before only what cannot be taken back.
+- **Changed elsewhere.** A change of a copy names the quantity that was seen (`entryOf`). If it is another one by now, nothing is changed and the page shows the new state.
+- **Fields** are checked when they are left (`useField`). Save is never silently grey: `fieldsReady` marks what is missing and goes there. Rarity, edition and price are never filled in by a guess.
+
 ### Data in the browser
 
 Lists, filters, search and totals are worked out in the browser, without a request for every change:

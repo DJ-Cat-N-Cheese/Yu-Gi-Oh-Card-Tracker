@@ -4,7 +4,8 @@ import { useEffect, useRef } from "react";
 import { Icon } from "../Icon";
 import { closeMessage, type Message } from "../say";
 
-const SHOWN_MS = 6000; // the library waits while the pointer or the focus is on a message
+const SHOWN_MS = 5000;
+const WITH_UNDO_MS = 8000; // time to read, decide and get there. The library waits while the pointer or the focus is on a message
 
 export function Toasts({ messages }: { messages: readonly Message[] }) {
   return (
@@ -26,7 +27,7 @@ function List({ messages }: { messages: readonly Message[] }) {
         id: String(message.id),
         title: message.text,
         data: message,
-        timeout: message.bad ? 0 : SHOWN_MS,
+        timeout: message.bad ? 0 : message.action ? WITH_UNDO_MS : SHOWN_MS,
         onClose: () => closeMessage(message.id),
       });
     }

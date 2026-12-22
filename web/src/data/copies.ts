@@ -1,4 +1,5 @@
-import { type CopyTraits, groupOf, type Library, traitsOf } from "./library";
+import type { PrintingName } from "./addresses";
+import { copiesOf, type CopyTraits, groupOf, type Library, printingName, traitsOf } from "./library";
 
 
 /** Some of the copies of a tile that share a mark. `all`: every one of them does. */
@@ -64,3 +65,23 @@ export function stacksOfCard(library: Library, card: number): number[] {
   return [...groupOf(library.printingsOfCard, card)].flatMap((printing) => [...stacksOfPrinting(library, printing)]);
 }
 
+
+/**
+ * The printing a card's page opens with: the one in the address, otherwise the one whose price stands for the card in
+ * the list. The cheapest the owner has, then the cheapest there is, then the first. -1 for a card without any.
+ */
+export function openPrinting(library: Library, card: number, wanted?: PrintingName): number {
+  const all = [...groupOf(library.printingsOfCard, card)];
+  if (wanted) {
+    const same = all.filter((printing) => {
+      const { code, rarity } = printingName(library, printing);
+      return code === wanted.code && rarity === wanted.rarity;
+    });
+    const found = same.find((printing) => (library.printings.image[printing] ?? null) === (wanted.image ?? null)) ?? same[0];
+    if (found !== undefined) return found;
+  }
+  const owned = all.filter((printing) => copiesOf(library, printing) > 0);
+  const cents = (printing: number) => library.printings.cents[printing]!;
+  const cheapest = (some: number[]) => some.filter((printing) => cents(printing) >= 0).toSorted((a, b) => cents(a) - cents(b))[0];
+  return cheapest(owned) ?? owned[0] ?? cheapest(all) ?? all[0] ?? -1;
+}

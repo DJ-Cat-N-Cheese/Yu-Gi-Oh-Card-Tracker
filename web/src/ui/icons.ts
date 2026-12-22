@@ -38,6 +38,10 @@ export const ICONS = {
   tiles: "M4 4h7v7H4zM13 4h7v7h-7zM4 13h7v7H4zM13 13h7v7h-7z",
   list: "M4 6h16M4 12h16M4 18h16",
   edit: "M4 20l1-5L16 4l4 4L9 19z",
+  trash: "M4 7h16M9 7V4h6v3M6 7l1 13h10l1-13M10 11v5M14 11v5",
+  download: "M12 4v11M7.5 10.5L12 15l4.5-4.5M5 20h14",
+  expand: "M14 4h6v6M20 4l-7 7M10 20H4v-6M4 20l7-7",
+  compare: "M4 5h7v14H4zM13 5h7v14h-7z",
 } as const;
 
 export type IconName = keyof typeof ICONS;

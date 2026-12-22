@@ -17,6 +17,7 @@ from src.services import backup_service, card_scans as module, scan_journal
 from src.services.card_scans import CardScans, ScanError
 from src.services.collection_editor import CollectionEditor
 from src.services.collection_operations import edit_entry, move_entry
+from src.services.undo_service import UndoService
 from tests.api_coverage_helpers import CARDS, client, env, history  # noqa: F401
 from tests.test_card_scans import (FILE, age, change, entry, key_of, later, match, move, old, picture, ref, rows, start,  # noqa: F401
                                    store, undo)
@@ -486,3 +487,13 @@ def test_every_change_of_a_page_is_told_from_its_marks():
     move_entry(copy, CARDS[0], ref(), "Shelf", 3)
     [merged] = copy.cards[0].variants[0].entries
     assert len(merged._marks) == 2 and merged.quantity == 4
+
+
+def test_undoing_an_older_change_puts_back_only_its_own_scans(store, scans, env):  # noqa: F811
+    box, played = scans(entry(1), entry(1, "Binder", condition="Played"))
+    change(env.pm, move(1))
+    first = common.changelog_manager.get_last_change(FILE)["id"]
+    change(env.pm, lambda c: move_entry(c, CARDS[0], ref("Binder", condition="Played"), "Shelf", 1))
+    assert "|Shelf|" in key_of(store, played)
+    assert UndoService.undo_change(env.pm, common.changelog_manager, FILE, first)
+    assert "|Box|" in key_of(store, box) and "|Shelf|" in key_of(store, played)

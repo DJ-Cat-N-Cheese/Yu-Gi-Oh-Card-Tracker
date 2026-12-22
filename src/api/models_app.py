@@ -211,6 +211,7 @@ class CollectionChange(BaseModel):
     name: Optional[str] = Field(None, description="The collection's name, if its details changed")
     storages: Optional[List[StorageDefinition]] = Field(None, description="All storages, if one of them changed")
     correlation_id: Optional[str] = Field(None, description="Finds the change in the history")
+    undo_id: Optional[str] = Field(None, description="`operation_id` for `POST /undo`, in the answer to the change")
 
 
 class CardListChoices(BaseModel):
