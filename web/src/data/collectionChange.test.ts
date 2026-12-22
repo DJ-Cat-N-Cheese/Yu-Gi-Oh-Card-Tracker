@@ -164,3 +164,17 @@ test("news waits for the answer to an own change, and also comes if there is non
   await new Promise((done) => setTimeout(done, 5));
   expect(cards()).toEqual([1, 2, 3, 4]);
 });
+
+test("what another device changed before the own change comes in with its answer, and nothing is loaded again", async () => {
+  const client = new QueryClient();
+  const key = collectionKey("Test.json");
+  client.setQueryData(key, compact([stack(1)], "5"));
+  const own = change("6", "7", { changed: [stack(3)] });
+  const asked = holdingNews(Promise.resolve(own));
+  takeCollectionNews(client, change("5", "6", { changed: [stack(2)] })); // another device
+  takeCollectionNews(client, own);
+  takeCollectionAnswer(client, await asked);
+  expect(client.getQueryData<Compact>(key)?.entries.card_id).toEqual([1, 2, 3]);
+  await new Promise((done) => setTimeout(done, 5));
+  expect([client.getQueryData<Compact>(key)?.entries.card_id, client.getQueryState(key)?.isInvalidated]).toEqual([[1, 2, 3], false]);
+});

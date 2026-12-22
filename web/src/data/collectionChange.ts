@@ -165,10 +165,13 @@ export function takeCollectionNews(client: QueryClient, change: CollectionChange
   else takeCollectionChange(client, change);
 }
 
-/** The answer to an own change. The same as news is not needed any more. */
+/** The answer to an own change. What others changed before it comes first, or the answer would not follow on what is loaded. */
 export function takeCollectionAnswer(client: QueryClient, change: CollectionChange): void {
-  const at = held.findIndex((one) => one.client === client && one.change.file === change.file && one.change.revision === change.revision && one.change.previous_revision === change.previous_revision);
-  if (at >= 0) held.splice(at, 1);
+  const ofFile = held.filter((one) => one.client === client && one.change.file === change.file);
+  const own = ofFile.findIndex((one) => one.change.revision === change.revision && one.change.previous_revision === change.previous_revision);
+  const before = own < 0 ? ofFile : ofFile.slice(0, own);
+  held = held.filter((one) => !before.includes(one) && one !== ofFile[own]);
+  for (const one of before) takeCollectionChange(client, one.change);
   takeCollectionChange(client, change);
 }
 
