@@ -1,7 +1,9 @@
 """A save that fails is tried again, and at the latest offered at the next start (no edit is lost silently)."""
 
+import contextlib
 import errno
 import os
+import threading
 
 import pytest
 
@@ -151,3 +153,53 @@ def test_a_damaged_file_is_shown_and_hides_no_other(files, disk):  # noqa: F811
     kept = unsaved_edits.waiting(files.pm)
     assert len(kept) == len(damaged) + 2
     assert [k["name"] for k in kept if k["collection"]] == [good]
+
+
+@pytest.mark.parametrize("saved", [False, True])
+def test_a_file_that_is_being_saved_keeps_its_name_in_the_list(files, disk, monkeypatch, saved):  # noqa: F811
+    """The page that waits for the answer looks for the file it has opened; under another name it would close its window."""
+    name = keep(files)
+    held, go_on, listing, listed = threading.Event(), threading.Event(), threading.Event(), []
+
+    def slow(persistence, *args, **kwargs):
+        held.set()
+        assert go_on.wait(10)
+        if saved:
+            return []
+        raise SaveConflictError("a.json", [])
+
+    monkeypatch.setattr(unsaved_edits, "save_and_log", slow)
+
+    def save():
+        with contextlib.suppress(SaveConflictError):
+            unsaved_edits.restore(files.pm, files.log, name)
+
+    def look():
+        listing.set()
+        listed.append(unsaved_edits.waiting(files.pm))
+
+    saving, looking = threading.Thread(target=save), threading.Thread(target=look)
+    saving.start()
+    assert held.wait(10) and not os.path.exists(os.path.join(files.pm.data_dir, name))
+    looking.start()
+    assert listing.wait(10)
+    looking.join(0.3)
+    go_on.set()
+    saving.join(10)
+    looking.join(10)
+    assert listed == [[] if saved else [{"name": name, "collection": "a.json", "interrupted": False}]]
+
+
+def test_a_file_renamed_right_after_the_look_into_the_folder_is_not_left_out(files, disk, monkeypatch):  # noqa: F811
+    name = keep(files)
+    real, path = os.listdir, os.path.join(files.pm.data_dir, name)
+    left_over = name[:-len(unsaved_edits.SUFFIX)] + unsaved_edits.SAVING
+
+    def listdir(folder):
+        found = real(folder)
+        if os.path.exists(path):
+            os.rename(path, os.path.join(files.pm.data_dir, left_over))
+        return found
+
+    monkeypatch.setattr(os, "listdir", listdir)
+    assert unsaved_edits.waiting(files.pm) == [{"name": left_over, "collection": "a.json", "interrupted": True}]
