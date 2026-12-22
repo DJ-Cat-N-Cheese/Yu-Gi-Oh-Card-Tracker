@@ -1,7 +1,7 @@
 import type { Page } from "@playwright/test";
 
 import { change, expectAccessible, expectNoSidewaysScroll, isPhone } from "../app/helpers";
-import { pictureFile } from "./fakeCamera";
+import { fakeCamera, pictureFile } from "./fakeCamera";
 import { emptySession, expect, items, scanned, test } from "./session";
 
 const waiting = (page: Page) => page.getByRole("list", { name: "Waiting cards" }).getByRole("listitem");
@@ -445,4 +445,28 @@ test("Home names the cards that wait, and hears of each answer given elsewhere",
   await expect(waits.getByRole("link", { name: "1 scan to check" })).toBeVisible();
   await remove();
   await expect(waits.getByRole("link", { name: /to check/ })).toHaveCount(0);
+});
+
+test("cards that come while a question is shown leave it where it is, and stand below the others", async ({ page, context }) => {
+  await emptySession(page, "Newcomers");
+  await scanned(page, { number: 4, shows: "rarityUnclear" }, { number: 8, shows: "editionUnclear" });
+  const [oldest] = await items(page);
+  await change(page, "POST", `/review/items/${oldest!.id}/skip`, { revision: oldest!.revision });
+  await page.goto("/review");
+  await expect(page.getByRole("heading", { name: "Is it a 1st Edition?" })).toBeVisible();
+  await expect(page.locator(".review-words").getByRole("button").first()).toBeVisible();
+  const places = () => page.locator(".review-one button, .review-top button").evaluateAll((all) => all.map((one) => [one.textContent, Math.round(one.getBoundingClientRect().x), Math.round(one.getBoundingClientRect().y)]));
+  const before = await places();
+  const [skipped] = await items(page);
+  await change(page, "POST", `/review/items/${skipped!.id}/reopen`, { revision: skipped!.revision });
+  await expect(waiting(page)).toHaveCount(2);
+  await expect(waiting(page).last()).toContainText("Which rarity", { ignoreCase: true });
+  await expect(page.getByRole("heading", { name: "Is it a 1st Edition?" })).toBeVisible();
+  const other = await context.newPage();
+  await fakeCamera(other);
+  await scanned(other, ...[12, 16, 20, 24, 28, 32].map((number) => ({ number, shows: "rarityUnclear" as const }))); // enough for a search
+  await other.close();
+  await expect(waiting(page)).toHaveCount(8);
+  await expect(page.getByRole("heading", { name: "Is it a 1st Edition?" })).toBeVisible();
+  expect(await places()).toEqual(before);
 });

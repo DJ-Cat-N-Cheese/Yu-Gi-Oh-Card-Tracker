@@ -1,8 +1,11 @@
+import { useEffect } from "react";
 import { useSearchParams } from "react-router";
 
 import { BEST_KNOWN } from "../../data/copies";
+import { useGoneStorage } from "../../data/goneStorage";
 import type { Library } from "../../data/library";
 import { usePreferences, useRememberChoice } from "../../data/preferences";
+import { say } from "../../ui/say";
 import type { NewCopies } from "./copies";
 
 /**
@@ -13,6 +16,10 @@ export function useNewCopies(library: Library | undefined): [NewCopies, (next: N
   const last = usePreferences()?.new_copies;
   const remember = useRememberChoice();
   const place = params.get("storage") ?? last?.storage ?? null;
+  const gone = useGoneStorage(library?.collection?.file, library?.collection?.storages, place);
+  useEffect(() => {
+    if (gone) say(`'${gone}' was deleted. New copies now go to no storage.`, { bad: true });
+  }, [gone]);
   // A storage of another collection, or one that is gone, is none.
   const isKnown = library?.collection?.storages.some(({ name }) => name === place) ?? false;
   const copies: NewCopies = { language: last?.language ?? "EN", condition: last?.condition ?? BEST_KNOWN, firstEdition: last?.first_edition ?? false, storage: isKnown ? place : null };

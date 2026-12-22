@@ -349,12 +349,25 @@ def test_a_saved_card_is_moved_released_corrected_and_taken_out(box):
     assert set(packs(box, opening)) == {"a", "b"} and copies(box) == 2
 
 
-def test_a_storage_that_is_not_there_is_said_and_nothing_is_saved(box):
+def test_cards_for_a_deleted_storage_wait_for_another_one_or_for_undo_and_go_into_their_pack(box):
     opening = box.running_box()
     box.session.update_settings({"defaults": {"storage": "Nowhere"}})
     box.desk.scan(tde("a"))
-    assert states(box) == {"a": ("needs_review", "product")} and "Nowhere" in box.session.item("a").product_note
-    assert copies(box) == 0 and packs(box, opening) == {}
+    box.desk.scan(tde("b", 2))
+    # It is no question about the product. Nothing is saved, and saving names what is missing.
+    assert states(box) == {"a": ("ready", None), "b": ("ready", None)} and copies(box) == 0 and packs(box, opening) == {}
+    with pytest.raises(SessionError) as refused:
+        box.saver.save("main.json")
+    assert refused.value.code == "storage_missing"
+    box.session.edit(["a"], {"storage": "Box A"})
+    box.desk.work()
+    assert packs(box, opening) == {"a": 1} and states(box)["b"] == ("ready", None)
+    # The storage is there again.
+    collection = box.store.load_collection("main.json")
+    collection.storage_definitions.append(StorageDefinition(name="Nowhere"))
+    box.store.save_collection(collection, "main.json")
+    box.desk.work()
+    assert packs(box, opening) == {"a": 1, "b": 1} and copies(box) == 2
 
 
 def test_a_product_still_marked_as_closed_is_asked_about_once(box):

@@ -356,6 +356,10 @@ class OpeningScanner:
 # --------------------------------------------------------------------------- one copy in a collection
 
 
+class StorageMissing(ConflictError):
+    """The card was to go into a storage that was deleted."""
+
+
 def _checked(card: CardInput) -> str:
     """The language of the copy. What nobody knows is not guessed: the card has to be decided first."""
     language = code_language(card.set_code) or same_language(card.language)
@@ -371,7 +375,7 @@ def _summary(card: CardInput, status: str) -> str:
 
 def _add(collection: Collection, card: CardInput, language: str, place: Place) -> Copy:
     if place.storage and place.storage not in {s.name for s in collection.storage_definitions}:
-        raise ConflictError(f"this collection has no storage called {place.storage}")
+        raise StorageMissing(f"this collection has no storage called {place.storage}")
     copy = Copy(card.card_id, card.variant_id, card.condition or "Near Mint", language, bool(card.first_edition),
                 place.storage or None, (place.position or "").strip() or None)
     CollectionEditor.apply_change(

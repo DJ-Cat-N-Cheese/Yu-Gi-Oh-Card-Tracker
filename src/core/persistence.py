@@ -233,6 +233,30 @@ class CollectionBusyError(LockTimeout):
 
 
 _held: Dict[str, Tuple[int, int]] = {}  # lock file: (thread, how often it entered)
+_afterwards = threading.local()  # what waits until this thread holds no collection file any more
+
+
+def _once_free(work: Callable[[], None]) -> None:
+    _afterwards.work = [*getattr(_afterwards, "work", ()), work]
+
+
+def _is_free() -> None:
+    """Whoever follows a change may need a lock that comes before those of collections, see ``file_locks.py``."""
+    if any(thread == threading.get_ident() for thread, _ in list(_held.values())):
+        return
+    work, _afterwards.work = getattr(_afterwards, "work", ()), []
+    for one in work:
+        one()
+
+
+def storages_renamed(before: Iterable[str], after: Iterable[str]) -> Dict[str, Optional[str]]:
+    """What became of the storages in one change: old name -> new name, or None if it was deleted. A renamed one keeps its
+    place among the others, also with Undo."""
+    old, new = list(before), list(after)
+    gone, made = [name for name in old if name not in new], [name for name in new if name not in old]
+    if len(gone) == len(made) == 1 and old.index(gone[0]) == new.index(made[0]):
+        return {gone[0]: made[0]}
+    return dict.fromkeys(gone)
 
 
 locks_before_moving: List[Callable[[], ContextManager[Any]]] = []  # of what has to follow a new name or a merge at once
@@ -257,10 +281,13 @@ def exclusive_files(*filepaths: str) -> Iterator[None]:
     deadline = time.monotonic() + BUSY_SECONDS  # one time for all: who queued behind a waiting thread does not start anew
     lock_files = {os.path.join(os.path.dirname(os.path.abspath(p)), ".locks", same_name(os.path.basename(p)) + ".lock"): p
                   for p in filepaths}
-    with locks_for(filepaths), ExitStack() as held:
-        for lock_file in sorted(lock_files):
-            held.enter_context(_process_lock(lock_file, os.path.basename(lock_files[lock_file]), deadline))
-        yield
+    try:
+        with locks_for(filepaths), ExitStack() as held:
+            for lock_file in sorted(lock_files):
+                held.enter_context(_process_lock(lock_file, os.path.basename(lock_files[lock_file]), deadline))
+            yield
+    finally:
+        _is_free()
 
 
 @contextmanager
@@ -340,6 +367,7 @@ class PersistenceManager:
         self._collection_snapshots: dict = {}
         self.rename_listeners: list = []  # called with (old, new) file name
         self.delete_listeners: list = []  # called with the file name and the history group of the deletion
+        self.storage_listeners: list = []  # called with (file name, {old name of a storage: new name, or None if deleted}), once no file is held
         self.merge_listeners: list = []  # called with (merged file, the files it was made of, whether that was undone)
         self.back_listeners: list = []  # a deleted one was brought back: (its name then, its name now, history group of the deletion)
 
@@ -552,7 +580,13 @@ class PersistenceManager:
             stack_origin.remember(collection)
             if saved.revision != previous_revision:
                 live.publish(f"collection:{filename}", "changed", collection_change.summary(filename, saved))
+            if renamed := storages_renamed((before or {}).get("storage", ()), after["storage"]):
+                self.tell_storages(filename, renamed)
             return saved
+
+    def tell_storages(self, filename: str, renamed: Dict[str, Optional[str]]) -> None:
+        with exclusive_files(os.path.join(self.data_dir, filename)):
+            _once_free(lambda: self._tell(self.storage_listeners, filename, renamed))
 
     def set_base(self, collection: Collection, filename: str, snapshot: Dict[str, Any]) -> None:
         """Declare which state of ``filename`` ``collection`` was derived from.

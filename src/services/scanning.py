@@ -5,7 +5,7 @@ from __future__ import annotations
 import logging
 import os
 from functools import lru_cache
-from typing import Any, Dict, List
+from typing import Any, Dict, List, Optional
 
 from src.core import config_manager
 from src.core import persistence as storage
@@ -56,7 +56,15 @@ def _merged(merged: str, sources: List[str], undone: bool) -> None:
     follow_merge(scan_session, merged, sources, undone)
 
 
+def _storages_renamed(file: str, renamed: Dict[str, Optional[str]]) -> None:
+    """Cards that wait go to the storage under its new name. If it was deleted, the page asks."""
+    now = {old: new for old, new in renamed.items() if new}
+    if now:
+        scan_session.rename_storages(file, now, is_target=where_cards_go().collection == file)
+
+
 persistence.rename_listeners.append(_collection_renamed)
+persistence.storage_listeners.append(_storages_renamed)
 persistence.merge_listeners.append(_merged)
 storage.locks_before_moving.append(lambda: scan_session.lock)
 scan_session.open_collection = lambda: preferences.where_cards_go().collection

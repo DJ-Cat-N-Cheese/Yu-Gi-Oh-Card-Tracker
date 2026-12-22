@@ -1,5 +1,5 @@
 import { useQueryClient } from "@tanstack/react-query";
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 
 import { api, take } from "../api/client";
 import type { components } from "../api/schema";
@@ -20,11 +20,15 @@ export interface Batch {
   /** The message when it is saved, and its line in History. */
   text: string;
   same?: SameKind;
+  /** The cards it is about, for the message that it was not saved. */
+  cards?: string;
   newStorage?: NonNullable<Request["new_storage"]>;
   /** After each part. */
   onPart?: (saved: CollectionChange | undefined) => void;
   onDone?: () => void;
 }
+/** The server names the card itself where it can. */
+const about = (cards: string | undefined, { text, saved }: NotSaved): string => (cards && saved === "no" && !text.includes(cards) ? `${cards}: ${text}` : text);
 /** Pressed twice: the second one finds out what became of the first. */
 const isSame = (one: Batch, other: Batch): boolean => one.file === other.file && contentOf(one.operations) === contentOf(other.operations);
 interface Job {
@@ -54,10 +58,11 @@ export function useBatches(shown?: Shown) {
   const jobOf = useRef(new WeakMap<Part, Job>());
   const sent = useRef<Job>(undefined);
   /** The last one that was not saved, as long as only the note says so. */
-  const inNote = useRef<{ batch: Batch; problem: NotSaved }>(undefined);
+  const inNote = useRef<{ batch: Batch; text: string }>(undefined);
   const again = useRef(false); // an earlier one, whose result was not known
   const [progress, setProgress] = useState<{ done: number; total: number }>();
   const [waiting, setWaiting] = useState(0);
+  const [refused, setRefused] = useState<string>();
 
   const end = (job: Job, isSaved: boolean) => {
     if (job.awaited) savingEnded(isSaved);
@@ -114,6 +119,8 @@ export function useBatches(shown?: Shown) {
       const job = settle(part);
       end(job, false);
       const { batch, done } = job;
+      const text = about(batch.cards, problem);
+      setRefused(batch.cards);
       if (problem.saved === "no" && done > 0) {
         const lines = batch.operations.length.toLocaleString("en-US");
         sayDone(client, `Only ${done.toLocaleString("en-US")} of ${lines} lines saved`, { undo_ids: idsOf(job) });
@@ -123,12 +130,13 @@ export function useBatches(shown?: Shown) {
         queue.current.forEach((one) => end(one, false));
         queue.current = [];
         say(`${problem.text} These were ${others + 1} changes.`, { bad: true });
-      } else if (others > 0 && !isSame(batch, queue.current[0]!.batch)) say(problem.text, { bad: true }); // the note goes when the next one is sent
-      else if (problem.saved === "no") inNote.current = { batch, problem };
+      } else if (others > 0 && !isSame(batch, queue.current[0]!.batch)) say(text, { bad: true }); // the note goes when the next one is sent
+      else if (problem.saved === "no") inNote.current = { batch, text };
       goOn(part, false);
     },
   });
   const { run } = change;
+  const problem = useMemo(() => change.problem && { ...change.problem, text: about(refused, change.problem) }, [change.problem, refused]);
 
   function next(): void {
     const [job] = queue.current;
@@ -150,6 +158,7 @@ export function useBatches(shown?: Shown) {
 
   return {
     ...change,
+    problem,
     again: () => {
       if (sent.current || again.current || !change.problem) return;
       again.current = true;
@@ -166,7 +175,7 @@ export function useBatches(shown?: Shown) {
     add: (batch: Batch) => {
       if (batch.operations.length === 0) return;
       // The note goes with the next change, perhaps before anybody has seen it.
-      if (inNote.current && !isSame(inNote.current.batch, batch)) say(inNote.current.problem.text, { bad: true });
+      if (inNote.current && !isSame(inNote.current.batch, batch)) say(inNote.current.text, { bad: true });
       inNote.current = undefined;
       queue.current.push({ batch, done: 0, undoIds: [], awaited: true });
       savingStarted();

@@ -127,7 +127,7 @@ function textWhenStackIs(current: unknown, field?: string): string {
 test("a stack that changed elsewhere is said with its copies of now", () => {
   expect(textWhenStackIs({ quantity: 3 })).toBe("This changed on another device. Now 3 copies.");
   expect(textWhenStackIs({ quantity: 1 })).toBe("This changed on another device. Now 1 copy.");
-  expect(textWhenStackIs(null)).toBe("This changed on another device. It is gone.");
+  expect(textWhenStackIs(null)).toBe("This changed on another device. Look at the copies there are now.");
   expect(textWhenStackIs({ quantity: 3 }, "operations.4")).toBe("Not saved. Changed"); // one of many: the server names the card
 });
 
