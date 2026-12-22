@@ -22,7 +22,7 @@ from src.services.ledger.book import Book, Lot, Movement
 from src.services.ledger.model import NEVER_ARRIVED, ItemRef, Line, Transaction
 from src.services.ledger.money import BASE_CURRENCY, convert, parse_amount, parse_rate, portion
 from src.services.ledger.results import extra_shares
-from src.services.ledger.service import Amount, Complete, ConflictError, Draft, LedgerService, NotFoundError, Outcome, TransactionInput, _describe
+from src.services.ledger.service import Amount, Complete, ConflictError, Draft, LedgerService, NotFoundError, Outcome, TransactionInput, _describe, check_revision, with_revision
 from src.services.purchase_models import PurchaseItem, PurchaseOrder
 from src.services.purchase_orders import KIND, PLATFORMS, OrderRecord, Orders, card_ref, stated, to_float, to_minor, tx_total, write
 from src.services.purchases_service import PurchasesService
@@ -420,7 +420,8 @@ class MoneyEntries:
             return entry_id
         return next((i for i in orders.shown if (tx := orders.parts(i)[1]) is not None and tx.id == entry_id), None)
 
-    def receive(self, entry_id: str, lines: Optional[Dict[str, int]], received_on: str, *, request_id: Optional[str] = None) -> Outcome:
+    def receive(self, entry_id: str, lines: Optional[Dict[str, int]], received_on: str, *, revision: Optional[int] = None,
+                request_id: Optional[str] = None) -> Outcome:
         """Ordered copies arrived. The day is kept with the order as soon as nothing of it is on its way."""
         def change(draft: Draft) -> Dict[str, Any]:
             orders = self.purchases._all(draft, to_look=True)
@@ -428,6 +429,7 @@ class MoneyEntries:
             record, tx = orders.parts(order_id) if order_id else (None, None)
             if tx is None:
                 raise NotFoundError(f"entry {entry_id} not found")
+            check_revision(tx, revision)
             if received_on < tx.date:
                 raise ValueError("it cannot have arrived before it was ordered")
             done = self.ledger.arrived(draft, tx.id, lines)
@@ -442,7 +444,7 @@ class MoneyEntries:
             return {**done, "id": order_id}
 
         return self.ledger.run("receive", change, summary=lambda r: f"{r['copies']} ordered copies arrived", request_id=request_id,
-                               payload=[entry_id, lines, received_on], entity="purchase")
+                               payload=[entry_id, lines, received_on, *with_revision(revision)], entity="purchase")
 
     # ------------------------------------------------------------------ before a sale
     def sale_options(self, item: ItemRef, *, quantity: int, amount: Optional[Amount], costs: Optional[Amount], currency: str,

@@ -199,6 +199,31 @@ def test_copies_on_their_way_arrive_or_never_come(service, api):  # noqa: F811
     balanced(api)
 
 
+def test_an_answer_about_an_order_that_changed_since_is_refused(service, api):  # noqa: F811
+    """The page showed the first item as on its way; meanwhile it arrived."""
+    tx = record(api, "buy", line(1, 2, "4.00", expected=2), line(2, 1, "3.00", expected=1))["id"]
+    old = entry(api, tx)
+    first, second = (one["id"] for one in old["line_list"])
+    arrived = lambda lines, revision: api("POST", f"/money/entries/{tx}/arrived?revision={revision}", {"received_on": "2026-11-05", "lines": lines})  # noqa: E731
+    now = ok(arrived({first: 1}, old["revision"]))["entry"]["revision"]
+    assert now != old["revision"]
+
+    def lost(item, line_id, revision, reason="not_sent", quantity=1, amount=None):
+        sources = [{"lot": f"{tx}:{line_id}", "quantity": quantity}]
+        return api("POST", f"/ledger/transactions?revision={revision}", {"type": "adjust", "date": "2026-11-06", "lines": [
+            line(item, quantity, amount, reason=reason, sources=sources)]})
+
+    refused = [arrived({first: 1}, old["revision"]), lost(1, first, old["revision"]), lost(1, first, old["revision"], "refund", 0, "2.00")]
+    assert [(one.status_code, one.json()["code"]) for one in refused] == [(409, "revision_changed")] * 3
+    assert entry(api, tx)["used_by"] == [] and entry(api, tx)["on_the_way"] == 2
+    assert lost(2, second, now).status_code == 201
+    assert lost(1, first, now, "refund", 0, "2.00").status_code == 201
+    assert entry(api, tx)["on_the_way"] == 1
+    without = api("POST", f"/ledger/transactions?revision={now}", {"type": "adjust", "date": "2026-11-06", "lines": [line(1, 1, None, reason="lost")]})
+    assert without.status_code == 422
+    balanced(api)
+
+
 def test_everything_arrived_keeps_the_day(service, api):  # noqa: F811
     tx = record(api, "buy", line(1, 2, "4.00", expected=2))["id"]
     done = ok(api("POST", f"/money/entries/{tx}/arrived", {"received_on": "2026-11-05"}))

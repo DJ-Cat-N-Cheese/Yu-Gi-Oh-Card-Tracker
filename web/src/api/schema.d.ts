@@ -2785,7 +2785,7 @@ export interface paths {
         put?: never;
         /**
          * Entry Arrived
-         * @description Ordered copies arrived on this day.
+         * @description Ordered copies arrived on this day. 409 if the entry was changed since ``revision``.
          */
         post: operations["entry_arrived_api_v1_money_entries__entry_id__arrived_post"];
         delete?: never;
@@ -28361,6 +28361,8 @@ export interface operations {
         parameters: {
             query?: {
                 allow_duplicate?: boolean;
+                /** @description The revision of the purchase that `sources` name, as it was shown; 409 if it was changed since */
+                revision?: number | null;
                 /** @description If the ledger is damaged: answer with what comes before the damaged line. The header X-Ledger-Incomplete then names that line; figures are incomplete. */
                 allow_incomplete?: boolean;
             };
@@ -29140,6 +29142,7 @@ export interface operations {
     entry_arrived_api_v1_money_entries__entry_id__arrived_post: {
         parameters: {
             query?: {
+                revision?: number | null;
                 /** @description If the ledger is damaged: answer with what comes before the damaged line. The header X-Ledger-Incomplete then names that line; figures are incomplete. */
                 allow_incomplete?: boolean;
             };

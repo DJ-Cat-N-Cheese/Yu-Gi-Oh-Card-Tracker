@@ -68,6 +68,16 @@ class RevisionChanged(ConflictError):
     """It was changed since the caller looked at it; ``existing_id`` names it."""
 
 
+def check_revision(tx: Transaction, revision: Optional[int]) -> None:
+    if revision is not None and tx.revision != revision:
+        raise RevisionChanged("This entry was changed since it was shown. Look at it again.", tx.id)
+
+
+def with_revision(revision: Optional[int]) -> List[int]:
+    """For the payload of a request; without a revision it stays what it was, so that older requests are still known."""
+    return [] if revision is None else [revision]
+
+
 class CombinedOperation(ConflictError):
     """This entry belongs to an operation that changed other stores too (``services/operations.py``)."""
 
@@ -571,18 +581,28 @@ class LedgerService:
 
     # ------------------------------------------------------------------ transactions
     def record(self, data: TransactionInput, *, request_id: Optional[str] = None, allow_duplicate: bool = False,
-               complete: Optional[Complete] = None) -> Outcome:
-        """``complete`` checks and fills in items that come from outside (``sealed/items.py``)."""
+               complete: Optional[Complete] = None, revision: Optional[int] = None) -> Outcome:
+        """``complete`` checks and fills in items that come from outside (``sealed/items.py``). ``revision``: how the caller
+        saw the purchase that the sources name."""
         entry = data
 
         def change(draft: Draft) -> Dict[str, Any]:
             nonlocal entry
+            if revision is not None:
+                self._still_as_seen(draft, data, revision)
             entry = complete(data, draft) if complete else data
             tx = draft.put_transaction(self.prepare(draft, entry, allow_duplicate=allow_duplicate))
             return {"id": tx.id}
 
         return self.run(f"record {data.type}", change, summary=lambda _: _describe(entry), request_id=request_id,
-                        payload=[data, allow_duplicate], action="create")
+                        payload=[data, allow_duplicate, *with_revision(revision)], action="create")
+
+    @staticmethod
+    def _still_as_seen(draft: Draft, data: TransactionInput, revision: int) -> None:
+        purchases = {source.lot.rpartition(":")[0] for line in data.lines for source in line.sources or []}
+        if len(purchases) != 1:
+            raise ValueError("a revision needs sources from exactly one purchase")
+        check_revision(draft.get("tx", purchases.pop(), Transaction), revision)
 
     def update(self, transaction_id: str, data: TransactionInput, *, revision: Optional[int] = None,
                request_id: Optional[str] = None, allow_duplicate: bool = False, complete: Optional[Complete] = None) -> Outcome:

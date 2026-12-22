@@ -17,7 +17,7 @@ from src.core.stack_cost import take_copies
 from src.services import operations as combined
 from src.services.collection_editor import CollectionEditor, remove_entry
 from src.services.ledger.model import ADJUST_OUT, NEVER_ARRIVED, ItemRef
-from src.services.ledger.service import Complete, ConflictError, Draft, LineInput, Outcome, TransactionInput, _describe
+from src.services.ledger.service import Complete, ConflictError, Draft, LineInput, Outcome, TransactionInput, _describe, with_revision
 from src.services.operations import Operations, Parts
 from src.services.sealed.yugioh import same_language
 
@@ -54,14 +54,14 @@ class SaleService:
     def operations(self) -> Operations:
         return self._service or combined.operations
 
-    def record(self, data: TransactionInput, apply_to: Optional[ApplyTo], *, allow_duplicate: bool = False,
+    def record(self, data: TransactionInput, apply_to: Optional[ApplyTo], *, allow_duplicate: bool = False, revision: Optional[int] = None,
                request_id: Optional[str] = None, complete: Optional[Complete] = None) -> Outcome:
         """Record a transaction; with ``apply_to`` its cards leave the collection in the same operation."""
         ledger = self.operations.ledger
         if apply_to is None:
             if self.operations.knows(request_id):
                 raise ConflictError(f"request id {request_id!r} was already used for something else")
-            return ledger.record(data, request_id=request_id, allow_duplicate=allow_duplicate, complete=complete)
+            return ledger.record(data, request_id=request_id, allow_duplicate=allow_duplicate, complete=complete, revision=revision)
         if not any(_leaves(data, line) for line in data.lines):
             raise ValueError("no card of this entry leaves the collection; send it without apply_to")
         ledger.book()  # catches up with the file
@@ -83,10 +83,10 @@ class SaleService:
             missing = [f"{_name(entry.lines[n])}: {count} of {entry.lines[n].quantity} copies were not taken out of the collection"
                        for n, count in left.items() if count]
             return Parts({"warnings": missing} if missing else {}, _describe(entry),
-                         lambda key: ledger.record(entry, request_id=key, allow_duplicate=allow_duplicate))
+                         lambda key: ledger.record(entry, request_id=key, allow_duplicate=allow_duplicate, revision=revision))
 
         done = self.operations.run(f"record {data.type}", prepare, collection=apply_to.collection, request_id=request_id,
-                                   payload=[data, apply_to, allow_duplicate])
+                                   payload=[data, apply_to, allow_duplicate, *with_revision(revision)])
         return Outcome(done.result, done.operation_id, done.replayed)
 
     def left_behind(self, transaction_id: str) -> List[str]:
